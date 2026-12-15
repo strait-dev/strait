@@ -69,7 +69,7 @@ func (s *Server) handlePauseJob(ctx context.Context, input *PauseJobInput) (*Pau
 		return nil, internalError("failed to get updated job", err)
 	}
 
-	return &PauseJobOutput{Body: updated}, nil
+	return &PauseJobOutput{Body: redactedJob(updated)}, nil
 }
 
 // ResumeJobInput is the typed input for resuming a job.
@@ -114,5 +114,5 @@ func (s *Server) handleResumeJob(ctx context.Context, input *ResumeJobInput) (*R
 		return nil, internalError("failed to get updated job", err)
 	}
 
-	return &ResumeJobOutput{Body: updated}, nil
+	return &ResumeJobOutput{Body: redactedJob(updated)}, nil
 }

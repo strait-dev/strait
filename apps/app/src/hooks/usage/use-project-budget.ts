@@ -16,11 +16,9 @@ import z from "zod/v4";
 import { queryKeys } from "@/hooks/query-keys";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireProjectAccess,
-  requireProjectAdmin,
-} from "@/middlewares/require-access";
-import { type LimitAction, REFETCH_10M } from "./types";
+import { requireProjectScope } from "@/middlewares/require-project-scope";
+import type { LimitAction } from "./types";
+import { REFETCH_10M } from "./types";
 
 /** Project budget data from the backend. */
 export type ProjectBudgetData = {
@@ -50,7 +48,12 @@ const getProjectBudgetServerFn = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => {
     const activeOrgId = (context as Record<string, unknown>)
       .activeOrganizationId as string | undefined;
-    await requireProjectAccess(context.user.id, data.projectId, activeOrgId);
+    await requireProjectScope(
+      context.user.id,
+      data.projectId,
+      activeOrgId,
+      "projects:read"
+    );
 
     return await runWithSentryReport(
       apiEffect<ProjectBudgetData | null>("/v1/project-budget", {
@@ -98,7 +101,12 @@ const setProjectBudgetServerFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const activeOrgId = (context as Record<string, unknown>)
       .activeOrganizationId as string | undefined;
-    await requireProjectAdmin(context.user.id, data.projectId, activeOrgId);
+    await requireProjectScope(
+      context.user.id,
+      data.projectId,
+      activeOrgId,
+      "projects:manage"
+    );
 
     return await runWithSentryReport(
       apiEffect<{ status: string }>("/v1/project-budget", {

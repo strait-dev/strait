@@ -16,6 +16,7 @@ import (
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 
 	"strait/internal/crashpoint"
@@ -264,10 +265,14 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 	batch, err := w.read(ctx, claim)
 	switch {
 	case errors.Is(err, errLeaseLost):
-		slog.Warn("log drain worker: lease lost before the send", "drain_id", claim.Drain.ID)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		slog.WarnContext(ctx, "log drain worker: lease lost before the send", "drain_id", claim.Drain.ID)
 		return
 	case err != nil:
-		slog.Error("log drain worker: read batch", "drain_id", claim.Drain.ID, "project_id", claim.Drain.ProjectID, "error", err)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		slog.ErrorContext(ctx, "log drain worker: read batch", "drain_id", claim.Drain.ID, "project_id", claim.Drain.ProjectID, "error", err)
 		failures := claim.Failures + 1
 		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: claim.UpTo, Failures: failures, Delay: retryDelay(failures)})
 		return
@@ -280,6 +285,10 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 	defer cancel()
 	err = w.service.DrainRunEvents(sendCtx, &claim.Drain, batch.events)
 	crashpoint.Hit(crashpoint.LogDrainAfterSend)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
 	w.settle(ctx, claim, batch, err)
 }
 

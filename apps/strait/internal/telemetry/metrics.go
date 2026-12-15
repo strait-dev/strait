@@ -623,7 +623,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 
 	httpRequestDuration, _ := meter.Float64Histogram(
 		"strait_http_request_duration_seconds",
-		metric.WithDescription("HTTP request duration"),
+		metric.WithDescription("HTTP request duration by method, route pattern, and status"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)

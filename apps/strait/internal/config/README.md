@@ -66,7 +66,8 @@ None.
 - A deployment that requires KMS never falls back to the local key, and KMS settings next to the
   local provider are an error, not silently unused. It also needs a KMS key for object storage, when there is a bucket.
 - Outside development, `sslmode=disable` is refused unless `DATABASE_ALLOW_INSECURE_LOCAL` is set
-  and the host is local.
+  and the host is local. The known development placeholder values of `INTERNAL_SECRET` and
+  `JWT_SIGNING_KEY` are refused outside development or test.
 - Only `api` mode may connect through a transaction pooler (`DB_PGBOUNCER_MODE`, with
   `DATABASE_DIRECT_URL`). `engine`, `gateway` and `all` hold session locks and listen on their
   connections, so `directConnectionErrors` refuses the setting there, and a pooler port

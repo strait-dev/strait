@@ -90,11 +90,14 @@ func (e *Executor) notifyPipelineCallback(ctx context.Context, run *domain.JobRu
 	// cancels ctx. Without this a SIGTERM leaves the step running with a
 	// finished job run until the reaper repairs it.
 	cbCtx := context.WithoutCancel(ctx)
-	e.callbackWG.Go(cbCtx, "pipeline callback", func() {
+	if !e.callbackWG.Go(cbCtx, "pipeline callback", func() {
 		cbCtx, cancel := context.WithTimeout(cbCtx, pipelineCallbackTimeout)
 		defer cancel()
 		if err := e.pipelineCallback.OnJobRunTerminal(cbCtx, run); err != nil {
 			e.logger.Error("pipeline callback failed", "run_id", run.ID, "error", err)
 		}
-	})
+	}) {
+		e.logger.Error("pipeline callback dropped: after-run queue full",
+			"run_id", run.ID, "job_id", run.JobID, "project_id", run.ProjectID)
+	}
 }

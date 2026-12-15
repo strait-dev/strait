@@ -140,3 +140,14 @@ func TestSetJobEndpoint_EndpointRequireTLSAndScoping(t *testing.T) {
 		require.Equal(t, "proj-1", gotProject, "UpdateJobEndpoint must be scoped to the job's project")
 	})
 }
+
+func TestVerifyJobEndpoint_RedirectEnforcesEndpointTLS(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+	srv.config.EndpointRequireTLS = true
+
+	redirect := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://hooks.example.com/ingest", nil)
+	err := srv.checkVerifyEndpointRedirect(redirect, []*http.Request{{}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "https")
+}

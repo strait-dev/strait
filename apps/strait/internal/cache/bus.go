@@ -120,7 +120,7 @@ func (b *Bus) PublishInvalidations(ctx context.Context, stale []domain.CacheInva
 		for _, entry := range stale {
 			recordCacheFailOpen(ctx, entry.Namespace, "cachebus_publish")
 		}
-		return nil
+		return fmt.Errorf("publish cachebus invalidations: %w", err)
 	}
 	for _, entry := range stale {
 		recordCacheBusEvent(ctx, string(BusActionInvalidate), entry.Namespace, "publish", sentAt)
@@ -319,7 +319,7 @@ func (b *Bus) publish(ctx context.Context, msg BusMessage) error {
 			"error", err,
 		)
 		recordCacheFailOpen(ctx, msg.Namespace, "cachebus_publish")
-		return nil
+		return fmt.Errorf("publish cachebus %s: %w", msg.Action, err)
 	}
 	recordCacheBusEvent(ctx, string(msg.Action), msg.Namespace, "publish", msg.SentAt)
 	return nil

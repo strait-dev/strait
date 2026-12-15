@@ -212,7 +212,7 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		"cron":         wf.Cron,
 	})
 
-	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: candidateSteps}}, nil
+	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: redactedPipelineSteps(candidateSteps)}}, nil
 }
 
 type GetPipelineInput struct {
@@ -237,7 +237,7 @@ func (s *Server) handleGetPipeline(ctx context.Context, input *GetPipelineInput)
 		return nil, internalError("failed to list pipeline steps", err)
 	}
 
-	return &GetPipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: steps}}, nil
+	return &GetPipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
 }
 
 type ListPipelinesInput struct {
@@ -330,7 +330,7 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 			return nil, internalError("failed to list pipeline steps", err)
 		}
 		wf.UpdatedBy = state.before.UpdatedBy
-		return &UpdatePipelineOutput{Body: updatePipelineResponseBody{Pipeline: wf, Steps: steps}}, nil
+		return &UpdatePipelineOutput{Body: updatePipelineResponseBody{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
 	}
 	if err := s.persistPipelineUpdate(ctx, state, req); err != nil {
 		return nil, err
@@ -570,7 +570,7 @@ func (s *Server) updatedPipelineResponse(ctx context.Context, state *updatePipel
 		return updatePipelineResponseBody{}, internalError("failed to list pipeline steps", err)
 	}
 
-	resp := updatePipelineResponseBody{Pipeline: wf, Steps: steps}
+	resp := updatePipelineResponseBody{Pipeline: wf, Steps: redactedPipelineSteps(steps)}
 	s.emitPipelineUpdatedAudit(ctx, state, req, &resp)
 	return resp, nil
 }
@@ -718,6 +718,9 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 		}
 		if errors.Is(err, pipelines.ErrNoSteps) {
 			return nil, huma.Error409Conflict("pipeline has no steps")
+		}
+		if errors.Is(err, domain.ErrPipelinePolicyViolation) {
+			return nil, huma.Error409Conflict(err.Error())
 		}
 		return nil, internalError("failed to trigger pipeline", fmt.Errorf("pipeline %s: %w", pipelineID, err))
 	}
@@ -987,6 +990,9 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 	if err := s.requireStepsEnvironment(ctx, sourceSteps); err != nil {
 		return nil, err
 	}
+	if err := s.validatePipelinePolicy(ctx, newWf.ProjectID, sourceSteps); err != nil {
+		return nil, pipelinePolicyError(err, http.StatusBadRequest)
+	}
 	// The source may predate the project's minimum interval.
 	if err := s.checkProjectScheduleInterval(ctx, newWf.ProjectID, newWf.Cron); err != nil {
 		return nil, err
@@ -1009,7 +1015,7 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 		fieldStepCount:       len(newSteps),
 	})
 
-	return &ClonePipelineOutput{Body: pipelineResponse{Pipeline: newWf, Steps: newSteps}}, nil
+	return &ClonePipelineOutput{Body: pipelineResponse{Pipeline: newWf, Steps: redactedPipelineSteps(newSteps)}}, nil
 }
 
 type GetActiveVersionsInput struct {

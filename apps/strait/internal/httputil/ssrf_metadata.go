@@ -53,6 +53,20 @@ var nat64LocalUseOffsets = [...][net.IPv4len]int{
 	{12, 13, 14, 15},
 }
 
+// nat64LocalUseIPv4s returns every IPv4 address ip can carry under an RFC 6052
+// embedding in the local-use NAT64 block 64:ff9b:1::/48. The network fixes the
+// prefix length, so every offset is a possible reading of the same address.
+func nat64LocalUseIPv4s(ip net.IP) []net.IP {
+	if len(ip) != net.IPv6len || !nat64LocalUseNet.Contains(ip) {
+		return nil
+	}
+	v4s := make([]net.IP, 0, len(nat64LocalUseOffsets))
+	for _, at := range nat64LocalUseOffsets {
+		v4s = append(v4s, net.IPv4(ip[at[0]], ip[at[1]], ip[at[2]], ip[at[3]]))
+	}
+	return v4s
+}
+
 // isMetadataIP reports whether ip is a metadata or link-local address, written
 // plainly or inside an IPv6 form that carries an IPv4 address.
 func isMetadataIP(ip net.IP) bool {
@@ -65,11 +79,8 @@ func isMetadataIP(ip net.IP) bool {
 	if v4 := embeddedIPv4(ip); v4 != nil && isMetadataIP(v4) {
 		return true
 	}
-	if !nat64LocalUseNet.Contains(ip) {
-		return false
-	}
-	for _, at := range nat64LocalUseOffsets {
-		if inNets(metadataNets, net.IPv4(ip[at[0]], ip[at[1]], ip[at[2]], ip[at[3]])) {
+	for _, v4 := range nat64LocalUseIPv4s(ip) {
+		if inNets(metadataNets, v4) {
 			return true
 		}
 	}

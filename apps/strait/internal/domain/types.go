@@ -1722,6 +1722,8 @@ type Worker struct {
 	GatewayID string `json:"-"`
 	// RegistrationID names the registration that writes the row, a UUID, "" for none.
 	RegistrationID string `json:"-"`
+	// APIKeyID is the API key that owns the live stream of the worker, a UUID, "" for unknown.
+	APIKeyID string `json:"-"`
 	// StreamLeaseExpiresAt is when the lease of the worker's stream ends. RegisterWorker keeps the
 	// stored lease when it is nil.
 	StreamLeaseExpiresAt *time.Time   `json:"-"`

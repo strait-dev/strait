@@ -271,3 +271,40 @@ func TestSessionAdmission(t *testing.T) {
 		assert.Zero(t, lockout.failures)
 	})
 }
+
+type scopedSessionStore struct {
+	sessionStore
+
+	ctxs []context.Context
+}
+
+func (s *scopedSessionStore) GetOrgMembership(ctx context.Context, scope store.ProjectScope, userID string) (domain.OrgMembership, error) {
+	s.ctxs = append(s.ctxs, ctx)
+	return s.sessionStore.GetOrgMembership(ctx, scope, userID)
+}
+
+func (s *scopedSessionStore) GetMemberRoleScoped(ctx context.Context, scope store.ProjectScope, userID string) (*domain.ProjectMemberRole, error) {
+	s.ctxs = append(s.ctxs, ctx)
+	return s.sessionStore.GetMemberRoleScoped(ctx, scope, userID)
+}
+
+// TestSessionAdmissionScopesProjectLookups_REST_ACC ensures the role lookup
+// carries the project scope before the request scope is applied, so forced RLS
+// can see the membership row.
+func TestSessionAdmissionScopesProjectLookups(t *testing.T) {
+	t.Parallel()
+	issuer := newTestIssuer(t)
+	token := issuer.sign(t, "key-1", sessionClaims("user-1", "session-1", time.Now()))
+	state := &scopedSessionStore{sessionStore: memberOfTestOrg()}
+	authenticator := access.SessionAuthenticator{Verifier: issuer.verifier(), Store: state, Lockout: &openLockout{}}
+
+	actor, _, err := authenticator.Authenticate(context.Background(), "10.0.0.1", token, testProject)
+	require.NoError(t, err)
+	assert.Equal(t, "role-1", actor.RoleID)
+	require.Len(t, state.ctxs, 2)
+	for _, ctx := range state.ctxs {
+		project, ok := store.ScopedProject(ctx)
+		require.True(t, ok, "auth lookup must carry a project scope")
+		assert.Equal(t, testProject, project)
+	}
+}

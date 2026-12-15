@@ -122,6 +122,8 @@ An API key scoped to one environment is held to that environment when it starts,
 
 A pipeline created by an environment-scoped key is pinned to that environment, and so are its runs. A key of another environment cannot see or change a pinned pipeline or run.
 
+An environment-scoped key cannot be created with project-wide administrative scopes (`api-keys:manage`, `rbac:manage`, `projects:manage`, or `*`). Routes that manage project-wide roles, members, OIDC mappings, resource, tag, and pipeline policies, organization API key listings, job groups, analytics, log drains, event sources, audit logs, and audit exports require a project-wide key.
+
 Whether a key may start or change a pipeline also depends on the jobs it can run, pinned or not. A pipeline is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-pipelines, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
 
 Starting or changing a pipeline that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key. A key can still read such a pipeline when it is pinned to the key's environment.

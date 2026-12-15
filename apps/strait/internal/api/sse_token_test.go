@@ -575,6 +575,25 @@ func FuzzParseSSEToken(f *testing.F) {
 	})
 }
 
+func TestParseSSEToken_RequiresHS256AndExpiry(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, nil, nil)
+	now := time.Now()
+
+	otherMAC, err := jwt.NewWithClaims(jwt.SigningMethodHS512, SSETokenClaims{
+		Issuer: sseTokenIssuer, Subject: "proj-1", ProjectID: "proj-1",
+		ExpiresAt: jwt.NewNumericDate(now.Add(5 * time.Minute)),
+	}).SignedString([]byte(srv.config.JWTSigningKey))
+	require.NoError(t, err)
+	assert.Nil(t, srv.parseSSEToken(otherMAC))
+
+	noExpiry, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"iss": sseTokenIssuer, "sub": "proj-1", "pid": "proj-1",
+	}).SignedString([]byte(srv.config.JWTSigningKey))
+	require.NoError(t, err)
+	assert.Nil(t, srv.parseSSEToken(noExpiry))
+}
+
 // WRK-013: the tokens of the worker plane are signed with the same key. None of
 // them opens an SSE stream.
 func TestParseSSEToken_RefusesAConnectionToken(t *testing.T) {

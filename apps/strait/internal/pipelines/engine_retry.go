@@ -238,6 +238,9 @@ func (e *PipelineEngine) retryRun(
 	if err := ValidateDAG(steps); err != nil {
 		return nil, fmt.Errorf("validate pipeline dag: %w", err)
 	}
+	if err := e.checkPipelinePolicy(ctx, origRun.ProjectID, steps); err != nil {
+		return nil, err
+	}
 
 	origStepRuns, err := e.store.ListStepRunsByPipelineRunScoped(ctx, scope, originalRunID, maxStepRunsListed, nil)
 	if err != nil {

@@ -126,6 +126,20 @@ func TestValidateSignature_StripeV1(t *testing.T) {
 		err := ValidateSignature("stripe-v1", secret, body, header)
 		require.NoError(t, err)
 	})
+
+	t.Run("replay material is independent of header order and ignored parts", func(t *testing.T) {
+		t.Parallel()
+		sig := signStripe(ts, body)
+		valid := fmt.Sprintf("t=%s,v1=%s", ts, sig)
+		reordered := fmt.Sprintf("x=ignored,v1=%s,v1=deadbeef,t=%s", sig, ts)
+
+		first, err := ValidateSignatureForReplay("stripe-v1", secret, body, valid)
+		require.NoError(t, err)
+		second, err := ValidateSignatureForReplay("stripe-v1", secret, body, reordered)
+		require.NoError(t, err)
+		require.Equal(t, first, second)
+		require.Equal(t, fmt.Sprintf("t=%s,v1=%s", ts, sig), first)
+	})
 }
 
 func TestValidateSignature_GitHubSHA256(t *testing.T) {

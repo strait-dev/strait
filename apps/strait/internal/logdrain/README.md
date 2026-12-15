@@ -18,6 +18,8 @@ hands it. `cmd/strait` runs both in `engine` and `all` mode.
   private and loopback endpoint is refused, at registration and again on every dial.
 - `DrainStore`: claim, read, pin, advance, defer, and sweep. Every write names the claim's lease
   token and does nothing without it.
+- `IsProtectedHeader(name)`: reports whether a drain's custom auth header is one Strait owns and
+  refuses to let user configuration override.
 
 Delivery is at least once, in feed order, with one request in flight per drain across all nodes.
 

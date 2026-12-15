@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -283,7 +284,7 @@ func (r *Reaper) notifyRotationWebhookRequest(ctx context.Context, webhook apiKe
 		return err
 	}
 	deliveryID := uuid.Must(uuid.NewV7()).String()
-	timestamp := time.Now().UTC().Format(time.RFC3339)
+	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	if err := straitcrypto.SignWebhookRequest(req, signingSecret, payload, deliveryID, timestamp); err != nil {
 		return fmt.Errorf("sign rotation webhook request: %w", err)
 	}

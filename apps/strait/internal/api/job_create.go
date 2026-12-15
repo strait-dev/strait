@@ -80,7 +80,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		fieldEnabled:       job.Enabled,
 	})
 
-	return &CreateJobOutput{Body: job}, nil
+	return &CreateJobOutput{Body: redactedJob(job)}, nil
 }
 
 // createJob validates, admits and stores one job. It is the one way a create

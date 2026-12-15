@@ -52,7 +52,12 @@ func ParseRunToken(key, token string, now func() time.Time) (*RunTokenClaims, er
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
 		return []byte(key), nil
-	}, jwt.WithExpirationRequired(), jwt.WithIssuer(domain.RunTokenIssuer), jwt.WithTimeFunc(now))
+	},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(domain.RunTokenIssuer),
+		jwt.WithTimeFunc(now),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("parse run token: %w", err)
 	}

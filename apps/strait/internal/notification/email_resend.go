@@ -41,6 +41,8 @@ type ResendClient struct {
 	http    *http.Client
 }
 
+var _ EmailClient = (*ResendClient)(nil)
+
 // ResendOption customizes a ResendClient.
 type ResendOption func(*ResendClient)
 

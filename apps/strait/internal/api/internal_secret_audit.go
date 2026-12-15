@@ -116,8 +116,11 @@ func (s *Server) emitInternalSecretBypassAudit(ctx context.Context, gate, handle
 	})
 }
 
+// auditContextWithProject puts projectID on the context so an audit event names
+// that project even when the caller's own project is already set. Callers that
+// only want a fallback for a projectless request use auditContextInOrg.
 func auditContextWithProject(ctx context.Context, projectID string) context.Context {
-	if projectID == "" || projectIDFromContext(ctx) != "" {
+	if projectID == "" {
 		return ctx
 	}
 	return context.WithValue(ctx, ctxProjectIDKey, projectID)

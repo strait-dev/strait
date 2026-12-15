@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"testing/quick"
@@ -69,29 +68,24 @@ func TestSanitizeQueryRedactsExpandedKeys_REST153(t *testing.T) {
 
 func TestShouldLogRequest_AlwaysLogsErrorsAndSamplesSuccess_REST154(t *testing.T) {
 	t.Parallel()
-	require.True(t, shouldLogRequest(500, ""))
-	require.True(t, shouldLogRequest(404, ""))
-	require.False(t, shouldLogRequest(200, ""))
+	srv := &Server{}
+	require.True(t, srv.shouldLogRequest(500))
+	require.True(t, srv.shouldLogRequest(404))
 
-	var sampled string
-	for i := range successRequestLogSampleModulo * 4 {
-		candidate := fmt.Sprintf("req-%d", i)
-		if shouldLogRequest(200, candidate) {
-			sampled = candidate
-			break
+	logged := 0
+	for range successRequestLogSampleModulo * 4 {
+		if srv.shouldLogRequest(200) {
+			logged++
 		}
 	}
-	require.NotEmpty(t,
-		sampled,
-	)
-	require.True(t, shouldLogRequest(200, sampled))
+	require.Equal(t, 4, logged, "one in every sample window is logged")
 }
 
 func BenchmarkShouldLogRequestSuccess(b *testing.B) {
-	requestID := "req-benchmark"
+	srv := &Server{}
 	b.ReportAllocs()
 	for b.Loop() {
-		_ = shouldLogRequest(200, requestID)
+		_ = srv.shouldLogRequest(200)
 	}
 }
 

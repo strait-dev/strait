@@ -146,8 +146,17 @@ func (e *PipelineEngine) holdAtCostGate(
 		return false, err
 	}
 	estimate, err := e.store.GetJobCostEstimateScoped(ctx, scope, step.JobID)
-	if err != nil || estimate == nil || estimate.AvgCostMicrousd <= step.CostGateThresholdMicrousd {
-		return false, nil //nolint:nilerr // a job whose cost cannot be estimated passes the gate
+	if err != nil {
+		e.logger.WarnContext(ctx, "cost gate estimate failed; passing the gate",
+			"workflow_run_id", wfRun.ID,
+			"step_ref", step.StepRef,
+			"job_id", step.JobID,
+			"error", err,
+		)
+		return false, nil
+	}
+	if estimate == nil || estimate.AvgCostMicrousd <= step.CostGateThresholdMicrousd {
+		return false, nil
 	}
 	approved, err := e.approvals.StepApproved(ctx, e.queries, scope, wfRun.ID, stepRun.ID)
 	if err != nil || approved {

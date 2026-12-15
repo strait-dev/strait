@@ -54,6 +54,10 @@ Other changes to account for:
 - `strait_dispatch_duration_seconds`, `strait_queue_visibility_timeout_expirations_total`, `strait_queue_concurrency_utilization`, and `strait_endpoint_health_score` are removed. None of them was ever recorded. Use `strait_worker_dispatch_duration_seconds` for dispatch latency and `strait_queue_heartbeat_reclaims_total` for runs taken from a worker that went quiet.
 - `strait_queue_dequeue_scan_rows`, `strait_queue_masked_rows_pending`, `strait_analytics_query_duration_seconds`, `strait_bulk_operations_total`, and `strait_bulk_items_processed_total` are removed. None of them was ever recorded. Request traces, which are named by route, show each analytics and bulk call.
 - `strait_queue_notify_degraded_duration_seconds` and `strait_notification_delivery_failures_total` were declared before and are now recorded.
+- `strait_http_request_duration_seconds` carries `method`, `route` (the bounded chi route pattern, or
+  `unmatched`), and `status`, so latency and error rate can be read per endpoint.
+- `strait_queue_health_sample_failures_total{sample,stage}` counts failed queue health samples; a
+  non-zero rate means the queue gauges may hold their last value.
 - No metric carries a project, job, run, pipeline, step, or webhook host label. Use traces and logs to find the one behind a series.
 
 ## OpenTelemetry traces
@@ -64,7 +68,11 @@ Other changes to account for:
 | `OTLP_METRIC_ENDPOINT` | Reserved. Metrics are not pushed over OTLP; scrape `/metrics` instead. |
 | `OTLP_METRIC_ENABLED` | Reserved. Has no effect. |
 
-Strait emits one span per HTTP request, per dequeued run, and per pipeline step. Spans propagate `trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be followed into the others.
+Strait emits one span per HTTP request, per dequeued run, and per pipeline step. Spans propagate
+`trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be
+followed into the others. Failed queue claims and enqueues, worker failures and timeouts, outbox
+delivery, webhook claims, log drain delivery, and dispatch calls record the error and error status
+on their span, so they are exported even when the trace was not sampled.
 
 ## Pyroscope profiling
 

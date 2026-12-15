@@ -16,8 +16,6 @@ import type { Session } from "@/routes/__root";
 
 type IdentifyUserOptions = {
   userId: string;
-  email: string;
-  name?: string | null;
   organizationId?: string | null;
   organizationName?: string | null;
 };
@@ -27,13 +25,7 @@ export const useAnalytics = () => {
   const identifiedRef = useRef<string | null>(null);
 
   const identifyUser = useCallback(
-    ({
-      userId,
-      email,
-      name,
-      organizationId,
-      organizationName,
-    }: IdentifyUserOptions) => {
+    ({ userId, organizationId, organizationName }: IdentifyUserOptions) => {
       if (!(posthog && userId)) {
         return;
       }
@@ -43,8 +35,6 @@ export const useAnalytics = () => {
       }
 
       posthog.identify(userId, {
-        email,
-        name: name || undefined,
         organization_id: organizationId || undefined,
       });
 
@@ -72,8 +62,6 @@ export const useAnalytics = () => {
 
       identifyUser({
         userId: session.user.id,
-        email: session.user.email,
-        name: session.user.name,
         organizationId: session.user.defaultOrganizationId,
         organizationName: options?.organizationName,
       });

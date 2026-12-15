@@ -31,7 +31,7 @@ func (q *Queries) CreateAuditEventDeadletter(ctx context.Context, ev *domain.Aud
 	if ev.ID == "" {
 		ev.ID = uuid.Must(uuid.NewV7()).String()
 	}
-	details := ev.Details
+	details := RedactAuditDetails(ev.Details)
 	if len(details) == 0 {
 		details = json.RawMessage(`{}`)
 	}
@@ -371,7 +371,7 @@ func (q *Queries) DeleteAuditEventDeadletter(ctx context.Context, id, projectID 
 		return fmt.Errorf("delete audit deadletter: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("delete audit deadletter: no row matched id=%s project_id=%s", id, projectID)
+		return fmt.Errorf("delete audit deadletter: no row matched id=%q project_id=%q", id, projectID)
 	}
 	return nil
 }
@@ -548,7 +548,7 @@ func (q *Queries) MarkAuditDeadletterReclaimed(ctx context.Context, dlqID, newEv
 		return fmt.Errorf("mark audit deadletter reclaimed: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("mark audit deadletter reclaimed: no row matched id=%s", dlqID)
+		return fmt.Errorf("mark audit deadletter reclaimed: no row matched id=%q", dlqID)
 	}
 	return nil
 }

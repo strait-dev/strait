@@ -112,5 +112,5 @@ func (s *Server) handleListOrgJobs(ctx context.Context, input *ListOrgJobsInput)
 	if err != nil {
 		return nil, internalError("failed to list jobs", err)
 	}
-	return &ListOrgJobsOutput{Body: paginatedResult(jobs, limit, func(job domain.Job) string { return rowCursor(job.CreatedAt, job.ID) })}, nil
+	return &ListOrgJobsOutput{Body: paginatedResult(redactedJobs(jobs), limit, func(job domain.Job) string { return rowCursor(job.CreatedAt, job.ID) })}, nil
 }

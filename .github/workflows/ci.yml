@@ -56,6 +56,18 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      # The planner decides what runs, so it must be the default branch's code,
+      # not the pull request's copy of it.
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .trusted-ci
+          persist-credentials: false
+          sparse-checkout: |
+            apps/strait/cmd/ciplan
+            apps/strait/cmd/testtimings
+            .github
+
       - uses: $/.github/actions/setup-go
         with:
           cache: none
@@ -65,6 +77,11 @@ jobs:
         working-directory: apps/strait
         run: |
           set -euo pipefail
+          rm -rf cmd/ciplan cmd/testtimings
+          cp -R ../../.trusted-ci/apps/strait/cmd/ciplan cmd/ciplan
+          cp -R ../../.trusted-ci/apps/strait/cmd/testtimings cmd/testtimings
+          cp ../../.trusted-ci/.github/crash-shards.json ../../.github/crash-shards.json
+          cp ../../.trusted-ci/.github/test-timings.json ../../.github/test-timings.json
           timings=../../.github/test-timings.json
           packages="$(go run ./cmd/ciplan integration-packages)"
           mapfile -t packages <<<"$packages"
@@ -168,14 +185,16 @@ jobs:
     with:
       checks: ${{ toJSON(fromJSON(needs.plan.outputs.plan).checks) }}
     secrets:
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      # Pull request code must not receive the remote cache token.
+      TURBO_TOKEN: ${{ github.event_name != 'pull_request' && secrets.TURBO_TOKEN || '' }}
 
   go-lint:
     needs: plan
     if: ${{ fromJSON(needs.plan.outputs.plan).run['go-lint'] }}
     uses: $/.github/workflows/lint.yml
     secrets:
-      V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }} # coveragecheck
+      # Pull request code must not receive the private plan token.
+      V2_PLAN_TOKEN: ${{ github.event_name != 'pull_request' && secrets.V2_PLAN_TOKEN || '' }} # coveragecheck
 
   go-security:
     needs: plan
@@ -303,6 +322,9 @@ jobs:
       - if: ${{ always() && env.IGNORED_EVENT != 'true' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          # The gate decides whether planned jobs succeeded, so it runs the
+          # default branch's code rather than the pull request's.
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
       # ciplan imports the standard library only, so the gate needs no caches.

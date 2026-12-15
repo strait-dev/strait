@@ -34,6 +34,7 @@ func TestDUR315_ShutdownReportsAFinalExportTheLoopMade(t *testing.T) {
 		require.Error(t, err, "the loop's failed final export reaches the caller of Shutdown")
 		assert.Positive(t, p.ExportErrors())
 		assert.Equal(t, int64(10), p.DroppedSpans())
+		assert.Equal(t, err, p.Shutdown(context.Background()), "a later Shutdown reports the first result")
 	})
 
 	t.Run("DUR-315 a failed export counts its dropped spans before it counts the error", func(t *testing.T) {

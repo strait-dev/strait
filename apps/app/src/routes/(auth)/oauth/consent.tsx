@@ -199,19 +199,6 @@ async function handleConsentSubmit(opts: {
       window.location.href = (result as { url: string }).url;
       return;
     }
-
-    if (!opts.accept && opts.redirectUri) {
-      const url = new URL(opts.redirectUri);
-      url.searchParams.set("error", "access_denied");
-      url.searchParams.set(
-        "error_description",
-        "The user denied the authorization request"
-      );
-      if (opts.state) {
-        url.searchParams.set("state", opts.state);
-      }
-      window.location.href = url.toString();
-    }
   } catch (err) {
     captureException(err, {
       tags: { feature: "oauth", action: "consent_submit" },

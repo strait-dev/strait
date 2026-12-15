@@ -42,7 +42,7 @@ func (e *Executor) recordTerminalRunCost(ctx context.Context, job *domain.Job, r
 	// cancellation. It runs under a limit of its own, held to the run's project.
 	costCtx := store.ProjectScopedContext(context.WithoutCancel(ctx), job.ProjectID)
 	workerMode := job.ExecutionMode == domain.ExecutionModeWorker
-	e.costRecordWG.Go(costCtx, "run cost record", func() {
+	if !e.costRecordWG.Go(costCtx, "run cost record", func() {
 		bounded, cancel := context.WithTimeout(costCtx, runCostTimeout)
 		defer cancel()
 		if err := e.runCostRecorder.RecordRunCost(bounded, job.ProjectID, run.ID, workerMode); err != nil {
@@ -53,5 +53,11 @@ func (e *Executor) recordTerminalRunCost(ctx context.Context, job *domain.Job, r
 				"error", err,
 			)
 		}
-	})
+	}) {
+		e.logger.Error("run cost record dropped: after-run queue full",
+			"run_id", run.ID,
+			"project_id", job.ProjectID,
+			"execution_mode", job.ExecutionMode,
+		)
+	}
 }

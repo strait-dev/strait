@@ -60,7 +60,7 @@ const (
 	shutdownGrace = 10 * time.Second
 )
 
-const deliveryLeaseDuration time.Duration = 120_000_000_000
+const deliveryLeaseDuration time.Duration = 2 * time.Minute
 
 const (
 	// notificationWorkerConcurrent is how many deliveries one node sends at a

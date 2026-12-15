@@ -407,6 +407,9 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, pipelineRunID, ste
 	if !isPendingOrWaitingStepStatus(stepRun.Status) {
 		return refuseStep("cannot force-complete step in %s status", stepRun.Status)
 	}
+	if wc.stepByRef[stepRef].StepType == domain.PipelineStepTypeApproval {
+		return refuseStep("cannot force-complete approval step %s; approve it instead", stepRef)
+	}
 
 	now := time.Now()
 	if err := s.cancelStepApproval(ctx, wc.run, stepRun, approvals.ReasonStepCompleted); err != nil {

@@ -1645,7 +1645,7 @@ func TestHandleCloneJob_Success(t *testing.T) {
 	}, domain.Job{
 		Name:        "Cloned Job",
 		Slug:        "cloned-job",
-		EndpointURL: sourceJob.EndpointURL,
+		EndpointURL: "https://example.com",
 		MaxAttempts: sourceJob.MaxAttempts,
 		TimeoutSecs: sourceJob.TimeoutSecs,
 		RunTTLSecs:  sourceJob.RunTTLSecs,

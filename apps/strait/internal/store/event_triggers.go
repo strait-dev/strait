@@ -275,7 +275,7 @@ func (q *Queries) UpdateEventTriggerStatus(
 		return fmt.Errorf("update event trigger status: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
+		return fmt.Errorf("%w: %q", ErrEventTriggerNotFound, id)
 	}
 
 	return nil
@@ -373,11 +373,11 @@ func (q *Queries) moveEventTrigger(
 	var actual string
 	if err := q.db.QueryRow(ctx, current, append([]any{id}, tenant...)...).Scan(&actual); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
+			return fmt.Errorf("%w: %q", ErrEventTriggerNotFound, id)
 		}
 		return fmt.Errorf("read event trigger status after conflict: %w", err)
 	}
-	return fmt.Errorf("%w: event trigger %s from %s actual %s", ErrEventTriggerConflict, id, from, actual)
+	return fmt.Errorf("%w: event trigger %q from %s actual %s", ErrEventTriggerConflict, id, from, actual)
 }
 
 // ListEventTriggersByProjectScoped returns the event triggers of the project, optionally filtered by
@@ -548,7 +548,7 @@ func (q *Queries) UpdateEventTriggerNotifyStatus(ctx context.Context, id, notify
 		return fmt.Errorf("update event trigger notify status: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: %s", ErrEventTriggerNotFound, id)
+		return fmt.Errorf("%w: %q", ErrEventTriggerNotFound, id)
 	}
 	return nil
 }

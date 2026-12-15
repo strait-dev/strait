@@ -325,8 +325,9 @@ func TestReactDoctorKeepsToTheDashboard(t *testing.T) {
 		for _, m := range granted {
 			writes = append(writes, m[1])
 		}
-		assert.Equal(t, []string{"pull-requests", "statuses"}, writes)
+		assert.Empty(t, writes, "the workflow runs PR-controlled code with read-only permissions")
 		assert.Contains(t, doctor, "\npermissions:\n  contents: read\n\n")
+		assert.Contains(t, doctor, "\n      pull-requests: read\n")
 	})
 }
 
@@ -369,7 +370,7 @@ func TestTheCoverageCheckKeepsThePlanPrivate(t *testing.T) {
 		assert.NotContains(t, jobs["golangci"], "strait-v2-plan")
 		assert.Contains(t, jobs["build"], "go run ./cmd/coveragecheck -redact ")
 		assert.NotContains(t, jobs["build"], "setup-js")
-		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }} # coveragecheck\n")
+		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "V2_PLAN_TOKEN: ${{ github.event_name != 'pull_request' && secrets.V2_PLAN_TOKEN || '' }} # coveragecheck\n")
 	})
 
 	var workflow struct {

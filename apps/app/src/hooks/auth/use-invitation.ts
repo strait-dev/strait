@@ -6,11 +6,14 @@ import {
 } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
+import * as z from "zod/v4";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
 import { getAuth } from "@/lib/auth.server";
 import { authClient } from "@/lib/auth-client";
+import { authMiddleware } from "@/middlewares/auth";
+import { requireOrgRole } from "@/middlewares/require-access";
 
 export type InvitationData = {
   id: string;
@@ -57,8 +60,12 @@ const mapInvitation = (invitation: {
 });
 
 const listInvitationsServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: InvitationParams) => data)
-  .handler(async ({ data }) => {
+  .inputValidator((data: InvitationParams) =>
+    z.object({ organizationId: z.string().min(1) }).parse(data)
+  )
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    await requireOrgRole(context.user.id, data.organizationId, "admin");
     const headers = getRequestHeaders();
     const invitations = await (await getAuth()).api.listInvitations({
       query: { organizationId: data.organizationId },
@@ -74,9 +81,17 @@ const listInvitationsServerFn = createServerFn({ method: "GET" })
 const createInvitationServerFn = createServerFn({ method: "POST" })
   .inputValidator(
     (data: { email: string; role: InvitationRole; organizationId: string }) =>
-      data
+      z
+        .object({
+          email: z.string().email(),
+          role: z.enum(["member", "admin", "owner"]),
+          organizationId: z.string().min(1),
+        })
+        .parse(data)
   )
-  .handler(async ({ data }) => {
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    await requireOrgRole(context.user.id, data.organizationId, "admin");
     const headers = getRequestHeaders();
     const invitation = await (await getAuth()).api.createInvitation({
       body: {
@@ -91,7 +106,10 @@ const createInvitationServerFn = createServerFn({ method: "POST" })
   });
 
 const cancelInvitationServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { invitationId: string }) => data)
+  .inputValidator((data: { invitationId: string }) =>
+    z.object({ invitationId: z.string().min(1) }).parse(data)
+  )
+  .middleware([authMiddleware])
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
     await (await getAuth()).api.cancelInvitation({

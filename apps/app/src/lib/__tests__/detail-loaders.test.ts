@@ -55,6 +55,11 @@ vi.mock("@/middlewares/require-access", () => ({
   requireActiveProjectAccess: vi.fn(),
   requireActiveProjectAdmin: vi.fn(),
 }));
+vi.mock("@/middlewares/require-project-scope", () => ({
+  requireActiveProjectScope: vi.fn().mockResolvedValue("project-1"),
+  requireProjectMembership: vi.fn(),
+  requireProjectScope: vi.fn(),
+}));
 
 const ENTITY_ID = "0190c7b2-0000-7000-8000-00000000dead";
 

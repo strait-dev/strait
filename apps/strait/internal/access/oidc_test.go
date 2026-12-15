@@ -154,3 +154,42 @@ func TestMachineClaimMapping(t *testing.T) {
 		require.ErrorIs(t, err, access.ErrUnavailable)
 	})
 }
+
+type scopedClaimMappings struct {
+	claimMappings
+
+	ctxs []context.Context
+}
+
+func (m *scopedClaimMappings) ListOIDCClaimMappings(ctx context.Context, scope store.ProjectScope) ([]domain.OIDCClaimMapping, error) {
+	m.ctxs = append(m.ctxs, ctx)
+	return m.claimMappings.ListOIDCClaimMappings(ctx, scope)
+}
+
+func (m *scopedClaimMappings) HasOrgMembershipRecord(ctx context.Context, scope store.ProjectScope, userID string) (bool, error) {
+	m.ctxs = append(m.ctxs, ctx)
+	return m.claimMappings.HasOrgMembershipRecord(ctx, scope, userID)
+}
+
+// TestAuthenticateMachineScopesMappingLookups pins the project scope on the
+// mapping and membership lookups before the final request scope exists.
+func TestAuthenticateMachineScopesMappingLookups(t *testing.T) {
+	t.Parallel()
+	rows := []domain.OIDCClaimMapping{
+		claimMapping("azp", "deploy-bot", nil, []string{domain.ScopeJobsRead}),
+	}
+	mappings := &scopedClaimMappings{}
+	mappings.rows = rows
+
+	actor, err := access.AuthenticateMachine(t.Context(), mappings, access.MachineToken{
+		Subject: "client-1", Claims: map[string]any{"azp": "deploy-bot"},
+	}, testProject)
+	require.NoError(t, err)
+	assert.Equal(t, testProject, actor.ProjectID)
+	require.Len(t, mappings.ctxs, 2)
+	for _, ctx := range mappings.ctxs {
+		project, ok := store.ScopedProject(ctx)
+		require.True(t, ok, "machine mapping lookup must carry a project scope")
+		assert.Equal(t, testProject, project)
+	}
+}

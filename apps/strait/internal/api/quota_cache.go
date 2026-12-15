@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -147,14 +148,17 @@ func (c *quotaCache) InvalidateWithVersionContext(ctx context.Context, projectID
 	if ctx == nil {
 		ctx = cacheMetricsContext
 	}
-	_ = c.inner.StrongInvalidate(
+	if err := c.inner.StrongInvalidate(
 		ctx,
 		strongCachePolicy(quotaCacheNamespace),
 		projectID,
 		projectID,
 		cacheVersionBarrier(version),
 		c.bus,
-	)
+	); err != nil {
+		slog.Error("quota cache: invalidation incomplete",
+			fieldProjectID, projectID, fieldError, err)
+	}
 }
 
 func (c *quotaCache) cacheEnabled() bool {

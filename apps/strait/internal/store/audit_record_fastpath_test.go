@@ -33,14 +33,55 @@ func referenceRedact(value any, found map[string]struct{}) (any, bool) {
 		}
 		return out, out != v
 	case map[string]any:
-		var out map[string]any
-		for key, child := range v {
-			if redacted, changed := referenceRedact(child, found); changed {
-				if out == nil {
-					out = maps.Clone(v)
+		keys := slices.Sorted(maps.Keys(v))
+		redactedKeys := make(map[string]string, len(keys))
+		reserved := make(map[string]struct{}, len(keys))
+		keyChanged := false
+		for _, key := range keys {
+			out := key
+			for _, shape := range recordSecretShapes {
+				if shape.Pattern.MatchString(out) {
+					found[shape.Name] = struct{}{}
+					out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
 				}
-				out[key] = redacted
 			}
+			redactedKeys[key] = out
+			if out != key {
+				keyChanged = true
+			} else {
+				reserved[key] = struct{}{}
+			}
+		}
+		var out map[string]any
+		if keyChanged {
+			out = make(map[string]any, len(v))
+		}
+		for _, key := range keys {
+			redacted, changed := referenceRedact(v[key], found)
+			rk := redactedKeys[key]
+			if rk == key && !changed {
+				if out != nil {
+					out[key] = v[key]
+				}
+				continue
+			}
+			if out == nil {
+				out = maps.Clone(v)
+			}
+			if rk == key {
+				out[key] = redacted
+				continue
+			}
+			delete(out, key)
+			candidate := rk
+			for n := 2; ; n++ {
+				if _, taken := reserved[candidate]; !taken {
+					break
+				}
+				candidate = fmt.Sprintf("%s#%d", rk, n)
+			}
+			reserved[candidate] = struct{}{}
+			out[candidate] = redacted
 		}
 		if out == nil {
 			return v, false
@@ -145,16 +186,17 @@ func requireSamePreparedData(t *testing.T, details string, hidden []string) {
 }
 
 var secretShapeSamples = map[string]string{
-	"stripe_secret_key":      "sk_live_" + strings.Repeat("a", 16),
-	"webhook_signing_secret": "whsec_" + strings.Repeat("b", 16),
-	"github_personal_token":  "ghp_" + strings.Repeat("c", 20),
-	"slack_bot_token":        "xoxb-" + strings.Repeat("d", 20),
-	"jwt_like":               "eyJhbGciOiJIUzI1NiJ9aaaa." + strings.Repeat("e", 12) + "." + strings.Repeat("f", 12),
-	"aws_access_key":         "AKIA" + strings.Repeat("A", 16),
-	"google_api_key":         "AIza" + strings.Repeat("g", 35),
-	"bearer_token":           "Bearer " + strings.Repeat("h", 20),
-	"private_key_block":      "-----BEGIN RSA PRIVATE KEY-----",
-	"strait_api_key_raw":     "strait_" + strings.Repeat("a", 40),
+	"stripe_secret_key":       "sk_live_" + strings.Repeat("a", 16),
+	"webhook_signing_secret":  "whsec_" + strings.Repeat("b", 16),
+	"github_personal_token":   "ghp_" + strings.Repeat("c", 20),
+	"slack_bot_token":         "xoxb-" + strings.Repeat("d", 20),
+	"jwt_like":                "eyJhbGciOiJIUzI1NiJ9aaaa." + strings.Repeat("e", 12) + "." + strings.Repeat("f", 12),
+	"aws_access_key":          "AKIA" + strings.Repeat("A", 16),
+	"google_api_key":          "AIza" + strings.Repeat("g", 35),
+	"bearer_token":            "Bearer " + strings.Repeat("h", 20),
+	"private_key_block":       "-----BEGIN RSA PRIVATE KEY-----",
+	"strait_api_key_raw":      "strait_" + strings.Repeat("a", 40),
+	"endpoint_signing_secret": "esec_" + strings.Repeat("a", 64),
 }
 
 // Every string a shape's pattern matches passes that shape's guard, so a guard
@@ -200,10 +242,16 @@ func TestPrepareRecordDataMatchesTheFullPass(t *testing.T) {
 			`{"note":"`+sample+`"}`,
 			`{"list":["ok","`+sample+`"],"n":{"deep":"`+sample+` tail"}}`,
 			`{"`+name+`":"safe"}`,
+			`{"`+sample+`":"value"}`,
+			`{"`+sample+`":"value","safe":"`+sample+`"}`,
 			`{"note":"`+strings.ToUpper(sample)+`"}`,
 		)
 	}
-	cases = append(cases, `{"note":"BEARER `+strings.Repeat("h", 20)+`"}`, `{"note":"bearer `+strings.Repeat("h", 20)+`"}`)
+	cases = append(cases,
+		`{"sk_live_`+strings.Repeat("a", 16)+`":"value","[redacted:stripe_secret_key]":"keep"}`,
+		`{"sk_live_`+strings.Repeat("a", 16)+`":"one","sk_live_`+strings.Repeat("b", 16)+`":"two"}`,
+		`{"note":"BEARER `+strings.Repeat("h", 20)+`"}`, `{"note":"bearer `+strings.Repeat("h", 20)+`"}`,
+	)
 	for _, details := range cases {
 		requireSamePreparedData(t, details, nil)
 	}
@@ -255,4 +303,16 @@ func TestRecordEntryHashMatchesTheCanonicalForm(t *testing.T) {
 	for i := range entries {
 		assert.Equal(t, referenceRecordHash(&entries[i]), entries[i].hash(), "entry %d", i)
 	}
+}
+
+func TestPrepareRecordDataRedactsEndpointSigningSecretAndMapKeys(t *testing.T) {
+	t.Parallel()
+	secret := "esec_" + strings.Repeat("a", 64)
+	prepared, err := PrepareRecordData("job.updated", json.RawMessage(`{"description":"credential `+secret+`","tags":{"sk_live_`+strings.Repeat("b", 16)+`":"x"}}`), nil, nil)
+	require.NoError(t, err)
+	assert.NotContains(t, string(prepared.Stored), secret)
+	assert.NotContains(t, string(prepared.Stored), "sk_live_")
+	assert.Contains(t, string(prepared.Stored), "[redacted:endpoint_signing_secret]")
+	assert.Contains(t, string(prepared.Stored), "[redacted:stripe_secret_key]")
+	assert.Contains(t, string(prepared.Stored), `"_redacted"`)
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/leonardomso/tick"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
@@ -255,7 +256,7 @@ func (r *Relay) lead(ctx context.Context, listener Listener, fence int64) error 
 			return drainErr
 		}
 		if drainErr != nil && ctx.Err() == nil {
-			r.cfg.Logger.Error("outbox relay pass failed", "error", drainErr)
+			r.cfg.Logger.ErrorContext(ctx, "outbox relay pass failed", "error", drainErr)
 		}
 		// The pause comes before the wait and not after it: notifications that arrive
 		// meanwhile stay on the session, so the wait takes them together and the pass
@@ -559,9 +560,7 @@ func (r *Relay) settle(ctx context.Context, events []*batchEvent, started time.T
 			err = apart(e)
 		case e.fansOut():
 			// The event's rows went in with everyone's, so its span covers that.
-			_, span := otel.Tracer("strait").Start(publisherTrace(ctx, e.event), deliverSpanName,
-				trace.WithSpanKind(trace.SpanKindConsumer), trace.WithTimestamp(started))
-			span.End()
+			endFannedOutDelivery(ctx, e, err, started)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -574,6 +573,18 @@ func (r *Relay) settle(ctx context.Context, events []*batchEvent, started time.T
 		done.delivered = append(done.delivered, e)
 	}
 	return done, nil
+}
+
+// endFannedOutDelivery closes the span of an event whose rows went in with the
+// batch, recording the batch's error when that event failed.
+func endFannedOutDelivery(ctx context.Context, e *batchEvent, err error, started time.Time) {
+	_, span := otel.Tracer("strait").Start(publisherTrace(ctx, e.event), deliverSpanName,
+		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithTimestamp(started))
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+	}
+	span.End()
 }
 
 // barrierPass is what one pass has used of its barrier writes.
@@ -721,10 +732,16 @@ func appendEntries(ctx context.Context, tx Store, events []*batchEvent) error {
 }
 
 // writeApart writes one event's rows under their own savepoint.
-func writeApart(ctx context.Context, tx Store, e *batchEvent) error {
+func writeApart(ctx context.Context, tx Store, e *batchEvent) (err error) {
 	ctx, span := otel.Tracer("strait").Start(publisherTrace(ctx, e.event), deliverSpanName,
 		trace.WithSpanKind(trace.SpanKindConsumer))
-	defer span.End()
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
 
 	return tx.InTx(ctx, func(savepoint Store) error {
 		return writeRows(ctx, savepoint, true, e)
@@ -766,13 +783,13 @@ func (r *Relay) failure(ctx context.Context, event store.OutboxEvent, cause erro
 	}
 	if deadletter.Exhausted(outcome.Attempts, r.cfg.MaxAttempts) {
 		outcome.Failed = true
-		r.cfg.Logger.Error("outbox event given up on", "event_id", event.ID, "topic", event.Topic,
+		r.cfg.Logger.ErrorContext(ctx, "outbox event given up on", "event_id", event.ID, "topic", event.Topic,
 			"project_id", event.ProjectID, "attempts", outcome.Attempts, "error", outcome.Error)
 		return outcome
 	}
 	next := time.Now().Add(backoff(outcome.Attempts))
 	outcome.NextAttemptAt = &next
-	r.cfg.Logger.Warn("outbox event delivery failed", "event_id", event.ID, "topic", event.Topic,
+	r.cfg.Logger.WarnContext(ctx, "outbox event delivery failed", "event_id", event.ID, "topic", event.Topic,
 		"project_id", event.ProjectID, "attempts", outcome.Attempts, "error", outcome.Error)
 	return outcome
 }

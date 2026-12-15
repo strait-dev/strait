@@ -30,7 +30,8 @@ off the call path, also from the pass over late results that one process at a ti
 ## Hides
 
 How a poll sizes its claim, the order guards run in, the retry and snooze arithmetic, how completions are
-batched, and the lifecycle event fan-out.
+batched, and the lifecycle event fan-out. The endpoint guard, the environment `ENDPOINT_URL` override and
+`httpCall` all enforce `ENDPOINT_REQUIRE_TLS` when the deployment requires https.
 
 ## Seams
 
@@ -128,11 +129,12 @@ debt, and `usage.RunCostRecorder.SweepOwed` records it. The semantics are in [us
 
 The cost record and the pipeline callback of a finished run each go to an `afterRunWork`: at most
 `afterRunLimit` (4) of each run at once, so a burst of finished runs cannot take every connection of the
-dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue with no bound:
-adding to it never blocks and never drops, also for a callback that ends another run. A panic in one is
-logged with its stack and the others still run. The bounds of 30 s start when the work starts, not when it
-is queued. The pool under it is never drained, because a late worker result can still finish a run during
-the shutdown; `Wait` is what a shutdown uses.
+dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue bounded by
+`afterRunQueueLimit` (256): adding to it never blocks, also for a callback that ends another run, and work
+past the bound is refused and logged instead of growing memory without limit. A panic in one is logged with
+its stack and the others still run. The bounds of 30 s start when the work starts, not when it is queued.
+The pool under it is never drained, because a late worker result can still finish a run during the
+shutdown; `Wait` is what a shutdown uses.
 
 ### Reads before a dispatch
 
@@ -218,7 +220,7 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 |---|---|---|
 | `WORKER_CONCURRENCY` | 100 | Where the limit on runs going at once starts and returns to when idle. A start below the maximum makes a first burst wait for the limit to grow. |
 | `POLLER_INTERVAL` | 1 s | Ticker poll of the executor, and the longest the release of due runs goes without a look (capped at 1 s there); must be below the heartbeat interval. |
-| `WORKER_QUEUE_SIZE` | 0 | Pool task queue; 0 is unbounded. |
+| `WORKER_QUEUE_SIZE` | 1024 | Pool task queue; 0 is unbounded. |
 | `WORKER_COMPLETION_WINDOW` | 5 ms | How long a finished run waits for others, 0 to 5 ms. |
 | `WORKER_DRAIN_TIMEOUT` | 30 s | Grace for active work on shutdown. A gateway uses it for the calls of its workers. |
 | `MAX_DEQUEUE_BATCH_SIZE` | 50 | Runs one poll claims. |

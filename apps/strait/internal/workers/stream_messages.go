@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
@@ -247,27 +248,41 @@ func validateWorkerMessage(msg *workerv1.WorkerMessage, now time.Time) error {
 	case *workerv1.WorkerMessage_Heartbeat:
 		return validateHeartbeat(p.Heartbeat, now)
 	case *workerv1.WorkerMessage_TaskResult:
-		tr := p.TaskResult
-		if err := requireBoundedID("task_result.run_id", tr.GetRunId()); err != nil {
-			return err
-		}
-		if err := requireBoundedID("task_result.assignment_id", tr.GetAssignmentId()); err != nil {
-			return err
-		}
-		if tr.GetAttempt() <= 0 {
-			return &malformedWorkerMessageError{field: "task_result.attempt", reason: "must be positive"}
-		}
-		if tr.GetDurationMs() < 0 {
-			return &malformedWorkerMessageError{field: "task_result.duration_ms", reason: "must not be negative"}
-		}
+		return validateTaskResult(p.TaskResult)
 	case *workerv1.WorkerMessage_LogLine:
 		return requireBoundedID("log_line.run_id", p.LogLine.GetRunId())
 	case *workerv1.WorkerMessage_Ack:
-		return requireBoundedID("ack.id", p.Ack.GetId())
+		if err := requireBoundedID("ack.id", p.Ack.GetId()); err != nil {
+			return err
+		}
+		if p.Ack.GetAssignmentId() != "" {
+			return requireBoundedID("ack.assignment_id", p.Ack.GetAssignmentId())
+		}
 	case *workerv1.WorkerMessage_TokenRefresh:
 		return validateTokenRefresh(p.TokenRefresh)
 	}
 	return nil
+}
+
+func validateTaskResult(tr *workerv1.TaskResult) error {
+	if err := requireBoundedID("task_result.run_id", tr.GetRunId()); err != nil {
+		return err
+	}
+	if err := requireBoundedID("task_result.assignment_id", tr.GetAssignmentId()); err != nil {
+		return err
+	}
+	if tr.GetAttempt() <= 0 {
+		return &malformedWorkerMessageError{field: "task_result.attempt", reason: "must be positive"}
+	}
+	if tr.GetDurationMs() < 0 {
+		return &malformedWorkerMessageError{field: "task_result.duration_ms", reason: "must not be negative"}
+	}
+	switch tr.GetStatus() {
+	case "", protocol.ResultSuccess, protocol.ResultFailed, workertask.StatusAbandoned, workertask.StatusRefused:
+		return nil
+	default:
+		return &malformedWorkerMessageError{field: "task_result.status", reason: "is not a supported status"}
+	}
 }
 
 func validateHeartbeat(hb *workerv1.Heartbeat, now time.Time) error {
@@ -459,6 +474,12 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 	kind := workerMessageKindOf(msg)
 	switch workerMessageRuleFor(kind) {
 	case workerMessageIgnore:
+		// Ignored messages keep the forward-companion promise: their fields are not
+		// interpreted, so unknown values do not close the stream. The size bound
+		// still applies before the transport limit can be reached.
+		if proto.Size(msg) > protocol.MaxWorkerMessageBytes {
+			return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: string(kind), reason: "is too large"})
+		}
 		slog.Debug("grpc worker message ignored on an open stream", fieldWorkerID, workerID, "message", string(kind))
 		// Paced like a handled message, so a flood of them cannot spin the loop.
 		g.paceControlMessage(ctx, kind, g.now())

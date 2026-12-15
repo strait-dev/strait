@@ -19,10 +19,7 @@ import { getPostHog } from "@/lib/analytics";
 import { apiPath } from "@/lib/api-client.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 export type JobMutationInput = {
   name?: string;
@@ -65,7 +62,7 @@ export const fetchJobs = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<Job>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "jobs:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<Job>>("/v1/jobs", {
           params: {
@@ -85,7 +82,7 @@ const fetchJob = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<Job> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "jobs:read");
       return await runWithSentryReport(
         apiEffect<Job>(apiPath`/v1/jobs/${data.id}`)
       );
@@ -100,7 +97,7 @@ export const triggerJobFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<JobRun> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "jobs:trigger");
       return await runWithSentryReport(
         apiEffect<JobRun>(apiPath`/v1/jobs/${data.id}/trigger`, {
           method: "POST",
@@ -116,7 +113,7 @@ const createJobFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<Job> => {
-      const projectId = await requireActiveProjectAdmin(context);
+      const projectId = await requireActiveProjectScope(context, "jobs:write");
       const executionMode = data.execution_mode ?? "http";
       return await runWithSentryReport(
         apiEffect<Job>("/v1/jobs", {
@@ -147,7 +144,7 @@ const updateJobFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<Job> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "jobs:write");
       const { id, ...body } = data;
       return await runWithSentryReport(
         apiEffect<Job>(apiPath`/v1/jobs/${id}`, { method: "PATCH", body })
@@ -159,7 +156,7 @@ export const deleteJobFn = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "jobs:write");
     return await runWithSentryReport(
       apiEffect<void>(apiPath`/v1/jobs/${data.id}`, { method: "DELETE" })
     );
@@ -169,7 +166,7 @@ const fetchJobHealth = createServerFn({ method: "GET" })
   .inputValidator((data: { id: string; window?: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<JobHealthResponse> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "jobs:read");
     return await runWithSentryReport(
       apiEffect<JobHealthResponse>(apiPath`/v1/jobs/${data.id}/health`, {
         params: { window: data.window },
@@ -183,7 +180,7 @@ export const pauseJobFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<Job> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "jobs:write");
       return await runWithSentryReport(
         apiEffect<Job>(apiPath`/v1/jobs/${data.id}/pause`, {
           method: "POST",
@@ -199,7 +196,7 @@ export const resumeJobFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<Job> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "jobs:write");
       return await runWithSentryReport(
         apiEffect<Job>(apiPath`/v1/jobs/${data.id}/resume`, { method: "POST" })
       );

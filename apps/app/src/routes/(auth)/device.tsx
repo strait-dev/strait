@@ -15,7 +15,7 @@ import { apiRequest } from "@/lib/api-client.server";
 import { CheckCircleIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireActiveProjectAccess } from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 const deviceSearchSchema = z.object({
   code: z.string().optional().catch(undefined),
@@ -33,7 +33,10 @@ const approveDeviceCode = createServerFn({ method: "POST" })
     })
   )
   .handler(async ({ context, data }) => {
-    const projectId = await requireActiveProjectAccess(context);
+    const projectId = await requireActiveProjectScope(
+      context,
+      "api-keys:manage"
+    );
     return await apiRequest<ApproveResponse>("/v1/cli/device-codes/approve", {
       method: "POST",
       projectId,

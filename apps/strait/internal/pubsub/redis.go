@@ -131,6 +131,8 @@ type RedisPublisher struct {
 	mux    *mux
 }
 
+var _ Publisher = (*RedisPublisher)(nil)
+
 // RedisOption adjusts a RedisPublisher.
 type RedisOption func(*redisOptions)
 

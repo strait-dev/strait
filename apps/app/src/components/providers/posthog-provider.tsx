@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { setPostHog } from "@/lib/analytics";
+import { scrubPostHogEvent } from "@/lib/telemetry-scrub";
 
 type PostHogInstance = typeof import("posthog-js").default;
 
@@ -47,11 +48,22 @@ export const PostHogProvider = ({ children }: PostHogProviderProps) => {
             capture_pageview: isDevelopment ? false : "history_change",
             capture_pageleave: !isDevelopment,
             autocapture: !isDevelopment,
-            disable_session_recording: isDevelopment,
-            session_recording: {
-              maskAllInputs: true,
-              maskTextSelector: "[data-mask]",
-            },
+            mask_all_text: true,
+            mask_all_element_attributes: true,
+            mask_personal_data_properties: true,
+            custom_personal_data_properties: [
+              "token",
+              "code",
+              "state",
+              "invitation",
+              "invitation_id",
+              "sig",
+              "email",
+            ],
+            // Session replay records customer run payloads, logs, and secrets
+            // shown in the dashboard, so it stays off even in production.
+            disable_session_recording: true,
+            before_send: scrubPostHogEvent,
           });
         }
         setPostHog(posthog);

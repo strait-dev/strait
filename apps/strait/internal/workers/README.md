@@ -97,7 +97,9 @@ load balancer each run the jobs of the workers connected to them.
 liveness flush write it, and engines offer no call for these slots. `gateway_id` is the gateway that
 delivers for the worker, null when none does. A gateway writes it when it registers a worker, and clears it
 on a disconnect only while it still holds its own name. `registration_id` names the stream that wrote the row, in every
-process that holds streams, and is null once that stream has ended.
+process that holds streams, and is null once that stream has ended. `api_key_id` names the API key that owns the
+live stream: a registration under the same worker id with a different key is refused while the row is live or
+holds an open task, and the liveness flush fills the identity of a row written before the column existed.
 
 The liveness flush writes the rows of all workers of the process, of every project, in one statement. The names
 a worker registers with are checked for control characters first (`validateRegisteredText`), its host name and

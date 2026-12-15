@@ -26,18 +26,34 @@ var timestampedHMACSeparator = []byte{'.'}
 // signature made with an empty key. An unknown algorithm wraps
 // crypto.ErrUnsupportedAlgorithm.
 func ValidateSignature(algorithm, secret string, body []byte, headerValue string) error {
+	_, err := ValidateSignatureForReplay(algorithm, secret, body, headerValue)
+	return err
+}
+
+// ValidateSignatureForReplay verifies the signature and returns canonical
+// material that names the verified signature independently of header ordering
+// or ignored components. Callers that key replay protection on the signature
+// use this material so adding an ignored component or reordering a valid header
+// cannot claim a new replay key.
+func ValidateSignatureForReplay(algorithm, secret string, body []byte, headerValue string) (string, error) {
 	if secret == "" {
-		return straitcrypto.ErrMissingSecret
+		return "", straitcrypto.ErrMissingSecret
 	}
 	switch algorithm {
 	case "hmac-sha256":
-		return validateHMACSHA256(secret, body, headerValue)
+		if err := validateHMACSHA256(secret, body, headerValue); err != nil {
+			return "", err
+		}
+		return headerValue, nil
 	case "stripe-v1":
-		return validateStripeV1(secret, body, headerValue)
+		return validateStripeV1ReplayMaterial(time.Now(), secret, body, headerValue)
 	case "github-sha256":
-		return validateGitHubSHA256(secret, body, headerValue)
+		if err := validateGitHubSHA256(secret, body, headerValue); err != nil {
+			return "", err
+		}
+		return headerValue, nil
 	default:
-		return fmt.Errorf("%w: %s", straitcrypto.ErrUnsupportedAlgorithm, algorithm)
+		return "", fmt.Errorf("%w: %s", straitcrypto.ErrUnsupportedAlgorithm, algorithm)
 	}
 }
 
@@ -94,12 +110,16 @@ func validateStripeV1(secret string, body []byte, headerValue string) error {
 const stripeV1ToleranceSecs = 300
 
 // validateStripeV1At is validateStripeV1 against an explicit verifier clock.
-//
-//nolint:cyclop,gocognit,gocyclo // signature verification stays on one ordered path
 func validateStripeV1At(now time.Time, secret string, body []byte, headerValue string) error {
+	_, err := validateStripeV1ReplayMaterial(now, secret, body, headerValue)
+	return err
+}
+
+// validateStripeV1ReplayMaterial verifies a stripe-v1 header and returns the
+// canonical setup of the timestamp and the matching v1 signature.
+func validateStripeV1ReplayMaterial(now time.Time, secret string, body []byte, headerValue string) (string, error) {
 	var ts string
-	var firstSignature string
-	var extraSignatures []string
+	var signatures []string
 
 	for part := range strings.SplitSeq(headerValue, ",") {
 		key, value, ok := strings.Cut(part, "=")
@@ -110,26 +130,22 @@ func validateStripeV1At(now time.Time, secret string, body []byte, headerValue s
 		case "t":
 			ts = value
 		case "v1":
-			if firstSignature == "" {
-				firstSignature = value
-			} else {
-				extraSignatures = append(extraSignatures, value)
-			}
+			signatures = append(signatures, value)
 		}
 	}
 
-	if ts == "" || firstSignature == "" {
-		return errors.New("invalid stripe-v1 header: missing t or v1 components")
+	if ts == "" || len(signatures) == 0 {
+		return "", errors.New("invalid stripe-v1 header: missing t or v1 components")
 	}
 
 	// Check timestamp freshness (5-minute tolerance).
 	tsInt, err := strconv.ParseInt(ts, 10, 64)
 	if err != nil {
-		return fmt.Errorf("invalid stripe-v1 timestamp: %w", err)
+		return "", fmt.Errorf("invalid stripe-v1 timestamp: %w", err)
 	}
 	age := math.Abs(float64(now.Unix() - tsInt))
 	if age > stripeV1ToleranceSecs {
-		return fmt.Errorf("stripe-v1 timestamp too old: %ds", int(age))
+		return "", fmt.Errorf("stripe-v1 timestamp too old: %ds", int(age))
 	}
 
 	mac := hmac.New(sha256.New, []byte(secret))
@@ -139,15 +155,12 @@ func validateStripeV1At(now time.Time, secret string, body []byte, headerValue s
 	var digest [sha256.Size]byte
 	sum := mac.Sum(digest[:0])
 
-	if equalHMACHexString(firstSignature, sum) {
-		return nil
-	}
-	for _, sig := range extraSignatures {
+	for _, sig := range signatures {
 		if equalHMACHexString(sig, sum) {
-			return nil
+			return "t=" + ts + ",v1=" + sig, nil
 		}
 	}
-	return errors.New("stripe-v1 signature mismatch")
+	return "", errors.New("stripe-v1 signature mismatch")
 }
 
 // validateGitHubSHA256 checks a GitHub X-Hub-Signature-256 header (sha256=<hex>).

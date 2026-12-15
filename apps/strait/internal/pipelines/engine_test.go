@@ -35,6 +35,7 @@ type mockEngineStore struct {
 	getPipelineFn                     func(ctx context.Context, id string) (*domain.Pipeline, error)
 	getLatestPipelineCanaryFn         func(ctx context.Context, pipelineID string) (*domain.CanaryDeployment, error)
 	getPipelineVersionFn              func(ctx context.Context, pipelineID string, version int) (*domain.PipelineVersion, error)
+	getPipelinePolicyFn               func(ctx context.Context, scope store.ProjectScope) (*domain.PipelinePolicy, error)
 	listStepsByPipelineVerFn          func(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
 	countRunningPipelineRunsFn        func(ctx context.Context, pipelineID string) (int, error)
 	createPipelineRunFn               func(ctx context.Context, run *domain.PipelineRun) error
@@ -71,6 +72,13 @@ func (m *mockEngineStore) GetLatestPipelineCanary(ctx context.Context, _ store.P
 func (m *mockEngineStore) GetPipelineVersion(ctx context.Context, pipelineID string, version int) (*domain.PipelineVersion, error) {
 	if m.getPipelineVersionFn != nil {
 		return m.getPipelineVersionFn(ctx, pipelineID, version)
+	}
+	return nil, nil
+}
+
+func (m *mockEngineStore) GetPipelinePolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.PipelinePolicy, error) {
+	if m.getPipelinePolicyFn != nil {
+		return m.getPipelinePolicyFn(ctx, scope)
 	}
 	return nil, nil
 }

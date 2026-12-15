@@ -14,6 +14,8 @@ type SlackSender struct {
 	guard  httputil.Guard
 }
 
+var _ ChannelSender = (*SlackSender)(nil)
+
 // NewSlackSender creates a new SlackSender with the given HTTP client. guard is
 // the destination policy of the deployment; the zero value is strict.
 func NewSlackSender(client *http.Client, guard httputil.Guard) *SlackSender {

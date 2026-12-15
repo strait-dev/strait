@@ -18,10 +18,7 @@ import { getPostHog } from "@/lib/analytics";
 import { apiPath } from "@/lib/api-client.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 export type CreateWebhookResult = {
   subscription: WebhookSubscription;
@@ -56,7 +53,7 @@ const fetchWebhookSubscriptions = createServerFn({ method: "GET" })
       context,
       data,
     }): Promise<PaginatedResponse<WebhookSubscription>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "webhooks:read");
       const response = await runWithSentryReport(
         apiEffect<WebhookSubscriptionsResponse>("/v1/webhooks/subscriptions", {
           params: { limit: data.limit, cursor: data.cursor },
@@ -71,7 +68,7 @@ const fetchWebhookDeliveries = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(
     async ({ context, data }): Promise<PaginatedResponse<WebhookDelivery>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "runs:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<WebhookDelivery>>(
           "/v1/webhooks/deliveries",
@@ -93,7 +90,10 @@ const createWebhookFn = createServerFn({ method: "POST" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<CreateWebhookResult> => {
-    const projectId = await requireActiveProjectAdmin(context);
+    const projectId = await requireActiveProjectScope(
+      context,
+      "webhooks:write"
+    );
     return await runWithSentryReport(
       apiEffect<CreateWebhookResult>("/v1/webhooks/subscriptions", {
         method: "POST",
@@ -110,7 +110,7 @@ const deleteWebhookFn = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "webhooks:write");
     return await runWithSentryReport(
       apiEffect<void>(apiPath`/v1/webhooks/subscriptions/${data.id}`, {
         method: "DELETE",
@@ -122,7 +122,7 @@ const testWebhookFn = createServerFn({ method: "POST" })
   .inputValidator((data: { url: string; secret?: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<WebhookDelivery> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "webhooks:write");
     return await runWithSentryReport(
       apiEffect<WebhookDelivery>("/v1/webhooks/test", {
         method: "POST",

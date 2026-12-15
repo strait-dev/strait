@@ -26,6 +26,9 @@ type UpsertPipelinePolicyOutput struct {
 }
 
 func (s *Server) handleUpsertPipelinePolicy(ctx context.Context, input *UpsertPipelinePolicyInput) (*UpsertPipelinePolicyOutput, error) {
+	if err := requireProjectWideScope(ctx, "pipeline policies"); err != nil {
+		return nil, err
+	}
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}
@@ -64,6 +67,9 @@ type GetPipelinePolicyOutput struct {
 }
 
 func (s *Server) handleGetPipelinePolicy(ctx context.Context, input *GetPipelinePolicyInput) (*GetPipelinePolicyOutput, error) {
+	if err := requireProjectWideScope(ctx, "pipeline policies"); err != nil {
+		return nil, err
+	}
 	if err := requireProjectMatch(ctx, input.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("not found")
 	}

@@ -3,6 +3,7 @@ package httputil
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 )
 
@@ -172,8 +173,11 @@ func unlistable(ip net.IP) bool {
 		return true
 	}
 	if len(ip) == net.IPv6len {
-		if v4 := embeddedIPv4(ip); v4 != nil {
-			return unlistable(v4)
+		if v4 := embeddedIPv4(ip); v4 != nil && unlistable(v4) {
+			return true
+		}
+		if slices.ContainsFunc(nat64LocalUseIPv4s(ip), unlistable) {
+			return true
 		}
 	}
 	return false
@@ -186,8 +190,11 @@ func reachesLoopback(ip net.IP) bool {
 		return true
 	}
 	if len(ip) == net.IPv6len {
-		if v4 := embeddedIPv4(ip); v4 != nil {
-			return reachesLoopback(v4)
+		if v4 := embeddedIPv4(ip); v4 != nil && reachesLoopback(v4) {
+			return true
+		}
+		if slices.ContainsFunc(nat64LocalUseIPv4s(ip), reachesLoopback) {
+			return true
 		}
 	}
 	return false
