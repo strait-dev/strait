@@ -1669,6 +1669,20 @@ linters:
               desc: "workers may import access and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
+        workflowclient:
+          list-mode: lax
+          files:
+            - "**/internal/workflowclient/**"
+            - "!$test"
+          allow:
+            - "strait/internal/crypto$"
+            - "strait/internal/workflowclient$"
+            - "strait/internal/workflowclient/"
+          deny:
+            - pkg: "strait/"
+              desc: "workflowclient may import crypto; see docs/architecture/overview.md"
+            - pkg: "github.com/jackc/pgx"
+              desc: "only internal/store imports the database driver"
         workflows:
           list-mode: lax
           files:
@@ -1783,6 +1797,7 @@ linters:
             - "!**/internal/webhook/**"
             - "!**/internal/worker/**"
             - "!**/internal/workers/**"
+            - "!**/internal/workflowclient/**"
             - "!**/internal/workflows/**"
             - "!$test"
           deny:
