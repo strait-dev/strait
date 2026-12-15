@@ -37,6 +37,8 @@ type Caller struct {
 	WorkerID, AssignmentID string
 	// MaxSteps is the most rows the journal may hold, or 0 for the default.
 	MaxSteps int
+	// Cleanup is the call of a cleanup run, which saves only steps of type cleanup.
+	Cleanup bool
 }
 
 // Saver saves the steps of calls. Saves that arrive together share one statement (internal/groupcommit), and a
@@ -65,6 +67,9 @@ func NewSaver(db SaveStore) *Saver {
 // saved nothing; any other error says nothing about the rows, and the client sends the same save again.
 func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
 	if err := checkSave(req); err != nil {
+		return nil, err
+	}
+	if err := checkCleanupSave(caller, req); err != nil {
 		return nil, err
 	}
 	if isWaitSave(req) {
@@ -100,13 +105,19 @@ func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen
 	if seen != nil {
 		return s.readResolved(ctx, scope, caller.RunID, *seen)
 	}
+	return s.readJournalPage(ctx, scope, caller.RunID, after)
+}
+
+// readJournalPage reads the page of the journal of runID after the key after, or the first page when after is empty.
+func (s *Saver) readJournalPage(ctx context.Context, scope store.ProjectScope, runID, after string) (*StepsPage, error) {
 	cursor := uuid.Nil
 	if after != "" {
+		var err error
 		if cursor, err = parseStepKey(after); err != nil {
 			return nil, refuse(CodeBadRequest, "after", "after is not the key of a step")
 		}
 	}
-	page, err := s.db.ReadWorkflowJournal(ctx, scope, caller.RunID, cursor, MaxSaveBytes)
+	page, err := s.db.ReadWorkflowJournal(ctx, scope, runID, cursor, MaxSaveBytes)
 	if err != nil {
 		return nil, err
 	}

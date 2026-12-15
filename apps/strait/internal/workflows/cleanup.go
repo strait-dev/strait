@@ -90,6 +90,25 @@ func (e *Engine) cleanupCall(ctx context.Context, scope store.ProjectScope, pare
 	return cleanup, nil
 }
 
+// checkCleanupSave keeps the call of a cleanup run to its cleanups: it saves steps of type cleanup and nothing else,
+// so a replay of the parent that runs on past its journal cannot start a step of the parent (specs/workflowcleanup,
+// NoNewStep). Over HTTP a step of type cleanup is saved only by such a call. The flag comes from the signed call token,
+// so the client cannot drop it; a save on a worker stream has no token and carries no flag, so neither rule holds
+// there.
+func checkCleanupSave(caller Caller, req *SaveRequest) *ProtocolError {
+	for i := range req.Steps {
+		isCleanup := req.Steps[i].Type == string(domain.StepTypeCleanup)
+		field := fmt.Sprintf("steps[%d].type", i)
+		if caller.Cleanup && !isCleanup {
+			return refuse(CodeBadRequest, field, "a cleanup call saves only steps of type cleanup")
+		}
+		if !caller.Cleanup && isCleanup && caller.WorkerID == "" {
+			return refuse(CodeBadRequest, field, "only a cleanup call saves steps of type cleanup")
+		}
+	}
+	return nil
+}
+
 // cleanupFailed is the end of a cleanup call in which a cleanup used up its tries. The others ran, each was saved,
 // and another call would find the same journal, so the cleanup run ends failed at once (specs/workflowcleanup, rule
 // 6). The run whose cleanups they were keeps its own end (WFL-Q21).

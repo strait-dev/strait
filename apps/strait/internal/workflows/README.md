@@ -40,7 +40,8 @@ The call:
   `GET /sdk/v1/runs/{runID}/steps`, which `api` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
   header, read the caller from the bearer run token and refuse a token of another run.
 - `SignCallToken`, `ParseCallToken` and `CallToken.Caller()`: the run token of a call. It is a run token as every
-  SDK route reads it, with the project, environment and step limit of the run.
+  SDK route reads it, with the project, environment and step limit of the run, and a flag for the call of a
+  cleanup run.
 - `NewCallRequest`, `ReadAnswer`, `ParseOutcome`, `ParseRefusal`: the signed call and its answer.
 - `CheckLimits` and `Durations`: the depth and input limits, and the budget and timeout of a call.
 - `ProtocolError` and the `Code*` constants: the error document of the protocol and its HTTP status.
@@ -104,6 +105,9 @@ the store directly, with the same definition checks from `internal/domain`.
 - An expired run keeps its idempotency key past the window, as a job run does.
 - A save is taken only from the claim that made the call, with the token of that run, inside its project and
   environment. The statement is the fence: the token only names who asks.
+- The call of a cleanup run saves only steps of type `cleanup`, and over HTTP only such a call saves one: the flag is
+  in the signed token, so a replay of the parent that runs on past its journal starts no step of the parent
+  (`specs/workflowcleanup`, NoNewStep).
 - A move of a run to waiting or paused gives its open attempt the new claim number, so a late save of the old call
   is refused (`run_sql.go`, `run_attempt_close`). Ending the run closes the attempt in the same statement.
 - A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail

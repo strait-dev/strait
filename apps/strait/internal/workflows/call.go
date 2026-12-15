@@ -66,6 +66,9 @@ type CallToken struct {
 	EnvironmentID string `json:"eid"`
 	MaxSteps      int    `json:"max_steps,omitempty"`
 	Workflow      bool   `json:"wf"`
+	// Cleanup marks the call of a cleanup run: it saves only steps of type cleanup, and may read the journal of
+	// the run whose cleanups it carries out (specs/workflowcleanup, NoNewStep).
+	Cleanup bool `json:"cleanup,omitempty"`
 }
 
 // SignCallToken signs a token for one call that stops working at expiresAt.
@@ -114,6 +117,7 @@ func (t *CallToken) Caller() Caller {
 	return Caller{
 		RunID: t.Subject, ProjectID: t.ProjectID, EnvironmentID: t.EnvironmentID,
 		Attempt: t.Attempt, Claim: t.Claim, AssignmentID: t.AssignmentID, MaxSteps: t.MaxSteps,
+		Cleanup: t.Cleanup,
 	}
 }
 
@@ -349,6 +353,7 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, run *store.
 	token, err := SignCallToken(e.runTokenKey, CallToken{
 		Subject: run.RunID, Attempt: run.Attempt, Claim: run.Claim,
 		ProjectID: run.ProjectID, EnvironmentID: run.EnvironmentID, MaxSteps: DefaultMaxSteps,
+		Cleanup: run.Cleanup,
 	}, now, now.Add(timeout+tokenGrace))
 	if err != nil {
 		return CallEnd{Failure: err, FailureReason: domain.FailureReasonSystemError}
