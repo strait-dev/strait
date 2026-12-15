@@ -64,7 +64,7 @@ Holds(c) == open /\ claim = c /\ run \in {"running", "paused"}
 
 \* The engine claims the queued run and sends a call with the journal.
 \* Code: queue.pgQueClaimSQL (claimBatch), which takes a workflow run by workflowClaimable and opens
-\* its attempt (store.RunClaimEffects); then workflows.Engine.RunCall sends the call (Engine.Body).
+\* its attempt (store.RunClaimEffects); then workflows.Engine.RunCall reads the run, endpoint and journal in one batch (store.OpenWorkflowCall) and sends the call.
 Claim ==
   /\ run = "queued" /\ claim < MaxClaims /\ ~open
   /\ LET c == claim + 1 IN

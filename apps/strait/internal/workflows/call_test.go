@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -272,4 +273,75 @@ func TestEngineRunCall(t *testing.T) {
 
 	_, err = NewEngine(db, EngineConfig{RunTokenKey: "key", Client: &http.Client{}})
 	require.ErrorIs(t, err, errNoTransport, "a client without its own transport has no SSRF guard")
+}
+
+// openerCallStore is fakeCallStore with the one read of a call's open, as *store.Queries has it. The reads apart
+// fail, so a call that makes them fails the test.
+type openerCallStore struct {
+	fakeCallStore
+
+	opens       int
+	endpointErr error
+	journal     store.JournalPage
+}
+
+func (f *openerCallStore) OpenWorkflowCall(_ context.Context, _ string, maxBytes int) (*store.WorkflowCallOpen, error) {
+	f.opens++
+	if maxBytes != MaxJournalBytes {
+		return nil, errors.New("the open must cut the journal at MaxJournalBytes")
+	}
+	run := f.run
+	return &store.WorkflowCallOpen{Run: &run, Endpoint: f.secrets, EndpointErr: f.endpointErr, Journal: f.journal}, nil
+}
+
+func (f *openerCallStore) ReadWorkflowJournal(context.Context, store.ProjectScope, string, uuid.UUID, int) (store.JournalPage, error) {
+	return store.JournalPage{}, errors.New("the journal was read apart from the open")
+}
+
+func (f *openerCallStore) OpenWorkflowEndpoint(context.Context, store.TenantScope, string) (store.WorkflowSigningSecrets, error) {
+	return store.WorkflowSigningSecrets{}, errors.New("the endpoint was read apart from the open")
+}
+
+// A call reads its run, its endpoint and its journal in the one read of its open, and sends what that read
+// found. An endpoint the open did not find fails the call as a system error, as its read apart did.
+func TestEngineRunCallOpensInOneRead(t *testing.T) {
+	t.Parallel()
+	const runID = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59"
+	key := uuid.MustParse("0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a70")
+	db := &openerCallStore{
+		fakeCallStore: fakeCallStore{ //nolint:modernize // the embedded store is named so the fake reads as such
+			run: store.WorkflowCallRun{
+				RunID: runID, ProjectID: "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a61", Workflow: "checkout", CodeVersion: "v1",
+				State: domain.RunStateRunning, Attempt: 1, MaxAttempts: 3, Claim: 4, Mode: domain.ExecutionModeHTTP, EndpointID: "ep",
+			},
+			secrets: store.WorkflowSigningSecrets{URL: "https://example.com/api/strait", Current: straitcrypto.NewSecret([]byte("whsec_x"))},
+		},
+		journal: store.JournalPage{Rows: []store.JournalRow{{Key: key, Name: "charge", Type: "run", State: "completed", Result: json.RawMessage(`1`)}}, Total: 1},
+	}
+	var sent CallBody
+	var calls int
+	client := &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &sent)
+		return answer(http.StatusOK, nil, `{"protocol":"1.0","outcome":"continue","met":1}`), nil
+	})}
+	engine, err := NewEngine(db, EngineConfig{RunTokenKey: "key", Client: client})
+	require.NoError(t, err)
+
+	move, err := engine.RunCall(t.Context(), runID, 4)
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateQueued, move.To)
+	assert.Equal(t, 1, db.opens)
+	assert.Equal(t, 1, calls)
+	require.Len(t, sent.Journal, 1)
+	assert.Equal(t, "charge", sent.Journal[0].Name)
+	assert.Equal(t, 1, sent.Steps)
+
+	db.endpointErr = store.ErrWorkflowNotFound
+	move, err = engine.RunCall(t.Context(), runID, 4)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls, "no request without an endpoint")
+	require.Len(t, db.ended, 2)
+	assert.Equal(t, domain.RunStateQueued, move.To, "a system error tries the call again")
 }

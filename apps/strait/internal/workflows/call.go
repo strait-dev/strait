@@ -223,10 +223,11 @@ var ErrNotHTTPCall = errors.New("the workflow run is not called over HTTP")
 // RunCall makes one call of a run that the caller claimed with claim, and ends it. A run that moved on since the
 // claim is left alone. The move is the zero move when nothing changed.
 func (e *Engine) RunCall(ctx context.Context, runID string, claim int64) (store.WorkflowCallMove, error) {
-	run, err := e.db.GetWorkflowCallRun(ctx, runID)
+	open, err := e.openCall(ctx, runID)
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("run workflow call: %w", err)
 	}
+	run := open.Run
 	if run.Claim != claim || run.State != domain.RunStateRunning {
 		return store.WorkflowCallMove{}, nil
 	}
@@ -239,9 +240,9 @@ func (e *Engine) RunCall(ctx context.Context, runID string, claim int64) (store.
 	}
 	var end CallEnd
 	if run.Mode == domain.ExecutionModeWorker {
-		end = e.workerCall(ctx, scope, run)
+		end = e.workerCall(ctx, scope, open)
 	} else {
-		end = e.call(ctx, scope, run)
+		end = e.call(ctx, scope, open)
 	}
 	return e.End(ctx, scope, run, end)
 }
@@ -306,7 +307,12 @@ func Durations(run *store.WorkflowCallRun) (budget, timeout time.Duration) {
 
 // Body builds the call: the run, the first page of its journal and the limits.
 func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) ([]byte, error) {
-	call, err := e.callBody(ctx, scope, run, budget, timeout)
+	page, err := e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
+	return e.encodeBody(ctx, scope, &store.WorkflowCallOpen{Run: run, Journal: page, JournalErr: err}, budget, timeout)
+}
+
+func (e *Engine) encodeBody(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen, budget, timeout time.Duration) ([]byte, error) {
+	call, err := e.callBody(ctx, scope, open, budget, timeout)
 	if err != nil {
 		return nil, err
 	}
@@ -317,12 +323,13 @@ func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.
 	return body, nil
 }
 
-// callBody is the call that Body encodes, which a worker gets as TaskAssignment.workflow_call.
-func (e *Engine) callBody(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) (CallBody, error) {
-	page, err := e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
-	if err != nil {
-		return CallBody{}, fmt.Errorf("read the journal: %w", err)
+// callBody is the call that Body encodes, which a worker gets as TaskAssignment.workflow_call. The journal is the
+// page the open read.
+func (e *Engine) callBody(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen, budget, timeout time.Duration) (CallBody, error) {
+	if open.JournalErr != nil {
+		return CallBody{}, fmt.Errorf("read the journal: %w", open.JournalErr)
 	}
+	run, page := open.Run, open.Journal
 	publicID, err := publicRunID(run.RunID)
 	if err != nil {
 		return CallBody{}, err
@@ -353,21 +360,51 @@ func (e *Engine) callBody(ctx context.Context, scope store.ProjectScope, run *st
 	return call, nil
 }
 
+// callOpener reads the run of a call, the endpoint of its version and the first page of its journal in one round
+// trip. *store.Queries is one; a CallStore that is not makes the three reads apart.
+type callOpener interface {
+	OpenWorkflowCall(ctx context.Context, runID string, maxBytes int) (*store.WorkflowCallOpen, error)
+}
+
+var _ callOpener = (*store.Queries)(nil)
+
+// openCall reads what a call of the run needs, after the claim committed.
+func (e *Engine) openCall(ctx context.Context, runID string) (*store.WorkflowCallOpen, error) {
+	if opener, ok := e.db.(callOpener); ok {
+		return opener.OpenWorkflowCall(ctx, runID, MaxJournalBytes)
+	}
+	run, err := e.db.GetWorkflowCallRun(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	open := &store.WorkflowCallOpen{Run: run}
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	open.Journal, open.JournalErr = e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
+	if run.Mode == domain.ExecutionModeHTTP {
+		open.Endpoint, open.EndpointErr = e.db.OpenWorkflowEndpoint(ctx, scope, run.EndpointID)
+	}
+	return open, nil
+}
+
 // call sends one call and reads its answer. Every way it can fail becomes a CallEnd: only the end of the call
 // changes the run.
-func (e *Engine) call(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun) CallEnd {
+func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen) CallEnd {
+	run := open.Run
 	if final := CheckLimits(run); final != nil {
 		return CallEnd{Final: final}
 	}
 	budget, timeout := Durations(run)
-	body, err := e.Body(ctx, scope, run, budget, timeout)
+	body, err := e.encodeBody(ctx, scope, open, budget, timeout)
 	if err != nil {
 		return CallEnd{Failure: err, FailureReason: domain.FailureReasonSystemError}
 	}
-	secrets, err := e.db.OpenWorkflowEndpoint(ctx, scope, run.EndpointID)
-	if err != nil {
-		return CallEnd{Failure: fmt.Errorf("open the endpoint: %w", err), FailureReason: domain.FailureReasonSystemError}
+	if open.EndpointErr != nil {
+		return CallEnd{Failure: fmt.Errorf("open the endpoint: %w", open.EndpointErr), FailureReason: domain.FailureReasonSystemError}
 	}
+	secrets := open.Endpoint
 	now := e.now()
 	token, err := SignCallToken(e.runTokenKey, CallToken{
 		Subject: run.RunID, Attempt: run.Attempt, Claim: run.Claim,
