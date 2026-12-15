@@ -12,7 +12,7 @@ across its kills.
   run is checked from each state the test set up, against the tables of `specs/common` ([RunFSM.tla](../../../../specs/common/RunFSM.tla), [StepRunFSM.tla](../../../../specs/common/StepRunFSM.tla)): every
   later write must be one of their edges, and a final run never moves. A setup is the transaction that created the run,
   the insert of a step run, and a write made with `Fixture`.
-- `Fixture(t, pool, sql, args...)` runs a write of the test's setup, which `WatchMoves` does not take as a move of the
+- `Fixture(t, pool, sql, args...)` runs a write of the test's setup, which `WatchMoves` and `Watch` do not take as a move of the
   code.
 - `Install`, `Mark` and `Check` are `Watch` in parts, for a test that keeps its own database.
 
@@ -21,15 +21,22 @@ across its kills.
 - Triggers write a row of `tracelog.pipeline_moves` for each insert or change of `runs.state` and `runs.undo_state` of a
   pipeline run, for its delete, and for each insert or change of `pipeline_step_runs.status`. The row commits with the
   write, so a process killed by SIGKILL leaves the moves it committed and none other.
-- Each run is checked against `PipelineRun` with the steps of its version in place of the model's two steps `a` and `b`:
-  their refs, their dependencies (`depends_on`), their kind (`job` for a job or a child pipeline, `wait` for an approval,
-  an event or a sleep) and their `on_failure` policy. The configuration is `PipelineRun.cfg` with the pauses the run took
-  and with wait timeouts on.
+- Each run is checked against `PipelineRun` with the steps of its version in place of the model's three steps `a`, `b`
+  and `c`: their refs, their dependencies (`depends_on`), their kind (`job` for a job or a child pipeline, `wait` for an
+  approval, an event or a sleep) and their `on_failure` policy. The configuration is `PipelineRun.cfg` with the pauses
+  the run took and with wait timeouts on. A move of the model the recording never shows is turned off for that run (a
+  hold, a skip of a condition, an operator's move, the reaper's repair of a step that cannot wait), and so is a cost gate
+  on a step whose version has no cost limit. That only takes behaviours away from the model, so a run that conforms
+  without them conforms with them too, and the checker has fewer hidden steps to try.
+- A run the test set up with `Fixture` is checked as `WatchMoves` checks it, against the tables from each setup.
+- The first line is the state the run and its steps were inserted in, which the first state of the model must allow:
+  each step `pending` or `waiting` by its dependencies, or `completed` when a retry took it over. The other writes of
+  the transaction that inserted them follow as lines.
 - One line is the state after one transaction (`run`, `undo`, `sr`, `kept`), in the order of its last write. A
-  transaction that only starts or ends steps is one line for each write: the model takes each start and each end as a
-  step of its own. A write that changes nothing, such as the insert of a step as `pending`, is no line.
-- `Hidden` is the most steps of the model one line needs. A cancel or a skip of a step is part of the step that ends the
-  run or fails another one.
+  transaction that only starts, holds, skips or ends steps is one line for each write: the model takes each of them as a
+  step of its own. A write that changes nothing, such as the start of a wait step stored `waiting`, is no line.
+- `Hidden` is the most steps of the model one line needs. A cancel of a step, and a skip in a transaction where a step
+  fails, are part of the step that ends the run or fails another one.
 
 ## Invariants and gotchas
 

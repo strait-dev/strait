@@ -12,6 +12,7 @@ package pipetrace
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -142,9 +143,15 @@ func Fixture(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
 }
 
 // Check checks every pipeline run created after mark against specs/pipelinerun.
+// A run the test set up with Fixture does not start where the model starts, so
+// it is checked against the tables from each setup, as WatchMoves does.
 func Check(t *testing.T, pool *pgxpool.Pool, mark int64) {
 	t.Helper()
 	for _, run := range read(t, pool, mark) {
+		if slices.ContainsFunc(run.moves, func(m move) bool { return m.fixture }) {
+			CheckMoves(t, run.id, run.moves)
+			continue
+		}
 		CheckRun(t, run.id, run.moves)
 	}
 }

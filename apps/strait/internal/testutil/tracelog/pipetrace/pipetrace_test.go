@@ -17,7 +17,12 @@ type log struct {
 }
 
 func (l *log) create(tx, steps string) *log {
-	return l.add(move{tx: tx, state: new("running"), undo: new("none"), steps: []byte(steps)})
+	return l.add(move{tx: tx, state: new("running"), undo: new("none"), steps: []byte(steps), inserted: true})
+}
+
+// insert is the insert of a step run in the status it is stored in.
+func (l *log) insert(tx, ref, state string) *log {
+	return l.add(move{tx: tx, step: new(ref), state: new(state), inserted: true})
 }
 
 func (l *log) step(tx, ref, state string) *log {
@@ -37,35 +42,42 @@ func (l *log) add(m move) *log {
 // twoJobs is a pipeline of two job steps, b after a.
 const twoJobs = `[{"step_ref":"a","step_type":"job"},{"step_ref":"b","step_type":"job","depends_on":["a"],"on_failure":"continue"}]`
 
+// twoRoots is a pipeline of two job steps that depend on nothing.
+const twoRoots = `[{"step_ref":"a","step_type":"job"},{"step_ref":"b","step_type":"job"}]`
+
+// inserted is a run of twoJobs as the engine stores it: a is ready, b waits for a.
+func inserted() *log {
+	return (&log{}).create("1", twoJobs).insert("1", "a", "pending").insert("1", "b", "waiting")
+}
+
 func TestLinesFollowTheTransactions(t *testing.T) {
 	t.Parallel()
 
-	t.Run("SPECS-031 the insert of a run and its steps restates the first state of the model", func(t *testing.T) {
+	t.Run("SPECS-031 the insert of a run and its steps is the first state of the model", func(t *testing.T) {
 		t.Parallel()
-		l := (&log{}).create("1", twoJobs).step("1", "a", "pending").step("1", "b", "pending")
+		l := inserted()
 		sh, err := shapeOf(l.moves)
 		require.NoError(t, err)
 		first, rest, pauses := lines(sh, l.moves)
-		assert.Equal(t, map[string]string{"a": "pending", "b": "pending"}, first.sr)
+		assert.Equal(t, map[string]string{"a": "pending", "b": "waiting"}, first.sr)
 		assert.Empty(t, rest, "nothing changed")
 		assert.Zero(t, pauses)
 	})
 
 	t.Run("SPECS-031 a transaction that only starts or ends steps is a line for each write", func(t *testing.T) {
 		t.Parallel()
-		l := (&log{}).create("1", twoJobs).step("1", "a", "pending").step("1", "b", "pending").
-			step("2", "a", "running").step("2", "b", "running")
+		l := inserted().step("2", "a", "running").step("2", "b", "running")
 		sh, err := shapeOf(l.moves)
 		require.NoError(t, err)
 		_, rest, _ := lines(sh, l.moves)
 		require.Len(t, rest, 2)
-		assert.Equal(t, map[string]string{"a": "running", "b": "pending"}, rest[0].sr)
+		assert.Equal(t, map[string]string{"a": "running", "b": "waiting"}, rest[0].sr)
 		assert.Equal(t, map[string]string{"a": "running", "b": "running"}, rest[1].sr)
 	})
 
 	t.Run("SPECS-031 a transaction that moves the run is one line, and a cancel of its steps is part of that move", func(t *testing.T) {
 		t.Parallel()
-		l := (&log{}).create("1", twoJobs).step("1", "a", "running").
+		l := inserted().step("1", "a", "running").
 			run("2", "paused", "none").run("3", "canceled", "none").step("3", "a", "canceled").step("3", "b", "canceled")
 		sh, err := shapeOf(l.moves)
 		require.NoError(t, err)
@@ -76,10 +88,22 @@ func TestLinesFollowTheTransactions(t *testing.T) {
 		assert.Equal(t, 1, pauses)
 	})
 
+	t.Run("SPECS-031 a skip of a condition is a step of the model, a skip of a failure is not", func(t *testing.T) {
+		t.Parallel()
+		l := inserted().step("2", "a", "skipped").step("2", "b", "running").
+			step("3", "a", "failed").step("3", "b", "skipped").step("3", "c", "canceled")
+		sh, err := shapeOf(l.moves)
+		require.NoError(t, err)
+		_, rest, _ := lines(sh, l.moves)
+		require.Len(t, rest, 3)
+		assert.Equal(t, 1, rest[0].moves, "the condition skips a")
+		assert.Equal(t, 1, rest[2].moves, "one FailEnd skips and cancels the rest")
+	})
+
 	t.Run("SPECS-031 the model takes the dependencies, kinds and policies of the version", func(t *testing.T) {
 		t.Parallel()
 		l := (&log{}).create("1", `[{"step_ref":"w","step_type":"approval"},{"step_ref":"j","depends_on":["w","gone"]}]`).
-			step("1", "w", "pending").step("1", "j", "pending")
+			insert("1", "w", "pending").insert("1", "j", "waiting")
 		sh, err := shapeOf(l.moves)
 		require.NoError(t, err)
 		module := sh.module()
@@ -87,6 +111,35 @@ func TestLinesFollowTheTransactions(t *testing.T) {
 		assert.Contains(t, module, `s = "w" -> "wait"`)
 		assert.Contains(t, module, `s = "j" -> {"w"}`, "a dependency without a step run is left out")
 		assert.Contains(t, module, `s = "j" -> "fail_pipeline"`)
+	})
+}
+
+func TestFeaturesFollowTheRecording(t *testing.T) {
+	t.Parallel()
+
+	t.Run("SPECS-031 a run that only starts and ends its steps needs no hold, skip, operator or repair", func(t *testing.T) {
+		t.Parallel()
+		l := inserted().step("2", "a", "running").step("3", "a", "failed").step("3", "b", "skipped")
+		sh, err := shapeOf(l.moves)
+		require.NoError(t, err)
+		assert.Equal(t, features{}, featuresOf(sh, l.moves), "a skip where a step fails is part of that failure")
+	})
+
+	t.Run("SPECS-031 a hold, a skip of a condition and a completion of a step that never ran are each needed", func(t *testing.T) {
+		t.Parallel()
+		l := (&log{}).create("1", twoRoots).insert("1", "a", "pending").insert("1", "b", "pending").
+			step("1", "a", "waiting").step("2", "b", "skipped").step("3", "a", "completed")
+		sh, err := shapeOf(l.moves)
+		require.NoError(t, err)
+		assert.Equal(t, features{holds: true, skips: true, operated: true}, featuresOf(sh, l.moves))
+	})
+
+	t.Run("SPECS-031 a step that waits with a start time can be repaired", func(t *testing.T) {
+		t.Parallel()
+		l := (&log{}).create("1", `[{"step_ref":"w","step_type":"approval"}]`).insert("1", "w", "pending")
+		sh, err := shapeOf(l.moves)
+		require.NoError(t, err)
+		assert.True(t, featuresOf(sh, l.moves).repairs)
 	})
 }
 
@@ -109,7 +162,7 @@ func TestPipelineRecordingsAreChecked(t *testing.T) {
 		return err
 	}
 	started := func() *log {
-		return (&log{}).create("1", twoJobs).step("1", "a", "pending").step("1", "b", "pending").step("1", "a", "running")
+		return inserted().step("1", "a", "running")
 	}
 
 	t.Run("SPECS-031 a run that completes its steps in order conforms", func(t *testing.T) {
@@ -117,6 +170,35 @@ func TestPipelineRecordingsAreChecked(t *testing.T) {
 		l := started().step("2", "a", "completed").step("2", "b", "running").
 			step("3", "b", "completed").run("3", "completed", "none")
 		assert.NoError(t, check(t, l))
+	})
+
+	t.Run("SPECS-031 PIPE-221 a first step its condition skips counts for its dependent, which runs", func(t *testing.T) {
+		t.Parallel()
+		l := inserted().step("1", "a", "skipped").step("1", "b", "running").
+			step("2", "b", "completed").run("2", "completed", "none")
+		assert.NoError(t, check(t, l))
+	})
+
+	t.Run("SPECS-031 PIPE-076 a first step a limit holds back waits and starts when a slot frees", func(t *testing.T) {
+		t.Parallel()
+		l := (&log{}).create("1", twoRoots).insert("1", "a", "pending").insert("1", "b", "pending").
+			step("1", "a", "running").step("1", "b", "waiting").
+			step("2", "a", "completed").step("2", "b", "running").
+			step("3", "b", "completed").run("3", "completed", "none")
+		assert.NoError(t, check(t, l))
+	})
+
+	t.Run("SPECS-031 PIPE-234 a retry that takes every step over completes at its start", func(t *testing.T) {
+		t.Parallel()
+		l := (&log{}).create("1", twoJobs).insert("1", "a", "completed").insert("1", "b", "completed").
+			run("1", "completed", "none")
+		assert.NoError(t, check(t, l))
+	})
+
+	t.Run("SPECS-031 a step stored ready while its dependency has not ended is refused", func(t *testing.T) {
+		t.Parallel()
+		l := (&log{}).create("1", twoJobs).insert("1", "a", "pending").insert("1", "b", "pending")
+		assert.ErrorIs(t, check(t, l), tracelog.ErrNotAllowed)
 	})
 
 	t.Run("SPECS-031 a run that fails and then runs again is refused", func(t *testing.T) {
