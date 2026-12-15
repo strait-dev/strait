@@ -40,6 +40,7 @@ func TestApprovalAndEventWaitSurviveACrash(t *testing.T) {
 			"REAPER_INTERVAL":           "1s",
 		},
 	})
+	watchPipelines(t, s)
 	stack := relayStack{Stack: s, a: s.Process("relay-a"), b: s.Process("relay-b")}
 	processes := []*Process{s.Process("api"), stack.a, stack.b}
 	analytics, err := s.ReadAnalytics(server.URL, testutil.TestClickHouseDatabase)

@@ -33,6 +33,7 @@ func TestP0BarPipelineKills(t *testing.T) {
 		},
 		Endpoint: EndpointConfig{Dedupe: true, FailRate: 0.1, MaxLatency: 50 * time.Millisecond},
 	})
+	watchPipelines(t, s)
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "p0-bar-mix"})
 	require.NoError(t, err)
 	pipe, err := s.CreatePipeline(ctx, PipelineSpec{Name: "p0-bar-pipeline", Approval: true})

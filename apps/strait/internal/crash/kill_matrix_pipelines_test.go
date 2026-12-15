@@ -46,6 +46,7 @@ func startPipelineMatrix(ctx context.Context, t *testing.T, cfg Config) pipeline
 		{Name: "engine-2", Mode: ModeEngine},
 	}
 	s := Start(t, cfg)
+	watchPipelines(t, s)
 	tap := s.NewCallTap()
 	pipe, err := s.CreatePipeline(ctx, PipelineSpec{Name: "matrix", Approval: true, EndpointURL: tap.URL()})
 	require.NoError(t, err)
@@ -307,6 +308,7 @@ func TestDUR032PipelinePostgresFailover(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true, MaxLatency: time.Second}})
+	watchPipelines(t, s)
 	proxy, err := s.ProxyPostgres(ctx)
 	require.NoError(t, err)
 	pipe, err := s.CreatePipeline(ctx, PipelineSpec{Name: "failover", Approval: true})
