@@ -20,7 +20,6 @@ const (
 	payloadSchemaCacheCap = 256
 	bitsPerWord           = 64
 	maxFastIntDigits      = 18
-	pathBufferSize        = JSONSchemaMaxDepth + 4
 )
 
 const (
@@ -35,6 +34,11 @@ const (
 
 // errJSONSchemaSlowPath asks ValidateJSONSchema to re-run on the decoded value.
 var errJSONSchemaSlowPath = errors.New("json schema validation needs decoded fallback")
+
+// errJSONSchemaRawInvalid marks a raw payload that failed the schema. Raw
+// validation only chooses between accepting and re-running decoded validation,
+// which builds the reported error and path.
+var errJSONSchemaRawInvalid = errors.New("raw payload does not satisfy schema")
 
 var parsedPayloadSchemaCache = payloadSchemaCache{
 	entries: make(map[string]*compiledJSONSchema, payloadSchemaCacheCap),
@@ -85,11 +89,16 @@ type payloadSchemaPathSegment struct {
 	isIndex bool
 }
 
-type jsonSchemaValidator struct {
+// rawJSONSchemaValidator walks the payload bytes with no path storage, so its
+// state stays on the stack on the success path. Validation errors are reported
+// by re-running on the decoded value.
+type rawJSONSchemaValidator struct {
 	payload []byte
 	pos     int
-	path    []payloadSchemaPathSegment
-	pathBuf [pathBufferSize]payloadSchemaPathSegment
+}
+
+type jsonSchemaValidator struct {
+	path []payloadSchemaPathSegment
 }
 
 // ValidateJSONSchema checks value against the JSON Schema subset Strait
@@ -126,8 +135,7 @@ func ValidateJSONSchema(payload, schema json.RawMessage) error {
 }
 
 func validateEmptyPayload(schema *compiledJSONSchema) error {
-	validator := jsonSchemaValidator{}
-	validator.path = validator.pathBuf[:0]
+	var validator jsonSchemaValidator
 	return validator.validateDecodedValue(nil, schema, 0)
 }
 
@@ -140,8 +148,7 @@ func payloadNotValidJSON(payload []byte) error {
 }
 
 func validateRawPayload(payload []byte, schema *compiledJSONSchema) error {
-	validator := jsonSchemaValidator{payload: payload}
-	validator.path = validator.pathBuf[:0]
+	validator := rawJSONSchemaValidator{payload: payload}
 	if err := validator.validateValue(schema, 0); err != nil {
 		return validateDecodedPayload(payload, schema)
 	}
@@ -153,8 +160,7 @@ func validateDecodedPayload(payload []byte, schema *compiledJSONSchema) error {
 	if err := json.Unmarshal(payload, &value); err != nil {
 		return fmt.Errorf("payload is not valid JSON: %w", err)
 	}
-	validator := jsonSchemaValidator{}
-	validator.path = validator.pathBuf[:0]
+	var validator jsonSchemaValidator
 	return validator.validateDecodedValue(value, schema, 0)
 }
 
@@ -333,9 +339,9 @@ func keyNeedsJSONDecode(raw []byte) bool {
 	return nonASCII && !utf8.Valid(raw)
 }
 
-func (v *jsonSchemaValidator) validateValue(schema *compiledJSONSchema, depth int) error {
+func (v *rawJSONSchemaValidator) validateValue(schema *compiledJSONSchema, depth int) error {
 	if depth > JSONSchemaMaxDepth {
-		return v.depthError()
+		return errJSONSchemaRawInvalid
 	}
 	v.skipWhitespace()
 	switch schema.typ {
@@ -359,20 +365,17 @@ func (v *jsonSchemaValidator) validateValue(schema *compiledJSONSchema, depth in
 	return nil
 }
 
-func (v *jsonSchemaValidator) validateStringValue() error {
+func (v *rawJSONSchemaValidator) validateStringValue() error {
 	if v.payload[v.pos] != '"' {
-		return v.pathError(mustBeString)
+		return errJSONSchemaRawInvalid
 	}
 	v.skipString()
 	return nil
 }
 
-func (v *jsonSchemaValidator) validateNumber(requireInteger bool) error {
+func (v *rawJSONSchemaValidator) validateNumber(requireInteger bool) error {
 	if !isNumberStart(v.payload[v.pos]) {
-		if requireInteger {
-			return v.pathError(mustBeInteger)
-		}
-		return v.pathError(mustBeNumber)
+		return errJSONSchemaRawInvalid
 	}
 	token := v.scanNumberToken()
 	if simpleIntegerToken(token) {
@@ -383,12 +386,12 @@ func (v *jsonSchemaValidator) validateNumber(requireInteger bool) error {
 		return errJSONSchemaSlowPath
 	}
 	if requireInteger && num != float64(int64(num)) {
-		return v.pathError(mustBeInteger)
+		return errJSONSchemaRawInvalid
 	}
 	return nil
 }
 
-func (v *jsonSchemaValidator) validateBooleanValue() error {
+func (v *rawJSONSchemaValidator) validateBooleanValue() error {
 	switch v.payload[v.pos] {
 	case 't':
 		v.pos += len("true")
@@ -397,13 +400,13 @@ func (v *jsonSchemaValidator) validateBooleanValue() error {
 		v.pos += len("false")
 		return nil
 	default:
-		return v.pathError(mustBeBoolean)
+		return errJSONSchemaRawInvalid
 	}
 }
 
-func (v *jsonSchemaValidator) validateNullValue() error {
+func (v *rawJSONSchemaValidator) validateNullValue() error {
 	if v.payload[v.pos] != 'n' {
-		return v.pathError(mustBeNull)
+		return errJSONSchemaRawInvalid
 	}
 	v.pos += len(jsonNull)
 	return nil
@@ -415,9 +418,9 @@ type objectValidationState struct {
 	firstErr error
 }
 
-func (v *jsonSchemaValidator) validateObject(schema *compiledJSONSchema, depth int) error {
+func (v *rawJSONSchemaValidator) validateObject(schema *compiledJSONSchema, depth int) error {
 	if v.payload[v.pos] != '{' {
-		return v.pathError(mustBeObject)
+		return errJSONSchemaRawInvalid
 	}
 	v.pos++
 	state := objectValidationState{
@@ -442,7 +445,7 @@ func (v *jsonSchemaValidator) validateObject(schema *compiledJSONSchema, depth i
 	}
 }
 
-func (v *jsonSchemaValidator) validateObjectMember(
+func (v *rawJSONSchemaValidator) validateObjectMember(
 	schema *compiledJSONSchema,
 	depth int,
 	state *objectValidationState,
@@ -469,9 +472,7 @@ func (v *jsonSchemaValidator) validateObjectMember(
 	}
 
 	prop := &schema.properties[field.property-1]
-	v.path = append(v.path, payloadSchemaPathSegment{key: prop.key})
 	err := v.validateValue(prop.schema, depth+1)
-	v.path = v.path[:len(v.path)-1]
 	if err == nil {
 		return nil
 	}
@@ -485,19 +486,19 @@ func (v *jsonSchemaValidator) validateObjectMember(
 	return v.skipValue()
 }
 
-func (v *jsonSchemaValidator) finishObject(schema *compiledJSONSchema, state *objectValidationState) error {
-	for index, key := range schema.required {
+func (v *rawJSONSchemaValidator) finishObject(schema *compiledJSONSchema, state *objectValidationState) error {
+	for index := range schema.required {
 		if state.required.has(index) {
 			continue
 		}
-		return v.requiredError(key)
+		return errJSONSchemaRawInvalid
 	}
 	return state.firstErr
 }
 
-func (v *jsonSchemaValidator) validateArray(schema *compiledJSONSchema, depth int) error {
+func (v *rawJSONSchemaValidator) validateArray(schema *compiledJSONSchema, depth int) error {
 	if v.payload[v.pos] != '[' {
-		return v.pathError(mustBeArray)
+		return errJSONSchemaRawInvalid
 	}
 	v.pos++
 	v.skipWhitespace()
@@ -505,12 +506,10 @@ func (v *jsonSchemaValidator) validateArray(schema *compiledJSONSchema, depth in
 		v.pos++
 		return nil
 	}
-	index := 0
 	for {
-		if err := v.validateArrayItem(schema, index, depth); err != nil {
+		if err := v.validateArrayItem(schema, depth); err != nil {
 			return err
 		}
-		index++
 		v.skipWhitespace()
 		if v.payload[v.pos] == ']' {
 			v.pos++
@@ -520,17 +519,14 @@ func (v *jsonSchemaValidator) validateArray(schema *compiledJSONSchema, depth in
 	}
 }
 
-func (v *jsonSchemaValidator) validateArrayItem(schema *compiledJSONSchema, index, depth int) error {
+func (v *rawJSONSchemaValidator) validateArrayItem(schema *compiledJSONSchema, depth int) error {
 	if schema.items == nil {
 		return v.skipValue()
 	}
-	v.path = append(v.path, payloadSchemaPathSegment{index: index, isIndex: true})
-	err := v.validateValue(schema.items, depth+1)
-	v.path = v.path[:len(v.path)-1]
-	return err
+	return v.validateValue(schema.items, depth+1)
 }
 
-func (v *jsonSchemaValidator) skipValue() error {
+func (v *rawJSONSchemaValidator) skipValue() error {
 	v.skipWhitespace()
 	switch v.payload[v.pos] {
 	case '{':
@@ -554,7 +550,7 @@ func (v *jsonSchemaValidator) skipValue() error {
 	}
 }
 
-func (v *jsonSchemaValidator) skipNumber() error {
+func (v *rawJSONSchemaValidator) skipNumber() error {
 	token := v.scanNumberToken()
 	if simpleIntegerToken(token) {
 		return nil
@@ -565,7 +561,7 @@ func (v *jsonSchemaValidator) skipNumber() error {
 	return nil
 }
 
-func (v *jsonSchemaValidator) skipObject() error {
+func (v *rawJSONSchemaValidator) skipObject() error {
 	v.pos++
 	v.skipWhitespace()
 	if v.payload[v.pos] == '}' {
@@ -589,7 +585,7 @@ func (v *jsonSchemaValidator) skipObject() error {
 	}
 }
 
-func (v *jsonSchemaValidator) skipArray() error {
+func (v *rawJSONSchemaValidator) skipArray() error {
 	v.pos++
 	v.skipWhitespace()
 	if v.payload[v.pos] == ']' {
@@ -609,7 +605,7 @@ func (v *jsonSchemaValidator) skipArray() error {
 	}
 }
 
-func (v *jsonSchemaValidator) skipWhitespace() {
+func (v *rawJSONSchemaValidator) skipWhitespace() {
 	for v.pos < len(v.payload) {
 		switch v.payload[v.pos] {
 		case ' ', '\t', '\n', '\r':
@@ -620,7 +616,7 @@ func (v *jsonSchemaValidator) skipWhitespace() {
 	}
 }
 
-func (v *jsonSchemaValidator) skipString() {
+func (v *rawJSONSchemaValidator) skipString() {
 	v.pos++
 	for v.pos < len(v.payload) {
 		switch v.payload[v.pos] {
@@ -636,7 +632,7 @@ func (v *jsonSchemaValidator) skipString() {
 }
 
 //nolint:gocritic // unnamed results are clear from the signature
-func (v *jsonSchemaValidator) scanKeyBounds() (int, int) {
+func (v *rawJSONSchemaValidator) scanKeyBounds() (int, int) {
 	v.pos++
 	start := v.pos
 	for v.pos < len(v.payload) {
@@ -654,7 +650,7 @@ func (v *jsonSchemaValidator) scanKeyBounds() (int, int) {
 	return start, v.pos
 }
 
-func (v *jsonSchemaValidator) scanNumberToken() []byte {
+func (v *rawJSONSchemaValidator) scanNumberToken() []byte {
 	start := v.pos
 	for v.pos < len(v.payload) && isJSONNumberByte(v.payload[v.pos]) {
 		v.pos++

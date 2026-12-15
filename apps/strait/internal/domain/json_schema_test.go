@@ -78,6 +78,42 @@ func TestValidateJSONSchemaAcceptsSupportedSubset(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // allocation measurement must run alone
+func TestValidateJSONSchemaSuccessDoesNotAllocate(t *testing.T) {
+	payload := json.RawMessage(`{
+		"items": [
+			{"id":"run-001","attempt":1,"enabled":true},
+			{"id":"run-002","attempt":2,"enabled":false}
+		]
+	}`)
+	schema := json.RawMessage(`{
+		"type":"object",
+		"required":["items"],
+		"properties":{
+			"items":{
+				"type":"array",
+				"items":{
+					"type":"object",
+					"required":["id","attempt","enabled"],
+					"properties":{
+						"id":{"type":"string"},
+						"attempt":{"type":"integer"},
+						"enabled":{"type":"boolean"}
+					}
+				}
+			}
+		}
+	}`)
+	require.NoError(t, ValidateJSONSchema(payload, schema))
+
+	allocs := testing.AllocsPerRun(100, func() {
+		if err := ValidateJSONSchema(payload, schema); err != nil {
+			panic(err)
+		}
+	})
+	require.Zero(t, allocs)
+}
+
 func TestValidateJSONSchemaErrorMessages(t *testing.T) {
 	t.Parallel()
 
