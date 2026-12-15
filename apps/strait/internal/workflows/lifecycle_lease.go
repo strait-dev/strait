@@ -40,8 +40,8 @@ func NewLeaseSweep(db LeaseStore) *LeaseSweep {
 	return &LeaseSweep{db: db, now: time.Now, random: rand.Float64}
 }
 
-// SweepWorkflowLeases ends every call whose lease ran out, or that stayed silent for threshold, and returns how
-// many runs it moved. A call that renewed its lease since the list, or whose run moved on, is left alone.
+// SweepWorkflowLeases ends every call whose lease ran out, and returns how many runs it moved. threshold is the
+// lease of an attempt that has none of its own. A call that renewed its lease since the list, or whose run moved on, is left alone.
 func (s *LeaseSweep) SweepWorkflowLeases(ctx context.Context, threshold time.Duration) (int, error) {
 	calls, err := s.db.ListStaleWorkflowCalls(ctx, threshold)
 	if err != nil {

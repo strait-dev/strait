@@ -27,9 +27,11 @@ type StaleWorkflowCall struct {
 // maxStaleWorkflowCalls is the most calls one pass of the sweep ends. The next pass takes the rest.
 const maxStaleWorkflowCalls = 1000
 
-// staleWorkflowLease is the condition of an attempt whose call stopped renewing its lease: silent for threshold ($1),
-// or for the lease its claim gave it.
-const staleWorkflowLease = `(a.heartbeat_at < now() - $1::interval OR a.heartbeat_at < now() - a.lease_duration)`
+// staleWorkflowLease is the condition of an attempt whose call stopped renewing its lease: silent for the lease its
+// claim gave it. The heartbeat of the executor renews the lease while the call is open, over HTTP and on a worker,
+// so a call that saves nothing for longer than the stale threshold keeps its run (specs/runs and specs/drain,
+// beatWorkflow). threshold ($1) stands in only for an attempt that has no lease.
+const staleWorkflowLease = `a.heartbeat_at < now() - COALESCE(a.lease_duration, $1::interval)`
 
 // workflowStaleCallsSQL lists the calls whose lease ran out, oldest first. It reads the open attempts through their
 // partial index, as the job reaper does. A run on a worker with an open task is the gateway's to recover.
@@ -49,7 +51,7 @@ ORDER BY a.heartbeat_at
 LIMIT $2`
 
 // ListStaleWorkflowCalls lists the calls of workflow runs whose lease ran out, for every project. threshold is the
-// longest silence any call may keep, whatever its lease.
+// lease of an attempt that has none of its own.
 func (q *Queries) ListStaleWorkflowCalls(ctx context.Context, threshold time.Duration) ([]StaleWorkflowCall, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStaleWorkflowCalls")
 	defer span.End()

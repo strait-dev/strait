@@ -143,6 +143,43 @@ func TestConform_WorkflowLeaseSweep(t *testing.T) {
 		rec.conform()
 	})
 
+	t.Run("a call is judged by its own lease, not by the stale threshold", func(t *testing.T) {
+		run := mustLifecycleRun(t, ctx, newID(), "")
+		rec := callTrace(t)
+		mustClaimLifecycleRun(t, ctx, &run)
+		rec.do("Claim", nil, claimed(1)...)
+		// The claim gave the attempt a lease of one hour; its heartbeat is two minutes old, past a threshold of one.
+		_, err := testDB.Pool.Exec(ctx, `
+			UPDATE run_attempts SET heartbeat_at = now() - interval '2 minutes'
+			WHERE run_id = $1 AND outcome IS NULL`, run.id)
+		require.NoError(t, err)
+
+		moved, err := workflows.NewLeaseSweep(q).SweepWorkflowLeases(ctx, time.Minute)
+		require.NoError(t, err)
+		assert.Zero(t, moved, "the lease of the call has not run out")
+		rec.see()
+		assert.Equal(t, domain.RunStateRunning, lifecycleState(t, ctx, run.id))
+		rec.conform()
+	})
+
+	t.Run("an attempt without a lease is judged by the stale threshold", func(t *testing.T) {
+		run := mustLifecycleRun(t, ctx, newID(), "")
+		rec := callTrace(t)
+		mustClaimLifecycleRun(t, ctx, &run)
+		rec.do("Claim", nil, claimed(1)...)
+		_, err := testDB.Pool.Exec(ctx, `
+			UPDATE run_attempts SET lease_duration = NULL, heartbeat_at = now() - interval '2 minutes'
+			WHERE run_id = $1 AND outcome IS NULL`, run.id)
+		require.NoError(t, err)
+
+		moved, err := workflows.NewLeaseSweep(q).SweepWorkflowLeases(ctx, time.Minute)
+		require.NoError(t, err)
+		assert.Equal(t, 1, moved)
+		rec.do("LeaseOut", nil, wftrace.Run("queued"), wftrace.Set("open", false))
+		assert.Equal(t, domain.RunStateQueued, lifecycleState(t, ctx, run.id))
+		rec.conform()
+	})
+
 	t.Run("a call that renews its lease after the list is left alone", func(t *testing.T) {
 		run := mustLifecycleRun(t, ctx, newID(), "")
 		mustClaimLifecycleRun(t, ctx, &run)
