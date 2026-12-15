@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 // SaveStore is what a Saver needs of the database.
 type SaveStore interface {
 	SaveWorkflowSteps(ctx context.Context, saves []store.WorkflowSave) ([]store.WorkflowSaveAnswer, error)
+	SaveWorkflowStepsTakingValues(ctx context.Context, save store.WorkflowSave) (store.WorkflowSaveAnswer, error)
 	ReadResolvedWorkflowSteps(ctx context.Context, scope store.ProjectScope, runID string, seen, maxBytes int) ([]store.JournalRow, bool, error)
 	GetWorkflowRetryPolicy(ctx context.Context, runID string) (json.RawMessage, error)
 	ReadWorkflowJournal(ctx context.Context, scope store.ProjectScope, runID string, after uuid.UUID, maxBytes int) (store.JournalPage, error)
@@ -129,6 +131,18 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 	if err != nil {
 		return nil, err
 	}
+	if namesValues(save) {
+		// A save that names large values goes alone: the take of a value it cannot have rolls back its
+		// transaction, which must not be that of other calls.
+		answer, err := s.db.SaveWorkflowStepsTakingValues(ctx, save)
+		if err != nil {
+			return nil, fmt.Errorf("save workflow steps: %w", err)
+		}
+		if refusal := refusalOf(answer.Verdict); refusal != nil {
+			return nil, refusal
+		}
+		return s.reply(ctx, caller, req, save, answer)
+	}
 	answer, err := s.group.Add(ctx, save)
 	switch {
 	case errors.Is(err, groupcommit.ErrBusy):
@@ -225,6 +239,8 @@ func refusalOf(verdict store.WorkflowSaveVerdict) *ProtocolError {
 		return refuse(CodeCodeChanged, "met", "the journal has rows the code did not meet")
 	case store.WorkflowTooManySteps:
 		return refuse(CodeTooManySteps, "steps", "the journal of the run is full")
+	case store.WorkflowValueMissing:
+		return refuse(CodeValueMissing, "steps", "a step names a value the run did not upload, that is gone, or that has another size or hash")
 	default:
 		return refuse(CodeInternal, "", "the save has no answer")
 	}
@@ -264,9 +280,21 @@ func (s *Saver) prepare(ctx context.Context, caller Caller, req *SaveRequest) (s
 				return store.WorkflowSave{}, err
 			}
 		}
+		if step.ResultRef != nil {
+			encoded, err := json.Marshal(step.ResultRef)
+			if err != nil {
+				return store.WorkflowSave{}, fmt.Errorf("encode step result reference: %w", err)
+			}
+			row.ResultRef = encoded
+		}
 		save.Steps[i] = row
 	}
 	return save, nil
+}
+
+// namesValues reports whether a step of the save names a large value.
+func namesValues(save store.WorkflowSave) bool {
+	return slices.ContainsFunc(save.Steps, func(step store.WorkflowStepWrite) bool { return step.ResultRef != nil })
 }
 
 // decideTry makes a failed try of a run step running when its retry policy gives it another try (WFL-014). The

@@ -36,9 +36,11 @@ downloads), the executor and the sweep.
 ## A step or an event with a large value
 
 A step runs inside a run. The run uploads the value with `Put`, which needs its run token and nothing new. The
-transaction that saves the step then calls `Use(ctx, tx, Step(project, step), Run(project, run), ref)`, and the one
-that deletes steps calls `Release` with them. A replay of a run, or an event that several steps took, is one more
-owner of the same value. Nothing else is needed: the sweep already looks for every kind of owner.
+transaction that saves the step (`store.SaveWorkflowStepsTakingValues`) then takes the value with the run as its
+owner, as the output of a call and the result of a child in a parent's journal are taken: the steps of a run go with
+the run, and the statement that deletes runs releases it. A save that names a value the run did not upload and does
+not own, or one with another size or hash, saves nothing and is refused `value_missing`. An event that several steps
+took is one more owner of the same value. Nothing else is needed: the sweep already looks for every kind of owner.
 
 ## Hides
 

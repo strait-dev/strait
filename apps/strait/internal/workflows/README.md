@@ -130,7 +130,12 @@ the store directly, with the same definition checks from `internal/domain`.
   `versions_gone`, never in a busy loop. The count is per attempt, as on the HTTP path.
 - A fresh row comes back without its result: the client has what it sent.
 - Journal pages are in step key order, which is what their cursor is.
-- Results in object storage (`result_ref`) are refused for now; the call sends an inline limit of 256 KiB.
+- A result over the inline limit of the call (256 KiB) is uploaded by the client and saved as `result_ref`. Such a
+  save goes alone, not in the group, through `store.SaveWorkflowStepsTakingValues`, which makes the run the owner of
+  the value in the transaction that writes the row (`specs/bigvalue`, Take). A value the run did not upload and does
+  not own, of another project, or with another size or hash saves nothing and is refused `value_missing`; a
+  reference over 10 MiB is refused `too_large`. A replay gets the reference in its journal and the client reads the
+  value through the value routes. The input of an invoke still goes inline only.
 
 ## Testing
 
