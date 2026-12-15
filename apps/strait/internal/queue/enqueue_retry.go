@@ -28,7 +28,7 @@ type EnqueueRetryConfig struct {
 }
 
 // DefaultInternalEnqueueRetryConfig returns the bounded retry policy used by
-// scheduler, workflow, and worker-generated enqueues.
+// scheduler, pipeline, and worker-generated enqueues.
 func DefaultInternalEnqueueRetryConfig() EnqueueRetryConfig {
 	return EnqueueRetryConfig{
 		MaxElapsed: defaultInternalEnqueueRetryBudget,

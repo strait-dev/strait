@@ -38,6 +38,16 @@ func Append(ctx context.Context, tx Appender, entries ...*domain.AuditEvent) err
 	return nil
 }
 
+// AppendWithCommit is Append for the last write of tx, when tx must fail with it.
+// In the transaction of a request the entries travel with the commit, which also
+// brings their errors.
+func AppendWithCommit(ctx context.Context, tx *store.Queries, entries ...*domain.AuditEvent) error {
+	if err := tx.AppendAuditEventsWithCommit(ctx, entries...); err != nil {
+		return fmt.Errorf("record append: %w", err)
+	}
+	return nil
+}
+
 // Store is the storage the Record needs. *store.Queries implements it.
 type Store interface {
 	Appender

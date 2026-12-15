@@ -1,0 +1,20 @@
+{
+  "registration": {
+    "workerId": "worker-1",
+    "slotsTotal": 8,
+    "slotsAvailable": 8,
+    "protocolVersion": "1.0",
+    "codeVersion": "2026-12-14.1",
+    "workflows": [
+      {
+        "slug": "checkout",
+        "name": "Checkout",
+        "inputSchemaJson": "eyJ0eXBlIjoib2JqZWN0In0=",
+        "retryJson": "eyJtYXhfYXR0ZW1wdHMiOjN9",
+        "budgetMs": "300000",
+        "timeoutMs": "900000",
+        "runTimeoutMs": "604800000"
+      }
+    ]
+  }
+}

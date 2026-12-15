@@ -24,8 +24,12 @@ type batchEvent struct {
 	// run is nil for an event that is not about a run. Its project is the
 	// event's, never one read from the payload.
 	run *runPayload
-	// workflow is set for a workflow run entering a state.
-	workflow *workflowRunPayload
+	// pipeline is set for a pipeline run entering a state.
+	pipeline *pipelineRunPayload
+	// approval is set for an approval that was asked for, escalated or ended.
+	approval *approvalNews
+	// stage is set for a pipeline step reaching a state its definition can ask to tell.
+	stage *pipelineStepPayload
 	// waitID is set for an event wait being created.
 	waitID string
 	// stale is set for an event that makes a cached value stale.
@@ -61,8 +65,14 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 		run.ProjectID = event.ProjectID
 		e.run = &run
 	}
-	if run, ok := decodeWorkflowRun(event); ok {
-		e.workflow = &run
+	if run, ok := decodePipelineRun(event); ok {
+		e.pipeline = &run
+	}
+	if news, ok := decodeApprovalNews(event); ok {
+		e.approval = &news
+	}
+	if step, ok := decodeStage(event); ok {
+		e.stage = &step
 	}
 	if id, ok := decodeNewWait(event); ok {
 		e.waitID = id
@@ -88,8 +98,11 @@ func (e *batchEvent) finished() bool {
 // mayDeliver reports whether a subscription, a channel or a log drain could ask
 // for the event.
 func (e *batchEvent) mayDeliver() bool {
-	if e.workflow != nil {
-		_, announced := workflowWebhookType(e.workflow.State)
+	if e.approval != nil || e.stage != nil {
+		return true
+	}
+	if e.pipeline != nil {
+		_, announced := e.pipeline.webhookType()
 		return announced
 	}
 	if !e.fansOut() || e.event.Topic == topicRunDeleted {
@@ -141,13 +154,11 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 	if err != nil {
 		return nil, err
 	}
-	var created []string
-	for _, e := range events {
-		if e.waitID != "" {
-			created = append(created, e.waitID)
-		}
+	stages, err := listStages(ctx, tx, events)
+	if err != nil {
+		return nil, err
 	}
-	waits, err := listWaits(ctx, tx, created)
+	waits, err := listWaits(ctx, tx, createdWaits(events))
 	if err != nil {
 		return nil, err
 	}
@@ -157,25 +168,37 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 		if held[e.aggregate()] {
 			return true
 		}
-		switch {
-		case e.fansOut():
-			detail := runDetail(details, e.event.ProjectID, e.run.RunID)
-			if reportsError(*e.run) {
-				e.runError = detail.Error
-			}
-			e.err = r.build(e, detail, due)
-		case e.workflow != nil:
-			e.err = r.buildWorkflow(e, due)
-		case e.waitID != "":
-			e.err = r.buildWait(e, waits[e.waitID], due)
-		}
-		if e.err != nil {
+		if e.err = r.buildRows(e, details, stages, waits, due); e.err != nil {
 			held[e.aggregate()] = true
 			return false
 		}
 		e.sample = jobRunSample(e)
 		return false
 	}), nil
+}
+
+// buildRows builds the rows of one event from what was read for the pass.
+func (r *Relay) buildRows(
+	e *batchEvent, details map[string]store.OutboxRunDetail, stages map[string]store.OutboxStepStage, waits map[string]store.OutboxEventWait, due time.Time,
+) error {
+	switch {
+	case e.fansOut():
+		detail := runDetail(details, e.event.ProjectID, e.run.RunID)
+		if reportsError(*e.run) {
+			e.runError = detail.Error
+		}
+		return r.build(e, detail, due)
+	case e.pipeline != nil:
+		return r.buildPipeline(e, due)
+	case e.approval != nil:
+		return r.buildApproval(e, due)
+	case e.stage != nil:
+		return r.buildStage(e, stages[e.stage.StepRunID], due)
+	case e.waitID != "":
+		return r.buildWait(e, waits[e.waitID], due)
+	default:
+		return nil
+	}
 }
 
 // matchTargets reads, once for the pass, the delivery targets of the projects
@@ -202,8 +225,16 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 		if !e.mayDeliver() {
 			continue
 		}
-		if e.workflow != nil {
-			e.hooks = workflowHooks(hooks[e.event.ProjectID], e.workflow.State)
+		if e.pipeline != nil {
+			e.hooks = pipelineHooks(hooks[e.event.ProjectID], *e.pipeline)
+			continue
+		}
+		if e.approval != nil {
+			e.hooks = approvalHooks(hooks[e.event.ProjectID], e.approval.eventType)
+			continue
+		}
+		if e.stage != nil {
+			e.channels = channels[e.event.ProjectID]
 			continue
 		}
 		_, logDrained := drained[e.event.ProjectID]
@@ -253,6 +284,17 @@ func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[st
 	return details, nil
 }
 
+// createdWaits are the ids of the event waits the events create.
+func createdWaits(events []*batchEvent) []string {
+	var ids []string
+	for _, e := range events {
+		if e.waitID != "" {
+			ids = append(ids, e.waitID)
+		}
+	}
+	return ids
+}
+
 // listWaits reads the event waits with the ids, which it may reorder.
 func listWaits(ctx context.Context, tx Store, ids []string) (map[string]store.OutboxEventWait, error) {
 	if len(ids) == 0 {
@@ -288,8 +330,8 @@ func (r *Relay) build(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 	return nil
 }
 
-func (r *Relay) buildWorkflow(e *batchEvent, due time.Time) error {
-	webhooks, err := r.workflowWebhookRows(e, due)
+func (r *Relay) buildPipeline(e *batchEvent, due time.Time) error {
+	webhooks, err := r.pipelineWebhookRows(e, due)
 	if err != nil {
 		return &sinkError{sink: sinkWebhook, err: err}
 	}

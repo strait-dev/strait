@@ -158,6 +158,8 @@ func (h *HealthSampler) sampleQueueDepthByStatus(ctx context.Context) {
 	// Queued and running runs share an index_state, so the queued are the active less the running.
 	// Every state has a row, with or without runs: a gauge keeps its last value, so a state left out
 	// would go on reporting the runs it had.
+	//
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	const q = `
 WITH running AS (SELECT count(*) AS runs FROM ` + store.RunningRunsSQL + `),
 unfinished AS (
@@ -197,6 +199,8 @@ SELECT 'dead_letter', count(*) FROM runs r WHERE ` + store.DeadLetterQueuedSQL +
 // OldestReadyRunSQL reads the seconds that the run that is ready the longest has waited for a
 // claim. A run is ready since it was queued, became due or got room at its limit, whichever was
 // last. A run held by its retry delay or by the limit of its job waits on purpose and is left out.
+//
+// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 const OldestReadyRunSQL = `
 SELECT COALESCE(EXTRACT(EPOCH FROM (now() - min(GREATEST(r.queued_at, r.next_retry_at, p.released_at)))), 0)
 FROM runs r

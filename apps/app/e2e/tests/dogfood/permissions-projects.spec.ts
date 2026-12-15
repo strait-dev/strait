@@ -19,7 +19,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
   let isolatedData: TestDataFactory;
   let isolated: IsolatedOrgProject | null = null;
   let readableJob: { id: string; name: string };
-  let readableWorkflow: { id: string; name: string };
+  let readablePipeline: { id: string; name: string };
   let readableWebhook: { id: string; name: string; webhook_url: string };
   let readableApiKey: { id: string; name: string };
   let readableFailedRun: { id: string; status: string };
@@ -38,8 +38,8 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       description: "Visible to limited dogfood member",
     });
     readableJob = { id: job.id, name: job.name };
-    const workflow = await data.workflow("dogfood-limited-workflow", [job.id]);
-    readableWorkflow = { id: workflow.id, name: workflow.name };
+    const pipeline = await data.pipeline("dogfood-limited-pipeline", [job.id]);
+    readablePipeline = { id: pipeline.id, name: pipeline.name };
     // The subscription URL is unique per project, and each Playwright worker
     // runs this hook, so the URL carries a per-run suffix.
     const webhookName = data.name("dogfood-limited-webhook");
@@ -155,26 +155,26 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toHaveLength(0);
   });
 
-  test("direct workflow create route fails cleanly for a limited member", async ({
+  test("direct pipeline create route fails cleanly for a limited member", async ({
     page,
   }) => {
-    const deniedName = `e2e-dogfood-denied-workflow-${Date.now()}`;
+    const deniedName = `e2e-dogfood-denied-pipeline-${Date.now()}`;
 
-    await page.goto("/app/workflows?create=1", {
+    await page.goto("/app/pipelines?create=1", {
       waitUntil: "domcontentloaded",
     });
-    await expect(page).toHaveURL(/\/app\/workflows$/);
+    await expect(page).toHaveURL(/\/app\/pipelines$/);
     await expect(
-      page.getByRole("heading", { name: "Create workflow" })
+      page.getByRole("heading", { name: "Create pipeline" })
     ).toBeHidden();
     await expect(
-      page.getByRole("button", { name: "Create workflow" })
+      page.getByRole("button", { name: "Create pipeline" })
     ).toBeHidden();
     await expect
       .poll(
         async () =>
-          (await api.listWorkflows({ limit: 100 })).data.filter(
-            (workflow) => workflow.name === deniedName
+          (await api.listPipelines({ limit: 100 })).data.filter(
+            (pipeline) => pipeline.name === deniedName
           ),
         { timeout: 10_000 }
       )
@@ -330,44 +330,44 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBe(true);
   });
 
-  test("limited member can view workflows but cannot trigger or delete them", async ({
+  test("limited member can view pipelines but cannot trigger or delete them", async ({
     page,
   }) => {
-    const beforeRuns = await api.listWorkflowRuns(readableWorkflow.id, {
+    const beforeRuns = await api.listPipelineRuns(readablePipeline.id, {
       limit: 100,
     });
 
-    await page.goto(`/app/workflows/${readableWorkflow.id}`, {
+    await page.goto(`/app/pipelines/${readablePipeline.id}`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
-      page.getByRole("heading", { name: readableWorkflow.name })
+      page.getByRole("heading", { name: readablePipeline.name })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Trigger" })).toBeHidden();
     await expect(page.getByRole("button", { name: "Pause" })).toBeHidden();
     await expect
       .poll(
         async () =>
-          (await api.listWorkflowRuns(readableWorkflow.id, { limit: 100 })).data
+          (await api.listPipelineRuns(readablePipeline.id, { limit: 100 })).data
             .length,
         { timeout: 10_000 }
       )
       .toBe(beforeRuns.data.length);
 
-    await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableWorkflow.name);
+    await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
+    await page.getByLabel("Search").fill(readablePipeline.name);
     const row = page.getByRole("row", {
-      name: new RegExp(readableWorkflow.name),
+      name: new RegExp(readablePipeline.name),
     });
     await row.getByRole("button", { name: "Row actions" }).click();
     await expect(page.getByRole("menuitem", { name: "Trigger" })).toBeHidden();
     await expect(page.getByRole("menuitem", { name: "Pause" })).toBeHidden();
     await expect(page.getByRole("menuitem", { name: "Delete" })).toBeHidden();
     await expect
-      .poll(async () => (await api.getWorkflow(readableWorkflow.id)).id, {
+      .poll(async () => (await api.getPipeline(readablePipeline.id)).id, {
         timeout: 10_000,
       })
-      .toBe(readableWorkflow.id);
+      .toBe(readablePipeline.id);
   });
 
   test("limited member can view webhooks but cannot create or delete them", async ({
@@ -387,7 +387,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
 
     await page.goto("/app/webhooks/new", { waitUntil: "domcontentloaded" });
     await page.getByLabel("URL").fill(deniedUrl);
-    await page.getByText("Run completed").click();
+    await page.getByText("Run completed", { exact: true }).click();
     await page.getByRole("button", { name: "Create webhook" }).last().click();
     await expect(
       page.getByText(/Failed to create webhook/i).first()

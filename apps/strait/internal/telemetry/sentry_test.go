@@ -411,7 +411,7 @@ func TestSanitizeQueryString_RedactsCredentialAliases(t *testing.T) {
 func TestSentryTagKeys_Contains_KnownKeys(t *testing.T) {
 	t.Parallel()
 	knownKeys := []string{
-		"run_id", "job_id", "project_id", "workflow_run_id",
+		"run_id", "job_id", "project_id", "pipeline_run_id",
 		"delivery_id", "trigger_id", "step_run_id",
 		"table", "batch_key", "failure_reason", "attempt",
 		"status_code", "operation", "consumer", "approval_id",

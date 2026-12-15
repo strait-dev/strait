@@ -147,12 +147,12 @@ func TestBoundKeysAndProjectLevelData(t *testing.T) {
 	})
 
 	t.Run("EVT-291 a bound key's subscription follows the environment of its target", func(t *testing.T) {
-		pipeline := p.send(t, http.MethodPost, "/v1/workflows", p.project, map[string]any{
+		pipeline := p.send(t, http.MethodPost, "/v1/pipelines", p.project, map[string]any{
 			"project_id": p.id, "name": "unpinned", "slug": "unpinned",
 			"steps": []map[string]any{{"job_id": aaJob, "step_ref": "only"}},
 		}, http.StatusCreated)
 		// The pipeline runs only aa's job, so aa both subscribes and removes it.
-		assert.Equal(t, http.StatusNoContent, remove(t, p.aa, subscribe(p.aa, "workflow", pipeline)))
+		assert.Equal(t, http.StatusNoContent, remove(t, p.aa, subscribe(p.aa, "pipeline", pipeline)))
 
 		p.moveJob(t, aaJob, p.bbID)
 		assert.Empty(t, listed(t, p.aa))

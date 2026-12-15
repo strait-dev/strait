@@ -957,8 +957,8 @@ func TestResourceTagsLookupOutcomes(t *testing.T) {
 		resourceType string
 		job          *domain.Job
 		jobErr       error
-		workflow     *domain.Workflow
-		workflowErr  error
+		pipeline     *domain.Pipeline
+		pipelineErr  error
 		wantOK       bool
 		wantTags     map[string]string
 	}{
@@ -984,23 +984,23 @@ func TestResourceTagsLookupOutcomes(t *testing.T) {
 			wantTags:     map[string]string{"team": "platform"},
 		},
 		{
-			name:         "workflow lookup error",
-			resourceType: "workflow",
-			workflowErr:  errors.New("workflow lookup failed"),
+			name:         "pipeline lookup error",
+			resourceType: "pipeline",
+			pipelineErr:  errors.New("pipeline lookup failed"),
 		},
 		{
-			name:         "workflow missing",
-			resourceType: "workflow",
+			name:         "pipeline missing",
+			resourceType: "pipeline",
 		},
 		{
-			name:         "workflow without tags",
-			resourceType: "workflow",
-			workflow:     &domain.Workflow{ID: "wf-1"},
+			name:         "pipeline without tags",
+			resourceType: "pipeline",
+			pipeline:     &domain.Pipeline{ID: "wf-1"},
 		},
 		{
-			name:         "workflow with tags",
-			resourceType: "workflow",
-			workflow:     &domain.Workflow{ID: "wf-1", Tags: map[string]string{"service": "billing"}},
+			name:         "pipeline with tags",
+			resourceType: "pipeline",
+			pipeline:     &domain.Pipeline{ID: "wf-1", Tags: map[string]string{"service": "billing"}},
 			wantOK:       true,
 			wantTags:     map[string]string{"service": "billing"},
 		},
@@ -1015,9 +1015,9 @@ func TestResourceTagsLookupOutcomes(t *testing.T) {
 					require.Equal(t, "resource-1", id)
 					return tt.job, tt.jobErr
 				},
-				GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+				GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 					require.Equal(t, "resource-1", id)
-					return tt.workflow, tt.workflowErr
+					return tt.pipeline, tt.pipelineErr
 				},
 			}
 			srv := newTestServer(t, ms, &mockQueue{}, nil)

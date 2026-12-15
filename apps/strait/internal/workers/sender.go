@@ -118,7 +118,7 @@ func (s *Sender) send(ctx context.Context, run *domain.JobRun, job *domain.Job) 
 	if err != nil {
 		return nil, err
 	}
-	what := callOf(run, job, key, time.Now())
+	what := callOf(ctx, run, job, key, time.Now())
 	route := Route{ProjectID: run.ProjectID, EnvironmentID: job.EnvironmentID, Queue: job.Queue, JobSlug: job.Slug}
 	refused := map[string]bool{}
 	for try := 0; ; try++ {

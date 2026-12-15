@@ -41,6 +41,9 @@ go run ./cmd/ciplan guards
 - A unit test that reads the source or files of another package is listed in `guards.go`, and the
   static job runs it on every Go change. `guards_test.go` finds such tests from their syntax (a path
   that leaves the package, through a constant or helper too) and fails while one is not listed.
+- The `specs` job runs on a full run and on a pull request that changes a model, its checker, or a file that declares a
+  function or type which a table in `specs/*/README.md` names (`specs.go`). Such a name counts in its package or on its
+  receiver type, and a name without either counts anywhere. Migrations are not read.
 - A fuzz test behind a build tag other than `integration` makes `plan` fail rather than skip it.
 - The tests in `wiring_test.go` read the workflows as text and expect job names indented by two
   spaces.

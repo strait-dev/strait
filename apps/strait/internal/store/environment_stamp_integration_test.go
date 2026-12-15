@@ -52,7 +52,6 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 	job := baseJob(newID(), projectID)
 	job.EnvironmentID = env
 	job.RunTimeoutSecs = 600
-	job.OnCompleteTriggerJob = "next"
 	require.NoError(t, q.CreateJob(ctx, job))
 
 	run := baseRun(job, newID())
@@ -86,7 +85,7 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, q.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{RunID: run.ID, WebhookURL: "https://example.com", Status: "pending"}))
 		require.NoError(t, q.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{JobID: job.ID, WebhookURL: "https://example.com", Status: "pending"}))
-		check(t, "billing_cost_events", "run_chains", "webhook_deliveries", "runs")
+		check(t, "billing_cost_events", "webhook_deliveries", "runs")
 	})
 	t.Run("DB-050 the cost of a finished run takes the run's environment", func(t *testing.T) {
 		finish := func(reserve bool) string {
@@ -153,28 +152,25 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		check(t, "event_export_dead")
 	})
 	t.Run("DB-050 the rows of a pipeline take the pipeline's environment", func(t *testing.T) {
-		wf := testutil.BuildWorkflow(&testutil.WorkflowOpts{ProjectID: &projectID})
+		wf := testutil.BuildPipeline(&testutil.PipelineOpts{ProjectID: &projectID})
 		wf.Cron = "*/5 * * * *"
-		require.NoError(t, q.CreateWorkflow(bound, wf))
-		require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
-		_, err := q.GetOrCreateWorkflowSnapshot(ctx, wf, nil)
-		require.NoError(t, err)
+		require.NoError(t, q.CreatePipeline(bound, wf))
 		require.NoError(t, q.CreateCanaryDeployment(ctx, &domain.CanaryDeployment{
-			WorkflowID: wf.ID, ProjectID: projectID, SourceVersion: 1, TargetVersion: 2, Status: string(domain.CanaryActive),
+			PipelineID: wf.ID, ProjectID: projectID, SourceVersion: 1, TargetVersion: 2, Status: string(domain.CanaryActive),
 		}))
 
 		expires := time.Now().Add(time.Hour)
-		wfRun := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
-		wfRun.WorkflowVersion = wf.Version
+		wfRun := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: &projectID})
+		wfRun.PipelineVersion = wf.Version
 		wfRun.ExpiresAt = &expires
-		require.NoError(t, q.CreateWorkflowRun(ctx, wfRun))
-		check(t, "workflows", "workflow_versions", "workflow_snapshots", "workflow_runs", "canary_deployments", "schedules", "timers")
+		require.NoError(t, q.CreatePipelineRun(ctx, wfRun))
+		check(t, "pipelines", "pipeline_versions", "runs", "canary_deployments", "schedules", "timers")
 
-		letter, err := q.DeadLetterTimer(ctx, store.TimerWorkflowTimeout, wfRun.ID, "broke")
+		letter, err := q.DeadLetterTimer(ctx, store.TimerPipelineTimeout, wfRun.ID, "broke")
 		require.NoError(t, err)
 		require.NotNil(t, letter)
-		check(t, "workflow_dead_letters")
-		_, err = q.ReplayWorkflowDeadLetter(ctx, project, letter.ID)
+		check(t, "pipeline_dead_letters")
+		_, err = q.ReplayPipelineDeadLetter(ctx, project, letter.ID)
 		require.NoError(t, err)
 		check(t, "timers")
 	})

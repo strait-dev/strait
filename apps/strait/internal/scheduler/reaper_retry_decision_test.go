@@ -122,7 +122,7 @@ func TestReaper_StaleRunWithAttemptsLeftIsNeverCrashedByAFailedRetryDecision(t *
 
 		var writes []domain.RunStateName
 		var ended atomic.Int32
-		callback := &mockWorkflowCallback{
+		callback := &mockPipelineCallback{
 			onJobRunTerminalFn: func(context.Context, *domain.JobRun) error {
 				ended.Add(1)
 				return nil

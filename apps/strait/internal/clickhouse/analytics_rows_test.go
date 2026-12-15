@@ -50,11 +50,11 @@ func listAnalyticsCalls() []analyticsCall {
 		{"GetTagSummary", func(s *AnalyticsStore, p string) (any, error) { return s.GetTagSummary(ctx, p, from, to, 5) }},
 		{"GetTopFailingTags", func(s *AnalyticsStore, p string) (any, error) { return s.GetTopFailingTags(ctx, p, from, to, 5) }},
 		{"GetTagCost", func(s *AnalyticsStore, p string) (any, error) { return s.GetTagCost(ctx, p, from, to, 5) }},
-		{"GetWorkflowStepDurations", func(s *AnalyticsStore, p string) (any, error) {
-			return s.GetWorkflowStepDurations(ctx, p, "wf-1", from, to)
+		{"GetPipelineStepDurations", func(s *AnalyticsStore, p string) (any, error) {
+			return s.GetPipelineStepDurations(ctx, p, "wf-1", from, to)
 		}},
-		{"GetWorkflowCompletionRates", func(s *AnalyticsStore, p string) (any, error) {
-			return s.GetWorkflowCompletionRates(ctx, p, from, to, "day")
+		{"GetPipelineCompletionRates", func(s *AnalyticsStore, p string) (any, error) {
+			return s.GetPipelineCompletionRates(ctx, p, from, to, "day")
 		}},
 		{"GetWebhookDeliveryStats", func(s *AnalyticsStore, p string) (any, error) { return s.GetWebhookDeliveryStats(ctx, p, from, to) }},
 		{"GetWebhookEndpointHealth", func(s *AnalyticsStore, p string) (any, error) {
@@ -147,7 +147,7 @@ func TestINS028_EveryAnalyticsQueryIsScopedToTheCallerProject(t *testing.T) {
 	})
 }
 
-func TestINS010_WorkflowStepDurationsAndCompletionRates(t *testing.T) {
+func TestINS010_PipelineStepDurationsAndCompletionRates(t *testing.T) {
 	t.Parallel()
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -163,13 +163,13 @@ func TestINS010_WorkflowStepDurationsAndCompletionRates(t *testing.T) {
 		}}
 		s := NewAnalyticsStore(newScriptedClient(t, state), nil)
 
-		got, err := s.GetWorkflowStepDurations(context.Background(), "proj-a", "wf-1", from, to)
+		got, err := s.GetPipelineStepDurations(context.Background(), "proj-a", "wf-1", from, to)
 		require.NoError(t, err)
 		assert.Equal(t, []store.StepDuration{
 			{StepRef: "charge", AvgMs: 1200, P95Ms: 3000, Count: 40, FailureRate: 0.05},
 			{StepRef: "notify", AvgMs: 300, P95Ms: 500, Count: 40},
 		}, got)
-		assert.Contains(t, state.statements[0].sql, "workflow_step_analytics")
+		assert.Contains(t, state.statements[0].sql, "pipeline_step_analytics")
 		assert.Contains(t, state.statements[0].sql, "GROUP BY step_ref")
 		assert.Equal(t, []any{"proj-a", "wf-1"}, []any{state.statements[0].args[0], state.statements[0].args[1]})
 	})
@@ -183,13 +183,13 @@ func TestINS010_WorkflowStepDurationsAndCompletionRates(t *testing.T) {
 			}}
 			s := NewAnalyticsStore(newScriptedClient(t, state), nil)
 
-			got, err := s.GetWorkflowCompletionRates(context.Background(), "proj-a", from, to, bucket)
+			got, err := s.GetPipelineCompletionRates(context.Background(), "proj-a", from, to, bucket)
 			require.NoError(t, err)
-			assert.Equal(t, []store.WorkflowCompletionBucket{
+			assert.Equal(t, []store.PipelineCompletionBucket{
 				{Period: period.Format(time.RFC3339), Completed: 9, Failed: 1},
 			}, got)
 			assert.Contains(t, state.statements[0].sql, fn)
-			assert.Contains(t, state.statements[0].sql, "workflow_run_analytics")
+			assert.Contains(t, state.statements[0].sql, "pipeline_run_analytics")
 		}
 	})
 }

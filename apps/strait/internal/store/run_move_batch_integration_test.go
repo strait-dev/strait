@@ -344,6 +344,8 @@ func TestMoveRunsMatchesUpdateRunStatus(t *testing.T) {
 		{name: "RUNS-074 dead letter", to: domain.RunStateDeadLetter, fields: map[string]any{"error": "heartbeat lost", "failure_reason": domain.FailureReasonCrash}},
 		{name: "RUNS-072 timed out", to: domain.RunStateTimedOut, fields: map[string]any{"finished_at": at, "next_retry_at": nil, "error": "run timeout exceeded"}},
 		{name: "RUNS-075 requeued", to: domain.RunStateQueued, fields: map[string]any{"attempt": 2, "started_at": nil, "finished_at": nil, "next_retry_at": at, "error": "retry"}},
+		{name: "RUNS-107 requeued with the first start", to: domain.RunStateQueued, fields: map[string]any{"attempt": 2, "started_at": nil, "finished_at": nil, "next_retry_at": at, "error": "retry", "retrying_since": at}},
+		{name: "RUNS-115 failed with a declared error", to: domain.RunStateFailed, fields: map[string]any{"finished_at": at, "error": "card_declined", "failure_reason": domain.FailureReasonNonRetryable, "declared_error": &domain.DeclaredError{Type: "card_declined", Retry: new(false), Data: json.RawMessage(`{"code":51}`)}}},
 	}
 	// Everything a move writes, without ids and without the times the database sets itself.
 	const snapshot = `

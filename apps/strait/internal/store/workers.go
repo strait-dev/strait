@@ -231,10 +231,11 @@ const openTaskClaim = `COALESCE((wt.call ->> 'claim')::bigint, 0) AS claim`
 // requeueLostWorkerRunsSQL builds the statement that gives up open worker tasks. open_tasks
 // selects (id, run_id, attempt, claim) of the tasks, the last one with openTaskClaim. A running run with
 // attempts left goes back to the queue with the attempt spent; one on its last attempt keeps running with
-// no open task, and the reaper ends it. A task of an earlier attempt, or of an earlier claim of the same
-// attempt, is only closed: the run belongs to another worker by now. reason is the placeholder of the
-// error recorded on the run. It returns the number of tasks and the ids of the runs this statement put
-// back in the queue.
+// no open task, and the reaper ends it. So does one whose policy has a time window or a limit on the time
+// spent retrying: those are decided in Go, and the reaper moves the run by them. A task of an earlier
+// attempt, or of an earlier claim of the same attempt, is only closed: the run belongs to another worker by
+// now. reason is the placeholder of the error recorded on the run. It returns the number of tasks and the
+// ids of the runs this statement put back in the queue.
 // It names no claim, so it frees one taken while it waited for the run (runLateClaimEffect).
 // The tasks are locked in id order before they are failed, the order every claim of worker tasks
 // uses, so two statements that hold several of them cannot wait on each other.
@@ -242,6 +243,8 @@ const openTaskClaim = `COALESCE((wt.call ->> 'claim')::bigint, 0) AS claim`
 // at now.
 func requeueLostWorkerRunsSQL(openTasks, reason string) string {
 	// state-ok: the open tasks name their runs by id.
+	//
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	return `
 WITH open_tasks AS (` + openTasks + `),
 candidates AS (
@@ -251,6 +254,7 @@ candidates AS (
 	  AND EXISTS (SELECT 1 FROM open_tasks o WHERE o.run_id = r.id AND o.attempt = r.attempt
 	              AND (o.claim = 0 OR o.claim = r.ready_generation))
 	  AND COALESCE(j.retry_policy -> 'retry_on' ? 'crash', true)
+	  AND NOT COALESCE(j.retry_policy ?| '{window_cron,give_up_after_secs}', false)
 	ORDER BY r.id
 	FOR UPDATE OF r
 ),
@@ -258,7 +262,8 @@ moved AS (
 	UPDATE runs r SET
 		state = 'queued', attempt = r.attempt + 1, ready_generation = r.ready_generation + 1,
 		queued_at = now(), started_at = NULL, finished_at = NULL, next_retry_at = NULL,
-		error = NULLIF(` + reason + `::text, '')
+		retrying_since = COALESCE(r.retrying_since, r.started_at, now()),
+		error = NULLIF(` + reason + `::text, ''), declared_error = NULL
 	FROM candidates c
 	WHERE r.id = c.id
 	RETURNING old.state AS from_state, r.*
@@ -394,6 +399,7 @@ func (q *Queries) CreateWorkerTask(ctx context.Context, t *domain.WorkerTask) er
 	}
 
 	tag, err := q.db.Exec(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`WITH sent AS (
 			UPDATE run_attempts a SET target = COALESCE(a.target, '`+string(CallWorker)+`:' || a.claim_generation)
 			FROM runs r
@@ -596,6 +602,7 @@ func (q *Queries) RecordLateWorkerAnswer(ctx context.Context, answer WorkerAnswe
 		Attempt: answer.Attempt, Status: domain.WorkerTaskStatusResultReceived,
 	}
 	err = q.db.QueryRow(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`UPDATE worker_tasks t
 		 SET status = 'result_received',
 		     result_status = $1,

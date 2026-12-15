@@ -6,10 +6,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWorkflow_TagsField(t *testing.T) {
+func TestPipeline_TagsField(t *testing.T) {
 	t.Parallel()
 
-	wf := Workflow{
+	wf := Pipeline{
 		ID:        "wf-1",
 		ProjectID: "proj-1",
 		Name:      "test",
@@ -34,12 +34,12 @@ func TestJobRun_TagsField(t *testing.T) {
 		t, "v2.1", run.Tags["release"])
 }
 
-func TestWorkflowRun_TagsField(t *testing.T) {
+func TestPipelineRun_TagsField(t *testing.T) {
 	t.Parallel()
 
-	run := WorkflowRun{
+	run := PipelineRun{
 		ID:         "wfr-1",
-		WorkflowID: "wf-1",
+		PipelineID: "wf-1",
 		Tags:       map[string]string{"deploy": "canary"},
 	}
 	require.Equal(

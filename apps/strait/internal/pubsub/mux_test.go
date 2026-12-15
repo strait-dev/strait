@@ -123,11 +123,11 @@ func TestEVT261_SubscriptionsShareTheNodesConnections(t *testing.T) {
 	t.Run("EVT-261 every channel the server publishes matches exactly one pattern", func(t *testing.T) {
 		t.Parallel()
 		channels := []string{
-			"run:r", "run_stream:r", "worker:log:r", "event_trigger:t", "workflow-run:r", "workflow:w:runs",
+			"run:r", "run_stream:r", "worker:log:r", "event_trigger:t", "pipeline-run:r", "pipeline:w:runs",
 			"apikey:revoked:k", "apikey:expires:k", "worker:disconnect:p:w", "worker:disconnect_ack:p:w",
 			"strait:cachebus:v1",
 			domain.RealtimeChannel("p", "job_runs"),
-			domain.RealtimeChannel("p", "workflow_runs"),
+			domain.RealtimeChannel("p", "pipeline_runs"),
 			domain.RealtimeChannel("p", "event_triggers"),
 		}
 		for _, channel := range channels {

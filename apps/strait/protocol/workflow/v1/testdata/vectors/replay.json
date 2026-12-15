@@ -1,0 +1,349 @@
+{
+  "description": "What the check before new work finds. code is what one walk of the function asks for, in order, with decided groups as one entry; the walk stops at the first step of a branch without a final row. want: new_work (the walk stands before a step without a row, and the numbers fit), blocked (it stands before a wait), end (the function returned), code_changed (met is not the number of rows).",
+  "cases": [
+    {
+      "name": "an empty journal",
+      "code": [
+        {
+          "name": "a",
+          "type": "run"
+        },
+        {
+          "name": "b",
+          "type": "run"
+        }
+      ],
+      "journal": [],
+      "want": "new_work",
+      "met": 0
+    },
+    {
+      "name": "the code goes on after the saved steps",
+      "code": [
+        {
+          "name": "a",
+          "type": "run"
+        },
+        {
+          "name": "b",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "new_work",
+      "met": 1
+    },
+    {
+      "name": "every step is saved",
+      "code": [
+        {
+          "name": "a",
+          "type": "run"
+        },
+        {
+          "name": "b",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "b",
+          "type": "run",
+          "state": "completed"
+        },
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "end",
+      "met": 2
+    },
+    {
+      "name": "the code stops at a wait",
+      "code": [
+        {
+          "name": "a",
+          "type": "run"
+        },
+        {
+          "name": "nap",
+          "type": "sleep"
+        },
+        {
+          "name": "b",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        },
+        {
+          "name": "nap",
+          "type": "sleep",
+          "state": "waiting"
+        }
+      ],
+      "want": "blocked",
+      "met": 2
+    },
+    {
+      "name": "a step was renamed",
+      "code": [
+        {
+          "name": "a2",
+          "type": "run"
+        },
+        {
+          "name": "b",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        },
+        {
+          "name": "b",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "code_changed",
+      "met": 0
+    },
+    {
+      "name": "a step was added before the saved ones",
+      "code": [
+        {
+          "name": "new",
+          "type": "run"
+        },
+        {
+          "name": "a",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "code_changed",
+      "met": 0
+    },
+    {
+      "name": "a step was removed",
+      "code": [
+        {
+          "name": "a",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        },
+        {
+          "name": "b",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "code_changed",
+      "met": 1
+    },
+    {
+      "name": "a step has another type",
+      "code": [
+        {
+          "name": "a",
+          "type": "sleep"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "code_changed",
+      "met": 0
+    },
+    {
+      "name": "two saved steps in another order are both met: names decide, not the order",
+      "code": [
+        {
+          "name": "b",
+          "type": "run"
+        },
+        {
+          "name": "a",
+          "type": "run"
+        },
+        {
+          "name": "z",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        },
+        {
+          "name": "b",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "new_work",
+      "met": 2
+    },
+    {
+      "name": "a name is used once more",
+      "code": [
+        {
+          "name": "a",
+          "type": "run"
+        },
+        {
+          "name": "a",
+          "type": "run",
+          "counter": 1
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        }
+      ],
+      "want": "new_work",
+      "met": 1
+    },
+    {
+      "name": "a marker is no longer in the code",
+      "code": [
+        {
+          "name": "a",
+          "type": "run"
+        },
+        {
+          "name": "b",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "a",
+          "type": "run",
+          "state": "completed"
+        },
+        {
+          "name": "v2",
+          "type": "patched",
+          "state": "completed"
+        }
+      ],
+      "want": "code_changed",
+      "met": 1
+    },
+    {
+      "name": "the rows of a decided race are met with it",
+      "code": [
+        {
+          "name": "fastest",
+          "type": "race"
+        },
+        {
+          "name": "z",
+          "type": "run"
+        }
+      ],
+      "journal": [
+        {
+          "name": "fastest",
+          "type": "race",
+          "state": "completed",
+          "decided_by": "eu",
+          "result": 7
+        },
+        {
+          "name": "call",
+          "type": "run",
+          "branch": "fastest:0:eu",
+          "state": "completed"
+        },
+        {
+          "name": "call",
+          "type": "run",
+          "branch": "fastest:0:us",
+          "state": "completed"
+        },
+        {
+          "name": "nap",
+          "type": "sleep",
+          "branch": "fastest:0:us",
+          "state": "failed",
+          "error": {
+            "type": "strait.branch_canceled",
+            "message": "another branch decided"
+          }
+        }
+      ],
+      "want": "new_work",
+      "met": 4
+    },
+    {
+      "name": "the rows of an undecided race need the code to reach them",
+      "code": [
+        {
+          "name": "call",
+          "type": "run",
+          "branch": "fastest:0:eu"
+        },
+        {
+          "name": "other",
+          "type": "run",
+          "branch": "fastest:0:us"
+        }
+      ],
+      "journal": [
+        {
+          "name": "call",
+          "type": "run",
+          "branch": "fastest:0:eu",
+          "state": "completed"
+        },
+        {
+          "name": "call",
+          "type": "run",
+          "branch": "fastest:0:us",
+          "state": "completed"
+        }
+      ],
+      "want": "code_changed",
+      "met": 1
+    }
+  ]
+}

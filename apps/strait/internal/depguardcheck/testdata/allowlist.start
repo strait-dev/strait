@@ -15,7 +15,7 @@ internal/api strait/internal/ratelimit
 internal/api strait/internal/usage
 internal/api strait/internal/webhook
 internal/api strait/internal/worker
-internal/api strait/internal/workflow
+internal/api strait/internal/pipelines
 internal/apikeycache strait/internal/cache
 internal/cache strait/internal/pubsub
 internal/clickhouse github.com/jackc/pgx/v5/pgxpool
@@ -58,7 +58,8 @@ internal/workers strait/internal/apikeycache
 internal/workers strait/internal/cache
 internal/workers strait/internal/pubsub
 internal/workers strait/internal/ratelimit
-internal/workflow strait/internal/cache
-internal/workflow strait/internal/clickhouse
-internal/workflow strait/internal/queue
-internal/workflow strait/internal/worker
+internal/pipelines strait/internal/cache
+internal/pipelines strait/internal/clickhouse
+internal/pipelines strait/internal/fanout
+internal/pipelines strait/internal/queue
+internal/pipelines strait/internal/worker

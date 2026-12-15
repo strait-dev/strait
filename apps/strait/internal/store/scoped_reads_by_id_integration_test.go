@@ -34,8 +34,8 @@ func TestScopedReadsByIDHoldTheProject(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, owner.ProjectID())
 	run := mustCreateRun(t, ctx, q, job)
 	projectID := owner.ProjectID()
-	workflow := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &projectID})
-	workflowRun := testutil.MustCreateWorkflowRun(t, ctx, q, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
+	pipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &projectID})
+	pipelineRun := testutil.MustCreatePipelineRun(t, ctx, q, pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &projectID})
 
 	subscription := &domain.WebhookSubscription{
 		ProjectID: projectID, WebhookURL: "https://example.com/hook", EventTypes: []string{"run.completed"}, Secret: "secret", Active: true,
@@ -80,28 +80,28 @@ func TestScopedReadsByIDHoldTheProject(t *testing.T) {
 			notFound: store.ErrJobNotFound,
 		},
 		{
-			name: "workflow",
+			name: "pipeline",
 			read: func(ctx context.Context, scope store.ProjectScope, id string) (string, error) {
-				got, err := q.GetWorkflowScoped(ctx, scope, id)
+				got, err := q.GetPipelineScoped(ctx, scope, id)
 				if err != nil {
 					return "", err
 				}
 				return got.ProjectID, nil
 			},
-			id:       workflow.ID,
-			notFound: store.ErrWorkflowNotFound,
+			id:       pipeline.ID,
+			notFound: store.ErrPipelineNotFound,
 		},
 		{
-			name: "workflow run",
+			name: "pipeline run",
 			read: func(ctx context.Context, scope store.ProjectScope, id string) (string, error) {
-				got, err := q.GetWorkflowRunScoped(ctx, scope, id)
+				got, err := q.GetPipelineRunScoped(ctx, scope, id)
 				if err != nil {
 					return "", err
 				}
 				return got.ProjectID, nil
 			},
-			id:       workflowRun.ID,
-			notFound: store.ErrWorkflowRunNotFound,
+			id:       pipelineRun.ID,
+			notFound: store.ErrPipelineRunNotFound,
 		},
 	}
 

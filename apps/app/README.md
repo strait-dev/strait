@@ -1,6 +1,6 @@
 # Strait App
 
-Job orchestration management UI built with TanStack Start. Create and monitor jobs, track runs in real time, manage workflows and schedules, configure webhooks, and view logs.
+Job orchestration management UI built with TanStack Start. Create and monitor jobs, track runs in real time, manage pipelines and schedules, configure webhooks, and view logs.
 
 ## Source Of Truth
 
@@ -107,7 +107,7 @@ src/
       schedules/       Schedule list + detail
       settings/        User/account settings
       webhooks/        Webhook management
-      workflows/       Workflow list + detail
+      pipelines/       Pipeline list + detail
     invitation/       Org invitation accept flow
   components/         UI components organized by domain
     (auth)/            Auth form components
@@ -121,7 +121,7 @@ src/
     project/           Project creation, settings, switcher
     providers/         PostHog provider
     tables/            Column definitions for data tables
-    workflows/         Workflow create/edit dialog
+    pipelines/         Pipeline create/edit dialog
   hooks/              Server functions + TanStack Query hooks
     api/               Entity hooks (jobs, runs, events, webhooks, etc.)
     analytics/         Analytics/PostHog event hooks
@@ -200,7 +200,7 @@ secrets out of git.
 The app connects to two separate PostgreSQL databases:
 
 - **Auth DB** (`AUTH_DATABASE_URL`): managed by Better Auth, stores users, sessions, organizations, members, projects
-- **Go Service DB**: managed by the Go backend (`apps/strait/`), stores jobs, runs, events, workflows
+- **Go Service DB**: managed by the Go backend (`apps/strait/`), stores jobs, runs, events, pipelines
 
 The app never writes to the Go service DB directly. All mutations go through server functions that call the Go API via `STRAIT_API_URL`.
 

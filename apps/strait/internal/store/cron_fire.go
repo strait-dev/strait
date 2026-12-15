@@ -90,26 +90,55 @@ func (q *Queries) KeepCronFire(ctx context.Context, projectID, key string, ttl t
 	return nil
 }
 
-// CronWorkflowRunExists reports whether a cron workflow run already carries the
-// fire key, which is how a replayed workflow fire avoids a second run. The
+// CronPipelineRunExists reports whether a cron pipeline run already carries the
+// fire key, which is how a replayed pipeline fire avoids a second run. The
 // unique index on that key refuses the second run of two fires that both find
 // none.
-func (q *Queries) CronWorkflowRunExists(ctx context.Context, projectID, workflowID, key string) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CronWorkflowRunExists")
+func (q *Queries) CronPipelineRunExists(ctx context.Context, projectID, pipelineID, key string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CronPipelineRunExists")
 	defer span.End()
 
 	var exists bool
 	if err := q.cronFireQueries(ctx).db.QueryRow(ctx, `
 		SELECT EXISTS (
-			SELECT 1 FROM workflow_runs
-			WHERE workflow_id = $1 AND project_id = $2 AND triggered_by = 'cron'
+			SELECT 1 FROM runs
+			WHERE kind = 'pipeline' AND definition_id = $1 AND project_id = $2 AND triggered_by = 'cron'
 			  AND tags ->> 'cron_fire_key' = $3
 		)`,
-		workflowID, projectID, key,
+		pipelineID, projectID, key,
 	).Scan(&exists); err != nil {
-		return false, fmt.Errorf("look up cron workflow run: %w", err)
+		return false, fmt.Errorf("look up cron pipeline run: %w", err)
 	}
 	return exists, nil
+}
+
+// ListPipelineRunsReplacedByCronFire lists the open runs of a pipeline that are older than the run of the
+// fire, which cancel_running cancels.
+func (q *Queries) ListPipelineRunsReplacedByCronFire(ctx context.Context, scope ProjectScope, pipelineID, key string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListPipelineRunsReplacedByCronFire")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list replaced pipeline runs: %w", err)
+	}
+	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
+		SELECT o.id::text
+		FROM runs f
+		JOIN runs o ON o.kind = 'pipeline' AND o.definition_id = f.definition_id AND o.project_id = f.project_id
+			AND o.index_state IN `+pipelineRunOpenIndexStates+` AND (o.created_at, o.id) < (f.created_at, f.id)
+		WHERE f.kind = 'pipeline' AND f.definition_id = $1 AND f.project_id = $2 AND f.triggered_by = 'cron'
+		  AND f.tags ->> 'cron_fire_key' = $3
+		ORDER BY o.id`,
+		pipelineID, projectID, key)
+	if err != nil {
+		return nil, fmt.Errorf("list replaced pipeline runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list replaced pipeline runs: %w", err)
+	}
+	return ids, nil
 }
 
 // CancelRunsReplacedByCronFire cancels the job's other active runs, and every unfinished run
@@ -285,6 +314,7 @@ func (q *Queries) CountRunsByProjects(ctx context.Context, system SystemScope, p
 		return nil, fmt.Errorf("count runs by projects: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	rows, err := q.cronFireQueries(ctx).db.Query(ctx, `
 		SELECT unfinished.project_id, unfinished.runs - COALESCE(running.runs, 0), COALESCE(running.runs, 0)
 		FROM (
@@ -330,6 +360,7 @@ func (q *Queries) CountRunsForJobsSince(ctx context.Context, system SystemScope,
 
 	ids := lo.Map(windows, func(w JobWindow, _ int) string { return w.JobID })
 	seconds := lo.Map(windows, func(w JobWindow, _ int) float64 { return w.Window.Seconds() })
+	// run-kinds: job. The statement names the job.
 	return q.countByJob(ctx, `
 		SELECT w.id, count(r.definition_id)
 		FROM unnest($1::uuid[], $2::float8[]) AS w(id, seconds)
@@ -350,6 +381,7 @@ func (q *Queries) CountActiveRunsForJobs(ctx context.Context, system SystemScope
 	if excludeRunIDs == nil {
 		excludeRunIDs = []string{}
 	}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	return q.countByJob(ctx, `
 		SELECT definition_id, count(*)
 		FROM runs

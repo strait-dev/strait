@@ -18,7 +18,7 @@ import (
 // untaggedDomainErrors carry no tag. The list only shrinks: a new error type in
 // this package needs a tag.
 var untaggedDomainErrors = []string{
-	"ConfigError", "EndpointError", "FieldError",
+	"ConfigError", "DeclaredError", "EndpointError", "FieldError",
 }
 
 type declaredMethod struct {

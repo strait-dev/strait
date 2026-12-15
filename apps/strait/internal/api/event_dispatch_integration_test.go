@@ -41,7 +41,7 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest
 	ctx := context.WithValue(req.Context(), ctxProjectIDKey, body.ProjectID)
 	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:event-dispatch-test")
-	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsTrigger, domain.ScopeWorkflowsTrigger})
+	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeJobsTrigger, domain.ScopePipelinesTrigger})
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req.WithContext(ctx))
 	if handlerErr != nil {

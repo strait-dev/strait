@@ -29,7 +29,7 @@ List(r) ==
   /\ pc' = [pc EXCEPT ![r] = "listed"]
   /\ UNCHANGED <<run, started, early>>
 
-\* workflow.tryReleaseDependencyRuns: the move from waiting to queued.
+\* pipeline.tryReleaseDependencyRuns: the move from waiting to queued.
 Queue(r) ==
   /\ pc[r] = "listed"
   /\ pc' = [pc EXCEPT ![r] = "done"]

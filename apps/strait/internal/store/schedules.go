@@ -13,8 +13,8 @@ import (
 	"strait/internal/domain"
 )
 
-// A row of schedules says when the schedule leader looks at one job or workflow
-// schedule next. Triggers on jobs and workflows keep the rows, so a schedule is
+// A row of schedules says when the schedule leader looks at one job or pipeline
+// schedule next. Triggers on jobs and pipelines keep the rows, so a schedule is
 // armed in the transaction that changes its definition. Like the fire claims,
 // the functions here join the transaction bound to ctx.
 
@@ -23,10 +23,10 @@ type ScheduleKind string
 
 const (
 	ScheduleKindJob      ScheduleKind = "job"
-	ScheduleKindWorkflow ScheduleKind = "workflow"
+	ScheduleKindPipeline ScheduleKind = "pipeline"
 )
 
-// ScheduleKey names one schedule: the job or workflow that carries it.
+// ScheduleKey names one schedule: the job or pipeline that carries it.
 type ScheduleKey struct {
 	Kind     ScheduleKind
 	TargetID string
@@ -44,10 +44,10 @@ type Schedule struct {
 	Attempts int
 	// ProjectBlocked marks a project that is suspended or deleted.
 	ProjectBlocked bool
-	// Job or Workflow is set to match Key.Kind. Both are nil when the
+	// Job or Pipeline is set to match Key.Kind. Both are nil when the
 	// definition is gone. A missing time zone is filled from the project's.
 	Job      *domain.Job
-	Workflow *domain.Workflow
+	Pipeline *domain.Pipeline
 }
 
 // Watermark is the earliest scheduled time that is not decided yet.
@@ -167,15 +167,15 @@ func (q *Queries) takeSchedules(ctx context.Context, query string, args ...any) 
 	return due, nil
 }
 
-// attachScheduleDefinitions reads the jobs and workflows of the schedules, one
+// attachScheduleDefinitions reads the jobs and pipelines of the schedules, one
 // statement each.
 //
-//nolint:gocognit // The same read and attach, once for jobs and once for workflows.
+//nolint:gocognit // The same read and attach, once for jobs and once for pipelines.
 func (q *Queries) attachScheduleDefinitions(ctx context.Context, schedules []Schedule) error {
-	var jobIDs, workflowIDs []string
+	var jobIDs, pipelineIDs []string
 	for _, s := range schedules {
-		if s.Key.Kind == ScheduleKindWorkflow {
-			workflowIDs = append(workflowIDs, s.Key.TargetID)
+		if s.Key.Kind == ScheduleKindPipeline {
+			pipelineIDs = append(pipelineIDs, s.Key.TargetID)
 			continue
 		}
 		jobIDs = append(jobIDs, s.Key.TargetID)
@@ -191,22 +191,22 @@ func (q *Queries) attachScheduleDefinitions(ctx context.Context, schedules []Sch
 			jobs[found[i].ID] = &found[i]
 		}
 	}
-	workflows := map[string]*domain.Workflow{}
-	if len(workflowIDs) > 0 {
-		found, err := q.queryCronWorkflows(ctx, "read scheduled workflows",
-			`SELECT `+cronWorkflowColumns+` FROM workflows w WHERE w.id = ANY($1::uuid[])`, workflowIDs)
+	pipelines := map[string]*domain.Pipeline{}
+	if len(pipelineIDs) > 0 {
+		found, err := q.queryCronPipelines(ctx, "read scheduled pipelines",
+			`SELECT `+cronPipelineColumns+` FROM pipelines w WHERE w.id = ANY($1::uuid[])`, pipelineIDs)
 		if err != nil {
 			return err
 		}
 		for i := range found {
-			workflows[found[i].ID] = &found[i]
+			pipelines[found[i].ID] = &found[i]
 		}
 	}
 
 	for i := range schedules {
 		switch schedules[i].Key.Kind {
-		case ScheduleKindWorkflow:
-			schedules[i].Workflow = workflows[schedules[i].Key.TargetID]
+		case ScheduleKindPipeline:
+			schedules[i].Pipeline = pipelines[schedules[i].Key.TargetID]
 		default:
 			schedules[i].Job = jobs[schedules[i].Key.TargetID]
 		}

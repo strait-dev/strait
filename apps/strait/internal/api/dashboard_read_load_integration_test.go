@@ -42,11 +42,11 @@ type dashboardReadHarness struct {
 	jobID      string
 	runID      string
 	wfRunID    string
-	workflowID string
+	pipelineID string
 	pool       *pgxpool.Pool
 }
 
-func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, workflowRuns int) *dashboardReadHarness {
+func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, pipelineRuns int) *dashboardReadHarness {
 	tb.Helper()
 	ctx := context.Background()
 	logger, output := slog.Default(), log.Writer()
@@ -94,17 +94,17 @@ func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, workflowRuns i
 	seeding.Wait()
 	h.jobID = jobs[0].ID
 
-	workflow := testutil.MustCreateWorkflow(tb, ctx, setup, &testutil.WorkflowOpts{ProjectID: &projectID})
-	h.workflowID = workflow.ID
-	steps := make([]*domain.WorkflowStep, 4)
+	pipeline := testutil.MustCreatePipeline(tb, ctx, setup, &testutil.PipelineOpts{ProjectID: &projectID})
+	h.pipelineID = pipeline.ID
+	steps := make([]*domain.PipelineStep, 4)
 	for i := range steps {
-		step := testutil.MustCreateWorkflowStep(tb, ctx, setup, workflow.ID, &testutil.WorkflowStepOpts{JobID: &jobs[i%len(jobs)].ID})
+		step := testutil.MustCreatePipelineStep(tb, ctx, setup, pipeline.ID, &testutil.PipelineStepOpts{JobID: &jobs[i%len(jobs)].ID})
 		steps[i] = step
 	}
-	for i := range workflowRuns {
-		wfRun := testutil.MustCreateWorkflowRun(tb, ctx, setup, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
+	for i := range pipelineRuns {
+		wfRun := testutil.MustCreatePipelineRun(tb, ctx, setup, pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &projectID})
 		for _, step := range steps {
-			testutil.MustCreateWorkflowStepRun(tb, ctx, setup, wfRun.ID, step.ID, nil)
+			testutil.MustCreatePipelineStepRun(tb, ctx, setup, wfRun.ID, step.ID, nil)
 		}
 		if i == 0 {
 			h.wfRunID = wfRun.ID
@@ -177,12 +177,12 @@ func (h *dashboardReadHarness) endpoints() []struct{ name, path string } {
 		{"run_detail", "/v1/runs/" + h.runID},
 		{"job_health", "/v1/jobs/" + h.jobID + "/health"},
 		{"queue_stats", "/v1/stats"},
-		{"workflow_run_list", "/v1/workflow-runs?limit=20"},
-		{"workflow_run_detail", "/v1/workflow-runs/" + h.wfRunID},
+		{"pipeline_run_list", "/v1/pipeline-runs?limit=20"},
+		{"pipeline_run_detail", "/v1/pipeline-runs/" + h.wfRunID},
 	}
 }
 
-// moreEndpoints are the reads of the run and workflow run detail pages.
+// moreEndpoints are the reads of the run and pipeline run detail pages.
 func (h *dashboardReadHarness) moreEndpoints() []struct{ name, path string } {
 	return []struct{ name, path string }{
 		{"job_list", "/v1/jobs?limit=20"},
@@ -192,27 +192,27 @@ func (h *dashboardReadHarness) moreEndpoints() []struct{ name, path string } {
 		{"run_lineage", "/v1/runs/" + h.runID + "/lineage"},
 		{"run_outputs", "/v1/runs/" + h.runID + "/outputs"},
 		{"run_checkpoints", "/v1/runs/" + h.runID + "/checkpoints"},
-		{"workflow_run_graph", "/v1/workflow-runs/" + h.wfRunID + "/graph"},
-		{"workflow_run_timeline", "/v1/workflow-runs/" + h.wfRunID + "/timeline"},
-		{"workflow_run_explain", "/v1/workflow-runs/" + h.wfRunID + "/explain"},
-		{"workflow_list", "/v1/workflows?limit=20"},
-		{"workflow_runs_of_workflow", "/v1/workflows/" + h.workflowID + "/runs?limit=20"},
+		{"pipeline_run_graph", "/v1/pipeline-runs/" + h.wfRunID + "/graph"},
+		{"pipeline_run_timeline", "/v1/pipeline-runs/" + h.wfRunID + "/timeline"},
+		{"pipeline_run_explain", "/v1/pipeline-runs/" + h.wfRunID + "/explain"},
+		{"pipeline_list", "/v1/pipelines?limit=20"},
+		{"pipeline_runs_of_pipeline", "/v1/pipelines/" + h.pipelineID + "/runs?limit=20"},
 	}
 }
 
 // TestDashboardReadRoundTrips holds the database round trips of the dashboard's read endpoints to
 // a budget. Each endpoint reads what it shows in one or two statements however many rows it
-// returns, so a statement for each row, which the seeded lists and the four steps of the workflow
+// returns, so a statement for each row, which the seeded lists and the four steps of the pipeline
 // run would show, fails it.
 func TestDashboardReadRoundTrips(t *testing.T) {
 	h := newDashboardReadHarness(t, 8, 12, 3)
 	budget := map[string]int64{
 		"run_list": 1, "run_list_failed": 1, "run_detail": 1, "queue_stats": 1,
-		"workflow_run_list": 1, "workflow_run_detail": 1, "job_list": 1, "job_detail": 1, "workflow_list": 1,
+		"pipeline_run_list": 1, "pipeline_run_detail": 1, "job_list": 1, "job_detail": 1, "pipeline_list": 1,
 		// The job or the run is read first, so that a caller never sees what is not theirs.
 		"job_health": 2, "run_events": 2, "run_children": 2, "run_outputs": 2, "run_checkpoints": 2,
-		"workflow_run_timeline": 2, "workflow_run_explain": 2, "workflow_runs_of_workflow": 2,
-		"run_lineage": 3, "workflow_run_graph": 3,
+		"pipeline_run_timeline": 2, "pipeline_run_explain": 2, "pipeline_runs_of_pipeline": 2,
+		"run_lineage": 3, "pipeline_run_graph": 3,
 	}
 	for _, endpoint := range append(h.endpoints(), h.moreEndpoints()...) {
 		t.Run("RUNS-295 "+endpoint.name+" makes no round trip for each row", func(t *testing.T) {

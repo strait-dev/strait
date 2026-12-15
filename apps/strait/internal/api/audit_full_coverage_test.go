@@ -88,25 +88,26 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		"run.bulk_cancelled", "run.bulk_cancelled_all",
 		// trigger (hot path)
 		"job.triggered", "job.bulk_triggered",
-		// workflows
-		"workflow.created", "workflow.updated", "workflow.updated_breaking",
-		"workflow.deleted", "workflow.triggered", "workflow.dry_run",
-		"workflow.plan_requested", "workflow.cloned",
-		// workflow runs
-		"workflow_run.cancelled", "workflow_run.paused", "workflow_run.resumed",
-		"workflow_run.retried", "workflow_run.subtree_replayed",
-		"workflow_run.bulk_cancelled", "workflow_run.bulk_replayed",
-		"workflow_run.compensated",
-		// workflow dead letters
-		"workflow_dead_letter.replayed",
-		// workflow steps
-		"workflow_step.approved", "workflow_step.skipped",
-		"workflow_step.force_completed", "workflow_step.retried",
-		// workflow canary
+		// pipelines
+		"pipeline.created", "pipeline.updated", "pipeline.updated_breaking",
+		"pipeline.deleted", "pipeline.triggered", "pipeline.dry_run",
+		"pipeline.plan_requested", "pipeline.cloned",
+		"pipeline.draft_saved", "pipeline.draft_discarded",
+		// pipeline runs
+		"pipeline_run.cancelled", "pipeline_run.paused", "pipeline_run.resumed",
+		"pipeline_run.retried", "pipeline_run.subtree_replayed",
+		"pipeline_run.bulk_cancelled", "pipeline_run.bulk_replayed",
+		"pipeline_run.compensated",
+		// pipeline dead letters
+		"pipeline_dead_letter.replayed",
+		// pipeline steps
+		"pipeline_step.skipped",
+		"pipeline_step.force_completed", "pipeline_step.retried",
+		// pipeline canary
 		"canary_deployment.created", "canary_deployment.updated",
 		"canary_deployment.rolled_back",
-		// workflow policy
-		"workflow_policy.upserted",
+		// pipeline policy
+		"pipeline_policy.upserted",
 		// deployment versions
 		"deployment_version.created", "deployment_version.finalized",
 		"deployment_version.promoted", "deployment_version.rolled_back",
@@ -138,7 +139,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		// audit self-audit
 		"audit.exported",
 		// exports
-		"jobs.exported", "runs.exported", "workflows.exported", "usage.exported",
+		"jobs.exported", "runs.exported", "pipelines.exported", "usage.exported",
 		// usage and insights
 		"project_budget.updated", "anomaly_config.updated",
 		"cost_budget.updated", "cost_budget.deleted", "cost_hold.approved",

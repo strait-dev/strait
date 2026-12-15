@@ -46,7 +46,7 @@ type AuditDeadletterStore interface {
 type ExportStore interface {
 	StreamJobsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Job) error) error
 	StreamRunsScoped(ctx context.Context, scope store.TenantScope, from, to time.Time, fn func(*domain.JobRun) error) error
-	StreamWorkflowsScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Workflow) error) error
+	StreamPipelinesScoped(ctx context.Context, scope store.TenantScope, fn func(*domain.Pipeline) error) error
 }
 
 var (

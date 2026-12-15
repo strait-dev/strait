@@ -119,6 +119,8 @@ func (p *PriorityPromoter) runOnce(ctx context.Context) error {
 // was claimed between the read and the write a no-op instead of a wait. A parked
 // run is released in the order of run_parked's copy of the priority, which
 // moves with it.
+//
+// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 const promoteAgedRunsSQL = `
 WITH aged AS (
 	SELECT id, priority FROM runs

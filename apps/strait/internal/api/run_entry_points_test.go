@@ -13,7 +13,6 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
 // Every way the API creates a run builds it from the job the same way. These
@@ -245,26 +244,4 @@ func TestRUNS348_SpawnAndContinueCarryOnlyWhatTheParentGives(t *testing.T) {
 			assert.Nil(t, run.ExpiresAt)
 		})
 	}
-}
-
-// A compensation run must not expire in the queue: nothing would undo the step.
-func TestRUNS349_CompensationRunsHaveNoStartDeadline(t *testing.T) {
-	t.Parallel()
-
-	wfRun := &domain.WorkflowRun{ID: "wfr-1", ProjectID: "proj-1", Tags: map[string]string{"env": "prod"}}
-	_, jobRuns, err := buildManualCompensationRuns(wfRun, &workflow.CompensationPlan{
-		Steps: []workflow.CompensationStep{{StepRunID: "wsr-1", StepRef: "charge", CompensationJobID: "job-refund", TimeoutSecs: 45}},
-	})
-
-	require.NoError(t, err)
-	require.Len(t, jobRuns, 1)
-	run := jobRuns[0]
-	assert.Equal(t, "job-refund", run.JobID)
-	assert.Equal(t, "proj-1", run.ProjectID)
-	assert.Equal(t, domain.TriggerWorkflow, run.TriggeredBy)
-	assert.Equal(t, 45, run.TimeoutSecsOverride)
-	assert.Equal(t, map[string]string{"env": "prod"}, run.Tags)
-	assert.Equal(t, "wfr-1", run.Metadata[domain.RunMetadataCompensationWorkflowRunID])
-	assert.Nil(t, run.ExpiresAt)
-	assert.Zero(t, run.JobVersion, "the insert pins the current version")
 }

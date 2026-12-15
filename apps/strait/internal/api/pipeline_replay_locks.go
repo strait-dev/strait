@@ -1,0 +1,147 @@
+package api
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+// lockReplayRunLimits takes, before the first item of a bulk replay, the run
+// limit lock of every pipeline the request may start a run of: the pipelines of
+// its runs and their sub-pipelines. A replay holds each such lock until the
+// request commits, so every bulk replay takes them in one order: a pipeline
+// before the sub-pipelines it names, as a single start takes them, and then by id
+// (specs/bulk-replay). Without a request transaction each replay commits on its
+// own and nothing is locked here.
+func (s *Server) lockReplayRunLimits(ctx context.Context, runs []*domain.PipelineRun) error {
+	if _, held := store.TxFromContext(ctx); !held {
+		return nil
+	}
+	projectID := projectIDFromContext(ctx)
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return err
+	}
+	graph := subPipelineGraph{server: s, scope: scope, nodes: map[string]*subPipelineNode{}}
+	for _, run := range runs {
+		if run == nil || run.ProjectID != projectID {
+			continue
+		}
+		node, err := graph.node(ctx, run.PipelineID)
+		if err != nil {
+			return err
+		}
+		// The replay runs the version its run had, which may name other
+		// sub-pipelines than the pipeline does now.
+		if node != nil && node.version != run.PipelineVersion {
+			if _, err := graph.children(ctx, run.PipelineID, run.PipelineVersion); err != nil {
+				return err
+			}
+		}
+	}
+	limited := graph.limitedParentsFirst()
+	if len(limited) == 0 {
+		return nil
+	}
+	return s.pipelineRunStore().LockPipelineRunLimits(ctx, scope, limited)
+}
+
+// subPipelineGraph is the pipelines reached from a set of runs through their
+// sub-pipeline steps. A node of a pipeline that does not exist is nil.
+type subPipelineGraph struct {
+	server *Server
+	scope  store.ProjectScope
+	nodes  map[string]*subPipelineNode
+}
+
+type subPipelineNode struct {
+	version int
+	limited bool
+	// children are the sub-pipelines of the current version.
+	children []string
+}
+
+func (g *subPipelineGraph) node(ctx context.Context, pipelineID string) (*subPipelineNode, error) {
+	if node, seen := g.nodes[pipelineID]; seen {
+		return node, nil
+	}
+	wf, err := g.server.pipelineStore().GetPipelineScoped(ctx, g.scope, pipelineID)
+	if errors.Is(err, store.ErrPipelineNotFound) || (err == nil && wf == nil) {
+		g.nodes[pipelineID] = nil
+		return nil, nil //nolint:nilnil // A pipeline that is gone has no node.
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get pipeline %s: %w", pipelineID, err)
+	}
+	node := &subPipelineNode{version: wf.Version, limited: wf.MaxConcurrentRuns > 0}
+	// Recorded before its children are read, so a cycle ends.
+	g.nodes[pipelineID] = node
+	node.children, err = g.children(ctx, pipelineID, wf.Version)
+	if err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+// children reads the sub-pipelines of one version and walks them.
+func (g *subPipelineGraph) children(ctx context.Context, pipelineID string, version int) ([]string, error) {
+	steps, err := g.server.pipelineStore().ListStepsByPipelineVersionScoped(ctx, g.scope, pipelineID, version)
+	if err != nil {
+		return nil, fmt.Errorf("list steps of pipeline %s version %d: %w", pipelineID, version, err)
+	}
+	var children []string
+	for i := range steps {
+		child := steps[i].SubPipelineID
+		if child == "" {
+			continue
+		}
+		if _, err := g.node(ctx, child); err != nil {
+			return nil, err
+		}
+		children = append(children, child)
+	}
+	return children, nil
+}
+
+// limitedParentsFirst lists the pipelines with a run limit, one before every
+// sub-pipeline it names. The order of two pipelines is the height of their trees
+// of sub-pipelines and then their ids, so it does not depend on which runs were
+// asked for.
+func (g *subPipelineGraph) limitedParentsFirst() []string {
+	heights := map[string]int{}
+	var height func(id string) int
+	height = func(id string) int {
+		if h, known := heights[id]; known {
+			return h
+		}
+		// Zero while it is walked, so a cycle ends.
+		heights[id] = 0
+		h := 0
+		if node := g.nodes[id]; node != nil {
+			for _, child := range node.children {
+				h = max(h, height(child)+1)
+			}
+		}
+		heights[id] = h
+		return h
+	}
+	var limited []string
+	for id, node := range g.nodes {
+		if node != nil && node.limited {
+			limited = append(limited, id)
+		}
+	}
+	// Heights are computed in id order, so that a cycle is cut at the same edge
+	// every time.
+	slices.Sort(limited)
+	for _, id := range limited {
+		height(id)
+	}
+	slices.SortStableFunc(limited, func(a, b string) int { return cmp.Compare(heights[b], heights[a]) })
+	return limited
+}

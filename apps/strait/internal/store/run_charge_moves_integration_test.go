@@ -243,7 +243,7 @@ func TestRUNS146_SetCancelsChargeTheRunsThatMadeACall(t *testing.T) {
 		states []domain.RunStateName
 		// parented makes the run the child of another, and stepped the run of a pipeline step.
 		parented, stepped bool
-		cancel            func(ctx context.Context, f chargeFixture, run *domain.JobRun, parentID, workflowRunID string) error
+		cancel            func(ctx context.Context, f chargeFixture, run *domain.JobRun, parentID, pipelineRunID string) error
 	}{
 		{name: "BulkCancelRuns", cancel: func(ctx context.Context, f chargeFixture, run *domain.JobRun, _, _ string) error {
 			_, err := f.q.BulkCancelRuns(ctx, []string{run.ID}, time.Now(), "stop")
@@ -265,8 +265,8 @@ func TestRUNS146_SetCancelsChargeTheRunsThatMadeACall(t *testing.T) {
 			_, err := f.q.CancelRunDescendants(ctx, parentID, time.Now(), "stop")
 			return err
 		}},
-		{name: "CancelJobRunsByWorkflowRun", stepped: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, _, workflowRunID string) error {
-			_, err := f.q.CancelJobRunsByWorkflowRun(ctx, workflowRunID, time.Now(), "stop")
+		{name: "CancelJobRunsByPipelineRun", stepped: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, _, pipelineRunID string) error {
+			_, err := f.q.CancelJobRunsByPipelineRun(ctx, pipelineRunID, time.Now(), "stop")
 			return err
 		}},
 		{
@@ -296,7 +296,7 @@ func TestRUNS146_SetCancelsChargeTheRunsThatMadeACall(t *testing.T) {
 				t.Run("RUNS-146 "+tc.name+" of a "+string(state)+" run "+name, func(t *testing.T) {
 					f := newChargeFixture(t, ctx)
 					var opts []func(*domain.JobRun)
-					var parentID, workflowRunID string
+					var parentID, pipelineRunID string
 					if tc.parented {
 						parent := f.queued(t, ctx)
 						parentID = parent.ID
@@ -307,20 +307,20 @@ func TestRUNS146_SetCancelsChargeTheRunsThatMadeACall(t *testing.T) {
 						t.Skip("no run can be in this state")
 					}
 					if tc.stepped {
-						workflowRunID = linkToWorkflowRun(t, ctx, f, run)
+						pipelineRunID = linkToPipelineRun(t, ctx, f, run)
 					}
 					want := uncharged
 					if called {
 						want = chargedOnce
 					}
 
-					require.NoError(t, tc.cancel(ctx, f, run, parentID, workflowRunID))
+					require.NoError(t, tc.cancel(ctx, f, run, parentID, pipelineRunID))
 					stored, err := f.q.GetRun(ctx, run.ID)
 					require.NoError(t, err)
 					require.Equal(t, domain.RunStateCanceled, stored.Status)
 
 					assert.Equal(t, want, f.books(t, ctx, run))
-					require.NoError(t, tc.cancel(ctx, f, run, parentID, workflowRunID))
+					require.NoError(t, tc.cancel(ctx, f, run, parentID, pipelineRunID))
 					assert.Equal(t, want, f.books(t, ctx, run), "a second cancel charges nothing more")
 				})
 			}
@@ -328,13 +328,13 @@ func TestRUNS146_SetCancelsChargeTheRunsThatMadeACall(t *testing.T) {
 	}
 }
 
-func linkToWorkflowRun(t *testing.T, ctx context.Context, f chargeFixture, run *domain.JobRun) string {
+func linkToPipelineRun(t *testing.T, ctx context.Context, f chargeFixture, run *domain.JobRun) string {
 	t.Helper()
-	workflow := testutil.MustCreateWorkflow(t, ctx, f.q, &testutil.WorkflowOpts{ProjectID: &f.job.ProjectID})
-	step := testutil.MustCreateWorkflowStep(t, ctx, f.q, workflow.ID, &testutil.WorkflowStepOpts{JobID: &f.job.ID})
-	workflowRun := testutil.MustCreateWorkflowRun(t, ctx, f.q, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &f.job.ProjectID})
-	testutil.MustCreateWorkflowStepRun(t, ctx, f.q, workflowRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: &run.ID})
-	return workflowRun.ID
+	pipeline := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.job.ProjectID})
+	step := testutil.MustCreatePipelineStep(t, ctx, f.q, pipeline.ID, &testutil.PipelineStepOpts{JobID: &f.job.ID})
+	pipelineRun := testutil.MustCreatePipelineRun(t, ctx, f.q, pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &f.job.ProjectID})
+	testutil.MustCreatePipelineStepRun(t, ctx, f.q, pipelineRun.ID, step.ID, &testutil.PipelineStepRunOpts{JobRunID: &run.ID})
+	return pipelineRun.ID
 }
 
 // TestRUNS146_TheRecordedCallDecidesTheCharge covers endings whose state and failure reason say

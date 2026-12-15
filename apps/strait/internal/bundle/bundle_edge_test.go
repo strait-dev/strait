@@ -23,9 +23,8 @@ func TestExportBundle_JobWithAllFields(t *testing.T) {
 			Cron: "*/5 * * * *", Timezone: "America/New_York",
 			Tags:          map[string]string{"env": "prod", "team": "backend"},
 			RetryStrategy: "exponential", Enabled: true,
-			WebhookURL:                "https://hooks.example.com/notify",
-			OnCompleteTriggerWorkflow: "post-process",
-			EnvironmentID:             "env-uuid",
+			WebhookURL:    "https://hooks.example.com/notify",
+			EnvironmentID: "env-uuid",
 		},
 	}
 	envIDToSlug := map[string]string{"env-uuid": "production"}
@@ -38,15 +37,14 @@ func TestExportBundle_JobWithAllFields(t *testing.T) {
 	assert.Equal(t, "https://fallback.example.com/run", j.FallbackEndpointURL)
 	assert.Equal(t, 20, j.MaxConcurrency)
 	assert.Equal(t, "production", j.EnvironmentSlug)
-	assert.Equal(t, "post-process", j.OnCompleteTriggerWorkflow)
 }
 
-func TestExportBundle_WorkflowMultipleSteps(t *testing.T) {
+func TestExportBundle_PipelineMultipleSteps(t *testing.T) {
 	t.Parallel()
-	workflows := []domain.Workflow{
+	pipelines := []domain.Pipeline{
 		{ID: "wf-1", Slug: "pipeline", Name: "Pipeline", MaxConcurrentRuns: 3},
 	}
-	steps := map[string][]domain.WorkflowStep{
+	steps := map[string][]domain.PipelineStep{
 		"wf-1": {
 			{StepRef: "build", JobID: "j1", DependsOn: []string{}},
 			{StepRef: "test", JobID: "j2", DependsOn: []string{"build"}},
@@ -55,12 +53,12 @@ func TestExportBundle_WorkflowMultipleSteps(t *testing.T) {
 	}
 	jobIDToSlug := map[string]string{"j1": "build-job", "j2": "test-job", "j3": "deploy-job"}
 
-	b := mustExportBundle(t, "p1", nil, workflows, steps, nil, jobIDToSlug, nil)
+	b := mustExportBundle(t, "p1", nil, pipelines, steps, nil, jobIDToSlug, nil)
 
-	require.Len(t, b.Resources.Workflows, 1)
-	require.Len(t, b.Resources.Workflows[0].Steps, 3)
-	assert.Equal(t, "deploy-job", b.Resources.Workflows[0].Steps[2].JobSlug)
-	assert.Len(t, b.Resources.Workflows[0].Steps[2].DependsOn, 1)
+	require.Len(t, b.Resources.Pipelines, 1)
+	require.Len(t, b.Resources.Pipelines[0].Steps, 3)
+	assert.Equal(t, "deploy-job", b.Resources.Pipelines[0].Steps[2].JobSlug)
+	assert.Len(t, b.Resources.Pipelines[0].Steps[2].DependsOn, 1)
 }
 
 func TestExportBundle_EnvironmentWithNoVariables_BUN012(t *testing.T) {
@@ -182,7 +180,6 @@ resources:
       retry_strategy: exponential
       enabled: true
       environment_slug: production
-      on_complete_trigger_workflow: post-process
       tags:
         env: prod
 `)
@@ -193,7 +190,6 @@ resources:
 	assert.Equal(t, 8, j.MaxConcurrency)
 	assert.Equal(t, "0 * * * *", j.Cron)
 	assert.Equal(t, "production", j.EnvironmentSlug)
-	assert.Equal(t, "post-process", j.OnCompleteTriggerWorkflow)
 	assert.Equal(t, "prod", j.Tags["env"])
 }
 

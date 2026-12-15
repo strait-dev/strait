@@ -1,11 +1,11 @@
 ---
 title: "Introduction"
-description: "Run background jobs and workflows on your own Strait instance."
+description: "Run background jobs and pipelines on your own Strait instance."
 icon: "book-open"
 og:image: "/images/og.png"
 ---
 
-Strait runs background jobs and multi-step workflows. You define the work, where it runs, and when it should happen. Strait handles queueing, retries, schedules, dependencies, durable waits, and run history.
+Strait runs background jobs and multi-step pipelines. You define the work, where it runs, and when it should happen. Strait handles queueing, retries, schedules, dependencies, durable waits, and run history.
 
 You run Strait yourself. It is a single Go binary that uses PostgreSQL and Redis. Your job code stays in your own infrastructure: Strait sends it HTTP requests, or your code connects back to Strait through the worker plane.
 
@@ -14,7 +14,7 @@ You run Strait yourself. It is a single Go binary that uses PostgreSQL and Redis
 - Background jobs for imports, reports, email, cleanup, cache warming, and maintenance.
 - Scheduled jobs with cron expressions, time zones, retries, and history.
 - Event-driven jobs that process external events with replay for failed work.
-- Workflows where one step waits for another step, event, approval, or long-running process.
+- Pipelines where one step waits for another step, event, approval, or long-running process.
 - Operational recovery flows for failed runs, `dead_letter` review, and replay.
 
 ## How Strait Runs Work
@@ -49,6 +49,6 @@ A normal run moves from `queued` to `running` to `completed`. If the endpoint fa
     Add retries, limits, idempotency, metadata, and failure handling.
   </Card>
   <Card title="Use Cases" icon="list-checks" href="/use-cases/background-jobs">
-    Start from the workflow you want to operate.
+    Start from the pipeline you want to operate.
   </Card>
 </CardGroup>

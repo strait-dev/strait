@@ -50,7 +50,7 @@ func openWaits(t *testing.T, ctx context.Context, parentID string, kids []*domai
 	return lo.Map(kids, func(kid *domain.JobRun, _ int) string {
 		var status string
 		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT status FROM event_triggers WHERE job_run_id = $1 AND event_key = $2`,
+			`SELECT status FROM run_waits WHERE job_run_id = $1 AND event_key = $2`,
 			parentID, domain.SpawnAwaitEventKeyPrefix+kid.ID).Scan(&status))
 		return status
 	})

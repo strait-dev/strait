@@ -14,6 +14,7 @@ import (
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/events"
+	"strait/internal/store"
 	"strait/internal/testutil"
 )
 
@@ -21,25 +22,29 @@ import (
 // but the relay turns them into a notification and analytics rows.
 func TestRelayApprovalAndEventWaitSinksOnPostgres(t *testing.T) {
 	f := newOutboxFixture(t)
-	workflow := testutil.MustCreateWorkflow(t, f.ctx, f.queries, &testutil.WorkflowOpts{ProjectID: &f.project})
-	step := testutil.MustCreateWorkflowStep(t, f.ctx, f.queries, workflow.ID, &testutil.WorkflowStepOpts{JobID: &f.job.ID})
-	run := testutil.MustCreateWorkflowRun(t, f.ctx, f.queries, workflow.ID, &testutil.WorkflowRunOpts{ProjectID: &f.project})
-	stepRun := testutil.MustCreateWorkflowStepRun(t, f.ctx, f.queries, run.ID, step.ID, nil)
+	pipeline := testutil.MustCreatePipeline(t, f.ctx, f.queries, &testutil.PipelineOpts{ProjectID: &f.project})
+	step := testutil.MustCreatePipelineStep(t, f.ctx, f.queries, pipeline.ID, &testutil.PipelineStepOpts{JobID: &f.job.ID})
+	run := testutil.MustCreatePipelineRun(t, f.ctx, f.queries, pipeline.ID, &testutil.PipelineRunOpts{ProjectID: &f.project})
+	stepRun := testutil.MustCreatePipelineStepRun(t, f.ctx, f.queries, run.ID, step.ID, nil)
 
 	requested := time.Now().Add(-time.Minute).UTC().Truncate(time.Millisecond)
-	decided := requested.Add(30 * time.Second)
-	approval := &domain.WorkflowStepApproval{
-		ID: uuid.Must(uuid.NewV7()).String(), WorkflowRunID: run.ID, WorkflowStepRunID: stepRun.ID,
-		Approvers: []string{"dana"}, Status: domain.ApprovalStatusPending, RequestedAt: requested,
-	}
-	require.NoError(t, f.queries.CreateWorkflowStepApproval(f.ctx, approval))
-	require.NoError(t, f.queries.UpdateWorkflowStepApproval(f.ctx, approval.ID, domain.ApprovalStatusApproved, "dana", &decided, ""))
+	scope, err := store.NewProjectScope(f.project)
+	require.NoError(t, err)
+	approval, _, err := f.queries.CreateApproval(f.ctx, scope, store.ApprovalRequest{
+		RunID: run.ID, StepRunID: stepRun.ID, Approvers: []string{"dana"}, TimeoutOutcome: "reject",
+	})
+	require.NoError(t, err)
+	ended, err := f.queries.EndApprovals(f.ctx, store.NewSystemScope("test"),
+		[]store.ApprovalEnd{{ID: approval.ID, State: "approved", ReasonCode: "approved_as_requested"}})
+	require.NoError(t, err)
+	require.Len(t, ended, 1)
+	decided := ended[0].DecidedAt
 
 	expires := requested.Add(time.Hour)
 	wait := func(key, notifyURL string) *domain.EventTrigger {
 		trigger := &domain.EventTrigger{
 			ID: "evt:" + uuid.Must(uuid.NewV7()).String(), EventKey: key, ProjectID: f.project,
-			SourceType: domain.EventSourceWorkflowStep, WorkflowRunID: run.ID, WorkflowStepRunID: stepRun.ID,
+			SourceType: domain.EventSourcePipelineStep, PipelineRunID: run.ID, PipelineStepRunID: stepRun.ID,
 			Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 3600,
 			RequestedAt: requested, ExpiresAt: expires, NotifyURL: notifyURL,
 		}
@@ -100,29 +105,29 @@ func TestRelayApprovalAndEventWaitSinksOnPostgres(t *testing.T) {
 
 	t.Run("PIPE-112 EVT-220 the request, the decision and the waits are exported", func(t *testing.T) {
 		require.NoError(t, relay.ExportPending(f.ctx))
-		var approvals []clickhouse.WorkflowApprovalEventRecord
+		var exported []clickhouse.PipelineApprovalEventRecord
 		waits := map[string]clickhouse.EventTriggerEventRecord{}
 		for _, record := range analytics.records {
 			switch r := record.(type) {
-			case clickhouse.WorkflowApprovalEventRecord:
-				approvals = append(approvals, r)
+			case clickhouse.PipelineApprovalEventRecord:
+				exported = append(exported, r)
 			case clickhouse.EventTriggerEventRecord:
 				waits[r.TriggerID] = r
 			}
 		}
 
-		require.Len(t, approvals, 2)
-		for i, status := range []string{domain.ApprovalStatusPending, domain.ApprovalStatusApproved} {
-			assert.Equal(t, status, approvals[i].Status)
-			assert.Equal(t, approval.ID, approvals[i].ApprovalID)
-			assert.Equal(t, run.ID, approvals[i].WorkflowRunID)
-			assert.Equal(t, stepRun.ID, approvals[i].StepRunID)
-			assert.Equal(t, f.project, approvals[i].ProjectID)
-			assert.True(t, requested.Equal(approvals[i].RequestedAt), "requested at %s", approvals[i].RequestedAt)
+		require.Len(t, exported, 2)
+		for i, status := range []string{"pending", "approved"} {
+			assert.Equal(t, status, exported[i].Status)
+			assert.Equal(t, approval.ID, exported[i].ApprovalID)
+			assert.Equal(t, run.ID, exported[i].PipelineRunID)
+			assert.Equal(t, stepRun.ID, exported[i].StepRunID)
+			assert.Equal(t, f.project, exported[i].ProjectID)
+			assert.True(t, approval.RequestedAt.Equal(exported[i].RequestedAt), "requested at %s", exported[i].RequestedAt)
 		}
-		assert.Nil(t, approvals[0].ApprovedAt)
-		require.NotNil(t, approvals[1].ApprovedAt)
-		assert.True(t, decided.Equal(*approvals[1].ApprovedAt))
+		assert.Nil(t, exported[0].ApprovedAt)
+		require.NotNil(t, exported[1].ApprovedAt)
+		assert.True(t, decided.Equal(*exported[1].ApprovedAt))
 
 		require.Len(t, waits, 3)
 		row := waits[silent.ID]
@@ -130,7 +135,7 @@ func TestRelayApprovalAndEventWaitSinksOnPostgres(t *testing.T) {
 		row.CreatedAt = time.Time{}
 		assert.Equal(t, clickhouse.EventTriggerEventRecord{
 			TriggerID: silent.ID, EventKey: "silent", ProjectID: f.project,
-			SourceType: domain.EventSourceWorkflowStep, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 3600,
+			SourceType: domain.EventSourcePipelineStep, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: 3600,
 		}, row)
 	})
 }

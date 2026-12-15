@@ -64,7 +64,7 @@ func FuzzValidatePayloadAgainstSchema(f *testing.F) {
 	})
 }
 
-func FuzzUpdateWorkflowRequest(f *testing.F) {
+func FuzzUpdatePipelineRequest(f *testing.F) {
 	f.Add(`{"name":"new"}`)
 	f.Add(`{"name":"new","breaking_change":true}`)
 	f.Add(`{"name":"new","breaking_change":false}`)
@@ -83,22 +83,19 @@ func FuzzUpdateWorkflowRequest(f *testing.F) {
 	f.Add(`{"name":"\x00\xff","breaking_change":true}`)
 
 	ms := &APIStoreMock{
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			return &domain.Pipeline{
 				ID: id, ProjectID: "proj-1", Name: "old", Slug: "old", Enabled: true,
 				VersionID: "v-prev", Version: 3,
 			}, nil
 		},
-		UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
+		UpdatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
 			return nil
 		},
-		ListStepsByWorkflowFunc: func(_ context.Context, _ string) ([]domain.WorkflowStep, error) {
+		ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 			return nil, nil
 		},
-		CreateWorkflowVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-			return nil
-		},
-		CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
+		CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 			return 3, nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, _ *domain.AuditEvent) error {
@@ -107,9 +104,9 @@ func FuzzUpdateWorkflowRequest(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, body string) {
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/workflows/wf-1", body))
+		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/pipelines/wf-1", body))
 		require.NotEqual(t, 0,
 			w.Code)
 
@@ -133,17 +130,17 @@ func FuzzActiveVersionsResponse(f *testing.F) {
 	f.Add("\x00")
 
 	ms := &APIStoreMock{
-		ListActiveWorkflowVersionsFunc: func(_ context.Context, _ string) ([]store.ActiveVersion, error) {
+		ListActivePipelineVersionsFunc: func(_ context.Context, _ string) ([]store.ActiveVersion, error) {
 			return []store.ActiveVersion{
-				{VersionID: "v-1", Version: 1, Pending: 0, Running: 2, Paused: 0, Total: 2},
+				{VersionID: "v-1", Version: 1, Running: 2, Paused: 0, Total: 2},
 			}, nil
 		},
 	}
 
-	f.Fuzz(func(t *testing.T, workflowID string) {
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+	f.Fuzz(func(t *testing.T, pipelineID string) {
+		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/workflows/"+url.PathEscape(workflowID)+"/active-versions", ""))
+		srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/pipelines/"+url.PathEscape(pipelineID)+"/active-versions", ""))
 		require.NotEqual(t, 0,
 			w.Code)
 
@@ -182,22 +179,19 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 	f.Fuzz(func(t *testing.T, versionID string, version int, activeCount int, breakingChange bool) {
 		var capturedAction string
 		ms := &APIStoreMock{
-			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{
+			GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+				return &domain.Pipeline{
 					ID: id, ProjectID: "proj-1", Name: "old", Slug: "old",
 					VersionID: versionID, Version: version,
 				}, nil
 			},
-			UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
+			UpdatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
 				return nil
 			},
-			ListStepsByWorkflowFunc: func(_ context.Context, _ string) ([]domain.WorkflowStep, error) {
+			ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 				return nil, nil
 			},
-			CreateWorkflowVersionSnapshotFunc: func(_ context.Context, _ string, _ int) error {
-				return nil
-			},
-			CountActiveWorkflowRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
+			CountActivePipelineRunsByVersionFunc: func(_ context.Context, _, _ string) (int, error) {
 				return activeCount, nil
 			},
 			AppendAuditEventsFunc: perAuditEvent(func(_ context.Context, ev *domain.AuditEvent) error {
@@ -211,9 +205,9 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 			body = `{"name":"updated","breaking_change":true}`
 		}
 
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/workflows/wf-1", body))
+		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/pipelines/wf-1", body))
 		require.Equal(t, http.
 			StatusOK, w.Code)
 
@@ -234,14 +228,14 @@ func FuzzBreakingChangeDetectionLogic(f *testing.F) {
 			hasCount,
 		)
 
-		// Every successful workflow update emits an audit event. The action is
-		// workflow.updated_breaking only when breaking_change=true AND the
+		// Every successful pipeline update emits an audit event. The action is
+		// pipeline.updated_breaking only when breaking_change=true AND the
 		// version guard passes AND there are active runs on the previous
-		// version; otherwise it is workflow.updated.
+		// version; otherwise it is pipeline.updated.
 		shouldBeBreaking := breakingChange && versionID != "" && version >= 1 && activeCount > 0
-		wantAction := "workflow.updated"
+		wantAction := "pipeline.updated"
 		if shouldBeBreaking {
-			wantAction = "workflow.updated_breaking"
+			wantAction = "pipeline.updated_breaking"
 		}
 		require.Equal(t, wantAction,
 			capturedAction,

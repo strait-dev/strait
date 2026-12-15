@@ -116,17 +116,17 @@ func TestCron_EmptyExpression(t *testing.T) {
 
 // Schedule reads
 
-func TestTRIG014_WorkflowScheduleReadErrorIsReported(t *testing.T) {
+func TestTRIG014_PipelineScheduleReadErrorIsReported(t *testing.T) {
 	t.Parallel()
 
 	ms := &mockCronStore{
-		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return nil, errors.New("workflow table missing")
+		listCronPipelinesFn: func(_ context.Context) ([]domain.Pipeline, error) {
+			return nil, errors.New("pipeline table missing")
 		},
 	}
 	cs := NewCronScheduler(ms, &mockQueue{}, nil)
 	_, err := cs.FireDue(context.Background())
-	require.ErrorContains(t, err, "workflow table missing")
+	require.ErrorContains(t, err, "pipeline table missing")
 }
 
 // Overlapping schedules / cron overlap policies
@@ -215,12 +215,12 @@ func TestCronScheduler_TriggerJob_CancelRunning_CancelErrorAfterEnqueue(t *testi
 		enqueued.Load())
 }
 
-func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallback(t *testing.T) {
+func TestCronScheduler_TriggerJob_CancelRunning_PipelineCallback(t *testing.T) {
 	t.Parallel()
 
 	var callbackIDs []string
 	var mu sync.Mutex
-	cb := &mockWorkflowCallback{
+	cb := &mockPipelineCallback{
 		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 			mu.Lock()
 			callbackIDs = append(callbackIDs, run.ID)
@@ -239,7 +239,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallback(t *testing.T) {
 	}
 	q := &mockQueue{}
 	cs := NewCronScheduler(ms, q, nil).
-		WithWorkflowCallback(cb)
+		WithPipelineCallback(cb)
 
 	job := domain.Job{
 		ID:                "job-cancel-cb",
@@ -258,7 +258,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_WorkflowCallback(t *testing.T) {
 func TestCronScheduler_TriggerJob_CancelRunning_CallbackError(t *testing.T) {
 	t.Parallel()
 
-	cb := &mockWorkflowCallback{
+	cb := &mockPipelineCallback{
 		onJobRunTerminalFn: func(_ context.Context, _ *domain.JobRun) error {
 			return errors.New("callback blew up")
 		},
@@ -271,7 +271,7 @@ func TestCronScheduler_TriggerJob_CancelRunning_CallbackError(t *testing.T) {
 	}
 	q := &mockQueue{}
 	cs := NewCronScheduler(ms, q, nil).
-		WithWorkflowCallback(cb)
+		WithPipelineCallback(cb)
 
 	job := domain.Job{
 		ID:                "job-cancel-cb-err",
@@ -420,16 +420,16 @@ func TestCronScheduler_TriggerJob_TTLFromDefault(t *testing.T) {
 				Minute)
 }
 
-// CronScheduler.triggerWorkflow edge cases
+// CronScheduler.triggerPipeline edge cases
 
-func TestCronScheduler_TriggerWorkflow_CountRunningError(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_CountRunningError(t *testing.T) {
 	t.Parallel()
 
 	var triggered atomic.Int32
-	wt := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	wt := &mockPipelineTrigger{
+		triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggered.Add(1)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		},
 	}
 	ms := &mockCronStore{
@@ -439,58 +439,57 @@ func TestCronScheduler_TriggerWorkflow_CountRunningError(t *testing.T) {
 	}
 	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
-	wf := domain.Workflow{
-		ID:            "wf-count-err",
-		ProjectID:     "p1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+	wf := domain.Pipeline{
+		ID:                "wf-count-err",
+		ProjectID:         "p1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
-	cs.triggerWorkflow(context.Background(), wf)
+	cs.triggerPipeline(context.Background(), wf)
 	require.EqualValues(t, 0,
 		triggered.Load(),
 	)
 }
 
-func TestCronScheduler_TriggerWorkflow_TriggerError(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_TriggerError(t *testing.T) {
 	t.Parallel()
 
-	wt := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	wt := &mockPipelineTrigger{
+		triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			return nil, errors.New("trigger failed")
 		},
 	}
 	ms := &mockCronStore{}
 	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
-	wf := domain.Workflow{
+	wf := domain.Pipeline{
 		ID:        "wf-trigger-err",
 		ProjectID: "p1",
 		Cron:      "* * * * *",
 	}
 	// Should not panic.
-	cs.triggerWorkflow(context.Background(), wf)
+	cs.triggerPipeline(context.Background(), wf)
 }
 
-func TestCronScheduler_TriggerWorkflow_NoSkipPolicy(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_NoSkipPolicy(t *testing.T) {
 	t.Parallel()
 
 	var triggered atomic.Int32
-	wt := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	wt := &mockPipelineTrigger{
+		triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggered.Add(1)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		},
 	}
 	ms := &mockCronStore{}
 	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
-	wf := domain.Workflow{
-		ID:            "wf-no-skip",
-		ProjectID:     "p1",
-		Cron:          "* * * * *",
-		SkipIfRunning: false,
+	wf := domain.Pipeline{
+		ID:        "wf-no-skip",
+		ProjectID: "p1",
+		Cron:      "* * * * *",
 	}
-	cs.triggerWorkflow(context.Background(), wf)
+	cs.triggerPipeline(context.Background(), wf)
 	require.EqualValues(t, 1,
 		triggered.Load(),
 	)

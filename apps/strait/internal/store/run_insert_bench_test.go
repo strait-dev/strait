@@ -63,7 +63,7 @@ func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 	}{
 		{
 			"plain", func(*domain.JobRun) {}, 0, nil,
-			[]string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard, runChildStartEffect, runSlotTakeEffect},
+			[]string{runInsertIdempotencyGuard, runInsertParentDeadlineGuard, runInsertChildDeadline, runChildStartEffect, runSlotTakeEffect},
 			42,
 		},
 		{
@@ -77,7 +77,7 @@ func TestRunInsertSQLMemoMatchesTheBuilder(t *testing.T) {
 				run.ParentRunID = parent
 				run.TriggeredBy = domain.TriggerSpawn
 			}, runInsertSpawned | runInsertLinked,
-			[]string{runInsertParentDeadlineGuard, runChildStartEffect},
+			[]string{runInsertParentDeadlineGuard, runInsertChildDeadline, runChildStartEffect},
 			[]string{runInsertIdempotencyGuard, runSlotTakeEffect},
 			42,
 		},

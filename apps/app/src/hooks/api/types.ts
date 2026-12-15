@@ -18,20 +18,20 @@ export type RunStatus = Schema["JobRun"]["status"];
 /** Why a run ended failed or dead_letter. */
 export type FailureReason = NonNullable<Schema["JobRun"]["failure_reason"]>;
 
-/** The states of a workflow run. */
-export type WorkflowRunStatus = Schema["WorkflowRun"]["status"];
+/** The states of a pipeline run. */
+export type PipelineRunStatus = Schema["PipelineRun"]["status"];
 
-/** The kinds of workflow step. */
-export type WorkflowStepType = NonNullable<Schema["WorkflowStep"]["step_type"]>;
+/** The kinds of pipeline step. */
+export type PipelineStepType = NonNullable<Schema["PipelineStep"]["step_type"]>;
 
-/** How a workflow picks the version a run uses. */
+/** How a pipeline picks the version a run uses. */
 export type VersionPolicy = NonNullable<
-  Schema["WorkflowResponse"]["version_policy"]
+  Schema["PipelineResponse"]["version_policy"]
 >;
 
 /**
- * Status of a step node in the workflow graph. The graph is drawn from the
- * workflow definition, which carries no step runs, so the dashboard owns it.
+ * Status of a step node in the pipeline graph. The graph is drawn from the
+ * pipeline definition, which carries no step runs, so the dashboard owns it.
  */
 export type StepRunStatus =
   | "pending"
@@ -45,6 +45,18 @@ export type StepRunStatus =
 /** Timing breakdown for a job run execution. */
 export type ExecutionTrace = Schema["ExecutionTrace"];
 
+/** An approval as the signed-in person sees it. */
+export type Approval = Schema["ApprovalResponse"];
+
+/** The states of an approval. */
+export type ApprovalState = Approval["state"];
+
+/** The answer a person gives to an approval. */
+export type ApprovalAnswer = Pick<
+  Schema["DecideApprovalRequest"],
+  "reason_code" | "note"
+> & { verdict: "approve" | "reject" };
+
 /** Job definition. */
 export type Job = Schema["Job"];
 
@@ -57,11 +69,11 @@ export type JobRun = Schema["JobRun"];
  */
 export type RunSummary = Schema["RunListResponse"]["data"][number];
 
-/** Workflow step (node in a workflow DAG). */
-export type WorkflowStep = Schema["WorkflowStep"];
+/** Pipeline step (node in a pipeline DAG). */
+export type PipelineStep = Schema["PipelineStep"];
 
-/** Workflow run. */
-export type WorkflowRun = Schema["WorkflowRun"];
+/** Pipeline run. */
+export type PipelineRun = Schema["PipelineRun"];
 
 /** Webhook subscription. */
 export type WebhookSubscription = Schema["WebhookSubscription"];
@@ -78,11 +90,11 @@ export type EventTrigger = Schema["EventTrigger"];
 /** API key (create response includes the key field). */
 export type APIKey = Schema["CreateAPIKeyResponse"];
 
-/** Workflow definition. Its steps come from the steps endpoint. */
-export type Workflow = Omit<Schema["WorkflowResponse"], "steps">;
+/** Pipeline definition. Its steps come from the steps endpoint. */
+export type Pipeline = Omit<Schema["PipelineResponse"], "steps">;
 
-/** Union of RunStatus and WorkflowRunStatus, used by StatusBadge. */
-export type DisplayStatus = RunStatus | WorkflowRunStatus;
+/** Union of RunStatus and PipelineRunStatus, used by StatusBadge. */
+export type DisplayStatus = RunStatus | PipelineRunStatus;
 
 /** Cursor-based paginated response matching the Go API envelope. */
 export type PaginatedResponse<T> = Omit<

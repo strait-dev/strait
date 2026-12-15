@@ -55,7 +55,7 @@ func TestActivityStreamOrder(t *testing.T) {
 		assert.True(t, order.admit(activityUpdate("job_runs", "run-1", 5)), "a repeat is the client's to drop")
 		assert.True(t, order.admit(activityUpdate("job_runs", "run-1", 6)))
 		assert.True(t, order.admit(activityUpdate("job_runs", "run-2", 1)))
-		assert.True(t, order.admit(activityUpdate("workflow_runs", "run-1", 1)))
+		assert.True(t, order.admit(activityUpdate("pipeline_runs", "run-1", 1)))
 	})
 
 	t.Run("a message with no sequence passes", func(t *testing.T) {

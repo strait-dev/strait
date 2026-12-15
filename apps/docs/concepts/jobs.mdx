@@ -51,6 +51,7 @@ Strait calls your endpoint with an HTTP POST. The body is the run payload, byte 
 | `X-Job-ID` | The job being executed. |
 | `X-Attempt` | The current attempt number. |
 | `Strait-Idempotency-Key` | The same value on every call for this run. [Deduplicate on it](/guides/idempotency#calls-to-your-code). |
+| `Strait-Deadline` | When this call must be over, such as `2030-01-02T03:04:05.678Z`: the end of the attempt, or of the run when that is sooner. Pass it on to the calls your code makes. |
 | `X-Run-Token` | Token the code behind your endpoint uses to call back to Strait. |
 | `X-Strait-Timestamp` | When the request was signed, in unix seconds. |
 | `X-Strait-Signature` | `v1=` followed by the hex HMAC-SHA256 signature. |
@@ -84,8 +85,10 @@ no secret and their endpoints are not called.
 | `408`, `425`, `429`, `5xx` | The attempt fails and is retried. A `Retry-After` header delays the next attempt. |
 | `3xx` | The attempt fails and is not retried. Strait does not follow redirects. |
 | Other `4xx` | The attempt fails and is not retried. |
+| A [typed error](/concepts/retry-strategies#typed-errors) with any status but `2xx` | The error says whether the attempt is retried. |
 
 A response body over 1 MiB (1,048,576 bytes) fails the attempt, and it is not retried or stored.
+Send a larger result [by reference](/concepts/large-values#end-a-run-with-a-reference).
 When the job has a `result_schema`, a `2xx` response whose body does not match it fails the attempt
 and the body is not stored. An empty body is not checked.
 

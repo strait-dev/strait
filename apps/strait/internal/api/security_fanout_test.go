@@ -14,25 +14,25 @@ import (
 	"strait/internal/store"
 )
 
-// TestSecurityFanOutLimits shows the caps that stop a workflow from growing
+// TestSecurityFanOutLimits shows the caps that stop a pipeline from growing
 // without bound at definition time.
 func TestSecurityFanOutLimits(t *testing.T) {
 	t.Parallel()
 
-	steps := func(n int) []workflowStepRequest {
-		out := make([]workflowStepRequest, n)
+	steps := func(n int) []pipelineStepRequest {
+		out := make([]pipelineStepRequest, n)
 		for i := range out {
-			out[i] = workflowStepRequest{StepRef: fmt.Sprintf("s%d", i), JobID: "job-1"}
+			out[i] = pipelineStepRequest{StepRef: fmt.Sprintf("s%d", i), JobID: "job-1"}
 		}
 		return out
 	}
 
-	t.Run("SEC-080 a workflow at the step cap is accepted and one step over is refused", func(t *testing.T) {
+	t.Run("SEC-080 a pipeline at the step cap is accepted and one step over is refused", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, strictURLServer().validateWorkflowSteps(t.Context(), steps(maxWorkflowSteps)))
+		require.NoError(t, strictURLServer().validatePipelineSteps(t.Context(), steps(maxPipelineSteps)))
 
-		err := strictURLServer().validateWorkflowSteps(t.Context(), steps(maxWorkflowSteps+1))
+		err := strictURLServer().validatePipelineSteps(t.Context(), steps(maxPipelineSteps+1))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "more than")
 	})
@@ -40,8 +40,8 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	t.Run("SEC-080 a hundred thousand steps are refused before any is inspected", func(t *testing.T) {
 		t.Parallel()
 
-		huge := make([]workflowStepRequest, 100_000)
-		err := strictURLServer().validateWorkflowSteps(t.Context(), huge)
+		huge := make([]pipelineStepRequest, 100_000)
+		err := strictURLServer().validatePipelineSteps(t.Context(), huge)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "more than")
 	})
@@ -50,13 +50,13 @@ func TestSecurityFanOutLimits(t *testing.T) {
 		t.Parallel()
 
 		const maxFanOut = 5
-		policy := &domain.WorkflowPolicy{MaxFanOut: maxFanOut}
+		policy := &domain.PipelinePolicy{MaxFanOut: maxFanOut}
 
-		build := func(children int) []domain.WorkflowStep {
-			out := make([]domain.WorkflowStep, 1, 1+children)
-			out[0] = domain.WorkflowStep{StepRef: "root"}
+		build := func(children int) []domain.PipelineStep {
+			out := make([]domain.PipelineStep, 1, 1+children)
+			out[0] = domain.PipelineStep{StepRef: "root"}
 			for i := range children {
-				out = append(out, domain.WorkflowStep{StepRef: fmt.Sprintf("c%d", i), DependsOn: []string{"root"}})
+				out = append(out, domain.PipelineStep{StepRef: fmt.Sprintf("c%d", i), DependsOn: []string{"root"}})
 			}
 			return out
 		}
@@ -70,12 +70,12 @@ func TestSecurityFanOutLimits(t *testing.T) {
 		t.Parallel()
 
 		const maxDepth = 4
-		policy := &domain.WorkflowPolicy{MaxDepth: maxDepth}
+		policy := &domain.PipelinePolicy{MaxDepth: maxDepth}
 
-		chain := func(n int) []domain.WorkflowStep {
-			out := make([]domain.WorkflowStep, n)
+		chain := func(n int) []domain.PipelineStep {
+			out := make([]domain.PipelineStep, n)
 			for i := range out {
-				out[i] = domain.WorkflowStep{StepRef: fmt.Sprintf("s%d", i)}
+				out[i] = domain.PipelineStep{StepRef: fmt.Sprintf("s%d", i)}
 				if i > 0 {
 					out[i].DependsOn = []string{fmt.Sprintf("s%d", i-1)}
 				}
@@ -89,14 +89,14 @@ func TestSecurityFanOutLimits(t *testing.T) {
 	t.Run("SEC-080 a cycle is refused so a step cannot spawn itself", func(t *testing.T) {
 		t.Parallel()
 
-		cyclic := []workflowStepRequest{
+		cyclic := []pipelineStepRequest{
 			{StepRef: "a", JobID: "job-1", DependsOn: []string{"b"}},
 			{StepRef: "b", JobID: "job-1", DependsOn: []string{"a"}},
 		}
-		require.Error(t, strictURLServer().validateWorkflowSteps(t.Context(), cyclic))
+		require.Error(t, strictURLServer().validatePipelineSteps(t.Context(), cyclic))
 
-		self := []workflowStepRequest{{StepRef: "a", JobID: "job-1", DependsOn: []string{"a"}}}
-		assert.Error(t, strictURLServer().validateWorkflowSteps(t.Context(), self))
+		self := []pipelineStepRequest{{StepRef: "a", JobID: "job-1", DependsOn: []string{"a"}}}
+		assert.Error(t, strictURLServer().validatePipelineSteps(t.Context(), self))
 	})
 }
 

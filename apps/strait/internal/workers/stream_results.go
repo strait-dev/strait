@@ -242,8 +242,17 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 func judgeResult(workerID, message string, tr *workerv1.TaskResult) *workerv1.ErrorDetail {
 	// Cap error message so a worker can't bloat DB rows or page logs.
 	tr.ErrorMessage = truncateWithMarker(tr.GetErrorMessage(), maxErrorMsgBytes)
+	if tr.GetStatus() == workertask.StatusDeclared || tr.GetStatus() == workertask.StatusReference {
+		// Only declareError and referOutput give these, next to what they stand for.
+		tr.Status = wordFailed
+	}
+	failed := tr.GetStatus() == wordFailed
 	tr.Status = endedStatus(tr.GetStatus(), tr.GetFailureReason())
 	refusal := refuseResultOutput(message, tr)
+	referOutput(tr)
+	if failed {
+		declareError(tr)
+	}
 	if taskResultOutputInvalid(tr.GetStatus(), tr.GetOutputJson()) {
 		slog.Warn("grpc task result: invalid output_json for success result - treating as failure",
 			fieldWorkerID, workerID,
@@ -442,6 +451,11 @@ func (s *workerService) reconcileInFlightTasks(ctx context.Context, workerID, pr
 
 // failUnstorable makes tr a failure whose text the database takes.
 func failUnstorable(tr *workerv1.TaskResult) {
+	declared := tr.GetDeclaredError()
+	if tr.GetStatus() == workertask.StatusDeclared && declared != nil && declared.Retry != nil && !declared.GetRetry() {
+		// Without the error the status that still stops the retries is this one.
+		tr.Status = workertask.StatusRefused
+	}
 	tr.Status, tr.ErrorMessage, tr.OutputJson = unstorableStatus(tr.GetStatus()), unstorableWorkerResultError, nil
 }
 
@@ -488,7 +502,7 @@ const statusRunning = "running"
 func inFlightTaskResult(t *workerv1.InFlightTask) (*workerv1.TaskResult, bool) {
 	result := &workerv1.TaskResult{
 		RunId: t.GetRunId(), AssignmentId: t.GetAssignmentId(), Attempt: t.GetAttempt(), ClaimGeneration: t.GetClaimGeneration(),
-		FailureReason: t.GetFailureReason(),
+		FailureReason: t.GetFailureReason(), DeclaredError: t.GetDeclaredError(),
 	}
 	switch t.GetStatus() {
 	case "completed":

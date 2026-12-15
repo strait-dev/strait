@@ -142,56 +142,56 @@ func TestRUNS204_DroppedScheduleFireIsRecorded(t *testing.T) {
 	})
 }
 
-type refusingWorkflowTrigger struct{ err error }
+type refusingPipelineTrigger struct{ err error }
 
-func (r refusingWorkflowTrigger) TriggerWorkflow(context.Context, string, string, json.RawMessage, string,
+func (r refusingPipelineTrigger) TriggerPipeline(context.Context, string, string, json.RawMessage, string,
 	[]domain.StepOverride, map[string]string,
-) (*domain.WorkflowRun, error) {
+) (*domain.PipelineRun, error) {
 	return nil, r.err
 }
 
-func TestRUNS204_DroppedWorkflowScheduleFireIsRecorded(t *testing.T) {
+func TestRUNS204_DroppedPipelineScheduleFireIsRecorded(t *testing.T) {
 	ctx := context.Background()
 
 	for _, tc := range []struct {
 		name   string
 		reason string
-		setup  func(t *testing.T, f trigCronFixture, wf *domain.Workflow)
+		setup  func(t *testing.T, f trigCronFixture, wf *domain.Pipeline)
 		err    error
 	}{
 		{
-			name: "RUNS-204 a workflow skipped while a run is active records trigger.rejected", reason: "overlap_skip",
-			setup: func(t *testing.T, f trigCronFixture, wf *domain.Workflow) {
-				wf.SkipIfRunning = true
-				require.NoError(t, f.st.CreateWorkflowRun(ctx, &domain.WorkflowRun{
-					ID: uuid.Must(uuid.NewV7()).String(), WorkflowID: wf.ID, ProjectID: wf.ProjectID,
+			name: "RUNS-204 a pipeline skipped while a run is active records trigger.rejected", reason: "overlap_skip",
+			setup: func(t *testing.T, f trigCronFixture, wf *domain.Pipeline) {
+				wf.CronOverlapPolicy = domain.OverlapPolicySkip
+				require.NoError(t, f.st.CreatePipelineRun(ctx, &domain.PipelineRun{
+					ID: uuid.Must(uuid.NewV7()).String(), PipelineID: wf.ID, ProjectID: wf.ProjectID,
 					Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual,
 				}))
 			},
 		},
 		{
-			name: "RUNS-204 a workflow at its run limit records trigger.rejected", reason: "run_limit",
-			err: domain.ErrWorkflowRunLimit,
+			name: "RUNS-204 a pipeline at its run limit records trigger.rejected", reason: "run_limit",
+			err: domain.ErrPipelineRunLimit,
 		},
 		{
-			name: "RUNS-204 a workflow refused by a usage limit records trigger.rejected", reason: "usage_limit",
+			name: "RUNS-204 a pipeline refused by a usage limit records trigger.rejected", reason: "usage_limit",
 			err: overLimit(),
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTrigCronFixture(t, ctx)
-			wf := f.cronWorkflow(t, ctx)
+			wf := f.cronPipeline(t, ctx)
 			if tc.setup != nil {
 				tc.setup(t, f, wf)
 			}
 			at := time.Now().UTC().Truncate(time.Minute)
-			cs := NewCronScheduler(store.NewWithContextRouting(f.pool), f.pq, refusingWorkflowTrigger{err: tc.err})
+			cs := NewCronScheduler(store.NewWithContextRouting(f.pool), f.pq, refusingPipelineTrigger{err: tc.err})
 			cs.now = fixedClock(at)
 
-			cs.triggerWorkflow(ctx, *wf)
-			cs.triggerWorkflow(ctx, *wf)
+			cs.triggerPipeline(ctx, *wf)
+			cs.triggerPipeline(ctx, *wf)
 
-			assert.Equal(t, []rejectedEvent{f.scheduleRejection("workflow", wf.ID, tc.reason, at)}, f.rejections(t, ctx))
+			assert.Equal(t, []rejectedEvent{f.scheduleRejection("pipeline", wf.ID, tc.reason, at)}, f.rejections(t, ctx))
 		})
 	}
 }

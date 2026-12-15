@@ -36,6 +36,7 @@ func (q *Queries) CountChildRunsForUpdate(ctx context.Context, scope ProjectScop
 	// A conflicting upsert returns the version of the row it locked, so a spawn
 	// that waited here sees what the one before it added.
 	var started int
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err = q.db.QueryRow(ctx, `
 		INSERT INTO run_child_waits AS c (run_id)
 		SELECT id FROM runs WHERE id = $1 AND project_id = $2
@@ -59,6 +60,7 @@ func (q *Queries) AwaitRunChild(ctx context.Context, runID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AwaitRunChild")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	if _, err := q.db.Exec(ctx, `
 		INSERT INTO run_child_waits AS c (run_id, remaining_children, awaiting_generation)
 		SELECT id, 1, ready_generation FROM runs WHERE id = $1 AND state = 'waiting'

@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/store"
-	"strait/internal/testutil"
 )
 
 const beforeCostBudgetCounters = 22
@@ -32,19 +31,20 @@ func TestCostBudgetCountersMigration(t *testing.T) {
 			_, err = pool.Exec(ctx, `INSERT INTO projects (id, org_id, name) VALUES ($1, org_id_of($2), 'p')`, id, org)
 			require.NoError(t, err)
 		}
-		queries := store.New(pool)
-		job := testutil.MustCreateJob(t, ctx, queries, &testutil.JobOpts{ProjectID: &project})
-		// Plain SQL: the store's run insert writes tables that later versions add.
-		runID := uuid.NewString()
+		// Plain SQL: the store's inserts write columns and tables that later versions add or rename.
+		jobID, runID := uuid.NewString(), uuid.NewString()
+		_, err = pool.Exec(ctx, `INSERT INTO jobs (id, project_id, name, slug, endpoint_url) VALUES ($1, $2, 'j', 'j', 'https://example.com')`,
+			jobID, project)
+		require.NoError(t, err)
 		_, err = pool.Exec(ctx, `INSERT INTO runs (id, project_id, definition_id, state) VALUES ($1, $2, $3, 'running')`,
-			runID, project, job.ID)
+			runID, project, jobID)
 		require.NoError(t, err)
 
 		var projectMonth, jobDay, runBudget, orgDay string
 		insert := `INSERT INTO cost_budgets (project_id, scope_kind, scope_id, period, limit_microusd, on_breach)
 			VALUES ($1, $2, $3, $4, 1000, 'block') RETURNING id::text`
 		require.NoError(t, pool.QueryRow(ctx, insert, project, "project", nil, "month").Scan(&projectMonth))
-		require.NoError(t, pool.QueryRow(ctx, insert, project, "job", job.ID, "day").Scan(&jobDay))
+		require.NoError(t, pool.QueryRow(ctx, insert, project, "job", jobID, "day").Scan(&jobDay))
 		require.NoError(t, pool.QueryRow(ctx, insert, project, "project", nil, "run").Scan(&runBudget))
 		require.NoError(t, pool.QueryRow(ctx, `
 			INSERT INTO cost_budgets (org_id, scope_kind, period, limit_microusd, on_breach)
@@ -57,17 +57,17 @@ func TestCostBudgetCountersMigration(t *testing.T) {
 				VALUES ($1, $2, $3, current_date, 'http', $4, `+at+`, $5)`, key, org, projectID, amount, jobID)
 			require.NoError(t, err)
 		}
-		spend("now", project, job.ID, 10, "now()")
+		spend("now", project, jobID, 10, "now()")
 		spend("other job", project, nil, 7, "now()")
 		spend("sibling", sibling, nil, 5, "now()")
-		spend("long ago", project, job.ID, 1000, "now() - interval '2 months'")
+		spend("long ago", project, jobID, 1000, "now() - interval '2 months'")
 		spend("start of the Tokyo day", sibling, nil, 100,
 			"date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo'")
 		spend("end of the Tokyo day before", sibling, nil, 200,
 			"date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo' - interval '1 microsecond'")
 		_, err = pool.Exec(ctx, `
 			INSERT INTO cost_reservations (run_id, project_id, job_id, claim_generation, amount_microusd)
-			VALUES ($1, $2, $3, 1, 20)`, runID, project, job.ID)
+			VALUES ($1, $2, $3, 1, 20)`, runID, project, jobID)
 		require.NoError(t, err)
 
 		require.NoError(t, store.RunMigrations(ctx, migrationOptions(connStr, store.MigrationModeAuto, nil)))

@@ -270,7 +270,7 @@ Rounds: master 2, v2 2.
 | offered per sec | 1000 | 1000 | +0.0% |
 | projects | 10.0 | 10.0 | +0.0% |
 
-## c-chain: 50-step workflow chain
+## c-chain: 50-step pipeline chain
 
 Rounds: master 3, v2 3.
 
@@ -299,7 +299,7 @@ Rounds: master 3, v2 3.
 | server memory | 93.3 MB | 89.7 MB | -3.9% |
 | steps per chain | 50.0 | 50.0 | +0.0% |
 
-## c-fanout: 1,000-wide workflow fan-out
+## c-fanout: 1,000-wide pipeline fan-out
 
 Rounds: master 3, v2 3.
 

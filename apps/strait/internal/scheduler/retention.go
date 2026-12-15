@@ -29,10 +29,12 @@ const statusError = "error"
 // time.
 
 const (
-	retentionRunBatch    = 500
-	retentionEngineBatch = 5000
-	retentionAlertBatch  = 100
-	retentionEventsBatch = 2000
+	retentionRunBatch = 500
+	// retentionPipelineBatch is smaller: each run takes its steps with it.
+	retentionPipelineBatch = 100
+	retentionEngineBatch   = 5000
+	retentionAlertBatch    = 100
+	retentionEventsBatch   = 2000
 	// retentionPassBudget is how long one pass keeps starting transactions. The
 	// next pass takes up what is left.
 	retentionPassBudget = time.Minute
@@ -46,6 +48,7 @@ const (
 type RetentionStore interface {
 	ListRetentionProjects(ctx context.Context, system store.SystemScope) ([]store.RetentionProject, error)
 	DeleteRetainedRuns(ctx context.Context, scope store.ProjectScope, cutoffs store.RunRetentionCutoffs, limit int) (int64, error)
+	DeleteRetainedPipelineRuns(ctx context.Context, scope store.ProjectScope, finishedBefore time.Time, limit int) (int64, error)
 	AnalyticsExportLagging(ctx context.Context, system store.SystemScope, before time.Time) (bool, error)
 	SweepExpiredKeys(ctx context.Context, system store.SystemScope) (int64, error)
 	SweepReadyEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
@@ -97,6 +100,9 @@ type RetentionConfig struct {
 	// RunDaysLimit is the longest the deployment lets a project keep finished
 	// runs; ok is false when it sets no limit. It may be nil.
 	RunDaysLimit func(projectID string) (days int, ok bool)
+	// PipelineDefault is how long the pipeline runs of a project without settings
+	// of its own are kept. Zero or less is the default of the other runs.
+	PipelineDefault time.Duration
 	// Records, when set, is trimmed every RecordsInterval.
 	Records         RecordRetention
 	RecordsInterval time.Duration
@@ -292,20 +298,36 @@ func (r *Retention) deleteProjectRuns(ctx context.Context, p store.RetentionProj
 	if err != nil {
 		return 0, fmt.Errorf("retention of project %s: %w", p.ProjectID, err)
 	}
-	runsDays, deadLetterDays := p.RunsDays, p.DeadLetterDays
+	finished, deadLetter := now.AddDate(0, 0, -p.RunsDays), now.AddDate(0, 0, -p.DeadLetterDays)
+	pipelines := finished
+	if !p.Own && r.cfg.PipelineDefault > 0 {
+		pipelines = now.Add(-r.cfg.PipelineDefault)
+	}
 	if r.cfg.RunDaysLimit != nil {
 		if limit, ok := r.cfg.RunDaysLimit(p.ProjectID); ok {
-			runsDays, deadLetterDays = min(runsDays, limit), min(deadLetterDays, limit)
+			longest := now.AddDate(0, 0, -limit)
+			finished, deadLetter, pipelines = laterOf(finished, longest), laterOf(deadLetter, longest), laterOf(pipelines, longest)
 		}
 	}
 	n, err := r.cfg.Store.DeleteRetainedRuns(ctx, scope, store.RunRetentionCutoffs{
-		Finished:   now.AddDate(0, 0, -runsDays),
-		DeadLetter: now.AddDate(0, 0, -deadLetterDays),
+		Finished: finished, DeadLetter: deadLetter,
 	}, retentionRunBatch)
 	if err != nil {
 		return 0, fmt.Errorf("retention of project %s: %w", p.ProjectID, err)
 	}
-	return n, nil
+	// The job runs of a pipeline run go first, so that a pass can take both.
+	m, err := r.cfg.Store.DeleteRetainedPipelineRuns(ctx, scope, pipelines, retentionPipelineBatch)
+	if err != nil {
+		return n, fmt.Errorf("retention of pipeline runs of project %s: %w", p.ProjectID, err)
+	}
+	return n + m, nil
+}
+
+func laterOf(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func (r *Retention) deleteEvents(ctx context.Context, _ time.Time) (int64, error) {

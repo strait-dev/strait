@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -76,7 +77,7 @@ func (q *Queries) ListOutboxEventWaits(ctx context.Context, system SystemScope, 
 	const query = `
 		SELECT id, project_id::text, event_key, source_type, trigger_type, timeout_secs, requested_at, expires_at,
 		       COALESCE(notify_url, '')
-		FROM event_triggers
+		FROM run_waits
 		WHERE id = ANY($1::text[])`
 	rows, err := q.db.Query(ctx, query, triggerIDs)
 	if err != nil {
@@ -207,6 +208,7 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		eventTypes[i], changedAts[i] = deliveries[i].EventType, deliveries[i].ChangedAt
 	}
 
+	// run-kinds: all. It reads the project and the environment of the run of a delivery.
 	const query = `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,
@@ -216,13 +218,13 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		       d.event_trigger_id, d.event_id,
 		       COALESCE(
 		           (SELECT r.project_id FROM runs r WHERE r.id = d.run_id),
-		           (SELECT t.project_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
+		           (SELECT t.project_id FROM run_waits t WHERE t.id = d.event_trigger_id),
 		           (SELECT j.project_id FROM jobs j WHERE j.id = d.job_id),
 		           (SELECT s.project_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id),
 		           '00000000-0000-0000-0000-000000000000'::uuid),
 		       CASE WHEN d.run_id IS NOT NULL THEN (SELECT r.environment_id FROM runs r WHERE r.id = d.run_id)
 		            ELSE COALESCE(
-		                (SELECT t.environment_id FROM event_triggers t WHERE t.id = d.event_trigger_id),
+		                (SELECT t.environment_id FROM run_waits t WHERE t.id = d.event_trigger_id),
 		                (SELECT j.environment_id FROM jobs j WHERE j.id = d.job_id),
 		                (SELECT s.environment_id FROM webhook_subscriptions s WHERE s.id = d.subscription_id))
 		       END
@@ -250,6 +252,69 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		return fmt.Errorf("create webhook deliveries: %w", err)
 	}
 	return nil
+}
+
+// OutboxStepStage is what the definition of a step asks to tell channels about it,
+// with the project and the environment of its pipeline run.
+type OutboxStepStage struct {
+	ProjectID     string
+	EnvironmentID string
+	Config        json.RawMessage
+}
+
+// ListOutboxStepStages returns the stage notifications of the step runs whose
+// definition has any, as their runs' pipeline version defines them.
+func (q *Queries) ListOutboxStepStages(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]OutboxStepStage, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxStepStages")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("list outbox step stages: %w", err)
+	}
+	stepRunIDs = outboxRunIDs(stepRunIDs)
+	stages := make(map[string]OutboxStepStage)
+	if len(stepRunIDs) == 0 {
+		return stages, nil
+	}
+	const query = `
+		WITH moved AS MATERIALIZED (
+			SELECT s.id, s.step_ref, r.project_id, r.environment_id, r.definition_id, r.job_version
+			FROM pipeline_step_runs s
+			JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline'
+			WHERE s.id = ANY($1::uuid[])
+		), told AS MATERIALIZED (
+			-- Each version document is read once, however many of its steps moved.
+			SELECT v.pipeline_id, v.version, step ->> 'step_ref' AS step_ref, step -> 'stage_notifications' AS config
+			FROM (SELECT DISTINCT definition_id, job_version FROM moved) d
+			JOIN pipeline_versions v ON v.pipeline_id = d.definition_id AND v.version = d.job_version
+			CROSS JOIN LATERAL jsonb_path_query(v.definition, '$.steps[*] ? (exists(@.stage_notifications))') step
+		)
+		SELECT m.id::text, m.project_id::text, COALESCE(m.environment_id::text, ''), t.config
+		FROM moved m
+		JOIN told t ON t.pipeline_id = m.definition_id AND t.version = m.job_version AND t.step_ref = m.step_ref
+		WHERE t.config <> 'null'::jsonb`
+	rows, err := q.db.Query(ctx, query, stepRunIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox step stages: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			id     string
+			stage  OutboxStepStage
+			config []byte
+		)
+		if err := rows.Scan(&id, &stage.ProjectID, &stage.EnvironmentID, &config); err != nil {
+			return nil, fmt.Errorf("scan outbox step stage: %w", err)
+		}
+		stage.Config = config
+		stages[id] = stage
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list outbox step stages: %w", err)
+	}
+	return stages, nil
 }
 
 // CreateOutboxNotificationDeliveries writes the deliveries in one statement,

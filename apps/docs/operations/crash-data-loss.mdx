@@ -12,15 +12,15 @@ Strait keeps its state in PostgreSQL and answers a call after the change is comm
 
 With the [recommended PostgreSQL settings](/guides/deployment#postgresql-settings) (`fsync` and `synchronous_commit` on), these survive a killed server and a crashed database:
 
-- **Runs and workflow runs.** A trigger that was answered is stored, and so is every state a run reached. A run that was executing on a killed server is taken over once its heartbeat is too old, and is called again if it has attempts left. Your code can see the same run twice, so make it [idempotent](/guides/idempotency).
+- **Runs and pipeline runs.** A trigger that was answered is stored, and so is every state a run reached. A run that was executing on a killed server is taken over once its heartbeat is too old, and is called again if it has attempts left. Your code can see the same run twice, so make it [idempotent](/guides/idempotency).
 - **Events.** A state change and the event it causes commit together. Webhook and notification deliveries are made from that event, so they go out after the restart, at least once.
-- **Audit entries of changes in a project.** Creating, changing or deleting a job, workflow, secret, key, member or setting of a project commits together with its audit entry. So does the approval or rejection of a workflow step, by a person or by the timeout of a cost gate, and the automatic rotation of an API key: without the entry, the step stays undecided and the old key stays in place. A person gets an error and can decide again, and Strait does its own part again by itself. When the entry of a key rotation cannot be stored for about 20 seconds, Strait revokes the new key, although your webhook may have received it. The old key works, and a later rotation delivers another new key. An entry that is stored stays stored.
+- **Audit entries of changes in a project.** Creating, changing or deleting a job, pipeline, secret, key, member or setting of a project commits together with its audit entry. So does the approval or rejection of a pipeline step, by a person or by the timeout of a cost gate, and the automatic rotation of an API key: without the entry, the step stays undecided and the old key stays in place. A person gets an error and can decide again, and Strait does its own part again by itself. When the entry of a key rotation cannot be stored for about 20 seconds, Strait revokes the new key, although your webhook may have received it. The old key works, and a later rotation delivers another new key. An entry that is stored stays stored.
 
 ## A killed server
 
 A server that is killed (`SIGKILL`, out of memory, a lost host) can lose the audit entries it still holds in memory. They are written in groups, normally within a fraction of a second after the answer. They are the entries for:
 
-- a triggered job or workflow, single or in bulk, and a run that a debounce or batch window collected
+- a triggered job or pipeline, single or in bulk, and a run that a debounce or batch window collected
 - a dispatched event of an event source
 - a rejected run token
 - a request with the internal secret that wrote outside any other audit entry, or that named no project

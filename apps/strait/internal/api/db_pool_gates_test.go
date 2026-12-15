@@ -31,7 +31,7 @@ func TestUsesTriggerPool(t *testing.T) {
 		// No job has this id, so the request is refused before it creates anything.
 		{http.MethodPost, "/v1/jobs/job-1/trigger", false},
 		{http.MethodPost, "/v1/jobs/" + gateJobID + "/trigger/bulk", true},
-		{http.MethodPost, "/v1/workflows/wf-1/trigger", true},
+		{http.MethodPost, "/v1/pipelines/wf-1/trigger", true},
 		{http.MethodPost, "/v1/events/order-1/send", true},
 		{http.MethodPost, "/v1/events/prefix/order/send", true},
 		{http.MethodPost, "/v1/events/dispatch", true},
@@ -39,7 +39,7 @@ func TestUsesTriggerPool(t *testing.T) {
 		{http.MethodGet, "/v1/events/order-1", false},
 		{http.MethodGet, "/v1/jobs/job-1/trigger", false},
 		{http.MethodPost, "/v1/jobs", false},
-		{http.MethodPost, "/v1/workflows/wf-1/clone", false},
+		{http.MethodPost, "/v1/pipelines/wf-1/clone", false},
 		{http.MethodGet, "/v1/runs/run-1", false},
 	} {
 		t.Run(fmt.Sprintf("DB-104 %s %s is a trigger: %t", tc.method, tc.path, tc.want), func(t *testing.T) {

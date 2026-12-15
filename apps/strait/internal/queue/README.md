@@ -4,7 +4,7 @@ The ready path of a run: inserting a run with its ready event, and claiming runs
 also owns enqueue backpressure (the per-project token bucket and the leases cut from it), the
 parking of runs that cannot start, and the wake listener that tells an executor to look. PostgreSQL
 holds the run; PgQue's ready-event log only says "this run, at this generation, is ready", and a claim moves the run to `running` in the same statement that reads it.
-The API, the worker, the scheduler, the workflow engine and `cmd/strait` call it.
+The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it.
 
 ## Interface
 
@@ -59,7 +59,7 @@ statement, and how a route is set up.
 ## Edges
 
 Imports `store`, `domain`, `dbscan`, `usage`, `wake` and `crashpoint`. Imported by `api`, `worker`,
-`scheduler`, `workflow`, `telemetry`, `testutil` and `cmd/strait`.
+`scheduler`, `pipelines`, `telemetry`, `testutil` and `cmd/strait`.
 
 ## Data
 
@@ -160,19 +160,19 @@ never admits more than the bucket kept:
 - A transition that creates many runs tops the lease up before it begins (`PrepareLeases`,
   `PrepareLeasesFor`, `Backpressure.PrepareLease`): when the process lease of a project holds fewer tokens
   than wanted, one statement on the pool takes the shortfall, at least a whole lease, and credits it to
-  memory. A group of step ends (the handoff group of `internal/workflow`) wants 8 plus 2 per end after the
+  memory. A group of step ends (the handoff group of `internal/pipelines`) wants 8 plus 2 per end after the
   first, because it enqueues the runs that follow all of its ends in one batch and a batch is admitted from
   the lease only when the lease holds all of it. What a process holds ahead of its transactions is bounded by
   an eighth of the bucket and 128 tokens (`maxPreparedLease`): idle lease tokens are out of the bucket and no
   other process can spend them. It is best effort, and the enqueue that needs a token asks the bucket itself
-  and is throttled there. Measured on the diamond workflow at 50 to 75 a second, this took the batch
+  and is throttled there. Measured on the diamond pipeline at 50 to 75 a second, this took the batch
   takes inside a transaction (up to 84 tokens, which locked the row until the commit) from 75 of 363 bucket
   statements to none.
 - The runs a transition creates together (`EnqueueThrottledBatchInTx`, `EnqueueAcceptedBatchInTx`) are
   admitted by `consumeForRuns`: from the tokens the transaction's own refill left, then from the process
   lease when it holds all of the batch, and only then from the bucket row. A batch is never split between
   lease and row, and a batch the bucket cannot hold is refused whole. A caller that wants what the bucket
-  does hold retries on smaller batches; the event send in `internal/workflow` halves its batch until it
+  does hold retries on smaller batches; the event send in `internal/pipelines` halves its batch until it
   fits.
 - A lease refill that its leader's context cancels is retried by a waiter whose own context is alive; only
   a throttle falls back from a lease to a single token.
@@ -304,7 +304,7 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
 
 `ForcedTickGap`, `NackDelay` and `ReceiveWindow` are `PgQueConfig` fields with defaults of 10 ms, 1 s and
 100, not environment variables. Measured effects of these settings are in
-[capacity](../../docs/perf/capacity.md) and [workflow-handoff](../../docs/perf/workflow-handoff.md); do
+[capacity](../../docs/perf/capacity.md) and [pipeline-handoff](../../docs/perf/pipeline-handoff.md); do
 not copy them here.
 
 ## Testing

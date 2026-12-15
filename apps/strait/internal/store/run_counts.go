@@ -14,9 +14,13 @@ package store
 
 // runIsRunning joins the run r of a slot s. The state is written so that no index can answer it, which
 // leaves the planner the primary key.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const runIsRunning = " JOIN runs r ON r.id = s.run_id AND (r.state = 'running') IS TRUE"
 
 // RunningRunsSQL is the FROM list of the running runs r of every project, with the slot s of each.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const RunningRunsSQL = "run_slots s" + runIsRunning
 
 // projectSlots is the FROM list of the slots s of the projects that slotsIn selects. It goes through
@@ -38,12 +42,15 @@ func runningRunsOf(project string) string {
 // CountQueuedRunsSQL is a scalar expression that counts the queued runs of the project bound to the
 // placeholder project.
 func CountQueuedRunsSQL(project string) string {
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	return "((SELECT count(*) FROM runs a WHERE a.project_id = " + project + " AND a.index_state = 'active')" +
 		" - (SELECT count(*) FROM " + runningRunsOf("= "+project) + "))"
 }
 
 // countAdmissionRunsSQL counts what the project run quotas are compared with: the runs that have not
 // started, queued or scheduled, and the running ones.
+//
+// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 var countAdmissionRunsSQL = `
 	SELECT unfinished.runs - running.runs, running.runs
 	FROM (SELECT count(*) AS runs FROM runs a

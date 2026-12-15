@@ -29,10 +29,12 @@ var (
 // the first group. The second group never reaches a run.
 var acceptedProcessTimes = []string{
 	"worker/backoff.go: return time.Now().Add(NextRetryDelay(attempt))",
-	"worker/executor_contracts.go: return time.Now().Add(retryDelay(p.retryRules(), attempt))",
 	"worker/executor_dispatch_guards.go: probeAt := time.Now().Add(domain.EndpointProbeCooldown)",
-	"worker/executor_dispatch_job.go: retryAt := time.Now().Add(workflowStepVisibilityRetryDelay)",
-	"worker/executor_failure_transition.go: if floor := now.Add(min(rejected.RetryAfter, limit)); floor.After(at) {",
+	"worker/executor_dispatch_job.go: retryAt := time.Now().Add(pipelineStepVisibilityRetryDelay)",
+	"worker/executor_failure_transition.go: transition.retryAt = finishedAt.Add(next.Wait)",
+	"worker/executor_transitions.go: retryAt: finishedAt.Add(next.Wait),",
+	// The end of a read, not of a run.
+	"worker/executor_deadline.go: return context.WithDeadline(ctx, now.Add(left))",
 	"worker/executor_limits.go: retryAt := time.Now().Add(admissionBackoff(failures))",
 	"worker/executor_snooze.go: retryAt := time.Now().Add(wait)",
 	"worker/executor_snooze.go: if latest := now.Add(maxSnoozeDelay); wake.After(latest) {",

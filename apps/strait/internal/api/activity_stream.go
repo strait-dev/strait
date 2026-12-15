@@ -78,7 +78,7 @@ func stripSSENewlines(msg []byte) []byte {
 
 func (s *Server) requireActivityStreamPermissions(next http.Handler) http.Handler {
 	return s.requirePermission(domain.ScopeRunsRead)(
-		s.requirePermission(domain.ScopeWorkflowsRead)(
+		s.requirePermission(domain.ScopePipelinesRead)(
 			s.requirePermission(domain.ScopeJobsRead)(next),
 		),
 	)
@@ -88,8 +88,8 @@ func activityStreamJobRunsChannel(projectID string) string {
 	return domain.RealtimeChannel(projectID, domain.RealtimeRuns)
 }
 
-func activityStreamWorkflowRunsChannel(projectID string) string {
-	return domain.RealtimeChannel(projectID, domain.RealtimeWorkflowRuns)
+func activityStreamPipelineRunsChannel(projectID string) string {
+	return domain.RealtimeChannel(projectID, domain.RealtimePipelineRuns)
 }
 
 func activityStreamEventTriggersChannel(projectID string) string {
@@ -99,7 +99,7 @@ func activityStreamEventTriggersChannel(projectID string) string {
 func activityStreamChannels(projectID string) [3]string {
 	return [3]string{
 		activityStreamJobRunsChannel(projectID),
-		activityStreamWorkflowRunsChannel(projectID),
+		activityStreamPipelineRunsChannel(projectID),
 		activityStreamEventTriggersChannel(projectID),
 	}
 }
@@ -128,7 +128,7 @@ const (
 )
 
 // handleProjectActivityStream serves a real-time SSE stream of a project's
-// events. Subscribes to the run, workflow run, and event trigger
+// events. Subscribes to the run, pipeline run, and event trigger
 // channels and merges them into a single stream.
 func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Request) {
 	projectID, ok := s.admitActivityStream(w, r)

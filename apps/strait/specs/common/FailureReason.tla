@@ -8,16 +8,16 @@
 (* TestSpecsFailureReasonMatchesDomain (internal/domain/                   *)
 (* specs_failurereason_test.go) compares these sets with                   *)
 (* domain.CheckRunFailureReason, domain.CheckStepFailureReason and the     *)
-(* CHECK constraints of the runs table (migration 000004). Keep each set   *)
+(* function run_rules_hold of the runs table (run_rules). Keep each set    *)
 (* on the line of its definition: that test reads this file.               *)
 (***************************************************************************)
 
 FailureReasons == {"job_error", "system_error", "crash", "non_retryable", "unreachable", "code_changed"}
 
-\* runs_failure_reason_state_check: the run states that carry a reason.
+\* run_rules_hold: the run states that carry a reason.
 RunReasonStates == {"failed", "dead_letter"}
 
-\* runs_code_changed_check: reasons that only a dead_letter run carries.
+\* run_rules_hold: reasons that only a dead_letter run carries.
 DeadLetterOnlyReasons == {"code_changed"}
 
 \* CheckStepFailureReason: the journal step states that carry a reason.

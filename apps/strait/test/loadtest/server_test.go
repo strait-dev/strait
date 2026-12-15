@@ -14,11 +14,11 @@ import (
 	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/crypto"
+	"strait/internal/pipelines"
 	"strait/internal/projects"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
 const internalSecret = "test-secret-value"
@@ -26,7 +26,7 @@ const internalSecret = "test-secret-value"
 // harness is what the API server under load is built from. It follows the API
 // path of `strait --mode all`: the configuration defaults, the request pools and
 // the background pool sized as the server sizes them, the context-routed store
-// with a transaction per request, secret sealing, pub/sub and the workflow
+// with a transaction per request, secret sealing, pub/sub and the pipeline
 // engine. Rate limits are off, because a load test sends everything from one
 // address. Database admission control stays on, so a full pool sheds with 429 as
 // it does in production.
@@ -131,7 +131,7 @@ func (h *harness) start() error {
 	if err := runs.PrepareRoutes(context.Background(), []string{"http"}); err != nil {
 		return fmt.Errorf("prepare queue route: %w", err)
 	}
-	engine := workflow.NewWorkflowEngine(queries, runs, slog.Default())
+	engine := pipelines.NewPipelineEngine(queries, runs, slog.Default())
 	client, err := pubsub.NewRedisClient(h.config.RedisURL, "", nil, pubsub.RedisPoolOptions{})
 	if err != nil {
 		return fmt.Errorf("redis client: %w", err)
@@ -145,8 +145,8 @@ func (h *harness) start() error {
 		TxPool:           h.db,
 		PubSub:           h.events,
 		Encryptor:        encryptor,
-		WorkflowEngine:   engine,
-		WorkflowCallback: workflow.NewStepCallback(queries, engine, slog.Default()),
+		PipelineEngine:   engine,
+		PipelineCallback: pipelines.NewStepCallback(queries, engine, slog.Default()),
 	})
 	h.http = httptest.NewServer(h.server)
 	baseURL = h.http.URL

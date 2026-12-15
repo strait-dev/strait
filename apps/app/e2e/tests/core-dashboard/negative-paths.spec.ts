@@ -82,11 +82,11 @@ test.describe("Core dashboard negative paths", () => {
     await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
   });
 
-  test("rejects invalid workflow definitions before they reach the dashboard", async () => {
-    const invalidWorkflow = await api.requestRaw("POST", "/v1/workflows", {
+  test("rejects invalid pipeline definitions before they reach the dashboard", async () => {
+    const invalidPipeline = await api.requestRaw("POST", "/v1/pipelines", {
       project_id: api.getProjectId(),
-      name: `e2e-invalid-workflow-${randomUUID().slice(0, 8)}`,
-      slug: `e2e-invalid-workflow-${randomUUID().slice(0, 8)}`,
+      name: `e2e-invalid-pipeline-${randomUUID().slice(0, 8)}`,
+      slug: `e2e-invalid-pipeline-${randomUUID().slice(0, 8)}`,
       steps: [
         {
           step_ref: "missing-job",
@@ -95,7 +95,7 @@ test.describe("Core dashboard negative paths", () => {
       ],
     });
 
-    expect([400, 404, 422]).toContain(invalidWorkflow.status);
+    expect([400, 404, 422]).toContain(invalidPipeline.status);
   });
 
   test("recovers from transient backend 5xx responses on dashboard refresh", async ({

@@ -17,6 +17,7 @@ var ErrCostHoldNotFound = errors.New("cost hold not found")
 const costHoldColumns = `h.run_id::text, h.project_id::text, h.job_id::text, h.budget_ids::text[], h.reason, h.held_at,
 	h.approved_budget_ids::text[], COALESCE(u.state, ''), COALESCE(u.ready_generation, 0)`
 
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const costHoldFrom = ` FROM cost_holds h LEFT JOIN runs u ON u.id = h.run_id `
 
 func scanCostHold(row pgx.Row) (domain.CostHold, error) {
@@ -27,6 +28,7 @@ func scanCostHold(row pgx.Row) (domain.CostHold, error) {
 }
 
 func (q *Queries) listCostHolds(ctx context.Context, tail string, args ...any) ([]domain.CostHold, error) {
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `SELECT `+costHoldColumns+costHoldFrom+tail, args...)
 	if err != nil {
 		return nil, err
@@ -53,6 +55,7 @@ func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold dom
 	if err != nil {
 		return fmt.Errorf("open cost hold: %w", err)
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	_, err = q.db.Exec(ctx, `
 		INSERT INTO cost_holds AS h (run_id, project_id, environment_id, job_id, budget_ids, reason)
 		VALUES ($2, $1, (SELECT u.environment_id FROM runs u WHERE u.id = $2 AND u.project_id = $1), $3,
@@ -103,6 +106,7 @@ func (q *Queries) GetCostHold(ctx context.Context, scope ProjectScope, runID str
 		return domain.CostHold{}, fmt.Errorf("get cost hold: %w", err)
 	}
 	hold, err := scanCostHold(q.db.QueryRow(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`SELECT `+costHoldColumns+costHoldFrom+`WHERE h.project_id = $1 AND h.run_id = $2 AND h.released_at IS NULL`,
 		projectID, runID))
 	if errors.Is(err, pgx.ErrNoRows) {

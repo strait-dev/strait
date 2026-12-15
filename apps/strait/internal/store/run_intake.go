@@ -69,10 +69,10 @@ func runInsertEffects(guards int, one bool) string {
 // statement with no attempt to open has no parameter it leaves out.
 const runInsertHeartbeatArg = "43"
 
-const runInsertColumns = `id, project_id, environment_id, definition_id, version_id, job_version,
+const runInsertColumns = `id, project_id, environment_id, kind, definition_id, version_id, job_version,
 	state, failure_reason, attempt, max_attempts, queue_name, priority, concurrency_key,
 	dispatch_mode, payload, result, error, metadata, tags, debug_mode, dispatch_trace,
-	parent_run_id, root_run_id, workflow_step_run_id, replay_of_run_id, continued_from_run_id,
+	parent_run_id, root_run_id, pipeline_step_run_id, replay_of_run_id, continued_from_run_id,
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at,
 	timeout_secs_override`
@@ -90,7 +90,7 @@ const runInsertMoved = `NULL::text AS from_state, id, project_id, environment_id
 const runInsertInputColumns = `id uuid, source int, canary_bucket int, version_id uuid, state text, follows_schedule boolean,
 	failure_reason text, attempt int, max_attempts int, queue_name text, priority int, concurrency_key text,
 	dispatch_mode text, payload jsonb, result jsonb, error text, metadata jsonb, tags jsonb, debug_mode boolean,
-	dispatch_trace jsonb, parent_run_id uuid, workflow_step_run_id uuid, replay_of_run_id uuid,
+	dispatch_trace jsonb, parent_run_id uuid, pipeline_step_run_id uuid, replay_of_run_id uuid,
 	continued_from_run_id uuid, lineage_depth int, triggered_by text, created_by text, batch_id uuid,
 	is_rollback boolean, idempotency_key text, scheduled_at timestamptz, started_at timestamptz,
 	finished_at timestamptz, expires_in interval, retry_in interval, run_timeout_secs int, timeout_secs int`
@@ -181,11 +181,29 @@ run_sources AS MATERIALIZED (
 const runInsertState = `(CASE WHEN NOT i.follows_schedule THEN i.state
 		WHEN i.scheduled_at > now() THEN 'scheduled' ELSE 'queued' END)`
 
+// runInsertDeadline is when the run's own run timeout passes, or for the run of a pipeline step the
+// deadline of its pipeline run when that is sooner. NULL sets no bound.
+const runInsertDeadline = `LEAST(GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0)),
+		CASE WHEN i.pipeline_step_run_id IS NOT NULL
+			THEN (SELECT w.deadline_at FROM pipeline_step_runs sr JOIN runs w ON w.id = sr.pipeline_run_id AND w.kind = 'pipeline'
+				WHERE sr.id = i.pipeline_step_run_id) END)`
+
+// runInsertChildDeadline is runInsertDeadline for a statement that can hold a spawned child, whose
+// work is part of its parent's: the earlier of its own deadline and the parent's, where a NULL
+// sets no bound.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+const runInsertChildDeadline = `LEAST(` + runInsertDeadline + `,
+		CASE WHEN i.triggered_by = '` + string(domain.TriggerSpawn) + `'
+			THEN (SELECT p.deadline_at FROM runs p WHERE p.id = i.parent_run_id) END)`
+
 // A run that names no queue or execution mode, such as a pipeline step's, takes the job's. The run
 // timeout counts from the time the run is due. An attempt timeout of the run's own is held to its
 // version's, which a canary may have chosen after the caller's was checked; a pipeline's run keeps
 // its step's, which may be longer.
-const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, COALESCE(s.version_id, i.version_id), s.version,
+//
+// run-kinds: job. The statement names the job.
+const runInsertValues = `i.id, s.project_id, s.environment_id, 'job', s.definition_id, COALESCE(s.version_id, i.version_id), s.version,
 	` + runInsertState + `, i.failure_reason, i.attempt,
 	COALESCE(NULLIF(i.max_attempts, 0), s.max_attempts, 1),
 	COALESCE(s.version_queue, i.queue_name, s.job_queue), i.priority, i.concurrency_key,
@@ -195,15 +213,17 @@ const runInsertValues = `i.id, s.project_id, s.environment_id, s.definition_id, 
 			THEN COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = i.parent_run_id), i.parent_run_id)
 		WHEN i.replay_of_run_id IS NOT NULL
 			THEN (SELECT o.root_run_id FROM runs o WHERE o.id = i.replay_of_run_id AND o.project_id = s.project_id) END,
-	i.workflow_step_run_id, i.replay_of_run_id, i.continued_from_run_id, i.lineage_depth,
+	i.pipeline_step_run_id, i.replay_of_run_id, i.continued_from_run_id, i.lineage_depth,
 	i.triggered_by, i.created_by, i.batch_id, i.is_rollback, i.idempotency_key, i.scheduled_at,
 	CASE WHEN ` + runInsertState + ` = 'queued' THEN now() END,
 	i.started_at, i.finished_at, GREATEST(i.scheduled_at, now()) + i.expires_in, now() + i.retry_in,
-	GREATEST(i.scheduled_at, now()) + make_interval(secs => NULLIF(COALESCE(NULLIF(i.run_timeout_secs, 0), s.run_timeout_secs), 0)),
-	CASE WHEN i.triggered_by = '` + string(domain.TriggerWorkflow) + `' THEN i.timeout_secs
+	` + runInsertDeadline + `,
+	CASE WHEN i.triggered_by = '` + string(domain.TriggerPipeline) + `' THEN i.timeout_secs
 		ELSE LEAST(i.timeout_secs, s.timeout_secs) END`
 
 // state-ok: idx_runs_idempotency finds the runs of the key.
+//
+// run-kinds: job. The statement names the job.
 const runInsertIdempotencyGuard = `
 	  AND NOT EXISTS (
 		SELECT 1 FROM runs d
@@ -212,7 +232,9 @@ const runInsertIdempotencyGuard = `
 	  )`
 
 // A run its parent spawns is part of the parent's work, so it cannot start after the parent's
-// run timeout. A job chained on the parent's outcome is not.
+// run timeout.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const runInsertParentDeadlineGuard = `
 	  AND NOT EXISTS (
 		SELECT 1 FROM runs p
@@ -304,15 +326,17 @@ const (
 var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned | runInsertRunning | runInsertLinked) + 1]runInsertStatement) {
 	for guards := range statements {
 		var where string
+		values := runInsertValues
 		if guards&runInsertKeyed != 0 {
 			where += runInsertIdempotencyGuard
 		}
 		if guards&runInsertSpawned != 0 {
 			where += runInsertParentDeadlineGuard
+			values = strings.Replace(values, runInsertDeadline, runInsertChildDeadline, 1)
 		}
 		body := func(one bool) string {
 			return "WITH " + runInsertSources(one) + ",\nmoved AS (\n\tINSERT INTO runs (" + runInsertColumns + ")\n\tSELECT " +
-				runInsertValues + "\n\tFROM " + runInsertInput(one) +
+				values + "\n\tFROM " + runInsertInput(one) +
 				"\n\tJOIN run_sources s ON s.ord = i.source AND s.from_bucket <= i.canary_bucket AND i.canary_bucket < s.to_bucket" +
 				"\n\tWHERE true" + where + "\n\tRETURNING " + runInsertMoved + "\n)" + runInsertEffects(guards, one)
 		}
@@ -530,7 +554,7 @@ func (c *runInsertColumnSet) set(i int, run *domain.JobRun, followsSchedule bool
 	c.debugMode[i] = run.DebugMode
 	c.trace[i] = trace
 	c.parent[i] = textOrNull(&run.ParentRunID)
-	c.step[i] = textOrNull(&run.WorkflowStepRunID)
+	c.step[i] = textOrNull(&run.PipelineStepRunID)
 	c.replayOf[i] = textOrNull(&run.ReplayOfRunID)
 	c.previous[i] = textOrNull(&run.ContinuationOf)
 	c.lineageDepth[i] = run.LineageDepth
@@ -665,6 +689,9 @@ func InsertRun(ctx context.Context, db DBTX, run *domain.JobRun, insert RunInser
 		for i, write := range insert.writes {
 			write.Written(rows[i])
 		}
+		if run.PayloadRef != nil {
+			return attachRunPayload(ctx, db, run)
+		}
 		return nil
 	}
 	var pgErr *pgconn.PgError
@@ -725,6 +752,19 @@ func InsertRuns(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
 			return runInsertRefusal(ctx, db, run)
 		}
 	}
+	return attachRunPayloads(ctx, db, runs)
+}
+
+// attachRunPayloads makes each run with a stored payload an owner of it. Runs without one take no statement.
+func attachRunPayloads(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
+	for _, run := range runs {
+		if run.PayloadRef == nil {
+			continue
+		}
+		if err := attachRunPayload(ctx, db, run); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -732,6 +772,7 @@ func InsertRuns(ctx context.Context, db DBTX, runs []*domain.JobRun) error {
 func runInsertRefusal(ctx context.Context, db DBTX, run *domain.JobRun) error {
 	if isSpawnedChild(run) {
 		var late bool
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND deadline_at <= now())`,
 			run.ParentRunID, run.ProjectID).Scan(&late); err != nil {
 			return fmt.Errorf("look up parent of run: %w", err)

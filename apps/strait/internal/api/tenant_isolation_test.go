@@ -23,7 +23,7 @@ const (
 )
 
 // newIsolationStore creates a mock store that returns different data per project ID.
-// Each project has one job, one run, one secret, one workflow, one webhook subscription,
+// Each project has one job, one run, one secret, one pipeline, one webhook subscription,
 // one event trigger, one environment, one audit event, and one log drain.
 func newIsolationStore() *APIStoreMock {
 	now := time.Now()
@@ -57,12 +57,12 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		ListWorkflowsFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.Workflow, error) {
+		ListPipelinesFunc: func(_ context.Context, projectID string, _ int, _ *domain.PageCursor) ([]domain.Pipeline, error) {
 			if projectID == projectA {
-				return []domain.Workflow{{ID: "wf-a", ProjectID: projectA, Name: "Workflow A", Slug: "wf-a", CreatedAt: now, UpdatedAt: now}}, nil
+				return []domain.Pipeline{{ID: "wf-a", ProjectID: projectA, Name: "Pipeline A", Slug: "wf-a", CreatedAt: now, UpdatedAt: now}}, nil
 			}
 			if projectID == projectB {
-				return []domain.Workflow{{ID: "wf-b", ProjectID: projectB, Name: "Workflow B", Slug: "wf-b", CreatedAt: now, UpdatedAt: now}}, nil
+				return []domain.Pipeline{{ID: "wf-b", ProjectID: projectB, Name: "Pipeline B", Slug: "wf-b", CreatedAt: now, UpdatedAt: now}}, nil
 			}
 			return nil, nil
 		},
@@ -130,12 +130,12 @@ func newIsolationStore() *APIStoreMock {
 			}
 			return nil, nil
 		},
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 			if id == "wf-a" {
-				return &domain.Workflow{ID: "wf-a", ProjectID: projectA, Name: "Workflow A", Slug: "wf-a", CreatedAt: now, UpdatedAt: now}, nil
+				return &domain.Pipeline{ID: "wf-a", ProjectID: projectA, Name: "Pipeline A", Slug: "wf-a", CreatedAt: now, UpdatedAt: now}, nil
 			}
 			if id == "wf-b" {
-				return &domain.Workflow{ID: "wf-b", ProjectID: projectB, Name: "Workflow B", Slug: "wf-b", CreatedAt: now, UpdatedAt: now}, nil
+				return &domain.Pipeline{ID: "wf-b", ProjectID: projectB, Name: "Pipeline B", Slug: "wf-b", CreatedAt: now, UpdatedAt: now}, nil
 			}
 			return nil, nil
 		},
@@ -278,22 +278,22 @@ func TestTenantIsolation_SecretsNeverCrossProject(t *testing.T) {
 	}
 }
 
-// TestTenantIsolation_WorkflowsNeverCrossProject verifies that workflows are
+// TestTenantIsolation_PipelinesNeverCrossProject verifies that pipelines are
 // isolated per project.
-func TestTenantIsolation_WorkflowsNeverCrossProject(t *testing.T) {
+func TestTenantIsolation_PipelinesNeverCrossProject(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/workflows/", "", projectB))
+	srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/pipelines/", "", projectB))
 	require.Equal(t, http.StatusOK,
 		w.Code,
 	)
 
-	var workflows []domain.Workflow
-	decodePaginatedList(t, w.Body.Bytes(), &workflows)
-	for _, wf := range workflows {
+	var pipelines []domain.Pipeline
+	decodePaginatedList(t, w.Body.Bytes(), &pipelines)
+	for _, wf := range pipelines {
 		assert.NotEqual(t, projectA, wf.
 			ProjectID,
 		)
@@ -478,23 +478,23 @@ func TestTenantIsolation_CrossProjectJobAccess(t *testing.T) {
 	)
 }
 
-// TestTenantIsolation_CrossProjectWorkflowAccess verifies that fetching a
-// workflow by ID from another project returns 404.
-func TestTenantIsolation_CrossProjectWorkflowAccess(t *testing.T) {
+// TestTenantIsolation_CrossProjectPipelineAccess verifies that fetching a
+// pipeline by ID from another project returns 404.
+func TestTenantIsolation_CrossProjectPipelineAccess(t *testing.T) {
 	t.Parallel()
 	ms := newIsolationStore()
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	// Project B tries to get project A's workflow by ID -- must be 404.
+	// Project B tries to get project A's pipeline by ID -- must be 404.
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/workflows/wf-a", "", projectB))
+	srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/pipelines/wf-a", "", projectB))
 	require.Equal(t, http.StatusNotFound,
 
 		w.Code)
 
-	// Own workflow should return 200.
+	// Own pipeline should return 200.
 	w = httptest.NewRecorder()
-	srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/workflows/wf-b", "", projectB))
+	srv.ServeHTTP(w, requestForProject(http.MethodGet, "/v1/pipelines/wf-b", "", projectB))
 	require.Equal(t, http.StatusOK,
 		w.Code,
 	)
@@ -1110,7 +1110,7 @@ func TestTenantIsolation_DispatchEvent_SkipsNilJobSubscription(t *testing.T) {
 	require.Equal(t, 0, int(mustBe[float64](t, resp["dispatched"])))
 }
 
-func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscription(t *testing.T) {
+func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectPipelineSubscription(t *testing.T) {
 	t.Parallel()
 
 	ms := newIsolationStore()
@@ -1119,23 +1119,23 @@ func TestTenantIsolation_DispatchEvent_SkipsStaleCrossProjectWorkflowSubscriptio
 	}
 	ms.ListEventSubscriptionsBySourceFunc = func(_ context.Context, _ store.TenantScope, sourceID string) ([]domain.EventSubscription, error) {
 		return []domain.EventSubscription{
-			{ID: "sub-cross-wf", SourceID: sourceID, TargetType: "workflow", TargetID: "wf-b", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
+			{ID: "sub-cross-wf", SourceID: sourceID, TargetType: "pipeline", TargetID: "wf-b", FilterExpr: json.RawMessage(`{"eq":[["type","deploy"]]}`), Enabled: true},
 		}, nil
 	}
-	ms.GetWorkflowFunc = func(_ context.Context, id string) (*domain.Workflow, error) {
+	ms.GetPipelineFunc = func(_ context.Context, id string) (*domain.Pipeline, error) {
 		require.Equal(t, "wf-b", id)
 
-		return &domain.Workflow{ID: "wf-b", ProjectID: projectB, Enabled: true}, nil
+		return &domain.Pipeline{ID: "wf-b", ProjectID: projectB, Enabled: true}, nil
 	}
-	wfEngine := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
+	wfEngine := &mockPipelineTrigger{
+		triggerPipelineFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.PipelineRun, error) {
 			require.Fail(t,
 
-				"workflow trigger must not be called for stale cross-project workflow subscription")
+				"pipeline trigger must not be called for stale cross-project pipeline subscription")
 			return nil, nil
 		},
 	}
-	srv := newTestServerWithWorkflowEngine(t, ms, &mockQueue{}, wfEngine)
+	srv := newTestServerWithPipelineEngine(t, ms, &mockQueue{}, wfEngine)
 
 	body := `{"source":"source-a","project_id":"` + projectA + `","payload":{"type":"deploy"}}`
 	w := httptest.NewRecorder()

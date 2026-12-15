@@ -61,21 +61,21 @@ func TestCronScheduler_ConcurrentTriggerSameJob(t *testing.T) {
 		enqueued.Load())
 }
 
-func TestCronScheduler_DurableFireKeySkipsWorkflowAfterLockRelease(t *testing.T) {
+func TestCronScheduler_DurableFireKeySkipsPipelineAfterLockRelease(t *testing.T) {
 	t.Parallel()
 
 	var triggered atomic.Int32
 	ms := &mockCronStore{}
-	wt := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	wt := &mockPipelineTrigger{
+		triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggered.Add(1)
-			return &domain.WorkflowRun{ID: "wf-run-1"}, nil
+			return &domain.PipelineRun{ID: "wf-run-1"}, nil
 		},
 	}
 
-	wf := domain.Workflow{ID: "wf-race", ProjectID: "p1", Cron: "* * * * *"}
-	NewCronScheduler(ms, &mockQueue{}, wt).triggerWorkflow(context.Background(), wf)
-	NewCronScheduler(ms, &mockQueue{}, wt).triggerWorkflow(context.Background(), wf)
+	wf := domain.Pipeline{ID: "wf-race", ProjectID: "p1", Cron: "* * * * *"}
+	NewCronScheduler(ms, &mockQueue{}, wt).triggerPipeline(context.Background(), wf)
+	NewCronScheduler(ms, &mockQueue{}, wt).triggerPipeline(context.Background(), wf)
 	require.EqualValues(t, 1,
 		triggered.Load(),
 	)
@@ -105,19 +105,19 @@ func TestCronScheduler_TriggerJob_NoTTL_NilExpiresAt(t *testing.T) {
 	assert.Nil(t, capturedRun.ExpiresAt)
 }
 
-func TestCronScheduler_TriggerWorkflow_WithTimezone_TRIG027(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_WithTimezone_TRIG027(t *testing.T) {
 	t.Parallel()
 
 	var triggered atomic.Int32
-	wt := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	wt := &mockPipelineTrigger{
+		triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggered.Add(1)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		},
 	}
 	ms := &mockCronStore{
-		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{
+		listCronPipelinesFn: func(_ context.Context) ([]domain.Pipeline, error) {
+			return []domain.Pipeline{
 				{ID: "wf-tz", Cron: "0 9 * * *", CronTimezone: "America/New_York", ProjectID: "p1"},
 			}, nil
 		},
@@ -133,14 +133,14 @@ func TestCronScheduler_TriggerWorkflow_WithTimezone_TRIG027(t *testing.T) {
 	require.EqualValues(t, 1, triggered.Load())
 }
 
-func TestCronScheduler_TriggerWorkflow_SkipIfRunning_ActiveRuns(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_SkipIfRunning_ActiveRuns(t *testing.T) {
 	t.Parallel()
 
 	var triggered atomic.Int32
-	wt := &mockWorkflowTrigger{
-		triggerWorkflowFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	wt := &mockPipelineTrigger{
+		triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggered.Add(1)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		},
 	}
 	ms := &mockCronStore{
@@ -150,13 +150,13 @@ func TestCronScheduler_TriggerWorkflow_SkipIfRunning_ActiveRuns(t *testing.T) {
 	}
 	cs := NewCronScheduler(ms, &mockQueue{}, wt)
 
-	wf := domain.Workflow{
-		ID:            "wf-skip-active",
-		ProjectID:     "p1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+	wf := domain.Pipeline{
+		ID:                "wf-skip-active",
+		ProjectID:         "p1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
-	cs.triggerWorkflow(context.Background(), wf)
+	cs.triggerPipeline(context.Background(), wf)
 	require.EqualValues(t, 0,
 		triggered.Load(),
 	)

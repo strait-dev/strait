@@ -64,7 +64,7 @@ var secFixedFindings = []struct {
 	Title string
 	Tests []string
 }{
-	{"SEC-F-01", "workflow version and active-version routes served another project's data", []string{"TestSecuritySweepTenantIsolation"}},
+	{"SEC-F-01", "pipeline version and active-version routes served another project's data", []string{"TestSecuritySweepTenantIsolation"}},
 	{"SEC-F-02", "a trailing dot let a blocked host through the SSRF guard", []string{"TestSecuritySweepAddressClasses"}},
 	{"SEC-F-03", "log drain auth_config was stored in plaintext", []string{"TestLogDrainAuthConfigSealing"}},
 	{"SEC-F-04", "chat and email notifications repeated the whole event payload", []string{"TestSecurityNotificationContent"}},

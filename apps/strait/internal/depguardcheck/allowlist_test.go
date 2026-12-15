@@ -78,8 +78,8 @@ func TestAllowList(t *testing.T) {
 
 		file := "internal/worker/a.go"
 		edge := Edge{Dir: "internal/worker", Import: "strait/internal/queue", Phase: "P3", Owner: "runs"}
-		findings := checkTree(t, map[string]string{file: goSource(file, "strait/internal/queue", "strait/internal/workflow")}, edge)
-		requireFinding(t, findings, file, "worker", "strait/internal/workflow")
+		findings := checkTree(t, map[string]string{file: goSource(file, "strait/internal/queue", "strait/internal/pipelines")}, edge)
+		requireFinding(t, findings, file, "worker", "strait/internal/pipelines")
 		assert.Len(t, findings, 1)
 	})
 

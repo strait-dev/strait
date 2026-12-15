@@ -2270,7 +2270,7 @@ func TestHandleTriggerJob_PriorityBoundary(t *testing.T) {
 	}
 }
 
-func TestValidateWorkflowConfig(t *testing.T) {
+func TestValidatePipelineConfig(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name             string
@@ -2345,7 +2345,7 @@ func TestValidateWorkflowConfig(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := validateWorkflowConfig(tt.cronExpr, tt.cronTimezone, tt.maxParallelSteps)
+			err := validatePipelineConfig(tt.cronExpr, tt.cronTimezone, tt.maxParallelSteps)
 			if tt.wantErr {
 				require.Error(t, err)
 				require.False(t, tt.wantErrContains !=

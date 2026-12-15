@@ -27,7 +27,7 @@ const invalidateProjectScopedQueries = (queryClient: QueryClient) => {
   queryClient.invalidateQueries({ queryKey: queryKeys.auth._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.jobs._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.runs._def });
-  queryClient.invalidateQueries({ queryKey: queryKeys.workflows._def });
+  queryClient.invalidateQueries({ queryKey: queryKeys.pipelines._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.schedules._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.webhooks._def });
   queryClient.invalidateQueries({ queryKey: queryKeys.events._def });

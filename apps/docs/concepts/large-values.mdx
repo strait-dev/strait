@@ -1,0 +1,127 @@
+---
+title: "Large Values"
+description: "Send payloads and results of up to 10 MB between runs through object storage."
+icon: "bucket"
+---
+
+A payload or result of up to 256 KB is part of its run, as JSON. A larger one, up to 10 MB, is kept in object storage, and the run has a short **reference** in its place: the key, the size and the SHA-256.
+
+There are two ways to make one:
+
+- Send it inline. Strait stores it for you: see [What Strait stores by itself](#what-strait-stores-by-itself).
+- Upload it from inside a run, and send the reference.
+
+Large values need a bucket. On a server without [object storage](/configuration/environment-variables#object-storage), an upload answers `501`, and everything that is sent inline stays in the run, with the limits of inline values.
+
+## What Strait Stores by Itself
+
+| What you send | Largest size | Where it is kept |
+|---|---|---|
+| The payload of `POST /v1/jobs/{jobID}/trigger` | 10 MB | Over 256 KB: object storage |
+| The payloads of `POST /v1/jobs/{jobID}/trigger/bulk` | All items together within `MAX_REQUEST_BODY_SIZE`, 1 MB by default | Each one over 256 KB: object storage |
+| The payload of a spawn or continue from a run | The request limit | Over 256 KB: object storage |
+| The answer of an endpoint, the `output_json` of a worker, the `result` of an SDK complete | 1 MiB | Over 256 KB: object storage |
+| A trigger of a job with a debounce or batch window, an event, a new payload for a reschedule, a pipeline | `MAX_REQUEST_BODY_SIZE` | In the database |
+
+So your code can get a reference as the payload of any run whose payload is over 256 KB: see [Receive a Reference](#receive-a-reference). Webhooks and run events then carry `result_ref` in place of `result`.
+
+A trigger with a large payload is checked against the payload schema, the idempotency key and the dedup window first, like any other. A repeat with the same idempotency key returns the first run. When object storage does not answer, the trigger answers `503` with `Retry-After` and creates no run, so send it again. A payload over 10 MB answers `413` with `reason=payload_too_large`.
+
+A project can have 4 triggers with a large payload in progress at a time on one server, and one more answers `429`.
+
+When object storage does not take a large result, the run keeps it inline and completes: finished work is never lost for where its result is kept.
+
+## Upload a Value
+
+Upload from inside a run, with the run token of the call. Give the size in `Content-Length` and the lowercase hex SHA-256 of the bytes in `Strait-Value-Sha256`:
+
+```bash
+curl -X POST "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/values" \
+  -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
+  -H "Strait-Value-Sha256: $(sha256sum report.json | cut -d' ' -f1)" \
+  --data-binary @report.json
+```
+
+The answer is the reference:
+
+```json
+{
+  "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+  "size": 5242880,
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+}
+```
+
+Send it on unchanged. Strait refuses a reference with another key, size or hash.
+
+One run can have 200 uploads, and 500 MB of them together. An upload that no run uses is deleted after 24 hours.
+
+## End a Run with a Reference
+
+| How your code runs | What to send |
+|---|---|
+| HTTP endpoint | Answer `200` with the reference as the body and the content type `application/vnd.strait.value-ref+json`. With any other content type the body is a normal result. |
+| Worker | Set `output_ref` in `task_result`, and leave `output_json` empty. See [Worker Protocol](/reference/worker-protocol#outputs). |
+| `POST /sdk/v1/runs/{runID}/complete` | Send `result_ref` in place of `result`. |
+
+The result schema of the job is checked against the value itself. A run that is a step of a pipeline cannot end with a reference: return its result inline.
+
+Webhooks and run events carry `result_ref` in place of `result`.
+
+## Receive a Reference
+
+A run whose payload is large gets the reference:
+
+- An HTTP endpoint gets it as the body, with the content type `application/vnd.strait.value-ref+json`. The signature covers that body.
+- A worker gets it in `payload_ref`, and `payload_json` is empty.
+
+Read the bytes with the run token. The value ID is the last part of the key:
+
+```bash
+curl "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/values/$VALUE_ID" \
+  -H "Authorization: Bearer $STRAIT_RUN_TOKEN"
+```
+
+`GET /sdk/v1/runs/{runID}/payload` returns a large payload too, as JSON.
+
+## Download a Value
+
+The run has `payload_ref` or `result_ref`, with the size. Download the value with an API key that can read the run (`runs:read`):
+
+```bash
+curl -OJ "http://localhost:8080/v1/runs/$STRAIT_RUN_ID/payload" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+curl -OJ "http://localhost:8080/v1/runs/$STRAIT_RUN_ID/result" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+Both routes also return a small value. A run without one answers `404`. In the dashboard, the page of the run shows the size of a large value and a button to download it.
+
+## Pass a Value On
+
+- **Spawn and continue**: send `payload_ref` in place of `payload` to `POST /sdk/v1/runs/{runID}/spawn` or `/continue`. The new run gets a copy, so it does not matter when the first run is deleted.
+- **Replay**: the replay uses the payload of the original run.
+
+## Who Can Read a Value
+
+A run can read the values it uploaded, its payload and its result, for as long as its run token works. Any other value answers `404`, also one of the same project. An API key or a person that can read the run can download its payload and its result. The bytes always pass through Strait: there is no link to the bucket.
+
+A value is deleted with the last run that uses it. That can take some minutes after the run is gone.
+
+## Errors
+
+| Status | Meaning |
+|---|---|
+| `400` | The size or the hash is missing or malformed. |
+| `404` | The run has no such value. |
+| `409` | The run has too many uploads, or the upload took longer than a day to be used. |
+| `410` | The run has ended. |
+| `413` | The value is over 10 MB. |
+| `422` | The bytes do not have the size or hash you gave. |
+| `501` | The server has no object storage. |
+| `503` | Object storage did not answer. Try again. |
+
+## Next
+
+- [Worker Protocol](/reference/worker-protocol)
+- [Object storage settings](/configuration/environment-variables#object-storage)

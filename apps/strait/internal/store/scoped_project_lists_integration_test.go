@@ -14,7 +14,7 @@ import (
 	"strait/internal/testutil"
 )
 
-// The lists of a project's workflows, workflow runs and dead letters hold the project of the
+// The lists of a project's pipelines, pipeline runs and dead letters hold the project of the
 // caller. The rows of another project are not listed, and a call without a project is refused.
 func TestScopedProjectListsHoldTheProject(t *testing.T) {
 	ctx := context.Background()
@@ -25,14 +25,14 @@ func TestScopedProjectListsHoldTheProject(t *testing.T) {
 	other := scopedProject(newID())
 	projectID := owner.ProjectID()
 
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &projectID})
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &projectID})
 	running := domain.WfStatusRunning
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: &projectID, Status: &running,
 	})
-	_, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET tags = '{"team":"core"}'::jsonb WHERE id = $1`, wf.ID)
+	_, err := testDB.Pool.Exec(ctx, `UPDATE pipelines SET tags = '{"team":"core"}'::jsonb WHERE id = $1`, wf.ID)
 	require.NoError(t, err)
-	_, err = testDB.Pool.Exec(ctx, `UPDATE workflow_runs SET tags = '{"team":"core"}'::jsonb WHERE id = $1`, wfRun.ID)
+	_, err = testDB.Pool.Exec(ctx, `UPDATE runs SET tags = '{"team":"core"}'::jsonb WHERE id = $1`, wfRun.ID)
 	require.NoError(t, err)
 
 	job := baseJob(newID(), projectID)
@@ -46,20 +46,20 @@ func TestScopedProjectListsHoldTheProject(t *testing.T) {
 		name  string
 		count func(scope store.ProjectScope) (int, error)
 	}{
-		{"ListWorkflowsScoped", func(scope store.ProjectScope) (int, error) {
-			rows, err := q.ListWorkflowsScoped(ctx, scope, 10, nil)
+		{"ListPipelinesScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListPipelinesScoped(ctx, scope, 10, nil)
 			return len(rows), err
 		}},
-		{"ListWorkflowsByTagScoped", func(scope store.ProjectScope) (int, error) {
-			rows, err := q.ListWorkflowsByTagScoped(ctx, scope, "team", "core", 10, nil)
+		{"ListPipelinesByTagScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListPipelinesByTagScoped(ctx, scope, "team", "core", 10, nil)
 			return len(rows), err
 		}},
-		{"ListWorkflowRunsByProjectScoped", func(scope store.ProjectScope) (int, error) {
-			rows, err := q.ListWorkflowRunsByProjectScoped(ctx, scope, nil, 10, nil)
+		{"ListPipelineRunsByProjectScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListPipelineRunsByProjectScoped(ctx, scope, nil, 10, nil)
 			return len(rows), err
 		}},
-		{"ListWorkflowRunsByTagScoped", func(scope store.ProjectScope) (int, error) {
-			rows, err := q.ListWorkflowRunsByTagScoped(ctx, scope, "team", "core", 10, nil)
+		{"ListPipelineRunsByTagScoped", func(scope store.ProjectScope) (int, error) {
+			rows, err := q.ListPipelineRunsByTagScoped(ctx, scope, "team", "core", 10, nil)
 			return len(rows), err
 		}},
 		{"ListDeadLetterRunsScoped", func(scope store.ProjectScope) (int, error) {

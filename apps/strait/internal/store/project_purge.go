@@ -221,9 +221,10 @@ func purgeUntilEmpty(steps ...purgeStep) purgeStep {
 }
 
 // purgeRuns deletes runs in every state with their child rows. No run.deleted
-// event is written: nothing of the project is left to hear it.
+// event is written: nothing of the project is left to hear it. It leaves the
+// pipeline runs, whose steps the purge deletes in batches of their own first.
 func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (deleted int64, done bool, err error) {
-	ids, err := q.sweepRunIDs(ctx, `r.project_id = $1`, "id", projectID, int(limit))
+	ids, err := q.sweepRunIDs(ctx, `r.project_id = $1 AND r.kind <> 'pipeline'`, sweepRunTimeline, "id", projectID, int(limit))
 	if err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
@@ -234,18 +235,19 @@ func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
 	// run_parked goes before run_slots, so freeing the slots releases nothing.
-	for _, table := range []string{"strait_pgque_ready_events", "run_events", "run_attempts", "run_parked", "run_slots", "run_chains"} {
+	for _, table := range []string{"strait_pgque_ready_events", "run_events", "run_attempts", "run_parked", "run_slots"} {
 		if _, err := q.db.Exec(ctx, `DELETE FROM `+table+` WHERE run_id = ANY($1::uuid[])`, ids); err != nil {
 			return 0, false, fmt.Errorf("purge %s: %w", table, err)
 		}
 	}
+	// run-kinds: job, workflow, agent, external. sweepRunIDs chose the runs with the condition above.
 	if _, err := q.db.Exec(ctx, `DELETE FROM runs WHERE id = ANY($1::uuid[])`, ids); err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
 	// The batch may have been cut short by the timeline budget rather than by
 	// running out of runs.
 	var more bool
-	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE project_id = $1)`, projectID).Scan(&more); err != nil {
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE project_id = $1 AND kind <> 'pipeline')`, projectID).Scan(&more); err != nil {
 		return 0, false, fmt.Errorf("purge runs: %w", err)
 	}
 	return int64(len(ids)), more, nil
@@ -253,7 +255,7 @@ func purgeRuns(ctx context.Context, q *Queries, projectID string, limit int64) (
 
 const (
 	purgeOfSources     = `t.source_id IN (SELECT id FROM event_sources WHERE project_id = $1)`
-	purgeOfWorkflowRun = `t.workflow_run_id IN (SELECT id FROM workflow_runs WHERE project_id = $1)`
+	purgeOfPipelineRun = `t.pipeline_run_id IN (SELECT id FROM runs WHERE project_id = $1 AND kind = 'pipeline')`
 	purgeOfJob         = `t.job_id IN (SELECT id FROM jobs WHERE project_id = $1)`
 )
 
@@ -271,37 +273,36 @@ var purgeSteps = []purgeStep{
 	purgeOwned("log_drains"),
 	// With its drains gone the relay appends nothing more.
 	purgeOwned("log_drain_feed"),
-	purgeOwned("event_triggers"),
+	purgeOwned("run_waits"),
 	purgeRows("event_subscriptions", purgeOfSources),
 	purgeOwned("events"),
 	purgeOwned("event_sources"),
 
 	purgeOwned("timers"),
-	purgeOwned("workflow_dead_letters"),
+	purgeOwned("pipeline_dead_letters"),
 	purgeOwned("cost_holds"),
 	purgeOwned("cost_reservations"),
 	purgeOwned("run_cost_owed"),
+	// The timer leader and a decision lock approvals in id order.
+	purgeOwned("approval_decisions"),
+	purgeOrdered("approvals", "id"),
+	purgeOwned("approval_routes"),
+	purgeOwned("approval_settings"),
 	purgeRuns,
+	purgeBigValues,
 
-	purgeRows("workflow_step_decisions", purgeOfWorkflowRun),
-	purgeRows("workflow_step_approvals", purgeOfWorkflowRun),
-	purgeRows("compensation_runs", purgeOfWorkflowRun),
-	purgeRows("workflow_run_labels", purgeOfWorkflowRun),
-	// A child pipeline run points at its parent's step run.
-	purgeUntilEmpty(
-		purgeRows("workflow_step_runs", purgeOfWorkflowRun+
-			` AND NOT EXISTS (SELECT 1 FROM workflow_runs child WHERE child.parent_step_run_id = t.id)`),
-		purgeRows("workflow_runs", `t.project_id = $1
-			AND NOT EXISTS (SELECT 1 FROM workflow_step_runs s WHERE s.workflow_run_id = t.id)`),
-	),
-	purgeOwned("workflow_simulations"),
+	purgeRows("pipeline_step_decisions", purgeOfPipelineRun),
+	purgeRows("compensation_runs", purgeOfPipelineRun),
+	purgeRows("pipeline_run_labels", purgeOfPipelineRun),
+	purgeRows("pipeline_step_runs", purgeOfPipelineRun),
+	purgeOwned("pipeline_undo_waits"),
+	// A pipeline run goes once its rows above are gone, so deleting it cascades to none of them.
+	purgeRows("runs", `t.project_id = $1 AND t.kind = 'pipeline'`),
+	purgeOwned("pipeline_simulations"),
 	purgeOwned("canary_deployments"),
-	purgeOwned("workflow_policies"),
-	purgeRows("workflow_version_steps", `t.workflow_version_id IN (SELECT id FROM workflow_versions WHERE project_id = $1)`),
-	purgeOwned("workflow_versions"),
-	purgeOwned("workflow_snapshots"),
-	purgeRows("workflow_steps", `t.workflow_id IN (SELECT id FROM workflows WHERE project_id = $1)`),
-	purgeOwned("workflows"),
+	purgeOwned("pipeline_policies"),
+	purgeOwned("pipeline_versions"),
+	purgeOwned("pipelines"),
 
 	purgeRows("outbox_claims", `t.outbox_id IN (SELECT id FROM enqueue_outbox WHERE project_id = $1)`),
 	purgeOwned("enqueue_outbox"),

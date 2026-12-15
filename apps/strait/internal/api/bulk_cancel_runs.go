@@ -12,8 +12,8 @@ import (
 	"github.com/samber/lo"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
 type BulkCancelRequest struct {
@@ -251,13 +251,13 @@ type jobRunCanceler interface {
 	CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 }
 
-// The workflow callback cancels the runs together with what their end does to
+// The pipeline callback cancels the runs together with what their end does to
 // pipeline steps and job dependents.
-var _ jobRunCanceler = (*workflow.StepCallback)(nil)
+var _ jobRunCanceler = (*pipelines.StepCallback)(nil)
 
-// runCanceler is the workflow callback, or the store alone on a server without one.
+// runCanceler is the pipeline callback, or the store alone on a server without one.
 func (s *Server) runCanceler() jobRunCanceler {
-	if canceler, ok := s.workflowCallback.(jobRunCanceler); ok {
+	if canceler, ok := s.pipelineCallback.(jobRunCanceler); ok {
 		return canceler
 	}
 	return storeRunCanceler{runs: s.runStore()}

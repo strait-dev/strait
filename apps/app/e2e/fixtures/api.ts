@@ -16,7 +16,7 @@ type EventTrigger = {
   id: string;
   event_key: string;
   source_type: string;
-  workflow_run_id?: string;
+  pipeline_run_id?: string;
   status: string;
   request_payload?: unknown;
   response_payload?: unknown;
@@ -34,16 +34,16 @@ type WebhookDelivery = {
   created_at?: string;
 };
 
-type WorkflowRun = {
+type PipelineRun = {
   id: string;
-  workflow_id: string;
+  pipeline_id: string;
   status: string;
   triggered_by?: string;
-  workflow_version?: number;
+  pipeline_version?: number;
   created_at?: string;
 };
 
-type WorkflowStepRun = {
+type PipelineStepRun = {
   id: string;
   step_ref: string;
   status: string;
@@ -574,7 +574,7 @@ export class ApiHelper {
   }): Promise<WebhookDelivery> {
     const id = randomUUID();
     const payload = {
-      event_type: data.event_type ?? "workflow.completed",
+      event_type: data.event_type ?? "pipeline.completed",
       seeded_by: "apps-app-e2e",
       subscription_id: data.subscription_id,
     };
@@ -630,7 +630,7 @@ export class ApiHelper {
           data.subscription_id,
           this.getProjectId(),
           JSON.stringify(payload),
-          data.event_type ?? "workflow.completed",
+          data.event_type ?? "pipeline.completed",
         ]
       );
     });
@@ -685,6 +685,79 @@ export class ApiHelper {
     }
   }
 
+  /**
+   * Insert an approval that waits. Only a run that reaches a step or an action
+   * asks for one, so there is no route that creates it.
+   */
+  insertApproval(approval: {
+    approvers: string[];
+    requestedBy?: string;
+    summary: string;
+  }) {
+    return this.withDatabase(async (client) => {
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO approvals (
+           project_id, run_id, action_id, approvers, requested_by, summary, expires_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, NOW() + INTERVAL '1 day')
+         RETURNING id`,
+        [
+          this.getProjectId(),
+          randomUUID(),
+          randomUUID(),
+          approval.approvers,
+          approval.requestedBy ?? null,
+          approval.summary,
+        ]
+      );
+      return inserted.rows[0].id;
+    });
+  }
+
+  /** Answer an approval for somebody, the way the server stores an answer. */
+  answerApproval(
+    id: string,
+    answer: {
+      by: string;
+      note?: string;
+      reasonCode: string;
+      verdict: "approve" | "reject";
+    }
+  ) {
+    return this.withDatabase((client) =>
+      client.query(
+        `WITH answered AS (
+           UPDATE approvals SET state = $2, reason_code = $3, decided_at = NOW()
+           WHERE id = $1 AND project_id = $7
+           RETURNING id, project_id
+         )
+         INSERT INTO approval_decisions (
+           project_id, approval_id, decided_by, decided_by_type, decision, reason_code, note, channel
+         )
+         SELECT project_id, id, $4, 'user', $5, $3, $6, 'dashboard' FROM answered`,
+        [
+          id,
+          answer.verdict === "approve" ? "approved" : "rejected",
+          answer.reasonCode,
+          answer.by,
+          answer.verdict,
+          answer.note ?? "",
+          this.getProjectId(),
+        ]
+      )
+    );
+  }
+
+  deleteApproval(id: string) {
+    return this.withDatabase(async (client) => {
+      await client.query(
+        "DELETE FROM approval_decisions WHERE approval_id = $1",
+        [id]
+      );
+      await client.query("DELETE FROM approvals WHERE id = $1", [id]);
+    });
+  }
+
   /** Poll project webhook deliveries until one matches an observable condition. */
   async waitForWebhookDelivery(
     predicate: (delivery: WebhookDelivery) => boolean,
@@ -709,7 +782,7 @@ export class ApiHelper {
     limit?: number;
     cursor?: string;
     status?: string;
-    workflow_run_id?: string;
+    pipeline_run_id?: string;
     source_type?: string;
   }) {
     const query = new URLSearchParams();
@@ -722,8 +795,8 @@ export class ApiHelper {
     if (params?.status) {
       query.set("status", params.status);
     }
-    if (params?.workflow_run_id) {
-      query.set("workflow_run_id", params.workflow_run_id);
+    if (params?.pipeline_run_id) {
+      query.set("pipeline_run_id", params.pipeline_run_id);
     }
     if (params?.source_type) {
       query.set("source_type", params.source_type);
@@ -767,8 +840,8 @@ export class ApiHelper {
     throw new Error(`No event trigger matched predicate within ${timeoutMs}ms`);
   }
 
-  // Workflows
-  listWorkflows(params?: { limit?: number; search?: string }) {
+  // Pipelines
+  listPipelines(params?: { limit?: number; search?: string }) {
     const query = new URLSearchParams();
     if (params?.limit) {
       query.set("limit", String(params.limit));
@@ -779,52 +852,63 @@ export class ApiHelper {
     const qs = query.toString();
     return this.request<{ data: Array<{ id: string; name: string }> }>(
       "GET",
-      `/v1/workflows${qs ? `?${qs}` : ""}`
+      `/v1/pipelines${qs ? `?${qs}` : ""}`
     );
   }
 
-  createWorkflow(data: {
+  createPipeline(data: {
     name: string;
     slug?: string;
     description?: string;
     steps?: unknown[];
     enabled?: boolean;
   }) {
-    return this.request<{ id: string; name: string }>("POST", "/v1/workflows", {
+    return this.request<{ id: string; name: string }>("POST", "/v1/pipelines", {
       project_id: this.getProjectId(),
       slug: data.slug ?? slugFromName(data.name),
       ...data,
     });
   }
 
-  getWorkflow(id: string) {
+  getPipeline(id: string) {
     return this.request<{ id: string; name: string; enabled: boolean }>(
       "GET",
-      `/v1/workflows/${id}`
+      `/v1/pipelines/${id}`
     );
   }
 
-  updateWorkflow(id: string, data: { enabled?: boolean }) {
+  updatePipeline(id: string, data: { enabled?: boolean }) {
     return this.request<{ id: string; name: string; enabled: boolean }>(
       "PATCH",
-      `/v1/workflows/${id}`,
+      `/v1/pipelines/${id}`,
       data
     );
   }
 
-  deleteWorkflow(id: string) {
-    return this.request("DELETE", `/v1/workflows/${id}`);
+  /** Deletes a pipeline. An event that was just sent ends its run a moment later, so a conflict is tried again. */
+  async deletePipeline(id: string) {
+    const deadline = Date.now() + 10_000;
+    let response = await this.requestRaw("DELETE", `/v1/pipelines/${id}`);
+    while (response.status === 409 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      response = await this.requestRaw("DELETE", `/v1/pipelines/${id}`);
+    }
+    if (!response.ok) {
+      throw new Error(
+        `API DELETE /v1/pipelines/${id} failed (${response.status}): ${response.text}`
+      );
+    }
   }
 
-  triggerWorkflow(id: string, payload?: unknown) {
-    return this.request<WorkflowRun>("POST", `/v1/workflows/${id}/trigger`, {
+  triggerPipeline(id: string, payload?: unknown) {
+    return this.request<PipelineRun>("POST", `/v1/pipelines/${id}/trigger`, {
       project_id: this.getProjectId(),
       payload,
     });
   }
 
-  listWorkflowRuns(
-    workflowId: string,
+  listPipelineRuns(
+    pipelineId: string,
     params?: { limit?: number; cursor?: string }
   ) {
     const query = new URLSearchParams();
@@ -835,48 +919,48 @@ export class ApiHelper {
       query.set("cursor", params.cursor);
     }
     const qs = query.toString();
-    return this.request<{ data: WorkflowRun[] }>(
+    return this.request<{ data: PipelineRun[] }>(
       "GET",
-      `/v1/workflows/${workflowId}/runs${qs ? `?${qs}` : ""}`
+      `/v1/pipelines/${pipelineId}/runs${qs ? `?${qs}` : ""}`
     );
   }
 
-  getWorkflowRun(id: string) {
-    return this.request<WorkflowRun>("GET", `/v1/workflow-runs/${id}`);
+  getPipelineRun(id: string) {
+    return this.request<PipelineRun>("GET", `/v1/pipeline-runs/${id}`);
   }
 
-  cancelWorkflowRun(id: string) {
-    return this.request("DELETE", `/v1/workflow-runs/${id}`);
+  cancelPipelineRun(id: string) {
+    return this.request("DELETE", `/v1/pipeline-runs/${id}`);
   }
 
-  listWorkflowStepRuns(workflowRunId: string, params?: { limit?: number }) {
+  listPipelineStepRuns(pipelineRunId: string, params?: { limit?: number }) {
     const query = new URLSearchParams();
     if (params?.limit) {
       query.set("limit", String(params.limit));
     }
     const qs = query.toString();
-    return this.request<{ data: WorkflowStepRun[] }>(
+    return this.request<{ data: PipelineStepRun[] }>(
       "GET",
-      `/v1/workflow-runs/${workflowRunId}/steps${qs ? `?${qs}` : ""}`
+      `/v1/pipeline-runs/${pipelineRunId}/steps${qs ? `?${qs}` : ""}`
     );
   }
 
-  /** Poll until a workflow run reaches one of the expected statuses. */
-  async waitForWorkflowRunStatus(
-    workflowRunId: string,
+  /** Poll until a pipeline run reaches one of the expected statuses. */
+  async waitForPipelineRunStatus(
+    pipelineRunId: string,
     targetStatuses: string[],
     timeoutMs = 30_000
   ) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
-      const run = await this.getWorkflowRun(workflowRunId);
+      const run = await this.getPipelineRun(pipelineRunId);
       if (targetStatuses.includes(run.status)) {
         return run;
       }
       await new Promise((r) => setTimeout(r, 1000));
     }
     throw new Error(
-      `Workflow run ${workflowRunId} did not reach ${targetStatuses.join(
+      `Pipeline run ${pipelineRunId} did not reach ${targetStatuses.join(
         "/"
       )} within ${timeoutMs}ms`
     );

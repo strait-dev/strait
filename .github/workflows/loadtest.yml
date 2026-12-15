@@ -52,7 +52,7 @@ jobs:
             first: "^TestRuns_"
             second: "^(TestEdge_|TestEnvironments_)"
           - job: 3
-            first: "^(TestWorkflows_|TestWorkflowRuns_)"
+            first: "^(TestPipelines_|TestPipelineRuns_)"
             second: "^(TestSDK_|TestEvents_|TestAnalytics_)"
           - job: 4
             first: "^(TestRBAC_|TestSecrets_)"
@@ -175,7 +175,7 @@ jobs:
         run: |
           set -o pipefail
           go test -json -tags=integration \
-            -run "^(TestLoadQueue_|TestLoadStore_|TestLoadRateLimit_|TestLoadPipeline_|TestLoadWorker_|TestLoadWebhook_|TestLoadWorkflow_)" \
+            -run "^(TestLoadQueue_|TestLoadStore_|TestLoadRateLimit_|TestLoadPipeline_|TestLoadWorker_|TestLoadWebhook_)" \
             -timeout=20m -count=1 \
             ./internal/e2e/... 2>&1 | tee e2e-load.jsonl
 

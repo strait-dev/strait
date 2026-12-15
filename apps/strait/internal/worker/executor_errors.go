@@ -41,9 +41,13 @@ func runFailureReason(err error) domain.FailureReason {
 	var setupErr *dispatch.SetupError
 	var abandoned *abandonedTaskError
 	var refused *refusedTaskError
+	var declared *domain.DeclaredError
 	switch {
 	case err == nil:
 		return domain.FailureReasonJobError
+	case errors.As(err, &declared):
+		// First, because its text is the customer's and may read like any of those below.
+		return answerFailureReason(dispatch.TargetRejectedError{Declared: declared})
 	case errors.Is(err, dispatch.ErrTargetBlocked), isBudgetError(err):
 		// A spent budget stays spent on the next attempt.
 		return domain.FailureReasonNonRetryable
@@ -64,7 +68,7 @@ func runFailureReason(err error) domain.FailureReason {
 		return answerFailureReason(*rejected)
 	case errors.As(err, &answered):
 		return answerFailureReason(dispatch.TargetRejectedError{Status: answered.StatusCode})
-	case errors.Is(err, dispatch.ErrBadResult):
+	case errors.Is(err, dispatch.ErrBadResult), errors.Is(err, dispatch.ErrBadReference):
 		return domain.FailureReasonJobError
 	case errors.As(err, &setupErr), errors.Is(err, context.Canceled):
 		return domain.FailureReasonSystemError
@@ -90,7 +94,10 @@ func fallbackWorthTrying(err error) bool {
 	var rejected *dispatch.TargetRejectedError
 	var answered *domain.EndpointError
 	var netErr net.Error
+	var declared *domain.DeclaredError
 	switch {
+	case errors.As(err, &declared):
+		return false
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return true
 	case errors.As(err, &rejected) && rejected.Reason != nil:
@@ -164,6 +171,9 @@ func errorHash(errMsg string) string {
 }
 
 func errorHashForError(err error) string {
+	if declared, ok := errors.AsType[*domain.DeclaredError](err); ok {
+		return errorHash(declared.Error())
+	}
 	if endpointErr, ok := errors.AsType[*domain.EndpointError](err); ok {
 		return errorHash(fmt.Sprintf("endpoint returned %d", endpointErr.StatusCode))
 	}

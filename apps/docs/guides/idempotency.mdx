@@ -56,7 +56,7 @@ A trigger the API rejects before it creates a run, such as a `429` from the rate
 
 ## Other Endpoints
 
-`Idempotency-Key` (or `X-Idempotency-Key`) also works on the other `POST` endpoints that create things, such as creating a job, a workflow, or an environment. A repeat of a successful request within 24 hours gets the first response with the header `Idempotency-Replayed: true`, and a different request with the same key gets `422`. A request that failed does not hold its key. Endpoints that return a new secret, such as creating an API key, ignore the header.
+`Idempotency-Key` (or `X-Idempotency-Key`) also works on the other `POST` endpoints that create things, such as creating a job, a pipeline, or an environment. A repeat of a successful request within 24 hours gets the first response with the header `Idempotency-Replayed: true`, and a different request with the same key gets `422`. A request that failed does not hold its key. Endpoints that return a new secret, such as creating an API key, ignore the header.
 
 ## Payload-Based Deduplication
 

@@ -51,9 +51,9 @@ var auditCoverageExemptHandlers = map[string]string{
 	"handleSDKHeartbeat":         "sdk run-token, self-report only",
 	"handleSDKEmitEvent":         "sdk run-token, self-report only",
 	"handleSDKLog":               "sdk run-token, self-report only",
-	"handleSDKWorkflowStepDone":  "sdk run-token, self-report only",
-	"handleSDKWorkflowStepFail":  "sdk run-token, self-report only",
-	"handleSDKWorkflowStepSleep": "sdk run-token, self-report only",
+	"handleSDKPipelineStepDone":  "sdk run-token, self-report only",
+	"handleSDKPipelineStepFail":  "sdk run-token, self-report only",
+	"handleSDKPipelineStepSleep": "sdk run-token, self-report only",
 
 	// Rotation handler: the store's RotateAuditSigningKey atomically emits
 	// an is_anchor=TRUE audit.key_rotated event signed under the new epoch

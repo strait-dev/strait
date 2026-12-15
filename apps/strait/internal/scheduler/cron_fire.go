@@ -23,10 +23,10 @@ const (
 	// cronOnTimeWindow is how late a fire may be and still count as on time.
 	cronOnTimeWindow = 15 * time.Second
 
-	// cronWorkflowFireLease is how long a workflow fire holds its key before
-	// the run is known to exist. A workflow run is not created in the claiming
+	// cronPipelineFireLease is how long a pipeline fire holds its key before
+	// the run is known to exist. A pipeline run is not created in the claiming
 	// transaction, so a dead process must release the key for the retry.
-	cronWorkflowFireLease = 2 * time.Minute
+	cronPipelineFireLease = 2 * time.Minute
 )
 
 // Run metadata keys written on a run that a schedule started.
@@ -35,7 +35,7 @@ const (
 	cronMetaCatchUp     = domain.ReservedRunMetadataPrefix + "catch_up"
 )
 
-// Workflow run tags written on a run that a schedule started.
+// Pipeline run tags written on a run that a schedule started.
 const (
 	cronTagFireKey     = "cron_fire_key"
 	cronTagScheduledAt = "cron_scheduled_at"
@@ -49,7 +49,7 @@ type cronFire struct {
 }
 
 // cronFireKey identifies one scheduled time of one schedule. A schedule is the
-// job or workflow that carries the cron expression, so its ID also fixes the
+// job or pipeline that carries the cron expression, so its ID also fixes the
 // environment; the claim itself is scoped by project.
 func cronFireKey(scheduleID string, scheduledAt time.Time) string {
 	return "schedule:" + scheduleID + ":" + scheduledAt.UTC().Truncate(time.Minute).Format(time.RFC3339)
@@ -182,7 +182,7 @@ func cronRunMetadata(fire cronFire) map[string]string {
 	return metadata
 }
 
-func cronWorkflowTags(fireKey string, fire cronFire) map[string]string {
+func cronPipelineTags(fireKey string, fire cronFire) map[string]string {
 	tags := map[string]string{
 		cronTagFireKey:     fireKey,
 		cronTagScheduledAt: fire.scheduledAt.UTC().Format(time.RFC3339),

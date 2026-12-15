@@ -8,6 +8,8 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+
+	"strait/internal/domain"
 )
 
 // registerHumaOperations registers Huma operations for raw (non-TypedHandler)
@@ -15,6 +17,77 @@ import (
 func (s *Server) registerHumaOperations(api huma.API) {
 	s.registerHealthOps(api)
 	s.registerStreamOps(api)
+	registerValueOps(api)
+	registerRunValueOps(api)
+}
+
+type uploadValueOutput struct{ Body domain.ValueRef }
+
+type readValueOutput struct {
+	SHA256 string `header:"Strait-Value-Sha256" doc:"Lowercase hex SHA-256 of the value"`
+	Body   []byte `contentType:"application/octet-stream"`
+}
+
+// registerValueOps documents the routes that stream the bytes of a large payload or result.
+func registerValueOps(api huma.API) {
+	const uploadPath, readPath = "/sdk/v1/runs/{runID}/values", "/sdk/v1/runs/{runID}/values/{valueID}"
+	huma.Register(api, huma.Operation{
+		OperationID: "sdk-upload-value", Method: http.MethodPost, Path: uploadPath,
+		Summary:       "Upload a large value",
+		Description:   "Stores the body, up to 10 MB, as a value of the run and returns a reference to it. The run can then end with the reference as its result or give it to a child run as its payload. A value nothing refers to is deleted after a day. Content-Length is required. One run uploads at most 200 values and 500 MB.",
+		Tags:          []string{tagSDK},
+		Security:      []map[string][]string{{securitySchemeBearer: {}}},
+		DefaultStatus: http.StatusCreated,
+		Errors:        errorsOfPath(uploadPath, []int{400, 401, 403, 404, 409, 410, 411, 413, 422, 500, 501, 503}),
+	}, func(_ context.Context, _ *struct {
+		RunID  string `path:"runID" doc:"Run ID"`
+		SHA256 string `header:"Strait-Value-Sha256" required:"true" doc:"Lowercase hex SHA-256 of the body"`
+		Body   []byte `contentType:"application/octet-stream"`
+	},
+	) (*uploadValueOutput, error) {
+		return nil, nil //nolint:nilnil // doc-only stub
+	})
+
+	huma.Register(api, huma.Operation{
+		OperationID: "sdk-read-value", Method: http.MethodGet, Path: readPath,
+		Summary:     "Read a large value",
+		Description: "Streams a value the run uploaded or refers to, such as its payload. The id is the last part of the key of the reference. A response shorter than its Content-Length failed the check of its hash.",
+		Tags:        []string{tagSDK},
+		Security:    []map[string][]string{{securitySchemeBearer: {}}},
+		Errors:      errorsOfPath(readPath, []int{401, 403, 404, 409, 410, 500, 501, 503}),
+	}, func(_ context.Context, _ *struct {
+		RunID   string `path:"runID" doc:"Run ID"`
+		ValueID string `path:"valueID" doc:"Value ID"`
+	},
+	) (*readValueOutput, error) {
+		return nil, nil //nolint:nilnil // doc-only stub
+	})
+}
+
+type downloadRunValueOutput struct {
+	Disposition string `header:"Content-Disposition" doc:"attachment, with a file name"`
+	SHA256      string `header:"Strait-Value-Sha256" doc:"Lowercase hex SHA-256 of a value kept in object storage"`
+	Body        []byte `contentType:"application/octet-stream"`
+}
+
+// registerRunValueOps documents the downloads of the payload and the result of a run.
+func registerRunValueOps(api huma.API) {
+	for _, name := range []string{"payload", "result"} {
+		path := "/v1/runs/{runID}/" + name
+		huma.Register(api, huma.Operation{
+			OperationID: "download-run-" + name, Method: http.MethodGet, Path: path,
+			Summary:     "Download the " + name + " of a run",
+			Description: "Streams the " + name + " of a run as a file, both one that is in the run and one that is kept in object storage, where the run holds " + name + "_ref. It needs runs:read, as the run does. A response shorter than its Content-Length failed the check of its hash.",
+			Tags:        []string{tagRuns},
+			Security:    []map[string][]string{{securitySchemeBearer: {}}},
+			Errors:      errorsOfPath(path, []int{401, 403, 404, 429, 500, 501, 503}),
+		}, func(_ context.Context, _ *struct {
+			RunID string `path:"runID" doc:"Run ID" example:"run_01HX8BQNP4"`
+		},
+		) (*downloadRunValueOutput, error) {
+			return nil, nil //nolint:nilnil // doc-only stub
+		})
+	}
 }
 
 // registerHealthOps registers health check operations.
@@ -103,7 +176,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		OperationID: "stream-project-activity",
 		Path:        "/v1/projects/{projectID}/activity/stream",
 		Summary:     "Stream project activity",
-		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, workflow runs, and event triggers.",
+		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers.",
 		Tags:        []string{tagProjects},
 		Errors:      []int{400, 401, 500, 503},
 	})

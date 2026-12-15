@@ -1,16 +1,16 @@
-# Bulk replay of workflow runs
+# Bulk replay of pipeline runs
 
 ## Promise
 
-Two bulk replays, or a bulk replay and a start of one workflow, never deadlock on the run limit
-locks of their workflows and sub-workflows, whatever order they name their runs in.
+Two bulk replays, or a bulk replay and a start of one pipeline, never deadlock on the run limit
+locks of their pipelines and sub-pipelines, whatever order they name their runs in.
 
 ## What each action stands for
 
 | Action | Code |
 |---|---|
-| `Init` | `api.lockReplayRunLimits` takes the run limit lock of every workflow the request may start a run of, its sub-workflows included, with `store.LockWorkflowRunLimits`: a workflow before its sub-workflows, ties by id. Then `api.handleBulkReplayWorkflowRuns` takes its items in the order of `api.replayOrder` |
-| `Take` | `pg_advisory_xact_lock`: up front, and again in `store.CreateWorkflowRunBootstrap` for the replay and for each sub-workflow it starts |
+| `Init` | `api.lockReplayRunLimits` takes the run limit lock of every pipeline the request may start a run of, its sub-pipelines included, with `store.LockPipelineRunLimits`: a pipeline before its sub-pipelines, ties by id. Then `api.handleBulkReplayPipelineRuns` takes its items in the order of `api.replayOrder` |
+| `Take` | `pg_advisory_xact_lock`: up front, and again in `store.CreatePipelineRunBootstrap` for the replay and for each sub-pipeline it starts |
 | `Commit` | `api.rlsTxMiddleware` commits the request transaction, which releases every lock |
 
 ## Run
@@ -23,15 +23,15 @@ everystate -config BulkReplayBroken.cfg BulkReplay.tla       # exit 12, NoDeadlo
 everystate -config BulkReplayBrokenById.cfg BulkReplay.tla   # exit 12, NoDeadlock
 ```
 
-`BulkReplayBroken.cfg` takes each lock at its item: the sub-workflow's lock comes inside the parent's
-replay, out of order. `BulkReplayBrokenById.cfg` takes the locks first but by id: a sub-workflow is
+`BulkReplayBroken.cfg` takes each lock at its item: the sub-pipeline's lock comes inside the parent's
+replay, out of order. `BulkReplayBrokenById.cfg` takes the locks first but by id: a sub-pipeline is
 usually older than its parent, so this inverts the order a single start takes them in.
 
 ## Bounds and limits
 
-Two bulk replays of two items and one single start over three workflows, one of which starts
-another, every list of workflows. Every workflow is taken to have a run limit; one without takes no
+Two bulk replays of two items and one single start over three pipelines, one of which starts
+another, every list of pipelines. Every pipeline is taken to have a run limit; one without takes no
 lock and only removes waits. A rolled back item releases only what it took itself. The count of
-running runs is left out. A definition changed while a replay runs, and a sub-workflow that only a
+running runs is left out. A definition changed while a replay runs, and a sub-pipeline that only a
 canary version names, are left out: they can still end in a deadlock, which answers 503 asking for a
-retry. So can two starts of two parents that run the same two sub-workflows in opposite order.
+retry. So can two starts of two parents that run the same two sub-pipelines in opposite order.

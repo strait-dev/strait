@@ -431,6 +431,17 @@ func (s *Server) handleSDKGetPayload(ctx context.Context, input *SDKRunIDInput) 
 		}
 		return nil, internalError("failed to get run", err)
 	}
+	if run.PayloadRef != nil {
+		data, err := s.values.Load(ctx, store.RunValueOwner(run.ProjectID, run.ID), *run.PayloadRef)
+		if err != nil {
+			return nil, valueAPIError(err, "failed to read payload")
+		}
+		document, err := valueDocument(data)
+		if err != nil {
+			return nil, err
+		}
+		return &SDKGetPayloadOutput{Body: document}, nil
+	}
 	if len(run.Payload) == 0 {
 		return &SDKGetPayloadOutput{Body: nil}, nil
 	}

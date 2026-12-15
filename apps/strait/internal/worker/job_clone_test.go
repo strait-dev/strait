@@ -56,13 +56,11 @@ func TestCloneJob_IsolatesMutableFields(t *testing.T) {
 	t.Parallel()
 
 	job := &domain.Job{
-		Tags:                     map[string]string{"team": "ops"},
-		DefaultRunMetadata:       map[string]string{"trace": "on"},
-		RetryDelaysSecs:          []int{1, 2, 3},
-		PreferredRegions:         []string{"iad", "fra"},
-		ResultSchema:             json.RawMessage(`{"type":"object"}`),
-		OnCompletePayloadMapping: json.RawMessage(`{"result":"$.output"}`),
-		OnFailurePayloadMapping:  json.RawMessage(`{"error":"$.error"}`),
+		Tags:               map[string]string{"team": "ops"},
+		DefaultRunMetadata: map[string]string{"trace": "on"},
+		RetryDelaysSecs:    []int{1, 2, 3},
+		PreferredRegions:   []string{"iad", "fra"},
+		ResultSchema:       json.RawMessage(`{"type":"object"}`),
 	}
 
 	clone := cloneJob(job)
@@ -72,8 +70,6 @@ func TestCloneJob_IsolatesMutableFields(t *testing.T) {
 	clone.RetryDelaysSecs[0] = 99
 	clone.PreferredRegions[0] = "sfo"
 	clone.ResultSchema[0] = '['
-	clone.OnCompletePayloadMapping[0] = '['
-	clone.OnFailurePayloadMapping[0] = '['
 	require.Equal(t, "ops",
 		job.Tags["team"])
 	require.Equal(t, "on",
@@ -86,10 +82,4 @@ func TestCloneJob_IsolatesMutableFields(t *testing.T) {
 
 		string(job.ResultSchema),
 	)
-	require.JSONEq(t, `{"result":"$.output"}`,
-
-		string(job.OnCompletePayloadMapping))
-	require.JSONEq(t, `{"error":"$.error"}`,
-
-		string(job.OnFailurePayloadMapping))
 }

@@ -56,7 +56,7 @@ func (e *Executor) dispatch(ctx context.Context, job *domain.Job, run *domain.Jo
 	if err != nil {
 		return err
 	}
-	target, opts, err := e.httpCall(job.EndpointURL, job, run, headers)
+	target, opts, err := e.httpCall(ctx, job.EndpointURL, job, run, headers)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,7 @@ func sentCallHeaders(exec *Executor, job *domain.Job, run *domain.JobRun) (http.
 	})}
 	defer func() { exec.httpClient = original }()
 
-	target, opts, err := exec.httpCall(job.EndpointURL, job, run, nil)
+	target, opts, err := exec.httpCall(context.Background(), job.EndpointURL, job, run, nil)
 	if err != nil {
 		return nil, err
 	}

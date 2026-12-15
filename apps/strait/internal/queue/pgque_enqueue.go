@@ -148,9 +148,9 @@ func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobR
 }
 
 // needsEnqueueTx reports a run that no single statement can enqueue: it has a key to
-// claim, or a route the insert decides.
+// claim, a route the insert decides, or a payload in object storage to take.
 func needsEnqueueTx(run *domain.JobRun) bool {
-	return run.IdempotencyKey != "" || run.ExecutionMode == domain.ExecutionModeWorker
+	return run.IdempotencyKey != "" || run.ExecutionMode == domain.ExecutionModeWorker || run.PayloadRef != nil
 }
 
 // EnqueueInTx is Enqueue on the caller's transaction. An error leaves the transaction to be

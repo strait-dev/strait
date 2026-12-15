@@ -55,7 +55,7 @@ func numberedRun(i int) *domain.JobRun {
 	return &domain.JobRun{ID: fmt.Sprintf("run-%d", i), JobID: "job-1", ProjectID: testProjectID}
 }
 
-// Every finished run once started a goroutine of its own for its workflow
+// Every finished run once started a goroutine of its own for its pipeline
 // callback and another for its cost, so a burst of them took every connection
 // of the pool the claims use.
 func TestRUNS400_WorkAfterARunIsBounded(t *testing.T) {
@@ -63,7 +63,7 @@ func TestRUNS400_WorkAfterARunIsBounded(t *testing.T) {
 	const runs = 40 * afterRunLimit
 
 	for name, finish := range map[string]func(*Executor, int){
-		"RUNS-400 workflow callbacks": func(e *Executor, i int) { e.notifyWorkflowCallback(t.Context(), numberedRun(i)) },
+		"RUNS-400 pipeline callbacks": func(e *Executor, i int) { e.notifyPipelineCallback(t.Context(), numberedRun(i)) },
 		"RUNS-400 run cost records": func(e *Executor, i int) {
 			e.recordTerminalRunCost(t.Context(), testJob("", 1, 5), numberedRun(i))
 		},
@@ -72,7 +72,7 @@ func TestRUNS400_WorkAfterARunIsBounded(t *testing.T) {
 			t.Parallel()
 			work := &gatedWork{gate: make(chan struct{})}
 			exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) {
-				c.WorkflowCallback = work
+				c.PipelineCallback = work
 				c.RunCostRecorder = work
 			})
 
@@ -129,7 +129,7 @@ func (c *chainingCallback) OnJobRunTerminal(ctx context.Context, run *domain.Job
 	if run.Attempt > 0 {
 		next := *run
 		next.Attempt--
-		c.exec.notifyWorkflowCallback(ctx, &next)
+		c.exec.notifyPipelineCallback(ctx, &next)
 		c.exec.recordTerminalRunCost(ctx, testJob("", 1, 5), &next)
 	}
 	return nil
@@ -143,14 +143,14 @@ func TestRUNS401_ACallbackThatFinishesARunDoesNotDeadlock(t *testing.T) {
 	callback := &chainingCallback{}
 	costs := &fakeRunCostRecorder{}
 	exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) {
-		c.WorkflowCallback = callback
+		c.PipelineCallback = callback
 		c.RunCostRecorder = costs
 	})
 	callback.exec = exec
 	for i := range roots {
 		run := numberedRun(i)
 		run.Attempt = depth
-		exec.notifyWorkflowCallback(t.Context(), run)
+		exec.notifyPipelineCallback(t.Context(), run)
 	}
 
 	waited := make(chan struct{})
@@ -215,7 +215,7 @@ func (b *lockedBuffer) String() string {
 func TestRUNS402_APanicAfterARunIsLoggedAndEndsNothingElse(t *testing.T) {
 	const runs = 3 * afterRunLimit
 	for name, finish := range map[string]func(*Executor, int){
-		"RUNS-402 workflow callback": func(e *Executor, i int) { e.notifyWorkflowCallback(t.Context(), numberedRun(i)) },
+		"RUNS-402 pipeline callback": func(e *Executor, i int) { e.notifyPipelineCallback(t.Context(), numberedRun(i)) },
 		"RUNS-402 run cost record": func(e *Executor, i int) {
 			e.recordTerminalRunCost(t.Context(), testJob("", 1, 5), numberedRun(i))
 		},
@@ -227,7 +227,7 @@ func TestRUNS402_APanicAfterARunIsLoggedAndEndsNothingElse(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 			work := &panicFor{run: "run-1"}
 			exec := newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) {
-				c.WorkflowCallback = work
+				c.PipelineCallback = work
 				c.RunCostRecorder = work
 			})
 

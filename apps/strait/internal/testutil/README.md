@@ -1,7 +1,7 @@
 # testutil
 
 The shared test fixtures: real Postgres, Redis and ClickHouse in containers, migrated and cloned per
-test, plus builders for jobs, runs and workflows, assertion helpers, and test credentials. Every
+test, plus builders for jobs, runs and pipelines, assertion helpers, and test credentials. Every
 integration, end-to-end and crash test uses it; no product code imports it. Most of it builds only with
 `-tags integration` or `-tags crash`, so a plain `go test ./...` compiles the small untagged part
 (`ids.go`, `cmp.go`, `roundtrips.go`, the subpackages) and nothing starts a container.
@@ -23,7 +23,7 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
   front of the shared server. `PoolerProtocol` reads `STRAIT_TEST_POOLER`, which sends the tests that
   connect as the application role through it.
 - Builders: `BuildJob`, `MustCreateJob`, `BuildRun`, `MustCreateRun`, `MustEnqueueRun`,
-  `MustAwaitChild`, `BuildWorkflow...`, `MustCreateWorkflow...`, `MustCreateEvent`, `Ptr`, and `ID(label)`
+  `MustAwaitChild`, `BuildPipeline...`, `MustCreatePipeline...`, `MustCreateEvent`, `Ptr`, and `ID(label)`
   for a deterministic id.
 - Assertions: `AssertRunStatus`, `AssertRunCompleted`, `AssertRunFailed`, `WaitForStatus`,
   `AssertEventExists`, `AssertHTTPStatus`, `AssertEqual`, `AssertJSONEqual`, `JSONEqual`,

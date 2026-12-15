@@ -37,7 +37,7 @@ const (
 	TagSDKVersion     SentryTag = "sdk_version"
 	TagJobID          SentryTag = "job_id"
 	TagRunID          SentryTag = "run_id"
-	TagWorkflowID     SentryTag = "workflow_id"
+	TagPipelineID     SentryTag = "pipeline_id"
 	TagStepID         SentryTag = "step_id"
 	TagDeliveryID     SentryTag = "delivery_id"
 	TagTriggerID      SentryTag = "trigger_id"
@@ -61,7 +61,7 @@ const (
 	SubsystemGRPC      = "grpc"
 	SubsystemWorker    = "worker"
 	SubsystemQueue     = "queue"
-	SubsystemWorkflow  = "workflow"
+	SubsystemPipeline  = "pipeline"
 	SubsystemScheduler = "scheduler"
 	SubsystemWebhook   = "webhook"
 	SubsystemEvents    = "events"
@@ -113,7 +113,7 @@ var knownSentryTags = map[string]SentryTag{
 	string(TagSDKVersion):     TagSDKVersion,
 	string(TagJobID):          TagJobID,
 	string(TagRunID):          TagRunID,
-	string(TagWorkflowID):     TagWorkflowID,
+	string(TagPipelineID):     TagPipelineID,
 	string(TagStepID):         TagStepID,
 	string(TagDeliveryID):     TagDeliveryID,
 	string(TagTriggerID):      TagTriggerID,
@@ -132,7 +132,7 @@ var knownSentryTags = map[string]SentryTag{
 	string(TagFailureReason):  TagFailureReason,
 
 	// Backward-compatible aliases already emitted by older capture paths.
-	"workflow_run_id": TagWorkflowID,
+	"pipeline_run_id": TagPipelineID,
 	"step_run_id":     TagStepID,
 }
 
@@ -225,8 +225,8 @@ func NormalizeSubsystem(subsystem string) string {
 		return SubsystemWorker
 	case SubsystemQueue:
 		return SubsystemQueue
-	case SubsystemWorkflow:
-		return SubsystemWorkflow
+	case SubsystemPipeline:
+		return SubsystemPipeline
 	case SubsystemScheduler:
 		return SubsystemScheduler
 	case SubsystemWebhook:

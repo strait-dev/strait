@@ -1,0 +1,1607 @@
+{
+  "description": "Messages that the schema of their name accepts (valid) or refuses (invalid). Their rules are in the protocol document.",
+  "valid": [
+    {
+      "schema": "call",
+      "name": "without input",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "input null",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": null,
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "input by reference",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "input_ref": {
+          "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+          "size": 5242880,
+          "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "a journal with every state, and a second page",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 9,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            }
+          },
+          {
+            "name": "flaky",
+            "type": "run",
+            "state": "running",
+            "attempt": 2,
+            "error": {
+              "message": "timeout"
+            },
+            "retry_in_ms": 4000
+          },
+          {
+            "name": "nap",
+            "type": "sleep",
+            "state": "waiting"
+          },
+          {
+            "name": "until",
+            "type": "sleep_until",
+            "state": "completed"
+          },
+          {
+            "name": "none",
+            "type": "run",
+            "state": "completed"
+          },
+          {
+            "name": "null",
+            "type": "run",
+            "state": "completed",
+            "result": null
+          },
+          {
+            "name": "big",
+            "type": "run",
+            "state": "completed",
+            "result_ref": {
+              "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+              "size": 5242880,
+              "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+            }
+          },
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "completed",
+            "timed_out": true
+          },
+          {
+            "name": "child",
+            "type": "invoke",
+            "state": "failed",
+            "child": {
+              "run_id": "run_01h455vb4pex5vsknk084sn02r",
+              "state": "failed"
+            },
+            "error": {
+              "type": "card_declined",
+              "message": "no funds",
+              "retry": false,
+              "data": {
+                "code": 51
+              },
+              "reason": "job_error"
+            }
+          },
+          {
+            "name": "decision",
+            "type": "select",
+            "state": "completed",
+            "decided_by": "approved",
+            "result": {
+              "by": "ana"
+            }
+          },
+          {
+            "branch": "pages:0:3",
+            "name": "fetch",
+            "counter": 1,
+            "type": "run",
+            "state": "completed",
+            "result": [1, 2]
+          },
+          {
+            "name": "fastest",
+            "type": "race",
+            "state": "completed",
+            "decided_by": "eu",
+            "result": 7
+          },
+          {
+            "name": "pages",
+            "type": "all",
+            "state": "failed",
+            "decided_by": "3",
+            "error": {
+              "message": "boom"
+            }
+          },
+          {
+            "branch": "pages:0:3",
+            "name": "late",
+            "type": "wait_for_event",
+            "state": "failed",
+            "error": {
+              "type": "strait.branch_canceled",
+              "message": "another branch decided",
+              "retry": false
+            }
+          },
+          {
+            "name": "v2",
+            "type": "patched",
+            "state": "completed"
+          },
+          {
+            "name": "release",
+            "type": "defer",
+            "state": "completed",
+            "order": 1
+          }
+        ],
+        "steps": 120,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "next": "c2837ba0b57ec14a77ab27107533f3d1",
+        "seen": 6
+      }
+    },
+    {
+      "schema": "call",
+      "name": "a cleanup call",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [
+          {
+            "name": "unlock",
+            "type": "cleanup",
+            "state": "completed"
+          }
+        ],
+        "steps": 1,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "cleanup": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02r",
+          "steps": 2,
+          "journal": [
+            {
+              "name": "unlock",
+              "type": "defer",
+              "state": "completed",
+              "order": 2
+            },
+            {
+              "name": "release",
+              "type": "defer",
+              "state": "completed",
+              "order": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "fields of a later minor version are ignored",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "new_field": {
+          "a": 1
+        }
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a step without a result",
+      "body": {
+        "steps": [
+          {
+            "name": "email",
+            "type": "run",
+            "state": "completed",
+            "took_ms": 95
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a result that is null",
+      "body": {
+        "steps": [
+          {
+            "name": "email",
+            "type": "run",
+            "state": "completed",
+            "took_ms": 95,
+            "result": null
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a result by reference",
+      "body": {
+        "steps": [
+          {
+            "name": "email",
+            "type": "run",
+            "state": "completed",
+            "took_ms": 95,
+            "result_ref": {
+              "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+              "size": 5242880,
+              "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a failed try with the policy of the step",
+      "body": {
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "failed",
+            "attempt": 2,
+            "took_ms": 80,
+            "error": {
+              "message": "502 from the bank"
+            },
+            "retry": {
+              "max_attempts": 5,
+              "backoff": "exponential",
+              "initial_delay_secs": 2
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a declared error that is not retried",
+      "body": {
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "failed",
+            "error": {
+              "type": "card_declined",
+              "message": "no funds",
+              "retry": false,
+              "data": {
+                "code": 51
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a sleep of zero",
+      "body": {
+        "steps": [
+          {
+            "name": "nap",
+            "type": "sleep",
+            "state": "waiting",
+            "wait": {
+              "ms": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a sleep until a time",
+      "body": {
+        "steps": [
+          {
+            "name": "nap",
+            "type": "sleep_until",
+            "state": "waiting",
+            "wait": {
+              "until": "2026-12-24T18:00:00.000Z"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a wait for an event without a timeout",
+      "body": {
+        "steps": [
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "waiting",
+            "wait": {
+              "event": "order.shipped:ord_123"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "an invoke",
+      "body": {
+        "steps": [
+          {
+            "name": "child",
+            "type": "invoke",
+            "state": "waiting",
+            "wait": {
+              "invoke": {
+                "kind": "workflow",
+                "slug": "refund",
+                "version": "2026-12-14.1"
+              },
+              "input": {
+                "a": 1
+              },
+              "timeout_ms": 60000
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a select",
+      "body": {
+        "steps": [
+          {
+            "name": "decision",
+            "type": "select",
+            "state": "waiting",
+            "branches": {
+              "approved": {
+                "event": "order.approved:ord_123",
+                "filter": {
+                  "eq": [["amount", "100"]]
+                }
+              },
+              "timeout": {
+                "ms": 172800000
+              },
+              "refund": {
+                "invoke": {
+                  "kind": "job",
+                  "slug": "refund"
+                },
+                "input": {
+                  "order_id": "ord_123"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "two waits of two branches",
+      "body": {
+        "steps": [
+          {
+            "branch": "pages:0:0",
+            "name": "nap",
+            "type": "sleep",
+            "state": "waiting",
+            "wait": {
+              "ms": 5
+            }
+          },
+          {
+            "branch": "pages:0:1",
+            "name": "nap",
+            "type": "sleep",
+            "state": "waiting",
+            "wait": {
+              "ms": 5
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "the winner of a race",
+      "body": {
+        "steps": [
+          {
+            "name": "fastest",
+            "type": "race",
+            "state": "completed",
+            "decided_by": "eu",
+            "result": 7
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a race that a failure won",
+      "body": {
+        "steps": [
+          {
+            "name": "fastest",
+            "type": "race",
+            "state": "failed",
+            "decided_by": "us",
+            "error": {
+              "message": "boom"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "the failure of an all with failFast",
+      "body": {
+        "steps": [
+          {
+            "name": "pages",
+            "type": "all",
+            "state": "failed",
+            "decided_by": "3",
+            "error": {
+              "message": "boom"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a patch marker",
+      "body": {
+        "met": 4,
+        "steps": [
+          {
+            "name": "v2",
+            "type": "patched",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a cleanup is registered",
+      "body": {
+        "steps": [
+          {
+            "name": "release",
+            "type": "defer",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a cleanup ran",
+      "body": {
+        "steps": [
+          {
+            "name": "release",
+            "type": "cleanup",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a step type of the future is well formed; Strait answers unsupported_step_type",
+      "body": {
+        "steps": [
+          {
+            "name": "x",
+            "type": "approval",
+            "state": "waiting"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-reply",
+      "name": "a failed try that is tried again",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "running",
+            "attempt": 2,
+            "retry_in_ms": 4000
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-reply",
+      "name": "a failed try that was the last one",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "failed",
+            "attempt": 3
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-reply",
+      "name": "an invoke of a target that does not exist",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "failed",
+            "error": {
+              "type": "strait.target_not_found",
+              "message": "no workflow refund in this project",
+              "retry": false,
+              "reason": "non_retryable"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-reply",
+      "name": "a child run was started",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "waiting",
+            "child": {
+              "run_id": "run_01h455vb4pex5vsknk084sn02r"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-reply",
+      "name": "waits of other branches resolved, and more than fit",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "completed"
+          }
+        ],
+        "resolved": [
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "completed",
+            "result": {
+              "tracking": "TR-9"
+            }
+          }
+        ],
+        "seen": 4,
+        "more": true,
+        "pause": true
+      }
+    },
+    {
+      "schema": "steps-page",
+      "name": "a page of the journal",
+      "body": {
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            }
+          }
+        ],
+        "next": "a2ce069adc25bc9f24f52fac9f28df67"
+      }
+    },
+    {
+      "schema": "steps-page",
+      "name": "the last page",
+      "body": {
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "steps-page",
+      "name": "resolved waits",
+      "body": {
+        "steps": [
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "completed",
+            "result": {
+              "tracking": "TR-9"
+            }
+          }
+        ],
+        "seen": 7,
+        "more": false
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "completed without output",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "completed",
+        "met": 0
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "completed, output by reference",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "completed",
+        "met": 3,
+        "output_ref": {
+          "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+          "size": 5242880,
+          "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+        }
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "the function threw outside of a step",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "failed",
+        "met": 3,
+        "error": {
+          "message": "x is undefined"
+        }
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "the error of a failed step left the function",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "failed",
+        "met": 3,
+        "error": {
+          "message": "502 from the bank"
+        },
+        "step": "a2ce069adc25bc9f24f52fac9f28df67"
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "blocked on two steps",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "waiting",
+        "met": 5,
+        "blocked": [
+          "bbc215fbf40cd1c8d85e03579ed7af54",
+          "5ea53c697885b847dbb9d290b6c8475d"
+        ]
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "the code changed",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "code_changed",
+        "message": "the journal has run step \"charge\" (0), and the code did not reach it"
+      }
+    },
+    {
+      "schema": "refusal",
+      "name": "version gone",
+      "body": {
+        "protocol": "1.0",
+        "refusal": "version_gone",
+        "code_version": "2026-12-15.1"
+      }
+    },
+    {
+      "schema": "refusal",
+      "name": "protocol too new",
+      "body": {
+        "protocol": "1.0",
+        "refusal": "protocol_unsupported",
+        "minimum_version": "0.9",
+        "maximum_version": "1.0",
+        "message": "upgrade the Strait SDK"
+      }
+    },
+    {
+      "schema": "refusal",
+      "name": "a duplicate call",
+      "body": {
+        "protocol": "1.0",
+        "refusal": "duplicate_call"
+      }
+    },
+    {
+      "schema": "error",
+      "name": "too many saves",
+      "body": {
+        "error": {
+          "code": "rate_limited",
+          "message": "too many saves, try again",
+          "retry_after_ms": 250
+        },
+        "request_id": "req_1"
+      }
+    },
+    {
+      "schema": "register-request",
+      "name": "two workflows",
+      "body": {
+        "protocol": "1.0",
+        "code_version": "2026-12-14.1",
+        "sdk": {
+          "name": "typescript",
+          "version": "2.0.0"
+        },
+        "url": "https://shop.example.com/api/strait",
+        "workflows": [
+          {
+            "slug": "checkout",
+            "name": "Checkout",
+            "input_schema": {
+              "type": "object"
+            },
+            "retry": {
+              "max_attempts": 3
+            },
+            "budget_ms": 10000,
+            "timeout_ms": 30000,
+            "run_timeout_ms": 604800000
+          },
+          {
+            "slug": "refund"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "register-reply",
+      "name": "created, with the secret Strait made",
+      "body": {
+        "protocol": "1.0",
+        "signing_secret": "whsec_test_current_0123456789abcdef",
+        "workflows": [
+          {
+            "slug": "checkout",
+            "workflow_id": "wf_01h455vb4pex5vsknk084sn02q",
+            "status": "created",
+            "current": true
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "schema": "call",
+      "name": "no protocol",
+      "body": {
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "claim zero",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 0,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "input and reference",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "input_ref": {
+          "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+          "size": 5242880,
+          "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "deadline with an offset",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "deadline": "2026-12-21T10:00:00.000+01:00"
+      }
+    },
+    {
+      "schema": "call",
+      "name": "deadline without milliseconds",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        },
+        "deadline": "2026-12-21T10:00:00Z"
+      }
+    },
+    {
+      "schema": "call",
+      "name": "a failed row without an error",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "failed"
+          }
+        ],
+        "steps": 1,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "a run state in the journal",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "canceled"
+          }
+        ],
+        "steps": 1,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "a running row without its delay",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "running",
+            "error": {
+              "message": "x"
+            }
+          }
+        ],
+        "steps": 1,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "call",
+      "name": "a race without its winner",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 1,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [
+          {
+            "name": "a",
+            "type": "race",
+            "state": "completed"
+          }
+        ],
+        "steps": 1,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "no steps",
+      "body": {
+        "steps": []
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "waits and results in one request",
+      "body": {
+        "steps": [
+          {
+            "name": "email",
+            "type": "run",
+            "state": "completed",
+            "took_ms": 95
+          },
+          {
+            "name": "nap",
+            "type": "sleep",
+            "state": "waiting",
+            "wait": {
+              "ms": 5
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "an empty name",
+      "body": {
+        "steps": [
+          {
+            "name": "",
+            "type": "run",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a name with a line break",
+      "body": {
+        "steps": [
+          {
+            "name": "a\nb",
+            "type": "run",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a negative counter",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "counter": -1,
+            "type": "run",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a branch path that is not one",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "branch": "pages",
+            "type": "run",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "the client may not say running",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "running",
+            "error": {
+              "message": "x"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "failed without an error",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "failed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a result and a reference",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "completed",
+            "result": 1,
+            "result_ref": {
+              "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+              "size": 5242880,
+              "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a result over 10 MB",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "completed",
+            "result_ref": {
+              "key": "values/0197a1b2-0000-7000-8000-000000000001/0197a1b2-0000-7000-8000-000000000002",
+              "size": 10485761,
+              "sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a negative sleep",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "sleep",
+            "state": "waiting",
+            "wait": {
+              "ms": -1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a sleep that is done already",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "sleep",
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a wait for two things",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "wait_for_event",
+            "state": "waiting",
+            "wait": {
+              "event": "k",
+              "ms": 5
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "an empty event key",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "wait_for_event",
+            "state": "waiting",
+            "wait": {
+              "event": ""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "an event key of 513 characters",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "wait_for_event",
+            "state": "waiting",
+            "wait": {
+              "event": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "an invoke of an agent",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "invoke",
+            "state": "waiting",
+            "wait": {
+              "invoke": {
+                "kind": "agent",
+                "slug": "x"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a select without branches",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "select",
+            "state": "waiting",
+            "branches": {}
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a race without its winner",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "race",
+            "state": "completed",
+            "result": 1
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "an all that did not fail",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "all",
+            "state": "completed",
+            "decided_by": "1"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a patch marker with a result",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "patched",
+            "state": "completed",
+            "result": false
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-request",
+      "name": "a retry policy that is a function",
+      "body": {
+        "steps": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "failed",
+            "error": {
+              "message": "x"
+            },
+            "retry": "(n) => n * 2"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "save-reply",
+      "name": "nothing saved and no error",
+      "body": {
+        "saved": []
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "an outcome that does not exist",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "step_failed",
+        "met": 1
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "two outcomes",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "completed",
+        "met": 1,
+        "blocked": ["bbc215fbf40cd1c8d85e03579ed7af54"]
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "completed without met",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "completed"
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "waiting on nothing",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "waiting",
+        "met": 1,
+        "blocked": []
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "blocked on a name in place of a key",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "waiting",
+        "met": 1,
+        "blocked": ["nap"]
+      }
+    },
+    {
+      "schema": "outcome",
+      "name": "failed without an error",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "failed",
+        "met": 1
+      }
+    },
+    {
+      "schema": "refusal",
+      "name": "version gone without the version that is there",
+      "body": {
+        "protocol": "1.0",
+        "refusal": "version_gone"
+      }
+    },
+    {
+      "schema": "register-request",
+      "name": "a code version with a space",
+      "body": {
+        "protocol": "1.0",
+        "code_version": "v 1",
+        "url": "https://shop.example.com/api/strait",
+        "workflows": [
+          {
+            "slug": "a"
+          }
+        ]
+      }
+    },
+    {
+      "schema": "register-request",
+      "name": "a short signing secret",
+      "body": {
+        "protocol": "1.0",
+        "code_version": "v1",
+        "url": "https://shop.example.com/api/strait",
+        "signing_secret": "short",
+        "workflows": [
+          {
+            "slug": "a"
+          }
+        ]
+      }
+    }
+  ]
+}

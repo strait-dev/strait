@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/approvals"
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 )
@@ -127,14 +128,14 @@ func hasJobRun(st StepRunState) bool { return st.JobRunID != "" }
 // approvalPending reports an approval step that is open: a step run that has
 // not started also shows waiting, so the pending approval row is the signal.
 func approvalPending(st StepRunState) bool {
-	return st.Status == domain.StepWaiting && st.Approval == string(domain.ApprovalStatusPending)
+	return st.Status == domain.StepWaiting && st.Approval == approvals.StatePending
 }
 
 func stepIs(status domain.StepRunStatus) func(StepRunState) bool {
 	return func(st StepRunState) bool { return st.Status == status }
 }
 
-func pipelineIs(status domain.WorkflowRunStatus) func(PipelineRunState) bool {
+func pipelineIs(status domain.PipelineRunStatus) func(PipelineRunState) bool {
 	return func(p PipelineRunState) bool { return p.Status == status }
 }
 

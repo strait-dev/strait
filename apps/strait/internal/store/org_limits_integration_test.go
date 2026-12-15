@@ -35,7 +35,7 @@ func seedOrgFixture(t *testing.T, ctx context.Context, owner *store.Queries) org
 			`INSERT INTO environments (project_id, name, slug) VALUES ($1, 'e', 'e')`,
 			`INSERT INTO log_drains (project_id, name, endpoint_url) VALUES ($1, 'd', 'https://example.com')`,
 			`INSERT INTO webhook_subscriptions (project_id, webhook_url, secret) VALUES ($1, 'https://example.com', 's')`,
-			`INSERT INTO workflows (project_id, name, slug, cron) VALUES ($1, 'w', 'w', '0 * * * *')`,
+			`INSERT INTO pipelines (project_id, name, slug, cron) VALUES ($1, 'w', 'w', '0 * * * *')`,
 		} {
 			_, err := testDB.Pool.Exec(ctx, insert, id)
 			require.NoError(t, err, insert)
@@ -78,7 +78,7 @@ func TestOrganizationLimitsSpanEveryProject(t *testing.T) {
 			}
 			n, err := q.CountCronJobsByOrg(ctx, f.orgID)
 			require.NoError(t, err)
-			assert.Equal(t, 2, n, "a cron job and a cron workflow")
+			assert.Equal(t, 2, n, "a cron job and a cron pipeline")
 			return nil
 		}))
 	})

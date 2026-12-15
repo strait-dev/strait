@@ -32,7 +32,8 @@ func deletedProject(ctx context.Context, t *testing.T, s *Stack, ago time.Durati
 	return id
 }
 
-// finishedPipeline runs a pipeline to the end and moves it ago into the past.
+// finishedPipeline runs a pipeline to the end and moves it ago into the past, with the job runs of its
+// steps, which are deleted before it.
 func finishedPipeline(ctx context.Context, t *testing.T, s *Stack, pipelineID, key string, ago time.Duration) string {
 	t.Helper()
 	id, err := s.TriggerPipeline(ctx, pipelineID, key)
@@ -41,10 +42,10 @@ func finishedPipeline(ctx context.Context, t *testing.T, s *Stack, pipelineID, k
 	require.NoError(t, err)
 	require.Equal(t, domain.WfStatusCompleted, done.Status, "pipeline run %s", key)
 	_, err = s.DB.Exec(ctx, `
-		UPDATE workflow_runs SET created_at = created_at - make_interval(secs => $2),
+		UPDATE runs SET created_at = created_at - make_interval(secs => $2),
 		       started_at = started_at - make_interval(secs => $2),
 		       finished_at = finished_at - make_interval(secs => $2)
-		WHERE id = $1`, id, ago.Seconds())
+		WHERE id = $1 OR id IN (SELECT job_run_id FROM pipeline_step_runs WHERE pipeline_run_id = $1)`, id, ago.Seconds())
 	require.NoError(t, err)
 	return id
 }
@@ -75,7 +76,6 @@ func TestEngineClockDayAhead(t *testing.T) {
 		require.NoError(t, waitUntil(ctx, midnight.Add(time.Second)))
 	}
 	env := maps.Clone(clockLeaseEnv)
-	env["WORKFLOW_RETENTION"] = "48h"
 	s, clocks := clockStackWith(ctx, t, env)
 
 	keptJob, err := s.CreateJob(ctx, JobSpec{Name: "day-ahead-retention"})
@@ -86,8 +86,8 @@ func TestEngineClockDayAhead(t *testing.T) {
 	require.NoError(t, err)
 	pipeline, err := s.CreatePipeline(ctx, PipelineSpec{Name: "day-ahead-pipeline"})
 	require.NoError(t, err)
-	youngPipeline := finishedPipeline(ctx, t, s, pipeline.ID, "day-young", 36*time.Hour)
-	oldPipeline := finishedPipeline(ctx, t, s, pipeline.ID, "day-old", 72*time.Hour)
+	youngPipeline := finishedPipeline(ctx, t, s, pipeline.ID, "day-young", 12*time.Hour)
+	oldPipeline := finishedPipeline(ctx, t, s, pipeline.ID, "day-old", 36*time.Hour)
 	youngProject := deletedProject(ctx, t, s, domain.ProjectReviveWindow-12*time.Hour)
 	oldProject := deletedProject(ctx, t, s, domain.ProjectReviveWindow+12*time.Hour)
 	require.NoError(t, sweepShortestRetention(ctx, s))
@@ -150,13 +150,13 @@ func TestEngineClockDayAhead(t *testing.T) {
 	var cronSince time.Time
 	require.NoError(t, s.DB.QueryRow(ctx, `SELECT now()`).Scan(&cronSince))
 
-	t.Run("DUR-091 DUR-103 run, workflow run and project retention keep what only the process clock calls old", func(t *testing.T) {
+	t.Run("DUR-091 DUR-103 run, pipeline run and project retention keep what only the process clock calls old", func(t *testing.T) {
 		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM runs WHERE id = $1`, old), "run retention never ran")
-		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM workflow_runs WHERE id = $1`, oldPipeline), "workflow retention never ran")
+		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM runs WHERE id = $1`, oldPipeline), "pipeline retention never ran")
 		require.NoError(t, sweepWaitGone(ctx, s, `SELECT count(*) FROM projects WHERE id = $1`, oldProject), "project purge never ran")
 		for what, row := range map[string][2]string{
 			"run finished 12 h ago, kept 1 day":                    {`SELECT count(*) FROM runs WHERE id = $1`, young},
-			"workflow run finished 36 h ago, kept 48 h":            {`SELECT count(*) FROM workflow_runs WHERE id = $1`, youngPipeline},
+			"pipeline run finished 12 h ago, kept 24 h":            {`SELECT count(*) FROM runs WHERE id = $1`, youngPipeline},
 			"project deleted 12 h short of the end of its revival": {`SELECT count(*) FROM projects WHERE id = $1`, youngProject},
 		} {
 			// The pass takes the older row first, so give it time to go on.

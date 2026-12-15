@@ -26,7 +26,7 @@ type Metrics struct {
 	ReaperRecordsDeleted    metric.Int64Counter
 	CronTriggers            metric.Int64Counter
 	PollerRunsQueued        metric.Int64Counter
-	WorkflowTriggers        metric.Int64Counter
+	PipelineTriggers        metric.Int64Counter
 	QueueDepth              metric.Int64ObservableGauge
 	ExecutionTraceDispatch  metric.Float64Histogram
 	ExecutionTraceQueueWait metric.Float64Histogram
@@ -53,9 +53,9 @@ type Metrics struct {
 
 	TriggerAdmissionGuard    metric.Int64Counter
 	TriggerDependencyGate    metric.Int64Counter
-	WorkflowDependencyWaits  metric.Int64Counter
-	WorkflowStepWaitDuration metric.Float64Histogram
-	WorkflowStalledRuns      metric.Int64Counter
+	PipelineDependencyWaits  metric.Int64Counter
+	PipelineStepWaitDuration metric.Float64Histogram
+	PipelineStalledRuns      metric.Int64Counter
 
 	// Worker pool gauges (reported via ObservePool callback).
 	PoolRunningWorkers metric.Int64ObservableGauge
@@ -282,13 +282,13 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create poller runs queued counter: %w", err)
 	}
 
-	workflowTriggers, err := meter.Int64Counter(
-		"strait_workflow_triggers_total",
-		metric.WithDescription("Total workflow trigger attempts by status"),
+	pipelineTriggers, err := meter.Int64Counter(
+		"strait_pipeline_triggers_total",
+		metric.WithDescription("Total pipeline trigger attempts by status"),
 		metric.WithUnit("1"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create workflow triggers counter: %w", err)
+		return nil, fmt.Errorf("create pipeline triggers counter: %w", err)
 	}
 
 	// Gauges have no unit: the Prometheus exporter adds _ratio to the name of a
@@ -468,13 +468,13 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create completion batch splits counter: %w", err)
 	}
 
-	workflowDependencyWaits, err := meter.Int64Counter(
-		"strait_workflow_dependency_waits_total",
+	pipelineDependencyWaits, err := meter.Int64Counter(
+		"strait_pipeline_dependency_waits_total",
 		metric.WithDescription("Total runs created in waiting state due to unsatisfied dependencies"),
 		metric.WithUnit("1"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create workflow dependency waits counter: %w", err)
+		return nil, fmt.Errorf("create pipeline dependency waits counter: %w", err)
 	}
 
 	triggerDependencyGate, err := meter.Int64Counter(
@@ -495,22 +495,22 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create trigger admission guard counter: %w", err)
 	}
 
-	workflowStepWaitDuration, err := meter.Float64Histogram(
-		"strait_workflow_step_wait_duration_seconds",
-		metric.WithDescription("Time a workflow step spent waiting before running"),
+	pipelineStepWaitDuration, err := meter.Float64Histogram(
+		"strait_pipeline_step_wait_duration_seconds",
+		metric.WithDescription("Time a pipeline step spent waiting before running"),
 		metric.WithUnit("s"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create workflow step wait duration histogram: %w", err)
+		return nil, fmt.Errorf("create pipeline step wait duration histogram: %w", err)
 	}
 
-	workflowStalledRuns, err := meter.Int64Counter(
-		"strait_workflow_stalled_runs_total",
-		metric.WithDescription("Total stalled workflow runs detected by reaper"),
+	pipelineStalledRuns, err := meter.Int64Counter(
+		"strait_pipeline_stalled_runs_total",
+		metric.WithDescription("Total stalled pipeline runs detected by reaper"),
 		metric.WithUnit("1"),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create workflow stalled runs counter: %w", err)
+		return nil, fmt.Errorf("create pipeline stalled runs counter: %w", err)
 	}
 
 	poolRunning, err := meter.Int64ObservableGauge(
@@ -825,7 +825,7 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		ReaperRecordsDeleted:        reaperRecordsDeleted,
 		CronTriggers:                cronTriggers,
 		PollerRunsQueued:            pollerRunsQueued,
-		WorkflowTriggers:            workflowTriggers,
+		PipelineTriggers:            pipelineTriggers,
 		QueueDepth:                  queueDepth,
 		ExecutionTraceDispatch:      executionTraceDispatch,
 		ExecutionTraceQueueWait:     executionTraceQueueWait,
@@ -847,9 +847,9 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		CompletionBatchSplits:       completionBatchSplits,
 		TriggerAdmissionGuard:       triggerAdmissionGuard,
 		TriggerDependencyGate:       triggerDependencyGate,
-		WorkflowDependencyWaits:     workflowDependencyWaits,
-		WorkflowStepWaitDuration:    workflowStepWaitDuration,
-		WorkflowStalledRuns:         workflowStalledRuns,
+		PipelineDependencyWaits:     pipelineDependencyWaits,
+		PipelineStepWaitDuration:    pipelineStepWaitDuration,
+		PipelineStalledRuns:         pipelineStalledRuns,
 		PoolRunningWorkers:          poolRunning,
 		PoolWaitingTasks:            poolWaiting,
 		PoolSubmittedTasks:          poolSubmitted,

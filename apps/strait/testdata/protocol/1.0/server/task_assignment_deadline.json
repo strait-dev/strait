@@ -1,0 +1,18 @@
+{
+  "taskAssignment": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "jobSlug": "send-receipt",
+    "queue": "default",
+    "payloadJson": "eyJvcmRlcl9pZCI6Im9yZF8xMjMifQ==",
+    "timeoutMs": "300000",
+    "runTokenJwt": "example-run-token",
+    "metadata": {
+      "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    },
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "attempt": 1,
+    "idempotencyKey": "example-idempotency-key",
+    "claimGeneration": "3",
+    "deadline": "2030-01-02T03:04:05.678Z"
+  }
+}

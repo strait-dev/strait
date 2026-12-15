@@ -32,7 +32,7 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 | `waiting` | The run is held on an external event or on child runs, or is snoozed until Strait can call your endpoint again. |
 | `paused` | The run is paused by an operator. |
 | `completed` | The work finished successfully. |
-| `failed` | The run failed without being dead-lettered, for example because your code called the SDK `fail` endpoint. |
+| `failed` | The run failed without being dead-lettered, for example because your code answered a [typed error](/concepts/retry-strategies#typed-errors) that is not retried, or called the SDK `fail` endpoint. |
 | `timed_out` | The run timeout passed, or an awaited event did not arrive in time. |
 | `expired` | The run did not start before its start deadline. |
 | `canceled` | The run was canceled before completion. |
@@ -45,6 +45,8 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 | Attempt timeout | `timeout_secs` on the job; a trigger can shorten it | One call to your endpoint or worker; the most is 24 hours. A timed-out attempt is retried like any other failure. |
 | Run timeout | `run_timeout_secs` on the job or the trigger | The whole run, retries and waits included. `0` means no limit; the most is 30 days. The run ends `timed_out`. |
 | Start deadline | `ttl_secs` on the trigger | How long the run may wait for its first start, counted from when it is queued. A delayed run is queued at its `scheduled_at`, or later if Strait was down then, and has the whole time from there. So does a run that waited for its job dependencies. The run ends `expired`. Defaults to the job's attempt timeout plus 60 seconds. |
+
+Every call carries the time it must be over in the `Strait-Deadline` header, or in `deadline` of a worker assignment. A run whose timeout passes before Strait sends the call is not sent, and ends `timed_out`.
 
 When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored. When workers connect to a separate `gateway` process, it shows up within about 40 seconds by default. A worker result for a run that ended any other way is ignored. So is one for a call the run has moved on from: the run was retried, or paused and resumed, before the result arrived. The run's [timeline](#run-timeline) then gets a `worker_result_ignored` event, whose `data` names the `attempt` and the `assignment_id`. The `strait_worker_late_results_total` metric counts the results that came after the run ended, by the state it ended in.
 
@@ -61,6 +63,8 @@ creates the next run of a chain.
   last child it awaits ends, however it ends: completed, failed, canceled, timed out, or dead
   lettered. A child spawned without `await_completion` does not hold the run back, and neither do
   the runs a child spawns. A run that also waits for an event stays `waiting`.
+- A spawned run cannot outlive its parent. It ends at the earlier of its own run timeout and that of the
+  run that spawned it. A run started with `continue` has only its own.
 - A run starts at most `max_child_runs` runs (default 1000), spawned and continued together. The
   next call answers `409` with the reason `child_limit`. A run that retention has since deleted
   still counts.
@@ -79,7 +83,7 @@ A `failed` or `dead_letter` run has a `failure_reason`. No other run has one.
 | Reason | Meaning |
 |---|---|
 | `job_error` | Your endpoint or worker failed: a `5xx`, `408`, `425`, or `429` answer, an attempt that ran out of time, or a reported failure. |
-| `non_retryable` | Another attempt cannot help: a `3xx` or other `4xx` answer, a target address that is not allowed, or a [worker output that Strait refuses](/reference/worker-protocol#outputs). Strait does not retry it. |
+| `non_retryable` | Another attempt cannot help: a `3xx` or other `4xx` answer, a target address that is not allowed, a [worker output that Strait refuses](/reference/worker-protocol#outputs), or a [typed error](/concepts/retry-strategies#typed-errors) with `retry` set to `false`. Strait does not retry it. |
 | `unreachable` | The endpoint could not be reached. |
 | `crash` | The attempt stopped without an answer, for example because a worker lost its heartbeat or reported the task as `abandoned` when it reconnected. |
 | `system_error` | Strait could not run the attempt. |

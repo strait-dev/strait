@@ -20,8 +20,8 @@ type leakyStore struct {
 	*APIStoreMock
 
 	job      *domain.Job
-	workflow *domain.Workflow
-	run      *domain.WorkflowRun
+	pipeline *domain.Pipeline
+	run      *domain.PipelineRun
 	jobRun   *domain.JobRun
 	err      error
 }
@@ -30,11 +30,11 @@ func (s *leakyStore) GetJobScoped(context.Context, store.TenantScope, string) (*
 	return s.job, s.err
 }
 
-func (s *leakyStore) GetWorkflowScoped(context.Context, store.ProjectScope, string) (*domain.Workflow, error) {
-	return s.workflow, s.err
+func (s *leakyStore) GetPipelineScoped(context.Context, store.ProjectScope, string) (*domain.Pipeline, error) {
+	return s.pipeline, s.err
 }
 
-func (s *leakyStore) GetWorkflowRunScoped(context.Context, store.ProjectScope, string) (*domain.WorkflowRun, error) {
+func (s *leakyStore) GetPipelineRunScoped(context.Context, store.ProjectScope, string) (*domain.PipelineRun, error) {
 	return s.run, s.err
 }
 
@@ -124,65 +124,65 @@ func TestOwnedJobRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 	})
 }
 
-func TestOwnedWorkflowRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
+func TestOwnedPipelineRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 	t.Parallel()
-	theirs := &domain.Workflow{ID: "workflow-1", ProjectID: "proj-b"}
+	theirs := &domain.Pipeline{ID: "pipeline-1", ProjectID: "proj-b"}
 
-	for name, row := range map[string]*domain.Workflow{
-		"ACC-188 a workflow of another project":             theirs,
+	for name, row := range map[string]*domain.Pipeline{
+		"ACC-188 a pipeline of another project":             theirs,
 		"ACC-188 a read that answered nothing and no error": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, workflow: row}, &mockQueue{}, nil)
+			srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, pipeline: row}, &mockQueue{}, nil)
 
-			wf, err := srv.ownedWorkflow(callerOf("proj-a", ""), "workflow-1")
+			wf, err := srv.ownedPipeline(callerOf("proj-a", ""), "pipeline-1")
 
 			assert.Nil(t, wf)
-			assertRefusal(t, err, http.StatusNotFound, "workflow not found")
+			assertRefusal(t, err, http.StatusNotFound, "pipeline not found")
 		})
 	}
 
-	t.Run("ACC-188 the caller's own workflow, whatever its environment", func(t *testing.T) {
+	t.Run("ACC-188 the caller's own pipeline, whatever its environment", func(t *testing.T) {
 		t.Parallel()
-		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, workflow: theirs}, &mockQueue{}, nil)
+		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, pipeline: theirs}, &mockQueue{}, nil)
 
-		wf, err := srv.ownedWorkflow(callerOf("proj-b", "env-staging"), "workflow-1")
+		wf, err := srv.ownedPipeline(callerOf("proj-b", "env-staging"), "pipeline-1")
 
 		require.NoError(t, err)
 		assert.Equal(t, theirs, wf)
 	})
 }
 
-func TestOwnedWorkflowRunRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
+func TestOwnedPipelineRunRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 	t.Parallel()
-	theirs := &domain.WorkflowRun{ID: "run-1", ProjectID: "proj-b"}
+	theirs := &domain.PipelineRun{ID: "run-1", ProjectID: "proj-b"}
 
-	for name, row := range map[string]*domain.WorkflowRun{
-		"ACC-189 a workflow run of another project":         theirs,
+	for name, row := range map[string]*domain.PipelineRun{
+		"ACC-189 a pipeline run of another project":         theirs,
 		"ACC-189 a read that answered nothing and no error": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, run: row}, &mockQueue{}, nil)
 
-			for _, load := range []func(context.Context, string) (*domain.WorkflowRun, error){srv.ownedWorkflowRun, srv.ownedWorkflowRunToAct} {
+			for _, load := range []func(context.Context, string) (*domain.PipelineRun, error){srv.ownedPipelineRun, srv.ownedPipelineRunToAct} {
 				run, err := load(callerOf("proj-a", ""), "run-1")
 				assert.Nil(t, run)
-				assertRefusal(t, err, http.StatusNotFound, "workflow run not found")
+				assertRefusal(t, err, http.StatusNotFound, "pipeline run not found")
 			}
 			// A read of its own, as the status read model is, is checked the same way.
-			_, err := findWorkflowRunWith(callerOf("proj-a", ""), "run-1",
-				func(context.Context, string) (*domain.WorkflowRun, error) { return row, nil })
-			assert.ErrorIs(t, err, store.ErrWorkflowRunNotFound)
+			_, err := findPipelineRunWith(callerOf("proj-a", ""), "run-1",
+				func(context.Context, string) (*domain.PipelineRun, error) { return row, nil })
+			assert.ErrorIs(t, err, store.ErrPipelineRunNotFound)
 		})
 	}
 
-	t.Run("ACC-189 the caller's own workflow run", func(t *testing.T) {
+	t.Run("ACC-189 the caller's own pipeline run", func(t *testing.T) {
 		t.Parallel()
 		srv := newTestServer(t, &leakyStore{APIStoreMock: &APIStoreMock{}, run: theirs}, &mockQueue{}, nil)
 
-		run, err := srv.ownedWorkflowRunToAct(callerOf("proj-b", ""), "run-1")
+		run, err := srv.ownedPipelineRunToAct(callerOf("proj-b", ""), "run-1")
 
 		require.NoError(t, err)
 		assert.Equal(t, theirs, run)
@@ -317,26 +317,26 @@ func TestOwnedEventTriggerRefusesWhatTheCallerDoesNotOwn(t *testing.T) {
 	t.Parallel()
 	trigger := &domain.EventTrigger{ID: "evt-1", EventKey: "order", ProjectID: "proj-a", EnvironmentID: "env-staging"}
 	srv := newTestServer(t, &APIStoreMock{
-		GetEventTriggerByEventKeyForProjectFunc: func(context.Context, string, string) (*domain.EventTrigger, error) {
+		ListWaitsOfKeyScopedFunc: waitsOfKey(func(context.Context, string, string) (*domain.EventTrigger, error) {
 			return trigger, nil
-		},
+		}),
 	}, &mockQueue{}, nil)
 
 	t.Run("ACC-196 an event trigger of another project or environment", func(t *testing.T) {
 		t.Parallel()
 		for _, caller := range []context.Context{callerOf("proj-b", ""), callerOf("proj-a", "env-production")} {
-			got, err := srv.ownedEventTrigger(caller, "order", "test.project_match", "test")
+			got, err := srv.ownedEventTrigger(caller, "order", "", "test.project_match", "test")
 
 			assert.Nil(t, got)
 			assertRefusal(t, err, http.StatusNotFound, "event trigger not found")
 		}
-		got, err := srv.ownedEventTrigger(callerOf("proj-a", "env-staging"), "order", "test.project_match", "test")
+		got, err := srv.ownedEventTrigger(callerOf("proj-a", "env-staging"), "order", "", "test.project_match", "test")
 		require.NoError(t, err)
 		assert.Equal(t, trigger, got)
 	})
 	t.Run("ACC-196 a caller with no project that is not internal", func(t *testing.T) {
 		t.Parallel()
-		_, err := srv.ownedEventTrigger(callerOf("", ""), "order", "test.project_match", "test")
+		_, err := srv.ownedEventTrigger(callerOf("", ""), "order", "", "test.project_match", "test")
 
 		assertRefusal(t, err, http.StatusBadRequest, "project context is required -- authenticate with an API key")
 	})

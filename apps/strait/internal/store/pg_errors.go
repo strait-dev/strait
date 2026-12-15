@@ -16,14 +16,13 @@ const (
 // error. Each name is the index in the migrations; a violation of any other
 // index is left to the API's generic answer.
 const (
-	workflowCanaryActiveIndex = "idx_canary_deployments_active_workflow"      // ErrCanaryAlreadyActive
-	jobCanaryActiveIndex      = "idx_canary_deployments_active_job"           // ErrCanaryAlreadyActive
-	environmentSlugIndex      = "environments_project_id_slug_key"            // ErrEnvironmentSlugTaken
-	eventKeyUniqueIndex       = "idx_event_triggers_project_event_key_unique" // ErrEventKeyConflict
-	jobSlugUniqueIndex        = "jobs_project_id_slug_key"                    // ErrJobSlugConflict
-	oidcMappingUniqueIndex    = "oidc_claim_mappings_claim_key"               // ErrOIDCMappingExists
-	projectSlugLiveIndex      = "idx_projects_org_slug_live"                  // ErrProjectSlugTaken
-	secretNameUniqueIndex     = "secrets_scope_name_key"                      // ErrJobSecretExists
+	pipelineCanaryActiveIndex = "idx_canary_deployments_active_pipeline" // ErrCanaryAlreadyActive
+	jobCanaryActiveIndex      = "idx_canary_deployments_active_job"      // ErrCanaryAlreadyActive
+	environmentSlugIndex      = "environments_project_id_slug_key"       // ErrEnvironmentSlugTaken
+	jobSlugUniqueIndex        = "jobs_project_id_slug_key"               // ErrJobSlugConflict
+	oidcMappingUniqueIndex    = "oidc_claim_mappings_claim_key"          // ErrOIDCMappingExists
+	projectSlugLiveIndex      = "idx_projects_org_slug_live"             // ErrProjectSlugTaken
+	secretNameUniqueIndex     = "secrets_scope_name_key"                 // ErrJobSecretExists
 )
 
 // sentinelError is a sentinel the store reports for a statement the database

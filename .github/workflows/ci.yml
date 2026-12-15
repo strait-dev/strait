@@ -38,8 +38,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # GitHub runs 20 jobs at once and, in practice, starts them in this order. A full
-# run has 23 after the plan, so the long suites come first, and three of the four
-# fast checks are the ones that wait for a runner.
+# run has 25 after the plan, so the long suites come first, and the models and the
+# four fast checks are the ones that wait for a runner.
 
 jobs:
   plan:
@@ -147,6 +147,13 @@ jobs:
     with:
       mode: integration
       shards: ${{ toJSON(fromJSON(needs.plan.outputs.plan).integration) }}
+
+  # Every model of specs/: also on a pull request that changes one or code it
+  # names.
+  specs:
+    needs: plan
+    if: ${{ fromJSON(needs.plan.outputs.plan).run['specs'] }}
+    uses: $/.github/workflows/specs.yml
 
   # Fast checks.
 
@@ -282,6 +289,7 @@ jobs:
       - crash
       - load
       - fuzz
+      - specs
       - cache
     # always(): a skipped required check counts as passed.
     if: ${{ always() }}

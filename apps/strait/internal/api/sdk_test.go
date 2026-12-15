@@ -620,6 +620,8 @@ func TestHandleSDKComplete_WithResult(t *testing.T) {
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
+	callbacks := &terminalRunRecorder{}
+	srv.pipelineCallback = callbacks
 
 	w := httptest.NewRecorder()
 	r := sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-123/complete", "run-123", `{"result":{"ok":true}}`)
@@ -627,6 +629,8 @@ func TestHandleSDKComplete_WithResult(t *testing.T) {
 	srv.ServeHTTP(w, r)
 	require.Equal(t, http.StatusOK,
 		w.Code)
+	require.Len(t, callbacks.results, 1)
+	require.JSONEq(t, `{"ok":true}`, string(callbacks.results[0]), "the next step of a pipeline reads the result from this run")
 }
 
 func TestHandleSDKComplete_RunNotFound(t *testing.T) {

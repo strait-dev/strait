@@ -100,18 +100,18 @@ func TestEverySpellingPostgresReadsIsCanonical(t *testing.T) {
 		})
 	}
 
-	t.Run("REST-296 a workflow running itself as a sub-workflow is refused in any spelling", func(t *testing.T) {
-		rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+	t.Run("REST-296 a pipeline running itself as a sub-pipeline is refused in any spelling", func(t *testing.T) {
+		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 			`","name":"self","slug":"self","steps":[{"step_ref":"work","step_type":"job","job_id":"`+job.ID+`"}]}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		workflowID := jsonField(t, rec.Body.String(), "id")
+		pipelineID := jsonField(t, rec.Body.String(), "id")
 
 		for name, spell := range spellings {
-			rec = api.internal(http.MethodPatch, "/v1/workflows/"+workflowID, projectID,
-				`{"steps":[{"step_ref":"work","step_type":"sub_workflow","sub_workflow_id":"`+spell(workflowID)+`"}]}`)
+			rec = api.internal(http.MethodPatch, "/v1/pipelines/"+pipelineID, projectID,
+				`{"steps":[{"step_ref":"work","step_type":"sub_pipeline","sub_pipeline_id":"`+spell(pipelineID)+`"}]}`)
 
 			assert.Equal(t, http.StatusBadRequest, rec.Code, "%s: %s", name, rec.Body.String())
-			assert.Contains(t, rec.Body.String(), "cannot run its own workflow", name)
+			assert.Contains(t, rec.Body.String(), "cannot run its own pipeline", name)
 		}
 	})
 

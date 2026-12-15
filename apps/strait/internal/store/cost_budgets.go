@@ -261,11 +261,13 @@ func (q *Queries) CostBudgetsForRun(ctx context.Context, scope ProjectScope, run
 		return "", domain.CostBudgetSet{}, fmt.Errorf("cost budgets for run: %w", err)
 	}
 	batch := &pgx.Batch{}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	batch.Queue(`SELECT `+costBudgetColumns+` FROM cost_budgets b WHERE
 		(b.project_id = $1 AND (b.scope_kind = 'project' OR (b.scope_kind = 'job' AND b.scope_id = (
 			SELECT u.definition_id FROM runs u WHERE u.project_id = $1 AND u.id = NULLIF($2, '')::uuid))))
 		OR b.org_id = (SELECT p.org_id FROM projects p WHERE p.id = $1)
 		ORDER BY b.id`, projectID, runID)
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	batch.Queue(`
 		SELECT COALESCE(p.org_id::text, ''), COALESCE(s.timezone, ''), COALESCE(o.timezone, ''),
 		       COALESCE((SELECT u.definition_id::text FROM runs u WHERE u.project_id = $1 AND u.id = NULLIF($2, '')::uuid), ''),

@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/register-request.json",
+  "title": "Register workflows and a code version: POST /v1/workflows/register",
+  "type": "object",
+  "required": ["protocol", "code_version", "url", "workflows"],
+  "properties": {
+    "protocol": {
+      "$ref": "definitions.json#/$defs/protocol"
+    },
+    "code_version": {
+      "$ref": "definitions.json#/$defs/codeVersion"
+    },
+    "sdk": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "url": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^https?://",
+      "description": "Where serve() answers."
+    },
+    "signing_secret": {
+      "type": "string",
+      "minLength": 32,
+      "maxLength": 4096
+    },
+    "activate": {
+      "type": "boolean",
+      "description": "Make a known code version current again, for a rollback. Absent means false."
+    },
+    "workflows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "required": ["slug"],
+        "properties": {
+          "slug": {
+            "$ref": "definitions.json#/$defs/slug"
+          },
+          "name": {
+            "$ref": "definitions.json#/$defs/name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "input_schema": {
+            "type": "object"
+          },
+          "retry": {
+            "$ref": "definitions.json#/$defs/retryPolicy"
+          },
+          "budget_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 86400000
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 86400000
+          },
+          "run_timeout_ms": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 2592000000
+          }
+        }
+      }
+    }
+  }
+}

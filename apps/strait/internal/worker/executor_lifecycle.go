@@ -246,7 +246,7 @@ func (e *Executor) Shutdown(ctx context.Context) error {
 	case <-e.done:
 	}
 
-	if err := e.awaitShutdown(ctx, e.callbackWG.Wait, "timed out waiting for in-flight workflow callbacks"); err != nil {
+	if err := e.awaitShutdown(ctx, e.callbackWG.Wait, "timed out waiting for in-flight pipeline callbacks"); err != nil {
 		return err
 	}
 	// Wait for any in-flight run cost records.

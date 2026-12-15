@@ -8,7 +8,7 @@ package queue
 // granted with copyright and permission notices retained; those portions are
 // provided "AS IS" without warranty.
 // Strait uses PgQue as its PostgreSQL ready-event log; Strait owns run state,
-// execution ownership, retries, workflows, workers, observability, and APIs.
+// execution ownership, retries, pipelines, workers, observability, and APIs.
 
 import (
 	"context"

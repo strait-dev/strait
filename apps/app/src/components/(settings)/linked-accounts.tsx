@@ -25,7 +25,7 @@ import {
   useUnlinkAccount,
 } from "@/hooks/auth/use-account";
 import { authClient } from "@/lib/auth-client";
-import { GlobeIcon, WorkflowIcon } from "@/lib/icons";
+import { GlobeIcon, PipelineIcon } from "@/lib/icons";
 import { captureException } from "@/lib/sentry";
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -37,7 +37,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 const LINKABLE_PROVIDERS = ["google", "github"] as const;
 const PROVIDER_ICONS = {
   google: GlobeIcon,
-  github: WorkflowIcon,
+  github: PipelineIcon,
 } as const;
 
 const LinkedAccounts = () => {

@@ -102,8 +102,10 @@ func (s *Server) dryRunJob(ctx context.Context, jobID string, req TriggerRequest
 	if err := validateRunCreationJobID(jobID); err != nil {
 		return nil, err
 	}
-	if err := validatePayloadSize(req.Payload); err != nil {
-		return nil, err
+	if largePayloadOf(ctx, 0) == nil {
+		if err := validatePayloadSize(req.Payload); err != nil {
+			return nil, err
+		}
 	}
 
 	job, err := s.tenantJob(ctx, jobID)
@@ -189,11 +191,7 @@ func (s *Server) validateDryRunJobRateLimit(ctx context.Context, job *domain.Job
 
 func (s *Server) dryRunValidationWarnings(ctx context.Context, job *domain.Job, payload json.RawMessage) ([]string, error) {
 	warnings := []string{}
-	if job.DedupWindowSecs <= 0 {
-		return warnings, nil
-	}
-	since := time.Now().Add(-time.Duration(job.DedupWindowSecs) * time.Second)
-	existingRun, err := s.runIntakeStore().FindRecentRunByPayload(ctx, job.ID, payload, since)
+	existingRun, err := s.findRecentDeduplicatedRun(ctx, job, payload)
 	if err != nil {
 		return nil, fmt.Errorf("evaluate payload deduplication: %w", err)
 	}

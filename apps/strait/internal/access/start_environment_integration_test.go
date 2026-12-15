@@ -14,7 +14,7 @@ import (
 )
 
 // The check reads the stored steps the engine runs from, so it sees the
-// compensation and sub-workflow references of a version, and the real
+// compensation and sub-pipeline references of a version, and the real
 // not-found answers.
 func TestStoredStartEnvironment_ACC154_ACC159(t *testing.T) {
 	f := newAccessFixture(t)
@@ -38,40 +38,30 @@ func TestStoredStartEnvironment_ACC154_ACC159(t *testing.T) {
 	}
 	local, remote := job("local", here), job("remote", there)
 
-	workflow := func(slug string, step domain.WorkflowStep) string {
-		wf := &domain.Workflow{ProjectID: project.ID, Name: slug, Slug: slug, Enabled: true, Version: 1}
-		require.NoError(t, f.q.CreateWorkflow(ctx, wf))
-		step.WorkflowID, step.StepRef, step.DependsOn = wf.ID, "run", []string{}
-		require.NoError(t, f.q.CreateWorkflowStep(ctx, &step))
-		require.NoError(t, f.q.CreateWorkflowVersionSnapshot(ctx, wf.ID, 1))
+	pipeline := func(slug string, step domain.PipelineStep) string {
+		wf := &domain.Pipeline{ProjectID: project.ID, Name: slug, Slug: slug, Enabled: true, Version: 1}
+		require.NoError(t, f.q.CreatePipeline(ctx, wf))
+		step.PipelineID, step.StepRef, step.DependsOn = wf.ID, "run", []string{}
+		require.NoError(t, testutil.AddPipelineStep(ctx, f.q, &step))
 		return wf.ID
 	}
-	inside := workflow("inside", domain.WorkflowStep{JobID: local})
-	outside := workflow("outside", domain.WorkflowStep{JobID: remote})
-	compensates := workflow("compensates", domain.WorkflowStep{JobID: local, CompensationJobID: remote})
-	nests := workflow("nests", domain.WorkflowStep{StepType: domain.WorkflowStepTypeSubWorkflow, SubWorkflowID: outside})
+	inside := pipeline("inside", domain.PipelineStep{JobID: local})
+	outside := pipeline("outside", domain.PipelineStep{JobID: remote})
+	compensates := pipeline("compensates", domain.PipelineStep{JobID: local, CompensationJobID: remote})
+	nests := pipeline("nests", domain.PipelineStep{StepType: domain.PipelineStepTypeSubPipeline, SubPipelineID: outside})
 
 	targets := access.StartTargets{Store: f.q}
 	key := access.Actor{Kind: access.KindAPIKey, ProjectID: project.ID, EnvironmentID: here}
 
 	require.NoError(t, targets.CheckEnvironment(ctx, key, "job", local))
-	require.NoError(t, targets.CheckEnvironment(ctx, key, "workflow", inside))
+	require.NoError(t, targets.CheckEnvironment(ctx, key, "pipeline", inside))
 	require.NoError(t, targets.CheckRunEnvironment(ctx, key, inside, 1))
 
-	for name, id := range map[string]string{"another environment": outside, "compensation": compensates, "sub-workflow": nests} {
-		require.ErrorIs(t, targets.CheckEnvironment(ctx, key, "workflow", id), access.ErrForbidden, name)
+	for name, id := range map[string]string{"another environment": outside, "compensation": compensates, "sub-pipeline": nests} {
+		require.ErrorIs(t, targets.CheckEnvironment(ctx, key, "pipeline", id), access.ErrForbidden, name)
 		require.ErrorIs(t, targets.CheckRunEnvironment(ctx, key, id, 1), access.ErrForbidden, name)
 	}
-	chain := func(job domain.Job) error {
-		job.ProjectID = project.ID
-		return targets.CheckChainEnvironment(ctx, key, &job)
-	}
-	require.NoError(t, chain(domain.Job{OnCompleteTriggerJob: "local", OnFailureTriggerWorkflow: "inside"}))
-	require.ErrorIs(t, chain(domain.Job{OnCompleteTriggerJob: "remote"}), access.ErrForbidden)
-	require.ErrorIs(t, chain(domain.Job{OnCompleteTriggerWorkflow: "outside"}), access.ErrForbidden)
-	require.ErrorIs(t, chain(domain.Job{OnFailureTriggerJob: "no-such-slug"}), access.ErrForbidden)
-	require.ErrorIs(t, chain(domain.Job{OnFailureTriggerWorkflow: "no-such-slug"}), access.ErrForbidden)
 
 	require.ErrorIs(t, targets.CheckEnvironment(ctx, key, "job", testutil.ID("no-such-job")), access.ErrForbidden)
-	assert.ErrorIs(t, targets.CheckEnvironment(ctx, key, "workflow", testutil.ID("no-such-workflow")), access.ErrForbidden)
+	assert.ErrorIs(t, targets.CheckEnvironment(ctx, key, "pipeline", testutil.ID("no-such-pipeline")), access.ErrForbidden)
 }

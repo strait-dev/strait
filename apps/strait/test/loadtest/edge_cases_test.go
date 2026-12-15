@@ -21,7 +21,7 @@ func TestEdge_NotFoundResponses(t *testing.T) {
 	notFoundPaths := []string{
 		"/v1/jobs/" + testutil.ID("nonexistent-job-id") + "/",
 		"/v1/runs/" + testutil.ID("nonexistent-run-id") + "/",
-		"/v1/workflows/" + testutil.ID("nonexistent-wf-id") + "/",
+		"/v1/pipelines/" + testutil.ID("nonexistent-wf-id") + "/",
 		"/v1/environments/" + testutil.ID("nonexistent-env-id") + "/",
 		"/v1/job-groups/" + testutil.ID("nonexistent-group-id") + "/",
 		"/v1/roles/" + testutil.ID("nonexistent-role-id"),
@@ -57,7 +57,7 @@ func TestEdge_UnauthenticatedRequests(t *testing.T) {
 	unauthPaths := []string{
 		"/v1/jobs/",
 		"/v1/runs/",
-		"/v1/workflows/",
+		"/v1/pipelines/",
 		"/v1/roles",
 		"/v1/stats",
 		"/v1/secrets/",
@@ -138,7 +138,7 @@ func TestEdge_ValidationErrors(t *testing.T) {
 		{"POST", "/v1/jobs/", `{"name":"no-slug"}`},
 		// No endpoint_url.
 		{"POST", "/v1/jobs/", fmt.Sprintf(`{"project_id":%q,"name":"n","slug":"s"}`, projectID)},
-		{"POST", "/v1/workflows/", `{}`},
+		{"POST", "/v1/pipelines/", `{}`},
 		{"POST", "/v1/roles", `{}`},
 		{"POST", "/v1/environments/", `{}`},
 		{"POST", "/v1/job-groups/", `{}`},
@@ -229,7 +229,7 @@ func TestEdge_EmptyBody(t *testing.T) {
 
 	emptyPaths := []string{
 		"/v1/jobs/",
-		"/v1/workflows/",
+		"/v1/pipelines/",
 		"/v1/roles",
 		"/v1/environments/",
 		"/v1/job-groups/",

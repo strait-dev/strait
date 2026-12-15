@@ -30,6 +30,8 @@ func (q *Queries) QueuedRunsUpTo(ctx context.Context, limit int64) (int64, error
 
 	// The running runs among the active ones are taken off, so as many more are read. The state is a
 	// literal so the partial index on unfinished runs applies.
+	//
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	const query = `
 		WITH running AS (SELECT count(*) AS runs FROM ` + RunningRunsSQL + `)
 		SELECT (SELECT count(*) FROM (
@@ -68,6 +70,7 @@ func (q *Queries) GetQueueStatsScoped(ctx context.Context, scope TenantScope) (*
 // with its conditions, of the running ones among them. The states are literals so the partial index
 // on unfinished runs applies.
 func (q *Queries) queueStats(ctx context.Context, conditions, running string, args ...any) (*QueueStats, error) {
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 		SELECT unfinished.active - running.runs AS queued, running.runs, unfinished.scheduled
 		FROM (

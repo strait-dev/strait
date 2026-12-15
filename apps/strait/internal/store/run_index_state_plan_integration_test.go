@@ -4,6 +4,8 @@ package store_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -169,7 +171,24 @@ func TestRunStateQueriesUseTheirIndex(t *testing.T) {
 		{"DB-157 finished runs past retention", func() error {
 			_, err := q.DeleteRetainedRuns(ctx, scope, store.RunRetentionCutoffs{Finished: past, DeadLetter: past}, 50)
 			return err
-		}, []string{"idx_runs_finished"}, ""},
+		}, []string{"idx_runs_finished", "runs_pkey"}, ""},
+		{"DB-157 finished pipeline runs past retention", func() error {
+			_, err := q.DeleteRetainedPipelineRuns(ctx, scope, past, 50)
+			return err
+		}, []string{"idx_runs_pipeline_finished", "idx_runs_parent", "runs_pkey"}, ""},
+
+		// A dispatch makes the first read for each job run of a step, and the second gives a step the
+		// outputs of the ones before it. Neither may reach its pipeline run through the runs of the project.
+		{"DB-157 step run of a project", func() error {
+			if _, err := q.GetPipelineStepRunScoped(ctx, scope, newID()); !errors.Is(err, store.ErrPipelineStepRunNotFound) {
+				return fmt.Errorf("read a step run that does not exist: %w", err)
+			}
+			return nil
+		}, []string{byID}, ""},
+		{"DB-157 step outputs of a project", func() error {
+			_, err := q.GetStepOutputsScoped(ctx, scope, newID(), []string{"a"})
+			return err
+		}, []string{byID}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tracer.take()

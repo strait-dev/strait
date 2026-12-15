@@ -1,6 +1,9 @@
 package workers
 
 import (
+	"encoding/json"
+	"log/slog"
+
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
@@ -17,6 +20,30 @@ func endedStatus(status string, reason workerv1.FailureReason) string {
 		return workertask.StatusRefused
 	}
 	return status
+}
+
+// declareError gives a failed result the status and the stored form of the error its handler declared. An
+// error that cannot be read declares nothing, and the result stays what its failure reason makes it.
+func declareError(tr *workerv1.TaskResult) {
+	sent := tr.GetDeclaredError()
+	if sent == nil {
+		return
+	}
+	declared, err := domain.NewDeclaredError(domain.DeclaredError{
+		Type: sent.GetType(), Message: sent.GetMessage(), Retry: sent.Retry,
+		RetryAfterMs: sent.GetRetryAfterMs(), Data: sent.GetDataJson(),
+	})
+	if err != nil || declared == nil {
+		slog.Warn("grpc task result: unreadable declared error", "run_id", tr.GetRunId(), fieldError, err)
+		return
+	}
+	encoded, err := json.Marshal(declared)
+	if err != nil {
+		slog.Warn("grpc task result: declared error not encoded", "run_id", tr.GetRunId(), fieldError, err)
+		return
+	}
+	tr.Status, tr.OutputJson = workertask.StatusDeclared, encoded
+	tr.ErrorMessage = truncateWithMarker(declared.Error(), maxErrorMsgBytes)
 }
 
 // unstorableStatus returns the status of a result whose values the database refuses. Only its text is

@@ -1,0 +1,20 @@
+{
+  "connected": {
+    "protocolVersion": "1.0",
+    "workflows": [
+      {
+        "slug": "checkout",
+        "workflowId": "wf_01h455vb4pex5vsknk084sn02q",
+        "status": "created",
+        "current": true
+      },
+      {
+        "slug": "refund",
+        "error": {
+          "code": "code_version_conflict",
+          "message": "another definition has this code version"
+        }
+      }
+    ]
+  }
+}

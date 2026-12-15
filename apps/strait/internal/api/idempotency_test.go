@@ -2349,25 +2349,33 @@ func TestIdempotency_BulkSameKeyTwiceInOneRequest(t *testing.T) {
 	}
 }
 
-// Workflow trigger does not support idempotency.
+// Pipeline trigger does not support idempotency.
 
-// mockWorkflowEngineForIdem implements WorkflowTrigger for testing.
-type mockWorkflowEngineForIdem struct {
-	triggerFn func(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride) (*domain.WorkflowRun, error)
+// mockPipelineEngineForIdem implements PipelineTrigger for testing.
+type mockPipelineEngineForIdem struct {
+	triggerFn func(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride) (*domain.PipelineRun, error)
 }
 
-func (m *mockWorkflowEngineForIdem) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
+func (m *mockPipelineEngineForIdem) TriggerPipeline(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
 	if m.triggerFn != nil {
-		return m.triggerFn(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides)
+		return m.triggerFn(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides)
 	}
 	return nil, nil
 }
 
-func (m *mockWorkflowEngineForIdem) RetryWorkflowRun(_ context.Context, _ string) (*domain.WorkflowRun, error) {
+func (m *mockPipelineEngineForIdem) RetryPipelineRun(_ context.Context, _ string) (*domain.PipelineRun, error) {
 	return nil, nil
 }
 
-func newTestServerWithWorkflowEngine(t *testing.T, s APIStore, q *mockQueue, wf WorkflowTrigger) *Server {
+func (m *mockPipelineEngineForIdem) RetryPipelineStep(context.Context, string, string) (*domain.PipelineRun, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (m *mockPipelineEngineForIdem) ReplayPipelineSteps(context.Context, string, string) (*domain.PipelineRun, error) {
+	return nil, errors.New("not implemented")
+}
+
+func newTestServerWithPipelineEngine(t *testing.T, s APIStore, q *mockQueue, wf PipelineTrigger) *Server {
 	t.Helper()
 	cfg := &config.Config{
 		InternalSecret:      "test-secret-value",
@@ -2378,43 +2386,43 @@ func newTestServerWithWorkflowEngine(t *testing.T, s APIStore, q *mockQueue, wf 
 		Config:         cfg,
 		Store:          s,
 		Queue:          q,
-		WorkflowEngine: wf,
+		PipelineEngine: wf,
 	})
 	closeOnCleanup(t, srv)
 	return srv
 }
 
-func TestIdempotency_WorkflowTriggerIgnoresIdempotencyHeader(t *testing.T) {
-	// Workflow trigger endpoint does NOT support idempotency keys.
+func TestIdempotency_PipelineTriggerIgnoresIdempotencyHeader(t *testing.T) {
+	// Pipeline trigger endpoint does NOT support idempotency keys.
 	// The X-Idempotency-Key header should be ignored.
 	t.Parallel()
 
 	wfID := "wf-1"
 	ms := &APIStoreMock{
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1", Enabled: true}, nil
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true}, nil
 		},
 	}
 
-	// Use a mock workflow engine that records triggers.
+	// Use a mock pipeline engine that records triggers.
 	triggerCount := 0
-	mockWFEngine := &mockWorkflowEngineForIdem{
-		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+	mockWFEngine := &mockPipelineEngineForIdem{
+		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggerCount++
-			return &domain.WorkflowRun{ID: "wfrun-1", WorkflowID: wfID, Status: domain.WfStatusPending}, nil
+			return &domain.PipelineRun{ID: "wfrun-1", PipelineID: wfID, Status: domain.WfStatusRunning}, nil
 		},
 	}
 
-	srv := newTestServerWithWorkflowEngine(t, ms, &mockQueue{}, mockWFEngine)
+	srv := newTestServerWithPipelineEngine(t, ms, &mockQueue{}, mockWFEngine)
 	// First trigger with idempotency key.
 	w1 := httptest.NewRecorder()
-	r1 := authedRequest(http.MethodPost, "/v1/workflows/"+wfID+"/trigger", `{"payload":{}}`)
+	r1 := authedRequest(http.MethodPost, "/v1/pipelines/"+wfID+"/trigger", `{"payload":{}}`)
 	r1.Header.Set("X-Idempotency-Key", "wf-key-1")
 	srv.ServeHTTP(w1, r1)
 
 	// Second trigger with same idempotency key.
 	w2 := httptest.NewRecorder()
-	r2 := authedRequest(http.MethodPost, "/v1/workflows/"+wfID+"/trigger", `{"payload":{}}`)
+	r2 := authedRequest(http.MethodPost, "/v1/pipelines/"+wfID+"/trigger", `{"payload":{}}`)
 	r2.Header.Set("X-Idempotency-Key", "wf-key-1")
 	srv.ServeHTTP(w2, r2)
 	require.Equal(t, 2, triggerCount)

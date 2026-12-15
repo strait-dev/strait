@@ -81,10 +81,10 @@ func TestSystemRolePermissions_ViewerCannotWrite(t *testing.T) {
 			p ==
 
 				ScopeRunsWrite ||
-			p == ScopeWorkflowsWrite || p ==
+			p == ScopePipelinesWrite || p ==
 			ScopeSecretsWrite ||
 			p == ScopeJobsTrigger ||
-			p == ScopeWorkflowsTrigger,
+			p == ScopePipelinesTrigger,
 		)
 	}
 }

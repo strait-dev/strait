@@ -508,15 +508,14 @@ func (f serviceFixture) projectWithContent(t *testing.T, orgID, name string, run
 	exec(`INSERT INTO cost_holds (run_id, project_id, job_id, budget_ids, reason)
 		SELECT id, project_id, definition_id, '{}', 'test' FROM runs WHERE project_id = $1 LIMIT 1`, project.ID)
 
-	workflow, step, parentRun, parentStep, childRun := newID(), newID(), newID(), newID(), newID()
-	exec(`INSERT INTO workflows (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, workflow, project.ID, workflow)
-	exec(`INSERT INTO workflow_steps (id, workflow_id, step_ref) VALUES ($1, $2, 'a')`, step, workflow)
-	exec(`INSERT INTO workflow_runs (id, workflow_id, project_id, status) VALUES ($1, $2, $3, 'completed')`, parentRun, workflow, project.ID)
-	exec(`INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
+	pipeline, step, parentRun, parentStep, childRun := newID(), newID(), newID(), newID(), newID()
+	exec(`INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, pipeline, project.ID, pipeline)
+	exec(`INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state) VALUES ('pipeline', 0, $1, $2, $3, 'completed')`, parentRun, pipeline, project.ID)
+	exec(`INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 		parentStep, parentRun, step)
-	exec(`INSERT INTO workflow_runs (id, workflow_id, project_id, status, parent_step_run_id) VALUES ($1, $2, $3, 'completed', $4)`,
-		childRun, workflow, project.ID, parentStep)
-	exec(`INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
+	exec(`INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state, pipeline_step_run_id) VALUES ('pipeline', 0, $1, $2, $3, 'completed', $4)`,
+		childRun, pipeline, project.ID, parentStep)
+	exec(`INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 		newID(), childRun, step)
 
 	production := f.environmentID(t, project.ID, "production")
@@ -586,7 +585,8 @@ func TestPurgeProject(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, due, project.ID)
 		purgeAll(t, purger, project.ID)
-		assert.Equal(t, 3, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1`, project.ID))
+		assert.Equal(t, 3, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1 AND kind = 'job'`, project.ID))
+		assert.Equal(t, 2, f.count(t, `SELECT count(*) FROM runs WHERE project_id = $1 AND kind = 'pipeline'`, project.ID))
 
 		f.deletedAgo(t, project.ID, 31*day)
 		due, err = purger.Due(ctx, time.Now())
@@ -604,8 +604,8 @@ func TestPurgeProject(t *testing.T) {
 			}
 		}
 		assert.Zero(t, f.count(t, `SELECT count(*) FROM run_outputs o WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = o.run_id)`))
-		assert.Zero(t, f.count(t, `SELECT count(*) FROM workflow_step_runs s
-			WHERE NOT EXISTS (SELECT 1 FROM workflow_runs w WHERE w.id = s.workflow_run_id)`))
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM pipeline_step_runs s
+			WHERE NOT EXISTS (SELECT 1 FROM runs w WHERE w.id = s.pipeline_run_id)`))
 		assert.Equal(t, otherBefore, f.rowsByTable(t, otherScope.ProjectID()), "DB-079 another project is untouched")
 		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM cost_budgets WHERE scope_kind = 'organization'`),
 			"the organization keeps its budget")

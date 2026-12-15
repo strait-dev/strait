@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// canaryEvaluationInterval is how often due workflow canaries are looked for.
+// canaryEvaluationInterval is how often due pipeline canaries are looked for.
 const canaryEvaluationInterval = 30 * time.Second
 
-// CanaryEvaluator promotes or rolls back the workflow canaries that are due.
+// CanaryEvaluator promotes or rolls back the pipeline canaries that are due.
 type CanaryEvaluator interface {
 	Evaluate(ctx context.Context) error
 }

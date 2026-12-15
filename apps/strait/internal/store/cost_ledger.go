@@ -31,6 +31,7 @@ func (q *Queries) RunJobID(ctx context.Context, scope ProjectScope, runID string
 	}
 	var jobID string
 	err = q.db.QueryRow(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`SELECT COALESCE(definition_id::text, '') FROM runs WHERE project_id = $1 AND id = $2`,
 		projectID, runID).Scan(&jobID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -54,6 +55,7 @@ func (q *Queries) LockRunForCost(ctx context.Context, scope ProjectScope, runID 
 	batch.Queue(lockRunCost, projectID, runID)
 	batch.Queue(lockRunReservation, projectID, runID)
 	batch.Queue(
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`SELECT COALESCE(definition_id::text, ''), state, attempt, ready_generation
 		 FROM runs WHERE project_id = $1 AND id = $2 FOR UPDATE`,
 		projectID, runID)
@@ -116,6 +118,7 @@ func (q *Queries) SumCostUse(ctx context.Context, scope ProjectScope, query doma
 	}
 	var use domain.CostUse
 	sum := func(ctx context.Context, q *Queries) error {
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		return q.db.QueryRow(ctx, `
 		WITH members AS (
 			SELECT $2::uuid AS id
@@ -167,6 +170,7 @@ func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res do
 	if err != nil {
 		return fmt.Errorf("reserve run cost: %w", err)
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	_, err = q.db.Exec(ctx, `
 		INSERT INTO cost_reservations AS r (run_id, project_id, environment_id, job_id, claim_generation, amount_microusd)
 		SELECT $2::uuid, $1::uuid,
@@ -252,6 +256,8 @@ func (q *Queries) SettleCostCounted(ctx context.Context, scope ProjectScope, cha
 		// The meters are counted from the row the statement wrote, so a charge found already
 		// recorded counts nothing. A meter named twice counts once, with the two amounts
 		// added: two rows of one key would make the upsert fail.
+		//
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		batch.Queue(`
 			WITH`+deletes+`
 			written AS (
@@ -324,6 +330,7 @@ func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system System
 		// asks for every project itself.
 		err := q.inEveryProject(ctx, func(ctx context.Context, q *Queries) error {
 			var err error
+			// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 			tag, err = q.db.Exec(ctx, `
 			WITH stale AS (
 				SELECT r.run_id FROM cost_reservations r

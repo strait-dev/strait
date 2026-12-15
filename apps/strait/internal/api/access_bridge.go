@@ -198,51 +198,41 @@ func startEnvironmentError(err error, notFound string) error {
 }
 
 // requireRunEnvironment refuses an environment-scoped key that would act on a
-// workflow run reaching outside its environment.
-func (s *Server) requireRunEnvironment(ctx context.Context, run *domain.WorkflowRun) error {
-	err := s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
+// pipeline run reaching outside its environment.
+func (s *Server) requireRunEnvironment(ctx context.Context, run *domain.PipelineRun) error {
+	err := s.startTargets().CheckPipelineRun(ctx, accessActor(ctx), run)
 	if err != nil {
-		return workflowRunActionError(ctx, run, err)
+		return pipelineRunActionError(ctx, run, err)
 	}
 	return nil
 }
 
-// workflowRunActionError answers a refused action on a workflow run as the same
+// pipelineRunActionError answers a refused action on a pipeline run as the same
 // refusal of a job run is answered: 403 to a key that reads the run, which one
 // pinned to its environment is, and not found to any other.
-func workflowRunActionError(ctx context.Context, run *domain.WorkflowRun, err error) error {
+func pipelineRunActionError(ctx context.Context, run *domain.PipelineRun, err error) error {
 	if errors.Is(err, access.ErrForbidden) && run.EnvironmentID == environmentIDFromContext(ctx) {
-		return huma.Error403Forbidden("the workflow runs jobs outside this environment; use a project-wide key")
+		return huma.Error403Forbidden("the pipeline runs jobs outside this environment; use a project-wide key")
 	}
-	return startEnvironmentError(err, "workflow run not found")
+	return startEnvironmentError(err, "pipeline run not found")
 }
 
-// requireWorkflowEnvironment refuses an environment-scoped key that would change
-// a workflow reaching outside its environment.
-func (s *Server) requireWorkflowEnvironment(ctx context.Context, workflowID string) error {
-	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), fieldWorkflow, workflowID)
+// requirePipelineEnvironment refuses an environment-scoped key that would change
+// a pipeline reaching outside its environment.
+func (s *Server) requirePipelineEnvironment(ctx context.Context, pipelineID string) error {
+	err := s.startTargets().CheckEnvironment(ctx, accessActor(ctx), fieldPipeline, pipelineID)
 	if err != nil {
-		return startEnvironmentError(err, "workflow not found")
+		return startEnvironmentError(err, "pipeline not found")
 	}
 	return nil
 }
 
 // requireStepsEnvironment refuses an environment-scoped key that would save a
-// workflow definition reaching outside its environment.
-func (s *Server) requireStepsEnvironment(ctx context.Context, steps []domain.WorkflowStep) error {
+// pipeline definition reaching outside its environment.
+func (s *Server) requireStepsEnvironment(ctx context.Context, steps []domain.PipelineStep) error {
 	err := s.startTargets().CheckStepsEnvironment(ctx, accessActor(ctx), steps)
 	if err != nil {
-		return startEnvironmentError(err, "workflow step target not found")
-	}
-	return nil
-}
-
-// requireChainEnvironment refuses an environment-scoped key that would save a
-// job chaining to a target outside its environment.
-func (s *Server) requireChainEnvironment(ctx context.Context, job *domain.Job) error {
-	err := s.startTargets().CheckChainEnvironment(ctx, accessActor(ctx), job)
-	if err != nil {
-		return startEnvironmentError(err, "chaining target not found")
+		return startEnvironmentError(err, "pipeline step target not found")
 	}
 	return nil
 }

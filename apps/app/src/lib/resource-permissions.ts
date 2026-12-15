@@ -16,14 +16,14 @@ export function scheduleResourcePermissions(
   return jobResourcePermissions(permissions);
 }
 
-export function workflowResourcePermissions(
+export function pipelineResourcePermissions(
   permissions: ProjectPermissionFlags
 ) {
   return {
-    canCreate: permissions.canWriteWorkflows,
-    canDelete: permissions.canWriteWorkflows,
-    canPauseResume: permissions.canWriteWorkflows,
-    canTrigger: permissions.canTriggerWorkflows,
+    canCreate: permissions.canWritePipelines,
+    canDelete: permissions.canWritePipelines,
+    canPauseResume: permissions.canWritePipelines,
+    canTrigger: permissions.canTriggerPipelines,
   };
 }
 

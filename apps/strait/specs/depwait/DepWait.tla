@@ -63,7 +63,7 @@ TriggerWrite(r) ==
     /\ UNCHANGED <<met, seen, started, owed, pass, swept, crashes, early, resumed>>
 
 \* A dependency run reaches a final state: the executor, the reaper or the API
-\* commits it, and then calls workflow.OnJobRunTerminal.
+\* commits it, and then calls pipeline.OnJobRunTerminal.
 DepEnds(r) ==
     /\ ~met[r]
     /\ met' = [met EXCEPT ![r] = TRUE]

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -76,9 +75,6 @@ func TestTransactionRequestOnADatabaseWithoutTransactions(t *testing.T) {
 		q, statements := newQueries(t)
 
 		require.ErrorIs(t, q.ResetRunIdempotencyKey(context.Background(), scopedProject(unitScopeProjectID), "run-1"), ErrTransactionUnsupported)
-		require.ErrorIs(t,
-			q.ReceiveEventAndRequeueRun(context.Background(), scopedProject(unitScopeProjectID), "trigger-1", nil, time.Now(), "run-1"),
-			ErrTransactionUnsupported)
 		assert.Zero(t, *statements)
 	})
 

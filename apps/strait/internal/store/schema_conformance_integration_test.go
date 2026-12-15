@@ -15,6 +15,8 @@ import (
 // Tables keyed by what they describe. They have no id of their own.
 var schemaNaturalKeys = map[string]string{
 	"anomaly_settings":           "org_id",
+	"approval_settings":          "project_id",
+	"big_value_refs":             "project_id,owner_kind,owner_id,value_id",
 	"audit_signing_keys":         "project_id,rotation_epoch",
 	"billing_cost_events":        "idempotency_key",
 	"cache_namespace_versions":   "namespace,cache_key",
@@ -42,7 +44,6 @@ var schemaNaturalKeys = map[string]string{
 	"record_heads":              "project_id",
 	"project_rate_limits":       "project_id",
 	"query_plan_baselines":      "query_name",
-	"run_chains":                "run_id",
 	"run_child_waits":           "run_id",
 	"run_cost_owed":             "run_id",
 	"run_parked":                "run_id",
@@ -55,7 +56,8 @@ var schemaNaturalKeys = map[string]string{
 	"timers":                    "kind,subject_id",
 	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
-	"workflow_run_labels":       "workflow_run_id,label_key",
+	"pipeline_run_labels":       "pipeline_run_id,label_key",
+	"pipeline_undo_waits":       "run_id",
 }
 
 // Tables whose id is not a uuid, with the type it has instead.
@@ -66,12 +68,10 @@ var schemaOtherIDs = map[string]string{
 	"event_outbox_relay": "boolean",
 	"schema_version":     "integer",
 	// Ids issued outside Strait or built from other values.
-	"event_triggers":          "text",
-	"known_actors":            "text",
-	"workers":                 "text",
-	"workflow_step_approvals": "text",
-	"workflow_version_steps":  "text",
-	"workflow_versions":       "text",
+	"run_waits":         "text",
+	"known_actors":      "text",
+	"workers":           "text",
+	"pipeline_versions": "text",
 }
 
 // Columns named like a reference that hold text on purpose.
@@ -96,20 +96,18 @@ var schemaTextReferences = map[string]bool{
 	"audit_events_deadletter.trace_id":    true,
 	"run_attempts.worker_id":              true,
 	// The subject is an event trigger or an approval, whose ids are text, or a uuid.
-	"timers.subject_id":                          true,
-	"workflow_dead_letters.subject_id":           true,
-	"workflow_snapshots.version_id":              true,
-	"workflow_versions.version_id":               true,
-	"workflows.version_id":                       true,
-	"workflow_runs.workflow_version_id":          true,
-	"workflow_version_steps.workflow_version_id": true,
-	"webhook_deliveries.event_trigger_id":        true,
-	"project_member_roles.user_id":               true,
-	"resource_policies.resource_id":              true,
-	"resource_policies.user_id":                  true,
-	"tag_policies.user_id":                       true,
-	"workflow_simulations.user_id":               true,
-	"worker_tasks.worker_id":                     true,
+	"timers.subject_id":                   true,
+	"pipeline_dead_letters.subject_id":    true,
+	"pipeline_versions.version_id":        true,
+	"pipelines.version_id":                true,
+	"runs.pipeline_version_id":            true,
+	"webhook_deliveries.event_trigger_id": true,
+	"project_member_roles.user_id":        true,
+	"resource_policies.resource_id":       true,
+	"resource_policies.user_id":           true,
+	"tag_policies.user_id":                true,
+	"pipeline_simulations.user_id":        true,
+	"worker_tasks.worker_id":              true,
 	// Names of processes, not rows.
 	"worker_tasks.engine_id":  true,
 	"worker_tasks.gateway_id": true,

@@ -16,21 +16,23 @@ a cache restore. So a run puts more work into each job instead of starting more 
 | Run | Jobs | Limit |
 |---|---|---|
 | A pull request with no label | 7 | 8 |
+| The same, for a change to a model or to code a model names | 8 | 8 |
 | A push to `master` or `v2` | 11 | 30 |
 | `ci:test` | 7 | 30 |
 | `ci:integration` | 9 | 30 |
 | `ci:e2e` | 9 | 30 |
-| `ci:crash`, `ci:load` | 12 | 30 |
-| `ci:full`, the release pull request, a manual full run | 25 | 30 |
+| `ci:crash` | 13 | 30 |
+| `ci:load` | 12 | 30 |
+| `ci:full`, the release pull request, a manual full run | 27 | 30 |
 
 The counts include `plan`, `ci-gate` and every matrix leg of every called workflow, for a change
 that reaches every fast check. `cmd/ciplan` refuses to print a plan of more than 30 jobs, and a
 test counts the jobs of each kind of run from the workflow files, so a new job or matrix leg means
 changing the numbers there and here. Before adding a job, look for one with room.
 
-A full run has 23 jobs after the plan, three more than run at once. `ci.yml` lists the long suites
-first and the fast checks last, so that `golangci-lint`, `build and vet` and `security` are the
-ones that wait; keep long jobs above them.
+A full run has 25 jobs after the plan, five more than run at once. `ci.yml` lists the long suites
+first, then `specs`, and the fast checks last, so that `specs`, `static checks`, `golangci-lint`,
+`build and vet` and `security` are the ones that wait; keep longer jobs above them.
 
 Four workflows start by themselves outside `ci.yml` and this count: `Secret Scan` on every push of any
 branch; `React Doctor` on a pull request, or a push to `master`, that touches `apps/app`,
@@ -87,6 +89,16 @@ of `cmd/ciplan` fails when a test reads outside its package and is not listed th
 A change to a package that most of the module imports, such as `internal/domain`, is the slow
 case: the linter and the build jobs read almost everything again.
 
+## Models
+
+The `specs` job checks every TLA+ model of [`specs/`](../../specs/README.md) with
+`scripts/check-specs.sh`, and runs the `TestConform_*` tests, which compare recorded runs of the
+real code with a model. The models take about 13 minutes, so the job has no label and starts in two
+cases: in a full run, and on a pull request that changes a model, the script, the workflow
+`specs.yml` or Go code that a table in the README of a model names. It is the only job with the
+model checker, which it installs at a fixed version and checksum.
+[`specs.go`](../../cmd/ciplan/specs.go) decides.
+
 ## Labels
 
 Add a label to run a suite on the pull request's current commit. It runs again on every push
@@ -99,7 +111,7 @@ while the label stays.
 | `ci:e2e` | the Playwright suite in two shards, and the dashboard image build and smoke test |
 | `ci:crash` | the crash suite at 200 kills, but for the [shards with their own count](../testing.md#in-ci) |
 | `ci:load` | the Vegeta tests, the quick validation, the `internal/e2e` load tests, and the quick P0 baseline |
-| `ci:full` | all of the above, with the integration suite under the race detector instead of the plain one, every fuzz test for up to 30 s, the production-lease crash shard, and the `.trivyignore` expiry report |
+| `ci:full` | all of the above, with the integration suite under the race detector instead of the plain one, every fuzz test for up to 30 s, every model, the production-lease crash shard, and the `.trivyignore` expiry report |
 
 Removing a label starts a new run without that suite. When the integration suite runs, race or
 not, it already runs the `internal/e2e` load tests, so the load jobs skip them.

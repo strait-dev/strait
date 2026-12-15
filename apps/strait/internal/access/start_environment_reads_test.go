@@ -23,25 +23,25 @@ func (f countedJobReads) GetJob(ctx context.Context, id string) (*domain.Job, er
 }
 
 // TestStartEnvironmentReadsEachJobOnce_ACC173 pins that one check reads a job once however many
-// steps, versions and sub-workflows run it, and still refuses any job outside the environment.
+// steps, versions and sub-pipelines run it, and still refuses any job outside the environment.
 func TestStartEnvironmentReadsEachJobOnce_ACC173(t *testing.T) {
 	t.Parallel()
 
-	step := func(job, undo, sub string) domain.WorkflowStep {
-		return domain.WorkflowStep{JobID: job, CompensationJobID: undo, SubWorkflowID: sub}
+	step := func(job, undo, sub string) domain.PipelineStep {
+		return domain.PipelineStep{JobID: job, CompensationJobID: undo, SubPipelineID: sub}
 	}
-	check := func(environment string, steps ...domain.WorkflowStep) (map[string]int, error) {
+	check := func(environment string, steps ...domain.PipelineStep) (map[string]int, error) {
 		fake := countedJobReads{
 			jobs:      map[string]string{"one": "env-a", "two": "env-a", "there": "env-b"},
-			workflows: map[string]int{"parent": 2, "child": 1},
-			steps: map[string]map[int][]domain.WorkflowStep{
+			pipelines: map[string]int{"parent": 2, "child": 1},
+			steps: map[string]map[int][]domain.PipelineStep{
 				"parent": {1: steps, 2: steps},
 				"child":  {1: {step("one", "two", "")}},
 			},
 			canaries: map[string]*domain.CanaryDeployment{"parent": {SourceVersion: 1, TargetVersion: 2, TrafficPct: 50, Status: "active"}},
 			reads:    map[string]int{},
 		}
-		err := StartTargets{Store: fake}.CheckEnvironment(context.Background(), Actor{EnvironmentID: environment}, "workflow", "parent")
+		err := StartTargets{Store: fake}.CheckEnvironment(context.Background(), Actor{EnvironmentID: environment}, "pipeline", "parent")
 		return fake.reads, err
 	}
 
@@ -49,7 +49,7 @@ func TestStartEnvironmentReadsEachJobOnce_ACC173(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]int{"one": 1, "two": 1}, reads)
 
-	for name, steps := range map[string][]domain.WorkflowStep{
+	for name, steps := range map[string][]domain.PipelineStep{
 		"job":          {step("one", "", ""), step("there", "", "")},
 		"compensation": {step("one", "", ""), step("one", "there", "")},
 		"repeated":     {step("there", "", "")},

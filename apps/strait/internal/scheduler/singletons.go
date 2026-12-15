@@ -31,10 +31,10 @@ const (
 	reaperHousekeepingLockID         int64 = 900_100_072
 	LateResultsLockID                int64 = 900_100_073
 	QueueTickerLockID                int64 = 900_100_074
+	bigValueSweepLockID              int64 = 900_100_075
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
 	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
-	chainRelayAdvisoryLockID         int64 = 0x5374636861696E72
 	promoterAdvisoryLockID           int64 = 0x5374706F6D6F7465
 	partitionEnsurerAdvisoryLockID   int64 = 0x5450727448454E00
 	partitionReclaimerAdvisoryLockID int64 = 0x5374507274526563
@@ -58,7 +58,6 @@ const (
 	reaperName             = "reaper"
 	pipelineRepairName     = "pipeline_repair"
 	reaperHousekeepingName = "reaper_housekeeping"
-	chainRelayName         = "chain_relay"
 	statsAggregatorName    = "stats_aggregator"
 )
 
@@ -101,20 +100,20 @@ func (s Singleton) FailsOverInTarget() bool { return s.Bound <= FailoverTarget }
 func Singletons() []Singleton {
 	singletons := []Singleton{
 		{Name: "outbox_relay", LockID: store.OutboxRelayLockID, Bound: time.Second, Owner: "events", Component: outboxRelayComponentName},
-		{Name: "timers", LockID: store.TimerLeaderLockID, Bound: store.TimerIdleInterval, Owner: "workflow"},
+		{Name: "timers", LockID: store.TimerLeaderLockID, Bound: store.TimerIdleInterval, Owner: "pipeline"},
 		{Name: "due_runs", LockID: store.DueRunLeaderLockID, Bound: store.TimerIdleInterval},
 		{Name: "cron_leader", LockID: cronLeaderLockID, Bound: leaderRetryInterval},
 		{Name: QueueTickerName, LockID: QueueTickerLockID, Bound: leaderRetryInterval, Owner: "queue", Component: queueTickerComponentName},
 		{Name: "debounce_poller", LockID: debounceAdvisoryLockID, Bound: time.Second},
 		{Name: "batch_flusher", LockID: batchAdvisoryLockID, Bound: time.Second},
 		{Name: reaperName, LockID: reaperAdvisoryLockID, Bound: 5 * time.Second},
-		{Name: chainRelayName, LockID: chainRelayAdvisoryLockID, Bound: DefaultChainRelayInterval},
 		{Name: LateResultsName, LockID: LateResultsLockID, Bound: 10 * time.Second, Owner: "workers"},
 		{Name: "dependency_release", LockID: dependencyReleaseLockID, Bound: defaultDependencyReleaseInterval},
 		{Name: pipelineRepairName, LockID: pipelineRepairLockID, Bound: 30 * time.Second},
 		{Name: reaperHousekeepingName, LockID: reaperHousekeepingLockID, Bound: 30 * time.Second},
 		{Name: "retention_records", LockID: retentionRecordsLockID, Bound: 30 * time.Second},
 		{Name: "priority_promoter", LockID: promoterAdvisoryLockID, Bound: defaultPromoteInterval},
+		{Name: bigValueSweepName, LockID: bigValueSweepLockID, Bound: bigValueSweepInterval, Owner: "bigvalue"},
 		{Name: "announce_project_deletes", LockID: retentionAlertsLockID, Bound: time.Minute},
 		{Name: "retention_runs", LockID: retentionRunsLockID, Bound: 5 * time.Minute},
 		{Name: "sweep_keys", LockID: retentionKeysLockID, Bound: 5 * time.Minute},

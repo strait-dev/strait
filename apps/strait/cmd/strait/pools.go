@@ -10,9 +10,9 @@ import (
 
 	"strait/internal/api"
 	"strait/internal/config"
+	"strait/internal/pipelines"
 	"strait/internal/queue"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
 // databasePools are the connection pools of one process, one per path. A path
@@ -167,18 +167,18 @@ func newPoolTuners(pools *databasePools) ([]*store.PoolTuner, error) {
 	return tuners, nil
 }
 
-// workflowRuntime is the workflow engine and step callback of one path.
-type workflowRuntime struct {
-	engine   *workflow.WorkflowEngine
-	callback *workflow.StepCallback
+// pipelineRuntime is the pipeline engine and step callback of one path.
+type pipelineRuntime struct {
+	engine   *pipelines.PipelineEngine
+	callback *pipelines.StepCallback
 }
 
-// pathRuntime is one path with the workflow engine and step callback that run on it.
+// pathRuntime is one path with the pipeline engine and step callback that run on it.
 type pathRuntime struct {
 	dataPath
 
-	engine       *workflow.WorkflowEngine
-	stepCallback *workflow.StepCallback
+	engine       *pipelines.PipelineEngine
+	stepCallback *pipelines.StepCallback
 }
 
 // dataPath is how one path of the process reaches the database.

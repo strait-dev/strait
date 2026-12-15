@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tidwall/gjson"
 
 	"strait/internal/domain"
 )
@@ -126,16 +125,6 @@ func TestMutationCoverage_RetryablePostgresErrorBranches(t *testing.T) {
 	assert.False(t, isRetryablePostgresError(&pgconn.PgError{Code: "23505"}))
 }
 
-func TestMutationCoverage_MappedPayloadFieldRawFallback(t *testing.T) {
-	t.Parallel()
-
-	rawValue := gjson.GetBytes([]byte(`{"name":"Ada"}`), "name")
-	assert.Equal(t, `"Ada"`, string(mappedPayloadFieldRaw(rawValue)))
-
-	rawEmptyValue := gjson.Result{Type: gjson.String, Str: "Ada"}
-	assert.Equal(t, `"Ada"`, string(mappedPayloadFieldRaw(rawEmptyValue)))
-}
-
 func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -205,14 +194,14 @@ func TestMutationCoverage_MetadataCacheResetsWhenFull(t *testing.T) {
 	assert.Len(t, cache.entries, 1)
 }
 
-func TestMutationCoverage_WorkflowStepsTierConfigDisablesL2WhenNil(t *testing.T) {
+func TestMutationCoverage_PipelineStepsTierConfigDisablesL2WhenNil(t *testing.T) {
 	t.Parallel()
 
-	cfg := workerWorkflowStepsTierConfig(time.Minute, nil)
+	cfg := workerPipelineStepsTierConfig(time.Minute, nil)
 	assert.True(t, cfg.DisableL2)
-	assert.Equal(t, uint32(1), cfg.Weigher(workflowStepsVersionKey{}, nil))
-	assert.Equal(t, uint32(100_000), cfg.Weigher(workflowStepsVersionKey{}, make([]domain.WorkflowStep, 100_001)))
-	assert.Equal(t, uint32(2), cfg.Weigher(workflowStepsVersionKey{}, make([]domain.WorkflowStep, 2)))
+	assert.Equal(t, uint32(1), cfg.Weigher(pipelineStepsVersionKey{}, nil))
+	assert.Equal(t, uint32(100_000), cfg.Weigher(pipelineStepsVersionKey{}, make([]domain.PipelineStep, 100_001)))
+	assert.Equal(t, uint32(2), cfg.Weigher(pipelineStepsVersionKey{}, make([]domain.PipelineStep, 2)))
 }
 
 func TestMutationCoverage_ComputeAvailableAdaptiveAndBatchBounds(t *testing.T) {

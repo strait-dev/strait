@@ -45,7 +45,7 @@ func TestIntegration_DUR321_ConcurrentAdmissionNeverPassesTheBucket(t *testing.T
 		return q, job, projectID
 	}
 
-	// heldEnqueue enqueues runs on a transaction the caller ends, as a workflow transition does,
+	// heldEnqueue enqueues runs on a transaction the caller ends, as a pipeline transition does,
 	// and commits it unless rollback is set.
 	heldEnqueue := func(q *queue.PgQueQueue, job *domain.Job, runs int, rollback bool) error {
 		tx, err := testDB.Pool.Begin(ctx)

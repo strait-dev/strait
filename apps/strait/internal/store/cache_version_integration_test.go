@@ -28,8 +28,7 @@ func TestCacheVersion_SchemaCoversStrongAndStatusTables(t *testing.T) {
 		"project_settings",
 		"jobs",
 		"job_dependencies",
-		"workflow_runs",
-		"workflow_step_runs",
+		"pipeline_step_runs",
 	}
 	for _, table := range tables {
 		var nullable, columnDefault string

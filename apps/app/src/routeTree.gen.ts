@@ -25,23 +25,25 @@ import { Route as authMagicLinkRouteImport } from './routes/(auth)/magic-link'
 import { Route as authLoginRouteImport } from './routes/(auth)/login'
 import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-password'
 import { Route as authDeviceRouteImport } from './routes/(auth)/device'
-import { Route as AppWorkflowsIndexRouteImport } from './routes/app/workflows/index'
 import { Route as AppWebhooksIndexRouteImport } from './routes/app/webhooks/index'
 import { Route as AppUsageIndexRouteImport } from './routes/app/usage/index'
 import { Route as AppSettingsIndexRouteImport } from './routes/app/settings/index'
 import { Route as AppSchedulesIndexRouteImport } from './routes/app/schedules/index'
 import { Route as AppRunsIndexRouteImport } from './routes/app/runs/index'
+import { Route as AppPipelinesIndexRouteImport } from './routes/app/pipelines/index'
 import { Route as AppLogsIndexRouteImport } from './routes/app/logs/index'
 import { Route as AppJobsIndexRouteImport } from './routes/app/jobs/index'
 import { Route as AppEventsIndexRouteImport } from './routes/app/events/index'
 import { Route as AppDlqIndexRouteImport } from './routes/app/dlq/index'
-import { Route as AppWorkflowsIdRouteImport } from './routes/app/workflows/$id'
+import { Route as AppApprovalsIndexRouteImport } from './routes/app/approvals/index'
 import { Route as AppWebhooksNewRouteImport } from './routes/app/webhooks/new'
 import { Route as AppWebhooksIdRouteImport } from './routes/app/webhooks/$id'
 import { Route as AppSchedulesIdRouteImport } from './routes/app/schedules/$id'
 import { Route as AppRunsIdRouteImport } from './routes/app/runs/$id'
+import { Route as AppPipelinesIdRouteImport } from './routes/app/pipelines/$id'
 import { Route as AppOrgIdRouteImport } from './routes/app/org/$id'
 import { Route as AppJobsIdRouteImport } from './routes/app/jobs/$id'
+import { Route as AppApprovalsIdRouteImport } from './routes/app/approvals/$id'
 import { Route as ApiAuthJwksRouteImport } from './routes/api/auth/jwks'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as authOauthConsentRouteImport } from './routes/(auth)/oauth/consent'
@@ -127,11 +129,6 @@ const authDeviceRoute = authDeviceRouteImport.update({
   path: '/device',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppWorkflowsIndexRoute = AppWorkflowsIndexRouteImport.update({
-  id: '/workflows/',
-  path: '/workflows/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
 const AppWebhooksIndexRoute = AppWebhooksIndexRouteImport.update({
   id: '/webhooks/',
   path: '/webhooks/',
@@ -157,6 +154,11 @@ const AppRunsIndexRoute = AppRunsIndexRouteImport.update({
   path: '/runs/',
   getParentRoute: () => AppLayoutRoute,
 } as any)
+const AppPipelinesIndexRoute = AppPipelinesIndexRouteImport.update({
+  id: '/pipelines/',
+  path: '/pipelines/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
 const AppLogsIndexRoute = AppLogsIndexRouteImport.update({
   id: '/logs/',
   path: '/logs/',
@@ -177,9 +179,9 @@ const AppDlqIndexRoute = AppDlqIndexRouteImport.update({
   path: '/dlq/',
   getParentRoute: () => AppLayoutRoute,
 } as any)
-const AppWorkflowsIdRoute = AppWorkflowsIdRouteImport.update({
-  id: '/workflows/$id',
-  path: '/workflows/$id',
+const AppApprovalsIndexRoute = AppApprovalsIndexRouteImport.update({
+  id: '/approvals/',
+  path: '/approvals/',
   getParentRoute: () => AppLayoutRoute,
 } as any)
 const AppWebhooksNewRoute = AppWebhooksNewRouteImport.update({
@@ -202,6 +204,11 @@ const AppRunsIdRoute = AppRunsIdRouteImport.update({
   path: '/runs/$id',
   getParentRoute: () => AppLayoutRoute,
 } as any)
+const AppPipelinesIdRoute = AppPipelinesIdRouteImport.update({
+  id: '/pipelines/$id',
+  path: '/pipelines/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
 const AppOrgIdRoute = AppOrgIdRouteImport.update({
   id: '/org/$id',
   path: '/org/$id',
@@ -210,6 +217,11 @@ const AppOrgIdRoute = AppOrgIdRouteImport.update({
 const AppJobsIdRoute = AppJobsIdRouteImport.update({
   id: '/jobs/$id',
   path: '/jobs/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppApprovalsIdRoute = AppApprovalsIdRouteImport.update({
+  id: '/approvals/$id',
+  path: '/approvals/$id',
   getParentRoute: () => AppLayoutRoute,
 } as any)
 const ApiAuthJwksRoute = ApiAuthJwksRouteImport.update({
@@ -254,23 +266,25 @@ export interface FileRoutesByFullPath {
   '/oauth/consent': typeof authOauthConsentRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/jwks': typeof ApiAuthJwksRoute
+  '/app/approvals/$id': typeof AppApprovalsIdRoute
   '/app/jobs/$id': typeof AppJobsIdRoute
   '/app/org/$id': typeof AppOrgIdRoute
+  '/app/pipelines/$id': typeof AppPipelinesIdRoute
   '/app/runs/$id': typeof AppRunsIdRoute
   '/app/schedules/$id': typeof AppSchedulesIdRoute
   '/app/webhooks/$id': typeof AppWebhooksIdRoute
   '/app/webhooks/new': typeof AppWebhooksNewRoute
-  '/app/workflows/$id': typeof AppWorkflowsIdRoute
+  '/app/approvals/': typeof AppApprovalsIndexRoute
   '/app/dlq/': typeof AppDlqIndexRoute
   '/app/events/': typeof AppEventsIndexRoute
   '/app/jobs/': typeof AppJobsIndexRoute
   '/app/logs/': typeof AppLogsIndexRoute
+  '/app/pipelines/': typeof AppPipelinesIndexRoute
   '/app/runs/': typeof AppRunsIndexRoute
   '/app/schedules/': typeof AppSchedulesIndexRoute
   '/app/settings/': typeof AppSettingsIndexRoute
   '/app/usage/': typeof AppUsageIndexRoute
   '/app/webhooks/': typeof AppWebhooksIndexRoute
-  '/app/workflows/': typeof AppWorkflowsIndexRoute
   '/app/projects/$projectId/settings': typeof AppProjectsProjectIdSettingsRoute
 }
 export interface FileRoutesByTo {
@@ -292,23 +306,25 @@ export interface FileRoutesByTo {
   '/oauth/consent': typeof authOauthConsentRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/jwks': typeof ApiAuthJwksRoute
+  '/app/approvals/$id': typeof AppApprovalsIdRoute
   '/app/jobs/$id': typeof AppJobsIdRoute
   '/app/org/$id': typeof AppOrgIdRoute
+  '/app/pipelines/$id': typeof AppPipelinesIdRoute
   '/app/runs/$id': typeof AppRunsIdRoute
   '/app/schedules/$id': typeof AppSchedulesIdRoute
   '/app/webhooks/$id': typeof AppWebhooksIdRoute
   '/app/webhooks/new': typeof AppWebhooksNewRoute
-  '/app/workflows/$id': typeof AppWorkflowsIdRoute
+  '/app/approvals': typeof AppApprovalsIndexRoute
   '/app/dlq': typeof AppDlqIndexRoute
   '/app/events': typeof AppEventsIndexRoute
   '/app/jobs': typeof AppJobsIndexRoute
   '/app/logs': typeof AppLogsIndexRoute
+  '/app/pipelines': typeof AppPipelinesIndexRoute
   '/app/runs': typeof AppRunsIndexRoute
   '/app/schedules': typeof AppSchedulesIndexRoute
   '/app/settings': typeof AppSettingsIndexRoute
   '/app/usage': typeof AppUsageIndexRoute
   '/app/webhooks': typeof AppWebhooksIndexRoute
-  '/app/workflows': typeof AppWorkflowsIndexRoute
   '/app/projects/$projectId/settings': typeof AppProjectsProjectIdSettingsRoute
 }
 export interface FileRoutesById {
@@ -332,23 +348,25 @@ export interface FileRoutesById {
   '/(auth)/oauth/consent': typeof authOauthConsentRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/auth/jwks': typeof ApiAuthJwksRoute
+  '/app/approvals/$id': typeof AppApprovalsIdRoute
   '/app/jobs/$id': typeof AppJobsIdRoute
   '/app/org/$id': typeof AppOrgIdRoute
+  '/app/pipelines/$id': typeof AppPipelinesIdRoute
   '/app/runs/$id': typeof AppRunsIdRoute
   '/app/schedules/$id': typeof AppSchedulesIdRoute
   '/app/webhooks/$id': typeof AppWebhooksIdRoute
   '/app/webhooks/new': typeof AppWebhooksNewRoute
-  '/app/workflows/$id': typeof AppWorkflowsIdRoute
+  '/app/approvals/': typeof AppApprovalsIndexRoute
   '/app/dlq/': typeof AppDlqIndexRoute
   '/app/events/': typeof AppEventsIndexRoute
   '/app/jobs/': typeof AppJobsIndexRoute
   '/app/logs/': typeof AppLogsIndexRoute
+  '/app/pipelines/': typeof AppPipelinesIndexRoute
   '/app/runs/': typeof AppRunsIndexRoute
   '/app/schedules/': typeof AppSchedulesIndexRoute
   '/app/settings/': typeof AppSettingsIndexRoute
   '/app/usage/': typeof AppUsageIndexRoute
   '/app/webhooks/': typeof AppWebhooksIndexRoute
-  '/app/workflows/': typeof AppWorkflowsIndexRoute
   '/app/projects/$projectId/settings': typeof AppProjectsProjectIdSettingsRoute
 }
 export interface FileRouteTypes {
@@ -373,23 +391,25 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/api/auth/$'
     | '/api/auth/jwks'
+    | '/app/approvals/$id'
     | '/app/jobs/$id'
     | '/app/org/$id'
+    | '/app/pipelines/$id'
     | '/app/runs/$id'
     | '/app/schedules/$id'
     | '/app/webhooks/$id'
     | '/app/webhooks/new'
-    | '/app/workflows/$id'
+    | '/app/approvals/'
     | '/app/dlq/'
     | '/app/events/'
     | '/app/jobs/'
     | '/app/logs/'
+    | '/app/pipelines/'
     | '/app/runs/'
     | '/app/schedules/'
     | '/app/settings/'
     | '/app/usage/'
     | '/app/webhooks/'
-    | '/app/workflows/'
     | '/app/projects/$projectId/settings'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -411,23 +431,25 @@ export interface FileRouteTypes {
     | '/oauth/consent'
     | '/api/auth/$'
     | '/api/auth/jwks'
+    | '/app/approvals/$id'
     | '/app/jobs/$id'
     | '/app/org/$id'
+    | '/app/pipelines/$id'
     | '/app/runs/$id'
     | '/app/schedules/$id'
     | '/app/webhooks/$id'
     | '/app/webhooks/new'
-    | '/app/workflows/$id'
+    | '/app/approvals'
     | '/app/dlq'
     | '/app/events'
     | '/app/jobs'
     | '/app/logs'
+    | '/app/pipelines'
     | '/app/runs'
     | '/app/schedules'
     | '/app/settings'
     | '/app/usage'
     | '/app/webhooks'
-    | '/app/workflows'
     | '/app/projects/$projectId/settings'
   id:
     | '__root__'
@@ -450,23 +472,25 @@ export interface FileRouteTypes {
     | '/(auth)/oauth/consent'
     | '/api/auth/$'
     | '/api/auth/jwks'
+    | '/app/approvals/$id'
     | '/app/jobs/$id'
     | '/app/org/$id'
+    | '/app/pipelines/$id'
     | '/app/runs/$id'
     | '/app/schedules/$id'
     | '/app/webhooks/$id'
     | '/app/webhooks/new'
-    | '/app/workflows/$id'
+    | '/app/approvals/'
     | '/app/dlq/'
     | '/app/events/'
     | '/app/jobs/'
     | '/app/logs/'
+    | '/app/pipelines/'
     | '/app/runs/'
     | '/app/schedules/'
     | '/app/settings/'
     | '/app/usage/'
     | '/app/webhooks/'
-    | '/app/workflows/'
     | '/app/projects/$projectId/settings'
   fileRoutesById: FileRoutesById
 }
@@ -603,13 +627,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof authDeviceRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/app/workflows/': {
-      id: '/app/workflows/'
-      path: '/workflows'
-      fullPath: '/app/workflows/'
-      preLoaderRoute: typeof AppWorkflowsIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
     '/app/webhooks/': {
       id: '/app/webhooks/'
       path: '/webhooks'
@@ -645,6 +662,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRunsIndexRouteImport
       parentRoute: typeof AppLayoutRoute
     }
+    '/app/pipelines/': {
+      id: '/app/pipelines/'
+      path: '/pipelines'
+      fullPath: '/app/pipelines/'
+      preLoaderRoute: typeof AppPipelinesIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
     '/app/logs/': {
       id: '/app/logs/'
       path: '/logs'
@@ -673,11 +697,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDlqIndexRouteImport
       parentRoute: typeof AppLayoutRoute
     }
-    '/app/workflows/$id': {
-      id: '/app/workflows/$id'
-      path: '/workflows/$id'
-      fullPath: '/app/workflows/$id'
-      preLoaderRoute: typeof AppWorkflowsIdRouteImport
+    '/app/approvals/': {
+      id: '/app/approvals/'
+      path: '/approvals'
+      fullPath: '/app/approvals/'
+      preLoaderRoute: typeof AppApprovalsIndexRouteImport
       parentRoute: typeof AppLayoutRoute
     }
     '/app/webhooks/new': {
@@ -708,6 +732,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRunsIdRouteImport
       parentRoute: typeof AppLayoutRoute
     }
+    '/app/pipelines/$id': {
+      id: '/app/pipelines/$id'
+      path: '/pipelines/$id'
+      fullPath: '/app/pipelines/$id'
+      preLoaderRoute: typeof AppPipelinesIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
     '/app/org/$id': {
       id: '/app/org/$id'
       path: '/org/$id'
@@ -720,6 +751,13 @@ declare module '@tanstack/react-router' {
       path: '/jobs/$id'
       fullPath: '/app/jobs/$id'
       preLoaderRoute: typeof AppJobsIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/approvals/$id': {
+      id: '/app/approvals/$id'
+      path: '/approvals/$id'
+      fullPath: '/app/approvals/$id'
+      preLoaderRoute: typeof AppApprovalsIdRouteImport
       parentRoute: typeof AppLayoutRoute
     }
     '/api/auth/jwks': {
@@ -757,23 +795,25 @@ interface AppLayoutRouteChildren {
   AppAnalyticsRoute: typeof AppAnalyticsRoute
   AppDashboardRoute: typeof AppDashboardRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppApprovalsIdRoute: typeof AppApprovalsIdRoute
   AppJobsIdRoute: typeof AppJobsIdRoute
   AppOrgIdRoute: typeof AppOrgIdRoute
+  AppPipelinesIdRoute: typeof AppPipelinesIdRoute
   AppRunsIdRoute: typeof AppRunsIdRoute
   AppSchedulesIdRoute: typeof AppSchedulesIdRoute
   AppWebhooksIdRoute: typeof AppWebhooksIdRoute
   AppWebhooksNewRoute: typeof AppWebhooksNewRoute
-  AppWorkflowsIdRoute: typeof AppWorkflowsIdRoute
+  AppApprovalsIndexRoute: typeof AppApprovalsIndexRoute
   AppDlqIndexRoute: typeof AppDlqIndexRoute
   AppEventsIndexRoute: typeof AppEventsIndexRoute
   AppJobsIndexRoute: typeof AppJobsIndexRoute
   AppLogsIndexRoute: typeof AppLogsIndexRoute
+  AppPipelinesIndexRoute: typeof AppPipelinesIndexRoute
   AppRunsIndexRoute: typeof AppRunsIndexRoute
   AppSchedulesIndexRoute: typeof AppSchedulesIndexRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
   AppUsageIndexRoute: typeof AppUsageIndexRoute
   AppWebhooksIndexRoute: typeof AppWebhooksIndexRoute
-  AppWorkflowsIndexRoute: typeof AppWorkflowsIndexRoute
   AppProjectsProjectIdSettingsRoute: typeof AppProjectsProjectIdSettingsRoute
 }
 
@@ -781,23 +821,25 @@ const AppLayoutRouteChildren: AppLayoutRouteChildren = {
   AppAnalyticsRoute: AppAnalyticsRoute,
   AppDashboardRoute: AppDashboardRoute,
   AppIndexRoute: AppIndexRoute,
+  AppApprovalsIdRoute: AppApprovalsIdRoute,
   AppJobsIdRoute: AppJobsIdRoute,
   AppOrgIdRoute: AppOrgIdRoute,
+  AppPipelinesIdRoute: AppPipelinesIdRoute,
   AppRunsIdRoute: AppRunsIdRoute,
   AppSchedulesIdRoute: AppSchedulesIdRoute,
   AppWebhooksIdRoute: AppWebhooksIdRoute,
   AppWebhooksNewRoute: AppWebhooksNewRoute,
-  AppWorkflowsIdRoute: AppWorkflowsIdRoute,
+  AppApprovalsIndexRoute: AppApprovalsIndexRoute,
   AppDlqIndexRoute: AppDlqIndexRoute,
   AppEventsIndexRoute: AppEventsIndexRoute,
   AppJobsIndexRoute: AppJobsIndexRoute,
   AppLogsIndexRoute: AppLogsIndexRoute,
+  AppPipelinesIndexRoute: AppPipelinesIndexRoute,
   AppRunsIndexRoute: AppRunsIndexRoute,
   AppSchedulesIndexRoute: AppSchedulesIndexRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
   AppUsageIndexRoute: AppUsageIndexRoute,
   AppWebhooksIndexRoute: AppWebhooksIndexRoute,
-  AppWorkflowsIndexRoute: AppWorkflowsIndexRoute,
   AppProjectsProjectIdSettingsRoute: AppProjectsProjectIdSettingsRoute,
 }
 

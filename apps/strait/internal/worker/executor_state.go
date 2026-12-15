@@ -39,7 +39,7 @@ type Executor struct {
 	lastClaimed                  atomic.Int64
 	heartbeat                    *HeartbeatSender
 	metrics                      *telemetry.Metrics
-	workflowCallback             WorkflowCallback
+	pipelineCallback             PipelineCallback
 	workerDispatcher             WorkerRunDispatcher
 	partitionCycle               []string
 	nextPartition                int
@@ -50,7 +50,7 @@ type Executor struct {
 	circuitSuccessMu             sync.Mutex
 	lastCircuitSuccess           map[string]time.Time
 	healthScorer                 *HealthScorer
-	onCompleteTrigger            *OnCompleteTrigger
+	values                       RunValues
 	logger                       *slog.Logger
 	webhookMaxRetry              int
 	terminalRetryTimeout         time.Duration
@@ -65,8 +65,8 @@ type Executor struct {
 	defaultJobMaxConcurrency     int
 	jobCache                     executorJobCache
 	jobVersionCache              executorVersionedJobCache
-	runVersionCache              *tierWorkflowRunVersionCache
-	stepsVersionCache            *tierWorkflowStepsVersionCache
+	runVersionCache              *tierPipelineRunVersionCache
+	stepsVersionCache            *tierPipelineStepsVersionCache
 	jobHealthCache               *tierJobHealthCache
 	endpointGuardCache           *dispatch.GuardCache
 	dispatchSecretsCache         *executorMetadataCache[[]domain.JobSecret]
@@ -89,7 +89,7 @@ type Executor struct {
 	drained                      chan struct{} // closed when a drain ended
 	drainedOnce                  sync.Once
 	background                   *tick.Scope  // the heartbeat and the event loop, opened by Run
-	callbackWG                   afterRunWork // the workflow callbacks queued and in flight
+	callbackWG                   afterRunWork // the pipeline callbacks queued and in flight
 	pollInFlight                 atomic.Int64
 	runStarted                   atomic.Bool
 	drain                        *drainController

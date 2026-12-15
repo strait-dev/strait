@@ -17,64 +17,6 @@ import (
 	"strait/internal/insights"
 )
 
-// A reminder queues one delivery for each channel of the run's environment, and
-// every row of one approval is queued before the next approval's. The reminder
-// is remembered even when a row could not be written, so it is not sent again.
-func TestEVT322_ApprovalReminderQueuesOneDeliveryPerChannel(t *testing.T) {
-	t.Parallel()
-
-	expires := time.Now().Add(time.Hour)
-	var rows []domain.NotificationDelivery
-	ms := &mockNotifierReaperStore{
-		listApprovalsPastReminderPointFn: func(context.Context) ([]domain.WorkflowStepApproval, error) {
-			return []domain.WorkflowStepApproval{
-				{ID: "appr-1", WorkflowRunID: "wr-1", WorkflowStepRunID: "sr-1", ExpiresAt: &expires},
-				{ID: "appr-2", WorkflowRunID: "wr-2", WorkflowStepRunID: "sr-2", ExpiresAt: &expires},
-			}, nil
-		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1", EnvironmentID: "env-staging"}, nil
-		},
-		listEnabledNotificationChannelsFn: func(context.Context, string) ([]domain.NotificationChannel, error) {
-			return []domain.NotificationChannel{
-				{ID: "ch-broken"},
-				{ID: "ch-wide"},
-				{ID: "ch-production", EnvironmentID: "env-production"},
-			}, nil
-		},
-		createNotificationDeliveryFn: func(_ context.Context, d *domain.NotificationDelivery) error {
-			rows = append(rows, *d)
-			if d.ChannelID == "ch-broken" {
-				return errors.New("insert refused")
-			}
-			return nil
-		},
-	}
-	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
-
-	r.reapApprovalReminders(context.Background())
-	r.reapApprovalReminders(context.Background())
-
-	require.Len(t, rows, 4)
-	sent := lo.Map(rows, func(d domain.NotificationDelivery, _ int) string {
-		var payload struct {
-			ApprovalID string `json:"approval_id"`
-		}
-		require.NoError(t, json.Unmarshal(d.Payload, &payload))
-		return payload.ApprovalID + " " + d.ChannelID
-	})
-	assert.ElementsMatch(t, []string{"appr-1 ch-broken", "appr-1 ch-wide"}, sent[:2])
-	assert.ElementsMatch(t, []string{"appr-2 ch-broken", "appr-2 ch-wide"}, sent[2:])
-	for _, row := range rows {
-		assert.Equal(t, "proj-1", row.ProjectID)
-		assert.Equal(t, domain.NotificationEventApprovalReminder, row.EventType)
-		assert.Equal(t, "pending", row.Status)
-		assert.Equal(t, 3, row.MaxAttempts)
-		assert.Zero(t, row.Attempts)
-		assert.Nil(t, row.NextRetryAt)
-	}
-}
-
 // A spike queues one delivery for each channel of the organization, however
 // many projects share it. Email takes only a high or critical spike. A row that
 // cannot be written is logged and keeps no other channel from its row.

@@ -84,7 +84,7 @@ func TestHandlerActivityStream_EnvironmentScopedCallerRejectedBeforeSubscribe(t 
 			String(), "project-wide key")
 }
 
-func TestHandlerActivityStream_RequiresWorkflowAndJobReadScopes(t *testing.T) {
+func TestHandlerActivityStream_RequiresPipelineAndJobReadScopes(t *testing.T) {
 	t.Parallel()
 	pub := &mockPublisher{
 		subscribeFn: func(context.Context, string) (*pubsub.Subscription, error) {
@@ -102,7 +102,7 @@ func TestHandlerActivityStream_RequiresWorkflowAndJobReadScopes(t *testing.T) {
 		scopes []string
 	}{
 		{name: "runs only", scopes: []string{domain.ScopeRunsRead}},
-		{name: "runs and workflows only", scopes: []string{domain.ScopeRunsRead, domain.ScopeWorkflowsRead}},
+		{name: "runs and pipelines only", scopes: []string{domain.ScopeRunsRead, domain.ScopePipelinesRead}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -654,24 +654,32 @@ func TestHandlerRunChunkStream_ReceivesMessage(t *testing.T) {
 	)
 }
 
-// 7. handleBulkReplayWorkflowRuns
+// 7. handleBulkReplayPipelineRuns
 
-type advMockWorkflowEngine struct {
-	retryFn func(ctx context.Context, originalRunID string) (*domain.WorkflowRun, error)
+type advMockPipelineEngine struct {
+	retryFn func(ctx context.Context, originalRunID string) (*domain.PipelineRun, error)
 }
 
-func (m *advMockWorkflowEngine) TriggerWorkflow(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
+func (m *advMockPipelineEngine) TriggerPipeline(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
 	return nil, errors.New("not implemented in test")
 }
 
-func (m *advMockWorkflowEngine) RetryWorkflowRun(ctx context.Context, originalRunID string) (*domain.WorkflowRun, error) {
+func (m *advMockPipelineEngine) RetryPipelineRun(ctx context.Context, originalRunID string) (*domain.PipelineRun, error) {
 	if m.retryFn != nil {
 		return m.retryFn(ctx, originalRunID)
 	}
-	return &domain.WorkflowRun{ID: "new-" + originalRunID}, nil
+	return &domain.PipelineRun{ID: "new-" + originalRunID}, nil
 }
 
-func advNewTestServerWithWorkflowEngine(t *testing.T, s APIStore, we WorkflowTrigger) *Server {
+func (m *advMockPipelineEngine) RetryPipelineStep(ctx context.Context, pipelineRunID, _ string) (*domain.PipelineRun, error) {
+	return m.RetryPipelineRun(ctx, pipelineRunID)
+}
+
+func (m *advMockPipelineEngine) ReplayPipelineSteps(ctx context.Context, pipelineRunID, _ string) (*domain.PipelineRun, error) {
+	return m.RetryPipelineRun(ctx, pipelineRunID)
+}
+
+func advNewTestServerWithPipelineEngine(t *testing.T, s APIStore, we PipelineTrigger) *Server {
 	t.Helper()
 	cfg := &config.Config{
 		InternalSecret:      "test-secret-value",
@@ -682,29 +690,29 @@ func advNewTestServerWithWorkflowEngine(t *testing.T, s APIStore, we WorkflowTri
 		Config:         cfg,
 		Store:          s,
 		Queue:          &mockQueue{},
-		WorkflowEngine: we,
+		PipelineEngine: we,
 	})
 	closeOnCleanup(t, srv)
 	return srv
 }
 
-func TestHandlerBulkReplayWorkflowRuns_HappyPath(t *testing.T) {
+func TestHandlerBulkReplayPipelineRuns_HappyPath(t *testing.T) {
 	t.Parallel()
-	we := &advMockWorkflowEngine{
-		retryFn: func(_ context.Context, originalRunID string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "new-" + originalRunID}, nil
+	we := &advMockPipelineEngine{
+		retryFn: func(_ context.Context, originalRunID string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "new-" + originalRunID}, nil
 		},
 	}
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusFailed}, nil
+		GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: id, ProjectID: "proj-1", PipelineID: "wf-1", Status: domain.WfStatusFailed}, nil
 		},
 	}
-	srv := advNewTestServerWithWorkflowEngine(t, ms, we)
+	srv := advNewTestServerWithPipelineEngine(t, ms, we)
 
-	body := `{"workflow_run_ids":["wr-1","wr-2"]}`
+	body := `{"pipeline_run_ids":["wr-1","wr-2"]}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", body, "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-replay", body, "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -714,51 +722,51 @@ func TestHandlerBulkReplayWorkflowRuns_HappyPath(t *testing.T) {
 	require.Equal(t, 2, int(mustBe[float64](t, resp["replayed"])))
 }
 
-func TestHandlerBulkReplayWorkflowRuns_EmptyIDs(t *testing.T) {
+func TestHandlerBulkReplayPipelineRuns_EmptyIDs(t *testing.T) {
 	t.Parallel()
-	we := &advMockWorkflowEngine{}
-	srv := advNewTestServerWithWorkflowEngine(t, &APIStoreMock{}, we)
+	we := &advMockPipelineEngine{}
+	srv := advNewTestServerWithPipelineEngine(t, &APIStoreMock{}, we)
 
-	body := `{"workflow_run_ids":[]}`
+	body := `{"pipeline_run_ids":[]}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", body, "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-replay", body, "proj-1"))
 	require.Equal(t, http.StatusUnprocessableEntity,
 
 		w.Code)
 }
 
-func TestHandlerBulkReplayWorkflowRuns_NoWorkflowEngine(t *testing.T) {
+func TestHandlerBulkReplayPipelineRuns_NoPipelineEngine(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	body := `{"workflow_run_ids":["wr-1"]}`
+	body := `{"pipeline_run_ids":["wr-1"]}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", body, "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-replay", body, "proj-1"))
 	require.Equal(t, http.StatusServiceUnavailable,
 
 		w.Code)
 }
 
-func TestHandlerBulkReplayWorkflowRuns_PartialFailure(t *testing.T) {
+func TestHandlerBulkReplayPipelineRuns_PartialFailure(t *testing.T) {
 	t.Parallel()
-	we := &advMockWorkflowEngine{
-		retryFn: func(_ context.Context, originalRunID string) (*domain.WorkflowRun, error) {
+	we := &advMockPipelineEngine{
+		retryFn: func(_ context.Context, originalRunID string) (*domain.PipelineRun, error) {
 			if originalRunID == "wr-bad" {
-				return nil, errors.New("workflow not found")
+				return nil, errors.New("pipeline not found")
 			}
-			return &domain.WorkflowRun{ID: "new-" + originalRunID}, nil
+			return &domain.PipelineRun{ID: "new-" + originalRunID}, nil
 		},
 	}
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1", Status: domain.WfStatusFailed}, nil
+		GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: id, ProjectID: "proj-1", PipelineID: "wf-1", Status: domain.WfStatusFailed}, nil
 		},
 	}
-	srv := advNewTestServerWithWorkflowEngine(t, ms, we)
+	srv := advNewTestServerWithPipelineEngine(t, ms, we)
 
-	body := `{"workflow_run_ids":["wr-1","wr-bad","wr-2"]}`
+	body := `{"pipeline_run_ids":["wr-1","wr-bad","wr-2"]}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", body, "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-replay", body, "proj-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -769,26 +777,26 @@ func TestHandlerBulkReplayWorkflowRuns_PartialFailure(t *testing.T) {
 	require.Equal(t, 3, int(mustBe[float64](t, resp["total"])))
 }
 
-func TestHandlerBulkReplayWorkflowRuns_MalformedJSON(t *testing.T) {
+func TestHandlerBulkReplayPipelineRuns_MalformedJSON(t *testing.T) {
 	t.Parallel()
-	we := &advMockWorkflowEngine{}
-	srv := advNewTestServerWithWorkflowEngine(t, &APIStoreMock{}, we)
+	we := &advMockPipelineEngine{}
+	srv := advNewTestServerWithPipelineEngine(t, &APIStoreMock{}, we)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", `{broken`, "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-replay", `{broken`, "proj-1"))
 	require.Equal(t, http.StatusBadRequest,
 
 		w.Code)
 }
 
-func TestHandlerBulkReplayWorkflowRuns_MissingField(t *testing.T) {
+func TestHandlerBulkReplayPipelineRuns_MissingField(t *testing.T) {
 	t.Parallel()
-	we := &advMockWorkflowEngine{}
-	srv := advNewTestServerWithWorkflowEngine(t, &APIStoreMock{}, we)
+	we := &advMockPipelineEngine{}
+	srv := advNewTestServerWithPipelineEngine(t, &APIStoreMock{}, we)
 
 	body := `{}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/bulk-replay", body, "proj-1"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/pipeline-runs/bulk-replay", body, "proj-1"))
 	require.Equal(t, http.StatusUnprocessableEntity,
 
 		w.Code)

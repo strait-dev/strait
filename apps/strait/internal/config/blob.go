@@ -17,8 +17,22 @@ type BlobConfig struct {
 	BlobS3Endpoint string `env:"BLOB_S3_ENDPOINT"`
 	// BlobS3Region overrides AWS_REGION for the bucket.
 	BlobS3Region string `env:"BLOB_S3_REGION"`
-	// BlobS3KMSKeyID has S3 encrypt each object with this KMS key.
+	// BlobS3KMSKeyID has S3 encrypt each object with this KMS key. KMS_REQUIRED requires it.
 	BlobS3KMSKeyID string `env:"BLOB_S3_KMS_KEY_ID" secret:"false"`
+}
+
+// validateNoBlobConfig refuses settings of a bucket that is not set.
+func validateNoBlobConfig(cfg *Config) error {
+	for _, setting := range []struct{ name, value string }{
+		{envBlobS3Endpoint, cfg.BlobS3Endpoint},
+		{"BLOB_S3_REGION", cfg.BlobS3Region},
+		{envBlobS3KMSKeyID, cfg.BlobS3KMSKeyID},
+	} {
+		if setting.value != "" {
+			return &domain.ConfigError{Field: setting.name, Message: "is set but BLOB_S3_BUCKET is empty"}
+		}
+	}
+	return nil
 }
 
 // validateBlobConfig fails start on settings that cannot be used. Messages never
@@ -27,16 +41,10 @@ type BlobConfig struct {
 //nolint:cyclop,gocyclo // one check per setting, the first failure is reported
 func validateBlobConfig(cfg *Config) error {
 	if cfg.BlobS3Bucket == "" {
-		for _, setting := range []struct{ name, value string }{
-			{envBlobS3Endpoint, cfg.BlobS3Endpoint},
-			{"BLOB_S3_REGION", cfg.BlobS3Region},
-			{"BLOB_S3_KMS_KEY_ID", cfg.BlobS3KMSKeyID},
-		} {
-			if setting.value != "" {
-				return &domain.ConfigError{Field: setting.name, Message: "is set but BLOB_S3_BUCKET is empty"}
-			}
-		}
-		return nil
+		return validateNoBlobConfig(cfg)
+	}
+	if cfg.KMSRequired && strings.TrimSpace(cfg.BlobS3KMSKeyID) == "" {
+		return &domain.ConfigError{Field: envBlobS3KMSKeyID, Message: "is required with BLOB_S3_BUCKET when KMS_REQUIRED is true"}
 	}
 	if strings.ContainsAny(cfg.BlobS3Bucket, "/ \t\r\n") {
 		return &domain.ConfigError{Field: "BLOB_S3_BUCKET", Message: "must be a bucket name, not a URL or a path"}

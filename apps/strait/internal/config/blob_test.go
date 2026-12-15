@@ -68,4 +68,27 @@ func TestBlobConfig(t *testing.T) {
 			assert.NotContains(t, err.Error(), "hunter2", name)
 		}
 	})
+
+	t.Run("SEC-040 KMS_REQUIRED covers object storage", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			bucket, key, field string
+		}{
+			"a bucket without a key": {bucket: "values", field: "BLOB_S3_KMS_KEY_ID"},
+			"a blank key":            {bucket: "values", key: " ", field: "BLOB_S3_KMS_KEY_ID"},
+			"a bucket with a key":    {bucket: "values", key: "alias/values"},
+			"no object storage":      {},
+		} {
+			err := validateBlobConfig(&Config{
+				KMSRequired:  true,
+				BlobS3Bucket: tc.bucket, BlobS3KMSKeyID: tc.key,
+			})
+			if tc.field == "" {
+				require.NoError(t, err, name)
+				continue
+			}
+			var configErr *domain.ConfigError
+			require.ErrorAs(t, err, &configErr, name)
+			assert.Equal(t, tc.field, configErr.Field, name)
+		}
+	})
 }

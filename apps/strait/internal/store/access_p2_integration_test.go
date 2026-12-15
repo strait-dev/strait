@@ -143,7 +143,7 @@ func TestAccessRBACIntegrationP2(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, got, "another user holds no grant")
 
-		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "workflow", user, map[string]string{"team": "payments"})
+		got, err = q.GetTagPolicyActionsScoped(ctx, scopedProject(projectID), "pipeline", user, map[string]string{"team": "payments"})
 		require.NoError(t, err)
 		assert.Empty(t, got, "another resource type")
 

@@ -92,7 +92,7 @@ go test -race ./...
 golangci-lint run --timeout=10m ./...
 ```
 
-- Touching the database, queue, workflow, scheduler, or pub/sub: also `go test -tags integration ./...`.
+- Touching the database, queue, pipeline, scheduler, or pub/sub: also `go test -tags integration ./...`.
 - Touching the run path, a kill point, or process lifecycle: also `go test -tags crash ./internal/crash/...`.
 - Touching code a `specs/` model describes: also `make specs`.
 - Touching `apps/docs`, `apps/strait/docs`, a `README.md`, `ARCHITECTURE.md`, `GLOSSARY.md`, or
@@ -158,7 +158,7 @@ OpenAPI, and `.env.example` change in the same phase as the behavior they cover.
     tradeoffs. No plan or phase history, no AI or tool attribution, no restating the next line.
     Test comments name the regression contract.
 13. **Monitoring is load-bearing.** Keep traces, metrics, and logs in critical paths (worker,
-    queue, workflow, scheduler), and never put a tenant or run id on a metric label.
+    queue, pipeline, scheduler), and never put a tenant or run id on a metric label.
 14. **Auth boundaries.** Never weaken auth, RBAC, SSRF guards (`internal/httputil`), the
     internal management secret flow, or the SDK JWT run-token flow.
 15. **Graceful shutdown.** Don't change shutdown in ways that risk losing in-flight runs.

@@ -1,9 +1,11 @@
 package store
 
-// The column names that are also the patch keys of a run, a workflow run or a
+// The column names that are also the patch keys of a run, a pipeline run or a
 // step run. Callers pass them in a fields map.
 const (
 	fieldAttempt           = "attempt"
+	fieldRetryingSince     = "retrying_since"
+	fieldDeclaredError     = "declared_error"
 	fieldDebugMode         = "debug_mode"
 	fieldDispatchTrace     = "dispatch_trace"
 	fieldError             = "error"
@@ -18,10 +20,12 @@ const (
 	fieldPayload           = "payload"
 	fieldPriority          = "priority"
 	fieldResult            = "result"
+	fieldPayloadRef        = "payload_ref"
+	fieldResultRef         = "result_ref"
 	fieldScheduledAt       = "scheduled_at"
 	fieldStartedAt         = "started_at"
 	fieldTriggeredBy       = "triggered_by"
-	fieldWorkflowStepRunID = "workflow_step_run_id"
+	fieldPipelineStepRunID = "pipeline_step_run_id"
 )
 
 // Names several statements and payloads share.

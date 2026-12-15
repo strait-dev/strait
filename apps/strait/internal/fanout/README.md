@@ -27,7 +27,7 @@ The attempt budget of a row, and how many rows are written at once.
 
 ## Edges
 
-Imports `domain` and `store`. Imported by `scheduler` and `workflow`.
+Imports `domain` and `store`. Imported by `scheduler` and `pipelines`.
 
 ## Data
 

@@ -127,36 +127,42 @@ const (
 	AuditActionTagPolicyCreated      = "tag_policy.created"
 	AuditActionTagPolicyDeleted      = "tag_policy.deleted"
 
-	// Workflows (lifecycle).
-	AuditActionWorkflowCreated         = "workflow.created"
-	AuditActionWorkflowUpdated         = "workflow.updated"
-	AuditActionWorkflowUpdatedBreaking = "workflow.updated_breaking"
-	AuditActionWorkflowDeleted         = "workflow.deleted"
-	AuditActionWorkflowTriggered       = "workflow.triggered"
-	AuditActionWorkflowDryRun          = "workflow.dry_run"
-	AuditActionWorkflowPlanRequested   = "workflow.plan_requested"
-	AuditActionWorkflowCloned          = "workflow.cloned"
-	AuditActionWorkflowsExported       = "workflows.exported"
+	// Pipelines (lifecycle).
+	AuditActionPipelineCreated         = "pipeline.created"
+	AuditActionPipelineUpdated         = "pipeline.updated"
+	AuditActionPipelineUpdatedBreaking = "pipeline.updated_breaking"
+	AuditActionPipelineDeleted         = "pipeline.deleted"
+	AuditActionPipelineTriggered       = "pipeline.triggered"
+	AuditActionPipelineDryRun          = "pipeline.dry_run"
+	AuditActionPipelinePlanRequested   = "pipeline.plan_requested"
+	AuditActionPipelineCloned          = "pipeline.cloned"
+	AuditActionPipelineDraftSaved      = "pipeline.draft_saved"
+	AuditActionPipelineDraftDiscarded  = "pipeline.draft_discarded"
+	AuditActionPipelinesExported       = "pipelines.exported"
 
-	// Workflow runs.
-	AuditActionWorkflowRunCancelled       = "workflow_run.cancelled"
-	AuditActionWorkflowRunPaused          = "workflow_run.paused"
-	AuditActionWorkflowRunResumed         = "workflow_run.resumed"
-	AuditActionWorkflowDeadLetterReplayed = "workflow_dead_letter.replayed"
-	AuditActionWorkflowRunRetried         = "workflow_run.retried"
-	AuditActionWorkflowRunSubtreeReplayed = "workflow_run.subtree_replayed"
-	AuditActionWorkflowRunBulkCancelled   = "workflow_run.bulk_cancelled"
-	AuditActionWorkflowRunBulkReplayed    = "workflow_run.bulk_replayed"
-	AuditActionWorkflowRunCompensated     = "workflow_run.compensated"
+	// Pipeline simulations.
+	AuditActionPipelineSimulationSaved        = "pipeline_simulation.saved"
+	AuditActionPipelineSimulationShared       = "pipeline_simulation.shared"
+	AuditActionPipelineSimulationShareRevoked = "pipeline_simulation.share_revoked"
 
-	// Workflow steps.
-	AuditActionWorkflowStepApproved       = "workflow_step.approved"
-	AuditActionWorkflowStepSkipped        = "workflow_step.skipped"
-	AuditActionWorkflowStepForceCompleted = "workflow_step.force_completed"
-	AuditActionWorkflowStepRetried        = "workflow_step.retried"
+	// Pipeline runs.
+	AuditActionPipelineRunCancelled       = "pipeline_run.cancelled"
+	AuditActionPipelineRunPaused          = "pipeline_run.paused"
+	AuditActionPipelineRunResumed         = "pipeline_run.resumed"
+	AuditActionPipelineDeadLetterReplayed = "pipeline_dead_letter.replayed"
+	AuditActionPipelineRunRetried         = "pipeline_run.retried"
+	AuditActionPipelineRunSubtreeReplayed = "pipeline_run.subtree_replayed"
+	AuditActionPipelineRunBulkCancelled   = "pipeline_run.bulk_cancelled"
+	AuditActionPipelineRunBulkReplayed    = "pipeline_run.bulk_replayed"
+	AuditActionPipelineRunCompensated     = "pipeline_run.compensated"
 
-	// Workflow policies + canary.
-	AuditActionWorkflowPolicyUpserted     = "workflow_policy.upserted"
+	// Pipeline steps.
+	AuditActionPipelineStepSkipped        = "pipeline_step.skipped"
+	AuditActionPipelineStepForceCompleted = "pipeline_step.force_completed"
+	AuditActionPipelineStepRetried        = "pipeline_step.retried"
+
+	// Pipeline policies + canary.
+	AuditActionPipelinePolicyUpserted     = "pipeline_policy.upserted"
 	AuditActionCanaryDeploymentCreated    = "canary_deployment.created"
 	AuditActionCanaryDeploymentUpdated    = "canary_deployment.updated"
 	AuditActionCanaryDeploymentRolledBack = "canary_deployment.rolled_back"
@@ -183,6 +189,13 @@ const (
 	AuditActionNotificationChannelCreated = "notification_channel.created"
 	AuditActionNotificationChannelUpdated = "notification_channel.updated"
 	AuditActionNotificationChannelDeleted = "notification_channel.deleted"
+
+	// Approvals. The module writes the entries about an approval itself.
+	AuditActionApprovalDecisionRefused  = "approval.decision_refused"
+	AuditActionApprovalRouteCreated     = "approval_route.created"
+	AuditActionApprovalRouteUpdated     = "approval_route.updated"
+	AuditActionApprovalRouteArchived    = "approval_route.archived"
+	AuditActionApprovalSettingsReplaced = "approval_settings.replaced"
 
 	// Event sources + subscriptions + triggers.
 	AuditActionEventSourceCreated       = "event_source.created"
@@ -318,29 +331,33 @@ var allAuditActions = map[string]struct{}{
 	AuditActionResourcePolicyDeleted:           {},
 	AuditActionTagPolicyCreated:                {},
 	AuditActionTagPolicyDeleted:                {},
-	AuditActionWorkflowCreated:                 {},
-	AuditActionWorkflowUpdated:                 {},
-	AuditActionWorkflowUpdatedBreaking:         {},
-	AuditActionWorkflowDeleted:                 {},
-	AuditActionWorkflowTriggered:               {},
-	AuditActionWorkflowDryRun:                  {},
-	AuditActionWorkflowPlanRequested:           {},
-	AuditActionWorkflowCloned:                  {},
-	AuditActionWorkflowsExported:               {},
-	AuditActionWorkflowRunCancelled:            {},
-	AuditActionWorkflowRunPaused:               {},
-	AuditActionWorkflowRunResumed:              {},
-	AuditActionWorkflowDeadLetterReplayed:      {},
-	AuditActionWorkflowRunRetried:              {},
-	AuditActionWorkflowRunSubtreeReplayed:      {},
-	AuditActionWorkflowRunBulkCancelled:        {},
-	AuditActionWorkflowRunBulkReplayed:         {},
-	AuditActionWorkflowRunCompensated:          {},
-	AuditActionWorkflowStepApproved:            {},
-	AuditActionWorkflowStepSkipped:             {},
-	AuditActionWorkflowStepForceCompleted:      {},
-	AuditActionWorkflowStepRetried:             {},
-	AuditActionWorkflowPolicyUpserted:          {},
+	AuditActionPipelineCreated:                 {},
+	AuditActionPipelineUpdated:                 {},
+	AuditActionPipelineUpdatedBreaking:         {},
+	AuditActionPipelineDeleted:                 {},
+	AuditActionPipelineTriggered:               {},
+	AuditActionPipelineDryRun:                  {},
+	AuditActionPipelinePlanRequested:           {},
+	AuditActionPipelineCloned:                  {},
+	AuditActionPipelineSimulationSaved:         {},
+	AuditActionPipelineSimulationShared:        {},
+	AuditActionPipelineSimulationShareRevoked:  {},
+	AuditActionPipelineDraftSaved:              {},
+	AuditActionPipelineDraftDiscarded:          {},
+	AuditActionPipelinesExported:               {},
+	AuditActionPipelineRunCancelled:            {},
+	AuditActionPipelineRunPaused:               {},
+	AuditActionPipelineRunResumed:              {},
+	AuditActionPipelineDeadLetterReplayed:      {},
+	AuditActionPipelineRunRetried:              {},
+	AuditActionPipelineRunSubtreeReplayed:      {},
+	AuditActionPipelineRunBulkCancelled:        {},
+	AuditActionPipelineRunBulkReplayed:         {},
+	AuditActionPipelineRunCompensated:          {},
+	AuditActionPipelineStepSkipped:             {},
+	AuditActionPipelineStepForceCompleted:      {},
+	AuditActionPipelineStepRetried:             {},
+	AuditActionPipelinePolicyUpserted:          {},
 	AuditActionCanaryDeploymentCreated:         {},
 	AuditActionCanaryDeploymentUpdated:         {},
 	AuditActionCanaryDeploymentRolledBack:      {},
@@ -360,6 +377,11 @@ var allAuditActions = map[string]struct{}{
 	AuditActionNotificationChannelCreated:      {},
 	AuditActionNotificationChannelUpdated:      {},
 	AuditActionNotificationChannelDeleted:      {},
+	AuditActionApprovalDecisionRefused:         {},
+	AuditActionApprovalRouteCreated:            {},
+	AuditActionApprovalRouteUpdated:            {},
+	AuditActionApprovalRouteArchived:           {},
+	AuditActionApprovalSettingsReplaced:        {},
 	AuditActionEventSourceCreated:              {},
 	AuditActionEventSourceUpdated:              {},
 	AuditActionEventSourceDeleted:              {},

@@ -172,7 +172,7 @@ type AnomalyService interface {
 
 // checkPipelineStepLimit refuses a pipeline with more steps than the project's pipeline_steps
 // limit allows. A pipeline with exactly that many steps is accepted. A project with no limit
-// keeps only the fixed cap in validateWorkflowSteps.
+// keeps only the fixed cap in validatePipelineSteps.
 func (s *Server) checkPipelineStepLimit(projectID string, steps int) error {
 	if s.usageReader == nil || projectID == "" {
 		return nil

@@ -6,7 +6,7 @@ A run created while its job dependencies are unmet waits, never started, and is 
 are met, whoever ended the dependency, in whatever order the trigger and the end commit, and
 wherever a process stopped. No run is queued while a dependency is unmet.
 
-The post-commit pass of the workflow callback does not keep the first promise alone. Three things
+The post-commit pass of the pipeline callback does not keep the first promise alone. Three things
 defeat it, and the sweep (`DependencyRelease`) repairs each of them: `DepWait.cfg` passes with all
 three at once, and the three single-cause configurations pass with the sweep and fail without it.
 
@@ -18,7 +18,7 @@ three at once, and the three single-cause configurations pass with the sweep and
 | `TriggerWrite` | `Triggerer.Trigger`, `createWaiting`, `internal/runs/trigger.go`: the run is stored `waiting`, or queued when the gate said met |
 | `DepEnds` | the dependency's run reaches a final state: the executor, the reaper or the SDK handlers commit it |
 | `Crash` | the process dies after that commit and before `OnJobRunTerminal`, or in the middle of a pass or of a sweep |
-| `ReleaseList` | `tryReleaseDependencyRuns`, `ListDependentsByDependencyJob`, `ListWaitingRunsByJobIDs` (oldest first, limit 1000), `internal/workflow/callback.go`, `internal/store/job_dependencies.go` |
+| `ReleaseList` | `tryReleaseDependencyRuns`, `ListDependentsByDependencyJob`, `ListWaitingRunsByJobIDs` (oldest first, limit 1000), `internal/pipelines/callback.go`, `internal/store/job_dependencies.go` |
 | `ReleaseWrite` | `ListRunsWithSatisfiedDependencies`, one statement for every listed run, then `UpdateRunStatus(waiting, queued)` under `store.WithRunNeverStarted` for each run it names |
 | `SweepCheck` | `DependencyRelease`, `ListHeldRuns`, `AreJobDependenciesSatisfied`, `internal/scheduler/dependency_release.go`, `internal/store/dependency_held_runs.go`: every held run is paged by `(created_at, id)` with no window, under one leader lock |
 | `SweepWrite` | `UpdateRunStatus` from `waiting` to `queued` under `store.WithRunNeverStarted`, one run at a time: it holds only while the run is `waiting` and has never started, and a conflict is not an error |
@@ -53,7 +53,7 @@ waited for ever.
    inserts the run `waiting`. Nothing lists it again. The window is the gate's transaction, which
    spans the admission checks.
 2. **Crash.** The executor commits the dependency's final state and the process dies before the
-   post-commit `OnJobRunTerminal`. `reapOrphanedStepRuns` repairs workflow step runs only.
+   post-commit `OnJobRunTerminal`. `reapOrphanedStepRuns` repairs pipeline step runs only.
    `internal/crash/dependency_release_test.go` kills the worker at `worker.after_complete`.
 3. **Short list.** The pass lists the oldest 1000 held runs of the dependent jobs, whatever
    dependency key each one waits on, and checks each. More than 1000 older runs that wait on a

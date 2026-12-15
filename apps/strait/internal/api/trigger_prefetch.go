@@ -64,7 +64,7 @@ func (s *Server) queueJobDependencies(ctx context.Context, pipe redis.Pipeliner,
 	return s.jobDependencyCache.tier.QueueGet(ctx, pipe, triggerDependenciesKey(jobID))
 }
 
-// prefetchPersonTrigger reads, for a signed-in person who triggers a job or a workflow, the
+// prefetchPersonTrigger reads, for a signed-in person who triggers a job or a pipeline, the
 // permissions, the quota and the dependencies in one round trip. An API key carries its
 // permissions, and its reads travel with its authentication (see prefetchAuth).
 func (s *Server) prefetchPersonTrigger(r *http.Request) *http.Request {
@@ -73,7 +73,7 @@ func (s *Server) prefetchPersonTrigger(r *http.Request) *http.Request {
 		return r
 	}
 	projectID, userID := projectIDFromContext(ctx), actorFromContext(ctx)
-	if _, job := triggeredJobID(r); projectID == "" || (!job && !isWorkflowTriggerRequest(r)) {
+	if _, job := triggeredJobID(r); projectID == "" || (!job && !isPipelineTriggerRequest(r)) {
 		return r
 	}
 	pipe := s.permCache.redis.Pipeline()

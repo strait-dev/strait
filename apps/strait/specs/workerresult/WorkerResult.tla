@@ -2,7 +2,7 @@
 (***************************************************************************)
 (* The answer of a customer worker, from the worker to the run. The run    *)
 (* may be taken from the worker while the answer is on its way: the reaper *)
-(* gives up the attempt, a workflow pauses and resumes it, an engine that  *)
+(* gives up the attempt, a pipeline pauses and resumes it, an engine that  *)
 (* shuts down puts it back, or it ends. Each claim of the run makes one    *)
 (* worker task, so a claim and its task have one number here.              *)
 (*                                                                         *)

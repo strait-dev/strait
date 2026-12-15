@@ -21,7 +21,7 @@ import (
 var (
 	writeSQL = regexp.MustCompile(`(?i)\b(INSERT\s+INTO|UPDATE\s+[a-z_]+(\s+(AS\s+)?[a-z]+)?\s+SET|DELETE\s+FROM|FOR\s+(NO\s+KEY\s+)?UPDATE)\b`)
 	// readName is how a method that only reads is named.
-	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Workflows|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkEnvironmentParent|checkSecretJob|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronWorkflowRunExists|acquireWebhookProjectLimitLock)`)
+	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Pipelines|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkEnvironmentParent|checkSecretJob|checkJobUnused|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronPipelineRunExists|[cC]heckPipelineLoop|CheckPipelineStart|acquireWebhookProjectLimitLock)`)
 	// bindsItself sets its scope in a transaction of its own: both purges remove
 	// the rows of a project that no longer reads as live.
 	bindsItself = []string{"forWrite", "PurgeProjectBatch", "PurgeRecordBatch"}
@@ -33,9 +33,8 @@ var (
 		"ApproveDeviceCode":           "cli_device_codes has no project policy; the project id is the value the approval writes into the row",
 		"ApproveDeviceCodeByUserCode": "cli_device_codes has no project policy; the project id is the value the approval writes into the row",
 		"cancelChildRuns":             "the one body of CancelChildRunsByParentIDs, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
-		"cancelNonTerminalStepRuns":   "the one body of CancelNonTerminalStepRuns, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
-		"cancelJobRunsByWorkflowRun":  "the one body of CancelJobRunsByWorkflowRun, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
-		"updateWorkflowRunStatus":     "the one body of UpdateWorkflowRunStatus, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
+		"cancelJobRunsByPipelineRun":  "the one body of CancelJobRunsByPipelineRun, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
+		"updatePipelineRunStatus":     "the one body of UpdatePipelineRunStatus, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
 		"updateStepRunStatus":         "the one body of UpdateStepRunStatus, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
 		"sweepRunIDs":                 "the sweeps run across projects under the platform scope; the project id filters the runs it locks and names no tenant to write as",
 		"TryAcquireCronFire":          "joins the transaction bound to the context so the claim commits with the fire it stands for; bindCronFireScope holds the project to that scope",
@@ -53,7 +52,9 @@ var (
 	boundByCaller = []string{
 		"deleteJobTx", "deleteWebhookSubscriptionLocked", "tryAcquireWithAdvisoryLock", "claimIdempotencyKey", "getIdempotencyKey",
 		"dropAuditEventDeadletterWithAuditTx", "replayAuditEventDeadletterTx",
-		"createNotificationChannelWithProjectLimitLocked", "createWebhookSubscriptionWithLimitsLocked", "takeWorkflowRunPlace",
+		"createNotificationChannelWithProjectLimitLocked", "createWebhookSubscriptionWithLimitsLocked", "takePipelineRunPlace",
+		"publishPipelineLocked", "lockPipelineGraph", "createCanaryDeployment",
+		"holdEventKey",
 	}
 )
 

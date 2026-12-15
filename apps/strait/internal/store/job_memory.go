@@ -178,6 +178,7 @@ func (q *Queries) UpsertJobMemoryWithQuotaForActiveRun(ctx context.Context, scop
 
 	return q.withTx(ctx, func(txQ *Queries) error {
 		var active bool
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		if err := txQ.db.QueryRow(ctx, `
 			SELECT TRUE
 			FROM runs jr
@@ -343,6 +344,7 @@ func (q *Queries) DeleteJobMemoryForActiveRun(ctx context.Context, scope Project
 	}
 
 	var active bool
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		WITH active_run AS (
 			SELECT jr.id

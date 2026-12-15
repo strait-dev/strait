@@ -8,13 +8,14 @@ type ListRunsSearch = ListParams & {
   search?: string;
 };
 type ListSchedulesSearch = ListParams & { status?: string };
-type ListWorkflowsSearch = ListParams & { search?: string };
+type ListPipelinesSearch = ListParams & { search?: string };
 type ListWebhooksSearch = ListParams;
 type ListEventsSearch = ListParams & {
   status?: string;
-  workflow_run_id?: string;
+  pipeline_run_id?: string;
   source_type?: string;
 };
+type ListApprovalsSearch = ListParams & { state?: string; waiting?: boolean };
 type ListDlqSearch = ListParams & { search?: string };
 
 /**
@@ -96,11 +97,11 @@ export const queryKeys = createQueryKeyStore({
     list: (search?: ListSchedulesSearch) => [{ search }],
   },
 
-  workflows: {
-    list: (search?: ListWorkflowsSearch) => [{ search }],
+  pipelines: {
+    list: (search?: ListPipelinesSearch) => [{ search }],
     detail: (id: string) => [id],
-    steps: (workflowId: string) => [workflowId],
-    runs: (workflowId: string) => [workflowId],
+    steps: (pipelineId: string) => [pipelineId],
+    runs: (pipelineId: string) => [pipelineId],
   },
 
   webhooks: {
@@ -112,6 +113,12 @@ export const queryKeys = createQueryKeyStore({
   events: {
     list: (search?: ListEventsSearch) => [{ search }],
     detail: (id: string) => [id],
+  },
+
+  approvals: {
+    list: (search?: ListApprovalsSearch) => [{ search }],
+    detail: (id: string) => [id],
+    roles: null,
   },
 
   dlq: {

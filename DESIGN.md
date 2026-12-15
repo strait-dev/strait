@@ -7,7 +7,7 @@ for what Strait does, see [`README.md`](README.md) and
 
 ## Product
 
-Strait is a job execution and workflow orchestration platform. It runs background jobs, scheduled tasks, and multi-step workflows. Ships as a single Go binary backed by PostgreSQL and Redis. One build serves both self-hosted installs and the hosted service at strait.dev.
+Strait is a job execution and workflow orchestration platform. It runs background jobs, scheduled tasks, and multi-step pipelines. Ships as a single Go binary backed by PostgreSQL and Redis. One build serves both self-hosted installs and the hosted service at strait.dev.
 
 ## Audience
 

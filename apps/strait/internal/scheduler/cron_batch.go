@@ -23,7 +23,7 @@ import (
 // The leader takes due schedules in batches. One transaction moves a batch to
 // its next times, claims the fire keys of its jobs, checks their limits and
 // writes their runs, so a leader that dies leaves either all of it or none. A
-// workflow run is written by the engine in transactions of its own, so its
+// pipeline run is written by the engine in transactions of its own, so its
 // schedule moves only after the fire is decided.
 
 const (
@@ -85,11 +85,11 @@ type cronScheduledJob struct {
 	fire     *cronJobFire
 }
 
-type cronScheduledWorkflow struct {
+type cronScheduledPipeline struct {
 	schedule store.Schedule
 	next     time.Time
 	fire     cronFire
-	workflow domain.Workflow
+	pipeline domain.Pipeline
 }
 
 // cronBatch is what one take of due schedules asks for.
@@ -97,7 +97,7 @@ type cronBatch struct {
 	now       time.Time
 	taken     int
 	jobs      []cronScheduledJob
-	workflows []cronScheduledWorkflow
+	pipelines []cronScheduledPipeline
 	// moves cover the job fires and the schedules with nothing to fire.
 	moves []store.ScheduleMove
 }
@@ -158,7 +158,7 @@ func (cs *CronScheduler) fireDueShard(ctx context.Context, shard, shards int) (i
 		span.SetAttributes(attribute.Int("schedules", batch.taken))
 		cronMetrics.batchSize.Record(ctx, int64(batch.taken))
 	}
-	cs.fireWorkflows(ctx, batch)
+	cs.firePipelines(ctx, batch)
 	return batch.taken, nil
 }
 
@@ -294,11 +294,11 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 			batch.jobs = append(batch.jobs, cronScheduledJob{
 				schedule: s, next: plan.next, fire: newCronJobFire(s.Job, plan.fire, due.Now),
 			})
-		case cs.workflowTrigger == nil:
+		case cs.pipelineTrigger == nil:
 			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
 		default:
-			batch.workflows = append(batch.workflows, cronScheduledWorkflow{
-				schedule: s, next: plan.next, fire: plan.fire, workflow: *s.Workflow,
+			batch.pipelines = append(batch.pipelines, cronScheduledPipeline{
+				schedule: s, next: plan.next, fire: plan.fire, pipeline: *s.Pipeline,
 			})
 		}
 	}
@@ -312,28 +312,28 @@ func scheduleDefinition(s store.Schedule) (expr, timezone string, changed time.T
 	case s.Key.Kind == store.ScheduleKindJob && s.Job != nil:
 		job := s.Job
 		return job.Cron, job.Timezone, job.UpdatedAt, job.Enabled && !job.Paused && job.Cron != ""
-	case s.Key.Kind == store.ScheduleKindWorkflow && s.Workflow != nil:
-		workflow := s.Workflow
-		return workflow.Cron, workflow.CronTimezone, workflow.UpdatedAt, workflow.Enabled && workflow.Cron != ""
+	case s.Key.Kind == store.ScheduleKindPipeline && s.Pipeline != nil:
+		pipeline := s.Pipeline
+		return pipeline.Cron, pipeline.CronTimezone, pipeline.UpdatedAt, pipeline.Enabled && pipeline.Cron != ""
 	default:
 		return "", "", time.Time{}, false
 	}
 }
 
-// fireWorkflows starts the workflow runs of a batch and then moves their
+// firePipelines starts the pipeline runs of a batch and then moves their
 // schedules. A process that dies in between leaves the schedules due; the claim
 // and the one run per fire key keep the retry from starting a second run.
-func (cs *CronScheduler) fireWorkflows(ctx context.Context, batch cronBatch) {
-	if len(batch.workflows) == 0 {
+func (cs *CronScheduler) firePipelines(ctx context.Context, batch cronBatch) {
+	if len(batch.pipelines) == 0 {
 		return
 	}
-	moves := make([]store.ScheduleMove, len(batch.workflows))
-	fanOut(ctx, cs.workers(), "fire workflow", len(batch.workflows), func(ctx context.Context, i int) {
-		scheduled := &batch.workflows[i]
+	moves := make([]store.ScheduleMove, len(batch.pipelines))
+	fanOut(ctx, cs.workers(), "fire pipeline", len(batch.pipelines), func(ctx context.Context, i int) {
+		scheduled := &batch.pipelines[i]
 		release, err := cs.takeFireSlot(ctx)
 		if err == nil {
 			defer release()
-			if cs.startCronWorkflowRun(ctx, scheduled.workflow, scheduled.fire, batch.now) {
+			if cs.startCronPipelineRun(ctx, scheduled.pipeline, scheduled.fire, batch.now) {
 				moves[i] = advancedSchedule(scheduled.schedule, scheduled.next)
 				return
 			}
@@ -342,7 +342,7 @@ func (cs *CronScheduler) fireWorkflows(ctx context.Context, batch cronBatch) {
 		moves[i] = deferredSchedule(scheduled.schedule, batch.now, scheduled.next)
 	})
 	if err := cs.store.MoveSchedules(ctx, moves); err != nil {
-		slog.Warn("could not move workflow schedules; they stay due", "error", err)
+		slog.Warn("could not move pipeline schedules; they stay due", "error", err)
 	}
 }
 

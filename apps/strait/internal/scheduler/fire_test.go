@@ -39,35 +39,35 @@ func (s *rollbackCronStore) WithTx(ctx context.Context, fn func(context.Context,
 	return nil
 }
 
-// replayWorkflowStore is a store whose workflow fires can be replayed.
-type replayWorkflowStore struct {
+// replayPipelineStore is a store whose pipeline fires can be replayed.
+type replayPipelineStore struct {
 	*mockCronStore
 
 	runExists bool
 	kept      []time.Duration
 }
 
-func (s *replayWorkflowStore) CronFireKept(context.Context, string, string, time.Duration) (bool, error) {
+func (s *replayPipelineStore) CronFireKept(context.Context, string, string, time.Duration) (bool, error) {
 	return len(s.kept) > 0, nil
 }
 
-func (s *replayWorkflowStore) KeepCronFire(_ context.Context, _, _ string, ttl time.Duration) error {
+func (s *replayPipelineStore) KeepCronFire(_ context.Context, _, _ string, ttl time.Duration) error {
 	s.kept = append(s.kept, ttl)
 	return nil
 }
 
-func (s *replayWorkflowStore) CronWorkflowRunExists(context.Context, string, string, string) (bool, error) {
+func (s *replayPipelineStore) CronPipelineRunExists(context.Context, string, string, string) (bool, error) {
 	return s.runExists, nil
 }
 
-type taggingWorkflowTrigger struct {
+type taggingPipelineTrigger struct {
 	tags []map[string]string
 	err  error
 }
 
-func (m *taggingWorkflowTrigger) TriggerWorkflow(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, tags map[string]string) (*domain.WorkflowRun, error) {
+func (m *taggingPipelineTrigger) TriggerPipeline(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, tags map[string]string) (*domain.PipelineRun, error) {
 	m.tags = append(m.tags, tags)
-	return &domain.WorkflowRun{}, m.err
+	return &domain.PipelineRun{}, m.err
 }
 
 func TestTRIG048_FireKeyComesFromScheduleAndScheduledTime(t *testing.T) {
@@ -212,26 +212,26 @@ func TestTRIG004_SchedulerFloorsEverySchedules(t *testing.T) {
 	})
 }
 
-func TestCronWorkflowFireReplay(t *testing.T) {
+func TestCronPipelineFireReplay(t *testing.T) {
 	t.Parallel()
 	nine := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
-	workflow := domain.Workflow{ID: "wf-1", ProjectID: "proj-1", Cron: "0 9 * * *", CronTimezone: "UTC"}
+	pipeline := domain.Pipeline{ID: "wf-1", ProjectID: "proj-1", Cron: "0 9 * * *", CronTimezone: "UTC"}
 
-	t.Run("TRIG-048 a workflow fire takes a short claim and keeps it once triggered", func(t *testing.T) {
+	t.Run("TRIG-048 a pipeline fire takes a short claim and keeps it once triggered", func(t *testing.T) {
 		t.Parallel()
 		var claimed time.Duration
-		st := &replayWorkflowStore{mockCronStore: &mockCronStore{
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{
 			tryAcquireCronFireFn: func(_ context.Context, _, _ string, ttl time.Duration) (bool, error) {
 				claimed = ttl
 				return true, nil
 			},
 		}}
-		trigger := &taggingWorkflowTrigger{}
+		trigger := &taggingPipelineTrigger{}
 		cs := NewCronScheduler(st, &mockQueue{}, trigger)
 		cs.now = fixedClock(nine)
-		cs.triggerWorkflow(context.Background(), workflow)
+		cs.triggerPipeline(context.Background(), pipeline)
 
-		assert.Equal(t, cronWorkflowFireLease, claimed)
+		assert.Equal(t, cronPipelineFireLease, claimed)
 		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
 		assert.Equal(t, []map[string]string{{
 			"cron_fire_key":     cronFireKey("wf-1", nine),
@@ -241,11 +241,11 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 
 	t.Run("TRIG-048 a replay that finds the run does not trigger a second one", func(t *testing.T) {
 		t.Parallel()
-		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}, runExists: true}
-		trigger := &taggingWorkflowTrigger{}
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{}, runExists: true}
+		trigger := &taggingPipelineTrigger{}
 		cs := NewCronScheduler(st, &mockQueue{}, trigger)
 		cs.now = fixedClock(nine)
-		cs.triggerWorkflow(context.Background(), workflow)
+		cs.triggerPipeline(context.Background(), pipeline)
 
 		assert.Empty(t, trigger.tags)
 		assert.Len(t, st.kept, 1)
@@ -253,20 +253,20 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 
 	t.Run("TRIG-048 a failed trigger keeps only the short claim", func(t *testing.T) {
 		t.Parallel()
-		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
-		cs := NewCronScheduler(st, &mockQueue{}, &taggingWorkflowTrigger{err: errors.New("db down")})
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{}}
+		cs := NewCronScheduler(st, &mockQueue{}, &taggingPipelineTrigger{err: errors.New("db down")})
 		cs.now = fixedClock(nine)
-		cs.triggerWorkflow(context.Background(), workflow)
+		cs.triggerPipeline(context.Background(), pipeline)
 
 		assert.Empty(t, st.kept)
 	})
 
 	t.Run("S2 TRIG-025 a run another scheduler created counts as the fire", func(t *testing.T) {
 		t.Parallel()
-		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
-		trigger := &taggingWorkflowTrigger{err: fmt.Errorf("create workflow bootstrap: %w", domain.ErrCronFireAlreadyRun)}
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{}}
+		trigger := &taggingPipelineTrigger{err: fmt.Errorf("create pipeline bootstrap: %w", domain.ErrCronFireAlreadyRun)}
 		cs := NewCronScheduler(st, &mockQueue{}, trigger)
-		decided := cs.startCronWorkflowRun(context.Background(), workflow, cronFire{scheduledAt: nine}, nine)
+		decided := cs.startCronPipelineRun(context.Background(), pipeline, cronFire{scheduledAt: nine}, nine)
 
 		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
 		assert.True(t, decided)
@@ -274,38 +274,38 @@ func TestCronWorkflowFireReplay(t *testing.T) {
 
 	t.Run("S3 TRIG-042 a run that lost the last place is a skip, not a retry", func(t *testing.T) {
 		t.Parallel()
-		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
-		trigger := &taggingWorkflowTrigger{err: fmt.Errorf("create workflow bootstrap: %w", domain.WorkflowRunLimitReached("wf-1", 1))}
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{}}
+		trigger := &taggingPipelineTrigger{err: fmt.Errorf("create pipeline bootstrap: %w", domain.PipelineRunLimitReached("wf-1", 1))}
 		cs := NewCronScheduler(st, &mockQueue{}, trigger)
 		cs.now = fixedClock(nine)
-		cs.triggerWorkflow(context.Background(), workflow)
+		cs.triggerPipeline(context.Background(), pipeline)
 
 		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
 	})
 
-	t.Run("TRIG-033 a workflow at its concurrency limit skips the fire for good", func(t *testing.T) {
+	t.Run("TRIG-033 a pipeline at its concurrency limit skips the fire for good", func(t *testing.T) {
 		t.Parallel()
-		st := &replayWorkflowStore{mockCronStore: &mockCronStore{
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{
 			countRunningWfRunsFn: func(context.Context, string) (int, error) { return 2, nil },
 		}}
-		trigger := &taggingWorkflowTrigger{}
+		trigger := &taggingPipelineTrigger{}
 		cs := NewCronScheduler(st, &mockQueue{}, trigger)
 		cs.now = fixedClock(nine)
-		limited := workflow
+		limited := pipeline
 		limited.MaxConcurrentRuns = 2
-		cs.triggerWorkflow(context.Background(), limited)
+		cs.triggerPipeline(context.Background(), limited)
 
 		assert.Empty(t, trigger.tags)
 		assert.Len(t, st.kept, 1)
 	})
 }
 
-// A workflow fire holds a short lease until its run is known to exist. A pass
+// A pipeline fire holds a short lease until its run is known to exist. A pass
 // that the lease refuses must not take that as proof of a run.
-func TestCronWorkflowRefusedFire(t *testing.T) {
+func TestCronPipelineRefusedFire(t *testing.T) {
 	t.Parallel()
 	nine := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
-	workflow := domain.Workflow{
+	pipeline := domain.Pipeline{
 		ID: "wf-lease", ProjectID: "proj-1", Cron: "0 9 * * *", CronTimezone: "UTC",
 		UpdatedAt: nine.Add(-time.Hour),
 	}
@@ -314,10 +314,10 @@ func TestCronWorkflowRefusedFire(t *testing.T) {
 		held   bool
 		claims int
 	}
-	setup := func(l *lease) *replayWorkflowStore {
-		return &replayWorkflowStore{mockCronStore: &mockCronStore{
-			listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
-				return []domain.Workflow{workflow}, nil
+	setup := func(l *lease) *replayPipelineStore {
+		return &replayPipelineStore{mockCronStore: &mockCronStore{
+			listCronPipelinesFn: func(context.Context) ([]domain.Pipeline, error) {
+				return []domain.Pipeline{pipeline}, nil
 			},
 			tryAcquireCronFireFn: func(context.Context, string, string, time.Duration) (bool, error) {
 				l.claims++
@@ -338,7 +338,7 @@ func TestCronWorkflowRefusedFire(t *testing.T) {
 	t.Run("S1 TRIG-029 a catch-up that failed once is run when its lease ends", func(t *testing.T) {
 		t.Parallel()
 		l := &lease{}
-		trigger := &taggingWorkflowTrigger{err: errors.New("db down")}
+		trigger := &taggingPipelineTrigger{err: errors.New("db down")}
 		cs := NewCronScheduler(setup(l), &mockQueue{}, trigger)
 
 		load(t, cs, nine.Add(10*time.Minute))
@@ -358,7 +358,7 @@ func TestCronWorkflowRefusedFire(t *testing.T) {
 		l := &lease{held: true}
 		st := setup(l)
 		st.runExists = true
-		trigger := &taggingWorkflowTrigger{}
+		trigger := &taggingPipelineTrigger{}
 		cs := NewCronScheduler(st, &mockQueue{}, trigger)
 
 		load(t, cs, nine.Add(10*time.Minute))

@@ -9,9 +9,13 @@ import (
 var (
 	ErrJobDisabled = errors.New("job is disabled")
 
-	// ErrReopenRefused is wrapped by the error the retry and replay routes get when the workflow
-	// run or a step is in a state they do not reopen. Its message says which.
-	ErrReopenRefused = errors.New("reopen refused")
+	// ErrRetryRefused is wrapped by the error of a retry or replay that the state of the pipeline run or
+	// of the step does not allow. Its message says why.
+	ErrRetryRefused = errors.New("retry refused")
+
+	// ErrUndoRefused is wrapped by the error of a request to undo a pipeline run that cannot be undone.
+	// Its message says why.
+	ErrUndoRefused = errors.New("undo refused")
 
 	// ErrIdempotencyConflict is returned when an insert fails due to the
 	// idempotency unique index constraint (idx_runs_idempotency). Callers
@@ -22,40 +26,35 @@ var (
 	// timeout has passed.
 	ErrParentDeadlinePassed = errors.New("invalid trigger: the parent run is past its run timeout deadline")
 
-	// ErrCronFireAlreadyRun is returned when a workflow run for a schedule's fire
-	// time already exists (idx_workflow_runs_cron_fire_key).
-	ErrCronFireAlreadyRun = errors.New("schedule fire already has a workflow run")
+	// ErrCronFireAlreadyRun is returned when a pipeline run for a schedule's fire
+	// time already exists (idx_runs_pipeline_cron_fire).
+	ErrCronFireAlreadyRun = errors.New("schedule fire already has a pipeline run")
 
-	// ErrChainAlreadyStarted is returned when a workflow run for the end of a job run already
-	// exists (idx_workflow_runs_chain_source), so a second start of the same chain has nothing
-	// to create.
-	ErrChainAlreadyStarted = errors.New("chain already has a workflow run")
+	// ErrPipelineRunNotPaused is returned when a pipeline run that is not paused is resumed.
+	ErrPipelineRunNotPaused = errors.New("pipeline run is not paused")
 
-	// ErrWorkflowRunNotPaused is returned when a workflow run that is not paused is resumed.
-	ErrWorkflowRunNotPaused = errors.New("workflow run is not paused")
+	// ErrPipelinePolicyViolation is wrapped by the error naming the rule of the project's
+	// pipeline policy that a definition breaks.
+	ErrPipelinePolicyViolation = errors.New("pipeline policy violation")
 
-	// ErrWorkflowPolicyViolation is wrapped by the error naming the rule of the project's
-	// workflow policy that a definition breaks.
-	ErrWorkflowPolicyViolation = errors.New("workflow policy violation")
+	// ErrPipelineDisabled is returned when a disabled pipeline is started or retried.
+	ErrPipelineDisabled = errors.New("pipeline is disabled")
 
-	// ErrWorkflowDisabled is returned when a disabled workflow is started or retried.
-	ErrWorkflowDisabled = errors.New("workflow is disabled")
+	// ErrEnvironmentArchived is returned when a pipeline would start jobs of an archived environment.
+	ErrEnvironmentArchived = errors.New("environment is archived")
 
-	// ErrWorkflowRunLimit is returned when a workflow already has as many running
-	// runs as max_concurrent_runs, or skip_if_running for a scheduled run, allows.
-	ErrWorkflowRunLimit = errors.New("workflow run limit")
+	// ErrPipelineRunLimit is returned when a pipeline already has as many running
+	// runs as max_concurrent_runs, or the skip overlap policy for a scheduled run, allows.
+	ErrPipelineRunLimit = errors.New("pipeline run limit")
 
 	// ErrCanaryNotFound is returned when no active canary deployment exists.
 	ErrCanaryNotFound = errors.New("no active canary deployment found")
-	// ErrChainRefused marks a chained start that was refused for a reason a later
-	// attempt would meet again.
-	ErrChainRefused = errors.New("chain refused")
 )
 
-// WorkflowRunLimitReached is the refusal of a run that would exceed limit. It
-// matches ErrWorkflowRunLimit.
-func WorkflowRunLimitReached(workflowID string, limit int) error {
-	return fmt.Errorf("workflow %s: max concurrent runs (%d) reached: %w", workflowID, limit, ErrWorkflowRunLimit)
+// PipelineRunLimitReached is the refusal of a run that would exceed limit. It
+// matches ErrPipelineRunLimit.
+func PipelineRunLimitReached(pipelineID string, limit int) error {
+	return fmt.Errorf("pipeline %s: max concurrent runs (%d) reached: %w", pipelineID, limit, ErrPipelineRunLimit)
 }
 
 // EndpointError is returned when a job endpoint responds with a non-2xx status.

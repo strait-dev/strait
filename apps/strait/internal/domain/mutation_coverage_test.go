@@ -59,12 +59,12 @@ func TestAllRegionsSortedAndLabeled(t *testing.T) {
 	assert.Equal(t, "unknown", RegionLabel("unknown"))
 }
 
-func TestCloneWorkflowStepsCopiesMutableFields(t *testing.T) {
+func TestClonePipelineStepsCopiesMutableFields(t *testing.T) {
 	t.Parallel()
 
-	assert.Nil(t, CloneWorkflowSteps(nil))
+	assert.Nil(t, ClonePipelineSteps(nil))
 
-	steps := []WorkflowStep{{
+	steps := []PipelineStep{{
 		ID:                 "step-1",
 		DependsOn:          []string{"a"},
 		Condition:          []byte(`{"ok":true}`),
@@ -73,7 +73,7 @@ func TestCloneWorkflowStepsCopiesMutableFields(t *testing.T) {
 		StageNotifications: []byte(`{"on_failure":true}`),
 	}}
 
-	cloned := CloneWorkflowSteps(steps)
+	cloned := ClonePipelineSteps(steps)
 	require.Len(t, cloned, 1)
 	require.Equal(t, steps, cloned)
 
@@ -90,7 +90,7 @@ func TestCloneWorkflowStepsCopiesMutableFields(t *testing.T) {
 	assert.Equal(t, byte('{'), steps[0].StageNotifications[0])
 }
 
-func TestWorkflowStepTimeoutBounds(t *testing.T) {
+func TestPipelineStepTimeoutBounds(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, 60, DefaultSleepDurationSecs)

@@ -633,7 +633,7 @@ func TestShutdown_WaitsForCallbacks(t *testing.T) {
 	t.Parallel()
 
 	var callbackCalled atomic.Bool
-	callback := &mockWorkflowCallback{
+	callback := &mockPipelineCallback{
 		onTerminalFn: func(_ context.Context, _ *domain.JobRun) error {
 			time.Sleep(100 * time.Millisecond)
 			callbackCalled.Store(true)
@@ -670,7 +670,7 @@ func TestShutdown_WaitsForCallbacks(t *testing.T) {
 		Store:             store,
 		PollInterval:      50 * time.Millisecond,
 		HeartbeatInterval: time.Hour,
-		WorkflowCallback:  callback,
+		PipelineCallback:  callback,
 		HTTPClient:        server.Client(),
 	})
 

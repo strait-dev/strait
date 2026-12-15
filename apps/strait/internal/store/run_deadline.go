@@ -37,12 +37,15 @@ func (q *Queries) CancelDescendantsOfRuns(ctx context.Context, parentIDs []strin
 
 func (q *Queries) cancelDescendantsOf(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
 	query := moveRunsSQL(
+		// A pipeline run is canceled by its own writer, so the walk does not enter one.
+		//
+		// run-kinds: job, workflow, agent, external. The walk leaves out a pipeline run.
 		`SELECT id FROM runs WHERE id IN (
 			WITH RECURSIVE descendants AS (
-				SELECT c.id, 1 AS depth FROM runs c WHERE c.parent_run_id = ANY($3::uuid[])
+				SELECT c.id, 1 AS depth FROM runs c WHERE c.parent_run_id = ANY($3::uuid[]) AND c.kind <> 'pipeline'
 				UNION ALL
 				SELECT c.id, d.depth + 1 FROM runs c JOIN descendants d ON c.parent_run_id = d.id
-				WHERE d.depth < $4::int
+				WHERE d.depth < $4::int AND c.kind <> 'pipeline'
 			)
 			SELECT id FROM descendants
 		) AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
@@ -67,6 +70,7 @@ func (q *Queries) RecordLateRunResult(ctx context.Context, scope ProjectScope, r
 		return false, fmt.Errorf("record late run result: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	const query = `
 WITH kept AS (
 	UPDATE run_attempts a SET late_result = $4::jsonb

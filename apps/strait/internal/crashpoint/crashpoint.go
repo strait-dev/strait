@@ -73,7 +73,7 @@ const (
 	// runs go and before the statement that moves them.
 	SchedulerBeforeStaleMoves Point = "scheduler.before_stale_moves"
 	// SchedulerAfterStaleMoves fires after the stale runs moved and before the
-	// workflow callbacks of the pass.
+	// pipeline callbacks of the pass.
 	SchedulerAfterStaleMoves Point = "scheduler.after_stale_moves"
 )
 
@@ -97,16 +97,32 @@ const (
 	QueueBeforeEnqueueExisting Point = "queue.before_enqueue_existing"
 )
 
-// Kill points on the workflow transition and timer paths.
+// Kill points on the pipeline transition and timer paths.
 const (
-	// WorkflowBeforeStartReady fires inside a step transition, after the
+	// PipelineRunCreated fires inside the transaction of a pipeline trigger, after the run, its
+	// steps, its event and its timer were written and before its first job runs are.
+	PipelineRunCreated Point = "pipeline.run_created"
+	// PipelineBeforeStartReady fires inside a step transition, after the
 	// finished steps are counted and before the job runs of the dependents that
 	// became ready are created.
-	WorkflowBeforeStartReady Point = "workflow.before_start_ready"
-	// WorkflowAfterEventsReceived fires inside the transaction that resumes a batch of event
+	PipelineBeforeStartReady Point = "pipeline.before_start_ready"
+	// PipelineAfterEventsReceived fires inside the transaction that resumes a batch of event
 	// waits, after the waits were marked received and their steps completed and before those
 	// steps are counted and advanced.
-	WorkflowAfterEventsReceived Point = "workflow.after_events_received"
+	PipelineAfterEventsReceived Point = "pipeline.after_events_received"
+	// PipelineAfterGateApproved fires inside the transaction of a decision, after the approval of a
+	// cost gate was stored and its step released, and before the step starts its job. The decision
+	// and the job run must commit together or not at all.
+	PipelineAfterGateApproved Point = "pipeline.after_gate_approved"
+	// PipelineUndoPlanned fires in the transaction of the undo timer, after the plan of the undo
+	// was saved and before its first job runs are created.
+	PipelineUndoPlanned Point = "pipeline.undo_planned"
+	// PipelineUndoStepsStarted fires in the same kind of transaction, after the job runs of undo
+	// steps were created and their steps marked running and before the commit.
+	PipelineUndoStepsStarted Point = "pipeline.undo_steps_started"
+	// PipelineUndoEnded fires there after the end of the undo was recorded and the retries that
+	// waited for it were started, before the commit.
+	PipelineUndoEnded Point = "pipeline.undo_ended"
 	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
 	// out and before the run it holds is ended.
 	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
@@ -171,8 +187,13 @@ func Names() []Point {
 		WorkerAfterCompletionBatch,
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
-		WorkflowAfterEventsReceived,
-		WorkflowBeforeStartReady,
+		PipelineAfterEventsReceived,
+		PipelineRunCreated,
+		PipelineAfterGateApproved,
+		PipelineBeforeStartReady,
+		PipelineUndoPlanned,
+		PipelineUndoStepsStarted,
+		PipelineUndoEnded,
 		TimersBeforeWaitedRunTimeout,
 		TimersBeforeCommit,
 		SchedulerAfterScheduleAdvance,

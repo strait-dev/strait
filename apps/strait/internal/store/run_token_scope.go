@@ -33,6 +33,7 @@ func (q *Queries) requireRunHeld(ctx context.Context, scope ProjectScope, runID,
 		return err
 	}
 	var held bool
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err = q.db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1

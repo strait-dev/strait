@@ -54,23 +54,23 @@ func TestReaper_ReapOldEventTriggers_DeleteError_NoPanic(t *testing.T) {
 // Cron scheduler extended tests.
 // Section separator.
 
-func TestTRIG014_JobAndWorkflowSchedulesFireTogether(t *testing.T) {
+func TestTRIG014_JobAndPipelineSchedulesFireTogether(t *testing.T) {
 	t.Parallel()
 
 	st := &mockCronStore{
 		listCronJobsFn: func(_ context.Context) ([]domain.Job, error) {
 			return []domain.Job{{ID: "j-1", ProjectID: "proj-1", Cron: "*/5 * * * *"}}, nil
 		},
-		listCronWorkflowsFn: func(_ context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{{ID: "wf-1", ProjectID: "proj-1", Cron: "*/10 * * * *"}}, nil
+		listCronPipelinesFn: func(_ context.Context) ([]domain.Pipeline, error) {
+			return []domain.Pipeline{{ID: "wf-1", ProjectID: "proj-1", Cron: "*/10 * * * *"}}, nil
 		},
 	}
 	var triggered atomic.Int32
 	sink := &trigRunSink{}
-	cs := NewCronScheduler(st, sink.queue(), &extMockWorkflowTrigger{
-		triggerFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride, map[string]string) (*domain.WorkflowRun, error) {
+	cs := NewCronScheduler(st, sink.queue(), &extMockPipelineTrigger{
+		triggerFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride, map[string]string) (*domain.PipelineRun, error) {
 			triggered.Add(1)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		},
 	})
 	setClock(cs, time.Date(2026, time.June, 1, 9, 10, 0, 0, time.UTC))
@@ -148,7 +148,7 @@ func TestCronScheduler_TriggerJob_JobTTLOverridesDefault(t *testing.T) {
 	)
 }
 
-func TestCronScheduler_TriggerWorkflow_AlreadyRunning_Skips(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_AlreadyRunning_Skips(t *testing.T) {
 	t.Parallel()
 
 	var triggerCalled atomic.Bool
@@ -158,28 +158,28 @@ func TestCronScheduler_TriggerWorkflow_AlreadyRunning_Skips(t *testing.T) {
 		},
 	}
 
-	wt := &extMockWorkflowTrigger{
-		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
+	wt := &extMockPipelineTrigger{
+		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
 			triggerCalled.Store(true)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		},
 	}
 
 	ctx := context.Background()
 	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
-	wf := domain.Workflow{
-		ID:            "wf-skip",
-		ProjectID:     "proj-1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+	wf := domain.Pipeline{
+		ID:                "wf-skip",
+		ProjectID:         "proj-1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
-	cs.triggerWorkflow(ctx, wf)
+	cs.triggerPipeline(ctx, wf)
 	require.False(t, triggerCalled.
 		Load())
 }
 
-func TestCronScheduler_TriggerWorkflow_CountError_Aborts(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_CountError_Aborts(t *testing.T) {
 	t.Parallel()
 
 	var triggerCalled atomic.Bool
@@ -189,28 +189,28 @@ func TestCronScheduler_TriggerWorkflow_CountError_Aborts(t *testing.T) {
 		},
 	}
 
-	wt := &extMockWorkflowTrigger{
-		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
+	wt := &extMockPipelineTrigger{
+		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
 			triggerCalled.Store(true)
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		},
 	}
 
 	ctx := context.Background()
 	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
-	wf := domain.Workflow{
-		ID:            "wf-count-err",
-		ProjectID:     "proj-1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+	wf := domain.Pipeline{
+		ID:                "wf-count-err",
+		ProjectID:         "proj-1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
-	cs.triggerWorkflow(ctx, wf)
+	cs.triggerPipeline(ctx, wf)
 	require.False(t, triggerCalled.
 		Load())
 }
 
-func TestCronScheduler_TriggerWorkflow_TriggerError_NoPanic(t *testing.T) {
+func TestCronScheduler_TriggerPipeline_TriggerError_NoPanic(t *testing.T) {
 	t.Parallel()
 
 	s := &mockCronStore{
@@ -219,8 +219,8 @@ func TestCronScheduler_TriggerWorkflow_TriggerError_NoPanic(t *testing.T) {
 		},
 	}
 
-	wt := &extMockWorkflowTrigger{
-		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
+	wt := &extMockPipelineTrigger{
+		triggerFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
 			return nil, errors.New("trigger failed")
 		},
 	}
@@ -228,13 +228,13 @@ func TestCronScheduler_TriggerWorkflow_TriggerError_NoPanic(t *testing.T) {
 	ctx := context.Background()
 	cs := NewCronScheduler(s, &mockQueue{}, wt)
 
-	wf := domain.Workflow{
-		ID:            "wf-fail",
-		ProjectID:     "proj-1",
-		Cron:          "* * * * *",
-		SkipIfRunning: true,
+	wf := domain.Pipeline{
+		ID:                "wf-fail",
+		ProjectID:         "proj-1",
+		Cron:              "* * * * *",
+		CronOverlapPolicy: domain.OverlapPolicySkip,
 	}
-	cs.triggerWorkflow(ctx, wf) // should not panic
+	cs.triggerPipeline(ctx, wf) // should not panic
 }
 
 func TestCronScheduler_TriggerJob_EnqueueError_NoPanic(t *testing.T) {
@@ -269,13 +269,13 @@ func TestCronScheduler_TriggerJob_EnqueueError_NoPanic(t *testing.T) {
 // Helper mock types.
 // Section separator.
 
-type extMockWorkflowTrigger struct {
-	triggerFn func(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error)
+type extMockPipelineTrigger struct {
+	triggerFn func(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error)
 }
 
-func (m *extMockWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.WorkflowRun, error) {
+func (m *extMockPipelineTrigger) TriggerPipeline(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error) {
 	if m.triggerFn != nil {
-		return m.triggerFn(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
+		return m.triggerFn(ctx, pipelineID, projectID, payload, triggeredBy, stepOverrides, extraTags)
 	}
-	return &domain.WorkflowRun{}, nil
+	return &domain.PipelineRun{}, nil
 }

@@ -152,16 +152,16 @@ func codeOf(err error) string {
 	return "0"
 }
 
-// shape is the steps of one workflow an area runs.
-type shape func(jobID string) []workflowStep
+// shape is the steps of one pipeline an area runs.
+type shape func(jobID string) []pipelineStep
 
-func stepOf(ref, jobID string, deps ...string) workflowStep {
-	return workflowStep{Ref: ref, JobID: jobID, DependsOn: deps, Payload: map[string]any{"step": ref}}
+func stepOf(ref, jobID string, deps ...string) pipelineStep {
+	return pipelineStep{Ref: ref, JobID: jobID, DependsOn: deps, Payload: map[string]any{"step": ref}}
 }
 
 func chainShape(n int) shape {
-	return func(jobID string) []workflowStep {
-		steps := make([]workflowStep, n)
+	return func(jobID string) []pipelineStep {
+		steps := make([]pipelineStep, n)
 		for i := range n {
 			if i == 0 {
 				steps[i] = stepOf(stepRef(i), jobID)
@@ -174,8 +174,8 @@ func chainShape(n int) shape {
 }
 
 // diamondShape is a root, two steps that depend on it, and a join on both.
-func diamondShape(jobID string) []workflowStep {
-	return []workflowStep{
+func diamondShape(jobID string) []pipelineStep {
+	return []pipelineStep{
 		stepOf("a", jobID),
 		stepOf("b", jobID, "a"),
 		stepOf("c", jobID, "a"),
@@ -186,8 +186,8 @@ func diamondShape(jobID string) []workflowStep {
 // fiveLevelShape is a 5 level DAG with fan-in at three levels: one root, three
 // steps on it, four steps that each depend on two or three of those, two joins
 // over the four, and a final step on both.
-func fiveLevelShape(jobID string) []workflowStep {
-	return []workflowStep{
+func fiveLevelShape(jobID string) []pipelineStep {
+	return []pipelineStep{
 		stepOf("a", jobID),
 		stepOf("b1", jobID, "a"), stepOf("b2", jobID, "a"), stepOf("b3", jobID, "a"),
 		stepOf("c1", jobID, "b1", "b2"), stepOf("c2", jobID, "b2", "b3"),
@@ -199,8 +199,8 @@ func fiveLevelShape(jobID string) []workflowStep {
 
 // fanShape is a root, children that depend on it, and a join on all of them.
 func fanShape(children int) shape {
-	return func(jobID string) []workflowStep {
-		steps := make([]workflowStep, 0, children+2)
+	return func(jobID string) []pipelineStep {
+		steps := make([]pipelineStep, 0, children+2)
 		steps = append(steps, stepOf("root", jobID))
 		joinDeps := make([]string, 0, children)
 		for i := range children {
@@ -211,10 +211,10 @@ func fanShape(children int) shape {
 	}
 }
 
-// workflowTimings reads, from the endpoint's calls, how long each run's roots
+// pipelineTimings reads, from the endpoint's calls, how long each run's roots
 // waited to start, how long each step waited behind the steps it depends on,
 // and how long each run took in all. missing counts steps that never called.
-func workflowTimings(calls map[stepKey]call, runs []workflowRun, steps []workflowStep) (start, handoff, total []time.Duration, missing int) {
+func pipelineTimings(calls map[stepKey]call, runs []pipelineRun, steps []pipelineStep) (start, handoff, total []time.Duration, missing int) {
 	for _, run := range runs {
 		var done time.Time
 		complete := true
@@ -249,9 +249,9 @@ func workflowTimings(calls map[stepKey]call, runs []workflowRun, steps []workflo
 	return start, handoff, total, missing
 }
 
-// workflowLoad is the step function of an area whose load is workflow runs a
-// second (rate) or workflow runs started together (burst).
-func (c *cell) workflowLoad(project, workflowID string, steps []workflowStep, kind loadKind) stepFunc {
+// pipelineLoad is the step function of an area whose load is pipeline runs a
+// second (rate) or pipeline runs started together (burst).
+func (c *cell) pipelineLoad(project, pipelineID string, steps []pipelineStep, kind loadKind) stepFunc {
 	e := c.e
 	round := 0
 	return func(ctx context.Context, load float64, hold time.Duration) (stepOut, error) {
@@ -266,12 +266,12 @@ func (c *cell) workflowLoad(project, workflowID string, steps []workflowStep, ki
 			return s, err
 		}
 		var mu sync.Mutex
-		var runs []workflowRun
+		var runs []pipelineRun
 		codes := map[string]int{}
 		offer := func(i int) {
 			name := fmt.Sprintf("w%02d-%06d", round, i)
 			sent := time.Now()
-			_, err := e.client.triggerWorkflow(ctx, project, workflowID, map[string]any{"run": name})
+			_, err := e.client.triggerPipeline(ctx, project, pipelineID, map[string]any{"run": name})
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -279,7 +279,7 @@ func (c *cell) workflowLoad(project, workflowID string, steps []workflowStep, ki
 				return
 			}
 			codes["201"]++
-			runs = append(runs, workflowRun{Name: name, SentAt: sent})
+			runs = append(runs, pipelineRun{Name: name, SentAt: sent})
 		}
 		began := time.Now()
 		var offered int
@@ -311,7 +311,7 @@ func (c *cell) workflowLoad(project, workflowID string, steps []workflowStep, ki
 			}
 		}
 		calls, _ := e.stepCalls()
-		start, handoff, total, missing := workflowTimings(calls, runs, steps)
+		start, handoff, total, missing := pipelineTimings(calls, runs, steps)
 		s.lat("start", start)
 		s.lat("handoff", handoff)
 		s.lat("total", total)
@@ -322,8 +322,8 @@ func (c *cell) workflowLoad(project, workflowID string, steps []workflowStep, ki
 	}
 }
 
-// setupWorkflow creates a project, one job for the steps and the workflow.
-func (c *cell) setupWorkflow(ctx context.Context, name string, build shape, parallel int) (project, workflowID string, steps []workflowStep, err error) {
+// setupPipeline creates a project, one job for the steps and the pipeline.
+func (c *cell) setupPipeline(ctx context.Context, name string, build shape, parallel int) (project, pipelineID string, steps []pipelineStep, err error) {
 	project, err = c.e.newProject(ctx)
 	if err != nil {
 		return "", "", nil, err
@@ -333,24 +333,24 @@ func (c *cell) setupWorkflow(ctx context.Context, name string, build shape, para
 		return "", "", nil, err
 	}
 	steps = build(jobID)
-	workflowID, err = c.e.client.createWorkflow(ctx, project, name, parallel, steps)
+	pipelineID, err = c.e.client.createPipeline(ctx, project, name, parallel, steps)
 	if err != nil {
 		return "", "", nil, err
 	}
-	return project, workflowID, steps, nil
+	return project, pipelineID, steps, nil
 }
 
-// workflowArea builds an area over a workflow shape.
-func workflowArea(name, title, unit string, kind loadKind, loads []float64, build shape, parallel int) area {
+// pipelineArea builds an area over a pipeline shape.
+func pipelineArea(name, title, unit string, kind loadKind, loads []float64, build shape, parallel int) area {
 	return area{
 		Name: name, Title: title, Unit: unit, Kind: kind, Steps: loads, KeepBodies: true,
 		Warmup: kind == kindRate,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
-			project, wf, steps, err := c.setupWorkflow(ctx, name, build, parallel)
+			project, wf, steps, err := c.setupPipeline(ctx, name, build, parallel)
 			if err != nil {
 				return nil, err
 			}
-			return c.workflowLoad(project, wf, steps, kind), nil
+			return c.pipelineLoad(project, wf, steps, kind), nil
 		},
 	}
 }

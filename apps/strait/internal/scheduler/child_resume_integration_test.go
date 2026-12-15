@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/testutil"
-	"strait/internal/workflow"
 )
 
 // SDK-092: the timer leader times out a child a run waits for, and the parent is
@@ -37,8 +37,8 @@ func TestTimerLeaderResumesTheParentOfAChildItTimesOut(t *testing.T) {
 	require.NoError(t, err)
 
 	logger := slog.New(slog.DiscardHandler)
-	callback := workflow.NewStepCallback(st, workflow.NewWorkflowEngine(st, q, logger), logger)
-	fired, err := workflow.NewTimerDriver(st, callback, pool.Config().ConnString(), logger).FireDue(ctx)
+	callback := pipelines.NewStepCallback(st, pipelines.NewPipelineEngine(st, q, logger), logger)
+	fired, err := pipelines.NewTimerDriver(st, callback, pool.Config().ConnString(), logger).FireDue(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 1, fired)
 

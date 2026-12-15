@@ -4,58 +4,14 @@ package store_test
 
 import (
 	"context"
-	"regexp"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/domain"
 	"strait/internal/testutil"
 )
-
-var runCheckLiteral = regexp.MustCompile(`'([a-z_]+)'::text`)
-
-// The schema lists the run states and failure reasons by hand, so each list must
-// stay equal to the domain's.
-func TestRunStateChecksMatchDomain(t *testing.T) {
-	ctx := context.Background()
-
-	states := make([]string, 0, len(domain.RunStates()))
-	for _, state := range domain.RunStates() {
-		states = append(states, string(state))
-	}
-	reasons := make([]string, 0, len(domain.FailureReasons()))
-	for _, reason := range domain.FailureReasons() {
-		reasons = append(reasons, string(reason))
-	}
-
-	checks := []struct {
-		table      string
-		constraint string
-		want       []string
-	}{
-		{"runs", "runs_state_check", states},
-		{"runs", "runs_failure_reason_check", reasons},
-	}
-	for _, check := range checks {
-		var definition string
-		require.NoError(t, testDB.Pool.QueryRow(ctx, `
-			SELECT pg_get_constraintdef(oid)
-			FROM pg_constraint
-			WHERE conrelid = $1::text::regclass AND conname = $2`,
-			check.table, check.constraint,
-		).Scan(&definition), check.constraint)
-
-		matches := runCheckLiteral.FindAllStringSubmatch(definition, -1)
-		got := make([]string, 0, len(matches))
-		for _, match := range matches {
-			got = append(got, match[1])
-		}
-		assert.ElementsMatch(t, check.want, got, check.constraint)
-	}
-}
 
 func TestRunStateChecksRejectBadRows(t *testing.T) {
 	ctx := context.Background()

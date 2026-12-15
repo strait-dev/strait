@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/outcome.json",
+  "title": "How a call ended: the 200 answer of serve()",
+  "type": "object",
+  "required": ["protocol", "outcome"],
+  "properties": {
+    "protocol": {
+      "$ref": "definitions.json#/$defs/protocol"
+    },
+    "outcome": {
+      "enum": [
+        "completed",
+        "failed",
+        "waiting",
+        "continue",
+        "code_changed",
+        "stopped"
+      ]
+    },
+    "met": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The rows of the journal that the code met, those of this call included."
+    },
+    "output": {
+      "description": "Any JSON value. Absent together with output_ref means no output."
+    },
+    "output_ref": {
+      "$ref": "definitions.json#/$defs/valueRef"
+    },
+    "blocked": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "definitions.json#/$defs/key"
+      }
+    },
+    "error": {
+      "$ref": "definitions.json#/$defs/stepError"
+    },
+    "step": {
+      "$ref": "definitions.json#/$defs/key",
+      "description": "The failed step whose error left the function."
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 1024
+    }
+  },
+  "not": {
+    "required": ["output", "output_ref"]
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "completed"
+          }
+        },
+        "required": ["outcome"]
+      },
+      "then": {
+        "required": ["met"],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["blocked"]
+            },
+            {
+              "required": ["error"]
+            },
+            {
+              "required": ["step"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "failed"
+          }
+        },
+        "required": ["outcome"]
+      },
+      "then": {
+        "required": ["met", "error"],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["blocked"]
+            },
+            {
+              "required": ["output"]
+            },
+            {
+              "required": ["output_ref"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "waiting"
+          }
+        },
+        "required": ["outcome"]
+      },
+      "then": {
+        "required": ["met", "blocked"],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["error"]
+            },
+            {
+              "required": ["step"]
+            },
+            {
+              "required": ["output"]
+            },
+            {
+              "required": ["output_ref"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "continue"
+          }
+        },
+        "required": ["outcome"]
+      },
+      "then": {
+        "required": ["met"],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["blocked"]
+            },
+            {
+              "required": ["error"]
+            },
+            {
+              "required": ["step"]
+            },
+            {
+              "required": ["output"]
+            },
+            {
+              "required": ["output_ref"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "code_changed"
+          }
+        },
+        "required": ["outcome"]
+      },
+      "then": {
+        "required": ["message"],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["blocked"]
+            },
+            {
+              "required": ["error"]
+            },
+            {
+              "required": ["step"]
+            },
+            {
+              "required": ["output"]
+            },
+            {
+              "required": ["output_ref"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "stopped"
+          }
+        },
+        "required": ["outcome"]
+      },
+      "then": {
+        "required": ["message"],
+        "not": {
+          "anyOf": [
+            {
+              "required": ["blocked"]
+            },
+            {
+              "required": ["error"]
+            },
+            {
+              "required": ["step"]
+            },
+            {
+              "required": ["output"]
+            },
+            {
+              "required": ["output_ref"]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

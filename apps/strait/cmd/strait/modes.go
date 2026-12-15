@@ -16,12 +16,12 @@ import (
 	"strait/internal/config"
 	"strait/internal/health"
 	"strait/internal/httputil"
+	"strait/internal/pipelines"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
 	"strait/internal/telemetry"
 	"strait/internal/usage"
 	"strait/internal/workers"
-	"strait/internal/workflow"
 )
 
 // process is what the components of one server process start from.
@@ -37,7 +37,7 @@ type process struct {
 	cacheRegistry *straitcache.Registry
 	cacheBus      *straitcache.Bus
 	// dependents is the job dependents cache every path of the process shares.
-	dependents    *workflow.StepCallback
+	dependents    *pipelines.StepCallback
 	usage         *usageRuntime
 	encryptor     api.Encryptor
 	logDrainAllow *httputil.PrivateAllowlist

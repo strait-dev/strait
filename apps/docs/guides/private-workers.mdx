@@ -110,7 +110,7 @@ A run that was not sent to a worker yet goes to another one and spends no attemp
 
 Use idempotent handlers when possible. A run may be attempted more than once after timeouts, disconnects, or process restarts.
 
-Each task carries `timeout_secs`, the time Strait waits for that attempt: the run's own timeout, which the trigger's `timeout_secs` or a workflow step set, or else the job's, cut short when the run timeout ends sooner. A worker that is still running after it receives a cancel.
+Each task carries `timeout_secs`, the time Strait waits for that attempt: the run's own timeout, which the trigger's `timeout_secs` or a pipeline step set, or else the job's, cut short when the run timeout ends sooner. A worker that is still running after it receives a cancel.
 
 ## Related
 

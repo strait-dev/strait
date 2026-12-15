@@ -101,7 +101,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `FailRetry` | `requeueRunForRetry`, `internal/worker/executor_retry.go`: one write sets the state, attempt and `next_retry_at` |
 | `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun` |
 | `SdkWait`, `Wake` | `handleSDKWaitForEvent`, `handleSDKSpawn`; the event or child that moves the run back to `queued` |
-| `DeadlinePasses` | `TimerDriver.timeOutRuns`, `internal/workflow/timers.go`, fired by the run's `run_deadline` timer |
+| `DeadlinePasses` | `TimerDriver.timeOutRuns`, `internal/pipelines/timers.go`, fired by the run's `run_deadline` timer |
 | `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go` |
 | `Age`, `Silence`, `Die`, `Recover` | environment: time, GC pauses, partitions, crashes |
 | `ReaperList` | `Queries.ListStaleRuns`, `internal/store/runs.go` |
@@ -109,7 +109,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `ExpireList`, `ExpireWrite` | `reapExpired`, `internal/scheduler/reaper.go`; `Queries.ListExpiredRuns` |
 | `CancelRead`, `CancelWrite` | `handleCancelRun`, `internal/api/runs.go` |
 | `Replay` | `newReplayRun`, `internal/api/replay.go`; `Queries.ReplayDeadLetter`, `internal/store/dlq.go` |
-| `Pause` | `handlePauseRun`, `internal/api/runs.go`; `MarkJobRunsPausedByWorkflowRun`, `internal/store/run_moves.go` |
+| `Pause` | `handlePauseRun`, `internal/api/runs.go`; `MarkJobRunsPausedByPipelineRun`, `internal/store/run_moves.go` |
 | `Resume` | `handleResumeRun`, `internal/api/runs.go`; `store.RequeuePausedRuns`, `internal/store/run_promotion.go` |
 | `AssignTask` | `CreateWorkerTask`, `internal/workers/dispatch.go` |
 | `SweepRecover` | `requeueLostWorkerRunsSQL`, `internal/store/workers.go` |
@@ -117,7 +117,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `FailNow` | `refuseRun`, `internal/worker/executor_limits.go`; `handleSystemFailure`; a failure the retry policy never retries, `internal/domain/retry_policy.go` |
 | `Snooze` | `snoozeRun`, `waitRun`, `moveToWaiting`, `internal/worker/executor_snooze.go`; `SnoozeRunWithLock`, `internal/store/run_moves.go` |
 | `WakeSnoozed` | `WakeSnoozedRuns`, `internal/store/run_promotion.go` |
-| `DepRelease` | `tryReleaseDependencyRuns`, `internal/workflow/callback.go`; `ListWaitingRunsByJobIDs`, `internal/store/job_dependencies.go` |
+| `DepRelease` | `tryReleaseDependencyRuns`, `internal/pipelines/callback.go`; `ListWaitingRunsByJobIDs`, `internal/store/job_dependencies.go` |
 | Starts in `waiting` | `holdForDependencies`, `internal/api/trigger_immediate.go`, for single and bulk triggers and event dispatch; `createWaiting`, `internal/runs/trigger.go` |
 | `BulkCancel` | `BulkCancelRuns`, `internal/store/run_moves.go` |
 | `Purge` | `DeleteRetainedRuns`, `internal/store/sweeps.go` |
@@ -127,7 +127,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 - Writes a waiting run's last holder may still make (logs, checkpoints, state): they change no
   run state.
 - `waiting` to `running`, which the code allows and nothing does.
-- Restart, force-disconnect, workflow cancel, the cost-budget hold and its release (see
+- Restart, force-disconnect, pipeline cancel, the cost-budget hold and its release (see
   [budgets](../budgets/README.md)), and the endpoint gate (see [gatepark](../gatepark/README.md)).
 - The dead-letter cap's own race: the count and the move are not one step, so runs that end together
   can pass a cap by as many as there are of them. The model lets the cap say yes or no at any time.
@@ -144,6 +144,6 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 - `acks` counts executors told they ended the run. A reaper or SDK write that reached the same final
   state under the same claim is not counted, and the executor is still told `nil`.
 - The stale-worker sweep matches a task to a run by run id, not by attempt.
-- Transaction isolation inside one statement: each is one atomic step. Webhook delivery, workflow
+- Transaction isolation inside one statement: each is one atomic step. Webhook delivery, pipeline
   callbacks and usage meters are not modelled.
 - The SDK handler's read before its write is folded into the write, whose guard decides.

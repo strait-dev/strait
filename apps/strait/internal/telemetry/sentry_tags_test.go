@@ -30,9 +30,9 @@ func TestSentryTagFromString_KnownAndAliases(t *testing.T) {
 	tag, ok := SentryTagFromString("run_id")
 	require.True(t, ok)
 	require.Equal(t, TagRunID, tag)
-	tag, ok = SentryTagFromString("workflow_run_id")
+	tag, ok = SentryTagFromString("pipeline_run_id")
 	require.True(t, ok)
-	require.Equal(t, TagWorkflowID, tag)
+	require.Equal(t, TagPipelineID, tag)
 	_, ok = SentryTagFromString("free_form_customer_name")
 	require.False(t, ok)
 }

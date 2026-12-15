@@ -104,7 +104,7 @@ func (f retentionFixture) children(runID string) {
 	f.exec(`INSERT INTO run_outputs (run_id, output_key, value) VALUES ($1, 'k', '1')`, runID)
 	f.exec(`INSERT INTO run_state (run_id, state_key, value) VALUES ($1, 'k', '1')`, runID)
 	f.exec(`INSERT INTO run_checkpoints (run_id, sequence, state) VALUES ($1, 1, '{}')`, runID)
-	f.exec(`INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, expires_at)
+	f.exec(`INSERT INTO run_waits (id, event_key, project_id, source_type, job_run_id, expires_at)
 		VALUES ($1, $1, $2, 'job_run', $3, now())`, intNewID(), f.job.ProjectID, runID)
 }
 
@@ -116,7 +116,7 @@ func (f retentionFixture) childRows(runID string) int {
 		(SELECT count(*) FROM run_outputs WHERE run_id = $1) +
 		(SELECT count(*) FROM run_state WHERE run_id = $1) +
 		(SELECT count(*) FROM run_checkpoints WHERE run_id = $1) +
-		(SELECT count(*) FROM event_triggers WHERE job_run_id = $1)`, runID)
+		(SELECT count(*) FROM run_waits WHERE job_run_id = $1)`, runID)
 }
 
 func (f retentionFixture) settings(projectID string, runsDays int, deadLetterDays *int) {

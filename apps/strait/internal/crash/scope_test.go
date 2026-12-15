@@ -116,7 +116,7 @@ func sweepServerStatements(t *testing.T, maxConns string) {
 	})
 
 	ids := map[string]string{
-		"jobID": jobID, "runID": runID, "workflowID": pipeline.ID, "workflowRunID": pipelineRunID,
+		"jobID": jobID, "runID": runID, "pipelineID": pipeline.ID, "pipelineRunID": pipelineRunID,
 		"projectID": s.ProjectID(), "orgID": "org-" + s.ProjectID(),
 	}
 

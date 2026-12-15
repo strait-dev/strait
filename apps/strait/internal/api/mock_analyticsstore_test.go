@@ -101,14 +101,14 @@ var _ AnalyticsStore = &AnalyticsStoreMock{}
 //			GetWebhookEndpointHealthFunc: func(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.WebhookHealthBucket, error) {
 //				panic("mock out the GetWebhookEndpointHealth method")
 //			},
-//			GetWorkflowCompletionRatesFunc: func(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) {
-//				panic("mock out the GetWorkflowCompletionRates method")
+//			GetPipelineCompletionRatesFunc: func(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.PipelineCompletionBucket, error) {
+//				panic("mock out the GetPipelineCompletionRates method")
 //			},
-//			GetWorkflowStepDurationsFunc: func(ctx context.Context, projectID string, workflowID string, from time.Time, to time.Time) ([]store.StepDuration, error) {
-//				panic("mock out the GetWorkflowStepDurations method")
+//			GetPipelineStepDurationsFunc: func(ctx context.Context, projectID string, pipelineID string, from time.Time, to time.Time) ([]store.StepDuration, error) {
+//				panic("mock out the GetPipelineStepDurations method")
 //			},
-//			GetWorkflowSummaryFunc: func(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.WorkflowSummary, error) {
-//				panic("mock out the GetWorkflowSummary method")
+//			GetPipelineSummaryFunc: func(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.PipelineSummary, error) {
+//				panic("mock out the GetPipelineSummary method")
 //			},
 //		}
 //
@@ -198,14 +198,14 @@ type AnalyticsStoreMock struct {
 	// GetWebhookEndpointHealthFunc mocks the GetWebhookEndpointHealth method.
 	GetWebhookEndpointHealthFunc func(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.WebhookHealthBucket, error)
 
-	// GetWorkflowCompletionRatesFunc mocks the GetWorkflowCompletionRates method.
-	GetWorkflowCompletionRatesFunc func(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error)
+	// GetPipelineCompletionRatesFunc mocks the GetPipelineCompletionRates method.
+	GetPipelineCompletionRatesFunc func(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.PipelineCompletionBucket, error)
 
-	// GetWorkflowStepDurationsFunc mocks the GetWorkflowStepDurations method.
-	GetWorkflowStepDurationsFunc func(ctx context.Context, projectID string, workflowID string, from time.Time, to time.Time) ([]store.StepDuration, error)
+	// GetPipelineStepDurationsFunc mocks the GetPipelineStepDurations method.
+	GetPipelineStepDurationsFunc func(ctx context.Context, projectID string, pipelineID string, from time.Time, to time.Time) ([]store.StepDuration, error)
 
-	// GetWorkflowSummaryFunc mocks the GetWorkflowSummary method.
-	GetWorkflowSummaryFunc func(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.WorkflowSummary, error)
+	// GetPipelineSummaryFunc mocks the GetPipelineSummary method.
+	GetPipelineSummaryFunc func(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.PipelineSummary, error)
 
 	// calls tracks calls to the methods.
 	calls struct {
@@ -538,8 +538,8 @@ type AnalyticsStoreMock struct {
 			// Bucket is the bucket argument value.
 			Bucket string
 		}
-		// GetWorkflowCompletionRates holds details about calls to the GetWorkflowCompletionRates method.
-		GetWorkflowCompletionRates []struct {
+		// GetPipelineCompletionRates holds details about calls to the GetPipelineCompletionRates method.
+		GetPipelineCompletionRates []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
@@ -551,21 +551,21 @@ type AnalyticsStoreMock struct {
 			// Bucket is the bucket argument value.
 			Bucket string
 		}
-		// GetWorkflowStepDurations holds details about calls to the GetWorkflowStepDurations method.
-		GetWorkflowStepDurations []struct {
+		// GetPipelineStepDurations holds details about calls to the GetPipelineStepDurations method.
+		GetPipelineStepDurations []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
 			ProjectID string
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// From is the from argument value.
 			From time.Time
 			// To is the to argument value.
 			To time.Time
 		}
-		// GetWorkflowSummary holds details about calls to the GetWorkflowSummary method.
-		GetWorkflowSummary []struct {
+		// GetPipelineSummary holds details about calls to the GetPipelineSummary method.
+		GetPipelineSummary []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
@@ -603,9 +603,9 @@ type AnalyticsStoreMock struct {
 	lockGetTopFailingWebhooks      sync.RWMutex
 	lockGetWebhookDeliveryStats    sync.RWMutex
 	lockGetWebhookEndpointHealth   sync.RWMutex
-	lockGetWorkflowCompletionRates sync.RWMutex
-	lockGetWorkflowStepDurations   sync.RWMutex
-	lockGetWorkflowSummary         sync.RWMutex
+	lockGetPipelineCompletionRates sync.RWMutex
+	lockGetPipelineStepDurations   sync.RWMutex
+	lockGetPipelineSummary         sync.RWMutex
 }
 
 // GetApprovalStats calls GetApprovalStatsFunc.
@@ -1968,8 +1968,8 @@ func (mock *AnalyticsStoreMock) GetWebhookEndpointHealthCalls() []struct {
 	return calls
 }
 
-// GetWorkflowCompletionRates calls GetWorkflowCompletionRatesFunc.
-func (mock *AnalyticsStoreMock) GetWorkflowCompletionRates(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) {
+// GetPipelineCompletionRates calls GetPipelineCompletionRatesFunc.
+func (mock *AnalyticsStoreMock) GetPipelineCompletionRates(ctx context.Context, projectID string, from time.Time, to time.Time, bucket string) ([]store.PipelineCompletionBucket, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
@@ -1983,24 +1983,24 @@ func (mock *AnalyticsStoreMock) GetWorkflowCompletionRates(ctx context.Context, 
 		To:        to,
 		Bucket:    bucket,
 	}
-	mock.lockGetWorkflowCompletionRates.Lock()
-	mock.calls.GetWorkflowCompletionRates = append(mock.calls.GetWorkflowCompletionRates, callInfo)
-	mock.lockGetWorkflowCompletionRates.Unlock()
-	if mock.GetWorkflowCompletionRatesFunc == nil {
+	mock.lockGetPipelineCompletionRates.Lock()
+	mock.calls.GetPipelineCompletionRates = append(mock.calls.GetPipelineCompletionRates, callInfo)
+	mock.lockGetPipelineCompletionRates.Unlock()
+	if mock.GetPipelineCompletionRatesFunc == nil {
 		var (
-			workflowCompletionBucketsOut []store.WorkflowCompletionBucket
+			pipelineCompletionBucketsOut []store.PipelineCompletionBucket
 			errOut                       error
 		)
-		return workflowCompletionBucketsOut, errOut
+		return pipelineCompletionBucketsOut, errOut
 	}
-	return mock.GetWorkflowCompletionRatesFunc(ctx, projectID, from, to, bucket)
+	return mock.GetPipelineCompletionRatesFunc(ctx, projectID, from, to, bucket)
 }
 
-// GetWorkflowCompletionRatesCalls gets all the calls that were made to GetWorkflowCompletionRates.
+// GetPipelineCompletionRatesCalls gets all the calls that were made to GetPipelineCompletionRates.
 // Check the length with:
 //
-//	len(mockedAnalyticsStore.GetWorkflowCompletionRatesCalls())
-func (mock *AnalyticsStoreMock) GetWorkflowCompletionRatesCalls() []struct {
+//	len(mockedAnalyticsStore.GetPipelineCompletionRatesCalls())
+func (mock *AnalyticsStoreMock) GetPipelineCompletionRatesCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	From      time.Time
@@ -2014,66 +2014,66 @@ func (mock *AnalyticsStoreMock) GetWorkflowCompletionRatesCalls() []struct {
 		To        time.Time
 		Bucket    string
 	}
-	mock.lockGetWorkflowCompletionRates.RLock()
-	calls = mock.calls.GetWorkflowCompletionRates
-	mock.lockGetWorkflowCompletionRates.RUnlock()
+	mock.lockGetPipelineCompletionRates.RLock()
+	calls = mock.calls.GetPipelineCompletionRates
+	mock.lockGetPipelineCompletionRates.RUnlock()
 	return calls
 }
 
-// GetWorkflowStepDurations calls GetWorkflowStepDurationsFunc.
-func (mock *AnalyticsStoreMock) GetWorkflowStepDurations(ctx context.Context, projectID string, workflowID string, from time.Time, to time.Time) ([]store.StepDuration, error) {
+// GetPipelineStepDurations calls GetPipelineStepDurationsFunc.
+func (mock *AnalyticsStoreMock) GetPipelineStepDurations(ctx context.Context, projectID string, pipelineID string, from time.Time, to time.Time) ([]store.StepDuration, error) {
 	callInfo := struct {
 		Ctx        context.Context
 		ProjectID  string
-		WorkflowID string
+		PipelineID string
 		From       time.Time
 		To         time.Time
 	}{
 		Ctx:        ctx,
 		ProjectID:  projectID,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		From:       from,
 		To:         to,
 	}
-	mock.lockGetWorkflowStepDurations.Lock()
-	mock.calls.GetWorkflowStepDurations = append(mock.calls.GetWorkflowStepDurations, callInfo)
-	mock.lockGetWorkflowStepDurations.Unlock()
-	if mock.GetWorkflowStepDurationsFunc == nil {
+	mock.lockGetPipelineStepDurations.Lock()
+	mock.calls.GetPipelineStepDurations = append(mock.calls.GetPipelineStepDurations, callInfo)
+	mock.lockGetPipelineStepDurations.Unlock()
+	if mock.GetPipelineStepDurationsFunc == nil {
 		var (
 			stepDurationsOut []store.StepDuration
 			errOut           error
 		)
 		return stepDurationsOut, errOut
 	}
-	return mock.GetWorkflowStepDurationsFunc(ctx, projectID, workflowID, from, to)
+	return mock.GetPipelineStepDurationsFunc(ctx, projectID, pipelineID, from, to)
 }
 
-// GetWorkflowStepDurationsCalls gets all the calls that were made to GetWorkflowStepDurations.
+// GetPipelineStepDurationsCalls gets all the calls that were made to GetPipelineStepDurations.
 // Check the length with:
 //
-//	len(mockedAnalyticsStore.GetWorkflowStepDurationsCalls())
-func (mock *AnalyticsStoreMock) GetWorkflowStepDurationsCalls() []struct {
+//	len(mockedAnalyticsStore.GetPipelineStepDurationsCalls())
+func (mock *AnalyticsStoreMock) GetPipelineStepDurationsCalls() []struct {
 	Ctx        context.Context
 	ProjectID  string
-	WorkflowID string
+	PipelineID string
 	From       time.Time
 	To         time.Time
 } {
 	var calls []struct {
 		Ctx        context.Context
 		ProjectID  string
-		WorkflowID string
+		PipelineID string
 		From       time.Time
 		To         time.Time
 	}
-	mock.lockGetWorkflowStepDurations.RLock()
-	calls = mock.calls.GetWorkflowStepDurations
-	mock.lockGetWorkflowStepDurations.RUnlock()
+	mock.lockGetPipelineStepDurations.RLock()
+	calls = mock.calls.GetPipelineStepDurations
+	mock.lockGetPipelineStepDurations.RUnlock()
 	return calls
 }
 
-// GetWorkflowSummary calls GetWorkflowSummaryFunc.
-func (mock *AnalyticsStoreMock) GetWorkflowSummary(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.WorkflowSummary, error) {
+// GetPipelineSummary calls GetPipelineSummaryFunc.
+func (mock *AnalyticsStoreMock) GetPipelineSummary(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.PipelineSummary, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
@@ -2085,24 +2085,24 @@ func (mock *AnalyticsStoreMock) GetWorkflowSummary(ctx context.Context, projectI
 		From:      from,
 		To:        to,
 	}
-	mock.lockGetWorkflowSummary.Lock()
-	mock.calls.GetWorkflowSummary = append(mock.calls.GetWorkflowSummary, callInfo)
-	mock.lockGetWorkflowSummary.Unlock()
-	if mock.GetWorkflowSummaryFunc == nil {
+	mock.lockGetPipelineSummary.Lock()
+	mock.calls.GetPipelineSummary = append(mock.calls.GetPipelineSummary, callInfo)
+	mock.lockGetPipelineSummary.Unlock()
+	if mock.GetPipelineSummaryFunc == nil {
 		var (
-			workflowSummaryOut *store.WorkflowSummary
+			pipelineSummaryOut *store.PipelineSummary
 			errOut             error
 		)
-		return workflowSummaryOut, errOut
+		return pipelineSummaryOut, errOut
 	}
-	return mock.GetWorkflowSummaryFunc(ctx, projectID, from, to)
+	return mock.GetPipelineSummaryFunc(ctx, projectID, from, to)
 }
 
-// GetWorkflowSummaryCalls gets all the calls that were made to GetWorkflowSummary.
+// GetPipelineSummaryCalls gets all the calls that were made to GetPipelineSummary.
 // Check the length with:
 //
-//	len(mockedAnalyticsStore.GetWorkflowSummaryCalls())
-func (mock *AnalyticsStoreMock) GetWorkflowSummaryCalls() []struct {
+//	len(mockedAnalyticsStore.GetPipelineSummaryCalls())
+func (mock *AnalyticsStoreMock) GetPipelineSummaryCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	From      time.Time
@@ -2114,8 +2114,8 @@ func (mock *AnalyticsStoreMock) GetWorkflowSummaryCalls() []struct {
 		From      time.Time
 		To        time.Time
 	}
-	mock.lockGetWorkflowSummary.RLock()
-	calls = mock.calls.GetWorkflowSummary
-	mock.lockGetWorkflowSummary.RUnlock()
+	mock.lockGetPipelineSummary.RLock()
+	calls = mock.calls.GetPipelineSummary
+	mock.lockGetPipelineSummary.RUnlock()
 	return calls
 }

@@ -37,19 +37,18 @@ type Scheduler struct {
 }
 
 // New creates a scheduler with the loops every worker runs. WithJobs adds more.
-func New(_ context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, wfCallback WorkflowCallback, wfTrigger WorkflowTrigger, opts ...SchedulerOption) *Scheduler {
+func New(_ context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, wfCallback PipelineCallback, wfTrigger PipelineTrigger, opts ...SchedulerOption) *Scheduler {
 	sched := &Scheduler{
 		cron: NewCronScheduler(s, q, wfTrigger).
 			WithDefaultRunTTLSecs(cfg.DefaultRunTTLSecs).
 			WithFireWorkers(cronFireWorkers(cfg)).
-			WithWorkflowCallback(wfCallback),
+			WithPipelineCallback(wfCallback),
 		poller: delayedPollerForQueue(s, q, cfg.PollerInterval),
 		reaper: NewReaper(s, cfg.ReaperInterval, cfg.StaleThreshold, cfg.RunRetentionShort, cfg.RunRetentionLong, true, wfCallback).
-			WithWorkflowRetention(cfg.WorkflowRetention).
 			WithEventTriggerRetention(cfg.EventTriggerRetention).
 			WithDeleteBatchSize(cfg.ReaperDeleteBatchSize).
-			WithStalledThreshold(cfg.StalledWorkflowThreshold).
-			WithStalledAction(cfg.StalledWorkflowAction).
+			WithStalledThreshold(cfg.StalledPipelineThreshold).
+			WithStalledAction(cfg.StalledPipelineAction).
 			WithAuditDLQReclaimBatch(cfg.AuditDLQReclaimBatch).
 			WithAuditDLQMaxAgeDays(cfg.AuditDLQMaxAgeDays).
 			WithAuditDLQMaxReclaimAttempts(cfg.AuditDLQMaxReclaimAttempts).
@@ -116,8 +115,8 @@ func WithDueRunLeader(sessionURL string) SchedulerOption {
 type TimerPath struct {
 	Store            SchedulerStore
 	Queue            CronQueue
-	WorkflowCallback WorkflowCallback
-	WorkflowTrigger  WorkflowTrigger
+	PipelineCallback PipelineCallback
+	PipelineTrigger  PipelineTrigger
 }
 
 // WithTimerPath moves the schedule leader and the release of scheduled runs from the
@@ -125,7 +124,7 @@ type TimerPath struct {
 func WithTimerPath(path TimerPath) SchedulerOption {
 	return func(s *Scheduler) {
 		s.cron.store, s.cron.queue = path.Store, path.Queue
-		s.cron.workflowTrigger, s.cron.workflowCallback = path.WorkflowTrigger, path.WorkflowCallback
+		s.cron.pipelineTrigger, s.cron.pipelineCallback = path.PipelineTrigger, path.PipelineCallback
 		if locker, ok := path.Store.(AdvisoryLocker); ok {
 			s.cron.WithAdvisoryLocker(locker)
 		}

@@ -207,12 +207,12 @@ func runCSVRow(run *domain.JobRun) []string {
 	}
 }
 
-type ExportWorkflowsInput struct {
+type ExportPipelinesInput struct {
 	Format string `query:"format"`
 }
-type ExportWorkflowsOutput struct{ Body any }
+type ExportPipelinesOutput struct{ Body any }
 
-func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflowsInput) (*ExportWorkflowsOutput, error) {
+func (s *Server) handleExportPipelines(ctx context.Context, input *ExportPipelinesInput) (*ExportPipelinesOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
@@ -237,9 +237,9 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 	switch format {
 	case wordNDJSON:
 		w.Header().Set("Content-Type", "application/x-ndjson")
-		w.Header().Set("Content-Disposition", "attachment; filename=workflows.ndjson")
+		w.Header().Set("Content-Disposition", "attachment; filename=pipelines.ndjson")
 		enc := json.NewEncoder(w)
-		if err := s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+		if err := s.exportStore().StreamPipelinesScoped(ctx, scope, func(wf *domain.Pipeline) error {
 			if err := enc.Encode(wf); err != nil {
 				return err
 			}
@@ -248,19 +248,19 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 			}
 			return nil
 		}); err != nil {
-			slog.Error("export stream interrupted", "type", "workflows", fieldProjectID, projectID, fieldError, err)
+			slog.Error("export stream interrupted", "type", "pipelines", fieldProjectID, projectID, fieldError, err)
 		}
 	default:
 		w.Header().Set("Content-Type", mediaTypeJSON)
-		w.Header().Set("Content-Disposition", "attachment; filename=workflows.json")
+		w.Header().Set("Content-Disposition", "attachment; filename=pipelines.json")
 		streamJSON(w, flusher, canFlush, func(write func(any) error) error {
-			return s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+			return s.exportStore().StreamPipelinesScoped(ctx, scope, func(wf *domain.Pipeline) error {
 				return write(wf)
 			})
 		})
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowsExported, fieldWorkflow, "", map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionPipelinesExported, fieldPipeline, "", map[string]any{
 		fieldFormat:    format,
 		fieldProjectID: projectID,
 	})

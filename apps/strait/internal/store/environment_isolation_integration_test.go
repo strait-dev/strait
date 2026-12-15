@@ -6,6 +6,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,7 +40,9 @@ type environmentRow struct {
 // project when environmentID is "".
 type environmentCase func(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow
 
+// The key is the table, with the kind of its rows after it when a table has several.
 var environmentDriven = map[string]environmentCase{
+	"approvals":               environmentApproval,
 	"batch_operations":        environmentBatchOperation,
 	"deployment_versions":     environmentDeploymentVersion,
 	"jobs":                    environmentJob,
@@ -49,15 +52,16 @@ var environmentDriven = map[string]environmentCase{
 	"webhook_deliveries":      environmentWebhookDelivery,
 	"worker_tasks":            environmentWorkerTask,
 	"workers":                 environmentWorker,
-	"workflow_runs":           environmentWorkflowRun,
-	"workflows":               environmentWorkflow,
+	"runs of pipelines":       environmentPipelineRun,
+	"pipelines":               environmentPipeline,
 }
 
 var environmentUnread = map[string]string{
 	// Their own statements filter on the environment, and their own isolation
 	// tests drive them.
 	"connections":    "event reads filter on the environment",
-	"event_triggers": "event reads filter on the environment",
+	"run_waits":      "event reads filter on the environment",
+	"events":         "read only by the delivery, which holds each event to the environment it reaches",
 	"job_versions":   "read through the environment of the job",
 	"secrets":        "secret reads filter on the environment",
 	"api_keys":       "a bound key is refused a key of another environment",
@@ -67,9 +71,8 @@ var environmentUnread = map[string]string{
 	// Reached only under a job or pipeline whose environment the request was
 	// checked against.
 	"canary_deployments":   "read and written under its job or pipeline",
-	"workflow_versions":    "read under its pipeline",
-	"workflow_snapshots":   "read under its pipeline or pipeline run",
-	"workflow_simulations": "read under its pipeline",
+	"pipeline_versions":    "read under its pipeline",
+	"pipeline_simulations": "read under its pipeline",
 	"run_attempts":         "read under its run",
 	"job_memory":           "read with the token of a run of the job",
 
@@ -77,11 +80,13 @@ var environmentUnread = map[string]string{
 	"billing_cost_events":    "usage and analytics are project-wide",
 	"cost_holds":             "cost budgets and holds are project-wide",
 	"cost_reservations":      "cost budgets and holds are project-wide",
+	"approval_decisions":     "read and written with its approval",
+	"approval_routes":        "approval routes are project-wide",
 	"enqueue_outbox":         "no route reads it",
 	"enqueue_outbox_history": "no route reads it",
 	"job_stats_hourly":       "analytics is project-wide",
 	"run_stats":              "analytics is project-wide",
-	"workflow_dead_letters":  "pipeline dead letters are project-wide",
+	"pipeline_dead_letters":  "pipeline dead letters are project-wide",
 	"webhook_subscriptions":  "subscriptions are project-wide",
 	"log_drains":             "log drains are project-wide",
 	"log_drain_cursors":      "log drains are project-wide",
@@ -92,7 +97,6 @@ var environmentUnread = map[string]string{
 	"debounce_pending":  "system queue",
 	"timers":            "system queue",
 	"schedules":         "system queue",
-	"run_chains":        "system queue",
 	"run_cost_owed":     "system queue",
 	"run_parked":        "system queue",
 	"run_slots":         "claim counters",
@@ -109,7 +113,7 @@ func TestEnvironmentIsolationHarness(t *testing.T) {
 	rows, err := testDB.Pool.Query(ctx, `
 		SELECT c.relname FROM pg_class c
 		JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'environment_id' AND NOT a.attisdropped
-		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+		WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v') AND NOT c.relispartition
 		ORDER BY 1`)
 	require.NoError(t, err)
 	var tables []string
@@ -121,13 +125,16 @@ func TestEnvironmentIsolationHarness(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.NotEmpty(t, tables)
 
+	driven := make(map[string]bool)
+	for name := range environmentDriven {
+		driven[environmentTable(name)] = true
+	}
 	t.Run("DB-050 every table with an environment is driven or explained", func(t *testing.T) {
 		for _, table := range tables {
-			_, driven := environmentDriven[table]
 			_, unread := environmentUnread[table]
-			assert.NotEqual(t, driven, unread, "table %s must be in exactly one of environmentDriven and environmentUnread", table)
+			assert.NotEqual(t, driven[table], unread, "table %s must be in exactly one of environmentDriven and environmentUnread", table)
 		}
-		for _, table := range slices.Concat(slices.Collect(maps.Keys(environmentDriven)), slices.Collect(maps.Keys(environmentUnread))) {
+		for _, table := range slices.Concat(slices.Collect(maps.Keys(driven)), slices.Collect(maps.Keys(environmentUnread))) {
 			assert.Contains(t, tables, table, "listed table has no environment_id column")
 		}
 	})
@@ -186,10 +193,17 @@ func TestEnvironmentIsolationHarness(t *testing.T) {
 	}
 }
 
+// environmentTable is the table a key of environmentDriven names.
+func environmentTable(name string) string {
+	table, _, _ := strings.Cut(name, " ")
+	return table
+}
+
 // environmentSnapshot is the row and how many rows its project holds, so a write
 // that changed it or added a copy shows.
 func environmentSnapshot(t *testing.T, ctx context.Context, table, projectID string, row environmentRow) string {
 	t.Helper()
+	table = environmentTable(table)
 	var snapshot string
 	require.NoError(t, testDB.Pool.QueryRow(ctx,
 		`SELECT to_jsonb(x)::text FROM `+table+` x WHERE `+row.where, row.args...).Scan(&snapshot))
@@ -447,33 +461,33 @@ func environmentWorkerTask(t *testing.T, ctx context.Context, q *store.Queries, 
 	}
 }
 
-func environmentWorkflowRow(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) *domain.Workflow {
+func environmentPipelineRow(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) *domain.Pipeline {
 	t.Helper()
-	wf := testutil.BuildWorkflow(&testutil.WorkflowOpts{ProjectID: &projectID})
+	wf := testutil.BuildPipeline(&testutil.PipelineOpts{ProjectID: &projectID})
 	wf.Tags = map[string]string{"isolation": wf.ID}
-	require.NoError(t, q.CreateWorkflow(store.ContextWithCallerEnvironment(ctx, environmentID), wf))
+	require.NoError(t, q.CreatePipeline(store.ContextWithCallerEnvironment(ctx, environmentID), wf))
 	return wf
 }
 
-func environmentWorkflow(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow {
+func environmentPipeline(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow {
 	t.Helper()
-	wf := environmentWorkflowRow(t, ctx, q, projectID, environmentID)
-	is := func(w domain.Workflow) bool { return w.ID == wf.ID }
+	wf := environmentPipelineRow(t, ctx, q, projectID, environmentID)
+	is := func(w domain.Pipeline) bool { return w.ID == wf.ID }
 	// A read by id is checked against the pipeline's environment by the access
 	// module, so the store lists are what a scope filters.
 	return environmentRow{
 		lists: []func(context.Context, store.TenantScope) (bool, error){
 			func(ctx context.Context, scope store.TenantScope) (bool, error) {
-				listed, err := q.ListWorkflowsScoped(ctx, scope, 100, nil)
+				listed, err := q.ListPipelinesScoped(ctx, scope, 100, nil)
 				return slices.ContainsFunc(listed, is), err
 			},
 			func(ctx context.Context, scope store.TenantScope) (bool, error) {
-				listed, err := q.ListWorkflowsByTagScoped(ctx, scope, "isolation", wf.ID, 100, nil)
+				listed, err := q.ListPipelinesByTagScoped(ctx, scope, "isolation", wf.ID, 100, nil)
 				return slices.ContainsFunc(listed, is), err
 			},
 			func(ctx context.Context, scope store.TenantScope) (bool, error) {
 				var seen bool
-				err := q.StreamWorkflowsScoped(ctx, scope, func(w *domain.Workflow) error { seen = seen || w.ID == wf.ID; return nil })
+				err := q.StreamPipelinesScoped(ctx, scope, func(w *domain.Pipeline) error { seen = seen || w.ID == wf.ID; return nil })
 				return seen, err
 			},
 		},
@@ -481,27 +495,27 @@ func environmentWorkflow(t *testing.T, ctx context.Context, q *store.Queries, pr
 	}
 }
 
-func environmentWorkflowRun(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow {
+func environmentPipelineRun(t *testing.T, ctx context.Context, q *store.Queries, projectID, environmentID string) environmentRow {
 	t.Helper()
-	wf := environmentWorkflowRow(t, ctx, q, projectID, environmentID)
-	run := &domain.WorkflowRun{
-		ID: newID(), WorkflowID: wf.ID, ProjectID: projectID, Status: domain.WfStatusPending,
+	wf := environmentPipelineRow(t, ctx, q, projectID, environmentID)
+	run := &domain.PipelineRun{
+		ID: newID(), PipelineID: wf.ID, ProjectID: projectID, Status: domain.WfStatusRunning,
 		TriggeredBy: domain.TriggerManual, Tags: map[string]string{"isolation": wf.ID},
 	}
-	require.NoError(t, q.CreateWorkflowRun(ctx, run))
-	is := func(r domain.WorkflowRun) bool { return r.ID == run.ID }
+	require.NoError(t, q.CreatePipelineRun(ctx, run))
+	is := func(r domain.PipelineRun) bool { return r.ID == run.ID }
 	return environmentRow{
 		lists: []func(context.Context, store.TenantScope) (bool, error){
 			func(ctx context.Context, scope store.TenantScope) (bool, error) {
-				listed, err := q.ListWorkflowRunsByProjectScoped(ctx, scope, nil, 100, nil)
+				listed, err := q.ListPipelineRunsByProjectScoped(ctx, scope, nil, 100, nil)
 				return slices.ContainsFunc(listed, is), err
 			},
 			func(ctx context.Context, scope store.TenantScope) (bool, error) {
-				listed, err := q.ListWorkflowRunsByTagScoped(ctx, scope, "isolation", wf.ID, 100, nil)
+				listed, err := q.ListPipelineRunsByTagScoped(ctx, scope, "isolation", wf.ID, 100, nil)
 				return slices.ContainsFunc(listed, is), err
 			},
 			func(ctx context.Context, scope store.TenantScope) (bool, error) {
-				listed, err := q.ListWorkflowRunsScoped(ctx, scope, wf.ID, 100, nil)
+				listed, err := q.ListPipelineRunsScoped(ctx, scope, wf.ID, 100, nil)
 				return slices.ContainsFunc(listed, is), err
 			},
 		},
