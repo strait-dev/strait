@@ -27,7 +27,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 			"X-Content-Type-Options":            "nosniff",
 			"X-Frame-Options":                   "DENY",
 			"X-XSS-Protection":                  "0",
-			"Content-Security-Policy":           "default-src 'none'",
+			"Content-Security-Policy":           "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 			"Referrer-Policy":                   "no-referrer",
 			"Permissions-Policy":                "camera=(), microphone=(), geolocation=(), payment=()",
 			"X-Permitted-Cross-Domain-Policies": "none",
@@ -116,6 +116,22 @@ func TestSecurityHeaders_StripsServerHeaderOnImplicitWrite(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	assert.Empty(t,
 		rec.Header().Get("Server"))
+}
+
+func TestSecurityHeaders_StripsFingerprintingHeaders(t *testing.T) {
+	t.Parallel()
+	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Powered-By", "Express")
+		w.Header().Set("X-AspNet-Version", "4.0")
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	require.Empty(t, rec.Header().Get("X-Powered-By"))
+	require.Empty(t, rec.Header().Get("X-AspNet-Version"))
 }
 
 func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {

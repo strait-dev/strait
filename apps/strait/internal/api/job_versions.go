@@ -34,7 +34,7 @@ func (s *Server) handleListJobVersions(ctx context.Context, input *ListJobVersio
 	if err != nil {
 		return nil, internalError("failed to list job versions", err)
 	}
-	return &ListJobVersionsOutput{Body: paginatedResult(versions, limit, func(v domain.JobVersion) string { return rowCursor(v.CreatedAt, v.ID) })}, nil
+	return &ListJobVersionsOutput{Body: paginatedResult(redactedJobVersions(versions), limit, func(v domain.JobVersion) string { return rowCursor(v.CreatedAt, v.ID) })}, nil
 }
 
 type GetJobVersionInput struct {
@@ -59,5 +59,5 @@ func (s *Server) handleGetJobVersion(ctx context.Context, input *GetJobVersionIn
 		}
 		return nil, internalError("failed to get job version", err)
 	}
-	return &GetJobVersionOutput{Body: version}, nil
+	return &GetJobVersionOutput{Body: redactedJobVersion(version)}, nil
 }

@@ -30,6 +30,19 @@ func TestSanitizedJobUpdateAuditChangesRedactsSigningCredentials(t *testing.T) {
 	}
 }
 
+func TestSanitizedJobUpdateAuditChangesRedactsEndpointURLs(t *testing.T) {
+	t.Parallel()
+
+	endpoint := "https://endpoint.example.com/private/run?api_key=secret"
+	fallback := "https://fallback.example.com/private/run?token=secret"
+	changes := sanitizedJobUpdateAuditChanges(UpdateJobRequest{
+		EndpointURL:         &endpoint,
+		FallbackEndpointURL: &fallback,
+	})
+	require.Equal(t, "https://endpoint.example.com", changes["endpoint_url"])
+	require.Equal(t, "https://fallback.example.com", changes["fallback_endpoint_url"])
+}
+
 func TestSanitizedJobUpdateAuditChangesOmitsSigningMarkerWhenUnchanged(t *testing.T) {
 	t.Parallel()
 

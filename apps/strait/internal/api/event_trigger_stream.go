@@ -127,7 +127,7 @@ func eventTriggerStreamRequest(w http.ResponseWriter, r *http.Request) (eventKey
 // sendTriggerState sends the state the stream starts from. A trigger that
 // cannot be encoded is left out.
 func sendTriggerState(response sseResponse, trigger *domain.EventTrigger) error {
-	data, err := json.Marshal(trigger)
+	data, err := json.Marshal(redactedEventTrigger(trigger))
 	if err != nil {
 		return nil //nolint:nilerr // the stream still carries the updates
 	}
@@ -212,7 +212,7 @@ func (s *Server) writeTerminalTriggerSSE(w http.ResponseWriter, trigger *domain.
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	if data, err := json.Marshal(trigger); err == nil {
+	if data, err := json.Marshal(redactedEventTrigger(trigger)); err == nil {
 		_ = writeEventTriggerStatusFrame(w, data)
 	}
 	flusher.Flush()

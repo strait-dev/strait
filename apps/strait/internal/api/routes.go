@@ -225,6 +225,8 @@ func (s *Server) routes() chi.Router {
 
 	// CLI device authorization endpoints (no auth required).
 	r.Route("/v1/cli/auth", func(r chi.Router) {
+		r.Use(requireJSONAccept)
+		r.Use(requireJSONContentType)
 		r.Use(rateLimit(cliAuthRateLimitRequests, cliAuthRateLimitWindow))
 		r.Use(requestTimeoutMiddleware(requestTimeout))
 		r.Post("/device-code", TypedHandler(s, http.StatusOK, s.handleDeviceCode))

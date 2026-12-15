@@ -171,7 +171,7 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 	}
 
 	return &SetJobEndpointOutput{Body: &SetJobEndpointResponse{
-		Job:           updated,
+		Job:           redactedJob(updated),
 		SigningSecret: plaintextSecret,
 	}}, nil
 }

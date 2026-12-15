@@ -26,7 +26,7 @@ func (s *Server) handleGetJob(ctx context.Context, input *GetJobInput) (*GetJobO
 		return nil, err
 	}
 
-	return &GetJobOutput{Body: job}, nil
+	return &GetJobOutput{Body: redactedJob(job)}, nil
 }
 
 // ListJobsInput is the typed input for listing jobs.
@@ -79,7 +79,7 @@ func (s *Server) handleListJobs(ctx context.Context, input *ListJobsInput) (*Lis
 		return nil, internalError("failed to list jobs", listErr)
 	}
 
-	return &ListJobsOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string {
+	return &ListJobsOutput{Body: paginatedResult(redactedJobs(jobs), limit, func(j domain.Job) string {
 		return rowCursor(j.CreatedAt, j.ID)
 	})}, nil
 }
@@ -95,7 +95,7 @@ func (s *Server) listJobsBySlug(ctx context.Context, scope store.TenantScope, sl
 	default:
 		found = append(found, *job)
 	}
-	return &ListJobsOutput{Body: paginatedResult(found, limit, func(j domain.Job) string {
+	return &ListJobsOutput{Body: paginatedResult(redactedJobs(found), limit, func(j domain.Job) string {
 		return rowCursor(j.CreatedAt, j.ID)
 	})}, nil
 }

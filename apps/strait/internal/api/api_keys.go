@@ -271,7 +271,7 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		fieldCount: len(keys),
 		fieldOrgID: input.OrgID,
 	})
-	return &ListAPIKeysOutput{Body: paginatedResult(keys, limit, func(k domain.APIKey) string { return rowCursor(k.CreatedAt, k.ID) })}, nil
+	return &ListAPIKeysOutput{Body: paginatedResult(redactedAPIKeys(keys), limit, func(k domain.APIKey) string { return rowCursor(k.CreatedAt, k.ID) })}, nil
 }
 
 // listAPIKeys reads the keys of the organization, or of the caller's project

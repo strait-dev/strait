@@ -164,8 +164,10 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   run in opposite order) are not ordered across requests: such a deadlock answers 503 asking for a
   retry.
 - A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.
-- Stored outbound callback URLs are returned as scheme and host only, and audit details are redacted before
-  they reach logs or dead letters.
+- Stored outbound callback URLs (`endpoint_url`, `fallback_endpoint_url`, `webhook_url`, `notify_url`,
+  and API key `rotation_webhook_url`) are returned as scheme and host only in job, job version, job batch,
+  export, organization, group, API key, and event trigger responses and streams; audit details are
+  redacted before they reach logs or dead letters.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.
 - An environment-bound key cannot hold project-wide administrative scopes (`*`, `api-keys:manage`,

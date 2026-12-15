@@ -59,8 +59,7 @@ func (s *Server) writeJobExport(ctx context.Context, w http.ResponseWriter, scop
 	flusher, canFlush := w.(http.Flusher)
 	stream := func(write func(any) error) error {
 		return s.exportStore().StreamJobsScoped(ctx, scope, func(job *domain.Job) error {
-			job.WebhookSecret = ""
-			return write(job)
+			return write(redactedJob(job))
 		})
 	}
 	if format != wordNDJSON {

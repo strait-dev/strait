@@ -259,7 +259,7 @@ func TestSecurityHeaders_AlwaysSet(t *testing.T) {
 		securityHeaderXContentTypeOptions: "nosniff",
 		securityHeaderXFrameOptions:       "DENY",
 		securityHeaderXXSSProtection:      "0",
-		securityHeaderCSP:                 "default-src 'none'",
+		securityHeaderCSP:                 "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 		securityHeaderReferrerPolicy:      "no-referrer",
 	}
 

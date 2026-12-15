@@ -29,7 +29,7 @@ var securityHeaderValues = []struct {
 	{http.CanonicalHeaderKey(securityHeaderXContentTypeOptions), []string{"nosniff"}},
 	{http.CanonicalHeaderKey(securityHeaderXFrameOptions), []string{"DENY"}},
 	{http.CanonicalHeaderKey(securityHeaderXXSSProtection), []string{"0"}},
-	{http.CanonicalHeaderKey(securityHeaderCSP), []string{"default-src 'none'"}},
+	{http.CanonicalHeaderKey(securityHeaderCSP), []string{"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}},
 	{http.CanonicalHeaderKey(securityHeaderReferrerPolicy), []string{"no-referrer"}},
 	{http.CanonicalHeaderKey(securityHeaderPermissionsPolicy), []string{"camera=(), microphone=(), geolocation=(), payment=()"}},
 	{http.CanonicalHeaderKey(securityHeaderCrossDomainPolicies), []string{"none"}},
@@ -57,27 +57,40 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// serverHeaderStripper wraps http.ResponseWriter to strip the Server header
-// before it is sent. This prevents reverse proxies from leaking version
-// information via the Server response header.
+var fingerprintHeaders = []string{
+	"Server",
+	"X-Powered-By",
+	"X-AspNet-Version",
+	"X-AspNetMvc-Version",
+}
+
+// serverHeaderStripper wraps http.ResponseWriter to strip server fingerprint
+// headers before they are sent.
 type serverHeaderStripper struct {
 	http.ResponseWriter
 }
 
+func (s *serverHeaderStripper) stripFingerprintHeaders() {
+	h := s.Header()
+	for _, name := range fingerprintHeaders {
+		h.Del(name)
+	}
+}
+
 func (s *serverHeaderStripper) WriteHeader(code int) {
-	s.Header().Del("Server")
+	s.stripFingerprintHeaders()
 	s.ResponseWriter.WriteHeader(code)
 }
 
 func (s *serverHeaderStripper) Write(b []byte) (int, error) {
-	s.Header().Del("Server")
+	s.stripFingerprintHeaders()
 	return s.ResponseWriter.Write(b)
 }
 
 // Flush delegates to the underlying ResponseWriter if it supports http.Flusher.
 // This is required for SSE streaming to work correctly.
 func (s *serverHeaderStripper) Flush() {
-	s.Header().Del("Server")
+	s.stripFingerprintHeaders()
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}

@@ -19,6 +19,70 @@ func redactedWorkflowSteps(steps []domain.WorkflowStep) []domain.WorkflowStep {
 	return out
 }
 
+func redactedJob(job *domain.Job) *domain.Job {
+	if job == nil {
+		return nil
+	}
+	out := *job
+	out.EndpointURL = httputil.RedactURLForLog(out.EndpointURL)
+	out.FallbackEndpointURL = httputil.RedactURLForLog(out.FallbackEndpointURL)
+	out.WebhookURL = httputil.RedactURLForLog(out.WebhookURL)
+	return &out
+}
+
+func redactedJobs(jobs []domain.Job) []domain.Job {
+	if jobs == nil {
+		return nil
+	}
+	out := make([]domain.Job, len(jobs))
+	for i := range jobs {
+		out[i] = *redactedJob(&jobs[i])
+	}
+	return out
+}
+
+func redactedJobVersion(version *domain.JobVersion) *domain.JobVersion {
+	if version == nil {
+		return nil
+	}
+	out := *version
+	out.EndpointURL = httputil.RedactURLForLog(out.EndpointURL)
+	out.FallbackEndpointURL = httputil.RedactURLForLog(out.FallbackEndpointURL)
+	out.WebhookURL = httputil.RedactURLForLog(out.WebhookURL)
+	return &out
+}
+
+func redactedJobVersions(versions []domain.JobVersion) []domain.JobVersion {
+	if versions == nil {
+		return nil
+	}
+	out := make([]domain.JobVersion, len(versions))
+	for i := range versions {
+		out[i] = *redactedJobVersion(&versions[i])
+	}
+	return out
+}
+
+func redactedAPIKey(key *domain.APIKey) *domain.APIKey {
+	if key == nil {
+		return nil
+	}
+	out := *key
+	out.RotationWebhookURL = httputil.RedactURLForLog(out.RotationWebhookURL)
+	return &out
+}
+
+func redactedAPIKeys(keys []domain.APIKey) []domain.APIKey {
+	if keys == nil {
+		return nil
+	}
+	out := make([]domain.APIKey, len(keys))
+	for i := range keys {
+		out[i] = *redactedAPIKey(&keys[i])
+	}
+	return out
+}
+
 func redactedEventTrigger(trigger *domain.EventTrigger) *domain.EventTrigger {
 	if trigger == nil {
 		return nil

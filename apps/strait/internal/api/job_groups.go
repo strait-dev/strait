@@ -191,7 +191,7 @@ func (s *Server) handleListJobsByGroup(ctx context.Context, input *ListJobsByGro
 	if err != nil {
 		return nil, internalError("failed to list jobs by group", err)
 	}
-	return &ListJobsByGroupOutput{Body: paginatedResult(jobs, limit, func(j domain.Job) string { return rowCursor(j.CreatedAt, j.ID) })}, nil
+	return &ListJobsByGroupOutput{Body: paginatedResult(redactedJobs(jobs), limit, func(j domain.Job) string { return rowCursor(j.CreatedAt, j.ID) })}, nil
 }
 
 type PauseAllJobsByGroupInput struct {
