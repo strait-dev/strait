@@ -11,7 +11,9 @@ import (
 
 // saveItem is one step that waits to be saved. A save request takes several of them.
 type saveItem struct {
-	step  *StepWrite
+	step *StepWrite
+	// raw is the step as encode wrote it. The request is built from it, so a step is encoded once.
+	raw   []byte
 	size  int
 	wait  bool // the step opens a wait
 	taken bool
@@ -26,6 +28,34 @@ type saveDone struct {
 // The overhead of a save request around its steps, with room for met and seen.
 const saveEnvelopeBytes = 64
 
+// saveBody writes a SaveRequest of met, seen and steps already written, with the bytes encode writes for it: the
+// fields in their order, met and seen left out when zero as omitzero leaves them. Each step was encoded when it was
+// saved, to know its size, and is not encoded again.
+func saveBody(met *int, seen int, steps [][]byte) []byte {
+	size := saveEnvelopeBytes
+	for _, step := range steps {
+		size += len(step) + 1
+	}
+	body := make([]byte, 0, size)
+	body = append(body, '{')
+	if met != nil {
+		body = strconv.AppendInt(append(body, `"met":`...), int64(*met), 10)
+		body = append(body, ',')
+	}
+	if seen != 0 {
+		body = strconv.AppendInt(append(body, `"seen":`...), int64(seen), 10)
+		body = append(body, ',')
+	}
+	body = append(body, `"steps":[`...)
+	for i, step := range steps {
+		if i > 0 {
+			body = append(body, ',')
+		}
+		body = append(body, step...)
+	}
+	return append(body, "]}"...)
+}
+
 // save saves one step and returns the row as it is in the journal now. The branch goes on with
 // that row, not with what it sent. Saves of branches that end together go in one request; the first
 // save of a call goes alone, and at most maxSavesInFlight are without an answer.
@@ -34,7 +64,7 @@ func (cs *callState) save(step *StepWrite) (*Row, error) {
 	if err != nil {
 		return nil, notJSON(err)
 	}
-	item := &saveItem{step: step, size: len(raw) + 1, wait: step.State == stateWaiting, done: make(chan saveDone, 1)}
+	item := &saveItem{step: step, raw: raw, size: len(raw) + 1, wait: step.State == stateWaiting, done: make(chan saveDone, 1)}
 	cs.mu.Lock()
 	cs.pending = append(cs.pending, item)
 	for !item.taken {
@@ -116,8 +146,10 @@ func (cs *callState) signalSavesLocked() {
 // send sends one request until it has an answer, and gives each step of it its row.
 func (cs *callState) send(batch []*saveItem, first bool) {
 	request := SaveRequest{Steps: make([]StepWrite, len(batch))}
+	raws := make([][]byte, len(batch))
 	for i, item := range batch {
 		request.Steps[i] = *item.step
+		raws[i] = item.raw
 	}
 	cs.mu.Lock()
 	request.Seen = cs.seen
@@ -127,7 +159,7 @@ func (cs *callState) send(batch []*saveItem, first bool) {
 	}
 	cs.mu.Unlock()
 
-	reply, err := cs.sendRequest(&request)
+	reply, err := cs.sendRequest(&request, saveBody(request.Met, request.Seen, raws))
 	if err == nil {
 		err = cs.applyReply(reply, batch)
 	}
@@ -139,13 +171,8 @@ func (cs *callState) send(batch []*saveItem, first bool) {
 }
 
 // sendRequest sends the same bytes again after a failure, after 100 ms and doubling up to 5 s, with
-// jitter, never before retry_after_ms, until the timeout of the call.
-func (cs *callState) sendRequest(request *SaveRequest) (*SaveReply, error) {
-	body, err := encode(request)
-	if err != nil {
-		cs.endWith(failedWith(TypeNotJSON, "a step could not be written as JSON"))
-		return nil, errEnded
-	}
+// jitter, never before retry_after_ms, until the timeout of the call. body is request as encode writes it.
+func (cs *callState) sendRequest(request *SaveRequest, body []byte) (*SaveReply, error) {
 	delay, uploadedAgain := saveRetryFirst, false
 	for {
 		answerCtx, cancel := context.WithTimeout(cs.ctx, saveAnswerTimeout)
