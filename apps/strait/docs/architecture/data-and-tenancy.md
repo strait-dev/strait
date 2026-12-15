@@ -171,6 +171,8 @@ bound key.
 | `timers` | environment | run's | A deadline of one run, pipeline step, approval or event wait. |
 | `webhook_deliveries` | environment | run's | A delivery about one run, else its event wait, job or subscription. |
 | `worker_tasks` | environment | run's | One run handed to a worker. |
+| `workflow_cleanups` | environment | run's | The cleanup run of an ended workflow run, which has its parent's environment. |
+| `workflow_run_waits` | environment | run's | The environment of the workflow run that waits. |
 | `approval_decisions` | environment | parent's | The approval it answers. |
 | `event_export_dead` | environment | parent's | The outbox event that could not be exported. |
 | `event_outbox` | environment | parent's | The environment of the change; `NULL` for a change to the project. |
@@ -209,6 +211,8 @@ bound key.
 | `pipeline_policies` | project | none | Pipeline policy of the project. |
 | `pipeline_undo_waits` | project | none | The run whose undo a held pipeline run waits for; the run has the environment. |
 | `workflow_run_steps` | project | none | The saved steps of a workflow run; the run has the environment. |
+| `workflow_run_pauses` | project | none | A paused workflow run; the run has the environment. |
+| `project_event_counts` | project | none | How many events the project keeps stored, for its stored-events limit. |
 
 An index of a table with `project_id` leads with it, and an index of an environment-level table
 leads with `(project_id, environment_id)`. A list that a project-wide caller pages in time order

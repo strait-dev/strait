@@ -25,7 +25,6 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_outbox_history_consumed_at", "idx_run_cost_owed_owed_at",
 		"idx_run_parked_gated", "idx_runs_due", "idx_runs_expires", "idx_runs_held", "idx_runs_live",
 		"idx_runs_pipeline_definition_open", "idx_runs_wake_due", "idx_schedules_next_fire_at", "idx_timers_fire_at", "idx_trigger_keys_expires",
-		"idx_workflow_events_unchecked",
 	},
 	// The run engine holds a run, job or batch id when it reads these, in some
 	// paths before it has read the project.
@@ -45,6 +44,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_oidc_claim_mappings_role_id", "idx_project_roles_parent_role_id", "idx_secrets_environment_id",
 		"idx_secrets_job_id", "job_versions_job_id_version_key",
 		"workflow_versions_code_version_key", "workflow_versions_workflow_id_id_key",
+		"workflow_run_waits_step_key", "workflow_cleanups_cleanup_run_id_key",
 	},
 	"read by organization, which spans its projects": {
 		"cost_budgets_owner_period_key", "idx_api_keys_org_active_created", "idx_api_keys_org_id",
@@ -98,11 +98,11 @@ var schemaIndexesByProjectOnly = map[string][]string{
 	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
 		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",
 		"idx_cost_reservations_project", "idx_event_outbox_backoff", "idx_run_parked_project",
-		"idx_workflow_versions_endpoint",
+		"idx_workflow_versions_endpoint", "idx_workflow_run_waits_child",
 	},
 	"an event and its key, which a project-wide sender reaches in every environment": {
 		"idx_events_key", "idx_events_received", "idx_events_source", "idx_run_waits_open_key", "idx_run_waits_project_key",
-		"idx_workflow_events_received",
+		"idx_workflow_run_waits_open_key",
 	},
 	"an environment table from before environment scoping, whose reads this order serves": {
 		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_run_waits_project",
