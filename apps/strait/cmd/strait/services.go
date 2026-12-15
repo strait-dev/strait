@@ -742,13 +742,13 @@ func startAPIServer(deps apiServerDeps) {
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		Approvals:            deps.approvals,
 		Workflows:            deps.workflows,
-		WorkflowReplays:      deps.workflowReplays,
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
 	})
 	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(newWorkflowSaver(queries), cfg.JWTSigningKey))
+	srv.SetWorkflowReplays(deps.workflowReplays)
 	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{

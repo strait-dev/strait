@@ -302,12 +302,8 @@ func WorkflowReplayRunCreator(created WorkflowRunCreated) WorkflowRunCreator {
 		if err := insertWorkflowRunLinked(ctx, tx, run, 0, version.runTimeout, source.RunID, source.Tags); err != nil {
 			return "", err
 		}
-		if source.PayloadRef != nil {
-			ref := *source.PayloadRef
-			owner := &domain.JobRun{ID: run.ID, ProjectID: run.ProjectID, ReplayOfRunID: source.RunID, PayloadRef: &ref}
-			if err := attachRunPayload(ctx, tx, owner); err != nil {
-				return "", err
-			}
+		if err := attachReplayPayload(ctx, tx, run, &source); err != nil {
+			return "", err
 		}
 		if created != nil {
 			if err := created(ctx, tx, run); err != nil {
@@ -316,6 +312,16 @@ func WorkflowReplayRunCreator(created WorkflowRunCreated) WorkflowRunCreator {
 		}
 		return run.ID, nil
 	}
+}
+
+// attachReplayPayload gives the replay the payload object of its dead letter, when the payload is one.
+func attachReplayPayload(ctx context.Context, tx DBTX, run *domain.WorkflowRun, source *WorkflowReplaySource) error {
+	if source.PayloadRef == nil {
+		return nil
+	}
+	ref := *source.PayloadRef
+	owner := &domain.JobRun{ID: run.ID, ProjectID: run.ProjectID, ReplayOfRunID: source.RunID, PayloadRef: &ref}
+	return attachRunPayload(ctx, tx, owner)
 }
 
 // readWorkflowVersionForReplay reads what a new run takes from the version a replay names.

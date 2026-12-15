@@ -58,7 +58,7 @@ var (
 		"holdEventKey",
 		"registerWorkflowsTx", "lockWorkflowsForRegistration", "registerWorkflowEndpoint", "insertWorkflowVersions",
 		"moveWorkflowVersions", "setCurrentWorkflowVersions", "lockWorkflowForTrigger", "triggerWorkflowTx",
-		"lockWorkflowCall", "moveWorkflowCall",
+		"lockWorkflowCall", "moveWorkflowCall", "endWorkflowCallInTx",
 		"openWorkflowWaits", "lockWorkflowWaitRun", "holdWorkflowEventKeys",
 		"lockWorkflowControl", "pauseWorkflowRunNow", "workflowRunNotCanceled",
 	}

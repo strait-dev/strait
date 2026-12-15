@@ -63,7 +63,8 @@ func TestCheckSave_States_WFL029(t *testing.T) {
 		step.State = state
 		assert.Equal(t, CodeBadRequest, codeOf(checkSave(&SaveRequest{Steps: []StepWrite{step}})), state)
 	}
-	wait := StepWrite{Name: "w", Type: "wait_for_event", State: StepWaiting}
+	// A wait is saved as waiting through checkWaitSave; saved as ended, its type is one this server does not take.
+	wait := StepWrite{Name: "w", Type: "wait_for_event", State: StepCompleted}
 	assert.Equal(t, CodeUnsupportedStepType, codeOf(checkSave(&SaveRequest{Steps: []StepWrite{wait}})))
 	failed := StepWrite{Name: "f", Type: "run", State: StepFailed}
 	assert.Equal(t, CodeBadRequest, codeOf(checkSave(&SaveRequest{Steps: []StepWrite{failed}})), "a failed step has an error")

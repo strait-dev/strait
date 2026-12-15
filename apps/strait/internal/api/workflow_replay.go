@@ -24,6 +24,10 @@ type WorkflowReplayer interface {
 	Replay(ctx context.Context, scope store.TenantScope, runID string) (store.WorkflowReplay, error)
 }
 
+// SetWorkflowReplays serves the replay of dead workflow runs. It is called before the server serves; without it
+// that route answers 503. A setter, like SetWorkflowStepRoutes, keeps ServerDeps small enough to pass by value.
+func (s *Server) SetWorkflowReplays(replays WorkflowReplayer) { s.workflowReplays = replays }
+
 // WorkflowReplayInput names the dead letter to replay.
 type WorkflowReplayInput struct {
 	RunID string `path:"runID" doc:"The dead letter to replay: its public id, such as run_01h455vb4pex5vsknk084sn02q, or its UUID"`

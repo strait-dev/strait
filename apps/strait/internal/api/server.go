@@ -369,8 +369,6 @@ type ServerDeps struct {
 	// startup: the private destinations a log drain endpoint may name. Nil
 	// refuses every one. It applies to log drains only.
 	LogDrainAllowlist *httputil.PrivateAllowlist
-	// WorkflowReplays replays dead letters of workflow runs. Nil answers that route with 503.
-	WorkflowReplays WorkflowReplayer
 }
 
 // PoolStatter provides connection pool statistics for backpressure.
@@ -433,7 +431,6 @@ func NewServer(deps ServerDeps) *Server {
 		pipelineCallback:   deps.PipelineCallback,
 		pipelineEngine:     deps.PipelineEngine,
 		txPool:             deps.TxPool,
-		workflowReplays:    deps.WorkflowReplays,
 		values:             valuesOr(deps.Values),
 		actorSyncer:        deps.ActorSyncer,
 		validate:           newRequestValidator(),

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -249,42 +250,35 @@ func (q *Queries) SaveWorkflowSteps(ctx context.Context, saves []WorkflowSave) (
 // workflowSaveRounds splits the saves, by index, into rounds in which no step occurs twice. Most groups are one
 // round: only a save sent again while its first send is in the group repeats a step.
 func workflowSaveRounds(saves []WorkflowSave) [][]int {
-	type stepOf struct {
-		run string
-		key uuid.UUID
-	}
 	var rounds [][]int
-	var seen []map[stepOf]bool
+	var seen []map[workflowStepOf]bool
 	for i := range saves {
-		placed := false
-		blockedBy, marks := workflowRoundMarks(&saves[i])
-		for r := range rounds {
-			if !workflowStepsClash(seen[r], &saves[i], func(s *WorkflowStepWrite) stepOf { return stepOf{saves[i].RunID, s.Key} }) &&
-				!seen[r][stepOf{saves[i].RunID, blockedBy}] {
-				rounds[r] = append(rounds[r], i)
-				for k := range saves[i].Steps {
-					seen[r][stepOf{saves[i].RunID, saves[i].Steps[k].Key}] = true
-				}
-				for _, m := range marks {
-					seen[r][stepOf{saves[i].RunID, m}] = true
-				}
-				placed = true
-				break
-			}
+		save := &saves[i]
+		blockedBy, marks := workflowRoundMarks(save)
+		stepKey := func(s *WorkflowStepWrite) workflowStepOf { return workflowStepOf{save.RunID, s.Key} }
+		r := slices.IndexFunc(seen, func(taken map[workflowStepOf]bool) bool {
+			return !workflowStepsClash(taken, save, stepKey) && !taken[workflowStepOf{save.RunID, blockedBy}]
+		})
+		if r < 0 {
+			r = len(rounds)
+			rounds = append(rounds, nil)
+			seen = append(seen, make(map[workflowStepOf]bool, len(save.Steps)))
 		}
-		if !placed {
-			taken := make(map[stepOf]bool, len(saves[i].Steps))
-			for k := range saves[i].Steps {
-				taken[stepOf{saves[i].RunID, saves[i].Steps[k].Key}] = true
-			}
-			for _, m := range marks {
-				taken[stepOf{saves[i].RunID, m}] = true
-			}
-			rounds = append(rounds, []int{i})
-			seen = append(seen, taken)
+		rounds[r] = append(rounds[r], i)
+		for k := range save.Steps {
+			seen[r][stepKey(&save.Steps[k])] = true
+		}
+		for _, m := range marks {
+			seen[r][workflowStepOf{save.RunID, m}] = true
 		}
 	}
 	return rounds
+}
+
+// workflowStepOf names a step of one run in workflowSaveRounds.
+type workflowStepOf struct {
+	run string
+	key uuid.UUID
 }
 
 func workflowStepsClash[K comparable](taken map[K]bool, save *WorkflowSave, keyOf func(*WorkflowStepWrite) K) bool {

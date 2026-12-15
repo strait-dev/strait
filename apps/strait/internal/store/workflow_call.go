@@ -175,32 +175,40 @@ func (q *Queries) EndWorkflowCall(ctx context.Context, scope ProjectScope, end W
 	ctx = WithRunClaim(ctx, end.RunID, end.Claim)
 	var move WorkflowCallMove
 	err = bound.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
-		state, err := tx.lockWorkflowCall(ctx, projectID, end)
-		if err != nil {
-			return err
-		}
-		if end.CountRows && state.Held {
-			if state.Rows, err = tx.countWorkflowJournal(ctx, end.RunID); err != nil {
-				return err
-			}
-		}
-		move = decide(state)
-		if move.To == "" || !state.Held {
-			move.To = ""
-			return tx.releaseCleanupAtCallEnd(ctx, end, state.State)
-		}
-		if err := tx.applyWorkflowVersionGone(ctx, end, &move); err != nil {
-			return err
-		}
-		if err := tx.moveWorkflowCall(ctx, scope, end, state, move); err != nil {
-			return err
-		}
-		return tx.releaseCleanupAtCallEnd(ctx, end, move.To)
+		var err error
+		move, err = tx.endWorkflowCallInTx(ctx, scope, projectID, end, decide)
+		return err
 	})
 	if err != nil {
 		return WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
 	}
 	return move, nil
+}
+
+// endWorkflowCallInTx is the transaction of EndWorkflowCall. A call that no longer holds the run, or a decide that
+// moves nothing, moves nothing and still lets the cleanups the end owes go.
+func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, projectID string, end WorkflowCallEnd, decide func(WorkflowCallState) WorkflowCallMove) (WorkflowCallMove, error) {
+	state, err := q.lockWorkflowCall(ctx, projectID, end)
+	if err != nil {
+		return WorkflowCallMove{}, err
+	}
+	if end.CountRows && state.Held {
+		if state.Rows, err = q.countWorkflowJournal(ctx, end.RunID); err != nil {
+			return WorkflowCallMove{}, err
+		}
+	}
+	move := decide(state)
+	if move.To == "" || !state.Held {
+		move.To = ""
+		return move, q.releaseCleanupAtCallEnd(ctx, end, state.State)
+	}
+	if err := q.applyWorkflowVersionGone(ctx, end, &move); err != nil {
+		return WorkflowCallMove{}, err
+	}
+	if err := q.moveWorkflowCall(ctx, scope, end, state, move); err != nil {
+		return WorkflowCallMove{}, err
+	}
+	return move, q.releaseCleanupAtCallEnd(ctx, end, move.To)
 }
 
 func (q *Queries) lockWorkflowCall(ctx context.Context, projectID string, end WorkflowCallEnd) (WorkflowCallState, error) {

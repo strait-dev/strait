@@ -185,6 +185,8 @@ func (q *Queries) LockPipelineRunsOfTimers(ctx context.Context, timers []Timer) 
 			// The waits it wakes are read first, and come with a match timer each.
 		case TimerApprovalExpiry, TimerApprovalEscalation:
 			// Their owner locks the runs of its approvals itself.
+		case TimerWorkflowWait, TimerWorkflowEvent, TimerWorkflowInvoke, TimerWorkflowChild, TimerWorkflowCancelChildren:
+			// They are about workflow runs, which belong to no pipeline run; the wait timers lock their own run.
 		}
 	}
 	// A run past its timeout ends the child runs below it, and an undo reads them,

@@ -70,10 +70,16 @@ func checkSave(req *SaveRequest) *ProtocolError {
 	if req.Seen < 0 {
 		return refuse(CodeBadRequest, "seen", "must not be negative")
 	}
+	return checkSaveSteps(req.Steps)
+}
+
+// checkSaveSteps checks each step of a save, and that the save names a step once and either opens waits or saves
+// steps that ended.
+func checkSaveSteps(steps []StepWrite) *ProtocolError {
 	waits, ended := 0, 0
-	seen := make(map[stepIdentity]bool, len(req.Steps))
-	for i := range req.Steps {
-		step := &req.Steps[i]
+	seen := make(map[stepIdentity]bool, len(steps))
+	for i := range steps {
+		step := &steps[i]
 		if err := checkStep(step, fmt.Sprintf("steps[%d]", i)); err != nil {
 			return err
 		}
