@@ -63,7 +63,7 @@ lost_children AS (
 
 // workflowWaitStateSQL and workflowWaitErrorSQL are the state and the error a row of workflowSaveSQL is written
 // with: a wait under a branch that already lost is closed as it opens. Only a wait inside a branch reads the
-// journal, one row for each group around it. workflow_branch_lost is VOLATILE (migration 993100), so it reads a
+// journal, one row for each group around it. workflow_branch_lost is VOLATILE (migration 000109), so it reads a
 // snapshot taken after the save waited for the attempt, and sees a decision that committed during that wait.
 const (
 	workflowWaitStateSQL = `CASE WHEN k.state <> 'waiting' OR k.branch = '' THEN k.state
