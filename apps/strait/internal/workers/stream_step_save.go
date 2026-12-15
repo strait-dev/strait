@@ -3,9 +3,11 @@ package workers
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
 
+	"strait/internal/groupcommit"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -68,10 +70,12 @@ const (
 	// maxStreamStepSaves is how many saves of one stream are written at once: the saves one call may have
 	// without an answer (protocol section 6, limits.json).
 	maxStreamStepSaves = 8
-	// maxNodeStepSaves bounds the saves of all the streams of this node being written at once. Each holds
-	// one connection of the pool while it runs.
-	maxNodeStepSaves = 32
-	// stepSaveBusyRetryMs is how long a worker waits before it sends a save again that found no room.
+	// maxNodeStepSaves bounds the saves of all the streams of this node being written at once. The saves wait
+	// in the queue of the group commit of workflows, and only its leader holds a connection, so the bound is the
+	// size of one statement: a lower one kept the saves of a node from ever filling a statement.
+	maxNodeStepSaves = groupcommit.MaxBatch
+	// stepSaveBusyRetryMs is the least time a worker waits before it sends a save again that found no room. Up to
+	// as much again is added at random, so the refused saves of many streams do not come back together.
 	stepSaveBusyRetryMs = 100
 	// stepSaveCodeRateLimited is the code of a save that was not taken and has to be sent again, with the
 	// same save_id (apps/strait/protocol/workflow/v1/errors.json).
@@ -81,8 +85,7 @@ const (
 )
 
 // beside starts a StepSave beside the receive loop and reports true; the loop reads on, because a save waits
-// for row locks of its run. A result is held until the saves of its run end: a worker sends no outcome while
-// a save is in flight, and one that does must not overtake it.
+// for row locks of its run.
 func (s *workerService) beside(
 	ctx context.Context, gate *streamHandlerGate, loops loopGroup, saves *streamSaves, streamErr chan<- error,
 	workerID, projectID string, msg *workerv1.WorkerMessage,
@@ -90,9 +93,6 @@ func (s *workerService) beside(
 	if save := msg.GetStepSave(); save != nil {
 		s.startStepSave(ctx, gate, loops, saves, streamErr, workerID, projectID, save)
 		return true
-	}
-	if msg.GetTaskResult() != nil {
-		saves.wait(runIDOf(msg))
 	}
 	return false
 }
@@ -137,7 +137,7 @@ func (s *workerService) refuseBusyStepSave(projectID, workerID string, msg *work
 			RunId: msg.GetRunId(), AssignmentId: msg.GetAssignmentId(), SaveId: msg.GetSaveId(),
 			Error: &workerv1.WorkflowError{
 				Code: stepSaveCodeRateLimited, Message: "too many saves are being written: send this one again",
-				RetryAfterMs: stepSaveBusyRetryMs,
+				RetryAfterMs: stepSaveBusyRetryMs + rand.Int64N(stepSaveBusyRetryMs), //nolint:gosec // Spreads retries.
 			},
 		},
 	}})
@@ -210,7 +210,8 @@ func (q *streamSaves) begin(runID string) (end func(), ok bool) {
 }
 
 // wait returns once no save of the run is being written, or after stepSaveWaitLimit: the save statement
-// fences the claim, so a result that overtakes a save loses nothing.
+// fences the claim, so a result that overtakes a save loses nothing. A result waits here off the receive loop,
+// parked in its own handler, so the loop reads the heartbeats and lines of the stream meanwhile.
 func (q *streamSaves) wait(runID string) {
 	q.mu.Lock()
 	run := q.byRun[runID]

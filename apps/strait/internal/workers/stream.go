@@ -375,11 +375,18 @@ func (s *workerService) startWorkerRecvLoop(
 				goStreamLoop(loops, loopResult, reportStreamEnd(streamErr), func() {
 					defer s.endResultWrite()
 					defer stored()
+					// The result is parked until the last save of its run ends: a worker sends no outcome
+					// while a save is in flight, and one that does must not overtake it.
+					saves.wait(runIDOf(msg))
 					if !handleNext() {
 						reportStreamEnd(streamErr)(errTaskResultNotStored)
 					}
 				})
 				continue
+			}
+			if msg.GetTaskResult() != nil {
+				// No result write is free: the loop holds the result itself, as it stores it below.
+				saves.wait(runIDOf(msg))
 			}
 			if !handleNext() {
 				streamErr <- errTaskResultNotStored
