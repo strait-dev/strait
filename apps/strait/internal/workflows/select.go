@@ -2,7 +2,6 @@ package workflows
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"unicode/utf8"
 
 	"strait/internal/domain"
-	"strait/internal/store"
 )
 
 // step.select (protocol.md, section 7; specs/workflowselect). A select is one journal row, opened waiting with one
@@ -258,26 +256,4 @@ func CheckSelectStep(step *StepWrite, field string, maxBranches int) ([]SelectBr
 		return nil, refuse(CodeBadRequest, field+".branches", err.Error())
 	}
 	return branches, nil
-}
-
-// SelectStore is what a select decision needs of the database.
-type SelectStore interface {
-	DecideWorkflowSelect(ctx context.Context, runID string, d store.WorkflowSelectDecision) (bool, error)
-}
-
-var _ SelectStore = (*store.Queries)(nil)
-
-// DecideSelect saves the branch whose wait came first as the winner of the select of a run. It reports false when
-// another branch decided it first: the select keeps that winner, and a late loser changes nothing (WFL-117,
-// WFL-126). The caller holds the run locked, closes the waits of the other branches and moves the run in the same
-// transaction.
-func DecideSelect(ctx context.Context, db SelectStore, runID string, d store.WorkflowSelectDecision) (bool, error) {
-	if err := checkName(d.Label); err != nil {
-		return false, fmt.Errorf("decide select: label: %w", err)
-	}
-	decided, err := db.DecideWorkflowSelect(ctx, runID, d)
-	if err != nil {
-		return false, fmt.Errorf("decide select: %w", err)
-	}
-	return decided, nil
 }

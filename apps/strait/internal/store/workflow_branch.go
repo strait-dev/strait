@@ -1,13 +1,7 @@
 package store
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel"
 )
 
 // The branches of step.all, step.race and step.select (protocol.md, sections 4 and 7; specs/workflowselect,
@@ -79,63 +73,4 @@ func workflowRoundMarks(save *WorkflowSave) (blockedBy uuid.UUID, marks []uuid.U
 		}
 	}
 	return workflowRoundDecision, []uuid.UUID{workflowRoundAnySave}
-}
-
-// WorkflowSelectDecision is the wait of a select branch that came first.
-type WorkflowSelectDecision struct {
-	// Key is the key of the select row.
-	Key uuid.UUID
-	// Label is the branch whose wait came first.
-	Label string
-	// State is completed, or failed for a child that failed.
-	State     string
-	Result    json.RawMessage
-	ResultRef json.RawMessage
-	Error     json.RawMessage
-	TimedOut  bool
-}
-
-// workflowSelectDecideSQL resolves a select with the branch that came first, and counts it on the run's attempt
-// as any resolved wait, so the reply to the next save of a call carries it. It locks the attempt before the journal
-// row, as a save does. A select that is decided already is left as it is: the first decision wins, and a later
-// one changes nothing (specs/workflowselect, OneWinner).
-const workflowSelectDecideSQL = `
-WITH open AS MATERIALIZED (
-	SELECT s.step_key FROM workflow_run_steps s
-	WHERE s.run_id = $1::uuid AND s.step_key = $2::uuid AND s.kind = 'select' AND s.state = 'waiting'
-),
-counted AS (
-	UPDATE run_attempts a SET waits_resolved = a.waits_resolved + 1
-	FROM (
-		SELECT id FROM run_attempts WHERE run_id = $1::uuid ORDER BY attempt_number DESC LIMIT 1 FOR NO KEY UPDATE
-	) last
-	WHERE a.id = last.id AND EXISTS (SELECT 1 FROM open)
-	RETURNING a.waits_resolved
-)
-UPDATE workflow_run_steps s SET
-	state = $4, decided_by = $3, result = $5::json, result_ref = $6::json, error = $7::json,
-	result_size = COALESCE(octet_length($5::text), 0), timed_out = $8, resolved_seq = c.waits_resolved
-FROM counted c
-WHERE s.run_id = $1::uuid AND s.step_key = $2::uuid AND s.kind = 'select' AND s.state = 'waiting'
-RETURNING s.step_key`
-
-// DecideWorkflowSelect resolves the select of a run with the branch whose wait came first. It reports false when
-// the select was decided already or is not open; then nothing changed. The caller holds the run locked, closes the
-// waits of the other branches and moves the run in the same transaction, as for ResolveWorkflowSteps.
-func (q *Queries) DecideWorkflowSelect(ctx context.Context, runID string, d WorkflowSelectDecision) (bool, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.DecideWorkflowSelect")
-	defer span.End()
-
-	if d.State != StepStateCompleted && d.State != StepStateFailed {
-		return false, fmt.Errorf("decide workflow select: a select ends completed or failed, not %q", d.State)
-	}
-	if d.Label == "" {
-		return false, errors.New("decide workflow select: no branch decided it")
-	}
-	tag, err := q.db.Exec(ctx, workflowSelectDecideSQL, runID, d.Key, d.Label, d.State,
-		jsonText(d.Result), jsonText(d.ResultRef), jsonText(d.Error), d.TimedOut)
-	if err != nil {
-		return false, fmt.Errorf("decide workflow select: %w", err)
-	}
-	return tag.RowsAffected() == 1, nil
 }

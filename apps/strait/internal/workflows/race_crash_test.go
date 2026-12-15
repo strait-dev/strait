@@ -59,14 +59,6 @@ func TestBranchCrashChild(t *testing.T) {
 			return err
 		}
 		switch what {
-		case "select":
-			_, err := store.New(tx).DecideWorkflowSelect(ctx, run, store.WorkflowSelectDecision{
-				Key: domain.StepKey("", "decision", 0), Label: "approved", State: store.StepStateCompleted,
-				Result: json.RawMessage(`"approved"`),
-			})
-			if err != nil {
-				return err
-			}
 		case "race":
 			if _, err := store.New(tx).SaveWorkflowSteps(ctx, saveOf(
 				decision("race", "fastest", store.StepStateCompleted, "eu", `"eu"`, ""))); err != nil {
@@ -119,38 +111,7 @@ func crashChild(t *testing.T, b *branchDB, run, point, what string) {
 
 func TestBranchCrash(t *testing.T) {
 	b := newBranchDB(t)
-	ctx := t.Context()
-	selectKey := domain.StepKey("", "decision", 0)
 	raceKey := domain.StepKey("", "fastest", 0)
-
-	t.Run("WFL-120 killed after the winner is chosen and before its write commits: a winner is chosen again, once", func(t *testing.T) {
-		run := b.run(t)
-		b.wait(t, run, "", "decision", "select")
-		crashChild(t, b, run, killBeforeCommit, "select")
-		assert.Equal(t, store.StepStateWaiting, b.rows(t, run)[selectKey].State)
-
-		decided, err := workflows.DecideSelect(ctx, b.q, run, store.WorkflowSelectDecision{
-			Key: selectKey, Label: "timeout", State: store.StepStateCompleted, TimedOut: true,
-		})
-		require.NoError(t, err)
-		assert.True(t, decided)
-		assert.Equal(t, "timeout", b.rows(t, run)[selectKey].DecidedBy)
-	})
-
-	t.Run("WFL-121 killed after the write commits: the saved winner stays, and no new race starts", func(t *testing.T) {
-		run := b.run(t)
-		b.wait(t, run, "", "decision", "select")
-		crashChild(t, b, run, killAfterCommit, "select")
-
-		decided, err := workflows.DecideSelect(ctx, b.q, run, store.WorkflowSelectDecision{
-			Key: selectKey, Label: "timeout", State: store.StepStateCompleted, TimedOut: true,
-		})
-		require.NoError(t, err)
-		assert.False(t, decided)
-		row := b.rows(t, run)[selectKey]
-		assert.Equal(t, "approved", row.DecidedBy)
-		assert.Equal(t, 1, row.ResolvedSeq)
-	})
 
 	t.Run("WFL-143 killed while the first branch saves the race: exactly one winner is saved", func(t *testing.T) {
 		for _, point := range []string{killBeforeCommit, killAfterCommit} {

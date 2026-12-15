@@ -1,9 +1,7 @@
 package workflows
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"strait/internal/store"
 )
 
 // branchesOf is the branches of a select with n sleeps, labeled 0 to n-1.
@@ -115,43 +111,5 @@ func TestSelectBranches(t *testing.T) {
 				assert.Equal(t, CodeBadRequest, err.Code, name)
 			}
 		}
-	})
-}
-
-type fakeSelectStore struct {
-	decided bool
-	err     error
-	got     []store.WorkflowSelectDecision
-}
-
-func (f *fakeSelectStore) DecideWorkflowSelect(_ context.Context, _ string, d store.WorkflowSelectDecision) (bool, error) {
-	f.got = append(f.got, d)
-	return f.decided, f.err
-}
-
-func TestDecideSelect(t *testing.T) {
-	t.Parallel()
-	t.Run("WFL-126 a decision that comes after the winner is reported as such", func(t *testing.T) {
-		t.Parallel()
-		db := &fakeSelectStore{}
-		decided, err := DecideSelect(t.Context(), db, "run", store.WorkflowSelectDecision{Label: "approved", State: StepCompleted})
-		require.NoError(t, err)
-		assert.False(t, decided)
-		assert.Len(t, db.got, 1)
-	})
-
-	t.Run("a label that is no name never reaches the database", func(t *testing.T) {
-		t.Parallel()
-		db := &fakeSelectStore{decided: true}
-		_, err := DecideSelect(t.Context(), db, "run", store.WorkflowSelectDecision{Label: "", State: StepCompleted})
-		require.Error(t, err)
-		assert.Empty(t, db.got)
-	})
-
-	t.Run("an error of the database is the caller's", func(t *testing.T) {
-		t.Parallel()
-		boom := errors.New("boom")
-		_, err := DecideSelect(t.Context(), &fakeSelectStore{err: boom}, "run", store.WorkflowSelectDecision{Label: "a", State: StepCompleted})
-		require.ErrorIs(t, err, boom)
 	})
 }
