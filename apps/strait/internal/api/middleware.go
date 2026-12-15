@@ -343,51 +343,46 @@ func traceIDFromContext(ctx context.Context) string {
 // audit events will later record. Installed early in the middleware
 // chain so every downstream handler, even those that bypass auth,
 // sees the same set of values.
+//
+//nolint:contextcheck // auditRequestContext wraps r.Context and inherits cancellation
 func (s *Server) attachAuditContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		ctx = context.WithValue(ctx, ctxRemoteIPKey, realIP(r, s.trustedProxies))
+		remoteIP := realIP(r, s.trustedProxies)
 		ua := r.UserAgent()
 		if len(ua) > auditUserAgentMaxBytes {
 			ua = ua[:auditUserAgentMaxBytes]
 		}
-		ctx = context.WithValue(ctx, ctxUserAgentKey, ua)
-		if reqID := chimw.GetReqID(ctx); reqID != "" {
-			ctx = context.WithValue(ctx, ctxRequestIDKey, reqID)
-			// Stamp the request ID onto the active OTel span so trace
-			// explorers (Grafana, Tempo, Honeycomb) can pivot to the log
-			// line that carries the same value. The span is a no-op when
-			// tracing is disabled, so this is safe to call unconditionally.
-			if span := oteltrace.SpanFromContext(ctx); span.SpanContext().IsValid() {
+		reqID := chimw.GetReqID(ctx)
+		// The span is empty when tracing is disabled; in that case
+		// SpanContext is invalid, the attribute is not stamped and the
+		// trace id stays blank.
+		span := oteltrace.SpanFromContext(ctx)
+		sc := span.SpanContext()
+		var traceID string
+		if sc.IsValid() {
+			if reqID != "" {
+				// Stamp the request ID onto the active OTel span so trace
+				// explorers (Grafana, Tempo, Honeycomb) can pivot to the log
+				// line that carries the same value.
 				span.SetAttributes(attribute.String(attrRequestID, reqID))
 			}
+			// Trace ID: populated by OTel middleware if installed. We read
+			// it via the span context to avoid a hard dependency on
+			// otelchi's internal context keys.
+			if tid := sc.TraceID(); tid.IsValid() {
+				traceID = tid.String()
+			}
 		}
-		// Trace ID: populated by OTel middleware if installed. We read
-		// it via the span context to avoid a hard dependency on
-		// otelchi's internal context keys.
-		//
-		// The span is empty when tracing is disabled; in that case
-		// TraceID() returns an all-zero value and we leave the audit
-		// field blank.
-		if traceID := traceIDFromRequest(r); traceID != "" {
-			ctx = context.WithValue(ctx, ctxTraceIDKey, traceID)
+		ctx = &auditRequestContext{
+			Context:   ctx,
+			remoteIP:  remoteIP,
+			userAgent: ua,
+			requestID: reqID,
+			traceID:   traceID,
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
-}
-
-// traceIDFromRequest extracts the OTel trace ID from the request span,
-// or the empty string if no span is active.
-func traceIDFromRequest(r *http.Request) string {
-	sc := oteltrace.SpanContextFromContext(r.Context())
-	if !sc.IsValid() {
-		return ""
-	}
-	tid := sc.TraceID()
-	if !tid.IsValid() {
-		return ""
-	}
-	return tid.String()
 }
 
 // errProjectMismatch is returned when a resource's project_id does not match the
@@ -468,18 +463,19 @@ func orgIDFromContext(ctx context.Context) string {
 func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clientIP := clientIPFromRequest(r, s.trustedProxies)
-		authenticator := access.KeyAuthenticator{
-			Lookup:  s.lookupAPIKeyForAuth,
-			Lockout: s.authLimiter,
-			Now:     s.authNow,
-		}
 		// The lockout, the key and the quota of the project the key is expected to
 		// belong to are read in one round trip. The quota is kept only if the key
 		// turns out to belong to that project.
 		pre := s.prefetchAuth(r, clientIP)
+		authenticator := access.KeyAuthenticator{
+			Lockout: s.authLimiter,
+			Now:     s.authClock,
+		}
 		if pre != nil {
 			authenticator.Lookup = pre.lookup(s)
 			authenticator.Checked = &pre.check
+		} else {
+			authenticator.Lookup = s.lookupAPIKeyForAuth
 		}
 		actor, apiKey, err := authenticator.Authenticate(r.Context(), clientIP, r.Header.Get("Authorization"))
 		if err != nil {
@@ -519,13 +515,12 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 		if pre != nil {
 			ctx = pre.settle(ctx, s, apiKey)
 		}
-		ctx = context.WithValue(ctx, ctxAPIKeyIDKey, apiKey.ID)
-		ctx = context.WithValue(ctx, ctxAuthKeyObjKey, apiKey)
+		ctx = &apiKeyRequestContext{Context: ctx, apiKeyID: apiKey.ID, apiKey: apiKey}
 
 		// Tenant ids go on the span, never on metric labels (see telemetry.SetSpanTenant).
-		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID)
+		telemetry.SetSpanTenant(ctx, apiKey.ProjectID, apiKey.EnvironmentID) //nolint:contextcheck // ctx wraps r.Context and inherits cancellation
 
-		s.serveAuthenticated(next, w, r.WithContext(ctx))
+		s.serveAuthenticated(next, w, r.WithContext(ctx)) //nolint:contextcheck // ctx wraps r.Context and inherits cancellation
 	})
 }
 
@@ -550,6 +545,10 @@ func (s *Server) lookupAPIKeyForAuth(ctx context.Context, keyHash string) (*doma
 }
 
 func (s *Server) apiKeyOrSecretAuth(next http.Handler) http.Handler {
+	apiKeyHandler := s.apiKeyAuth(next)
+	sessionHandler := s.sessionAuth(next)
+	oidcHandler := s.oidcAuth(next)
+	internalHandler := s.internalSecretAuth(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// SSE token auth may have already authenticated via a short-lived JWT.
 		if actorType, _ := r.Context().Value(ctxActorTypeKey).(string); actorType == "sse_token" {
@@ -558,25 +557,24 @@ func (s *Server) apiKeyOrSecretAuth(next http.Handler) http.Handler {
 		}
 
 		authHeader := r.Header.Get("Authorization")
-		hasAPIKeyBearerToken := strings.HasPrefix(authHeader, "Bearer strait_")
-		if hasAPIKeyBearerToken {
-			s.apiKeyAuth(next).ServeHTTP(w, r)
+		if strings.HasPrefix(authHeader, "Bearer strait_") {
+			apiKeyHandler.ServeHTTP(w, r)
 			return
 		}
 		hasBearerToken := strings.HasPrefix(authHeader, "Bearer ")
 		// A token naming the session audience goes to the session verifier and
 		// nowhere else, so a refused session never gets a second reading.
 		if hasBearerToken && s.sessions != nil && s.sessions.Claims(strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))) {
-			s.sessionAuth(next).ServeHTTP(w, r)
+			sessionHandler.ServeHTTP(w, r)
 			return
 		}
 		oidcEnabled := s.oidcVerifier != nil && s.oidcVerifier.enabled
 		if hasBearerToken && oidcEnabled {
-			s.oidcAuth(next).ServeHTTP(w, r)
+			oidcHandler.ServeHTTP(w, r)
 			return
 		}
 
-		s.internalSecretAuth(next).ServeHTTP(w, r)
+		internalHandler.ServeHTTP(w, r)
 	})
 }
 
@@ -675,6 +673,7 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 }
 
 func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
+	recorded := s.recordManagementRequests(next)
 	return s.requireInternalSecret(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		// Mark the request as authenticated via internal secret. This flag is
@@ -700,7 +699,7 @@ func (s *Server) internalSecretAuth(next http.Handler) http.Handler {
 			s.syncKnownActor(ctx, actorID, r.Header.Get("X-Actor-Email"), r.Header.Get("X-Actor-Name"))
 		}
 
-		s.serveAuthenticated(s.recordManagementRequests(next), w, r.WithContext(ctx))
+		s.serveAuthenticated(recorded, w, r.WithContext(ctx))
 	}))
 }
 
@@ -830,11 +829,18 @@ func (s *Server) requestMetrics(next http.Handler) http.Handler {
 		}
 		s.metrics.HTTPInflightRequests.Add(r.Context(), 1)
 		start := time.Now()
-		ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
-		next.ServeHTTP(ww, r)
+		var status int
+		if ww, ok := w.(chimw.WrapResponseWriter); ok {
+			next.ServeHTTP(w, r)
+			status = ww.Status()
+		} else {
+			ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+			next.ServeHTTP(ww, r)
+			status = ww.Status()
+		}
 		duration := time.Since(start).Seconds()
-		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, statusMetricOption(ww.Status())) //nolint:contextcheck // the request is over; its metrics are recorded either way.
-		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                          //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, statusMetricOption(status)) //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                     //nolint:contextcheck // the request is over; its metrics are recorded either way.
 	})
 }
 
@@ -1501,14 +1507,19 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 			return
 		}
 
-		var tightest *ratelimit.RateLimitResult
+		var tightest ratelimit.RateLimitResult
+		hasTightest := false
 		var tightestLimit int
-		for _, rl := range s.applyConfigRateLimit(base, projectID) {
+		first, second, count := s.applyConfigRateLimit(base, projectID)
+		for i := range count {
+			rl := first
+			if i == 1 {
+				rl = second
+			}
 			window := time.Duration(rl.windowSecs) * time.Second
 			result := s.rateLimiter.AllowOrLocal(ctx, rl.key, rl.limit, window)
-			if tightest == nil || result.Remaining < tightest.Remaining {
-				res := result
-				tightest, tightestLimit = &res, rl.limit
+			if !hasTightest || result.Remaining < tightest.Remaining {
+				tightest, tightestLimit, hasTightest = result, rl.limit, true
 			}
 			if !result.Allowed {
 				w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(rl.limit))
@@ -1518,7 +1529,7 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if tightest != nil {
+		if hasTightest {
 			w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(tightestLimit))
 			w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(tightest.Remaining))
 		}
@@ -1527,27 +1538,28 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 	})
 }
 
-// applyConfigRateLimit returns the buckets a request is counted in. Without a configured
-// project limit it is the resolved limit alone, or nothing when that is unlimited. With one,
-// the configured limit is the project's limit and replaces the quota and default project
-// limits (REST-106). A limit set on the caller's own key may lower it but never raise it
-// (REST-108): the key keeps its own bucket only when it is the tighter of the two.
-func (s *Server) applyConfigRateLimit(base resolvedRateLimit, projectID string) []resolvedRateLimit {
+// applyConfigRateLimit returns the buckets a request is counted in, as the
+// first and optional second bucket. Without a configured project limit it is
+// the resolved limit alone, or no bucket when that is unlimited. With one, the
+// configured limit is the project's limit and replaces the quota and default
+// project limits (REST-106). A limit set on the caller's own key may lower it
+// but never raise it (REST-108): the key keeps its own bucket only when it is
+// the tighter of the two.
+func (s *Server) applyConfigRateLimit(base resolvedRateLimit, projectID string) (first, second resolvedRateLimit, count int) {
 	cfg, ok := s.configRateLimit(projectID)
 	if !ok {
 		if base.limit == 0 {
-			return nil
+			return resolvedRateLimit{}, resolvedRateLimit{}, 0
 		}
-		return []resolvedRateLimit{base}
+		return base, resolvedRateLimit{}, 1
 	}
-	out := []resolvedRateLimit{cfg}
 	if strings.HasPrefix(base.key, "rl:apikey:") && base.limit > 0 && base.windowSecs > 0 {
 		keyPerMinute := (base.limit*60 + base.windowSecs - 1) / base.windowSecs
 		if keyPerMinute < cfg.limit {
-			out = append(out, base)
+			return cfg, base, 2
 		}
 	}
-	return out
+	return cfg, resolvedRateLimit{}, 1
 }
 
 // configRateLimit is the REST request limit that USAGE_LIMITS sets for the project, counted

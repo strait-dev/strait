@@ -1,6 +1,9 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+	"sync"
+)
 
 const (
 	securityHeaderXContentTypeOptions = "X-Content-Type-Options"
@@ -39,6 +42,18 @@ var securityHeaderHSTSValues = []string{"max-age=63072000; includeSubDomains"}
 
 var securityHeaderHSTSKey = http.CanonicalHeaderKey(securityHeaderHSTS)
 
+// serverHeaderStripperPool reuses the response writer wrapper across requests.
+// The wrapper clears its underlying writer before it returns to the pool, so a
+// pooled wrapper never retains a previous request's ResponseWriter.
+var serverHeaderStripperPool = sync.Pool{
+	New: func() any { return new(serverHeaderStripper) },
+}
+
+func releaseServerHeaderStripper(stripper *serverHeaderStripper) {
+	stripper.ResponseWriter = nil
+	serverHeaderStripperPool.Put(stripper)
+}
+
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -50,7 +65,13 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 			h[securityHeaderHSTSKey] = securityHeaderHSTSValues[:1:1]
 		}
 
-		next.ServeHTTP(&serverHeaderStripper{ResponseWriter: w}, r)
+		stripper, ok := serverHeaderStripperPool.Get().(*serverHeaderStripper)
+		if !ok {
+			stripper = &serverHeaderStripper{}
+		}
+		stripper.ResponseWriter = w
+		defer releaseServerHeaderStripper(stripper)
+		next.ServeHTTP(stripper, r)
 	})
 }
 

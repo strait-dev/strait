@@ -18,28 +18,29 @@ import (
 // management secret does not use it: its requests are marked as internal and
 // carry no grant.
 func withActor(ctx context.Context, actor access.Actor) context.Context {
-	ctx = context.WithValue(ctx, ctxActorIDKey, actor.ID)
-	ctx = context.WithValue(ctx, ctxActorTypeKey, string(actor.Kind))
-	if actor.ProjectID != "" {
-		ctx = context.WithValue(ctx, ctxProjectIDKey, actor.ProjectID)
+	node := &actorRequestContext{
+		Context:   ctx,
+		actorID:   actor.ID,
+		actorType: string(actor.Kind),
+		projectID: actor.ProjectID,
+		orgID:     actor.OrgID,
 	}
-	if actor.OrgID != "" {
-		ctx = context.WithValue(ctx, ctxOrgIDKey, actor.OrgID)
-	}
-	ctx = bindEnvironment(ctx, actor.EnvironmentID)
 	switch {
 	case actor.Kind != access.KindUser:
 		if actor.Scopes != nil {
-			ctx = context.WithValue(ctx, ctxScopesKey, actor.Scopes)
+			node.scopes = actor.Scopes
+			node.hasScopes = true
 		}
 	case actor.Ceiling != nil:
-		ctx = context.WithValue(ctx, ctxScopesKey, actor.Ceiling)
-		ctx = context.WithValue(ctx, ctxOIDCScopeClaimPresentKey, true)
+		node.scopes = actor.Ceiling
+		node.hasScopes = true
+		node.oidcScopeClaimPresent = true
 	default:
 		// Empty and not nil: a nil list reads as the management secret.
-		ctx = context.WithValue(ctx, ctxScopesKey, []string{})
+		node.scopes = []string{}
+		node.hasScopes = true
 	}
-	return ctx
+	return bindEnvironment(node, actor.EnvironmentID)
 }
 
 // accessActor is the caller of the request as the access module sees it.

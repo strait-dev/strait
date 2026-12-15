@@ -48,13 +48,11 @@ func (s *Server) configureHTTPSentryScope(r *http.Request) bool {
 	if !telemetry.SentryEnabled() {
 		return false
 	}
-	hub := sentry.GetHubFromContext(r.Context())
-	if hub == nil {
+	scope := sentryRequestScope(r)
+	if scope == nil {
 		return false
 	}
-	hub.ConfigureScope(func(scope *sentry.Scope) {
-		applyHTTPSentryScope(scope, r, s.sentryHTTPMetadata())
-	})
+	applyHTTPSentryScope(scope, r, s.sentryHTTPMetadata())
 	return true
 }
 
@@ -66,13 +64,21 @@ func (s *Server) enrichHTTPSentryScope(r *http.Request) {
 	if !telemetry.SentryEnabled() {
 		return
 	}
-	hub := sentry.GetHubFromContext(r.Context())
-	if hub == nil {
+	scope := sentryRequestScope(r)
+	if scope == nil {
 		return
 	}
-	hub.ConfigureScope(func(scope *sentry.Scope) {
-		applyHTTPSentryAuthTags(scope, r)
-	})
+	applyHTTPSentryAuthTags(scope, r)
+}
+
+// sentryRequestScope returns the scope of the request's hub without allocating
+// a ConfigureScope closure. A hub without a scope has nothing to configure.
+func sentryRequestScope(r *http.Request) *sentry.Scope {
+	hub := sentry.GetHubFromContext(r.Context())
+	if hub == nil {
+		return nil
+	}
+	return hub.Scope()
 }
 
 type sentryHTTPMetadata struct {
@@ -94,19 +100,23 @@ func (s *Server) sentryHTTPMetadata() sentryHTTPMetadata {
 
 func applyHTTPSentryScope(scope *sentry.Scope, r *http.Request, meta sentryHTTPMetadata) {
 	scope.SetRequest(r)
-	applyHTTPSentryHTTPTags(scope, r, meta)
+	ctx := r.Context()
+	route := chiRoutePattern(r)
+	requestID := requestIDFromContext(ctx)
+	traceID, spanID := otelTraceIDs(ctx)
+	applyHTTPSentryHTTPTags(scope, r, meta, route, requestID, traceID, spanID)
 	applyHTTPSentryAuthTags(scope, r)
 	scope.SetContext("http.request", sentry.Context{
 		fieldMethod:    r.Method,
 		fieldPath:      r.URL.Path,
-		"route":        chiRoutePattern(r),
-		fieldRequestID: requestIDFromContext(r.Context()),
+		"route":        route,
+		fieldRequestID: requestID,
 	})
 }
 
 // applyHTTPSentryHTTPTags sets the baseline tags of an HTTP request directly on
 // the scope, without building a map per request.
-func applyHTTPSentryHTTPTags(scope *sentry.Scope, r *http.Request, meta sentryHTTPMetadata) {
+func applyHTTPSentryHTTPTags(scope *sentry.Scope, r *http.Request, meta sentryHTTPMetadata, route, requestID, traceID, spanID string) {
 	telemetry.ApplySentryRuntimeScope(scope, telemetry.SentryRuntime{
 		Subsystem: telemetry.SubsystemAPI,
 		Mode:      meta.mode,
@@ -114,16 +124,15 @@ func applyHTTPSentryHTTPTags(scope *sentry.Scope, r *http.Request, meta sentryHT
 		Version:   meta.version,
 	})
 	telemetry.SetSentryTag(scope, telemetry.TagMethod, r.Method)
-	if route := chiRoutePattern(r); route != "" {
+	if route != "" {
 		telemetry.SetSentryTag(scope, telemetry.TagRoute, route)
 	} else if r.URL != nil {
 		telemetry.SetSentryTag(scope, telemetry.TagRoute, r.URL.Path)
 	}
-	ctx := r.Context()
-	if requestID := requestIDFromContext(ctx); requestID != "" {
+	if requestID != "" {
 		telemetry.SetSentryTag(scope, telemetry.TagRequestID, requestID)
 	}
-	if traceID, spanID := otelTraceIDs(ctx); traceID != "" {
+	if traceID != "" {
 		telemetry.SetSentryTag(scope, telemetry.TagTraceID, traceID)
 		if spanID != "" {
 			telemetry.SetSentryTag(scope, telemetry.TagSpanID, spanID)
@@ -135,7 +144,8 @@ func applyHTTPSentryHTTPTags(scope *sentry.Scope, r *http.Request, meta sentryHT
 // known after authentication, and the user on the scope.
 func applyHTTPSentryAuthTags(scope *sentry.Scope, r *http.Request) {
 	ctx := r.Context()
-	if projectID := projectIDFromContext(ctx); projectID != "" {
+	projectID := projectIDFromContext(ctx)
+	if projectID != "" {
 		telemetry.SetSentryTag(scope, telemetry.TagProjectID, projectID)
 	}
 	if orgID := orgIDFromContext(ctx); orgID != "" {
@@ -160,7 +170,7 @@ func applyHTTPSentryAuthTags(scope *sentry.Scope, r *http.Request) {
 		ID: actorID,
 		Data: map[string]string{
 			"actor_type":   actorType,
-			fieldProjectID: projectIDFromContext(ctx),
+			fieldProjectID: projectID,
 		},
 	})
 }

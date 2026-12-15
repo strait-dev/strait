@@ -138,6 +138,36 @@ func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {
 		rec.Flushed)
 }
 
+func TestSecurityHeaders_ReleasesWriterAfterPanic(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	first := httptest.NewRecorder()
+	panicking := srv.securityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	}))
+	func() {
+		defer func() {
+			require.NotNil(t, recover())
+		}()
+		panicking.ServeHTTP(first, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	}()
+
+	second := httptest.NewRecorder()
+	handler := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		unwrapper, ok := w.(interface {
+			Unwrap() http.ResponseWriter
+		})
+		assert.True(t, ok)
+		assert.NotSame(t, first, unwrapper.Unwrap())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	handler.ServeHTTP(second, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	require.Equal(t, http.StatusNoContent, second.Code)
+	assert.Equal(t, "nosniff", second.Header().Get("X-Content-Type-Options"))
+}
+
 func TestRequestIsHTTPS(t *testing.T) {
 	t.Parallel()
 	_, trustedCIDR, err := net.ParseCIDR("192.0.2.0/24") // httptest RemoteAddr is 192.0.2.1
