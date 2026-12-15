@@ -28,10 +28,10 @@ the run in the names of a model, so a test names only what changed.
 ## Testing
 
 `go test ./internal/testutil/tracelog/wftrace` needs no checker, and kills a copy of its own process to prove a crash test
-keeps its lines. `TestConform_WorkflowRecorder` checks recorded runs against `specs/workflowcall` and runs in the `specs`
-job, as the tests of `tracelog` do:
+keeps its lines. `TestConform_WorkflowRecorder` checks recorded runs against `specs/workflowcall`, in the integration
+shards and the `specs` job, as the tests of `tracelog` do:
 
 ```sh
 npm install -g everystate@0.4.11
-go test -tags integration,longtest -run '^TestConform_' ./internal/testutil/tracelog/wftrace
+go test -tags integration -run '^TestConform_' ./internal/testutil/tracelog/wftrace
 ```
