@@ -39533,7 +39533,7 @@
     },
     "/v1/runs/bulk-cancel": {
       "post": {
-        "description": "Cancels multiple runs matching the provided IDs.",
+        "description": "Cancels multiple runs matching the provided IDs. A workflow run is not canceled here: its result is failed and names the workflow run route that cancels it.",
         "operationId": "bulk-cancel-runs",
         "requestBody": {
           "content": {
@@ -39630,7 +39630,7 @@
     },
     "/v1/runs/bulk-cancel-all": {
       "post": {
-        "description": "Cancels all active runs in the current project.",
+        "description": "Cancels all active runs in the current project. Workflow runs are left out: the workflow run route cancels each.",
         "operationId": "bulk-cancel-all-runs",
         "requestBody": {
           "content": {
@@ -40019,7 +40019,7 @@
     },
     "/v1/runs/{runID}": {
       "delete": {
-        "description": "Cancels a queued or executing run.",
+        "description": "Cancels a queued or executing run. A workflow run is refused with 409: cancel it with POST /v1/workflow-runs/{runID}/cancel.",
         "operationId": "cancel-run",
         "parameters": [
           {
@@ -40701,7 +40701,7 @@
     },
     "/v1/runs/{runID}/dlq-replay": {
       "post": {
-        "description": "Replays a single run from the dead-letter queue.",
+        "description": "Replays a single run from the dead-letter queue. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.",
         "operationId": "replay-dead-letter-run",
         "parameters": [
           {
@@ -41221,7 +41221,7 @@
     },
     "/v1/runs/{runID}/pause": {
       "post": {
-        "description": "Pauses an executing run at the next safe checkpoint.",
+        "description": "Pauses an executing run at the next safe checkpoint. A workflow run is refused with 409: pause it with POST /v1/workflow-runs/{runID}/pause.",
         "operationId": "pause-run",
         "parameters": [
           {
@@ -41465,7 +41465,7 @@
     },
     "/v1/runs/{runID}/replay": {
       "post": {
-        "description": "Creates a new run with the same configuration as the original.",
+        "description": "Creates a new run with the same configuration as the original. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.",
         "operationId": "replay-run",
         "parameters": [
           {
@@ -41578,7 +41578,7 @@
     },
     "/v1/runs/{runID}/reschedule": {
       "post": {
-        "description": "Reschedules a queued run to execute at a different time.",
+        "description": "Reschedules a queued run to execute at a different time. A workflow run answers 409.",
         "operationId": "reschedule-run",
         "parameters": [
           {
@@ -41794,7 +41794,7 @@
     },
     "/v1/runs/{runID}/restart": {
       "post": {
-        "description": "Restarts a run from the beginning, discarding current progress.",
+        "description": "Restarts a run from the beginning, discarding current progress. A workflow run answers 409.",
         "operationId": "restart-run",
         "parameters": [
           {
@@ -42048,7 +42048,7 @@
     },
     "/v1/runs/{runID}/resume": {
       "post": {
-        "description": "Resumes a paused run from its last checkpoint.",
+        "description": "Resumes a paused run from its last checkpoint. A workflow run is refused with 409: resume it with POST /v1/workflow-runs/{runID}/resume.",
         "operationId": "resume-run",
         "parameters": [
           {
@@ -46078,7 +46078,7 @@
     },
     "/v1/workflows/runs/{runID}/replay": {
       "post": {
-        "description": "Starts a new run of the workflow from the start, with the same input, on its current version, linked to the dead letter by replay_of_run_id. The dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and created false.",
+        "description": "Starts a new run of the workflow from the start, with the same input, on its current version, linked to the dead letter by replay_of_run_id. The dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and created false. The new run counts against the project's run quotas as a trigger does: a replay at a quota answers 429.",
         "operationId": "replay-workflow-run",
         "parameters": [
           {
@@ -46207,7 +46207,7 @@
     },
     "/v1/workflows/{workflowID}/trigger": {
       "post": {
-        "description": "Creates a run of the workflow, named by its id or its slug, pinned to its current code version. A disabled or archived workflow answers 409, and one of another project or environment 404.",
+        "description": "Creates a run of the workflow, named by its id or its slug, pinned to its current code version. A disabled or archived workflow answers 409, and one of another project or environment 404. The run counts against the project's run quotas as a job run does: a trigger at a quota answers 429.",
         "operationId": "trigger-workflow",
         "parameters": [
           {
