@@ -73,6 +73,7 @@ GET /sdk/v1/runs/{runID}/memory/{key} | run token | 403 token does not match run
 GET /sdk/v1/runs/{runID}/payload | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/state | run token | 403 token does not match run ID
 GET /sdk/v1/runs/{runID}/state/{key} | run token | 403 token does not match run ID
+GET /sdk/v1/runs/{runID}/steps | run token | 401 invalid run token
 GET /sdk/v1/runs/{runID}/values/{valueID} | run token | 403 token does not match run ID
 GET /v1/analytics/jobs/{jobID}/history | key | 404 job not found
 GET /v1/analytics/jobs/{jobID}/history | internal | 404 job not found
@@ -269,6 +270,7 @@ POST /sdk/v1/runs/{runID}/resource-snapshot | run token | 403 token does not mat
 POST /sdk/v1/runs/{runID}/resources | run token | 403 token does not match run ID
 POST /sdk/v1/runs/{runID}/spawn | run token | 403 token does not match run ID
 POST /sdk/v1/runs/{runID}/state | run token | 403 token does not match run ID
+POST /sdk/v1/runs/{runID}/steps | run token | 401 invalid run token
 POST /sdk/v1/runs/{runID}/stream | run token | 403 token does not match run ID
 POST /sdk/v1/runs/{runID}/values | run token | 403 token does not match run ID
 POST /sdk/v1/runs/{runID}/wait-for-event | run token | 403 token does not match run ID
@@ -390,6 +392,16 @@ POST /v1/webhooks/deliveries/{id}/retry | key | 404 delivery not found
 POST /v1/webhooks/deliveries/{id}/retry | internal | 404 delivery not found
 POST /v1/webhooks/subscriptions/{id}/rotate-secret | key | 404 webhook subscription not found
 POST /v1/webhooks/subscriptions/{id}/rotate-secret | internal | 404 webhook subscription not found
+POST /v1/workflow-runs/{runID}/cancel | key | 404 run not found
+POST /v1/workflow-runs/{runID}/cancel | internal | 404 run not found
+POST /v1/workflow-runs/{runID}/pause | key | 404 run not found
+POST /v1/workflow-runs/{runID}/pause | internal | 404 run not found
+POST /v1/workflow-runs/{runID}/resume | key | 404 run not found
+POST /v1/workflow-runs/{runID}/resume | internal | 404 run not found
+POST /v1/workflows/runs/{runID}/replay | key | 404 run not found
+POST /v1/workflows/runs/{runID}/replay | internal | 404 run not found
+POST /v1/workflows/{workflowID}/trigger | key | 404 workflow not found
+POST /v1/workflows/{workflowID}/trigger | internal | 404 workflow not found
 PUT /v1/approval-routes/{routeID} | key | 404 approval route not found
 PUT /v1/approval-routes/{routeID} | internal | 404 approval route not found
 PUT /v1/organizations/{orgID}/cost-budget-timezone | key | 403 organization budgets need an organization key

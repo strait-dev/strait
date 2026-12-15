@@ -24,9 +24,11 @@ import (
 
 	"strait/internal/approvals"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/usage"
+	"strait/internal/workflows"
 )
 
 var updateTenancySweep = flag.Bool("update-tenancy-sweep", false, "rewrite testdata/tenancy_sweep.golden")
@@ -62,6 +64,14 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	})
 	require.NoError(t, err)
 	api.srv.approvals = service
+	// The workflow routes reach the store instead of their 503. A run is never created: every id names another
+	// project's object, which is not found first.
+	api.srv.workflows, err = workflows.New(workflows.Config{Store: queries, CheckURL: httputil.AllowPrivate(true).Validate})
+	require.NoError(t, err)
+	api.srv.workflowReplays, err = workflows.NewReplays(queries,
+		store.WorkflowReplayRunCreator(func(context.Context, store.DBTX, *domain.WorkflowRun) error { return nil }))
+	require.NoError(t, err)
+	api.srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(workflows.NewSaver(queries), testSigningKey))
 	s := &tenancySweep{
 		api: api, mine: testutil.ID("sweep-mine"), theirs: testutil.ID("sweep-theirs"),
 		myOrg: testutil.ID("sweep-my-org"), theirOrg: testutil.ID("sweep-their-org"),
@@ -125,6 +135,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		"source": "event_sources", "deadLetter": "pipeline_dead_letters", "auditDeadLetter": "audit_events_deadletter",
 		"auditEvent": "record_entries", "value": "big_values",
 		"approval": "approvals", "approvalRoute": "approval_routes", "simulation": "pipeline_simulations",
+		"workflow": "workflows",
 	} {
 		column := "id"
 		if table == "job_versions" || table == "pipeline_versions" {
@@ -192,6 +203,7 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		"depID": "dependency", "eventKey": "eventKey", "prefix": "eventKey", "deadLetterID": "deadLetter",
 		"pipelineRunID": "pipelineRun", "stepRef": "stepRef", "key": "stateKey", "valueID": "value",
 		"approvalID": "approval", "routeID": "approvalRoute", "simulationID": "simulation",
+		"workflowID": "workflow",
 	}
 	if name, ok := names[param]; ok {
 		return ids[name]

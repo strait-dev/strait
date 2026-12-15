@@ -45,8 +45,17 @@ var TenantSeeds = []TenantSeed{
 	{"cost_stats_hourly", `INSERT INTO cost_stats_hourly (project_id, hour) VALUES ('{p}', date_trunc('hour', now()))`},
 	{"event_sources", `INSERT INTO event_sources (id, project_id, name) VALUES ('{source}', '{p}', 's')`},
 	{"events", `INSERT INTO events (project_id, source_id) VALUES ('{p}', '{source}')`},
+	// The insert of the event above counts it in the slot of its connection; the project keeps one row.
+	{"project_event_counts", `WITH counted AS (DELETE FROM project_event_counts WHERE project_id = '{p}' RETURNING stored)
+		INSERT INTO project_event_counts (project_id, slot, stored) SELECT '{p}', 0, COALESCE(sum(stored), 0) FROM counted`},
 	{"event_subscriptions", `INSERT INTO event_subscriptions (source_id, target_type, target_id) VALUES ('{source}', 'job', '{job}')`},
 	{"run_waits", `INSERT INTO run_waits (id, event_key, project_id, source_type, expires_at) VALUES ('evt:{p}', '{p}', '{p}', 'job_run', now() + interval '1 hour')`},
+	{"workflows", `INSERT INTO workflows (id, project_id, slug) VALUES ('{workflow}', '{p}', 'w')`},
+	{"workflow_endpoints", `INSERT INTO workflow_endpoints (id, project_id, url, signing_secret) VALUES ('{wfendpoint}', '{p}', 'https://example.com/wf', 's')`},
+	{"workflow_versions", `INSERT INTO workflow_versions (project_id, workflow_id, code_version, definition_hash, name, max_attempts, dispatch_mode, endpoint_id, queue_name, protocol_version) VALUES ('{p}', '{workflow}', 'v1', decode(repeat('00', 32), 'hex'), 'w', 1, 'http', '{wfendpoint}', 'default', '1')`},
+	{"workflow_run_steps", `INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, saved_claim, branch, name, kind, state) VALUES ('{run}', uuidv7(), '{p}', 1, 1, '', 's', 'run', 'completed')`},
+	{"workflow_cleanups", `INSERT INTO workflow_cleanups (parent_run_id, cleanup_run_id, project_id) VALUES ('{run}', uuidv7(), '{p}')`},
+	{"workflow_run_pauses", `INSERT INTO workflow_run_pauses (run_id, project_id, ready_generation, waits_resolved) VALUES ('{run}', '{p}', 1, 0)`},
 	{"workflow_run_waits", `INSERT INTO workflow_run_waits (run_id, step_key, project_id, environment_id, kind, due_at) VALUES ('{run}', uuidv7(), '{p}', '{env}', 'sleep', now())`},
 	{"log_drains", `INSERT INTO log_drains (project_id, name, endpoint_url) VALUES ('{p}', 'd', 'https://example.com')`},
 	{"log_drain_cursors", `INSERT INTO log_drain_cursors (project_id, drain_id) VALUES ('{p}', (SELECT id FROM log_drains WHERE project_id = '{p}'))`},
@@ -114,6 +123,8 @@ func tenantMarkers(projectID string) *strings.Replacer {
 		"{channel}", ID("rls-channel-"+projectID),
 		"{pipeline}", ID("rls-pipeline-"+projectID),
 		"{role}", ID("rls-role-"+projectID),
+		"{workflow}", ID("rls-workflow-"+projectID),
+		"{wfendpoint}", ID("rls-wfendpoint-"+projectID),
 	)
 }
 
