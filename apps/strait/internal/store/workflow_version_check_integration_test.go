@@ -170,6 +170,13 @@ func (m *modelRun) deploy() {
 	m.record("Deploy", nil, wftrace.Set("deployed", 2), wftrace.Set("up", []int{2}))
 }
 
+// registered records the registration of v2, which the fixture made before the run started. Register(v) of the
+// model needs the deploy first, and the run cannot tell the two orders apart: it reads only its pin.
+func (m *modelRun) registered() {
+	m.f.t.Helper()
+	m.record("Register", []any{2}, wftrace.Set("deployed", 2), wftrace.Set("up", []int{2}))
+}
+
 // reclaim puts a queued run back to running under its next claim, as the queue does, and records the Claim.
 func (m *modelRun) reclaim() {
 	m.f.t.Helper()
@@ -230,6 +237,7 @@ func (f *versionFixture) deadLetter() *modelRun {
 		m.save(step)
 	}
 	m.deploy()
+	m.registered()
 	m.endCall(versionGoneEnd("v2"))
 	m.record("Gone", nil)
 	m.reclaim()
@@ -247,6 +255,7 @@ func TestConform_WorkflowVersionGone(t *testing.T) {
 		m := f.start("v1")
 		m.save("a")
 		m.deploy()
+		m.registered()
 		move := m.endCall(versionGoneEnd("v2"))
 		m.record("Gone", nil)
 		assert.Equal(t, domain.RunStateQueued, move.To)
@@ -269,6 +278,7 @@ func TestConform_WorkflowVersionGone(t *testing.T) {
 			m.save(step)
 		}
 		m.deploy()
+		m.registered()
 		m.endCall(versionGoneEnd("v2"))
 		m.record("Gone", nil)
 		m.reclaim()
@@ -322,7 +332,8 @@ func TestConform_WorkflowVersionGone(t *testing.T) {
 		released, err = q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
 		require.NoError(t, err)
 		assert.Equal(t, 1, released)
-		m.record("Release", nil, wftrace.Set("up", []int{1, 2}))
+		// The registration of v1 is Register(1) of the model, which releases the held run.
+		m.record("Register", []any{1}, wftrace.Set("deployed", 2), wftrace.Set("up", []int{1, 2}))
 		row = m.read()
 		assert.Equal(t, "queued", row.state)
 		assert.False(t, row.versionHeld)
@@ -333,9 +344,9 @@ func TestConform_WorkflowVersionGone(t *testing.T) {
 	})
 }
 
-// TestWorkflowVersionGoneUnknown covers the answers the model does not have: an endpoint that names a version
-// nobody registered, or the version of the run itself. specs/workflowversion moves a run to the newest version,
-// where protocol.md (rule 19) moves it only to the version the endpoint named, so these runs are not recorded.
+// TestWorkflowVersionGoneUnknown covers an endpoint that names a version nobody registered, or the version of
+// the run itself. Recorded against specs/workflowversion: Gone names the Unknown version, or the pin, and the
+// pin stays (protocol.md rule 19).
 func TestWorkflowVersionGoneUnknown(t *testing.T) {
 	mustClean(t, context.Background())
 	now := time.Now().UTC().Truncate(time.Second)
@@ -357,8 +368,10 @@ func TestWorkflowVersionGoneUnknown(t *testing.T) {
 	t.Run("a version nobody registered keeps the pin and waits longer each time", func(t *testing.T) {
 		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
 		m := f.start("v1")
+		m.deploy()
 		for answer := 1; answer <= 3; answer++ {
 			move := end(f, m, gone("v9"))
+			m.record("Gone", nil)
 			require.NotNil(t, move.DueAt)
 			assert.Equal(t, now.Add(time.Duration(answer)*time.Hour), *move.DueAt)
 			row := m.read()
@@ -368,14 +381,18 @@ func TestWorkflowVersionGoneUnknown(t *testing.T) {
 			assert.Equal(t, 1, row.attempt)
 			m.reclaim()
 		}
+		conformVersion(t, m.rec, "WorkflowVersion.cfg")
 	})
 
 	t.Run("an endpoint that names the version of the run itself does not move it", func(t *testing.T) {
 		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
 		m := f.start("v1")
+		m.deploy()
 		move := end(f, m, gone("v1"))
+		m.record("Gone", nil)
 		require.NotNil(t, move.DueAt)
 		assert.Equal(t, f.versions["v1"], m.read().versionID)
+		conformVersion(t, m.rec, "WorkflowVersion.cfg")
 	})
 }
 

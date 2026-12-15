@@ -139,7 +139,9 @@ everystate -workers auto -simulate num=1000000 -depth 120 -config /tmp/WorkflowA
 A walk picks among the enabled actions at random, and a cancel or the deadline is enabled at every step,
 so with them a walk ends after 7 steps on average. The first walk leaves them out and averages 19 steps
 (19.5 million states, 3 minutes 16 seconds); the second keeps them for the ends in the middle of a call
-(3.5 million states, 35 seconds). Both passed on the model before the join; the I2 run is below.
+(3.5 million states, 35 seconds). Both passed on the model before the join. On the joined model
+(child start, cancel timer, lost branches, event sweep) both pass again: 20.0 million states in
+6 minutes 6 seconds, and 4.0 million states in 1 minute 14 seconds, each in 48 MB.
 Both use the Fixed configuration, so that the four findings above do not stop the walk, and every
 promise is checked.
 

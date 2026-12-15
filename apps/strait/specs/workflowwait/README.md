@@ -108,7 +108,7 @@ have no fixed order, because two processes make them.
 | `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 4,006,167 states |
 | `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 244,439 states |
 | `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 87,319 states |
-| `WorkflowWaitRace.cfg` | an event wait and an invoke, each in a branch another branch may win, with the fix that cancels the child | holds |
+| `WorkflowWaitRace.cfg` | an event wait and an invoke, each in a branch another branch may win, with the fix that cancels the child | holds, 229,071 states |
 | `WorkflowWaitFindingLostChild.cfg` | the code as it is | breaks `LostChildStopped` |
 | `WorkflowWaitBrokenLostEvent.cfg` | a wait of a lost branch opens as any other | breaks `LostTakesNothing` |
 | `WorkflowWaitBrokenEarlySweep.cfg` | the sweep deletes events by their age alone | breaks `NoEventMissed` |

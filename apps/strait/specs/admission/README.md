@@ -21,6 +21,24 @@ leaves the API with its row alone and exceeds it.
 | `Count` | `runs.Admission` counts the project's runs on the transaction |
 | `Insert` | the run is inserted when the count was under the quota |
 | `Commit` | the transaction ends and releases both locks |
+| `WorkflowInsert` | the workflow trigger (`store.Queries.TriggerWorkflow`): its run goes in with no lock and no count, unless `WorkflowAdmits` |
+
+## Workflow runs
+
+`CountProjectQueuedRuns` counts the runs of every kind, workflow runs among them, but the workflow
+trigger takes no admission lock and counts nothing, and the executor hands a claimed workflow run to
+the workflow engine before `admitRun`. So a workflow trigger can fill the last place in the same
+moment as a fire or an API trigger. `AdmissionFindingWorkflow.cfg` is the code and breaks
+`NeverOverQuota`; `AdmissionWorkflow.cfg` takes the lock and counts (`WorkflowAdmits`) and holds.
+Whether run quotas are meant to bind workflow runs is a question for the plan; the model says only
+that today they are counted and not kept.
+
+| Configuration | Model | Result |
+|---|---|---|
+| `Admission.cfg` | two fires, two API triggers | holds |
+| `AdmissionBroken.cfg` | the API takes its row alone | breaks `NeverOverQuota` |
+| `AdmissionWorkflow.cfg` | and a workflow trigger that admits | holds |
+| `AdmissionFindingWorkflow.cfg` | and a workflow trigger as the code has it | breaks `NeverOverQuota` |
 
 ## Assumptions
 
