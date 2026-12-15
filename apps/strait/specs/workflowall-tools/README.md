@@ -13,10 +13,9 @@ const w = step.race({                              // two branches, each saved o
 return step.invoke("i", child)                     // a child run, after the race
 ```
 
-Around it: pause and resume, cancel, the deadline, a deploy that changes the code, and the cleanup run.
-The save, the end of a call, the pause request and the claim follow the engine branch (v2-p5-p3-engine).
-The waits, the race, the invoke and the cleanup run follow design.md and protocol.md, because their code
-is not written yet. Go names that live only on unmerged branches are written without code marks.
+Around it: pause and resume, cancel, the deadline, a deploy that changes the code, the cleanup run and the
+sweep of old events. Every action follows the code of `v2-p5-part3` (checked again by agent I2 on the join):
+the waits, the race, the invoke and the cleanup run are the joined code of agents E, F, G and H.
 
 ## Promises
 
@@ -28,13 +27,16 @@ is not written yet. Go names that live only on unmerged branches are written wit
 4. Row 16. No save while paused, and the step in flight of a pause request is saved (`PauseKeepsStep`).
    A sleeping run has a wait that will wake it (`NoLostWake`). A pause request is not lost when the lease
    of its call runs out (`PauseNotLost`).
-5. Row 8. One child for the invoke, heard once, and an end of the parent reaches the child (`OneChild`,
-   `CancelReachesChild`).
-6. Row 18. One cleanup run, only after an end other than `code_changed`, never beside the last call
+5. Row 8. One child for the invoke, heard once (`OneChild`). A cancel or the deadline stops the child at once,
+   also one that starts later (`CancelStopsChild`), and every other end reaches it through the cancel timer
+   (`CancelReachesChild`).
+6. Rows 7 and 10. A branch that lost the race takes no event (`LostTakesNothing`), and the sweep of events
+   deletes none that the open run may take (`EventNotLost`).
+7. Row 18. One cleanup run, only after an end other than `code_changed`, never beside the last call
    (`OneCleanup`, `CleanupAlone`).
-7. Rows 5 and 14, found here: a call that saved a step never counts as empty (`ProgressSurvives`), and code
+8. Rows 5 and 14, found here: a call that saved a step never counts as empty (`ProgressSurvives`), and code
    that did not change is never refused as changed (`NoFalseCodeChange`).
-8. A final run stays final (`FinalStays`), and `runs.state` takes only code-first moves (`RunMovesLegal`).
+9. A final run stays final (`FinalStays`), and `runs.state` takes only code-first moves (`RunMovesLegal`).
 
 ## Rules the code must follow
 
@@ -50,11 +52,14 @@ Each rule is a constant; the Broken configuration of a rule turns it off.
 | PauseIsRequest | a pause of a running run is a flag; the run moves when the call ends |
 | CheckWaits | the end of a call looks at its blocked waits again under the run's lock |
 | HoldCleanup | the cleanup run starts only once the last call is over |
-| OneChildPerKey | the child is created only by the insert of the invoke row |
-| CancelChild | the end of the parent cancels its child in the same transaction |
+| OneChildPerKey | the child has the id the opening fixed: a second start finds it and starts nothing |
+| CancelChild | a cancel or the deadline cancels the runs below in its own transaction |
+| StartChecksParent | the start of the child locks the parent and starts nothing for one that ended |
+| LostOpensClosed | a wait opened under a branch that lost is closed as it opens (`workflow_branch_lost`) |
+| SweepKeeps | the sweep of events keeps one that an unfinished run created before it may take |
 
-Three fixes are constants too, FALSE in the configurations of the code as it is: MetFix, EndLocksAttempt
-and SweepPauses (see Findings).
+Four fixes are constants too, FALSE in the configurations of the code as it is: MetFix, EndLocksAttempt,
+SweepPauses and EndClosesWaits (see Findings).
 
 ## What each action stands for
 
@@ -67,9 +72,14 @@ and SweepPauses (see Findings).
 | `EndRead`, `EndMove` | store.EndWorkflowCall: lockWorkflowCall locks the runs row and reads whether the claim saved, the decider picks the move, moveWorkflowCall writes it through updateRunStatusForAttempt |
 | `Quit`, `Kill` | the client gives up a call, or its process dies |
 | `LeaseOut` | the lease sweep ends the call of an attempt whose lease ran out |
-| `Event`, `Timer`, `ChildDone` | an event is stored, the timeout of `e` fires, the child run ends; each resolves its wait where it is still waiting and wakes the run |
-| `Pause`, `Resume` | store.RequestWorkflowPause (locks the run, then the attempt), and the resume |
-| `EndRun` | a cancel or the deadline ends the run |
+| `Event` | an event is stored (SendKeyEvent with its `workflow_event` timer) and matched by `fireWaitTimers` in a later transaction; between the two only the timeout of `e` can act, and it takes a stored event first, so the model makes them one step |
+| `Timer` | `dueResults` of the `workflow_wait` timer of `e`: resolves the wait where it is still open, after a stored event |
+| `StartChild` | the `workflow_invoke` timer: `store.StartWorkflowChild` locks the parent, and inserts the child with the id the opening fixed if the wait is open, the parent has not ended and `child_started_at` is empty |
+| `ChildDone` | the child ends; its `workflow_child` timer resolves the wait of the parent (`ResolveWorkflowWaits`), or closes the open waits of a parent that ended (`closeWorkflowWaitsOfEndedRun`) |
+| `CancelFire` | the `workflow_cancel_children` timer that every end with an open wait writes (`runWorkflowWaitEffect`): `ChildCancels` cancels the children of closed invoke waits (`ListWorkflowChildrenToCancel`) |
+| `SweepEvent` | `store.SweepRetainedEvents` |
+| `Pause`, `Resume` | `store.PauseWorkflowRun` (a flag on the open attempt, or paused at once with the note `workflow_run_pauses` from waiting), and `store.ResumeWorkflowRun` (`ResumesToWaiting`: back to waiting only when paused from waiting and no wait resolved since) |
+| `EndRun` | `store.CancelWorkflowRun` or `TimerDriver.timeOutRuns`: the run ends and `cancelDescendantsOf` cancels the runs below in the same transaction |
 | `Deploy` | a deploy that changes the code between two calls |
 | `StartCleanup` | the cleanup run of the defer rows starts |
 
@@ -93,21 +103,34 @@ Each Finding configuration is the code as it is, and fails on the promise it nam
    resets pause_requested. The pause is gone. Fix (SweepPauses): the sweep pauses a run that has a pause
    request. [workflowcall](../workflowcall/README.md) has the same finding.
 
+4. `WorkflowAllToolsFindingChildRuns.cfg`, `CancelReachesChild` (found by I2 on the join). Call 1 opens the
+   invoke and the child starts. Call 2 ends empty at max_attempts, so `EndWorkflowCall` moves the run to the
+   dead letter queue. Neither the end of a call nor the lease sweep cancels a child: the move writes a
+   `workflow_cancel_children` timer, but `ListWorkflowChildrenToCancel` reads only waits that are canceled or
+   expired, and the invoke wait of an ended run stays open until its child ends. The child runs to its own
+   end. The same holds after `code_changed` and a failed last call. Fix (EndClosesWaits): the cancel timer
+   closes the open waits of an ended run first (`closeWorkflowWaitsOfEndedRun`), or the move cancels the
+   runs below as a cancel does.
+
 ## Bounds
 
-The exhaustive check, `WorkflowAllTools.cfg`: 2 calls, 1 fault (a kill, a lost reply, a repeated save, a
-lost lease or an engine timeout), 2 attempts before the dead letter queue, 1 pause request, the cancel,
-the deadline and one deploy. One defer, one race of a run step with one retry against an event wait,
-one invoke. About 33.5 million distinct states, under 2 minutes with all workers.
+Every configuration: 2 calls, 1 fault (a kill, a lost reply, a repeated save, a lost lease, an engine
+timeout, or a timer batch whose commit answer is lost), 2 attempts before the dead letter queue, one event,
+one defer, one race of a run step with one retry against an event wait, one invoke with its child. The
+exhaustive checks are split so that each fits a sandbox of 8 GB: `WorkflowAllTools.cfg` and
+`WorkflowAllToolsFixed.cfg` have the cancel and the deadline, no pause and no deploy;
+`WorkflowAllToolsPause.cfg` and `WorkflowAllToolsFixedPause.cfg` have 1 pause request and one deploy, no
+cancel and no deadline. All of them at once (2 calls, 1 fault, 1 pause, ends and a deploy) are over 23
+million states with 6.6 million still queued, past 6 GB: they run in the release check, with
+`WorkflowAllToolsFixed.cfg` with `Deploys = TRUE` and `Pauses = 1`, on a larger machine or as a walk.
 
-3 calls with 2 faults is too large to enumerate (over 25 million states with 13 million still queued),
-so the release check runs it as two random walks of 1,000,000 behaviours each, with 3 calls, 2 faults and
-2 pause requests:
+3 calls with 2 faults is too large to enumerate, so the release check runs it as two random walks of
+1,000,000 behaviours each, with 3 calls, 2 faults and 2 pause requests:
 
 ```sh
 cd apps/strait/specs/workflowall-tools
-sed -e 's/MaxClaims = 2/MaxClaims = 3/' -e 's/MaxFaults = 1/MaxFaults = 2/' -e 's/Pauses = 1/Pauses = 2/' \
-  WorkflowAllToolsFixed.cfg > /tmp/WorkflowAllToolsSimEnds.cfg
+sed -e 's/MaxClaims = 2/MaxClaims = 3/' -e 's/MaxFaults = 1/MaxFaults = 2/' -e 's/Pauses = 0/Pauses = 2/' \
+  -e 's/Deploys = FALSE/Deploys = TRUE/' WorkflowAllToolsFixed.cfg > /tmp/WorkflowAllToolsSimEnds.cfg
 sed -e 's/Ends = TRUE/Ends = FALSE/' /tmp/WorkflowAllToolsSimEnds.cfg > /tmp/WorkflowAllToolsSim.cfg
 everystate -workers auto -simulate num=1000000 -depth 120 -config /tmp/WorkflowAllToolsSim.cfg WorkflowAllTools.tla
 everystate -workers auto -simulate num=1000000 -depth 120 -config /tmp/WorkflowAllToolsSimEnds.cfg WorkflowAllTools.tla
@@ -116,16 +139,21 @@ everystate -workers auto -simulate num=1000000 -depth 120 -config /tmp/WorkflowA
 A walk picks among the enabled actions at random, and a cancel or the deadline is enabled at every step,
 so with them a walk ends after 7 steps on average. The first walk leaves them out and averages 19 steps
 (19.5 million states, 3 minutes 16 seconds); the second keeps them for the ends in the middle of a call
-(3.5 million states, 35 seconds). Both passed.
-Both use the Fixed configuration, so that the three findings above do not stop the walk, and every
+(3.5 million states, 35 seconds). Both passed on the model before the join. On the joined model
+(child start, cancel timer, lost branches, event sweep) both pass again: 20.0 million states in
+6 minutes 6 seconds, and 4.0 million states in 1 minute 14 seconds, each in 48 MB.
+Both use the Fixed configuration, so that the four findings above do not stop the walk, and every
 promise is checked.
 
 ## Configurations
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowAllTools.cfg` | the code as it is | holds, 33,533,329 states |
-| `WorkflowAllToolsFixed.cfg` | the three fixes on, every promise | holds, 24,590,477 states |
+| `WorkflowAllTools.cfg` | the code as it is, ends, no pause or deploy | holds, 8,666,458 states |
+| `WorkflowAllToolsPause.cfg` | the code as it is, pause and deploy, no ends | holds, 13,258,207 states |
+| `WorkflowAllToolsFixed.cfg` | the four fixes on, every promise, ends | holds, 6,180,385 states |
+| `WorkflowAllToolsFixedPause.cfg` | the four fixes on, every promise, pause and deploy | holds, 7,385,455 states |
+| `WorkflowAllToolsFindingChildRuns.cfg` | the code as it is | breaks `CancelReachesChild` |
 | `WorkflowAllToolsFindingMetResend.cfg` | the code as it is | breaks `NoFalseCodeChange` |
 | `WorkflowAllToolsFindingEndRace.cfg` | the code as it is | breaks `ProgressSurvives` |
 | `WorkflowAllToolsFindingSweepPause.cfg` | the code as it is | breaks `PauseNotLost` |
@@ -137,12 +165,18 @@ promise is checked.
 | `WorkflowAllToolsBrokenPauseFences.cfg` | a pause closes the attempt at once | breaks `PauseKeepsStep` |
 | `WorkflowAllToolsBrokenBlindSleep.cfg` | the end of a call does not look at its waits again | breaks `NoLostWake` |
 | `WorkflowAllToolsBrokenEarlyCleanup.cfg` | the cleanup run starts beside the last call | breaks `CleanupAlone` |
-| `WorkflowAllToolsBrokenChildPerSave.cfg` | each save of the invoke creates a child | breaks `OneChild` |
-| `WorkflowAllToolsBrokenLostCancel.cfg` | the end of the parent does not cancel the child | breaks `CancelReachesChild` |
+| `WorkflowAllToolsBrokenChildPerSave.cfg` | a start that runs again does not find the child | breaks `OneChild` |
+| `WorkflowAllToolsBrokenLostCancel.cfg` | a cancel does not cancel the runs below | breaks `CancelStopsChild` |
+| `WorkflowAllToolsBrokenStartParent.cfg` | the start of the child does not look at the parent | breaks `CancelStopsChild` |
+| `WorkflowAllToolsBrokenLostEvent.cfg` | a wait of a lost branch opens as any other | breaks `LostTakesNothing` |
+| `WorkflowAllToolsBrokenEarlySweep.cfg` | the sweep deletes events by their age alone | breaks `EventNotLost` |
 
 ## Left out
 
-`step.all` and `select` are races with other ends and share their rules; one race stands for them. A
+`step.all` and `select` are races with other ends and share their rules; one race stands for them. The wait
+row of a lost branch is closed in the code by the next transaction that resolves waits of the run
+(`CloseLostWorkflowWaits`), before it gives any result; the model closes it with the journal row. The child
+of an invoke inside a lost branch is in [workflowwait](../workflowwait/README.md). A
 code change is one deploy between calls; the journal compare itself is in
 [workflowversion](../workflowversion/README.md). The model saves one row a message; max_steps and the
 rounds of a group commit are not in it.

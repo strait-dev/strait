@@ -55,7 +55,7 @@ The Go names below live on that branch, so they are written without code marks u
 | `Claim`, `Crash`, `Complete` | the call of the run, see [workflowcall](../workflowcall/README.md) |
 | `SaveStep`, `CodeChanged` | the first or a later save of a call (store.SaveWorkflowSteps), and the end with `code_changed` (store.EndWorkflowCall) |
 | `Deploy` | a new version answers; it may not be registered yet |
-| `Gone` | the end of a call with `version_gone`: store.applyWorkflowVersionGone, one statement (workflowVersionGoneSQL) that pins the run to the named version when it is registered and is not its own, counts versions_gone on the attempt, sets version_held, and writes the alert of a hold |
+| `Gone` | the end of a call with `version_gone`: store.applyWorkflowVersionGone, one statement (workflowVersionGoneSQL) that pins the run to the named version when it is registered and is not its own, counts versions_gone on the attempt, sets version_held, and writes the alert of a hold. The endpoint names a version that answers, the version of the run itself, or `Unknown` (0), a version no deploy made; with the last two the pin stays |
 | `Register(v)` | a registration of version v: store.ReleaseHeldWorkflowRuns, which locks the paused runs of v with version_held (workflowHeldRunsSQL), clears the flag (workflowReleaseAttemptSQL) and queues them |
 | `Release`, `PersonPause` | a resume or a pause by a person, which leaves run_attempts as it is |
 | `Replay` | the request to replay a dead letter, sent once or twice |

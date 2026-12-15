@@ -84,13 +84,14 @@ Claim ==
   /\ run = "queued" /\ run' = "running" /\ live' = TRUE
   /\ UNCHANGED <<deployed, up, pin, journal, answers, empty, faults, copies, changed, reg, held, pausedBy, bad>>
 
-\* The endpoint says that it does not have the version of the run, and names the one it runs: the newest
-\* that answers. applyWorkflowVersionGone, one statement with the end of the call: with hold the run is
-\* paused and version_held is set. Otherwise the run is pinned to the named version when that version is
-\* registered for its workflow; when it is not, the pin stays and the run is called again after 1 s, doubling
-\* to 60 s (protocol rule 19), until a registration brings it.
-Named == CHOOSE v \in up : \A w \in up : w <= v
-Gone ==
+\* The endpoint says that it does not have the version of the run, and names the one it runs: one that
+\* answers, the version of the run itself, or 0, a version no deploy of this workflow made.
+\* applyWorkflowVersionGone, one statement with the end of the call: with hold the run is paused and
+\* version_held is set. Otherwise the run is pinned to the named version when that version is registered for
+\* its workflow; when it is not, or it is the version of the run, the pin stays and the run is called again
+\* after 1 s, doubling to 60 s (protocol rule 19), until a registration brings it.
+Unknown == 0
+Gone == \E named \in up \cup {pin, Unknown} :
   /\ live /\ pin \notin up /\ live' = FALSE
   /\ IF ~GoneIsNoTry /\ empty + 1 >= MaxEmpty
        THEN /\ run' = "dead_letter" /\ bad' = bad \cup {"LostByGone"}
@@ -100,7 +101,8 @@ Gone ==
             /\ (IF Hold THEN /\ run' = (IF GoneIsNoTry THEN "paused" ELSE "queued") /\ UNCHANGED pin
                              /\ pausedBy' = (IF GoneIsNoTry THEN "hold" ELSE pausedBy)
                         ELSE /\ run' = "queued" /\ UNCHANGED pausedBy
-                             /\ pin' = (IF Named \in reg \/ ~PinRegistered THEN Named ELSE pin))
+                             /\ pin' = (IF named # Unknown /\ (named \in reg \/ ~PinRegistered)
+                                       THEN named ELSE pin))
             /\ UNCHANGED bad
   /\ UNCHANGED <<deployed, up, journal, answers, faults, copies, changed, reg>>
 

@@ -3,7 +3,10 @@
 `step.sleep`, `step.waitForEvent`, `step.invoke`, several of them at once, and a `step.select` over them, in one run.
 Events arrive, timers fire and child runs end in other processes, while calls open waits, end and die.
 
-The model came before the code (P5-18). Tickets P5-13, P5-22 and P5-23 fill in the Go names. The order of the locks has a
+The model came before the code (P5-18). Agent I2 checked it again against the joined code of `v2-p5-part3` (waits of E,
+branches of F) and changed it where the code takes another way that keeps the promises: the insert of an event takes no
+lock (the match waits for openings instead), the child of an invoke starts in a later transaction, and the sweep of
+events and the branches of a race are in the model. The order of the locks has a
 model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
 
 ## Promises
@@ -18,7 +21,10 @@ model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
    call starts for nothing (`NoIdleCall`).
 6. A select has one result, and its other waits take nothing after it (`OneResult`).
 7. One child run for each step, also after a kill (`OneChild`). A cancel reaches the child (`CancelReachesChild`).
-8. Every run ends (`Ends`), and `runs.state` takes only legal moves (`RunMovesLegal`).
+   The child of an invoke in a branch that lost does not go on running (`LostChildStopped`).
+8. A wait of a branch that lost takes no event (`LostTakesNothing`), and the sweep deletes no event an open run is owed
+   (`NoEventMissed`).
+9. Every run ends (`Ends`), and `runs.state` takes only legal moves (`RunMovesLegal`).
 
 ## Rules the code must follow
 
@@ -32,13 +38,15 @@ model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
 4. Insert the wait and the journal row: `waiting`, or `completed` with the event. A child run is created here too. The due time
    is `now()` of the database plus the length, computed once. A due time in the past completes the step here.
 
-**Storing an event** is one transaction: take the lock of its key **alone** (`pg_advisory_xact_lock`), then in a new
-statement insert the event with `received_at = clock_timestamp()` and a mark that its waits were not looked at.
-`now()` is the start of the transaction, before the wait for the lock, and would put events in the wrong order.
+**Storing an event** is one statement that inserts the event with `received_at = clock_timestamp()` and its
+`workflow_event` timer, the mark that its waits were not looked at (`SendKeyEvent`). It takes no lock: the time of an
+event is the clock of its insert, and two inserts may commit in the other order. "Oldest" is by `received_at`, among the
+events that committed; an event counts for a run when `received_at >= runs.created_at`.
 
 **Matching** comes after that commit, in blocks of 500 runs:
 
-5. Read the open waits of the key, lock their runs by id, and read waits and events again in a new statement. Then pair open
+5. First wait until no opening on the key is under way (`PassWorkflowEventKeys` takes the key alone and gives it back
+   at once). Then read the open waits of the key, lock their runs by id, and read waits and events again in a new statement. Then pair open
    waits and unused events **from the oldest of each**, whichever event caused the match.
 6. Clear the mark in the transaction of the last block. A sweep repeats an event whose mark is still there.
 7. `run_waits` has a unique index on `(run_id, matched_event_id)`. It is a second guard. The lock of the run is the first.
@@ -82,8 +90,11 @@ have no fixed order, because two processes make them.
 | `Create` | the insert of the run, which sets `created_at` |
 | `Claim`, `Hear`, `Suspend`, `Complete`, `Crash` | the call of a run, see [workflowcall](../workflowcall/README.md); a crash also rolls back an open transaction |
 | `OpenAsk`, `OpenLock`, `OpenCommit` | the transaction that opens a wait: it starts, has its locks, commits |
-| `EventLock`, `EventCommit` | the transaction that stores an event |
-| `Match`, `MatchLost` | the match of a stored event, and its process that dies |
+| `EventLock`, `EventCommit` | the insert of an event (`SendKeyEvent`, `AddressEvent`, `SendPrefixEvents`) and its commit |
+| `Match`, `MatchLost` | `fireWaitTimers` for a `workflow_event` timer: `PassWorkflowEventKeys`, `NextWorkflowEventWaits`, `LockWorkflowRuns`, `CloseLostWorkflowWaits`, the pairing, `ResolveWorkflowWaits`; and its process that dies |
+| `StartKid` | the `workflow_invoke` timer: `store.StartWorkflowChild` under the lock of the run, with the child id the opening fixed |
+| `Lose` | the save of a race or a failed all that another branch decided (`workflowBranchCloseCTE`), with the close of the wait rows by `CloseLostWorkflowWaits` before any result |
+| `Sweep` | `store.SweepRetainedEvents` |
 | `Pick`, `Fire` | a timer leader reads the due timers, and resolves one; an old leader can be late |
 | `ChildEnds`, `Tell` | the child run ends, and its parent is told |
 | `Cancel`, `CancelChild` | the cancel, and its later transaction for each child |
@@ -93,13 +104,17 @@ have no fixed order, because two processes make them.
 
 | Configuration | Shape or mutation | Result |
 |---|---|---|
-| `WorkflowWait.cfg` | an event wait, then one with a timeout, beside a sleep; 2 events | holds, 24,917 states |
-| `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 405,565 states |
-| `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 37,992 states |
-| `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 14,101 states |
+| `WorkflowWait.cfg` | an event wait, then one with a timeout, beside a sleep; 2 events | holds, 103,315 states |
+| `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 4,006,167 states |
+| `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 244,439 states |
+| `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 87,319 states |
+| `WorkflowWaitRace.cfg` | an event wait and an invoke, each in a branch another branch may win, with the fix that cancels the child | holds, 229,071 states |
+| `WorkflowWaitFindingLostChild.cfg` | the code as it is | breaks `LostChildStopped` |
+| `WorkflowWaitBrokenLostEvent.cfg` | a wait of a lost branch opens as any other | breaks `LostTakesNothing` |
+| `WorkflowWaitBrokenEarlySweep.cfg` | the sweep deletes events by their age alone | breaks `NoEventMissed` |
 | `WorkflowWaitLive.cfg`, `WorkflowWaitLiveMixed.cfg` | the first two, with every loop fair | every run ends |
 | `WorkflowWaitLiveCancel.cfg` | with a cancel | the cancel reaches the child |
-| `WorkflowWaitBroken.cfg` | no lock on the event key | breaks `NoEventMissed` |
+| `WorkflowWaitBroken.cfg` | the match does not wait for openings on the key | breaks `NoEventMissed` |
 | `WorkflowWaitBrokenFromClaim.cfg` | events count from the first claim, not from the creation of the run | breaks `NoEventMissed` |
 | `WorkflowWaitBrokenAnyEvent.cfg` | a wait takes any event of its key, also one stored before the run | breaks `NoOldEvent` |
 | `WorkflowWaitBrokenStaleRead.cfg` | the lock and the read of the events are one statement | breaks `NoEventMissed` |
@@ -113,11 +128,19 @@ have no fixed order, because two processes make them.
 | `WorkflowWaitBrokenAnyResult.cfg` | the end of a call asks for any result | breaks `NoIdleCall` |
 | `WorkflowWaitBrokenBlindSleep.cfg` | the end of a call does not look | breaks `SleepsOnlyBlocked` |
 | `WorkflowWaitBrokenLostCancel.cfg` | nothing repeats the cancel of a child | breaks `CancelReachesChild` |
-| `WorkflowWaitBrokenChildFirst.cfg` | the child is created before the transaction of its wait | breaks `OneChild` |
+| `WorkflowWaitBrokenChildFirst.cfg` | the child is created before the transaction of its wait commits | breaks `OneChild` |
+
+## Finding of I2
+
+`WorkflowWaitFindingLostChild.cfg`: a run invokes a child inside a branch of a race, the child starts, and another branch
+wins. The save of the race fails the journal row of the invoke, but nothing cancels its child: the wait row is closed only
+by a later transaction of the run's waits, and none is due. The child runs to its own end. Agent M owns the fix: the save
+that decides the group cancels the child in the same transaction (`LostCancelsChild`).
 
 ## Left out
 
-One run, one event key, at most three waits, two events and one crash. Filters, a pause, the deadline of the run and steps
+One run, one event key, at most three waits, two events and one crash. Retention is not timed: the sweep may come at
+any moment. Filters, a pause, the deadline of the run and steps
 between the waits are not modeled. The clock moves only while an open wait has a due time ahead.
 
 ## Run

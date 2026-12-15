@@ -236,14 +236,15 @@ func (w *workflowWaits) decideRace(t *testing.T, run, name, winner string) {
 // the wait of the lost branch never opens, and the event is not used.
 func TestIntegration_AWaitOfALostBranchClosesAsItOpensAndTakesNoEvent(t *testing.T) {
 	w := newWorkflowWaits(t)
-	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}}
+	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}, raced: "{1}"}
 	rec := shape.recorder()
 	run := w.runningWorkflow(t)
-	record(t, rec, "Create", nil, wftrace.Set("created", true))
+	record(t, rec, "Create", nil, wftrace.Set("created", true), wftrace.Set("lost", []any{}))
 	record(t, rec, "Claim", nil, wftrace.Run("running"))
 	w.send(t, "order.paid", `{}`)
 	record(t, rec, "EventCommit", []any{1}, wftrace.Set("log", []any{1}))
 	w.decideRace(t, run, "first", "b")
+	record(t, rec, "Lose", []any{1}, wftrace.Set("lost", []any{1}))
 
 	step := waitStepOf("paid", domain.StepTypeWaitForEvent, store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: "order.paid"})
 	step.Branch = "first:0:a"
@@ -255,18 +256,18 @@ func TestIntegration_AWaitOfALostBranchClosesAsItOpensAndTakesNoEvent(t *testing
 	assert.JSONEq(t, `{"type":"strait.branch_canceled","message":"another branch decided","retry":false}`,
 		string(answer.Steps[0].Error))
 	assert.Empty(t, w.waitRows(t, run), "no wait opens, so the event stays unused")
-	require.NoError(t, rec.See())
+	record(t, rec, "OpenCommit", nil, wftrace.Wait("1", "closed"), wftrace.SetKey("got", "1", 0))
 	shape.conform(t, rec)
 }
 
 // A wait that opened before its race was decided against it is closed before any result is given, and its row
-// fails as the save of the race writes it. Recorded against specs/workflowwait up to the opening.
+// fails as the save of the race writes it. Recorded against specs/workflowwait, whose Lose closes the wait.
 func TestIntegration_AnOpenWaitOfALostBranchClosesBeforeItTakesAResult(t *testing.T) {
 	w := newWorkflowWaits(t)
-	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}}
+	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}, raced: "{1}"}
 	rec := shape.recorder()
 	run := w.runningWorkflow(t)
-	record(t, rec, "Create", nil, wftrace.Set("created", true))
+	record(t, rec, "Create", nil, wftrace.Set("created", true), wftrace.Set("lost", []any{}))
 	record(t, rec, "Claim", nil, wftrace.Run("running"))
 
 	step := waitStepOf("paid", domain.StepTypeWaitForEvent, store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: "order.paid"})
@@ -289,16 +290,15 @@ func TestIntegration_AnOpenWaitOfALostBranchClosesBeforeItTakesAResult(t *testin
 	require.NoError(t, w.Pool.QueryRow(t.Context(),
 		`SELECT state FROM workflow_run_steps WHERE run_id = $1 AND step_key = $2`, run, step.Key).Scan(&state))
 	assert.Equal(t, store.StepStateFailed, state)
-	// specs/workflowwait has no branch of a race, so the recording ends where the model ends: the close of a lost
-	// branch's wait is a move no model has yet.
+	record(t, rec, "Lose", []any{1}, wftrace.Set("lost", []any{1}), wftrace.Wait("1", "closed"),
+		wftrace.SetKey("got", "1", 0))
 	shape.conform(t, rec)
 }
 
 // WFL-088, WFL-093: an invoke opens its wait with the id of its child fixed, and the child starts in a later
 // transaction under the lock of the parent: a start that is repeated, as after a kill, finds the child and
 // starts no second one. The child names its parent and is due at once. Recorded against specs/workflowwait: one
-// wait for a child. The model starts the child in the transaction that opens the wait, and the code starts it in
-// the next one, so the recording leaves the children out (an open question for the model).
+// wait for a child, started by StartKid after the opening, once.
 func TestIntegration_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"child"}, dur: []string{"Never"}, after: []string{"{}"}}
@@ -333,6 +333,9 @@ func TestIntegration_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t
 		assert.Equal(t, want, start.Started, "start %d", i+1)
 		assert.False(t, start.Missing)
 		assert.Equal(t, child, start.ChildRunID)
+		if start.Started {
+			record(t, rec, "StartKid", []any{1}, wftrace.SetKey("kids", "1", 1), wftrace.SetKey("child", "1", "running"))
+		}
 	}
 	var (
 		children int
@@ -348,13 +351,13 @@ func TestIntegration_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t
 	ends, err := w.q.ReadWorkflowChildEnds(ctx, []store.WorkflowChildRef{{ProjectID: w.project, RunID: child}})
 	require.NoError(t, err)
 	assert.Empty(t, ends, "a child that has not ended tells its parent nothing")
-	require.NoError(t, rec.See())
+	require.NoError(t, rec.See(wftrace.SetKey("kids", "1", 1)))
 	shape.conform(t, rec)
 }
 
 // Design section 8, item 4: an event stays while an open workflow run may still take it, whatever the retention
 // says; an event stored before the oldest open run of its project goes at the retention. Recorded against
-// specs/workflowwait up to the sweep, which no model has: the sweep keeps every event the model's run is owed.
+// specs/workflowwait, whose Sweep may delete only an event from before the run while the run is open.
 func TestIntegration_TheSweepKeepsEveryEventAnOpenWorkflowRunMayTake(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}}
@@ -392,6 +395,7 @@ func TestIntegration_TheSweepKeepsEveryEventAnOpenWorkflowRunMayTake(t *testing.
 	require.NoError(t, rows.Err())
 	assert.Equal(t, []string{owed}, left, "the event before the run goes, the one the run may take stays")
 	assert.NotContains(t, left, before)
+	record(t, rec, "Sweep", []any{1}, wftrace.Set("swept", []any{1}))
 
 	spec := store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: "order.paid"}
 	answer := w.open(t, run, 0, waitStepOf("paid", domain.StepTypeWaitForEvent, spec))
