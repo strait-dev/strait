@@ -17,6 +17,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tracelog/pipetrace"
 )
 
 type canaryEnv struct {
@@ -40,6 +41,7 @@ func newCanaryEnv(t *testing.T) canaryEnv {
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Cleanup(ctx) })
 	require.NoError(t, db.CleanTables(ctx))
+	pipetrace.Watch(t, db.Pool)
 
 	queries := store.NewWithContextRouting(db.Pool)
 	pgq := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{

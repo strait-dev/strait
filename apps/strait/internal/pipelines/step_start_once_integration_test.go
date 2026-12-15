@@ -15,6 +15,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tracelog/pipetrace"
 )
 
 // refuseRunningWrite makes the write that marks a step run running fail until the returned
@@ -45,6 +46,7 @@ func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Cleanup(ctx) })
 	require.NoError(t, db.CleanTables(ctx))
+	pipetrace.Watch(t, db.Pool)
 
 	queries := store.NewWithContextRouting(db.Pool)
 	pgq := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{

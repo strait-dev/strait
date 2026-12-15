@@ -13,6 +13,7 @@ import (
 )
 
 func TestUpsertPipelinePolicy(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -50,6 +51,7 @@ func TestUpsertPipelinePolicy(t *testing.T) {
 }
 
 func TestUpsertPipelinePolicy_Update(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -125,6 +127,7 @@ func TestUpsertPipelinePolicy_Update(t *testing.T) {
 }
 
 func TestGetPipelinePolicyByProject_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

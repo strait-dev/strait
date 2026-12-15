@@ -16,6 +16,7 @@ import (
 )
 
 func TestDeletePipeline_DeletesTerminalRuns_PIPE027(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -60,6 +61,7 @@ func TestDeletePipeline_DeletesTerminalRuns_PIPE027(t *testing.T) {
 }
 
 func TestDeletePipeline_RejectsActiveRuns(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

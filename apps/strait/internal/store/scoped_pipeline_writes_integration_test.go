@@ -19,6 +19,7 @@ import (
 // bulk cancels by filter, hold the project of the caller. A write for another project changes
 // nothing and finds nothing, whichever id it names.
 func TestScopedPipelineWritesHoldTheProject(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

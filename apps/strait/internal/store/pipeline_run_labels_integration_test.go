@@ -12,6 +12,7 @@ import (
 )
 
 func TestCreatePipelineRunLabels(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -43,6 +44,7 @@ func TestCreatePipelineRunLabels(t *testing.T) {
 }
 
 func TestCreatePipelineRunLabels_Upsert(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -69,6 +71,7 @@ func TestCreatePipelineRunLabels_Upsert(t *testing.T) {
 }
 
 func TestCreatePipelineRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -134,6 +137,7 @@ func TestCreatePipelineRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
 }
 
 func TestCreatePipelineRunLabels_EmptyLabels(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -143,6 +147,7 @@ func TestCreatePipelineRunLabels_EmptyLabels(t *testing.T) {
 }
 
 func TestListPipelineRunLabels_Empty(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
