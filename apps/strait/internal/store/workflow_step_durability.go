@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -89,6 +90,43 @@ func (q *Queries) ListWaitingStepRunsWithoutWait(ctx context.Context, grace time
 
 // ReopenWaitingStepRun puts a `waiting` step back to `pending` so the engine
 // starts it again. It is a no-op when the step has moved on.
+// ReopenWaitingStepRuns reopens the waiting steps among ids that have neither an
+// approval nor an event trigger, in one statement, and returns the IDs it
+// reopened.
+func (q *Queries) ReopenWaitingStepRuns(ctx context.Context, ids []string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReopenWaitingStepRuns")
+	defer span.End()
+
+	ids = lo.Compact(lo.Uniq(ids))
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := q.db.Query(ctx, `
+		UPDATE workflow_step_runs
+		SET status = 'pending', started_at = NULL
+		WHERE id = ANY($1::uuid[])
+		  AND status = 'waiting'
+		  AND NOT EXISTS (SELECT 1 FROM workflow_step_approvals WHERE workflow_step_run_id = workflow_step_runs.id)
+		  AND NOT EXISTS (SELECT 1 FROM event_triggers WHERE workflow_step_run_id = workflow_step_runs.id)
+		RETURNING id::text`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reopen waiting step runs: %w", err)
+	}
+	defer rows.Close()
+	var reopened []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("reopen waiting step runs: scan: %w", err)
+		}
+		reopened = append(reopened, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reopen waiting step runs: %w", err)
+	}
+	return reopened, nil
+}
+
 func (q *Queries) ReopenWaitingStepRun(ctx context.Context, id string) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReopenWaitingStepRun")
 	defer span.End()

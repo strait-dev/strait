@@ -49,6 +49,7 @@ var engineUnscopedReads = map[string]string{
 	"scheduler.ListExpiredRuns":                             "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListFlushableBatches":                        "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListJobSLOs":                                 "keyed by a job the caller loaded",
+	"scheduler.ListJobSLOsByJobIDs":                         "platform loop: the wake pass reads the objectives of many jobs",
 	"scheduler.ListOrphanedStepRuns":                        "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListOutboxHistoryPartitions":                 "reads no tenant row",
 	"scheduler.ListQueueDepthByJob":                         "platform loop: reads rows of every project and takes no request scope",
