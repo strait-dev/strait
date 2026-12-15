@@ -47,6 +47,7 @@ import (
 	"strait/internal/ratelimit"
 	"strait/internal/record"
 	"strait/internal/redisadapter"
+	"strait/internal/runs"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -1176,7 +1177,9 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
 		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers,
-			workflows.NewWaitTimers(deps.timer.queries, eventfilter.Eval, slog.Default()), workflows.NewChildCancels(deps.timer.queries, slog.Default())).
+			workflows.NewWaitTimers(deps.timer.queries, eventfilter.Eval, slog.Default()).
+				AdmitChildren(runs.Admission{Store: deps.timer.queries}.AdmitChild(runs.TxProjectQuotas)),
+			workflows.NewChildCancels(deps.timer.queries, slog.Default())).
 			OnWaitEnded(func(ctx context.Context, trigger *domain.EventTrigger) {
 				api.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
 			})),

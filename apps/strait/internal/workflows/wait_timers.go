@@ -22,6 +22,15 @@ type WaitTimers struct {
 	queries *store.Queries
 	filter  EventFilter
 	logger  *slog.Logger
+	// admit holds the run limits of the child of an invoke; nil starts every child.
+	admit store.WorkflowChildAdmit
+}
+
+// AdmitChildren sets the run limits a child of an invoke must pass, as the trigger of a run does (decision of the
+// founder, 2026-12-15). It is called before the timers fire.
+func (w *WaitTimers) AdmitChildren(admit store.WorkflowChildAdmit) *WaitTimers {
+	w.admit = admit
+	return w
 }
 
 // NewWaitTimers returns the owner of the timers of workflow waits. filter evaluates the filters of event waits;
@@ -50,7 +59,7 @@ func (w *WaitTimers) FireTaken(ctx context.Context, take func(context.Context, *
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {
 			return err
 		}
-		return fireWaitTimers(ctx, q, w.filter, taken)
+		return fireWaitTimers(ctx, q, w.filter, w.admit, taken)
 	})
 	return taken, err
 }
@@ -66,10 +75,20 @@ type waitBatch struct {
 	keys map[string][]string
 	// filter evaluates the filters of event waits.
 	filter EventFilter
+	// admit holds the run limits of children, and invokeProjects are the projects of the invokes.
+	admit          store.WorkflowChildAdmit
+	invokeProjects []string
 }
 
-func fireWaitTimers(ctx context.Context, q *store.Queries, filter EventFilter, taken []store.Timer) error {
+func fireWaitTimers(ctx context.Context, q *store.Queries, filter EventFilter, admit store.WorkflowChildAdmit, taken []store.Timer) error {
 	batch := newWaitBatch(filter, taken)
+	// The admission locks of the projects of the children come first, before any run, as a trigger takes them
+	// (specs/lockorder, ChildStartAdmitsFirst).
+	if batch.admit = admit; admit != nil && len(batch.invokeProjects) > 0 {
+		if err := q.LockWorkflowChildAdmission(ctx, batch.invokeProjects); err != nil {
+			return err
+		}
+	}
 	// Before any run is locked: the openings on the keys hold their runs (specs/workflowwaitlocks, rule 5).
 	if err := q.PassWorkflowEventKeys(ctx, batch.events); err != nil {
 		return err
@@ -108,6 +127,7 @@ func newWaitBatch(filter EventFilter, taken []store.Timer) *waitBatch {
 			batch.due = append(batch.due, timer.SubjectID)
 		case store.TimerWorkflowInvoke:
 			batch.invokes = append(batch.invokes, timer.SubjectID)
+			batch.invokeProjects = append(batch.invokeProjects, timer.ProjectID)
 		case store.TimerWorkflowChild:
 			batch.children = append(batch.children, store.WorkflowChildRef{ProjectID: timer.ProjectID, RunID: timer.SubjectID})
 		case store.TimerWorkflowEvent:
@@ -304,9 +324,15 @@ func (b *waitBatch) startChildren(ctx context.Context, q *store.Queries) ([]stor
 	slices.Sort(b.invokes)
 	var results []store.WorkflowWaitResult
 	for _, waitID := range b.invokes {
-		start, err := q.StartWorkflowChild(ctx, waitID, ChildDeadline)
+		start, err := q.StartWorkflowChildAdmitted(ctx, waitID, ChildDeadline, b.admit)
 		if err != nil {
 			return nil, err
+		}
+		if start.QuotaExceeded {
+			results = append(results, store.WorkflowWaitResult{
+				WaitID: waitID, RunID: start.ParentRunID, WaitState: store.WorkflowWaitCanceled, StepState: StepFailed,
+				Error: stepErrorJSON(store.ErrorTypeQuotaExceeded, "the project stayed at its run quota until the invoke timed out", false, nil),
+			})
 		}
 		if start.Missing {
 			results = append(results, store.WorkflowWaitResult{

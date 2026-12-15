@@ -113,20 +113,70 @@ type WorkflowChildStart struct {
 	Started bool
 	// Missing is set when the target is gone since the wait opened; the caller fails the wait.
 	Missing bool
+	// Limited is set when the project was at a run limit: no child started and the timer of the invoke fires
+	// again later.
+	Limited bool
+	// QuotaExceeded is set when the project was at a run limit after the invoke's own timeout passed; the caller
+	// fails the wait with ErrorTypeQuotaExceeded.
+	QuotaExceeded bool
+}
+
+// LockWorkflowChildAdmission takes the admission locks of the projects of the children a timer batch may start
+// (LockProjectsAdmission, in key order), before the batch locks any run: a trigger takes the lock of its project
+// before the parent it counts children for, so the batch must too (specs/lockorder, ChildStartAdmitsFirst).
+func (q *Queries) LockWorkflowChildAdmission(ctx context.Context, projectIDs []string) error {
+	if err := LockProjectsAdmission(ctx, q.db, projectIDs); err != nil {
+		return fmt.Errorf("lock the admission of invoked children: %w", err)
+	}
+	return nil
+}
+
+// ErrorTypeQuotaExceeded fails the step of an invoke whose child found its project at a run limit until the
+// invoke's own timeout passed.
+const ErrorTypeQuotaExceeded = "strait.quota_exceeded"
+
+// WorkflowChildAdmit holds the limits of a trigger for one child of an invoke of projectID, in tx: the run quotas
+// and the daily cost budget. The caller took the project's admission lock first, before it locked any run
+// (specs/lockorder, ChildStartAdmitsFirst). It reports false at a limit, and never passes it.
+type WorkflowChildAdmit func(ctx context.Context, tx DBTX, projectID string) (bool, error)
+
+// The wait of a child at a run limit: its timer fires again after the time the wait has been open, at least
+// workflowChildRetryMin and at most workflowChildRetryMax, so the tries are 1 s apart, then 2, 4, up to 60 s.
+const (
+	workflowChildRetryMin = time.Second
+	workflowChildRetryMax = time.Minute
+)
+
+// workflowChildRetryAt is when the start of a child at a run limit is tried again: the delay doubles with the time
+// the wait has been open, from 1 s to 60 s, and never goes past the invoke's own timeout, when the step fails.
+func workflowChildRetryAt(openedAt, now time.Time, timeoutAt *time.Time) time.Time {
+	delay := min(max(now.Sub(openedAt), workflowChildRetryMin), workflowChildRetryMax)
+	at := now.Add(delay)
+	if timeoutAt != nil && timeoutAt.Before(at) {
+		at = *timeoutAt
+	}
+	return at
 }
 
 const workflowInvokeLockSQL = `
 SELECT w.run_id::text, w.child_run_id::text, w.invoke::text, w.state, w.child_started_at IS NOT NULL,
-	r.state, r.project_id::text, r.environment_id::text, r.lineage_depth, r.deadline_at
+	r.state, r.project_id::text, r.environment_id::text, r.lineage_depth, r.deadline_at, w.opened_at, now()
 FROM workflow_run_waits w
 JOIN runs r ON r.id = w.run_id AND r.kind = 'workflow'
 WHERE w.id = $1::uuid AND w.kind = 'invoke'
 FOR NO KEY UPDATE OF r`
 
-// StartWorkflowChild starts the child run of an invoke wait, in the caller's transaction. It locks the parent run,
-// so a cancel of the parent either comes first and nothing starts, or comes after and finds the child. The child
-// is a new row with the id the opening fixed: a second start finds it and starts nothing.
+// StartWorkflowChild starts the child run of an invoke wait, in the caller's transaction, with no run limit. It
+// locks the parent run, so a cancel of the parent either comes first and nothing starts, or comes after and finds
+// the child. The child is a new row with the id the opening fixed: a second start finds it and starts nothing.
 func (q *Queries) StartWorkflowChild(ctx context.Context, waitID string, deadline WorkflowChildDeadline) (WorkflowChildStart, error) {
+	return q.StartWorkflowChildAdmitted(ctx, waitID, deadline, nil)
+}
+
+// StartWorkflowChildAdmitted is StartWorkflowChild that asks admit, when set, before it inserts the child. At a
+// limit no child starts: the invoke's timer is armed again (workflowChildRetryAt), or, once the invoke's own
+// timeout passed, the start reports QuotaExceeded (specs/workflowwait, StartKid; specs/admission, ChildDecide).
+func (q *Queries) StartWorkflowChildAdmitted(ctx context.Context, waitID string, deadline WorkflowChildDeadline, admit WorkflowChildAdmit) (WorkflowChildStart, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.StartWorkflowChild")
 	defer span.End()
 
@@ -138,9 +188,10 @@ func (q *Queries) StartWorkflowChild(ctx context.Context, waitID string, deadlin
 		environmentID          *string
 		depth                  int32
 		parentDeadline         *time.Time
+		openedAt, now          time.Time
 	)
 	err := q.db.QueryRow(ctx, workflowInvokeLockSQL, waitID).Scan(&start.ParentRunID, &start.ChildRunID, &invokeText,
-		&waitState, &started, &parentState, &projectID, &environmentID, &depth, &parentDeadline)
+		&waitState, &started, &parentState, &projectID, &environmentID, &depth, &parentDeadline, &openedAt, &now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return start, nil
 	}
@@ -153,6 +204,15 @@ func (q *Queries) StartWorkflowChild(ctx context.Context, waitID string, deadlin
 	var target WorkflowInvokeTarget
 	if err := json.Unmarshal([]byte(invokeText), &target); err != nil {
 		return start, fmt.Errorf("start child run: read the target: %w", err)
+	}
+	if admit != nil {
+		admitted, err := admit(ctx, q.db, projectID)
+		if err != nil {
+			return start, fmt.Errorf("start child run: admit: %w", err)
+		}
+		if !admitted {
+			return start, q.holdChildAtLimit(ctx, &start, projectID, target.TimeoutMs, openedAt, now)
+		}
 	}
 	child := workflowChild{
 		id: start.ChildRunID, parent: start.ParentRunID, projectID: projectID, environmentID: environmentID,
@@ -168,6 +228,22 @@ func (q *Queries) StartWorkflowChild(ctx context.Context, waitID string, deadlin
 	}
 	start.Started = true
 	return start, nil
+}
+
+// holdChildAtLimit is the start of a child at a run limit: the step fails once the invoke's own timeout passed, and
+// otherwise its timer fires again. The run's deadline ends the run with its waits, so it needs no case here.
+func (q *Queries) holdChildAtLimit(ctx context.Context, start *WorkflowChildStart, projectID string, timeoutMs int64, openedAt, now time.Time) error {
+	var timeoutAt *time.Time
+	if timeoutMs > 0 {
+		at := openedAt.Add(time.Duration(timeoutMs) * time.Millisecond)
+		timeoutAt = &at
+	}
+	if timeoutAt != nil && !now.Before(*timeoutAt) {
+		start.QuotaExceeded = true
+		return nil
+	}
+	start.Limited = true
+	return q.RearmWorkflowTimer(ctx, TimerWorkflowInvoke, start.WaitID, projectID, workflowChildRetryAt(openedAt, now, timeoutAt))
 }
 
 var errInvokeTargetGone = errors.New("the target of the invoke is gone")
