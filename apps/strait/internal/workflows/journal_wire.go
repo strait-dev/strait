@@ -20,6 +20,10 @@ type SaveRequest struct {
 	Met   *int        `json:"met,omitempty"`
 	Seen  int         `json:"seen,omitempty"`
 	Steps []StepWrite `json:"steps"`
+
+	// validJSON says the raw values of the steps were checked as JSON when the request was decoded, as
+	// json.Unmarshal of a whole body does. A save from a stream carries bytes nobody checked.
+	validJSON bool
 }
 
 // StepWrite is one step a save asks for.
