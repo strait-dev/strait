@@ -57,6 +57,7 @@ type EngineStore interface {
 	CheckPipelineStart(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (projectRunnable, environmentArchived bool, err error)
 	GetLatestPipelineCanary(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error)
 	GetPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (*domain.PipelineVersion, error)
+	GetPipelinePolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.PipelinePolicy, error)
 	// GetPipeline reads a pipeline for a trigger that names no project.
 	GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error)
 	CountRunningPipelineRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineID string) (int, error)
@@ -241,6 +242,23 @@ type preparedPipelineTrigger struct {
 	overrides []domain.StepOverride
 }
 
+// checkPipelinePolicy applies the project's current policy to the effective
+// steps of a trigger, after canary routing and trigger-time overrides.
+func (e *PipelineEngine) checkPipelinePolicy(ctx context.Context, projectID string, steps []domain.PipelineStep) error {
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		return fmt.Errorf("load pipeline policy: %w", err)
+	}
+	policy, err := e.store.GetPipelinePolicyByProjectScoped(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("load pipeline policy: %w", err)
+	}
+	if err := policy.CheckSteps(steps); err != nil {
+		return fmt.Errorf("pipeline policy: %w", err)
+	}
+	return nil
+}
+
 func (e *PipelineEngine) preparePipelineTrigger(
 	ctx context.Context,
 	wf *domain.Pipeline,
@@ -260,6 +278,9 @@ func (e *PipelineEngine) preparePipelineTrigger(
 	}
 	if err := ValidateDAG(steps); err != nil {
 		return preparedPipelineTrigger{}, fmt.Errorf("validate pipeline dag: %w", err)
+	}
+	if err := e.checkPipelinePolicy(ctx, wf.ProjectID, steps); err != nil {
+		return preparedPipelineTrigger{}, err
 	}
 	if err := e.enforcePipelineConcurrency(ctx, wf.ProjectID, pipelineID, maxRunning); err != nil {
 		return preparedPipelineTrigger{}, err

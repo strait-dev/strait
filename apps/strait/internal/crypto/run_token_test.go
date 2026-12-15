@@ -66,6 +66,26 @@ func TestRunToken(t *testing.T) {
 		_, err = crypto.ParseRunToken("", token, time.Now)
 		require.ErrorIs(t, err, crypto.ErrMissingSecret)
 	})
+
+	t.Run("a run token is signed with HS256 and has an expiry", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now()
+		current := func() time.Time { return now }
+
+		otherMAC, err := jwt.NewWithClaims(jwt.SigningMethodHS512, jwt.RegisteredClaims{
+			Issuer: domain.RunTokenIssuer, Subject: "run-1", ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
+		}).SignedString([]byte(runTokenTestKey))
+		require.NoError(t, err)
+		_, err = crypto.ParseRunToken(runTokenTestKey, otherMAC, current)
+		require.ErrorIs(t, err, jwt.ErrTokenSignatureInvalid)
+
+		noExpiry, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"iss": domain.RunTokenIssuer, "sub": "run-1",
+		}).SignedString([]byte(runTokenTestKey))
+		require.NoError(t, err)
+		_, err = crypto.ParseRunToken(runTokenTestKey, noExpiry, current)
+		require.ErrorIs(t, err, jwt.ErrTokenRequiredClaimMissing)
+	})
 }
 
 func TestRunTokenSpecialCharactersAndOptionalClaims(t *testing.T) {

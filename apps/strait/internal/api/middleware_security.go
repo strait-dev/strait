@@ -3,6 +3,7 @@ package api
 import (
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 )
 
@@ -30,7 +31,7 @@ var securityHeaderValues = []struct {
 	{http.CanonicalHeaderKey(securityHeaderXContentTypeOptions), []string{"nosniff"}},
 	{http.CanonicalHeaderKey(securityHeaderXFrameOptions), []string{"DENY"}},
 	{http.CanonicalHeaderKey(securityHeaderXXSSProtection), []string{"0"}},
-	{http.CanonicalHeaderKey(securityHeaderCSP), []string{"default-src 'none'"}},
+	{http.CanonicalHeaderKey(securityHeaderCSP), []string{"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}},
 	{http.CanonicalHeaderKey(securityHeaderReferrerPolicy), []string{"no-referrer"}},
 	{http.CanonicalHeaderKey(securityHeaderPermissionsPolicy), []string{"camera=(), microphone=(), geolocation=(), payment=()"}},
 	{http.CanonicalHeaderKey(securityHeaderCrossDomainPolicies), []string{"none"}},
@@ -81,12 +82,18 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// serverHeaderStripper wraps http.ResponseWriter to strip the Server header
-// before it is sent. This prevents reverse proxies from leaking version
-// information via the Server response header. It also tracks status and bytes
-// written as a chi middleware.WrapResponseWriter, so requestLogger and
-// requestMetrics can reuse this one pooled layer instead of stacking another
-// response writer on top of it.
+var fingerprintHeaders = []string{
+	"Server",
+	"X-Powered-By",
+	"X-Aspnet-Version",
+	"X-Aspnetmvc-Version",
+}
+
+// serverHeaderStripper wraps http.ResponseWriter to strip server fingerprint
+// headers before they are sent. It also tracks status and bytes written as a
+// chi middleware.WrapResponseWriter, so requestLogger and requestMetrics can
+// reuse this one pooled layer instead of stacking another response writer on
+// top of it.
 type serverHeaderStripper struct {
 	http.ResponseWriter
 
@@ -109,7 +116,7 @@ var _ interface {
 func (s *serverHeaderStripper) WriteHeader(code int) {
 	if code >= 100 && code <= 199 && code != http.StatusSwitchingProtocols {
 		if !s.discard {
-			s.Header().Del("Server")
+			s.stripFingerprintHeaders()
 			s.ResponseWriter.WriteHeader(code)
 		}
 		return
@@ -122,7 +129,7 @@ func (s *serverHeaderStripper) WriteHeader(code int) {
 	if s.discard {
 		return
 	}
-	s.Header().Del("Server")
+	s.stripFingerprintHeaders()
 	s.ResponseWriter.WriteHeader(code)
 }
 
@@ -161,7 +168,7 @@ func (s *serverHeaderStripper) Flush() {
 	if s.discard {
 		return
 	}
-	s.Header().Del("Server")
+	s.stripFingerprintHeaders()
 	if f, ok := s.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
@@ -189,6 +196,13 @@ func (s *serverHeaderStripper) Unwrap() http.ResponseWriter {
 	return s.ResponseWriter
 }
 
+func (s *serverHeaderStripper) stripFingerprintHeaders() {
+	h := s.Header()
+	for _, name := range fingerprintHeaders {
+		h.Del(name)
+	}
+}
+
 func (s *Server) requestIsHTTPS(r *http.Request) bool {
 	if r == nil {
 		return false
@@ -206,5 +220,20 @@ func (s *Server) requestIsHTTPS(r *http.Request) bool {
 		return false
 	}
 
-	return r.Header.Get("X-Forwarded-Proto") == "https"
+	return forwardedProto(r) == "https"
+}
+
+// forwardedProto returns the rightmost X-Forwarded-Proto value across every
+// header line and comma-separated hop. A proxy that appends its own line after
+// an attacker-supplied one would otherwise let the attacker choose the scheme.
+func forwardedProto(r *http.Request) string {
+	rightmost := ""
+	for _, line := range r.Header.Values("X-Forwarded-Proto") {
+		for part := range strings.SplitSeq(line, ",") {
+			if value := strings.TrimSpace(part); value != "" {
+				rightmost = strings.ToLower(value)
+			}
+		}
+	}
+	return rightmost
 }

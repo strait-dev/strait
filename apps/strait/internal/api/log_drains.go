@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/logdrain"
 	"strait/internal/store"
 	"strait/internal/usage"
@@ -34,7 +35,7 @@ func validateAuthConfig(authType string, config map[string]string) error {
 		if !isValidHeaderName(k) {
 			return fmt.Errorf("auth_config key %q is not a valid HTTP header name", k)
 		}
-		if authType == "header" && logdrain.ProtectedHeaders[strings.ToLower(k)] {
+		if authType == "header" && logdrain.IsProtectedHeader(k) {
 			return fmt.Errorf("auth_config key %q is a protected HTTP header and cannot be used", k)
 		}
 	}
@@ -145,6 +146,7 @@ func redactLogDrainAuth(d *domain.LogDrain) *domain.LogDrain {
 		return nil
 	}
 	out := *d
+	out.EndpointURL = httputil.RedactURLForLog(d.EndpointURL)
 	if len(d.AuthConfig) > 0 {
 		out.AuthConfig = make(map[string]string, len(d.AuthConfig))
 		for k := range d.AuthConfig {
@@ -156,7 +158,7 @@ func redactLogDrainAuth(d *domain.LogDrain) *domain.LogDrain {
 
 func redactLogDrainList(in []domain.LogDrain) []domain.LogDrain {
 	if len(in) == 0 {
-		return in
+		return []domain.LogDrain{}
 	}
 	out := make([]domain.LogDrain, len(in))
 	for i := range in {

@@ -90,7 +90,7 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		"active":      active,
 	})
 	return &CreateWebhookSubscriptionOutput{Body: &CreateWebhookSubscriptionResponse{
-		Subscription:  sub,
+		Subscription:  redactedWebhookSubscription(sub),
 		SigningSecret: plaintextSecret,
 	}}, nil
 }
@@ -120,7 +120,7 @@ func (s *Server) handleListWebhookSubscriptions(ctx context.Context, _ *ListWebh
 	if err != nil {
 		return nil, internalError("failed to list webhook subscriptions", err)
 	}
-	return &ListWebhookSubscriptionsOutput{Body: subs}, nil
+	return &ListWebhookSubscriptionsOutput{Body: redactedWebhookSubscriptions(subs)}, nil
 }
 
 type DeleteWebhookSubscriptionInput struct {

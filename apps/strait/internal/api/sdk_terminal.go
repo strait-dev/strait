@@ -101,7 +101,7 @@ func (s *Server) checkRunResultSchema(ctx context.Context, jobID string, result 
 }
 
 func (s *Server) completeRunError(ctx context.Context, runID string, err error) error {
-	slog.Error("failed to complete run", fieldRunID, runID, fieldError, err)
+	slog.ErrorContext(ctx, "failed to complete run", fieldRunID, runID, fieldError, err)
 	if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 		return sdkErr
 	}
@@ -117,11 +117,14 @@ func (s *Server) notifyPipelineOfCompletion(ctx context.Context, run *domain.Job
 	if s.pipelineCallback == nil {
 		return
 	}
+	now := time.Now()
 	completedRun := *run
 	completedRun.Status = domain.RunStateCompleted
+	completedRun.FailureReason = ""
+	completedRun.FinishedAt = &now
 	completedRun.Result = result
 	if err := s.pipelineCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
-		slog.Error("pipeline callback failed", fieldRunID, run.ID, fieldError, err)
+		slog.ErrorContext(ctx, "pipeline callback failed", fieldRunID, run.ID, fieldError, err)
 	}
 }
 
@@ -152,7 +155,7 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 	}
 	err = s.sdkStore().UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateFailed, failFields, runTokenAttemptFromContext(ctx))
 	if err != nil {
-		slog.Error("failed to fail run", fieldRunID, runID, fieldError, err)
+		slog.ErrorContext(ctx, "failed to fail run", fieldRunID, runID, fieldError, err)
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}
@@ -166,8 +169,9 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		failedRun.Status = domain.RunStateFailed
 		failedRun.Error = req.Error
 		failedRun.FailureReason = domain.FailureReasonJobError
+		failedRun.FinishedAt = &now
 		if cbErr := s.pipelineCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
-			slog.Error("pipeline callback failed", fieldRunID, runID, fieldError, cbErr)
+			slog.ErrorContext(ctx, "pipeline callback failed", fieldRunID, runID, fieldError, cbErr)
 		}
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)
@@ -222,11 +226,8 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 			return nil, huma.Error401Unauthorized("invalid target api key")
 		}
 		targetAPIKey = apiKey
-		if apiKey.RevokedAt != nil {
-			return nil, huma.Error401Unauthorized("target api key has been revoked")
-		}
-		if apiKey.ExpiredAt(s.authNow()) {
-			return nil, huma.Error401Unauthorized("target api key has expired")
+		if apiKey.LifetimeAt(s.authNow()) != domain.KeyLive {
+			return nil, huma.Error401Unauthorized("invalid target api key")
 		}
 		if apiKey.ProjectID != req.ProjectID {
 			return nil, huma.Error403Forbidden("target api key does not belong to the specified project")

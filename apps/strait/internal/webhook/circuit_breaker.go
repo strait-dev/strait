@@ -44,6 +44,8 @@ type syncingBreaker interface {
 	Sync(ctx context.Context, keys []string)
 }
 
+var _ WebhookCircuitBreaker = (*RedisWebhookCircuitBreaker)(nil)
+
 // probingBreaker has a half-open state: an admitted delivery must report how it
 // ended even when that is neither a success nor a failure.
 type probingBreaker interface {

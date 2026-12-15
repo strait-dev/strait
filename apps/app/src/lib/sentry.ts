@@ -1,7 +1,11 @@
 import * as Sentry from "@sentry/tanstackstart-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { AuthUser } from "@/routes/__root";
-import { scrubSentryBreadcrumb, scrubSentryEvent } from "./sentry-scrub";
+import {
+  scrubSentryBreadcrumb,
+  scrubSentryEvent,
+  scrubSentryLog,
+} from "./sentry-scrub";
 
 /**
  * Re-exported Sentry APIs for use across the application.
@@ -54,6 +58,7 @@ export function initializeSentry(router: AnyRouter) {
       sendDefaultPii: false,
       beforeSend: scrubSentryEvent,
       beforeBreadcrumb: scrubSentryBreadcrumb,
+      beforeSendLog: scrubSentryLog,
       integrations: [
         // performance
         Sentry.tanstackRouterBrowserTracingIntegration(router),

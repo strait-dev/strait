@@ -124,33 +124,31 @@ func batchCheckFixture() *batchStartTargetFake {
 	sub := func(id string) domain.PipelineStep { return domain.PipelineStep{SubPipelineID: id} }
 	approval := domain.PipelineStep{StepType: domain.PipelineStepTypeApproval}
 	return &batchStartTargetFake{
-		startTargetsFake: startTargetsFake{
-			jobs: map[string]string{"here": "env-a", "there": "env-b", "nowhere": ""},
-			pipelines: map[string]int{
-				"local": 1, "mixed": 1, "compensates": 1, "nested": 1, "nests-out": 1,
-				"cycle": 1, "no-jobs": 1, "canary": 1, "parent-canary": 1,
-				"gone-job": 1, "rolled-back": 2, "edited-since": 3, "recurses": 2,
-			},
-			steps: map[string]map[int][]domain.PipelineStep{
-				"local":         {1: {job("here"), approval}},
-				"mixed":         {1: {job("here"), job("there")}},
-				"compensates":   {1: {domain.PipelineStep{JobID: "here", CompensationJobID: "there"}}},
-				"nested":        {1: {sub("local")}},
-				"nests-out":     {1: {job("here"), sub("mixed")}},
-				"cycle":         {1: {job("here"), sub("cycle")}},
-				"no-jobs":       {1: {approval}},
-				"canary":        {1: {job("here")}, 2: {job("there")}},
-				"parent-canary": {1: {sub("canary")}},
-				"gone-job":      {1: {job("deleted")}},
-				"rolled-back":   {1: {job("there")}, 2: {job("here")}},
-				"edited-since":  {1: {job("there")}, 3: {job("here")}},
-				"recurses":      {1: {job("here"), sub("recurses")}, 2: {job("there")}},
-			},
-			canaries: map[string]*domain.CanaryDeployment{
-				"canary":       {SourceVersion: 1, TargetVersion: 2, Status: "active"},
-				"rolled-back":  {SourceVersion: 1, TargetVersion: 2, Status: "rolled_back"},
-				"edited-since": {SourceVersion: 1, TargetVersion: 2, Status: "rolled_back"},
-			},
+		jobs: map[string]string{"here": "env-a", "there": "env-b", "nowhere": ""},
+		pipelines: map[string]int{
+			"local": 1, "mixed": 1, "compensates": 1, "nested": 1, "nests-out": 1,
+			"cycle": 1, "no-jobs": 1, "canary": 1, "parent-canary": 1,
+			"gone-job": 1, "rolled-back": 2, "edited-since": 3, "recurses": 2,
+		},
+		steps: map[string]map[int][]domain.PipelineStep{
+			"local":         {1: {job("here"), approval}},
+			"mixed":         {1: {job("here"), job("there")}},
+			"compensates":   {1: {domain.PipelineStep{JobID: "here", CompensationJobID: "there"}}},
+			"nested":        {1: {sub("local")}},
+			"nests-out":     {1: {job("here"), sub("mixed")}},
+			"cycle":         {1: {job("here"), sub("cycle")}},
+			"no-jobs":       {1: {approval}},
+			"canary":        {1: {job("here")}, 2: {job("there")}},
+			"parent-canary": {1: {sub("canary")}},
+			"gone-job":      {1: {job("deleted")}},
+			"rolled-back":   {1: {job("there")}, 2: {job("here")}},
+			"edited-since":  {1: {job("there")}, 3: {job("here")}},
+			"recurses":      {1: {job("here"), sub("recurses")}, 2: {job("there")}},
+		},
+		canaries: map[string]*domain.CanaryDeployment{
+			"canary":       {SourceVersion: 1, TargetVersion: 2, Status: "active"},
+			"rolled-back":  {SourceVersion: 1, TargetVersion: 2, Status: "rolled_back"},
+			"edited-since": {SourceVersion: 1, TargetVersion: 2, Status: "rolled_back"},
 		},
 	}
 }
@@ -224,7 +222,7 @@ func TestCheckPipelineRunsReadsManyWorkflowsInFixedStatements_ACC154(t *testing.
 		steps[id] = map[int][]domain.PipelineStep{1: {{JobID: jobID}}}
 		runs = append(runs, &domain.PipelineRun{PipelineID: id, PipelineVersion: 1})
 	}
-	fake := &batchStartTargetFake{startTargetsFake: startTargetsFake{jobs: jobs, pipelines: workflows, steps: steps}}
+	fake := &batchStartTargetFake{jobs: jobs, pipelines: workflows, steps: steps}
 	scope, err := store.NewProjectScope("proj-1")
 	require.NoError(t, err)
 
@@ -274,7 +272,7 @@ func TestCheckPipelineRunsFallsBackToSingleChecks(t *testing.T) {
 	assert.Positive(t, fake.single.jobs, "the fallback uses the single-run reads")
 
 	broken := &batchStartTargetFake{
-		startTargetsFake: startTargetsFake{err: errors.New("database unavailable")},
+		err: errors.New("database unavailable"),
 	}
 	got = StartTargets{Store: broken}.CheckPipelineRuns(context.Background(), scope, actor, runs[:1])
 	require.Len(t, got, 1)
@@ -285,7 +283,7 @@ func TestCheckPipelineRunsFallsBackToSingleChecks(t *testing.T) {
 func TestCheckPipelineRunsEnvironmentlessActorReadsNothing(t *testing.T) {
 	t.Parallel()
 
-	fake := &batchStartTargetFake{startTargetsFake: startTargetsFake{err: errors.New("must not be read")}}
+	fake := &batchStartTargetFake{err: errors.New("must not be read")}
 	scope, err := store.NewProjectScope("proj-1")
 	require.NoError(t, err)
 	runs := []*domain.PipelineRun{{PipelineID: "local", PipelineVersion: 1}}

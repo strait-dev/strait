@@ -60,6 +60,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 	}
 
 	canceled := 0
+	canceledByProject := make(map[string][]string)
 	selection := s.selectBulkCancelableRuns(ctx, runIDs, runsMap)
 
 	if len(selection.cancelableIDs) > 0 {
@@ -69,6 +70,11 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			return nil, internalError("failed to cancel runs", cancelErr)
 		}
 
+		for _, result := range cancelResults {
+			if run := runsMap[result.ID]; run != nil && run.ProjectID != "" {
+				canceledByProject[run.ProjectID] = append(canceledByProject[run.ProjectID], result.ID)
+			}
+		}
 		canceled = selection.appendStoreResults(cancelResults)
 		s.reportMissedBulkCancels(ctx, &selection, cancelResults)
 
@@ -77,12 +83,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 		s.cancelChildrenOfSelectedRuns(ctx, selection.cancelableIDs, runsMap, now)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelled, "run", "", map[string]any{
-		fieldTotal:   len(req.RunIDs),
-		wordCanceled: canceled,
-		wordSkipped:  selection.skipped,
-		wordFailed:   selection.failed,
-	})
+	s.recordBulkCancelAudit(ctx, len(req.RunIDs), canceled, selection, canceledByProject)
 
 	selection.nameAsSent(runIDs, req.RunIDs)
 
@@ -95,6 +96,27 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			Failed:   selection.failed,
 		},
 	}, nil
+}
+
+func (s *Server) recordBulkCancelAudit(ctx context.Context, requested, canceled int, selection bulkCancelSelection, canceledByProject map[string][]string) {
+	if len(canceledByProject) > 0 {
+		for _, projectID := range slices.Sorted(maps.Keys(canceledByProject)) {
+			projectCanceled := len(canceledByProject[projectID])
+			s.emitAuditEvent(auditContextWithProject(ctx, projectID), domain.AuditActionRunBulkCancelled, "run", "", map[string]any{
+				fieldTotal:   projectCanceled,
+				wordCanceled: projectCanceled,
+				wordSkipped:  0,
+				wordFailed:   0,
+			})
+		}
+		return
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionRunBulkCancelled, "run", "", map[string]any{
+		fieldTotal:   requested,
+		wordCanceled: canceled,
+		wordSkipped:  selection.skipped,
+		wordFailed:   selection.failed,
+	})
 }
 
 // readBulkRuns returns the named runs the caller may see. A call with no project context is an

@@ -36,6 +36,8 @@ type EmailSender struct {
 	fromEmail string
 }
 
+var _ ChannelSender = (*EmailSender)(nil)
+
 // NewEmailSender creates a new EmailSender. It returns an error if the email
 // client is not configured.
 func NewEmailSender(client EmailClient, fromEmail string) (*EmailSender, error) {

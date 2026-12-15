@@ -62,7 +62,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		"new_slug":      clone.Slug,
 	})
 
-	return &CloneJobOutput{Body: clone}, nil
+	return &CloneJobOutput{Body: redactedJob(clone)}, nil
 }
 
 // copyJobDefinition returns a new job that does what source does. It copies the

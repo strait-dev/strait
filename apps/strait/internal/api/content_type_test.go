@@ -56,6 +56,23 @@ func TestRequireJSONContentType(t *testing.T) {
 	}
 }
 
+func TestCLIAuthRequiresJSONNegotiation(t *testing.T) {
+	t.Parallel()
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+
+	contentType := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", strings.NewReader("<x/>"))
+	contentType.Header.Set("Content-Type", "text/xml")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, contentType)
+	assert.Equal(t, http.StatusUnsupportedMediaType, w.Code)
+
+	accept := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/cli/auth/device-code", nil)
+	accept.Header.Set("Accept", "text/html")
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, accept)
+	assert.Equal(t, http.StatusNotAcceptable, w.Code)
+}
+
 func FuzzRequireJSONContentType(f *testing.F) {
 	f.Add("application/json")
 	f.Add("text/xml")

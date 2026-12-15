@@ -122,6 +122,7 @@ func (q *PgQueQueue) enqueueInOneStatement(ctx context.Context, run *domain.JobR
 	}
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.Enqueue")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	insert, err := prepareRunEnqueue(run)
 	if err != nil {
@@ -163,10 +164,11 @@ func (q *PgQueQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain
 	return err
 }
 
-func (q *PgQueQueue) enqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
+func (q *PgQueQueue) enqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) (err error) {
 	ready := normalizePgQueEnqueueStatus(run)
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueInTx")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	insert, err := prepareRunEnqueue(run)
 	if err != nil {
@@ -342,6 +344,7 @@ func (q *PgQueQueue) enqueueBatchOnTx(ctx context.Context, tx store.DBTX, runs [
 func (q *PgQueQueue) CreateRunsInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun, throttled bool) (heldBy []string, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.CreateRunsInTx")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	if len(runs) == 0 {
 		return nil, nil

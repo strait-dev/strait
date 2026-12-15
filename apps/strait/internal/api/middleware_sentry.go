@@ -153,11 +153,11 @@ func applyHTTPSentryHTTPTags(scope *sentry.Scope, r *http.Request, meta sentryHT
 		Region:    meta.region,
 		Version:   meta.version,
 	})
-	telemetry.SetSentryTag(scope, telemetry.TagMethod, r.Method)
+	telemetry.SetSentryTag(scope, telemetry.TagMethod, normalizeRequestMethod(r.Method))
 	if route != "" {
 		telemetry.SetSentryTag(scope, telemetry.TagRoute, route)
-	} else if r.URL != nil {
-		telemetry.SetSentryTag(scope, telemetry.TagRoute, r.URL.Path)
+	} else {
+		telemetry.SetSentryTag(scope, telemetry.TagRoute, unmatchedRoute)
 	}
 	if requestID != "" {
 		telemetry.SetSentryTag(scope, telemetry.TagRequestID, requestID)
@@ -168,6 +168,51 @@ func applyHTTPSentryHTTPTags(scope *sentry.Scope, r *http.Request, meta sentryHT
 			telemetry.SetSentryTag(scope, telemetry.TagSpanID, spanID)
 		}
 	}
+}
+
+func sentryHTTPContextTags(r *http.Request, meta sentryHTTPMetadata) map[telemetry.SentryTag]string {
+	ctx := r.Context()
+	tags := telemetry.RequiredSentryTags(
+		telemetry.SubsystemAPI,
+		meta.mode,
+		meta.region,
+		meta.version,
+	)
+	tags[telemetry.TagMethod] = normalizeRequestMethod(r.Method)
+	if route := chiRoutePattern(r); route != "" {
+		tags[telemetry.TagRoute] = route
+	} else {
+		tags[telemetry.TagRoute] = unmatchedRoute
+	}
+	requestID := requestIDFromContext(ctx)
+	if requestID != "" {
+		tags[telemetry.TagRequestID] = requestID
+	}
+	if traceID, spanID := otelTraceIDs(ctx); traceID != "" {
+		tags[telemetry.TagTraceID] = traceID
+		if spanID != "" {
+			tags[telemetry.TagSpanID] = spanID
+		}
+	}
+	if projectID := projectIDFromContext(ctx); projectID != "" {
+		tags[telemetry.TagProjectID] = projectID
+	}
+	if orgID := orgIDFromContext(ctx); orgID != "" {
+		tags[telemetry.TagOrgID] = orgID
+	}
+	if environmentID := environmentIDFromContext(ctx); environmentID != "" {
+		tags[telemetry.TagEnvironmentID] = environmentID
+	}
+	if runID, _ := ctx.Value(ctxRunIDKey).(string); runID != "" {
+		tags[telemetry.TagRunID] = runID
+	}
+	if actorID := actorFromContext(ctx); actorID != "" {
+		tags[telemetry.TagActorID] = actorID
+		if actorType := actorTypeFromContext(ctx); actorType != "" {
+			tags[telemetry.TagActorType] = actorType
+		}
+	}
+	return tags
 }
 
 // applyHTTPSentryAuthTags adds the caller and project tags that may become

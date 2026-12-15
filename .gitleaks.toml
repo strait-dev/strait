@@ -15,12 +15,9 @@ paths = [
     '''test/''',
     '''testdata/''',
     '''loadtest/''',
-    '''scripts/''',
+    '''internal/crash/''',
     '''\.env\.example$''',
-    '''docker-compose.*\.yml$''',
     '''Makefile$''',
-    '''\.github/workflows/''',
-    '''apps/app/src/hooks/api/''',
     # Generated JS bundles embedded in the Go binary. These files are produced by
     # the build pipeline and contain third-party library Symbol keys (e.g.
     # "effect/ScheduleInterval") that gitleaks misidentifies as API keys due to
@@ -36,8 +33,11 @@ regexes = [
     '''e2e-internal-secret''',
     '''e2e-jwt-signing-key''',
     '''ci-jwt-key''',
-    '''strait_[a-f0-9]{6,}''',
-    '''whsec_[a-z0-9]+''',
+    '''Y2ktbG9hZHRlc3QtZW5jcnlwdGlvbi1rZXktMzJieSE=''',
+    '''Y2ktZTJlLWVuY3J5cHRpb24ta2V5LTMyLWJ5dGVzISE=''',
+    '''e2e-better-auth-secret-for-testing-only''',
+    '''0123456789abcdef0123456789abcdef''',
+    '''abcdef0123456789abcdef0123456789''',
     '''owasp-test-''',
     '''loadtest-secret''',
     '''dump-openapi''',

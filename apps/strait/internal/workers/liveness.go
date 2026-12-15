@@ -211,6 +211,7 @@ func (l *workerLiveness) writeRows(ctx context.Context, due []livenessWrite, now
 			LeaseExpiresAt: time.Unix(0, d.heartbeat).Add(l.lease),
 			Seen:           d.seen,
 			SlotsCarried:   int(d.worker.carried),
+			APIKeyID:       d.worker.APIKeyID,
 			Registrations:  names,
 		}
 	}
@@ -408,5 +409,6 @@ func workerRow(w ConnectedWorker, gatewayID string) *domain.Worker {
 		Status:          domain.WorkerStatus(w.Status),
 		GatewayID:       gatewayID,
 		RegistrationID:  w.registration,
+		APIKeyID:        w.APIKeyID,
 	}
 }

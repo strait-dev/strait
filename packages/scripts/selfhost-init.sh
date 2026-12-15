@@ -36,6 +36,34 @@ if [ -f "$ENV_FILE" ]; then
             echo "Added $name to $ENV_FILE"
         fi
     done
+
+    # A file from an older release may predate SECRET_ENCRYPTION_KEY and used the
+    # public compose fallback. Keep that key only as a decryption fallback for
+    # data already written, then generate a unique key for new writes.
+    if ! grep -q "^SECRET_ENCRYPTION_KEY=" "$ENV_FILE"; then
+        if grep -q "^ENCRYPTION_KEY_OLD=" "$ENV_FILE"; then
+            echo "Error: $ENV_FILE has ENCRYPTION_KEY_OLD but no SECRET_ENCRYPTION_KEY." >&2
+            echo "Set SECRET_ENCRYPTION_KEY and append abcdef0123456789abcdef0123456789 to ENCRYPTION_KEY_OLD." >&2
+            exit 1
+        fi
+        printf '\nSECRET_ENCRYPTION_KEY=%s\n' "$(gen_base64)" >> "$ENV_FILE"
+        printf 'ENCRYPTION_KEY_OLD=abcdef0123456789abcdef0123456789\n' >> "$ENV_FILE"
+        echo "Added SECRET_ENCRYPTION_KEY and legacy ENCRYPTION_KEY_OLD to $ENV_FILE"
+    fi
+
+    if ! grep -q "^BETTER_AUTH_SECRET=" "$ENV_FILE"; then
+        printf '\nBETTER_AUTH_SECRET=%s\n' "$(gen_hex)" >> "$ENV_FILE"
+        echo "Added BETTER_AUTH_SECRET to $ENV_FILE"
+    fi
+
+    for name in INTERNAL_SECRET JWT_SIGNING_KEY ENCRYPTION_KEY POSTGRES_PASSWORD; do
+        if ! grep -q "^${name}=" "$ENV_FILE"; then
+            echo "Error: $ENV_FILE is missing $name." >&2
+            echo "Set $name to the value this installation already uses, or run with --reset to recreate the stack." >&2
+            exit 1
+        fi
+    done
+
     echo "Secrets already exist at $ENV_FILE (use --reset to regenerate)."
     echo ""
     echo "Start Strait:"

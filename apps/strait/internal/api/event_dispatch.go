@@ -123,7 +123,7 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 	window := eventDispatchDedupeWindow
 	dedupeKey := req.DedupeKey
 	if dedupeKey == "" && replayKey != "" {
-		dedupeKey, window = eventDispatchSignatureKeyName+replayKey, eventSourceSignatureReplayTTL
+		dedupeKey, window = eventDispatchSignatureKeyName+replayKey, eventSourceReplayTTL(source.SignatureAlgorithm)
 	}
 
 	d := &eventDispatch{

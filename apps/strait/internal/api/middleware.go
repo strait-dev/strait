@@ -72,6 +72,10 @@ const attrRequestID = "strait.request_id"
 const (
 	auditUserAgentMaxBytes        = 2048
 	successRequestLogSampleModulo = 100
+	requestLogMaxPathBytes        = 1024
+	requestLogMaxQueryBytes       = 2048
+	requestLogMaxUserAgentBytes   = 512
+	requestLogMaxMethodBytes      = 32
 )
 
 // apiVersion is the current API version returned in response headers.
@@ -141,7 +145,9 @@ func lacksJSONContentType(r *http.Request) bool {
 	}
 	ct := r.Header.Get("Content-Type")
 	if ct == "" {
-		return r.ContentLength > 0
+		// A chunked request has ContentLength -1, so a missing Content-Type must
+		// not pass as a bodyless request.
+		return r.ContentLength != 0
 	}
 	mt, _, _ := strings.Cut(ct, ";")
 	return strings.TrimSpace(mt) != mediaTypeJSON
@@ -161,7 +167,7 @@ func realIP(r *http.Request, trustedProxies []net.IPNet) string {
 	if len(trustedProxies) == 0 {
 		return remote
 	}
-	xff := r.Header.Get("X-Forwarded-For")
+	xff := strings.Join(r.Header.Values("X-Forwarded-For"), ", ")
 	if xff == "" {
 		return remote
 	}
@@ -181,6 +187,11 @@ func realIP(r *http.Request, trustedProxies []net.IPNet) string {
 		candidate := strings.TrimSpace(raw)
 		if candidate == "" {
 			continue
+		}
+		if net.ParseIP(candidate) == nil {
+			// A malformed hop cannot name a client. Fall back to the peer
+			// instead of trusting an earlier, attacker-supplied line.
+			return remote
 		}
 		if ipInNets(candidate, trustedProxies) {
 			continue
@@ -366,6 +377,36 @@ func traceIDFromContext(ctx context.Context) string {
 	return ""
 }
 
+const requestIDMaxLength = 128
+
+// sanitizeRequestID drops a client-supplied request id that is too long or
+// carries characters outside the bounded correlation-id alphabet, so chi
+// generates a fresh server id instead.
+func sanitizeRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if raw := r.Header.Get(chimw.RequestIDHeader); raw != "" && !validRequestID(raw) {
+			r.Header.Del(chimw.RequestIDHeader)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func validRequestID(id string) bool {
+	if id == "" || len(id) > requestIDMaxLength {
+		return false
+	}
+	for i := range len(id) {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '.', c == '_', c == ':', c == '/', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // attachAuditContext middleware stamps the request context with the
 // forensic metadata (remote IP, user agent, request ID, trace ID) that
 // audit events will later record. Installed early in the middleware
@@ -530,7 +571,7 @@ func (s *Server) apiKeyAuth(next http.Handler) http.Handler {
 			ctx, cancel := context.WithTimeout(touchCtx, 2*time.Second)
 			defer cancel()
 			if err := s.apiKeyStore().TouchAPIKeyLastUsed(ctx, apiKey.ID); err != nil {
-				slog.Error("failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
+				slog.ErrorContext(ctx, "failed to touch api key last used", "key_id", apiKey.ID, fieldError, err)
 			}
 		})
 
@@ -635,7 +676,7 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 		claims, err := s.oidcVerifier.verifyContext(r.Context(), token)
 		if errors.Is(err, access.ErrUnavailable) {
 			// The issuer's keys could not be fetched: not the caller's failure.
-			slog.Warn("oidc signing keys unavailable", fieldError, err)
+			slog.WarnContext(r.Context(), "oidc signing keys unavailable", fieldError, err)
 			recordAuthDecision(r.Context(), "oidc", fieldFailure)
 			respondAccessError(w, r, err)
 			return
@@ -661,18 +702,23 @@ func (s *Server) oidcAuth(next http.Handler) http.Handler {
 				respondError(w, r, http.StatusServiceUnavailable, "service unavailable")
 				return
 			}
-			hasAccess, accessErr := s.roleStore().UserHasProjectAccess(ctx, claims.Subject, projectID)
+			// Authentication runs before serveAuthenticated applies the final
+			// request scope. The role and machine-mapping lookups need the
+			// project scope now so forced RLS can see their rows.
+			projectCtx := store.ProjectScopedContext(ctx, projectID)
+			projectCtx = context.WithValue(projectCtx, ctxProjectIDKey, projectID)
+			hasAccess, accessErr := s.roleStore().UserHasProjectAccess(projectCtx, claims.Subject, projectID)
 			if accessErr != nil {
-				slog.Warn("failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
+				slog.WarnContext(r.Context(), "failed to check project access", "user", claims.Subject, "project", projectID, fieldError, accessErr)
 				respondError(w, r, http.StatusForbidden, "unable to verify project access")
 				return
 			}
 			if !hasAccess {
 				// No project role: this is a machine, if the project maps it.
-				s.serveMachine(next, w, r.WithContext(ctx), token, claims, projectID)
+				s.serveMachine(next, w, r.WithContext(projectCtx), token, claims, projectID)
 				return
 			}
-			ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
+			ctx = projectCtx
 		}
 
 		s.syncKnownActor(ctx, claims.Subject, claims.Email, claims.Name)
@@ -695,7 +741,7 @@ func (s *Server) serveMachine(next http.Handler, w http.ResponseWriter, r *http.
 	}, projectID)
 	if err != nil {
 		if errors.Is(err, access.ErrUnavailable) {
-			slog.Warn("failed to read claim mappings", "project", projectID, fieldError, err)
+			slog.WarnContext(r.Context(), "failed to read claim mappings", "project", projectID, fieldError, err)
 		}
 		respondAccessError(w, r, err)
 		return
@@ -780,6 +826,8 @@ func internalSecretFromRequest(r *http.Request) string {
 
 // requestLogger logs structured request/response information including
 // method, path, query parameters, status, timing, and client metadata.
+//
+//nolint:maintidx // request logging keeps the status, health and query rules together.
 func (s *Server) requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -791,24 +839,33 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 
 		status := ww.Status()
 		requestID := chimw.GetReqID(r.Context())
-		if !shouldLogRequest(status, requestID) {
+		if status < http.StatusBadRequest && isOperationalHealthPath(r.URL.Path) {
+			return
+		}
+		if !s.shouldLogRequest(status) {
 			return
 		}
 
+		route := chiRoutePattern(r)
+		if route == "" {
+			route = unmatchedRoute
+		}
 		attrs := []slog.Attr{
-			slog.String(fieldMethod, r.Method),
-			slog.String(fieldPath, r.URL.Path),
+			slog.String(fieldMethod, boundedLogString(r.Method, requestLogMaxMethodBytes)),
+			slog.String(fieldPath, boundedLogString(r.URL.Path, requestLogMaxPathBytes)),
+			slog.String("route", route),
 			slog.Int(fieldStatus, ww.Status()),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 			slog.Int("bytes", ww.BytesWritten()),
 			slog.String("remote_addr", r.RemoteAddr),
-			slog.String("user_agent", r.UserAgent()),
+			slog.String("client_ip", clientIPFromRequest(r, s.trustedProxies)),
+			slog.String("user_agent", boundedLogString(r.UserAgent(), requestLogMaxUserAgentBytes)),
 			slog.String(fieldRequestID, requestID),
 		}
 
 		// Include sanitized query parameters (omit auth-related keys).
 		if rawQuery := r.URL.RawQuery; rawQuery != "" {
-			attrs = append(attrs, slog.Any("query", sanitizeQuery(r.URL.Query())))
+			attrs = append(attrs, slog.Any("query", boundedLogString(sanitizeQuery(r.URL.Query()), requestLogMaxQueryBytes)))
 		}
 
 		// Include Content-Length when present (useful for POST/PUT sizing).
@@ -828,30 +885,25 @@ func (s *Server) requestLogger(next http.Handler) http.Handler {
 	})
 }
 
-func shouldLogRequest(status int, requestID string) bool {
+// shouldLogRequest samples successful requests by a server-side counter, so a
+// caller-chosen X-Request-Id cannot force its own requests into the log.
+func (s *Server) shouldLogRequest(status int) bool {
 	if status >= http.StatusBadRequest {
 		return true
 	}
 	if successRequestLogSampleModulo <= 1 {
 		return true
 	}
-	if requestID == "" {
-		return false
-	}
-	return fnv32aString(requestID)%successRequestLogSampleModulo == 0
+	return s.successLogCounter.Add(1)%uint64(successRequestLogSampleModulo) == 0
 }
 
-func fnv32aString(s string) uint32 {
-	const (
-		offset32 = 2166136261
-		prime32  = 16777619
-	)
-	h := uint32(offset32)
-	for i := range len(s) {
-		h ^= uint32(s[i])
-		h *= prime32
+// boundedLogString keeps attacker-controlled request metadata from amplifying
+// log volume through a single request.
+func boundedLogString(value string, maxBytes int) string {
+	if len(value) <= maxBytes {
+		return value
 	}
-	return h
+	return value[:maxBytes] + "..."
 }
 
 func (s *Server) requestMetrics(next http.Handler) http.Handler {
@@ -872,8 +924,8 @@ func (s *Server) requestMetrics(next http.Handler) http.Handler {
 			status = ww.Status()
 		}
 		duration := time.Since(start).Seconds()
-		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, statusMetricOption(status)) //nolint:contextcheck // the request is over; its metrics are recorded either way.
-		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                     //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPRequestDuration.Record(context.Background(), duration, requestMetricOption(r, status)) //nolint:contextcheck // the request is over; its metrics are recorded either way.
+		s.metrics.HTTPInflightRequests.Add(context.Background(), -1)                                         //nolint:contextcheck // the request is over; its metrics are recorded either way.
 	})
 }
 

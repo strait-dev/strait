@@ -33,6 +33,8 @@ func uniqueIDs(ids []string) []string {
 
 // GetPipelinesByIDsScoped reads the pipelines of the project that exist among
 // ids, keyed by ID. Duplicate, empty and unknown IDs have no entry.
+//
+//nolint:dupl // the pipeline and job id reads share one query shape and scan adapter.
 func (q *Queries) GetPipelinesByIDsScoped(ctx context.Context, scope ProjectScope, ids []string) (map[string]*domain.Pipeline, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipelinesByIDsScoped")
 	defer span.End()
@@ -67,6 +69,8 @@ func (q *Queries) GetPipelinesByIDsScoped(ctx context.Context, scope ProjectScop
 
 // GetJobsByIDsScoped reads the jobs of the project that exist among ids, keyed
 // by ID. Duplicate, empty and unknown IDs have no entry.
+//
+//nolint:dupl // the pipeline and job id reads share one query shape and scan adapter.
 func (q *Queries) GetJobsByIDsScoped(ctx context.Context, scope ProjectScope, ids []string) (map[string]*domain.Job, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetJobsByIDsScoped")
 	defer span.End()
@@ -101,6 +105,8 @@ func (q *Queries) GetJobsByIDsScoped(ctx context.Context, scope ProjectScope, id
 
 // ListStepsByPipelineVersionsScoped reads the steps of several versions of
 // pipelines of the project in one statement, keyed by pipeline and version.
+//
+//nolint:maintidx // one batched document read with per-version scanning.
 func (q *Queries) ListStepsByPipelineVersionsScoped(ctx context.Context, scope ProjectScope, refs []PipelineVersionRef) (map[PipelineVersionRef][]domain.PipelineStep, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepsByPipelineVersionsScoped")
 	defer span.End()
@@ -243,4 +249,3 @@ func (q *Queries) getPipelineRunsByIDs(ctx context.Context, spanName, projectID 
 	}
 	return runs, nil
 }
-

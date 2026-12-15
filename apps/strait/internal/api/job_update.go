@@ -68,7 +68,6 @@ type UpdateJobOutput struct {
 	Body *domain.Job
 }
 
-//nolint:cyclop,gocyclo // update field checks and persistence stay in handler order
 func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*UpdateJobOutput, error) {
 	req := input.Body
 	if err := validateUpdateJobRequestFields(req); err != nil {
@@ -111,7 +110,7 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 		return nil, err
 	}
 
-	return &UpdateJobOutput{Body: job}, nil
+	return &UpdateJobOutput{Body: redactedJob(job)}, nil
 }
 
 func (s *Server) applyJobBasicUpdate(job *domain.Job, req UpdateJobRequest) error {

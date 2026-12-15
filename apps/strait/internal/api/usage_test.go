@@ -905,6 +905,22 @@ func TestExportUsage_CSV_ExplicitFormat(t *testing.T) {
 	assert.Equal(t, "attachment; filename=usage_org-1.csv", w.Header().Get("Content-Disposition"))
 }
 
+func TestExportUsage_ContentDispositionStripsHeaderCharacters(t *testing.T) {
+	t.Parallel()
+
+	srv := newUsageTestServer(t, &APIStoreMock{}, &mockCostService{})
+	req := authedRequest(http.MethodGet,
+		"/v1/usage/export?org_id=org%22%3Bfilename%3Devil%0D%0AX-Test%3A1&from=2026-01-01&to=2026-01-31", "")
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	got := w.Header().Get("Content-Disposition")
+	assert.NotContains(t, got, `"`)
+	assert.NotContains(t, got, "\r")
+	assert.NotContains(t, got, "\n")
+	assert.Equal(t, "attachment; filename=usage_org__filename_evil__X-Test_1.csv", got)
+}
+
 func TestExportUsage_MissingOrgID(t *testing.T) {
 	t.Parallel()
 

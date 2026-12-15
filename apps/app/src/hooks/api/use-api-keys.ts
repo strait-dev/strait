@@ -12,10 +12,7 @@ import { getPostHog } from "@/lib/analytics";
 import { apiPath } from "@/lib/api-client.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 const allowedApiKeyScopes = new Set([
   "jobs:read",
@@ -44,7 +41,7 @@ const fetchApiKeys = createServerFn({ method: "GET" })
   .inputValidator((data: ListParams) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "api-keys:manage");
     return await runWithSentryReport(
       apiEffect<PaginatedResponse<APIKey>>("/v1/api-keys", {
         params: { limit: data.limit, cursor: data.cursor },
@@ -58,7 +55,10 @@ const createApiKeyFn = createServerFn({ method: "POST" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    const projectId = await requireActiveProjectAdmin(context);
+    const projectId = await requireActiveProjectScope(
+      context,
+      "api-keys:manage"
+    );
     validateApiKeyScopes(data.scopes);
     return await runWithSentryReport(
       apiEffect<APIKey & { key: string }>("/v1/api-keys", {
@@ -77,7 +77,7 @@ const revokeApiKeyFn = createServerFn({ method: "POST" })
   .inputValidator((data: { keyId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "api-keys:manage");
     return await runWithSentryReport(
       apiEffect<void>(apiPath`/v1/api-keys/${data.keyId}`, {
         method: "DELETE",

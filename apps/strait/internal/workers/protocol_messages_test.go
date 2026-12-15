@@ -467,6 +467,7 @@ func TestWorkerMessageRoundTrip(t *testing.T) {
 			require.Error(t, validateWorkerMessage(resultMessage(bad), now))
 		}
 		require.NoError(t, validateWorkerMessage(resultMessage(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1}), now))
+		require.Error(t, validateWorkerMessage(resultMessage(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: "made-up"}), now))
 	})
 }
 

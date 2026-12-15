@@ -17,6 +17,9 @@ type PaginatedResponse struct {
 // paginatedResult builds a PaginatedResponse from a slice that was fetched with limit+1.
 // If len(items) > limit, the extra item is trimmed and next_cursor is set.
 func paginatedResult[T any](items []T, limit int, cursorFn func(T) string) PaginatedResponse {
+	if items == nil {
+		items = []T{}
+	}
 	if len(items) > limit {
 		items = items[:limit]
 		last := items[limit-1]

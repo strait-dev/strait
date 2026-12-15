@@ -97,7 +97,10 @@ func (s *Server) handleListPipelineVersionSteps(ctx context.Context, input *List
 	if err != nil {
 		return nil, internalError("failed to list pipeline version steps", err)
 	}
-	return &ListPipelineVersionStepsOutput{Body: steps}, nil
+	if err := s.requireStepsEnvironment(ctx, steps); err != nil {
+		return nil, err
+	}
+	return &ListPipelineVersionStepsOutput{Body: redactedPipelineSteps(steps)}, nil
 }
 
 type PipelineVersionDiffInput struct {
@@ -121,6 +124,12 @@ func (s *Server) handlePipelineVersionDiff(ctx context.Context, input *PipelineV
 	}
 	fromSteps, toSteps, err := s.diffedVersionSteps(ctx, scope, input)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requireStepsEnvironment(ctx, fromSteps); err != nil {
+		return nil, err
+	}
+	if err := s.requireStepsEnvironment(ctx, toSteps); err != nil {
 		return nil, err
 	}
 	fromRefs, toRefs := stepRefSet(fromSteps), stepRefSet(toSteps)

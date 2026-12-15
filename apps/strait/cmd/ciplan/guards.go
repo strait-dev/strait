@@ -29,8 +29,8 @@ var sourceGuards = []guard{
 	{dir: "cmd/ciplan"},
 	{dir: "cmd/protocompat", tests: []string{"TestCommittedPagesAreCurrent", "TestRunWritesWhatIsStale"}},
 	{dir: "cmd/strait", tests: []string{
-		"TestComposeRuntimeContract", "TestDevComposeRunsTheServerAsTheAppRole_CFG070", "TestWRK220_SelfhostSplitProfile",
-		"TestMigrateCreateNumbersAfterTheEmbeddedHistory",
+		"TestComposeRuntimeContract", "TestComposeGRPCDefaultsRefusePublicPlaintext", "TestDevComposeRunsTheServerAsTheAppRole_CFG070",
+		"TestWRK220_SelfhostSplitProfile", "TestMigrateCreateNumbersAfterTheEmbeddedHistory",
 	}},
 	{dir: "internal/api", tests: []string{
 		"TestAuditSchemaGeneratedIsFresh", "TestDocsRequestExamplesMatchRuntimeOpenAPI_REST147",
@@ -83,8 +83,8 @@ var sourceGuards = []guard{
 		"TestGrafanaProvisioningFiles", "TestGrafanaSmokeScriptSyntax", "TestMetricIDLabels",
 		"TestMetricsPolicy_HistogramSuffixes", "TestMetricsPolicy_NamingConvention_OBS021",
 		"TestPrometheusRules_MetricsExist_OBS044", "TestPrometheusRules_PoolSheddingComparesRefusalsWithRequests_OBS108",
-		"TestPrometheusRules_Promtool", "TestPrometheusRules_RecordingRulesPresent", "TestPrometheusRules_Shape",
-		"TestQueueDepthQueries", "TestSecuritySpanAttributes",
+		"TestPackagesMonitoringMetricsAreRegistered", "TestPrometheusRules_Promtool", "TestPrometheusRules_RecordingRulesPresent",
+		"TestPrometheusRules_Shape", "TestQueueDepthQueries", "TestSecuritySpanAttributes",
 	}},
 	{dir: "internal/webhook", tests: []string{"TestSecurityConstantTimeCompare", "TestSecurityOutboundSignature"}},
 }

@@ -20,6 +20,8 @@ const endpointOverrideVariable = "ENDPOINT_URL"
 // endpoint. An override that is there but cannot be opened fails the dispatch, so
 // no run goes to an endpoint it was moved away from. Other variables are not
 // opened: the dispatch does not use them.
+//
+//nolint:maintidx // the override read, refusal and guard checks stay in one path.
 func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *domain.JobRun, job *domain.Job) error {
 	if job.EnvironmentID == "" {
 		return nil
@@ -42,7 +44,10 @@ func (e *Executor) applyEnvironmentEndpointOverride(ctx context.Context, run *do
 	if override == "" {
 		return nil
 	}
-	if err := e.endpointGuard.ValidateWritten(override); err != nil {
+	if err := e.endpointGuard.ValidateWrittenWithPortList(override); err != nil || (e.endpointRequireTLS && !httputil.URLIsHTTPS(override)) {
+		if err == nil {
+			err = errors.New("URL must use https")
+		}
 		e.logger.Warn("environment ENDPOINT_URL failed SSRF validation",
 			"run_id", run.ID,
 			"environment_id", job.EnvironmentID,

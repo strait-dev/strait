@@ -83,7 +83,7 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 	for i, failure := range failures {
 		if failure == nil {
 			s.enqueueJobMetadata(jobs[i])
-			resp.Created = append(resp.Created, *jobs[i])
+			resp.Created = append(resp.Created, *redactedJob(jobs[i]))
 			continue
 		}
 		if failure.status < http.StatusInternalServerError {

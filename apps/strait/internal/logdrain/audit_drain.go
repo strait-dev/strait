@@ -46,21 +46,21 @@ const (
 )
 
 const (
-	defaultSIEMFlushInterval time.Duration = 10_000_000_000
-	siemShutdownTimeout      time.Duration = 5_000_000_000
+	defaultSIEMFlushInterval time.Duration = 10 * time.Second
+	siemShutdownTimeout      time.Duration = 5 * time.Second
 	// siemAbortGrace is how long Stop waits for the run loop to leave after it
 	// cut the in-flight forward. The cut ends the HTTP request at once, so the
 	// loop only has to move what is queued to the sub-DLQ.
-	siemAbortGrace time.Duration = 500_000_000
+	siemAbortGrace time.Duration = 500 * time.Millisecond
 )
 
 // Tunables exposed as vars (not consts) so tests can shrink timings.
 var (
-	siemRetryInitialBackoff time.Duration = 100_000_000
-	siemRetryMaxBackoff     time.Duration = 1_600_000_000
-	siemRetryBackoffFactor                = 4.0
-	siemBreakerOpenDuration time.Duration = 30_000_000_000
-	newAuditSIEMTransport                 = httputil.NewExternalTransport
+	siemRetryInitialBackoff = 100 * time.Millisecond
+	siemRetryMaxBackoff     = 1600 * time.Millisecond
+	siemRetryBackoffFactor  = 4.0
+	siemBreakerOpenDuration = 30 * time.Second
+	newAuditSIEMTransport   = httputil.NewExternalTransport
 )
 
 // errRequestConstruct wraps failures to build the outbound HTTP request

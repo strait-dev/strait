@@ -119,7 +119,7 @@ func (s *Server) refuseSession(w http.ResponseWriter, r *http.Request, err error
 		decision = authOutcomeThrottled
 		recordAuthRateLimitThrottled(r.Context(), "session")
 	case errors.Is(err, access.ErrUnavailable):
-		slog.Warn("session authentication unavailable", fieldError, err)
+		slog.WarnContext(r.Context(), "session authentication unavailable", fieldError, err)
 	}
 	recordAuthDecision(r.Context(), "session", decision)
 	respondAccessError(w, r, err)
@@ -146,7 +146,7 @@ func (s *Server) syncKnownActor(ctx context.Context, actorID, email, name string
 		syncCtx2, cancel := context.WithTimeout(syncCtx, 2*time.Second)
 		defer cancel()
 		if err := s.actorSyncer.UpsertKnownActor(syncCtx2, actorID, email, name); err != nil {
-			slog.Warn("failed to sync actor", "actor_id", actorID, fieldError, err)
+			slog.WarnContext(syncCtx2, "failed to sync actor", "actor_id", actorID, fieldError, err)
 			return
 		}
 		synced = true

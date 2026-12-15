@@ -127,6 +127,7 @@ func (s *Server) handleBulkReplayPipelineRuns(ctx context.Context, input *BulkRe
 
 	results := make([]replayResult, len(req.PipelineRunIDs))
 	replayed := 0
+	runIDsByProject := make(map[string][]string)
 
 	for _, i := range order {
 		wrID := req.PipelineRunIDs[i]
@@ -142,13 +143,12 @@ func (s *Server) handleBulkReplayPipelineRuns(ctx context.Context, input *BulkRe
 		}
 		results[i] = replayResult{OriginalRunID: wrID, NewRunID: newRun.ID, Status: fieldReplayed} //nolint:nilaway // a nil failure means the replay returned a run
 		replayed++
+		if newRun.ProjectID != "" {
+			runIDsByProject[newRun.ProjectID] = append(runIDsByProject[newRun.ProjectID], wrID)
+		}
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionPipelineRunBulkReplayed, "pipeline_run", "", map[string]any{
-		fieldCount:          replayed,
-		fieldTotal:          len(req.PipelineRunIDs),
-		fieldPipelineRunIDs: req.PipelineRunIDs,
-	})
+	s.recordBulkReplayAudit(ctx, domain.AuditActionPipelineRunBulkReplayed, "pipeline_run", fieldPipelineRunIDs, req.PipelineRunIDs, replayed, runIDsByProject)
 
 	return &BulkReplayPipelineRunsOutput{Body: map[string]any{fieldResults: results, fieldTotal: len(req.PipelineRunIDs), fieldReplayed: replayed}}, nil
 }

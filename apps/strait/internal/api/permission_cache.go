@@ -204,7 +204,10 @@ func (c *permissionCache) InvalidateWithVersionContext(ctx context.Context, proj
 	}
 	key := c.key(projectID, userID)
 	if c.shared() && c.barShared(ctx, key, version) == nil {
-		_ = c.bus.PublishInvalidate(ctx, permissionClearedNamespace, key, version)
+		if err := c.bus.PublishInvalidate(ctx, permissionClearedNamespace, key, version); err != nil {
+			slog.Warn("permission cache: cleared entry broadcast failed; the barrier stays for readers",
+				fieldProjectID, projectID, fieldUserID, userID, fieldError, err)
+		}
 		c.untrackProjectKey(ctx, projectID, key)
 		return
 	}
@@ -255,7 +258,10 @@ func (c *permissionCache) InvalidateProject(ctx context.Context, projectID strin
 		}
 	}
 	c.forgetProject(ctx, projectID)
-	_ = c.bus.PublishInvalidate(ctx, namespace, projectID, version)
+	if err := c.bus.PublishInvalidate(ctx, namespace, projectID, version); err != nil {
+		slog.Error("permission cache: project invalidation broadcast failed",
+			fieldProjectID, projectID, fieldError, err)
+	}
 }
 
 func (c *permissionCache) cacheEnabled() bool {

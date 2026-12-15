@@ -11,6 +11,7 @@ import { Spinner } from "@strait/ui/components/spinner";
 import { toast } from "@strait/ui/components/toast";
 import { useState } from "react";
 import { authClient } from "@/lib/auth-client";
+import { safeRedirectPath } from "@/lib/auth-search-schema";
 import { captureSentryAuthError } from "@/lib/sentry";
 
 type TwoFactorFormProps = {
@@ -50,7 +51,7 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
         return;
       }
 
-      window.location.href = redirectTo ?? "/app";
+      window.location.href = safeRedirectPath(redirectTo) ?? "/app";
     } catch (error) {
       captureSentryAuthError(error, {
         operation: "2fa-verify",
@@ -86,7 +87,7 @@ const TwoFactorForm = ({ redirectTo, disabled }: TwoFactorFormProps) => {
         return;
       }
 
-      window.location.href = redirectTo ?? "/app";
+      window.location.href = safeRedirectPath(redirectTo) ?? "/app";
     } catch (error) {
       captureSentryAuthError(error, {
         operation: "2fa-verify",

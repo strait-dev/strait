@@ -224,6 +224,23 @@ func TestSecurityInboundSignatures(t *testing.T) {
 				assert.Equal(t, 1, h.dispatched(), "the replayed event must not dispatch again")
 			})
 
+			if algo.name == "stripe-v1" {
+				t.Run("SEC-055 mutating a valid stripe header does not bypass replay protection", func(t *testing.T) {
+					t.Parallel()
+
+					h := newSecSigHarness(t, src, true)
+					sig := algo.sign(secSigSecret, secSigPayload, time.Now())
+					mutated := sig + ",v1=0000000000000000000000000000000000000000000000000000000000000000"
+
+					first := h.dispatch(algo.header, sig, secSigPayload)
+					second := h.dispatch(algo.header, mutated, secSigPayload)
+
+					assert.Equal(t, http.StatusOK, first.Code, first.Body.String())
+					assert.Equal(t, http.StatusUnauthorized, second.Code, second.Body.String())
+					assert.Equal(t, 1, h.dispatched(), "a mutated replay of the same signed event must not dispatch again")
+				})
+			}
+
 			t.Run("SEC-055 a replay guard that is down refuses the event", func(t *testing.T) {
 				t.Parallel()
 

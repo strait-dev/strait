@@ -161,6 +161,10 @@ func ParseRunToken(key, token string, now func() time.Time) (*RunTokenClaims, er
 		return nil, malformedRunToken("wrong number of segments")
 	}
 	if headerSeg != runTokenJWTHeader {
+		raw, decodeErr := base64.RawURLEncoding.DecodeString(headerSeg)
+		if decodeErr == nil && gjson.ValidBytes(raw) {
+			return nil, fmt.Errorf("parse run token: %w: unexpected signing method", jwt.ErrTokenSignatureInvalid)
+		}
 		return nil, malformedRunToken("unexpected signing method")
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(sigSeg)

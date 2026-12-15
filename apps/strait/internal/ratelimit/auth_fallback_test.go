@@ -354,6 +354,32 @@ func mustGet(tb testing.TB, mr *miniredis.Miniredis, key string) string {
 // Source addresses are chosen by the client, and the same mutex answers the lockout check of every
 // authenticated request while Redis is away, so a flood of new addresses used to cost each of
 // those requests a scan of the whole table.
+func TestDUR333_FullTableOfLiveLockoutsStaysBounded(t *testing.T) {
+	t.Parallel()
+
+	now := time.Unix(1_700_000_000, 0)
+	f := newAuthFallback()
+	f.now = func() time.Time { return now }
+
+	for i := range maxAuthFallbackEntries {
+		key := "blocked-" + strconv.Itoa(i)
+		f.record(key, 15*time.Minute)
+		f.block(key, 15*time.Minute)
+	}
+	for i := range 100 {
+		now = now.Add(time.Millisecond)
+		assert.Equal(t, 1, f.record("overflow-"+strconv.Itoa(i), 15*time.Minute))
+	}
+
+	f.mu.Lock()
+	size := len(f.entries)
+	_, stored := f.entries["overflow-0"]
+	f.mu.Unlock()
+	assert.LessOrEqual(t, size, maxAuthFallbackEntries)
+	assert.False(t, stored, "a new address is not inserted when every slot is a live lockout")
+	assert.Positive(t, f.blockedFor("blocked-0"))
+}
+
 func TestDUR333_AFullTableDoesNotScanItselfForEveryNewAddress(t *testing.T) {
 	t.Parallel()
 

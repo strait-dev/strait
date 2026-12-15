@@ -350,7 +350,7 @@ func TestEventSourceRequestValidationPaths(t *testing.T) {
 		srv := newTestServer(t, ms, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/event-sources",
-			`{"project_id":"proj-1","name":"src","signature_algorithm":"hmac-sha256"}`))
+			`{"project_id":"proj-1","name":"src"}`))
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	})
 

@@ -3,11 +3,13 @@ import z from "zod/v4";
 import type { Project } from "@/hooks/api/types";
 import { getAuthPool } from "@/lib/auth.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
+import { ensureProjectAdminRole } from "@/lib/project-roles.server";
 import { authMiddleware } from "@/middlewares/auth";
 import {
+  getOrganizationRole,
   requireOrgAccess,
-  requireProjectAccess,
 } from "@/middlewares/require-access";
+import { requireProjectMembership } from "@/middlewares/require-project-scope";
 
 /**
  * Ensures the project table exists in the auth database.
@@ -50,7 +52,13 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    await requireOrgAccess(context.user.id, data.organizationId);
+    const orgRole = await getOrganizationRole(
+      context.user.id,
+      data.organizationId
+    );
+    if (orgRole !== "owner" && orgRole !== "admin") {
+      throw new Error("Forbidden");
+    }
     const authPool = getAuthPool();
     await ensureProjectTable(authPool);
 
@@ -81,6 +89,12 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
         context.user.id,
       ]
     );
+
+    await ensureProjectAdminRole({
+      projectId: created.id,
+      userId: context.user.id,
+      orgRole,
+    });
 
     return result.rows[0];
   });
@@ -118,7 +132,11 @@ export const setActiveProjectServerFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const activeOrgId = (context as Record<string, unknown>)
       .activeOrganizationId as string | undefined;
-    await requireProjectAccess(context.user.id, data.projectId, activeOrgId);
+    await requireProjectMembership(
+      context.user.id,
+      data.projectId,
+      activeOrgId
+    );
 
     await getAuthPool().query(
       `UPDATE "user" SET "activeProjectId" = $1 WHERE id = $2`,

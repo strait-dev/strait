@@ -71,9 +71,43 @@ func TestSyncOrgMembers(t *testing.T) {
 			{UserID: "user-b", Role: domain.OrgRoleAdmin},
 			{UserID: "user-c", Role: domain.OrgRoleMember},
 		}, calls.lists[0])
-		require.Len(t, calls.audited, 1)
+		require.Len(t, calls.audited, 4)
 		assert.Equal(t, domain.AuditActionPermissionRevoked, calls.audited[0].Action)
 		assert.Equal(t, sessTestProject, calls.audited[0].ProjectID)
+		for i, wantUser := range []string{"user-a", "user-b", "user-c"} {
+			event := calls.audited[i+1]
+			assert.Equal(t, domain.AuditActionPermissionGranted, event.Action)
+			assert.Equal(t, sessTestProject, event.ProjectID)
+			assert.Contains(t, string(event.Details), `"user_id":"`+wantUser+`"`)
+		}
+	})
+
+	t.Run("adding an organization member records the grant in each project", func(t *testing.T) {
+		t.Parallel()
+		audits := &auditCapture{}
+		ms := &APIStoreMock{
+			ResolveOrgScopeFunc: func(_ context.Context, orgID string) (store.OrgScope, error) {
+				return store.NewOrgScope(orgID, sessTestProject, "proj-second")
+			},
+			AddOrgMemberFunc: func(_ context.Context, _ store.OrgScope, _ string, _ domain.OrgRole) error {
+				return nil
+			},
+			AppendAuditEventsFunc: perAuditEvent(audits.record),
+		}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+		req := authedRequest(http.MethodPut, "/v1/organizations/org-1/members/user-new", `{"role":"owner"}`)
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, req)
+		require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+
+		events := audits.eventuallyByAction(t, domain.AuditActionPermissionGranted, 2)
+		projects := map[string]bool{}
+		for _, event := range events {
+			projects[event.ProjectID] = true
+			assert.Contains(t, string(event.Details), `"user_id":"user-new"`)
+			assert.Contains(t, string(event.Details), `"source":"org_membership"`)
+		}
+		assert.Equal(t, map[string]bool{sessTestProject: true, "proj-second": true}, projects)
 	})
 
 	for name, refused := range map[string]struct {

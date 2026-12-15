@@ -41,6 +41,7 @@ type ExecutorConfig struct {
 	ExecutorHTTPTimeout        time.Duration
 	ExecutorIdleConnTimeout    time.Duration
 	AllowPrivateEndpoints      bool
+	EndpointRequireTLS         bool
 	AdaptiveTimeoutEnabled     bool
 	WebhookMaxAttempts         int
 	TerminalRetryTimeout       time.Duration
@@ -110,9 +111,9 @@ const (
 	defaultCircuitFailureThreshold               = dispatch.DefaultCircuitFailureThreshold
 	defaultCircuitOpenDuration                   = dispatch.DefaultCircuitOpenDuration
 	defaultDegradedPollInterval                  = time.Second
-	defaultTerminalRetryTimeout    time.Duration = 120_000_000_000
-	defaultTerminalRetryInitial    time.Duration = 200_000_000
-	defaultTerminalRetryMax        time.Duration = 2_000_000_000
+	defaultTerminalRetryTimeout    time.Duration = 2 * time.Minute
+	defaultTerminalRetryInitial    time.Duration = 200 * time.Millisecond
+	defaultTerminalRetryMax        time.Duration = 2 * time.Second
 )
 
 func resolveDegradedPollInterval(d time.Duration) time.Duration {
@@ -176,7 +177,8 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		store:                    cfg.Store,
 		calls:                    newCallRecorder(cfg.Store),
 		httpClient:               httpClient,
-		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints),
+		endpointGuard:            httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS),
+		endpointRequireTLS:       cfg.EndpointRequireTLS,
 		pollInterval:             cfg.PollInterval,
 		wakePollGap:              cfg.WakePollGap,
 		wakePollGapMax:           cfg.WakePollGapMax,

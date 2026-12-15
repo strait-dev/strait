@@ -134,11 +134,34 @@ func (e *Executor) shouldRecordCircuitSuccess(endpointKey string, now time.Time)
 		e.lastCircuitSuccess = make(map[string]time.Time)
 	}
 	last, ok := e.lastCircuitSuccess[endpointKey]
+	if !ok {
+		e.pruneCircuitSuccessLocked(now)
+	}
 	if ok && now.Sub(last) < e.circuitSuccessSampleInterval {
 		return false
 	}
 	e.lastCircuitSuccess[endpointKey] = now
 	return true
+}
+
+// pruneCircuitSuccessLocked keeps the circuit-success sampling map bounded.
+// Caller holds e.circuitSuccessMu.
+func (e *Executor) pruneCircuitSuccessLocked(now time.Time) {
+	if len(e.lastCircuitSuccess) < endpointSampleStateLimit {
+		return
+	}
+	staleBefore := now.Add(-2 * e.circuitSuccessSampleInterval)
+	for endpoint, last := range e.lastCircuitSuccess {
+		if last.Before(staleBefore) {
+			delete(e.lastCircuitSuccess, endpoint)
+		}
+	}
+	for endpoint := range e.lastCircuitSuccess {
+		if len(e.lastCircuitSuccess) <= endpointSampleStateLimit/2 {
+			return
+		}
+		delete(e.lastCircuitSuccess, endpoint)
+	}
 }
 
 func (e *Executor) clearCircuitSuccessSample(endpointKey string) {

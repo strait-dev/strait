@@ -236,7 +236,6 @@ func (baseReaperStore) GetRunsByIDs(context.Context, []string) (map[string]*doma
 	return map[string]*domain.JobRun{}, nil
 }
 
-
 // 1. monitorQueueDepth
 
 // qdStore answers the queue depth query.

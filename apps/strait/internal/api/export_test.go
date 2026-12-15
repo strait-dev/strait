@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -494,6 +495,52 @@ func TestExportJobs_JSON_ValidStructure(t *testing.T) {
 				"item %d missing 'id' field", i)
 		}
 	}
+}
+
+type failingExportWriter struct {
+	remaining int
+	err       error
+}
+
+func (w *failingExportWriter) Write(p []byte) (int, error) {
+	if w.remaining <= 0 {
+		return 0, w.err
+	}
+	if len(p) > w.remaining {
+		n := w.remaining
+		w.remaining = 0
+		return n, w.err
+	}
+	w.remaining -= len(p)
+	return len(p), nil
+}
+
+func TestStreamJSON_PropagatesIterationAndWriteErrors(t *testing.T) {
+	t.Parallel()
+
+	t.Run("iteration error leaves the document open and is returned", func(t *testing.T) {
+		t.Parallel()
+		var out strings.Builder
+		boom := errors.New("database stream failed")
+		err := streamJSON(&out, nil, false, func(func(any) error) error {
+			return boom
+		})
+		require.ErrorIs(t, err, boom)
+		require.Equal(t, "[", out.String())
+	})
+
+	t.Run("write error stops iteration and is returned", func(t *testing.T) {
+		t.Parallel()
+		writeErr := errors.New("client disconnected")
+		w := &failingExportWriter{remaining: 1, err: writeErr}
+		items := 0
+		err := streamJSON(w, nil, false, func(write func(any) error) error {
+			items++
+			return write(map[string]string{"id": "job-1"})
+		})
+		require.ErrorIs(t, err, writeErr)
+		require.Equal(t, 1, items)
+	})
 }
 
 func TestExport_SQLInjectionInParams_BUN021(t *testing.T) {

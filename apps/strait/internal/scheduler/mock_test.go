@@ -700,7 +700,6 @@ func (*mockReaperStore) GetPipelineRun(context.Context, string) (*domain.Pipelin
 	return nil, nil
 }
 
-
 func (m *mockReaperStore) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
 	runs := make(map[string]*domain.JobRun, len(ids))
 	for _, id := range ids {

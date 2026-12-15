@@ -29,7 +29,7 @@ func TestSecurityHeaders_HTTPResponse(t *testing.T) {
 	require.Equal(t, "DENY", w.
 		Header().Get("X-Frame-Options"))
 	require.Equal(t, "0", w.Header().Get("X-XSS-Protection"))
-	require.Equal(t, "default-src 'none'",
+	require.Equal(t, "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 
 		w.Header().Get("Content-Security-Policy"))
 	require.Equal(t, "no-referrer",

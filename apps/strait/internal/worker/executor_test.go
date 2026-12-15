@@ -26,31 +26,31 @@ type statusUpdateCall struct {
 }
 
 type mockExecutorStore struct {
-	getJobFn                 func(ctx context.Context, id string) (*domain.Job, error)
-	getJobAtVersionFn        func(ctx context.Context, jobID string, version int) (*domain.Job, error)
-	listSecretsFn            func(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
-	getPipelineStepRunFn     func(ctx context.Context, id string) (*domain.PipelineStepRun, error)
-	getPipelineRunFn         func(ctx context.Context, id string) (*domain.PipelineRun, error)
-	listStepsByPipelineVerFn func(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
-	updateRunStatusFn        func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
-	snoozeRunWithLockFn      func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
-	updateHeartbeatFn        func(ctx context.Context, id string) error
-	batchUpdateHeartbeatFn   func(ctx context.Context, ids []string) error
-	canDispatchFn            func(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
-	recordFailureFn          func(ctx context.Context, endpointURL string, now time.Time, threshold int, openDuration time.Duration) error
-	recordSuccessFn          func(ctx context.Context, endpointURL string) error
-	getJobHealthStatsFn      func(ctx context.Context, jobID string, since time.Time) (*orcstore.JobHealthStats, error)
-	getResolvedEnvVarsFn     func(ctx context.Context, id string) (map[string]string, error)
-	getLatestCheckpointFn    func(ctx context.Context, runID string) (*domain.RunCheckpoint, error)
-	getRunFn                 func(ctx context.Context, id string) (*domain.JobRun, error)
-	insertEventFn            func(ctx context.Context, event *domain.RunEvent) error
-	getEndpointHealthScoreFn func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
-	claimHealthProbeFn       func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
+	getJobFn                   func(ctx context.Context, id string) (*domain.Job, error)
+	getJobAtVersionFn          func(ctx context.Context, jobID string, version int) (*domain.Job, error)
+	listSecretsFn              func(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
+	getPipelineStepRunFn       func(ctx context.Context, id string) (*domain.PipelineStepRun, error)
+	getPipelineRunFn           func(ctx context.Context, id string) (*domain.PipelineRun, error)
+	listStepsByPipelineVerFn   func(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
+	updateRunStatusFn          func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	snoozeRunWithLockFn        func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	updateHeartbeatFn          func(ctx context.Context, id string) error
+	batchUpdateHeartbeatFn     func(ctx context.Context, ids []string) error
+	canDispatchFn              func(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
+	recordFailureFn            func(ctx context.Context, endpointURL string, now time.Time, threshold int, openDuration time.Duration) error
+	recordSuccessFn            func(ctx context.Context, endpointURL string) error
+	getJobHealthStatsFn        func(ctx context.Context, jobID string, since time.Time) (*orcstore.JobHealthStats, error)
+	getResolvedEnvVarsFn       func(ctx context.Context, id string) (map[string]string, error)
+	getLatestCheckpointFn      func(ctx context.Context, runID string) (*domain.RunCheckpoint, error)
+	getRunFn                   func(ctx context.Context, id string) (*domain.JobRun, error)
+	insertEventFn              func(ctx context.Context, event *domain.RunEvent) error
+	getEndpointHealthScoreFn   func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
+	claimHealthProbeFn         func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
 	readEndpointDispatchFn     func(ctx context.Context, endpointKey string, now time.Time, projectID, jobID string, since time.Time) (orcstore.EndpointDispatchRead, error)
 	readDispatchHeaderInputsFn func(ctx context.Context, secretScope orcstore.ProjectScope, jobID, environment string, runScope orcstore.ProjectScope, runID string) (orcstore.DispatchHeaderRead, error)
-	listCanceledFn           func(ctx context.Context, runIDs []string) ([]string, error)
-	recordCallSentFn         func(ctx context.Context, runID string, via orcstore.CallVia) (bool, error)
-	recordHealthResultErr    error
+	listCanceledFn             func(ctx context.Context, runIDs []string) ([]string, error)
+	recordCallSentFn           func(ctx context.Context, runID string, via orcstore.CallVia) (bool, error)
+	recordHealthResultErr      error
 
 	mu               sync.Mutex
 	statusCalls      []statusUpdateCall

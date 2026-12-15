@@ -253,7 +253,7 @@ type PipelineOpts struct {
 
 func BuildPipeline(opts *PipelineOpts) *domain.Pipeline {
 	n := nextSeq()
-wf := &domain.Pipeline{
+	wf := &domain.Pipeline{
 		ID:        domain.NewIDString(),
 		ProjectID: ID(fmt.Sprintf("project-%d", n)),
 		Name:      fmt.Sprintf("pipeline-%d", n),
@@ -315,7 +315,7 @@ type PipelineStepOpts struct {
 
 func BuildPipelineStep(pipelineID string, opts *PipelineStepOpts) *domain.PipelineStep {
 	n := nextSeq()
-step := &domain.PipelineStep{
+	step := &domain.PipelineStep{
 		ID:         domain.NewIDString(),
 		PipelineID: pipelineID,
 		JobID:      domain.NewIDString(),
@@ -444,7 +444,7 @@ type PipelineRunOpts struct {
 
 func BuildPipelineRun(pipelineID string, opts *PipelineRunOpts) *domain.PipelineRun {
 	n := nextSeq()
-wfRun := &domain.PipelineRun{
+	wfRun := &domain.PipelineRun{
 		ID:          domain.NewIDString(),
 		PipelineID:  pipelineID,
 		ProjectID:   ID(fmt.Sprintf("project-%d", n)),
@@ -507,7 +507,7 @@ type PipelineStepRunOpts struct {
 
 func BuildPipelineStepRun(pipelineRunID, pipelineStepID string, opts *PipelineStepRunOpts) *domain.PipelineStepRun {
 	n := nextSeq()
-sr := &domain.PipelineStepRun{
+	sr := &domain.PipelineStepRun{
 		ID:             domain.NewIDString(),
 		PipelineRunID:  pipelineRunID,
 		PipelineStepID: pipelineStepID,

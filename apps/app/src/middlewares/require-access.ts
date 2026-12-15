@@ -1,4 +1,5 @@
 import { getAuthPool } from "@/lib/auth.server";
+import { projectRoleHasScope } from "@/middlewares/project-role";
 
 export type OrganizationRole = "owner" | "admin" | "member";
 
@@ -192,7 +193,10 @@ export async function requireProjectAdmin(
   projectId: string,
   activeOrganizationId: string | undefined
 ): Promise<void> {
-  await requireProjectRole(userId, projectId, activeOrganizationId, "admin");
+  await requireProjectAccess(userId, projectId, activeOrganizationId);
+  if (!(await projectRoleHasScope(projectId, userId, "projects:manage"))) {
+    throw new Error("Forbidden");
+  }
 }
 
 export async function requireActiveProjectAccess(

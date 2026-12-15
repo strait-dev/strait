@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	scalar "github.com/MarceloPetrucio/go-scalar-api-reference"
@@ -261,6 +262,7 @@ type Server struct {
 	version                    string
 	startedAt                  time.Time
 	authClock                  func() time.Time
+	successLogCounter          atomic.Uint64
 	cachedOpenAPISpec          []byte
 	cachedOpenAPISpecGzip      []byte
 
@@ -398,6 +400,11 @@ const (
 	// backgroundWorkers is the size of the server's pool for work that
 	// outlives its request.
 	backgroundWorkers = 4
+	// backgroundQueueSize bounds the tasks waiting for those workers. A busy
+	// or slow database must not let fire-and-forget work grow without limit.
+	backgroundQueueSize = 1024
+	// backgroundDrainTimeout bounds Close waiting for queued background work.
+	backgroundDrainTimeout = 5 * time.Second
 	// minAuditAsyncBufferSize is the smallest configured audit buffer used.
 	minAuditAsyncBufferSize = 256
 	defaultPermCacheTTL     = 30 * time.Second
@@ -433,7 +440,7 @@ func NewServer(deps ServerDeps) *Server {
 		workerJobBarrier:   newWorkerJobBarrier(workerJobBarrierTTL(deps.Config), deps.RedisClient),
 		oidcVerifier:       oidcVerifierOrDisabled(deps.Config),
 		sessions:           newSessionVerifier(deps.Config),
-		bgPool:             pool.New("api-background", pool.Policy{Workers: backgroundWorkers, Queue: math.MaxInt}),
+		bgPool:             pool.New("api-background", pool.Policy{Workers: backgroundWorkers, Queue: backgroundQueueSize}),
 		taskHook:           deps.TaskHook,
 		rateLimiter:        ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:        ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
@@ -577,7 +584,9 @@ func (s *Server) Close() {
 		s.healthSampler.Stop()
 	}
 	if s.bgPool != nil {
-		if err := s.bgPool.Drain(context.Background()); err != nil {
+		drainCtx, cancel := context.WithTimeout(context.Background(), backgroundDrainTimeout)
+		defer cancel()
+		if err := s.bgPool.Drain(drainCtx); err != nil {
 			slog.Error("background tasks of the api did not end", fieldError, err)
 		}
 	}
@@ -599,7 +608,8 @@ func (s *Server) taskContext() context.Context {
 }
 
 // runInBackground runs fn on the background pool, off the request path. It never
-// waits: the queue has no limit. After Close it drops fn, which no request needs.
+// waits: when the bounded queue is full, fn is refused and logged. After Close
+// it drops fn, which no request needs.
 //
 //nolint:contextcheck,nolintlint // the task outlives the request that starts it.
 func (s *Server) runInBackground(task string, fn func()) {
@@ -778,8 +788,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 	// Detailed subsystem checks are only exposed to authenticated internal callers.
 	// The public endpoint returns a minimal status to prevent infrastructure fingerprinting.
-	secret := r.Header.Get("X-Internal-Secret")
-	isInternal := secret != "" && crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
+	isInternal, refused := s.internalHealthCaller(w, r)
+	if refused {
+		return
+	}
 
 	// Liveness reads the newest sample and nothing else: a slow or absent
 	// dependency must never get the process restarted.
@@ -809,9 +821,10 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 	// The public endpoint returns a minimal {status} body so an
 	// unauthenticated probe cannot fingerprint our infrastructure or
 	// learn which dependency is currently degraded.
-	secret := r.Header.Get("X-Internal-Secret")
-	isInternal := secret != "" && s.config != nil && s.config.InternalSecret != "" &&
-		crypto.ConstantTimeEqualString(secret, s.config.InternalSecret)
+	isInternal, refused := s.internalHealthCaller(w, r)
+	if refused {
+		return
+	}
 
 	if s.healthSampler == nil {
 		respondJSON(w, http.StatusOK, map[string]string{fieldStatus: "ready"})
@@ -833,6 +846,41 @@ func (s *Server) handleHealthReady(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respondJSON(w, http.StatusOK, map[string]string{fieldStatus: "ready"})
+}
+
+// internalHealthCaller authenticates an optional internal-secret health probe.
+// A request without a secret stays public and unthrottled so load-balancer
+// probes keep working. A wrong secret counts toward the internal-secret lockout
+// just like /metrics and pprof, and once locked out the probe is refused.
+func (s *Server) internalHealthCaller(w http.ResponseWriter, r *http.Request) (isInternal, refused bool) {
+	secret := r.Header.Get("X-Internal-Secret")
+	if secret == "" || s.config == nil || s.config.InternalSecret == "" {
+		return false, false
+	}
+	clientIP := clientIPFromRequest(r, s.trustedProxies)
+	var check ratelimit.AuthCheck
+	if s.authLimiter != nil {
+		check = s.authLimiter.CheckScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
+		if check.Blocked {
+			recordAuthDecision(r.Context(), fieldInternalSecret, "throttled")
+			recordAuthRateLimitThrottled(r.Context(), fieldInternalSecret)
+			w.Header().Set(headerRetryAfter, strconv.Itoa(int(check.RetryAfter.Seconds())))
+			respondError(w, r, http.StatusTooManyRequests, ratelimit.BlockedError(check.RetryAfter))
+			return false, true
+		}
+	}
+	if !crypto.ConstantTimeEqualString(secret, s.config.InternalSecret) {
+		if s.authLimiter != nil {
+			s.authLimiter.RecordFailureScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret)
+		}
+		recordAuthDecision(r.Context(), fieldInternalSecret, fieldFailure)
+		return false, false
+	}
+	if s.authLimiter != nil {
+		s.authLimiter.SucceedScoped(r.Context(), clientIP, ratelimit.AuthScopeInternalSecret, check)
+	}
+	recordAuthDecision(r.Context(), fieldInternalSecret, fieldSuccess)
+	return true, false
 }
 
 func respondJSON(w http.ResponseWriter, status int, data any) {
@@ -968,10 +1016,26 @@ func (s *Server) validateLogDrainURL(ctx context.Context, rawURL string) error {
 	return validateWithPortList(ctx, rawURL, s.logDrainGuard())
 }
 
-// validateURLWithTLS validates a webhook receiver, which may listen on any port.
+// validateURLWithTLS validates a webhook receiver: it must pass the SSRF guard,
+// use https when TLS is required, and name a public webhook port unless the
+// operator allowlist admits the destination itself.
 func (s *Server) validateURLWithTLS(ctx context.Context, rawURL string, requireTLS bool) error {
-	_, err := validateOutboundURL(ctx, rawURL, s.outboundGuard(), requireTLS)
-	return err
+	viaList, err := validateOutboundURL(ctx, rawURL, s.outboundGuard(), requireTLS)
+	if err != nil || viaList {
+		return err
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	return httputil.CheckPublicPort(u.Port())
+}
+
+// validateWebhookURL validates any URL a webhook-shaped destination registers,
+// applying WEBHOOK_REQUIRE_TLS when the operator enabled it.
+func (s *Server) validateWebhookURL(ctx context.Context, rawURL string) error {
+	requireTLS := s.config != nil && s.config.WebhookRequireTLS
+	return s.validateURLWithTLS(ctx, rawURL, requireTLS)
 }
 
 func validateWithPortList(ctx context.Context, rawURL string, guard httputil.Guard) error {

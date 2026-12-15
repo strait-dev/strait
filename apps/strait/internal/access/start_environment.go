@@ -345,8 +345,6 @@ func (p *startTargetPrefetch) ListStepsByPipelineVersionScoped(_ context.Context
 	return p.steps[store.PipelineVersionRef{PipelineID: pipelineID, Version: version}], nil
 }
 
-
-
 func (p *startTargetPrefetch) GetLatestPipelineCanary(_ context.Context, _ store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error) {
 	if canary, ok := p.canaries[pipelineID]; ok && canary != nil {
 		return canary, nil

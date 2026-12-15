@@ -18,7 +18,9 @@ the outbox relay's sinks) and by the API; `cmd/strait` runs the worker in every 
   `OpenFor`, `Sync`. `NewRedisWebhookCircuitBreaker` keeps the per-endpoint open flag in Redis and
   the counts per node.
 - `ValidateSignature(algorithm, secret, body, header)` for `hmac-sha256`, `stripe-v1` and
-  `github-sha256`; an empty secret is `crypto.ErrMissingSecret`. `ComputeHMACSHA256` and
+  `github-sha256`; an empty secret is `crypto.ErrMissingSecret`. `ValidateSignatureForReplay` does
+  the same and returns canonical material for a replay key, so reordering or adding ignored
+  `stripe-v1` components cannot evade replay protection. `ComputeHMACSHA256` and
   `ComputeTimestampedHMACSHA256` sign.
 - Request headers a receiver may rely on: `X-Strait-Signature` (`v1=<hmac>`), `X-Strait-Signature-Old`
   during a secret rotation grace, `X-Strait-Timestamp`, `X-Strait-Delivery-ID`, `X-Strait-Attempt`,
@@ -54,7 +56,8 @@ trigger's notify status when a delivery of a wait ends. It owns no table of the 
    ([specs/rowclaim](../../specs/rowclaim/README.md), [specs/webhookclaim](../../specs/webhookclaim/README.md)).
    It leases the rows for two minutes, covering one attempt and the write of its outcome.
 2. **Guard.** The circuit breaker is asked per tenant and endpoint; an open endpoint is released and
-   its rows wait. A 429 never counts against it, a 5xx does. The SSRF-guarded transport (`httputil.NewExternalTransport`) refuses private addresses unless
+   its rows wait. A 429 never counts against it, a 5xx does. `WithRequireTLS` rechecks stored destinations
+   at send time when the deployment requires https. The SSRF-guarded transport (`httputil.NewExternalTransport`) refuses private addresses unless
    `WithAllowPrivateEndpoints` is set, and metadata and link-local ones always, on every hop, and a 3xx is a failure, not a redirect.
 3. **Send.** The body is signed with the subscription's current secret (and the old one during a
    rotation grace) and POSTed. A 2xx is delivered; 1xx, 429, 5xx and transport errors retry; other

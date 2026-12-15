@@ -137,9 +137,7 @@ func (e *Executor) refuseRun(ctx context.Context, run *domain.JobRun, reason str
 		e.logger.Error("failed to end refused run", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
 	}
-	run.Status = transition.to
-	run.FinishedAt = &transition.finished
-	run.FailureReason = domain.FailureReasonNonRetryable
+	applyTerminalRunFields(run, transition.to, transition.fields)
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
 	e.notifyStepEnd(ctx, run, transition.fields)
 }

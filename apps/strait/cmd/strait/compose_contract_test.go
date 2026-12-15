@@ -32,7 +32,10 @@ func TestComposeRuntimeContract(t *testing.T) {
 	// A self-hosted stack must not start on the development secrets the base file
 	// defaults to.
 	selfhost := readRepoFile(t, "../../../../docker-compose.selfhost.yml")
-	for _, name := range []string{"INTERNAL_SECRET", "JWT_SIGNING_KEY", "ENCRYPTION_KEY"} {
+	for _, name := range []string{
+		"INTERNAL_SECRET", "JWT_SIGNING_KEY", "ENCRYPTION_KEY", "SECRET_ENCRYPTION_KEY",
+		"POSTGRES_PASSWORD", "BETTER_AUTH_SECRET",
+	} {
 		requireContains(t, selfhost, name+": ${"+name+":?run ./packages/scripts/selfhost-init.sh}")
 	}
 	requireContains(t, selfhost, "OPERATOR_ALERT_WEBHOOK_URL: ${OPERATOR_ALERT_WEBHOOK_URL:-}")
@@ -45,11 +48,25 @@ func TestComposeRuntimeContract(t *testing.T) {
 	dev := readRepoFile(t, "../../docker-compose.yml")
 	for _, want := range []string{
 		"redis:",
-		"- \"16379:6379\"",
+		"- \"127.0.0.1:16379:6379\"",
 		"STRAIT_ENV: development",
 	} {
 		requireContains(t, dev, want)
 	}
+}
+
+func TestComposeGRPCDefaultsRefusePublicPlaintext(t *testing.T) {
+	t.Parallel()
+
+	base := readComposeServices(t, "../../../../docker-compose.base.yml")
+	for _, name := range []string{"strait", "strait-api", "strait-engine", "strait-gateway"} {
+		service := base[name]
+		assert.Equal(t, "127.0.0.1", resolveCompose(t, service.Environment["GRPC_BIND_ADDR"], nil), name)
+		assert.Equal(t, "false", resolveCompose(t, service.Environment["GRPC_ALLOW_PLAINTEXT"], nil), name)
+	}
+	dev := readComposeServices(t, "../../docker-compose.yml")
+	assert.Equal(t, "0.0.0.0", resolveCompose(t, dev["strait"].Environment["GRPC_BIND_ADDR"], nil))
+	assert.Equal(t, "true", resolveCompose(t, dev["strait"].Environment["GRPC_ALLOW_PLAINTEXT"], nil))
 }
 
 type composeService struct {

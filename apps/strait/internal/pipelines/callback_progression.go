@@ -388,6 +388,7 @@ func (s *StepCallback) ForceCompleteStep(ctx context.Context, pipelineRunID, ste
 	})
 }
 
+//nolint:gocyclo,cyclop // force-complete checks the step, writes completion and advances in one path.
 func (s *StepCallback) forceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error {
 	wc, wcErr := s.loadWfCtx(ctx, pipelineRunID)
 	if wcErr != nil {
@@ -406,6 +407,9 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, pipelineRunID, ste
 	}
 	if !isPendingOrWaitingStepStatus(stepRun.Status) {
 		return refuseStep("cannot force-complete step in %s status", stepRun.Status)
+	}
+	if wc.stepByRef[stepRef].StepType == domain.PipelineStepTypeApproval {
+		return refuseStep("cannot force-complete approval step %s; approve it instead", stepRef)
 	}
 
 	now := time.Now()

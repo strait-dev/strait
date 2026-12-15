@@ -31,6 +31,7 @@ const (
 	fieldRunTimeoutSecs        = "run_timeout_secs"
 	fieldRunTTLSecs            = "run_ttl_secs"
 	fieldSignatureAlgorithm    = "signature_algorithm"
+	fieldSignatureHeader       = "signature_header"
 	fieldSourceVersion         = "source_version"
 	fieldSteps                 = "steps"
 	fieldTargetVersion         = "target_version"
@@ -63,7 +64,7 @@ const (
 
 // Allowed values of the request enums, matching their validate tags.
 var (
-	allowedEventSourceSignatureAlgorithms = []string{"hmac-sha256", "stripe-v1", "github-sha256"}
+	allowedEventSourceSignatureAlgorithms = []string{signatureAlgorithmHMACSHA256, signatureAlgorithmStripeV1, signatureAlgorithmGitHubSHA256}
 	allowedEventSubscriptionTargetTypes   = []string{fieldJob, fieldPipeline}
 	allowedRetryStrategies                = []string{"exponential", "linear", "fixed", "custom"}
 	allowedJobVersionPolicies             = []string{"pin"}
@@ -330,6 +331,7 @@ func validateCreateEventSourceRequest(req *CreateEventSourceRequest) error {
 	v.requiredString(fieldProjectID, req.ProjectID)
 	v.requiredStringMax(fieldName, req.Name)
 	v.optionalStringMax(fieldDescription, req.Description, validationMaxDescriptionLength)
+	v.optionalStringRange(fieldSignatureHeader, req.SignatureHeader, 0, validationMaxNameLength)
 	v.optionalStringOneOf(fieldSignatureAlgorithm, req.SignatureAlgorithm, allowedEventSourceSignatureAlgorithms)
 	return v.err()
 }
@@ -337,6 +339,9 @@ func validateCreateEventSourceRequest(req *CreateEventSourceRequest) error {
 // validateUpdateEventSourceRequest checks the validate tags on UpdateEventSourceRequest.
 func validateUpdateEventSourceRequest(req *UpdateEventSourceRequest) error {
 	var v requestFieldValidator
+	v.optionalPointerStringRange(fieldName, req.Name, 0, validationMaxNameLength)
+	v.optionalPointerStringRange(fieldDescription, req.Description, 0, validationMaxDescriptionLength)
+	v.optionalPointerStringRange(fieldSignatureHeader, req.SignatureHeader, 0, validationMaxNameLength)
 	v.optionalPointerStringOneOf(fieldSignatureAlgorithm, req.SignatureAlgorithm, allowedEventSourceSignatureAlgorithms)
 	return v.err()
 }

@@ -161,13 +161,19 @@ func validateTriggerScheduledAt(scheduledAt *time.Time) error {
 	return nil
 }
 
-const canonicalEmptyPayloadHash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+const (
+	canonicalEmptyPayloadHash  = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+	maxTriggerPayloadJSONDepth = 128
+)
 
 var canonicalEmptyPayload = json.RawMessage("{}")
 
 func canonicalizePayload(payload json.RawMessage) (body json.RawMessage, digest string, err error) {
 	if len(payload) == 0 || (len(payload) == 2 && payload[0] == '{' && payload[1] == '}') {
 		return canonicalEmptyPayload, canonicalEmptyPayloadHash, nil
+	}
+	if payloadJSONDepth(payload) > maxTriggerPayloadJSONDepth {
+		return nil, "", fmt.Errorf("payload nests deeper than %d levels", maxTriggerPayloadJSONDepth)
 	}
 	if !json.Valid(payload) {
 		return canonicalizePayloadSlow(payload)
@@ -182,6 +188,38 @@ func canonicalizePayload(payload json.RawMessage) (body json.RawMessage, digest 
 	var hashHex [sha256.Size * 2]byte
 	hex.Encode(hashHex[:], hash[:])
 	return canonical, string(hashHex[:]), nil
+}
+
+// payloadJSONDepth returns the deepest object or array nesting in one pass,
+// ignoring brackets inside strings. It bounds recursion before gjson parsing.
+func payloadJSONDepth(raw []byte) int {
+	depth, deepest := 0, 0
+	inString, escaped := false, false
+	for _, c := range raw {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > deepest {
+				deepest = depth
+			}
+		case '}', ']':
+			depth--
+		}
+	}
+	return deepest
 }
 
 func canonicalizePayloadSlow(payload json.RawMessage) (body json.RawMessage, digest string, err error) {

@@ -25,6 +25,11 @@ const (
 	weightSuccessRate = 0.5
 	weightTimeoutRate = 0.3
 	weightLatency     = 0.2
+
+	// endpointSampleStateLimit bounds the per-endpoint sampling maps. A process
+	// that sees more distinct endpoints than this evicts stale entries first and
+	// then the oldest arbitrary entries, so memory stays bounded.
+	endpointSampleStateLimit = 4096
 )
 
 // HealthScoreStore defines the storage interface for endpoint health scores.
@@ -227,6 +232,9 @@ func (hs *HealthScorer) skipSampledSuccess(endpointURL string, latencyVal float6
 		hs.lastSuccess = make(map[string]time.Time)
 	}
 	last, ok := hs.lastSuccess[endpointURL]
+	if !ok {
+		hs.pruneSampledSuccessLocked(now)
+	}
 	if ok && now.Sub(last) < hs.successSampleInterval {
 		pending := hs.skipped[endpointURL]
 		pending.count++
@@ -236,6 +244,29 @@ func (hs *HealthScorer) skipSampledSuccess(endpointURL string, latencyVal float6
 	}
 	hs.lastSuccess[endpointURL] = now
 	return false
+}
+
+// pruneSampledSuccessLocked keeps the sampling maps bounded. Caller holds
+// hs.successMu. It drops entries older than two sampling intervals, then halves
+// the map when it is still at its limit, so pruning does not run on every call.
+func (hs *HealthScorer) pruneSampledSuccessLocked(now time.Time) {
+	if len(hs.lastSuccess) < endpointSampleStateLimit {
+		return
+	}
+	staleBefore := now.Add(-2 * hs.successSampleInterval)
+	for endpoint, last := range hs.lastSuccess {
+		if last.Before(staleBefore) {
+			delete(hs.lastSuccess, endpoint)
+			delete(hs.skipped, endpoint)
+		}
+	}
+	for endpoint := range hs.lastSuccess {
+		if len(hs.lastSuccess) <= endpointSampleStateLimit/2 {
+			return
+		}
+		delete(hs.lastSuccess, endpoint)
+		delete(hs.skipped, endpoint)
+	}
 }
 
 func (hs *HealthScorer) clearSampledSuccess(endpointURL string) {

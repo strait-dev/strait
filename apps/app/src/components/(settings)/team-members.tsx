@@ -94,20 +94,21 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
   const { data: members, isLoading: membersLoading } = useQuery(
     membersQueryOptions({ organizationId })
   );
-
-  const { data: invitations, isLoading: invitationsLoading } = useQuery(
-    invitationsQueryOptions({ organizationId })
+  const { isOwner, isAdmin } = useOrganizationRole(
+    organizationId,
+    currentUserId
   );
+
+  const { data: invitations, isLoading: invitationsLoading } = useQuery({
+    ...invitationsQueryOptions({ organizationId }),
+    enabled: isAdmin,
+  });
 
   const cancelInvitation = useCancelInvitation();
   const removeMember = useRemoveMember();
   const leaveOrganization = useLeaveOrganization();
   const createInvitation = useCreateInvitation();
   const navigate = useNavigate();
-  const { isOwner, isAdmin } = useOrganizationRole(
-    organizationId,
-    currentUserId
-  );
 
   const pendingInvitations = (invitations ?? []).filter(
     (inv: InvitationData) => inv.status === "pending"
@@ -469,46 +470,48 @@ const TeamMembers = ({ organizationId, currentUserId }: TeamMembersProps) => {
       </Card>
 
       {/* Pending Invitations */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Pending invitations</CardTitle>
-          <CardDescription>
-            Invitations that have been sent but not yet accepted.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {invitationsLoading && (
-            <div className="flex items-center gap-2 text-muted-foreground text-sm">
-              <Spinner />
-              Loading invitations...
-            </div>
-          )}
-          {!invitationsLoading && pendingInvitations.length === 0 && (
-            <Empty border={false} className="py-4">
-              <EmptyHeader>
-                <EmptyTitle>No pending invitations</EmptyTitle>
-                <EmptyDescription>
-                  Sent invitations will appear here until they are accepted or
-                  canceled.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          )}
-          {!invitationsLoading && pendingInvitations.length > 0 && (
-            <DataGrid
-              recordCount={pendingInvitations.length}
-              table={invitationsTable}
-              tableClassNames={{ base: "min-w-[760px]" }}
-            >
-              <DataGridContainer>
-                <DataGridScrollArea>
-                  <DataGridTable />
-                </DataGridScrollArea>
-              </DataGridContainer>
-            </DataGrid>
-          )}
-        </CardContent>
-      </Card>
+      {isAdmin && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Pending invitations</CardTitle>
+            <CardDescription>
+              Invitations that have been sent but not yet accepted.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {invitationsLoading && (
+              <div className="flex items-center gap-2 text-muted-foreground text-sm">
+                <Spinner />
+                Loading invitations...
+              </div>
+            )}
+            {!invitationsLoading && pendingInvitations.length === 0 && (
+              <Empty border={false} className="py-4">
+                <EmptyHeader>
+                  <EmptyTitle>No pending invitations</EmptyTitle>
+                  <EmptyDescription>
+                    Sent invitations will appear here until they are accepted or
+                    canceled.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+            {!invitationsLoading && pendingInvitations.length > 0 && (
+              <DataGrid
+                recordCount={pendingInvitations.length}
+                table={invitationsTable}
+                tableClassNames={{ base: "min-w-[760px]" }}
+              >
+                <DataGridContainer>
+                  <DataGridScrollArea>
+                    <DataGridTable />
+                  </DataGridScrollArea>
+                </DataGridContainer>
+              </DataGrid>
+            )}
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 };
