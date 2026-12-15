@@ -75,3 +75,64 @@ func TestStoredStartEnvironment_ACC154_ACC159(t *testing.T) {
 	require.ErrorIs(t, targets.CheckEnvironment(ctx, key, "job", testutil.ID("no-such-job")), access.ErrForbidden)
 	assert.ErrorIs(t, targets.CheckEnvironment(ctx, key, "workflow", testutil.ID("no-such-workflow")), access.ErrForbidden)
 }
+
+// The batch check of many runs evaluates the same stored rules and returns the
+// same refusal per run as the single-run check.
+func TestStoredStartEnvironmentBatchMatchesSingleChecks(t *testing.T) {
+	f := newAccessFixture(t)
+	ctx := t.Context()
+	project, scope := f.project(t, "org-start-env-batch")
+	environment := func(slug string) string {
+		env := &domain.Environment{ProjectID: project.ID, Name: slug, Slug: slug}
+		require.NoError(t, f.q.CreateEnvironment(ctx, scope, env))
+		return env.ID
+	}
+	here, there := environment("batch-here"), environment("batch-there")
+	job := func(slug, environmentID string) string {
+		j := &domain.Job{
+			ProjectID: project.ID, Name: slug, Slug: slug, EnvironmentID: environmentID,
+			EndpointURL: "https://example.com/run", Enabled: true,
+		}
+		require.NoError(t, f.q.CreateJob(ctx, j))
+		return j.ID
+	}
+	local, remote := job("batch-local", here), job("batch-remote", there)
+	workflow := func(slug string, step domain.WorkflowStep) string {
+		wf := &domain.Workflow{ProjectID: project.ID, Name: slug, Slug: slug, Enabled: true, Version: 1}
+		require.NoError(t, f.q.CreateWorkflow(ctx, wf))
+		step.WorkflowID, step.StepRef, step.DependsOn = wf.ID, "run", []string{}
+		require.NoError(t, f.q.CreateWorkflowStep(ctx, &step))
+		require.NoError(t, f.q.CreateWorkflowVersionSnapshot(ctx, wf.ID, 1))
+		return wf.ID
+	}
+	inside := workflow("batch-inside", domain.WorkflowStep{JobID: local})
+	outside := workflow("batch-outside", domain.WorkflowStep{JobID: remote})
+	compensates := workflow("batch-compensates", domain.WorkflowStep{JobID: local, CompensationJobID: remote})
+	nests := workflow("batch-nests", domain.WorkflowStep{StepType: domain.WorkflowStepTypeSubWorkflow, SubWorkflowID: outside})
+
+	runs := []*domain.WorkflowRun{
+		{WorkflowID: inside, WorkflowVersion: 1, ProjectID: project.ID, EnvironmentID: here},
+		{WorkflowID: outside, WorkflowVersion: 1, ProjectID: project.ID, EnvironmentID: here},
+		{WorkflowID: compensates, WorkflowVersion: 1, ProjectID: project.ID, EnvironmentID: here},
+		{WorkflowID: nests, WorkflowVersion: 1, ProjectID: project.ID, EnvironmentID: here},
+		{WorkflowID: inside, WorkflowVersion: 1, ProjectID: project.ID, EnvironmentID: there},
+		{WorkflowID: testutil.ID("no-such-workflow"), WorkflowVersion: 1, ProjectID: project.ID, EnvironmentID: here},
+		{WorkflowID: inside, WorkflowVersion: 1, ProjectID: project.ID, EnvironmentID: here},
+	}
+	targets := access.StartTargets{Store: f.q}
+	key := access.Actor{Kind: access.KindAPIKey, ProjectID: project.ID, EnvironmentID: here}
+	want := make([]error, len(runs))
+	for i, run := range runs {
+		want[i] = targets.CheckWorkflowRun(ctx, key, run)
+	}
+	got := targets.CheckWorkflowRuns(ctx, scope, key, runs)
+	for i := range runs {
+		if want[i] == nil {
+			assert.NoError(t, got[i], "run %d", i)
+			continue
+		}
+		require.Error(t, got[i], "run %d", i)
+		assert.ErrorIs(t, got[i], access.ErrForbidden, "run %d", i)
+		assert.Equal(t, want[i].Error(), got[i].Error(), "run %d", i)
+	}
+}

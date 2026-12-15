@@ -41,6 +41,9 @@ the API wires to the store and its caches.
   - `CheckWorkflowRead`, `CheckWorkflowRun(ctx, actor, run)` and `CheckWorkflowRunRead`: the
     routes under a workflow or a run. A read admits a row pinned to the actor's environment
     whatever it runs; a write also holds the job rule.
+  - `CheckWorkflowRuns(ctx, scope, actor, runs)` is that check for many runs: an optional
+    `StartTargetBatchStore` loads the workflows, version step sets, jobs and canaries once and
+    the same walks run in memory, and a failed batch read falls back to the single-run checks.
   - `CheckChainEnvironment(ctx, actor, job)`: the chaining targets of a job about to be
     saved, resolved by slug. A slug that names nothing yet is refused.
 - `ProjectPaths.Scope(ctx, actor, action, target)` is the one rule for a request that names

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -17,6 +19,17 @@ type StartTargetStore interface {
 	GetJobBySlug(ctx context.Context, scope store.TenantScope, slug string) (*domain.Job, error)
 	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
 	GetLatestWorkflowCanary(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
+}
+
+// StartTargetBatchStore is the optional batch reader a StartTargetStore may
+// implement. CheckWorkflowRuns uses it to read the workflows, steps, jobs and
+// canaries of many runs in a few statements, then evaluates the same rules in
+// memory.
+type StartTargetBatchStore interface {
+	GetWorkflowsByIDsScoped(ctx context.Context, scope store.ProjectScope, ids []string) (map[string]*domain.Workflow, error)
+	GetJobsByIDsScoped(ctx context.Context, scope store.ProjectScope, ids []string) (map[string]*domain.Job, error)
+	ListStepsByWorkflowVersionsScoped(ctx context.Context, scope store.ProjectScope, refs []store.WorkflowVersionRef) (map[store.WorkflowVersionRef][]domain.WorkflowStep, error)
+	GetLatestWorkflowCanariesScoped(ctx context.Context, scope store.ProjectScope, workflowIDs []string) (map[string]*domain.CanaryDeployment, error)
 }
 
 // StartTargets decides what an environment-scoped key may start, change, or
@@ -117,6 +130,236 @@ func (t StartTargets) CheckWorkflowRunRead(ctx context.Context, actor Actor, run
 		return nil
 	}
 	return t.CheckWorkflowRun(ctx, actor, run)
+}
+
+// CheckWorkflowRuns is CheckWorkflowRun for several runs, one result per run in
+// input order. When the store supports batch reads, the workflows, version step
+// sets, jobs and canaries the checks need are loaded once and the same walks
+// are evaluated in memory, so each rule and refusal is the one CheckWorkflowRun
+// gives. A batch read that fails falls back to the single-run checks, which
+// report the same per-run refusal or error.
+func (t StartTargets) CheckWorkflowRuns(ctx context.Context, scope store.ProjectScope, actor Actor, runs []*domain.WorkflowRun) []error {
+	results := make([]error, len(runs))
+	if len(runs) == 0 || actor.EnvironmentID == "" {
+		return results
+	}
+	targets := t
+	if prefetched, ok := t.prefetchWorkflowRuns(ctx, scope, actor, runs); ok {
+		targets.Store = prefetched
+	}
+	// The single checks share the prefetched store, so a failure inside one
+	// check falls back only the reads it needs.
+	return checkWorkflowRunsWith(ctx, actor, targets, runs)
+}
+
+func checkWorkflowRunsWith(ctx context.Context, actor Actor, targets StartTargets, runs []*domain.WorkflowRun) []error {
+	cache := make(map[workflowRunCheckKey]error, len(runs))
+	results := make([]error, len(runs))
+	for i, run := range runs {
+		if run == nil {
+			results[i] = startOutsideEnvironment()
+			continue
+		}
+		key := workflowRunCheckKey{workflowID: run.WorkflowID, version: run.WorkflowVersion, runEnvironment: run.EnvironmentID}
+		checkErr, seen := cache[key]
+		if !seen {
+			checkErr = targets.CheckWorkflowRun(ctx, actor, run)
+			cache[key] = checkErr
+		}
+		results[i] = checkErr
+	}
+	return results
+}
+
+type workflowRunCheckKey struct {
+	workflowID     string
+	version        int
+	runEnvironment string
+}
+
+// prefetchWorkflowRuns loads the closure of the runs' checks with batch reads.
+// It reports false when the store has no batch reader or a read fails, so the
+// caller falls back to the single-run checks.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx,funcorder // The closure walk keeps each batch read in one place.
+func (t StartTargets) prefetchWorkflowRuns(ctx context.Context, scope store.ProjectScope, actor Actor, runs []*domain.WorkflowRun) (*startTargetPrefetch, bool) {
+	batch, ok := t.Store.(StartTargetBatchStore)
+	if !ok || scope.ProjectID() == "" {
+		return nil, false
+	}
+	pendingWorkflows := make(map[string]struct{})
+	pendingSteps := make(map[store.WorkflowVersionRef]struct{})
+	for _, run := range runs {
+		if run == nil || outside(run.EnvironmentID, actor.EnvironmentID) {
+			continue
+		}
+		pendingWorkflows[run.WorkflowID] = struct{}{}
+		pendingSteps[store.WorkflowVersionRef{WorkflowID: run.WorkflowID, Version: run.WorkflowVersion}] = struct{}{}
+	}
+	prefetched := &startTargetPrefetch{
+		workflows: make(map[string]*domain.Workflow),
+		steps:     make(map[store.WorkflowVersionRef][]domain.WorkflowStep),
+		canaries:  make(map[string]*domain.CanaryDeployment),
+		jobs:      make(map[string]*domain.Job),
+	}
+	loadedWorkflows := make(map[string]bool)
+	loadedSteps := make(map[store.WorkflowVersionRef]bool)
+	loadedJobs := make(map[string]bool)
+	pendingCanaries := make(map[string]struct{})
+	pendingJobs := make(map[string]struct{})
+	pendingSub := make(map[string]struct{})
+	subHandled := make(map[string]bool)
+
+	for {
+		progressed := false
+		if len(pendingWorkflows) > 0 {
+			ids := slices.Sorted(maps.Keys(pendingWorkflows))
+			loaded, err := batch.GetWorkflowsByIDsScoped(ctx, scope, ids)
+			if err != nil {
+				return nil, false
+			}
+			for _, id := range ids {
+				loadedWorkflows[id] = true
+				if wf := loaded[id]; wf != nil {
+					prefetched.workflows[id] = wf
+				}
+			}
+			pendingWorkflows = make(map[string]struct{})
+			progressed = true
+		}
+		if len(pendingSteps) > 0 { //nolint:nestif // the closure walk collects sub-workflow inputs in one place
+			refs := slices.SortedFunc(maps.Keys(pendingSteps), func(a, b store.WorkflowVersionRef) int {
+				if a.WorkflowID != b.WorkflowID {
+					if a.WorkflowID < b.WorkflowID {
+						return -1
+					}
+					return 1
+				}
+				return a.Version - b.Version
+			})
+			loaded, err := batch.ListStepsByWorkflowVersionsScoped(ctx, scope, refs)
+			if err != nil {
+				return nil, false
+			}
+			for _, ref := range refs {
+				loadedSteps[ref] = true
+				steps := loaded[ref]
+				prefetched.steps[ref] = steps
+				for i := range steps {
+					step := &steps[i]
+					for _, jobID := range []string{step.JobID, step.CompensationJobID} {
+						if jobID != "" && !loadedJobs[jobID] {
+							pendingJobs[jobID] = struct{}{}
+						}
+					}
+					if sub := step.SubWorkflowID; sub != "" {
+						if !loadedWorkflows[sub] {
+							pendingWorkflows[sub] = struct{}{}
+						}
+						pendingSub[sub] = struct{}{}
+					}
+				}
+			}
+			pendingSteps = make(map[store.WorkflowVersionRef]struct{})
+			progressed = true
+		}
+		for sub := range pendingSub {
+			if !loadedWorkflows[sub] {
+				continue
+			}
+			delete(pendingSub, sub)
+			if subHandled[sub] {
+				continue
+			}
+			subHandled[sub] = true
+			pendingCanaries[sub] = struct{}{}
+			progressed = true
+		}
+		if len(pendingCanaries) > 0 {
+			ids := slices.Sorted(maps.Keys(pendingCanaries))
+			loaded, err := batch.GetLatestWorkflowCanariesScoped(ctx, scope, ids)
+			if err != nil {
+				return nil, false
+			}
+			for _, id := range ids {
+				if canary := loaded[id]; canary != nil {
+					prefetched.canaries[id] = canary
+				}
+				wf := prefetched.workflows[id]
+				if wf == nil {
+					continue
+				}
+				for _, version := range routedStartVersions(wf.Version, prefetched.canaries[id]) {
+					ref := store.WorkflowVersionRef{WorkflowID: id, Version: version}
+					if !loadedSteps[ref] {
+						pendingSteps[ref] = struct{}{}
+					}
+				}
+			}
+			pendingCanaries = make(map[string]struct{})
+			progressed = true
+		}
+		if len(pendingJobs) > 0 {
+			ids := slices.Sorted(maps.Keys(pendingJobs))
+			loaded, err := batch.GetJobsByIDsScoped(ctx, scope, ids)
+			if err != nil {
+				return nil, false
+			}
+			for _, id := range ids {
+				loadedJobs[id] = true
+				if job := loaded[id]; job != nil {
+					prefetched.jobs[id] = job
+				}
+			}
+			pendingJobs = make(map[string]struct{})
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	return prefetched, true
+}
+
+// startTargetPrefetch holds what the batch reads of a check loaded.
+type startTargetPrefetch struct {
+	workflows map[string]*domain.Workflow
+	steps     map[store.WorkflowVersionRef][]domain.WorkflowStep
+	canaries  map[string]*domain.CanaryDeployment
+	jobs      map[string]*domain.Job
+}
+
+func (p *startTargetPrefetch) GetJob(_ context.Context, id string) (*domain.Job, error) {
+	if job, ok := p.jobs[id]; ok && job != nil {
+		return job, nil
+	}
+	return nil, store.ErrJobNotFound
+}
+
+func (p *startTargetPrefetch) GetWorkflow(_ context.Context, id string) (*domain.Workflow, error) {
+	if wf, ok := p.workflows[id]; ok && wf != nil {
+		return wf, nil
+	}
+	return nil, store.ErrWorkflowNotFound
+}
+
+func (p *startTargetPrefetch) ListStepsByWorkflowVersionScoped(_ context.Context, _ store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error) {
+	return p.steps[store.WorkflowVersionRef{WorkflowID: workflowID, Version: version}], nil
+}
+
+func (p *startTargetPrefetch) GetJobBySlug(_ context.Context, _ store.TenantScope, _ string) (*domain.Job, error) {
+	return nil, store.ErrJobNotFound
+}
+
+func (p *startTargetPrefetch) GetWorkflowBySlug(_ context.Context, _, _ string) (*domain.Workflow, error) {
+	return nil, store.ErrWorkflowNotFound
+}
+
+func (p *startTargetPrefetch) GetLatestWorkflowCanary(_ context.Context, _ store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+	if canary, ok := p.canaries[workflowID]; ok && canary != nil {
+		return canary, nil
+	}
+	return nil, domain.ErrCanaryNotFound
 }
 
 // outside reports a row pinned to an environment other than environmentID.
@@ -268,20 +511,25 @@ func (w *startWalk) workflow(ctx context.Context, id string) error {
 // routedVersions is the versions a start of the workflow may run: its current
 // one and those a canary routes to.
 func (w *startWalk) routedVersions(ctx context.Context, project store.ProjectScope, id string, current int) ([]int, error) {
-	versions := []int{current}
 	canary, err := w.store.GetLatestWorkflowCanary(ctx, project, id)
 	switch {
 	case errors.Is(err, domain.ErrCanaryNotFound):
 	case err != nil:
 		return nil, err
-	case canary != nil && canary.Routes(current):
+	}
+	return routedStartVersions(current, canary), nil
+}
+
+func routedStartVersions(current int, canary *domain.CanaryDeployment) []int {
+	versions := []int{current}
+	if canary != nil && canary.Routes(current) {
 		for _, version := range []int{canary.SourceVersion, canary.TargetVersion} {
 			if version > 0 && version != current {
 				versions = append(versions, version)
 			}
 		}
 	}
-	return versions, nil
+	return versions
 }
 
 // versions walks the steps of these versions of one workflow of the project.
