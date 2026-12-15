@@ -60,7 +60,7 @@ func (s *dependentsStack) queriesFor(t *testing.T, run *domain.JobRun) int64 {
 	return s.counter.Count()
 }
 
-func TestJobDependentsCache(t *testing.T) {
+func TestConform_JobDependentsCache(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-202 a finished run of a job nothing depends on stops costing a query", func(t *testing.T) {

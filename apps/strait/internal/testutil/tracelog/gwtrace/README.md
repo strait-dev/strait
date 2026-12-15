@@ -23,5 +23,5 @@ changes name the variables of that model, so a test writes only what it read fro
 
 ## Testing
 
-`TestConform_GatewayRouteRecorder` checks recorded runs against the model, with the tags `integration && longtest`,
+`TestConform_GatewayRouteRecorder` checks recorded runs against the model, with the tag `integration`,
 as [tracelog](../README.md#testing) describes.

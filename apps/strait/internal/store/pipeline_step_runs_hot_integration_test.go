@@ -18,7 +18,7 @@ import (
 // columns, or finishing a step writes an entry in every index of the table. A step run is looked up
 // by its pipeline run, so the unique key on (pipeline_run_id, step_ref) serves the status filters of
 // one run, which see a handful of rows.
-func TestPipelineStepRunFinishIsHOT(t *testing.T) {
+func TestConform_PipelineStepRunFinishIsHOT(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)

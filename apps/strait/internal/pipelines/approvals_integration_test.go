@@ -132,7 +132,7 @@ func newApprovalStack(t *testing.T) *timerStack {
 	return s
 }
 
-func TestApprovalStep(t *testing.T) {
+func TestConform_ApprovalStep(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("ACT-087 PIPE-112 PIPE-125 APPR-087 a step asks for its approval with no action and tells every enabled channel", func(t *testing.T) {
@@ -246,7 +246,7 @@ func TestApprovalStep(t *testing.T) {
 	})
 }
 
-func TestApprovalStepTimers(t *testing.T) {
+func TestConform_ApprovalStepTimers(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-119 APPR-039 APPR-084 an approval nobody answered expires and its step fails", func(t *testing.T) {
@@ -401,7 +401,7 @@ func costGate(action string) domain.PipelineStep {
 	return step
 }
 
-func TestApprovedCostGateRunsItsJob(t *testing.T) {
+func TestConform_ApprovedCostGateRunsItsJob(t *testing.T) {
 	ctx := context.Background()
 	// started checks that the step runs its job once and that its cost was asked for once.
 	started := func(t *testing.T, s *timerStack, runID string) {
@@ -497,7 +497,7 @@ func TestApprovedCostGateRunsItsJob(t *testing.T) {
 	})
 }
 
-func TestApprovalStepIsAtomic(t *testing.T) {
+func TestConform_ApprovalStepIsAtomic(t *testing.T) {
 	ctx := context.Background()
 
 	for name, end := range map[string]func(*testing.T, *timerStack, string) error{
@@ -573,7 +573,7 @@ func TestApprovalStepIsAtomic(t *testing.T) {
 	})
 }
 
-func TestApprovalRuns(t *testing.T) {
+func TestConform_ApprovalRuns(t *testing.T) {
 	t.Run("APPR-030 APPR-039 only runs of the named project that have not ended are open", func(t *testing.T) {
 		s := newApprovalStack(t)
 		open, ended := s.run(t, approvalStep(0)), s.run(t, approvalStep(0))

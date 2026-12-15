@@ -21,7 +21,7 @@ func neverAfter(step domain.PipelineStep) domain.PipelineStep {
 	return step
 }
 
-func TestFirstStepsAreStartedLikeLaterOnes(t *testing.T) {
+func TestConform_FirstStepsAreStartedLikeLaterOnes(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-221 a first step whose condition is false is skipped and its dependents run", func(t *testing.T) {

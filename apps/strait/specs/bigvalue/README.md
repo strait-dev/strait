@@ -47,7 +47,7 @@ and `internal/store/bigvalue.go`.
 | `BigValueBrokenNoReservation.cfg` | no row before the upload | breaks `EveryObjectIsKnown` |
 | `BigValueBrokenLateUpload.cfg` | a delete does not wait for the end of the upload | breaks `EveryObjectIsKnown` |
 | `BigValueBrokenNoSweep.cfg` | the sweep stops | breaks `NoOrphanForEver` |
-| `BigValueCopy.cfg` | the code: owner 2 copies a reference and takes the value (`TakeOnCopy`); `TestEndWorkflowCall_OutputTakesItsValue` and `TestResolveWorkflowWaits_ChildResultTakesItsValue` conform to it | hold |
+| `BigValueCopy.cfg` | the code: owner 2 copies a reference and takes the value (`TakeOnCopy`); `TestConform_EndWorkflowCall_OutputTakesItsValue` and `TestConform_ResolveWorkflowWaits_ChildResultTakesItsValue` conform to it | hold |
 | `BigValueBrokenCopy.cfg` | owner 2 copies a reference as the code did before the fix | breaks `ReferenceHasItsObject`: the sweep finds no owner and deletes the object the copy names |
 
 ## Not in the model

@@ -77,7 +77,7 @@ func registration(codeVersion string, defs ...domain.WorkflowDefinitionInput) *R
 	}
 }
 
-func TestWFL009_ANewCodeVersionBecomesCurrentAndRunsStayPinned(t *testing.T) {
+func TestConform_WFL009_ANewCodeVersionBecomesCurrentAndRunsStayPinned(t *testing.T) {
 	t.Parallel()
 	w := newRegisterWorld(t)
 	ctx := context.Background()

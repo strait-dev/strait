@@ -15,7 +15,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestReleaseDependentsDecidesEachRun(t *testing.T) {
+func TestConform_ReleaseDependentsDecidesEachRun(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-228 a finished job releases exactly the runs whose dependencies are met", func(t *testing.T) {
@@ -93,7 +93,7 @@ func (s *timerStack) waitingOn(t *testing.T, jobID, condition string) *domain.Jo
 	return run
 }
 
-func TestEndRunsReleasesJobDependents(t *testing.T) {
+func TestConform_EndRunsReleasesJobDependents(t *testing.T) {
 	ctx := context.Background()
 
 	for _, end := range []struct {

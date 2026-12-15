@@ -131,7 +131,7 @@ func (s *timerStack) fire(t *testing.T, kinds ...store.TimerKind) int {
 	return taken
 }
 
-func TestTimerDriver(t *testing.T) {
+func TestConform_TimerDriver(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-109 a sleep step is completed by its timer and the pipeline goes on", func(t *testing.T) {

@@ -95,13 +95,13 @@ as a mutation that fails on the promise it names.
    dead letter queue with no cleanup run. Protocol line 213 says a repeated save gets 200 and met is not
    checked. Fixed (MetFix): `workflow_run_steps.first_claim` keeps the claim that first saved a row, and met
    counts by it (migration 000107, workflow_journal_counts). Test:
-   `store_test.TestSaveWorkflowSteps_ResentRetryIsNoCodeChange`.
+   `store_test.TestConform_SaveWorkflowSteps_ResentRetryIsNoCodeChange`.
 2. `WorkflowAllToolsBrokenEndRace.cfg`, `ProgressSurvives`. The engine times a call out. lockWorkflowCall
    locked the run and read that the claim saved nothing. A save of the same claim committed in between,
    because it locks only the attempt. The move counted the call as empty: attempt plus one, or the dead
    letter queue at max_attempts, though the call saved a step. Fixed (EndLocksAttempt): workflowCallLockSQL
    locks the open attempt after the run while the claim holds it, and workflowCallSavedSQL reads what the
-   claim saved in a later statement. Test: `store_test.TestEndWorkflowCall_SaveWaitsForTheEnd`.
+   claim saved in a later statement. Test: `store_test.TestConform_EndWorkflowCall_SaveWaitsForTheEnd`.
 3. Fixed: `WorkflowAllToolsBrokenSweepPause.cfg`, `PauseNotLost`, was this finding. A person asks to pause
    a running run. The lease of its call runs out; the sweep ends the call as failed and queues the run, and
    the next claim resets pause_requested. The pause is gone. The fix (SweepPauses): the sweep of workflow
@@ -116,7 +116,7 @@ as a mutation that fails on the promise it names.
    end. The same held after `code_changed` and a failed last call. Fixed (EndClosesWaits): every move that
    ends a workflow run closes its open waits in the same statement (`run_workflow_wait_close` in
    `runWorkflowWaitEffect`), so the cancel timer finds the child. Test:
-   `store_test.TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits`.
+   `store_test.TestConform_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits`.
 
 ## Bounds
 

@@ -15,7 +15,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestUpdatePipelineRunStatus_RunNotFound_ReturnsErrPipelineRunNotFound(t *testing.T) {
+func TestConform_UpdatePipelineRunStatus_RunNotFound_ReturnsErrPipelineRunNotFound(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
@@ -27,7 +27,7 @@ func TestUpdatePipelineRunStatus_RunNotFound_ReturnsErrPipelineRunNotFound(t *te
 		"expected ErrPipelineRunNotFound for missing run, got: %v", err)
 }
 
-func TestUpdatePipelineRunStatus_WrongFromStatus_ReturnsConflictError(t *testing.T) {
+func TestConform_UpdatePipelineRunStatus_WrongFromStatus_ReturnsConflictError(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
@@ -62,7 +62,7 @@ func TestUpdatePipelineRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 		"conflict error must not be ErrPipelineRunNotFound, got: %v", err)
 }
 
-func TestUpdatePipelineRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) {
+func TestConform_UpdatePipelineRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)

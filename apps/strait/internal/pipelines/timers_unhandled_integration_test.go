@@ -17,7 +17,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestTimerDriverUnknownKind(t *testing.T) {
+func TestConform_TimerDriverUnknownKind(t *testing.T) {
 	t.Run("DUR-084 a due timer of a kind the driver does not know stays and is reported", func(t *testing.T) {
 		ctx := context.Background()
 		s := newTimerStack(t)

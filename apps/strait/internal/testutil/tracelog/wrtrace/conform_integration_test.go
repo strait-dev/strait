@@ -1,4 +1,4 @@
-//go:build integration && longtest
+//go:build integration
 
 package wrtrace_test
 

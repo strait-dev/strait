@@ -75,7 +75,7 @@ func (s *timerStack) suspend(t *testing.T, suspended bool) {
 	require.NoError(t, err)
 }
 
-func TestRetryPipelineRunInSuspendedProject(t *testing.T) {
+func TestConform_RetryPipelineRunInSuspendedProject(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-229 a retry in a suspended project is refused as a trigger is and writes nothing", func(t *testing.T) {
@@ -98,7 +98,7 @@ func TestRetryPipelineRunInSuspendedProject(t *testing.T) {
 	})
 }
 
-func TestRetryPipelineRunIsAtomic(t *testing.T) {
+func TestConform_RetryPipelineRunIsAtomic(t *testing.T) {
 	ctx := context.Background()
 
 	for _, failure := range []struct {
@@ -197,7 +197,7 @@ func TestRetryPipelineRunIsAtomic(t *testing.T) {
 	})
 }
 
-func TestRetryPipelineRunWithNothingLeft(t *testing.T) {
+func TestConform_RetryPipelineRunWithNothingLeft(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-234 a retry of a run whose steps all completed ends completed", func(t *testing.T) {

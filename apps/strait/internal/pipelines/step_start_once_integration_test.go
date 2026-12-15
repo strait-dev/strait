@@ -38,9 +38,9 @@ func refuseRunningWrite(t *testing.T, db *testutil.TestDB) func() {
 	return allow
 }
 
-// TestIntegration_StepStartAfterLostRunningWrite pins that a step whose start lost the write that
+// TestConform_StepStartAfterLostRunningWrite pins that a step whose start lost the write that
 // marks it running does not get a second job run when another caller takes the step up.
-func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
+func TestConform_StepStartAfterLostRunningWrite(t *testing.T) {
 	ctx := context.Background()
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "stepstartonce")
 	require.NoError(t, err)

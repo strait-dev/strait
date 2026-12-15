@@ -412,8 +412,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 ## Testing
 
 Unit tests over fakes, and integration tests (`-tags integration`) against Postgres and Redis. The routing of a
-workflow call to the worker of its code version (`TestSenderWorkflowDispatch_RoutesToTheWorkerOfTheVersion_DISP008`)
-is recorded for `specs/gatewayroute` and checked by `TestConform_WorkflowRoute_DISP008` (tags `integration,longtest`).
+workflow call to the worker of its code version is recorded for `specs/gatewayroute` and checked by
+`TestConform_WorkflowRoute_DISP008`.
 The crash harness drives the stream from a fake worker (`crash.WorkerClient`). `TestGatewayLoad` in
 `test/loadtest` holds 10,000 workers on one gateway ([numbers](../../docs/perf/gateway.md)). The scenario ID
 prefixes are `WRK` and, for the messages, `PROTO`.

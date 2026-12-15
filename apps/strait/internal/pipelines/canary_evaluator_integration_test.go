@@ -148,7 +148,7 @@ func (e canaryEnv) auditActions(t *testing.T, w canaryPipeline) []string {
 	return actions
 }
 
-func TestCanaryEvaluation(t *testing.T) {
+func TestConform_CanaryEvaluation(t *testing.T) {
 	env := newCanaryEnv(t)
 	ctx := context.Background()
 	config := &pipelines.AutoPromoteConfig{

@@ -376,10 +376,10 @@ func TestConform_WorkflowVersionGone(t *testing.T) {
 	})
 }
 
-// TestWorkflowVersionGoneUnknown covers an endpoint that names a version nobody registered, or the version of
+// TestConform_WorkflowVersionGoneUnknown covers an endpoint that names a version nobody registered, or the version of
 // the run itself. Recorded against specs/workflowversion: Gone names the Unknown version, or the pin, and the
 // pin stays (protocol.md rule 19).
-func TestWorkflowVersionGoneUnknown(t *testing.T) {
+func TestConform_WorkflowVersionGoneUnknown(t *testing.T) {
 	mustClean(t, context.Background())
 	now := time.Now().UTC().Truncate(time.Second)
 	gone := func(code string) store.WorkflowCallMove {
@@ -586,7 +586,7 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 
 // A run that a registration releases is queued with its ready event in the same transaction, so it never waits for
 // the reconciler of the queue; an announcement that fails leaves the run held.
-func TestReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
+func TestConform_ReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
 	mustClean(t, context.Background())
 
 	hold := func(t *testing.T) (*versionFixture, *modelRun) {

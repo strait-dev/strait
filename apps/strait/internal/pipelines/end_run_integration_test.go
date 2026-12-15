@@ -58,7 +58,7 @@ func (s *timerStack) waitForLockWaiters(t *testing.T, n int) {
 	}, 5*time.Second, 5*time.Millisecond)
 }
 
-func TestEndRunsLockOrder(t *testing.T) {
+func TestConform_EndRunsLockOrder(t *testing.T) {
 	ctx := context.Background()
 
 	for _, request := range []struct {
@@ -151,7 +151,7 @@ func (s *timerStack) family(t *testing.T) (parent, child, grandchild string) {
 	return parent, child, s.childOf(t, child).ID
 }
 
-func TestEndRunsEndsChildPipelineRuns(t *testing.T) {
+func TestConform_EndRunsEndsChildPipelineRuns(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-148 PIPE-231 a cancel of a parent run cancels the child runs below it", func(t *testing.T) {

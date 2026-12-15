@@ -100,11 +100,11 @@ Each fix has an integration test (`internal/pipelines/fsm_findings_integration_t
    a running one too: `running` to `skipped` is no move of the table, and the job run went on with no
    step to end. It is reached when an operator completes a step between the failed one and a later
    one, which then starts. It now skips only pending and waiting steps (`PipelineRunBrokenSkipRunning.cfg`,
-   `TestSkipStepRunsByRefsLeavesStartedSteps` in `internal/store/pipeline_step_runs_integration_test.go`).
+   `TestConform_SkipStepRunsByRefsLeavesStartedSteps` in `internal/store/pipeline_step_runs_integration_test.go`).
 5. The reaper's repair of a step that lost its wait (`ReopenWaitingStepRun`) moved it from `waiting`
    back to `pending`, no move of the table. It now clears the start time and leaves the step waiting,
    as `ReleaseApprovedStepRuns` does for an approved cost, and the engine starts it again
-   (`PipelineRunBrokenRepairReopens.cfg`, `TestRepairedWaitAsksAgain` in
+   (`PipelineRunBrokenRepairReopens.cfg`, `TestConform_RepairedWaitAsksAgain` in
    `internal/pipelines/wait_repair_integration_test.go`).
 
 Observations that are not violations of the tables:

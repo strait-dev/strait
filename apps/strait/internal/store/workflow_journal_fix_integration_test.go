@@ -24,7 +24,7 @@ import (
 // row less than met, and the run went to the dead letter queue as code_changed (specs/workflowall-tools,
 // WorkflowAllToolsBrokenMetResend). The model keeps the claim that first saved a row in journal, so the retry
 // changes nothing it holds.
-func TestSaveWorkflowSteps_ResentRetryIsNoCodeChange(t *testing.T) {
+func TestConform_SaveWorkflowSteps_ResentRetryIsNoCodeChange(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)
@@ -75,7 +75,7 @@ func TestSaveWorkflowSteps_ResentRetryIsNoCodeChange(t *testing.T) {
 
 // The next try of a running step ends it completed or failed, or leaves it running; it never makes it waiting
 // (design.md section 2, domain.TransitionStep). A save of the same key as a wait keeps the row as it is.
-func TestSaveWorkflowSteps_RunningStepNeverWaits(t *testing.T) {
+func TestConform_SaveWorkflowSteps_RunningStepNeverWaits(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)
@@ -106,7 +106,7 @@ func TestSaveWorkflowSteps_RunningStepNeverWaits(t *testing.T) {
 // takes a run that makes progress to the dead letter queue (specs/workflowall-tools,
 // WorkflowAllToolsBrokenEndRace). The model sees the end of a call that saved nothing as its lease running out,
 // and the late save as refused.
-func TestEndWorkflowCall_SaveWaitsForTheEnd(t *testing.T) {
+func TestConform_EndWorkflowCall_SaveWaitsForTheEnd(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)

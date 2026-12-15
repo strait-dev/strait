@@ -17,7 +17,7 @@ import (
 // call that ends while the select waits is a call that ends without a winner, and the call after the decision
 // reads the saved winner.
 
-func TestIntegration_SelectOnTheJoinedPath(t *testing.T) {
+func TestConform_SelectOnTheJoinedPath(t *testing.T) {
 	s := newSelectDB(t, "workflows-select")
 	twoWay := selectBranches{labelApproved, labelTimeout}
 

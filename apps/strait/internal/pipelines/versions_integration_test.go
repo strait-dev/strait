@@ -15,7 +15,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestPIPE054_EditedPipelineLeavesItsRunsAlone(t *testing.T) {
+func TestConform_PIPE054_EditedPipelineLeavesItsRunsAlone(t *testing.T) {
 	ctx := context.Background()
 	s := newTimerStack(t)
 	run := s.run(t, jobStep("a"), jobStep("b", "a"))
@@ -46,7 +46,7 @@ func TestPIPE054_EditedPipelineLeavesItsRunsAlone(t *testing.T) {
 	})
 }
 
-func TestPROJ037_ArchivedEnvironmentRefusesPipelineRuns(t *testing.T) {
+func TestConform_PROJ037_ArchivedEnvironmentRefusesPipelineRuns(t *testing.T) {
 	ctx := context.Background()
 	s := newTimerStack(t)
 	scope := projectScope(t, s.project)

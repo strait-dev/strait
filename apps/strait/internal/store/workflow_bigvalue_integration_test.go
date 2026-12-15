@@ -93,7 +93,7 @@ func sweep(t *testing.T, j *journalDB, id string) {
 // run, so a sweep leaves the value alone while the run refers to it. Before the fix decideOutcome wrote output_ref
 // into runs.result_ref with no row of big_value_refs, and the sweep deleted the object after the grace
 // (specs/bigvalue, BigValueBrokenCopy).
-func TestEndWorkflowCall_OutputTakesItsValue(t *testing.T) {
+func TestConform_EndWorkflowCall_OutputTakesItsValue(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	run, claim := j.running(t, j.project, j.workflow, j.version, nil)
@@ -124,7 +124,7 @@ func TestEndWorkflowCall_OutputTakesItsValue(t *testing.T) {
 
 // An output reference under another project's key is refused: the run ends failed with no reference, and nothing
 // of the other project is taken.
-func TestEndWorkflowCall_OutputOfAnotherProjectIsRefused(t *testing.T) {
+func TestConform_EndWorkflowCall_OutputOfAnotherProjectIsRefused(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	run, claim := j.running(t, j.project, j.workflow, j.version, nil)
@@ -155,7 +155,7 @@ func TestEndWorkflowCall_OutputOfAnotherProjectIsRefused(t *testing.T) {
 // parent's journal row. When the child lets the value go, the sweep still leaves it alone. Before the fix
 // childResult copied the reference with no row of big_value_refs, and the object went with the child's
 // (specs/bigvalue, BigValueBrokenCopy). Owner 1 is the child, owner 2 the parent.
-func TestResolveWorkflowWaits_ChildResultTakesItsValue(t *testing.T) {
+func TestConform_ResolveWorkflowWaits_ChildResultTakesItsValue(t *testing.T) {
 	t.Parallel()
 	w := newWorkflowWaits(t)
 	j := &journalDB{TestDB: w.TestDB, q: w.q, project: w.project}
