@@ -18,7 +18,7 @@ The Go names below live on that branch, so they are written without code marks u
 6. A run is pinned only to a version registered for its workflow (`PinIsRegistered`). When the endpoint names a version
    nobody registered, the pin stays and the run is called again after 1 s, doubling to 60 s (protocol rule 19).
 7. A pause by a person ends only by a person (`PersonPauseStays`): a registration releases only the runs that `hold`
-   paused. The code breaks this one today, see Findings.
+   paused. The code broke this one until a resume by hand cleared `version_held` (rule 9); see Findings.
 
 ## Rules the code must follow
 
@@ -56,8 +56,8 @@ The Go names below live on that branch, so they are written without code marks u
 | `SaveStep`, `CodeChanged` | the first or a later save of a call (store.SaveWorkflowSteps), and the end with `code_changed` (store.EndWorkflowCall) |
 | `Deploy` | a new version answers; it may not be registered yet |
 | `Gone` | the end of a call with `version_gone`: store.applyWorkflowVersionGone, one statement (workflowVersionGoneSQL) that pins the run to the named version when it is registered and is not its own, counts versions_gone on the attempt, sets version_held, and writes the alert of a hold. The endpoint names a version that answers, the version of the run itself, or `Unknown` (0), a version no deploy made; with the last two the pin stays |
-| `Register(v)` | a registration of version v: store.ReleaseHeldWorkflowRuns, which locks the paused runs of v with version_held (workflowHeldRunsSQL), clears the flag (workflowReleaseAttemptSQL) and queues them |
-| `Release`, `PersonPause` | a resume or a pause by a person, which leaves run_attempts as it is |
+| `Register(v)` | a registration of version v: store.ReleaseHeldWorkflowRuns, which locks the paused runs of v with version_held (workflowHeldRunsSQL), clears the flag (workflowReleaseAttemptSQL), queues them (workflowResumeQueuedSQL) and sends their ready events in the same transaction |
+| `Release`, `PersonPause` | a resume by a person (store.ResumeWorkflowRun, which clears version_held with workflowResumeUnholdSQL) or a pause by a person (store.PauseWorkflowRun) |
 | `Replay` | the request to replay a dead letter, sent once or twice |
 
 `Walk` is the replay of the client. It is one function of the code and the journal, as the code of a workflow has to be.
@@ -71,8 +71,7 @@ The Go names below live on that branch, so they are written without code marks u
 | `WorkflowVersionPatched.cfg`, `WorkflowVersionLive.cfg` | the change is behind `step.patched` | hold |
 | `WorkflowVersionShorter.cfg` | the code ends earlier | holds |
 | `WorkflowVersionHold.cfg`, `WorkflowVersionLiveHold.cfg` | with `hold` | hold, 1,874 states |
-| `WorkflowVersionFindingHeldPause.cfg` | the code today, with `hold` | breaks `PersonPauseStays` |
-| `WorkflowVersionFixedHeldPause.cfg` | a resume clears `version_held` | holds, 1,067 states |
+| `WorkflowVersionBrokenHeldPause.cfg` | with `hold`, a resume by hand keeps `version_held` | breaks `PersonPauseStays` |
 | `WorkflowVersionBrokenPinUnregistered.cfg` | `version_gone` pins to the named version, registered or not | breaks `PinIsRegistered` |
 | `WorkflowVersionBroken.cfg` | the check is only at the end | breaks `FoundBeforeSave` |
 | `WorkflowVersionBrokenNoEndCheck.cfg` | no check at the end | breaks `CompleteFits` |
@@ -85,12 +84,13 @@ The Go names below live on that branch, so they are written without code marks u
 
 ## Findings
 
-`WorkflowVersionFindingHeldPause.cfg`, in the code's words: version 2 is deployed and version 1 no longer answers. The run
-pinned to version 1 is claimed and its call ends with `version_gone`; with `hold`, the run is paused and its attempt gets
-version_held. A person resumes it: the run is queued and version_held stays. A person pauses it again. The endpoint of
-version 1 registers again, and ReleaseHeldWorkflowRuns finds the run paused with version_held on its attempt and queues it:
-the pause of the person is gone. Fix: clear version_held in the resume (rule 9), or only release a run whose pause reason
-is still the hold.
+Fixed. `WorkflowVersionBrokenHeldPause.cfg` was the finding `WorkflowVersionFindingHeldPause.cfg`. In the code's
+words: version 2 is deployed and version 1 no longer answers. The run pinned to version 1 is claimed and its call ends
+with `version_gone`; with `hold`, the run is paused and its attempt gets version_held. A person resumes it: the run is
+queued and version_held stays. A person pauses it again. The endpoint of version 1 registers again, and
+ReleaseHeldWorkflowRuns finds the run paused with version_held on its attempt and queues it: the pause of the person is
+gone. The fix clears version_held in the resume (rule 9), and every other configuration has `ClearHeld = TRUE`. The
+test `TestConform_WorkflowVersionGone` records this run against `WorkflowVersionHold.cfg`.
 
 ## Bounds
 

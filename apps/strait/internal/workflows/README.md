@@ -22,7 +22,8 @@ Registration and trigger:
   the secrets:write permission.
 - `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated
   idempotency key within 24 hours returns the first run with fresh false. The payload is checked against the input
-  schema of the version.
+  schema of the version. `TriggerRequest.Admit` holds the project's limits first in the transaction that creates
+  the run; the API sets it so a workflow run counts against the run quotas as a job run does.
 
 Both return an `*Error` with a code, an HTTP status and the field at fault: `CodeBadRequest`, `CodeForbidden`,
 `CodeNotFound`, `CodeConflict` (a disabled or archived workflow), `CodeURLNotAllowed`, `CodeTooLarge` and the
@@ -36,11 +37,14 @@ The call:
   run. A worker's outcome is to end its call with it; the gateway does not send it yet.
 - `NewSaver(db) *Saver`, `Saver.Save(ctx, Caller, *SaveRequest)` and `Saver.ReadSteps`: the save and the journal
   read of a call. `Saver.SaveStreamSteps` is the same save for a `StepSave` on a worker stream.
+  `Saver.ReadParentSteps` (a `ParentStepReader`) answers `GET .../steps?of=parent`: the next pages of the parent's
+  journal for the call of a cleanup run.
 - `NewStepRoutes(StepStore, tokenKey) *StepRoutes`: the HTTP handlers `Save` and `Read` of `POST` and
   `GET /sdk/v1/runs/{runID}/steps`, which `api` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
   header, read the caller from the bearer run token and refuse a token of another run.
 - `SignCallToken`, `ParseCallToken` and `CallToken.Caller()`: the run token of a call. It is a run token as every
-  SDK route reads it, with the project, environment and step limit of the run.
+  SDK route reads it, with the project, environment and step limit of the run, and a flag for the call of a
+  cleanup run.
 - `NewCallRequest`, `ReadAnswer`, `ParseOutcome`, `ParseRefusal`: the signed call and its answer.
 - `CheckLimits` and `Durations`: the depth and input limits, and the budget and timeout of a call.
 - `ProtocolError` and the `Code*` constants: the error document of the protocol and its HTTP status.
@@ -104,6 +108,9 @@ the store directly, with the same definition checks from `internal/domain`.
 - An expired run keeps its idempotency key past the window, as a job run does.
 - A save is taken only from the claim that made the call, with the token of that run, inside its project and
   environment. The statement is the fence: the token only names who asks.
+- The call of a cleanup run saves only steps of type `cleanup`, and over HTTP only such a call saves one: the flag is
+  in the signed token, so a replay of the parent that runs on past its journal starts no step of the parent
+  (`specs/workflowcleanup`, NoNewStep). Only that token reads the parent's journal, found from its own run.
 - A move of a run to waiting or paused gives its open attempt the new claim number, so a late save of the old call
   is refused (`run_sql.go`, `run_attempt_close`). Ending the run closes the attempt in the same statement.
 - A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail

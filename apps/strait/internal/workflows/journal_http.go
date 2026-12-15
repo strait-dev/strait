@@ -75,6 +75,10 @@ func (h *StepRoutes) Read(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
+	if query.Has("of") {
+		h.readParent(w, r, caller, query)
+		return
+	}
 	var seen *int
 	if text := query.Get("seen"); text != "" {
 		n, err := strconv.Atoi(text)

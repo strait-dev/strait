@@ -521,19 +521,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "cancel-run", Method: http.MethodDelete, Path: "/v1/runs/{runID}",
-		Summary: "Cancel a run", Description: "Cancels a queued or executing run.",
+		Summary: "Cancel a run", Description: "Cancels a queued or executing run. A workflow run is refused with 409: cancel it with POST /v1/workflow-runs/{runID}/cancel.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleCancelRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/replay",
-		Summary: "Replay a run", Description: "Creates a new run with the same configuration as the original.",
+		Summary: "Replay a run", Description: "Creates a new run with the same configuration as the original. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleReplayRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-dead-letter-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/dlq-replay",
-		Summary: "Replay a dead-letter run", Description: "Replays a single run from the dead-letter queue.",
+		Summary: "Replay a dead-letter run", Description: "Replays a single run from the dead-letter queue. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleReplayDeadLetterRun)
 
@@ -599,13 +599,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "pause-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/pause",
-		Summary: "Pause a run", Description: "Pauses an executing run at the next safe checkpoint.",
+		Summary: "Pause a run", Description: "Pauses an executing run at the next safe checkpoint. A workflow run is refused with 409: pause it with POST /v1/workflow-runs/{runID}/pause.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handlePauseRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "resume-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/resume",
-		Summary: "Resume a run", Description: "Resumes a paused run from its last checkpoint.",
+		Summary: "Resume a run", Description: "Resumes a paused run from its last checkpoint. A workflow run is refused with 409: resume it with POST /v1/workflow-runs/{runID}/resume.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleResumeRun)
 

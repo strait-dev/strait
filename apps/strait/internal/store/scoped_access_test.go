@@ -489,10 +489,12 @@ var platformAccess = map[string]int{
 	"internal/workers/selector.go SnapshotWorkerQueueAvailability": 1,
 
 	// The engine of code-first workflows calls and saves the runs of every project. A group of saves holds the
-	// saves of many projects, and its statement checks the project each save names against the run.
-	"internal/store/workflow_call.go GetWorkflowCallRun":     1,
-	"internal/store/workflow_call.go GetWorkflowRetryPolicy": 1,
-	"internal/store/workflow_journal.go SaveWorkflowSteps":   1,
+	// saves of many projects, and its statement checks the project each save names against the run. The sweep of
+	// call leases lists the stale calls of every project, and ends each in the scope of its own.
+	"internal/store/workflow_call.go GetWorkflowCallRun":      1,
+	"internal/store/workflow_call.go GetWorkflowRetryPolicy":  1,
+	"internal/store/workflow_journal.go SaveWorkflowSteps":    1,
+	"internal/store/workflow_lease.go ListStaleWorkflowCalls": 1,
 
 	// The timer drivers of workflow waits and of the children of closed invokes, one transaction each.
 	"internal/workflows/wait_timers.go FireTaken": 2,

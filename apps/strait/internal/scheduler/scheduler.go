@@ -171,6 +171,15 @@ func WithDeadLetterCap(limit DeadLetterCap) SchedulerOption {
 	}
 }
 
+// WithWorkflowLeases lets the reaper end the calls of workflow runs whose lease ran out.
+func WithWorkflowLeases(sweep WorkflowLeaseSweeper) SchedulerOption {
+	return func(s *Scheduler) {
+		if s.reaper != nil {
+			s.reaper.WithWorkflowLeases(sweep)
+		}
+	}
+}
+
 // WithSLOEvaluator enables periodic SLO evaluation and alert delivery.
 func WithSLOEvaluator(evaluator *SLOEvaluator) SchedulerOption {
 	return func(s *Scheduler) {

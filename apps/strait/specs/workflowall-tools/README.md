@@ -59,8 +59,8 @@ Each rule is a constant; the Broken configuration of a rule turns it off.
 | SweepKeeps | the sweep of events keeps one that an unfinished run created before it may take |
 
 Four fixes are constants too: MetFix, EndLocksAttempt, SweepPauses and EndClosesWaits (see Findings).
-The code has the first two, so the configurations of the code turn them on and check their promises;
-SweepPauses and EndClosesWaits are still FALSE there.
+The code has the first three, so they are TRUE in every configuration but the mutation that turns one off;
+EndClosesWaits is still FALSE in the configurations of the code as it is.
 
 ## What each action stands for
 
@@ -72,7 +72,7 @@ SweepPauses and EndClosesWaits are still FALSE there.
 | `Deliver` | the save reaches the server: store.SaveWorkflowSteps with workflowSaveSQL, which locks the run_attempts row, checks the claim, the open attempt and met, then inserts with ON CONFLICT; or refuses with claim_lost or code_changed |
 | `EndRead`, `EndMove` | store.EndWorkflowCall: lockWorkflowCall locks the runs row and reads whether the claim saved, the decider picks the move, moveWorkflowCall writes it through updateRunStatusForAttempt |
 | `Quit`, `Kill` | the client gives up a call, or its process dies |
-| `LeaseOut` | the lease sweep ends the call of an attempt whose lease ran out |
+| `LeaseOut` | the lease sweep ends the call of an attempt whose lease ran out: `workflows.LeaseSweep.SweepWorkflowLeases`, `store.Queries.EndStaleWorkflowCall` |
 | `Event` | an event is stored (SendKeyEvent with its `workflow_event` timer) and matched by `fireWaitTimers` in a later transaction; between the two only the timeout of `e` can act, and it takes a stored event first, so the model makes them one step |
 | `Timer` | `dueResults` of the `workflow_wait` timer of `e`: resolves the wait where it is still open, after a stored event |
 | `StartChild` | the `workflow_invoke` timer: `store.StartWorkflowChild` locks the parent, and inserts the child with the id the opening fixed if the wait is open, the parent has not ended and `child_started_at` is empty |
@@ -86,8 +86,8 @@ SweepPauses and EndClosesWaits are still FALSE there.
 
 ## Findings
 
-Each finding was the code as it was. The first two are fixed, and their Broken configuration keeps the old code
-as a mutation that fails on the promise it names. The third is still the code.
+Each finding was the code as it was. The first three are fixed, and their Broken configuration keeps the old code
+as a mutation that fails on the promise it names. The fourth is still the code.
 
 1. `WorkflowAllToolsBrokenMetResend.cfg`, `NoFalseCodeChange`. Call 1 saves `r` running. Call 2 walks
    the journal (met 1), and its first save holds `r` completed after its retry; the server updated the row
@@ -103,10 +103,11 @@ as a mutation that fails on the promise it names. The third is still the code.
    letter queue at max_attempts, though the call saved a step. Fixed (EndLocksAttempt): workflowCallLockSQL
    locks the open attempt after the run while the claim holds it, and workflowCallSavedSQL reads what the
    claim saved in a later statement. Test: `store_test.TestEndWorkflowCall_SaveWaitsForTheEnd`.
-3. `WorkflowAllToolsFindingSweepPause.cfg`, `PauseNotLost`. A person asks to pause a running run. The
-   lease of its call runs out; the sweep ends the call as failed and queues the run, and the next claim
-   resets pause_requested. The pause is gone. Fix (SweepPauses): the sweep pauses a run that has a pause
-   request. [workflowcall](../workflowcall/README.md) has the same finding.
+3. Fixed: `WorkflowAllToolsBrokenSweepPause.cfg`, `PauseNotLost`, was this finding. A person asks to pause
+   a running run. The lease of its call runs out; the sweep ends the call as failed and queues the run, and
+   the next claim resets pause_requested. The pause is gone. The fix (SweepPauses): the sweep of workflow
+   calls (`workflows.LeaseSweep`, `store.Queries.EndStaleWorkflowCall`) pauses a run that has a pause
+   request. [workflowcall](../workflowcall/README.md) had the same finding.
 
 4. `WorkflowAllToolsFindingChildRuns.cfg`, `CancelReachesChild` (found by I2 on the join). Call 1 opens the
    invoke and the child starts. Call 2 ends empty at max_attempts, so `EndWorkflowCall` moves the run to the
@@ -154,14 +155,14 @@ promise is checked.
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowAllTools.cfg` | the code as it is (MetFix and EndLocksAttempt on), ends, no pause or deploy | holds, 8,666,458 states |
-| `WorkflowAllToolsPause.cfg` | the code as it is (MetFix and EndLocksAttempt on), pause and deploy, no ends | holds, 13,258,207 states |
+| `WorkflowAllTools.cfg` | the code as it is (MetFix, EndLocksAttempt and SweepPauses on), ends, no pause or deploy | holds, 8,666,458 states |
+| `WorkflowAllToolsPause.cfg` | the code as it is (MetFix, EndLocksAttempt and SweepPauses on), pause and deploy, no ends | holds, 13,258,207 states |
 | `WorkflowAllToolsFixed.cfg` | the four fixes on, every promise, ends | holds, 6,180,385 states |
 | `WorkflowAllToolsFixedPause.cfg` | the four fixes on, every promise, pause and deploy | holds, 7,385,455 states |
 | `WorkflowAllToolsFindingChildRuns.cfg` | the code as it is | breaks `CancelReachesChild` |
 | `WorkflowAllToolsBrokenMetResend.cfg` | met counts by the claim that last saved a row | breaks `NoFalseCodeChange` |
 | `WorkflowAllToolsBrokenEndRace.cfg` | the end of a call locks only the run | breaks `ProgressSurvives` |
-| `WorkflowAllToolsFindingSweepPause.cfg` | the code as it is | breaks `PauseNotLost` |
+| `WorkflowAllToolsBrokenSweepPause.cfg` | the sweep fails a call whose run has a pause request | breaks `PauseNotLost` |
 | `WorkflowAllToolsBroken.cfg` | no claim check on a save | breaks `NoStaleSave` |
 | `WorkflowAllToolsBrokenOwnResult.cfg` | no claim check, and the client goes on with its own result | breaks `SamePast` |
 | `WorkflowAllToolsBrokenWinnerUnsaved.cfg` | the winner is not a row | breaks `OneWinner` |

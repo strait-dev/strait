@@ -187,6 +187,12 @@ var workflowResumeQueuedSQL = quietMoveRunsSQL(
 
 const workflowPauseForgetSQL = `DELETE FROM workflow_run_pauses WHERE run_id = $1::uuid`
 
+// workflowResumeUnholdSQL ends the hold of a run that a person resumes (specs/workflowversion, rule 9). The flag
+// would outlive the pause it marked, and a registration of the version would then end a later pause by a person.
+const workflowResumeUnholdSQL = `
+UPDATE run_attempts SET version_held = false
+WHERE run_id = $1::uuid AND attempt_number = $2::int AND version_held`
+
 // ResumeWorkflowRun resumes a workflow run of the scope. A running run with a pause request loses the request and its
 // call goes on. A paused run goes back to waiting when it was paused while it waited and no wait of it resolved since,
 // and to the queue in every other case: one call too many is cheap, a lost wake is not (specs/workflowcall, NoLostWake).
@@ -232,6 +238,9 @@ func (q *Queries) resumeWorkflowRunNow(ctx context.Context, runID string, row wo
 		return err
 	}
 	if _, err := q.db.Exec(ctx, workflowPauseForgetSQL, runID); err != nil {
+		return err
+	}
+	if _, err := q.db.Exec(ctx, workflowResumeUnholdSQL, runID, row.attempt); err != nil {
 		return err
 	}
 	out.Changed = true
@@ -339,4 +348,30 @@ func (q *Queries) workflowRunNotCanceled(ctx context.Context, runID, projectID, 
 		return nil
 	}
 	return ErrWorkflowRunFinal
+}
+
+// runIsWorkflowSQL reads whether a run of the project is a code-first workflow run.
+//
+// run-kinds: all. It reads the kind of a run of any kind.
+const runIsWorkflowSQL = `SELECT kind = 'workflow' FROM runs WHERE id = $1::uuid AND project_id = $2::uuid`
+
+// IsWorkflowRun reports whether a run of the scope is a code-first workflow run. A run outside the scope is
+// ErrRunNotFound. The generic run routes refuse a workflow run, whose moves only its own routes make.
+func (q *Queries) IsWorkflowRun(ctx context.Context, scope TenantScope, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.IsWorkflowRun")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return false, fmt.Errorf("read run kind: %w", err)
+	}
+	var workflow bool
+	err = q.db.QueryRow(ctx, runIsWorkflowSQL, runID, projectID).Scan(&workflow)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrRunNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read run kind: %w", err)
+	}
+	return workflow, nil
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -164,10 +165,12 @@ func (m *modelRun) save(name string) {
 	require.NoError(m.f.t, m.rec.See(m.observe()...))
 }
 
-// deploy records a deploy after which only the new version answers.
+// deploy records a deploy after which only the new version answers, and the registration of that version, which
+// the fixture wrote before the run started: a run is pinned only to a registered version (PinIsRegistered).
 func (m *modelRun) deploy() {
 	m.f.t.Helper()
 	m.record("Deploy", nil, wftrace.Set("deployed", 2), wftrace.Set("up", []int{2}))
+	m.record("Register", []any{2})
 }
 
 // registered records the registration of v2, which the fixture made before the run started. Register(v) of the
@@ -342,6 +345,36 @@ func TestConform_WorkflowVersionGone(t *testing.T) {
 		assert.Equal(t, "paused", otherState, "a run a person paused stays paused")
 		conformVersion(t, m.rec, "WorkflowVersionHold.cfg")
 	})
+
+	t.Run("a resume by hand clears the hold, so a registration leaves a later pause by a person", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		m := f.start("v1")
+		m.save("a")
+		m.deploy()
+		require.Equal(t, domain.RunStatePaused, m.endCall(versionGoneEnd("v2")).To)
+		m.record("Gone", nil)
+		require.True(t, m.read().versionHeld)
+
+		q := mustStore(t)
+		resumed, err := q.ResumeWorkflowRun(f.ctx, f.scope, m.id, nil)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateQueued, resumed.To)
+		m.record("Release", nil)
+		assert.False(t, m.read().versionHeld, "the resume ends the hold it resumed from")
+
+		paused, err := q.PauseWorkflowRun(f.ctx, f.scope, m.id)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStatePaused, paused.To)
+		m.record("PersonPause", nil)
+
+		// The endpoint of v1 registers again: the pause of the person is not the hold.
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.NoError(t, err)
+		assert.Zero(t, released)
+		m.record("Register", []any{1}, wftrace.Set("up", []int{1, 2}))
+		assert.Equal(t, "paused", m.read().state, "only a person ends a pause by a person")
+		conformVersion(t, m.rec, "WorkflowVersionHold.cfg")
+	})
 }
 
 // TestWorkflowVersionGoneUnknown covers an endpoint that names a version nobody registered, or the version of
@@ -510,5 +543,57 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrWorkflowNotReplayable)
 		require.NoError(t, dead.rec.See(dead.observe()...))
 		conformVersion(t, dead.rec, "WorkflowVersion.cfg")
+	})
+}
+
+// A run that a registration releases is queued with its ready event in the same transaction, so it never waits for
+// the reconciler of the queue; an announcement that fails leaves the run held.
+func TestReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
+	mustClean(t, context.Background())
+
+	hold := func(t *testing.T) (*versionFixture, *modelRun) {
+		t.Helper()
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		m := f.start("v1")
+		m.deploy()
+		require.Equal(t, domain.RunStatePaused, m.endCall(versionGoneEnd("v2")).To)
+		return f, m
+	}
+
+	t.Run("the released run is announced inside the release", func(t *testing.T) {
+		f, m := hold(t)
+		q := mustStore(t)
+		var announced []string
+		q.SetWorkflowQueuedAnnouncer(func(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+			for _, run := range runs {
+				// The transaction of the release sees the run queued: the event goes out with the move.
+				var state string
+				if err := tx.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1`, run.ID).Scan(&state); err != nil {
+					return err
+				}
+				announced = append(announced, run.ID+":"+state)
+			}
+			return nil
+		})
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.NoError(t, err)
+		assert.Equal(t, 1, released)
+		assert.Equal(t, []string{m.id + ":queued"}, announced)
+		row := m.read()
+		assert.Equal(t, "queued", row.state)
+		assert.False(t, row.versionHeld)
+	})
+
+	t.Run("an announcement that fails leaves the run held", func(t *testing.T) {
+		f, m := hold(t)
+		q := mustStore(t)
+		q.SetWorkflowQueuedAnnouncer(func(context.Context, store.DBTX, []*domain.JobRun) error {
+			return errors.New("the queue refused the events")
+		})
+		_, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.Error(t, err)
+		row := m.read()
+		assert.Equal(t, "paused", row.state)
+		assert.True(t, row.versionHeld, "the next registration releases it")
 	})
 }

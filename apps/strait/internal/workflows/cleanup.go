@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 
 	"github.com/google/uuid"
 
@@ -88,6 +90,80 @@ func (e *Engine) cleanupCall(ctx context.Context, scope store.ProjectScope, pare
 		cleanup.Next = KeyText(*page.Next)
 	}
 	return cleanup, nil
+}
+
+// ParentStepReader reads the journal of the run whose cleanups a cleanup call carries out. *Saver is one.
+type ParentStepReader interface {
+	ReadParentSteps(ctx context.Context, caller Caller, after string) (*StepsPage, error)
+}
+
+var _ ParentStepReader = (*Saver)(nil)
+
+// ReadParentSteps answers GET steps?of=parent: the page of the parent's journal after the key after. The call has
+// the first page and the key of the next one; the client reads the rest here. Only the token of a cleanup call reads
+// it, and only the journal of its own parent, found from the run of the token.
+func (s *Saver) ReadParentSteps(ctx context.Context, caller Caller, after string) (*StepsPage, error) {
+	if !caller.Cleanup {
+		return nil, refuse(CodeForbidden, "of", "only a cleanup call reads the journal of its parent")
+	}
+	db, ok := s.db.(cleanupStore)
+	if !ok {
+		return nil, errNoCleanupStore
+	}
+	scope, err := store.NewProjectScope(caller.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	parent, err := db.GetWorkflowCleanupParent(ctx, scope, caller.RunID)
+	if errors.Is(err, store.ErrRunNotFound) {
+		return nil, refuse(CodeNotFound, "", "the run has no parent whose cleanups it carries out")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the parent of the cleanup run: %w", err)
+	}
+	return s.readJournalPage(ctx, scope, parent.RunID, after)
+}
+
+// readParent answers GET steps?of=parent. A read of resolved waits has no parent form.
+func (h *StepRoutes) readParent(w http.ResponseWriter, r *http.Request, caller Caller, query url.Values) {
+	if query.Get("of") != "parent" {
+		writeProtocolError(w, r, refuse(CodeBadRequest, "of", "of is parent or absent"))
+		return
+	}
+	if query.Has("seen") {
+		writeProtocolError(w, r, refuse(CodeBadRequest, "seen", "a read of the parent has no seen"))
+		return
+	}
+	reader, ok := h.steps.(ParentStepReader)
+	if !ok {
+		writeProtocolError(w, r, errNoCleanupStore)
+		return
+	}
+	page, err := reader.ReadParentSteps(r.Context(), caller, query.Get("after"))
+	if err != nil {
+		writeProtocolError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+// checkCleanupSave keeps the call of a cleanup run to its cleanups: it saves steps of type cleanup and nothing else,
+// so a replay of the parent that runs on past its journal cannot start a step of the parent (specs/workflowcleanup,
+// NoNewStep). Over HTTP a step of type cleanup is saved only by such a call. The flag comes from the signed call token,
+// so the client cannot drop it; a save on a worker stream has no token and carries no flag, so neither rule holds
+// there.
+func checkCleanupSave(caller Caller, req *SaveRequest) *ProtocolError {
+	for i := range req.Steps {
+		isCleanup := req.Steps[i].Type == string(domain.StepTypeCleanup)
+		field := fmt.Sprintf("steps[%d].type", i)
+		if caller.Cleanup && !isCleanup {
+			return refuse(CodeBadRequest, field, "a cleanup call saves only steps of type cleanup")
+		}
+		if !caller.Cleanup && isCleanup && caller.WorkerID == "" {
+			return refuse(CodeBadRequest, field, "only a cleanup call saves steps of type cleanup")
+		}
+	}
+	return nil
 }
 
 // cleanupFailed is the end of a cleanup call in which a cleanup used up its tries. The others ran, each was saved,

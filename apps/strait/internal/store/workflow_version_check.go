@@ -125,9 +125,16 @@ const workflowReleaseAttemptSQL = `
 UPDATE run_attempts SET version_held = false, versions_gone = 0
 WHERE run_id = $1::uuid AND attempt_number = $2::int AND version_held`
 
+// SetWorkflowQueuedAnnouncer sets how a release of held runs sends their ready events, in its transaction. The
+// queue of the same data path gives it at startup; without one the reconciler of the queue sends them late.
+func (q *Queries) SetWorkflowQueuedAnnouncer(announce WorkflowQueuedAnnouncer) {
+	q.workflowQueued = announce
+}
+
 // ReleaseHeldWorkflowRuns queues the runs of a code version that the hold policy paused, at most 500, because a
-// registration brought the version back. It returns how many it queued. A run that a person paused afterwards is
-// no longer held, so it stays paused.
+// registration brought the version back, and sends their ready events in the same transaction, so no released run
+// waits for the reconciler. It returns how many it queued. A run that a person paused afterwards is no longer held,
+// so it stays paused.
 func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScope, versionID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReleaseHeldWorkflowRuns")
 	defer span.End()
@@ -143,20 +150,22 @@ func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScop
 		if err != nil {
 			return err
 		}
-		within, err := bindRunTenant(ctx, scope)
-		if err != nil {
-			return err
-		}
+		var queued []*domain.JobRun
 		for _, run := range held {
 			if _, err := tx.db.Exec(ctx, workflowReleaseAttemptSQL, run.id, run.attempt); err != nil {
 				return err
 			}
-			if err := tx.updateRunStatusForAttempt(ctx, run.id, domain.RunStatePaused, domain.RunStateQueued, map[string]any{}, run.attempt, within); err != nil {
+			runs, err := queryReleasedRuns(ctx, tx.db, workflowResumeQueuedSQL, run.id)
+			if err != nil {
 				return err
 			}
-			released++
+			queued = append(queued, runs...)
 		}
-		return nil
+		released = len(queued)
+		if q.workflowQueued == nil || len(queued) == 0 {
+			return nil
+		}
+		return q.workflowQueued(ctx, tx.db, queued)
 	})
 	if err != nil {
 		return 0, fmt.Errorf("release held workflow runs: %w", err)

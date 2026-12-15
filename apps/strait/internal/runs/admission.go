@@ -95,6 +95,24 @@ func (a Admission) Guard(ctx context.Context, job *domain.Job, quota *store.Proj
 	return fn(ctx, nil)
 }
 
+// GuardProject holds the project's run quotas for a run that has no job, such as a workflow run, inside tx, the
+// transaction that inserts the run: it takes the project's admission lock that job triggers and schedule fires take,
+// then counts, so the run counts once against the quotas as a job run does (specs/admission, WorkflowAdmits). A
+// project without run quotas takes no lock.
+func (a Admission) GuardProject(ctx context.Context, tx store.DBTX, projectID string, quota *store.ProjectQuota) error {
+	if !hasRunQuota(quota) {
+		return nil
+	}
+	project := &domain.Job{ProjectID: projectID}
+	if err := store.SetAdmissionTimeouts(ctx, tx); err != nil {
+		return err
+	}
+	if err := lockAdmissionRows(ctx, tx, project, quota); err != nil {
+		return err
+	}
+	return a.checkRunQuotas(ctx, tx, project, quota)
+}
+
 // NeedsTransaction reports whether a count limit applies to the job.
 func NeedsTransaction(job *domain.Job, quota *store.ProjectQuota) bool {
 	return hasRateLimit(job) || hasRunQuota(quota)
