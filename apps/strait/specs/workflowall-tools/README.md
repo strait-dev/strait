@@ -101,7 +101,7 @@ as a mutation that fails on the promise it names.
    because it locks only the attempt. The move counted the call as empty: attempt plus one, or the dead
    letter queue at max_attempts, though the call saved a step. Fixed (EndLocksAttempt): workflowCallLockSQL
    locks the open attempt after the run while the claim holds it, and workflowCallSavedSQL reads what the
-   claim saved in a later statement. Test: `store_test.TestEndWorkflowCall_SaveWaitsForTheEnd`.
+   claim saved, and the number of journal rows the end checks a completed call against, in a later statement. Test: `store_test.TestEndWorkflowCall_SaveWaitsForTheEnd`.
 3. Fixed: `WorkflowAllToolsBrokenSweepPause.cfg`, `PauseNotLost`, was this finding. A person asks to pause
    a running run. The lease of its call runs out; the sweep ends the call as failed and queues the run, and
    the next claim resets pause_requested. The pause is gone. The fix (SweepPauses): the sweep of workflow

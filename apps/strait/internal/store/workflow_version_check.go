@@ -90,19 +90,6 @@ func (q *Queries) applyWorkflowVersionGone(ctx context.Context, end WorkflowCall
 	return nil
 }
 
-// workflowJournalCountSQL counts the rows of a run's journal by its primary key.
-const workflowJournalCountSQL = `SELECT count(*) FROM workflow_run_steps WHERE run_id = $1::uuid`
-
-// countWorkflowJournal returns how many rows the journal of a run holds. The end of a call reads it after it
-// locked the run, so no save of the call can still add one.
-func (q *Queries) countWorkflowJournal(ctx context.Context, runID string) (int, error) {
-	var rows int64
-	if err := q.db.QueryRow(ctx, workflowJournalCountSQL, runID).Scan(&rows); err != nil {
-		return 0, fmt.Errorf("count the journal: %w", err)
-	}
-	return int(rows), nil
-}
-
 // maxReleasedRuns is the most held runs one release moves. A registration releases the rest with its next call.
 const maxReleasedRuns = 500
 
