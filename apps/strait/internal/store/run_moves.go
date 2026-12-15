@@ -1001,6 +1001,13 @@ SELECT count(*) FROM moved`
 // $1, the claim the caller has on it, or 0. The attempts are locked in run id order, the order
 // every writer of several takes them in (specs/lockorder).
 //
+// A workflow call's lease is also renewed by its journal saves, which write heartbeat_at once a
+// third of the lease has passed (workflowSaveSQL). A beat of an attempt renewed less than a third
+// of its lease ago neither locks nor writes it (leaseNotRenewedSQL): the lease has at least two
+// thirds left, the next beat comes within a third (STALE_THRESHOLD is at least three heartbeat
+// intervals), and the lease sweep reads the same heartbeat_at. A job attempt is always beaten, by
+// the same plan as before the condition.
+//
 // run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const runHeartbeatSQL = `
 WITH beating AS MATERIALIZED (
@@ -1009,6 +1016,7 @@ WITH beating AS MATERIALIZED (
 	JOIN runs r ON r.id = held.run_id
 	JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
 	WHERE a.outcome IS NULL AND (held.generation = 0 OR a.claim_generation = held.generation)
+	  AND ` + leaseNotRenewedSQL + `
 	ORDER BY a.run_id
 	FOR NO KEY UPDATE OF a
 )
@@ -1023,7 +1031,22 @@ const runHeartbeatOneSQL = `
 UPDATE run_attempts a SET heartbeat_at = now()
 FROM runs r
 WHERE r.id = $1::uuid AND a.run_id = r.id AND a.attempt_number = r.attempt
-  AND a.outcome IS NULL AND ($2::bigint = 0 OR a.claim_generation = $2::bigint)`
+  AND a.outcome IS NULL AND ($2::bigint = 0 OR a.claim_generation = $2::bigint)
+  AND ` + leaseNotRenewedSQL
+
+// leaseNotRenewedSQL leaves out the open attempt a of the run r when it is a workflow call whose
+// lease was renewed less than a third of it ago. An attempt without a lease is never left out.
+const leaseNotRenewedSQL = `NOT COALESCE(r.kind = 'workflow' AND a.heartbeat_at >= now() - a.lease_duration / 3, false)`
+
+// runHeldSQL says the open attempt of a run is still the one of a claim. A beat that wrote nothing
+// asks it, to tell a lease a journal save renewed from a claim the run left.
+//
+// run-kinds: job, workflow, agent, external. A claim or a run token names it.
+const runHeldSQL = `
+SELECT EXISTS (
+	SELECT 1 FROM runs r JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+	WHERE r.id = $1::uuid AND a.outcome IS NULL AND a.claim_generation = $2::bigint
+)`
 
 // commitsAsync ends the WHERE clause of a statement so that its transaction commits without
 // waiting for its WAL to reach disk. A database crash can lose what such a statement wrote in its
@@ -1041,7 +1064,8 @@ const (
 	runHeartbeatOneAsyncSQL = runHeartbeatOneSQL + commitsAsync
 )
 
-// beatRuns heartbeats the open attempts of ids and returns how many it found.
+// beatRuns heartbeats the open attempts of ids and returns how many it wrote. An attempt whose
+// lease a journal save renewed a moment ago is found and not written.
 func (q *Queries) beatRuns(ctx context.Context, ids []string, claims []int64) (int64, error) {
 	async := q.commitsOnItsOwn(ctx)
 	var (
@@ -1093,6 +1117,13 @@ func (q *Queries) UpdateHeartbeat(ctx context.Context, id string) error {
 		return nil
 	}
 	if held {
+		var renewed bool
+		if err := q.db.QueryRow(ctx, runHeldSQL, id, claim).Scan(&renewed); err != nil {
+			return fmt.Errorf("update heartbeat: %w", err)
+		}
+		if renewed {
+			return nil
+		}
 		return fmt.Errorf("%w: run %s left claim %d", ErrRunConflict, id, claim)
 	}
 	var exists bool

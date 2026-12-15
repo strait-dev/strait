@@ -108,7 +108,9 @@ The heartbeat statement (`runHeartbeatSQL`) keeps `BeatOrdered` by locking its a
 `ORDER BY a.run_id` in a materialized step and updating what that step returns. That lock is a
 write-ahead log record for each attempt on top of the update. A plain update cannot be given the
 order, because the plan decides which row it takes first, so only a statement that writes one
-attempt (`beatRuns` with one id) skips the lock.
+attempt (`beatRuns` with one id) skips the lock. An attempt of a workflow call whose lease was renewed
+less than a third of it ago fails the condition of the statement and is neither locked nor written;
+the attempts left are still locked in run id order, so the order holds.
 
 ## The writers of workflow runs
 
