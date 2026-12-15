@@ -110,6 +110,26 @@ write-ahead log record for each attempt on top of the update. A plain update can
 order, because the plan decides which row it takes first, so only a statement that writes one
 attempt (`beatRuns` with one id) skips the lock.
 
+## The writers of workflow runs
+
+Checked against the engine branch (v2-p5-p3-engine) and the versions branch (v2-p5-wf-versions). Their names live
+on those branches, so they are written without code marks until they merge. Each takes the order the model already
+checks, so each stands for an actor that is there and adds no new one:
+
+| Writer | Locks | Actor |
+|---|---|---|
+| the save of steps (store.SaveWorkflowSteps, workflowSaveSQL) | the open attempts of the round, `ORDER BY a.run_id`, then step rows of those runs; never a run | `beat` |
+| the end of a call (store.EndWorkflowCall, lockWorkflowCall) | the run, then its attempt through updateRunStatusForAttempt | `single` |
+| the pause request (store.RequestWorkflowPause) | the run, then its attempt | `single` |
+| the end with version_gone (applyWorkflowVersionGone) | inside the end of the call: the run, then its attempt | `single` |
+| the release of held runs (store.ReleaseHeldWorkflowRuns) | the paused runs of a version by id (workflowHeldRunsSQL), then the attempt of each, in id order | `set` |
+
+A save holds attempts only, and every writer that holds an attempt and waits takes attempts in run id order, so a
+save can wait behind a move but never in a cycle with one. The fix of the end race in
+[workflowall-tools](../workflowall-tools/README.md) (lock the attempt with the run in lockWorkflowCall) keeps the
+order of `single`. `workflow_run_steps` is partitioned and has no foreign key to `runs`, so an insert takes no lock
+on a run.
+
 ## Left out
 
 Rows no two writers share, such as the timeline and outbox inserts. Endpoint circuit rows are
