@@ -110,13 +110,13 @@ func TestPatchedMarkerForm(t *testing.T) {
 	t.Run("WFL-107 a marker is saved as a completed step with counter 0 and no result", func(t *testing.T) {
 		t.Parallel()
 		step := marker()
-		assert.Nil(t, checkStep(&step, "steps[0]"))
+		assert.Nil(t, checkStep(&step, "steps[0]", false))
 	})
 	t.Run("a marker with another counter is refused, so one id has one answer in a branch", func(t *testing.T) {
 		t.Parallel()
 		step := marker()
 		step.Counter = 1
-		err := checkStep(&step, "steps[0]")
+		err := checkStep(&step, "steps[0]", false)
 		require.NotNil(t, err)
 		assert.Equal(t, CodeBadRequest, err.Code)
 	})
@@ -124,14 +124,14 @@ func TestPatchedMarkerForm(t *testing.T) {
 		t.Parallel()
 		step := marker()
 		step.Result = []byte(`true`)
-		require.NotNil(t, checkStep(&step, "steps[0]"))
+		require.NotNil(t, checkStep(&step, "steps[0]", false))
 	})
 	t.Run("a marker is never failed or waiting", func(t *testing.T) {
 		t.Parallel()
 		for _, state := range []string{StepFailed, StepWaiting, StepRunning} {
 			step := marker()
 			step.State = state
-			require.NotNil(t, checkStep(&step, "steps[0]"), state)
+			require.NotNil(t, checkStep(&step, "steps[0]", false), state)
 		}
 	})
 }

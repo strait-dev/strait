@@ -70,17 +70,17 @@ func checkSave(req *SaveRequest) *ProtocolError {
 	if req.Seen < 0 {
 		return refuse(CodeBadRequest, "seen", "must not be negative")
 	}
-	return checkSaveSteps(req.Steps)
+	return checkSaveSteps(req.Steps, req.validJSON)
 }
 
 // checkSaveSteps checks each step of a save, and that the save names a step once and either opens waits or saves
 // steps that ended.
-func checkSaveSteps(steps []StepWrite) *ProtocolError {
+func checkSaveSteps(steps []StepWrite, validJSON bool) *ProtocolError {
 	waits, ended := 0, 0
 	seen := make(map[stepIdentity]bool, len(steps))
 	for i := range steps {
 		step := &steps[i]
-		if err := checkStep(step, fmt.Sprintf("steps[%d]", i)); err != nil {
+		if err := checkStep(step, fmt.Sprintf("steps[%d]", i), validJSON); err != nil {
 			return err
 		}
 		id := stepIdentity{step.Branch, step.Name, step.Counter}
@@ -105,7 +105,7 @@ type stepIdentity struct {
 	counter      int
 }
 
-func checkStep(step *StepWrite, field string) *ProtocolError {
+func checkStep(step *StepWrite, field string, validJSON bool) *ProtocolError {
 	if err := checkStepFields(step, field); err != nil {
 		return err
 	}
@@ -130,10 +130,10 @@ func checkStep(step *StepWrite, field string) *ProtocolError {
 	if err := checkBranchStep(step, field); err != nil {
 		return err
 	}
-	return checkStepValues(step, field)
+	return checkStepValues(step, field, validJSON)
 }
 
-func checkStepValues(step *StepWrite, field string) *ProtocolError {
+func checkStepValues(step *StepWrite, field string, validJSON bool) *ProtocolError {
 	if err := checkStepOutcome(step, field); err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func checkStepValues(step *StepWrite, field string) *ProtocolError {
 		if len(step.Result) > MaxInlineResult {
 			return refuse(CodeTooLarge, field+".result", fmt.Sprintf("an inline result has at most %d bytes", MaxInlineResult))
 		}
-		if err := checkJSON(step.Result); err != nil {
+		if err := checkValue(step.Result, validJSON); err != nil {
 			return refuse(CodeBadRequest, field+".result", err.Error())
 		}
 	}
@@ -251,6 +251,21 @@ func checkStepError(e *StepError) error {
 }
 
 var errNotUTF8 = errors.New("is not valid UTF-8")
+
+// checkValue is checkJSON for a value that json.Unmarshal has already checked as JSON when validJSON is set: only
+// its UTF-8 and its depth are left to check.
+func checkValue(raw json.RawMessage, validJSON bool) error {
+	if !validJSON {
+		return checkJSON(raw)
+	}
+	if !utf8.Valid(raw) {
+		return errNotUTF8
+	}
+	if jsonDepth(raw) > MaxJSONDepth {
+		return fmt.Errorf("nests deeper than %d", MaxJSONDepth)
+	}
+	return nil
+}
 
 // checkJSON refuses a value the journal cannot keep as the client sent it: not JSON, not UTF-8, or nested deeper
 // than 100.

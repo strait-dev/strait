@@ -53,11 +53,59 @@ type Saver struct {
 	filter   EventFilter
 }
 
+const (
+	// saveGap is the least time between the starts of two statements of saves, after a statement of more than one.
+	// At 2,000 saves a second it cut the commits of each save from 0.21 to 0.52 to 0.12 to 0.16
+	// (journal-prototype.md); a lone save after a quiet moment still goes at once.
+	saveGap = 2500 * time.Microsecond
+	// maxSaveStatementBytes bounds the results of one statement, so one large save does not hold back many small
+	// ones. A save of MaxSaveBytes goes alone.
+	maxSaveStatementBytes = MaxSaveBytes
+	// maxQueuedSaves and maxQueuedSaveBytes bound the saves that wait for a statement. A save over either is
+	// answered rate_limited, and the client sends it again after retry_after_ms.
+	maxQueuedSaves     = 8 * groupcommit.MaxBatch
+	maxQueuedSaveBytes = 32 << 20
+	// projectQueueShare is the part of the queue one project may hold: a project over it is answered rate_limited
+	// while the saves of other projects still get in.
+	projectQueueShare = 4
+	// saveStepOverhead stands for the columns of a row besides its result and error.
+	saveStepOverhead = 64
+	// busyRetryMs is the least delay of a save refused rate_limited; up to as much again is added at random, so
+	// the refused clients do not come back together.
+	busyRetryMs = 50
+	// aloneJitter spreads the saves of a failed statement that each go again alone.
+	aloneJitter = 10 * time.Millisecond
+)
+
+// saveLimits shapes the statements of the Saver: the gap, the bytes of a statement, turns by project when a
+// statement is full, and the bound of the queue (specs/groupcommit).
+var saveLimits = groupcommit.Limits[store.WorkflowSave]{
+	Gap:           saveGap,
+	Size:          saveSize,
+	MaxBytes:      maxSaveStatementBytes,
+	Key:           func(save store.WorkflowSave) string { return save.ProjectID },
+	MaxQueue:      maxQueuedSaves,
+	MaxQueueBytes: maxQueuedSaveBytes,
+	// One project cannot fill the queue and get every other refused.
+	MaxKeyQueue:      maxQueuedSaves / projectQueueShare,
+	MaxKeyQueueBytes: maxQueuedSaveBytes / projectQueueShare,
+}
+
+// saveSize is about the bytes a save writes.
+func saveSize(save store.WorkflowSave) int {
+	n := 0
+	for i := range save.Steps {
+		step := &save.Steps[i]
+		n += saveStepOverhead + len(step.Branch) + len(step.Name) + len(step.Result) + len(step.Error)
+	}
+	return n
+}
+
 // NewSaver returns a Saver that writes through db.
 func NewSaver(db SaveStore) *Saver {
 	return &Saver{
 		db:       db,
-		group:    groupcommit.New(db.SaveWorkflowSteps),
+		group:    groupcommit.NewLimited(db.SaveWorkflowSteps, saveLimits),
 		policies: newPolicyCache(policyCacheSize),
 		cleanups: newRunFlagCache(policyCacheSize),
 		now:      time.Now,
@@ -82,9 +130,18 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 		return nil, err
 	}
 	answer, err := s.group.Add(ctx, save)
-	if err != nil {
+	switch {
+	case errors.Is(err, groupcommit.ErrBusy):
+		return nil, s.busy()
+	case err != nil && ctx.Err() != nil:
+		return nil, fmt.Errorf("save workflow steps: %w", err)
+	case err != nil:
 		// The statement of a group failed: one save of it may be at fault. This one goes again alone, and is
-		// safe to repeat (specs/groupcommit, rule 5).
+		// safe to repeat (specs/groupcommit, rule 5). The saves of the group are spread a little, so they do not
+		// all reach the database at the same moment.
+		if waitErr := s.wait(ctx, time.Duration(s.random()*float64(aloneJitter))); waitErr != nil {
+			return nil, fmt.Errorf("save workflow steps: %w", errors.Join(err, waitErr))
+		}
 		answers, aloneErr := s.db.SaveWorkflowSteps(ctx, []store.WorkflowSave{save})
 		if aloneErr != nil {
 			return nil, fmt.Errorf("save workflow steps: %w", errors.Join(err, aloneErr))
@@ -131,6 +188,29 @@ func (s *Saver) readJournalPage(ctx context.Context, scope store.ProjectScope, r
 		out.Next = KeyText(*page.Next)
 	}
 	return out, nil
+}
+
+// busy answers a save that found the queue full: nothing was saved, and the client sends the same save again after
+// the delay. Over HTTP and on a stream alike.
+func (s *Saver) busy() *ProtocolError {
+	refusal := refuse(CodeRateLimited, "", "too many saves wait to be written: send this one again")
+	refusal.RetryAfterMs = busyRetryMs + int64(s.random()*busyRetryMs)
+	return refusal
+}
+
+// wait returns after d, or with the error of ctx when it ends first.
+func (s *Saver) wait(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func refusalOf(verdict store.WorkflowSaveVerdict) *ProtocolError {

@@ -46,7 +46,7 @@ func (h *StepRoutes) Save(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxSaveBytes))
+	body, err := readSaveBody(w, r)
 	if err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			writeProtocolError(w, r, refuse(CodeTooLarge, "", "a save has at most 1 MiB"))
@@ -60,12 +60,31 @@ func (h *StepRoutes) Save(w http.ResponseWriter, r *http.Request) {
 		writeProtocolError(w, r, refuse(CodeBadRequest, "", "the body is not a save"))
 		return
 	}
+	// Unmarshal checked the whole body, the raw values in it included.
+	req.validJSON = true
 	reply, err := h.steps.Save(r.Context(), caller, &req)
 	if err != nil {
 		writeProtocolError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, reply)
+}
+
+// readSaveBody reads a body of at most MaxSaveBytes. A body that says its length is read into a buffer of that
+// size, once: io.ReadAll grows its buffer by doubling and copied a save of 800 KB about three times.
+func readSaveBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	body := http.MaxBytesReader(w, r.Body, MaxSaveBytes)
+	if r.ContentLength < 0 {
+		return io.ReadAll(body)
+	}
+	if r.ContentLength > MaxSaveBytes {
+		return nil, &http.MaxBytesError{Limit: MaxSaveBytes}
+	}
+	buf := make([]byte, r.ContentLength)
+	if _, err := io.ReadFull(body, buf); err != nil {
+		return nil, err
+	}
+	return buf, nil
 }
 
 // Read answers a read of the journal, or of the waits that resolved after seen.

@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -122,7 +123,8 @@ func TestStartStepSave_OffTheReceiveLoop(t *testing.T) {
 	busy := stepSaveReply(t, sent)
 	assert.Equal(t, int64(2), busy.GetSaveId())
 	assert.Equal(t, stepSaveCodeRateLimited, busy.GetError().GetCode())
-	assert.Equal(t, int64(stepSaveBusyRetryMs), busy.GetError().GetRetryAfterMs())
+	assert.GreaterOrEqual(t, busy.GetError().GetRetryAfterMs(), int64(stepSaveBusyRetryMs))
+	assert.Less(t, busy.GetError().GetRetryAfterMs(), int64(2*stepSaveBusyRetryMs), "the delay has a random part of at most as much again")
 
 	// A result of the run waits for the save that is being written.
 	waited := make(chan struct{})
@@ -142,6 +144,45 @@ func TestStartStepSave_OffTheReceiveLoop(t *testing.T) {
 	<-waited
 	loops.Wait()
 	assert.Empty(t, streamErr)
+}
+
+// A result of a run whose save is being written is parked in its own handler until the save ends, and the receive
+// loop reads on meanwhile: a save of another run that comes after the result starts while the first save still
+// holds. Before, the loop itself waited for the save, up to stepSaveWaitLimit, and read nothing else.
+func TestRecvLoop_ResultParkedBehindSaveOfItsRun(t *testing.T) {
+	t.Parallel()
+	registry := NewConnectionRegistry()
+	w := makeWorker("w1", "proj-a", "key-a", []string{"default"}, 2)
+	sent := make(chan *workerv1.ServerMessage, 8)
+	w.SendCh = sent
+	require.NoError(t, registry.Register(w))
+	saver := &blockingSaver{started: make(chan int64, 4), release: make(chan struct{})}
+	svc := &workerService{
+		registry: registry, stepSaver: saver,
+		stepSaveWrites: make(chan struct{}, 4), resultWrites: make(chan struct{}, 1),
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := newUnitWorkerStream(ctx)
+	streamErr := make(chan error, 2)
+	loops := tasks.New(t)
+	svc.startWorkerRecvLoop(ctx, &streamHandlerGate{}, loops, streamErr, stream, "w1", "proj-a", newWorkerStreamGuard(nil))
+
+	const run, other = "run_0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59", "run_0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a60"
+	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_StepSave{StepSave: &workerv1.StepSave{RunId: run, SaveId: 1}}}
+	assert.Equal(t, int64(1), <-saver.started)
+	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_TaskResult{TaskResult: &workerv1.TaskResult{RunId: run}}}
+	stream.recvCh <- &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_StepSave{StepSave: &workerv1.StepSave{RunId: other, SaveId: 2}}}
+	select {
+	case id := <-saver.started:
+		assert.Equal(t, int64(2), id, "the loop read past the parked result")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "the receive loop waited for the save of the result's run")
+	}
+	close(saver.release)
+	close(stream.recvCh)
+	require.ErrorIs(t, requireLoopErr(t, streamErr), io.EOF)
+	loops.Wait()
 }
 
 // A stream writes at most maxStreamStepSaves saves at once, as many as one call may have without an answer.
