@@ -113,8 +113,9 @@ func checkConstraintStates(t *testing.T, constraint string) []string {
 		}
 	}
 	require.NotEmpty(t, last, "no migration defines %s", constraint)
-	var states []string
-	for _, m := range regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(last, -1) {
+	matches := regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(last, -1)
+	states := make([]string, 0, len(matches))
+	for _, m := range matches {
 		states = append(states, m[1])
 	}
 	sort.Strings(states)
@@ -224,8 +225,9 @@ func approvalStateConstants(t *testing.T) []string {
 	t.Helper()
 	body, err := os.ReadFile("../approvals/approvals.go")
 	require.NoError(t, err)
-	var states []string
-	for _, m := range regexp.MustCompile(`(?m)^\s*State[A-Z]\w*\s*=\s*"([a-z_]+)"`).FindAllStringSubmatch(string(body), -1) {
+	matches := regexp.MustCompile(`(?m)^\s*State[A-Z]\w*\s*=\s*"([a-z_]+)"`).FindAllStringSubmatch(string(body), -1)
+	states := make([]string, 0, len(matches))
+	for _, m := range matches {
 		states = append(states, m[1])
 	}
 	require.NotEmpty(t, states, "internal/approvals defines no State constants")

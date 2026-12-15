@@ -114,8 +114,9 @@ everystate -workers auto -simulate num=1000000 -depth 120 -config /tmp/WorkflowA
 ```
 
 A walk picks among the enabled actions at random, and a cancel or the deadline is enabled at every step,
-so with them a walk ends after 3 steps on average. The first walk leaves them out and averages 19 steps
-(19.5 million states, 3 minutes 16 seconds); the second keeps them for the ends in the middle of a call.
+so with them a walk ends after 7 steps on average. The first walk leaves them out and averages 19 steps
+(19.5 million states, 3 minutes 16 seconds); the second keeps them for the ends in the middle of a call
+(3.5 million states, 35 seconds). Both passed.
 Both use the Fixed configuration, so that the three findings above do not stop the walk, and every
 promise is checked.
 
