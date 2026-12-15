@@ -37,7 +37,10 @@ Saver's group against `GroupCommitSaver.cfg`.
    UPDATE`, which locks and returns the committed row, so the answer needs no second statement. What a save is
    judged by (met, the rows of the journal, which steps are new) is read by `workflow_journal_counts`, a VOLATILE
    function the statement calls once it holds the attempt: its query takes a snapshot after the lock wait, so it
-   holds the rows another save of the same call committed while this one waited.
+   holds the rows another save of the same call committed while this one waited. Since migration 995000 it reads
+   in three statements, each with a snapshot of its own after the lock: the new keys, then the rows of the journal
+   only when a key is new, then the rows of other claims only for the first save of a call. Every writer of
+   journal rows holds the attempt, so the three see the same rows.
 4. The same key twice in one batch is one row, and both callers get it. `ON CONFLICT DO UPDATE` fails when one
    statement touches a row twice, which the rounds of rule 2 prevent; the code needs DO UPDATE for the next try of a step.
 5. An error says nothing about the commit: the items may be saved. The client sends the save again.
