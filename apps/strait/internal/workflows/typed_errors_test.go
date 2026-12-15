@@ -20,7 +20,7 @@ func failedOutcome(e *StepError, step string) CallEnd {
 	return CallEnd{Outcome: &Outcome{Outcome: OutcomeFailed, Met: new(1), Error: e, Step: step}}
 }
 
-func TestDeclaredErrorThatDoesNotRetryEndsFailed(t *testing.T) { // WFL-164, WFL-169
+func TestDeclaredErrorThatDoesNotRetryEndsFailed_WFL164(t *testing.T) { // WFL-169
 	t.Parallel()
 	noRetry := false
 	e := &StepError{Type: "card_declined", Message: "the card was declined", Retry: &noRetry, Data: json.RawMessage(`{"code":"51"}`)}
@@ -46,7 +46,7 @@ func TestDeclaredErrorThatRetriesUntilTheStepIsSpent(t *testing.T) { // WFL-165
 	assert.Equal(t, "rate_limited", move.Declared.Type)
 }
 
-func TestUndeclaredErrorFollowsTheRetryPolicy(t *testing.T) { // WFL-166
+func TestUndeclaredErrorFollowsTheRetryPolicy_WFL166(t *testing.T) {
 	t.Parallel()
 	e := &StepError{Message: "TypeError: x is undefined"}
 	first := lifecycleDecider(t, failedOutcome(e, "")).decide(heldOn(1, 3))
@@ -82,7 +82,7 @@ func TestParentCatchesTheTypedErrorOfItsChild(t *testing.T) { // WFL-168
 	assert.Equal(t, ErrTypeChildFailed, strait.Type, "a type of Strait is not the child's to give")
 }
 
-func TestEndStatesOfAWorkflowRun(t *testing.T) { // WFL-171
+func TestEndStatesOfAWorkflowRun_WFL171(t *testing.T) {
 	t.Parallel()
 	noRetry := false
 	key := uuid.New()

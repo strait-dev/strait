@@ -679,7 +679,7 @@ func (f *versionFixture) holdRuns(n int, code string) []string {
 
 // One registration releases every held run of its version, in batches of their own transactions: it may be the
 // last registration, and a held run that it leaves stays paused until a person resumes it.
-func TestConform_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) {
+func TestConform_WFL239_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) {
 	mustClean(t, context.Background())
 
 	release := func(t *testing.T, f *versionFixture) (released int, batches []int) {
@@ -795,7 +795,7 @@ func TestConform_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) {
 // Every registration looks for the held runs of each workflow it names, an unchanged registration too. The look
 // must find the paused runs of the workflow through idx_runs_live, not walk the history of the workflow through
 // idx_runs_definition_created.
-func TestWorkflowHeldRunsReadNoHistory(t *testing.T) {
+func TestWorkflowHeldRunsReadNoHistory_WFL240(t *testing.T) {
 	mustClean(t, context.Background())
 	f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
 	_, err := testDB.Pool.Exec(f.ctx, `

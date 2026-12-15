@@ -128,7 +128,7 @@ func queueBehind[Out any](t *testing.T, g *Group[string, Out], wg *tasks.Group, 
 
 // specs/groupcommit FairTurns and BytesBounded: a batch that cannot take the whole queue takes its items by turns
 // of the projects, oldest first within each, and stops before an item that would pass MaxBytes.
-func TestGroup_FullBatchTakesTurnsByProject(t *testing.T) {
+func TestGroup_FullBatchTakesTurnsByProject_DUR449(t *testing.T) {
 	t.Parallel()
 	h := &heldGroup{hold: make(chan struct{})}
 	g := NewLimited(h.do, Limits[string]{
@@ -145,7 +145,7 @@ func TestGroup_FullBatchTakesTurnsByProject(t *testing.T) {
 
 // specs/groupcommit BytesBounded: an item larger than MaxBytes goes alone, and no batch of more than one item
 // passes MaxBytes.
-func TestGroup_ByteLimit(t *testing.T) {
+func TestGroup_ByteLimit_DUR449(t *testing.T) {
 	t.Parallel()
 	h := &heldGroup{hold: make(chan struct{})}
 	g := NewLimited(h.do, Limits[string]{Size: func(s string) int { return len(s) }, MaxBytes: 4})
@@ -158,7 +158,7 @@ func TestGroup_ByteLimit(t *testing.T) {
 
 // specs/groupcommit QueueBounded: a call that finds the queue full is answered ErrBusy at once and its item is
 // never carried out; the queue takes calls again once it has room.
-func TestGroup_FullQueueAnswersBusy(t *testing.T) {
+func TestGroup_FullQueueAnswersBusy_DUR449(t *testing.T) {
 	t.Parallel()
 	h := &heldGroup{hold: make(chan struct{})}
 	g := NewLimited(h.do, Limits[string]{MaxQueue: 2})
@@ -176,7 +176,7 @@ func TestGroup_FullQueueAnswersBusy(t *testing.T) {
 
 // specs/groupcommit LoneGoesAtOnce: the gap follows only a statement of more than one item, and it ends early when
 // the leader's context ends.
-func TestGroup_GapAfterAGroupOnly(t *testing.T) {
+func TestGroup_GapAfterAGroupOnly_DUR449(t *testing.T) {
 	t.Parallel()
 	const gap = 300 * time.Millisecond
 	h := &heldGroup{hold: make(chan struct{})}
@@ -218,7 +218,7 @@ func TestGroup_GapAfterAGroupOnly(t *testing.T) {
 
 // specs/groupcommit: the gap holds a statement of more than one item back by Gap, so the saves that arrive meanwhile
 // share it; a queue that holds a full statement ends it.
-func TestGroup_GapGathersTheNextBatch(t *testing.T) {
+func TestGroup_GapGathersTheNextBatch_DUR449(t *testing.T) {
 	t.Parallel()
 	const gap = 200 * time.Millisecond
 	h := &heldGroup{hold: make(chan struct{})}
@@ -244,7 +244,7 @@ func TestGroup_GapGathersTheNextBatch(t *testing.T) {
 
 // specs/groupcommit NoStarving: a key over its share of the queue gets ErrBusy while the queue still takes the
 // items of other keys, and a key gets its share back as its items leave the queue.
-func TestGroup_KeyShareOfTheQueue(t *testing.T) {
+func TestGroup_KeyShareOfTheQueue_DUR449(t *testing.T) {
 	t.Parallel()
 	h := &heldGroup{hold: make(chan struct{})}
 	g := NewLimited(h.do, Limits[string]{MaxQueue: 4, MaxKeyQueue: 2, Key: func(s string) string { return s[:1] }})

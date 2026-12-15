@@ -100,7 +100,7 @@ func stepSaveReply(t *testing.T, sent <-chan *workerv1.ServerMessage) *workerv1.
 // A step save is written beside the receive loop: the loop goes on while the save waits for its locks,
 // a save that finds no room on the node is answered rate_limited with retry_after_ms and nothing is written,
 // and a result of the run waits for the saves of its run before it is handled.
-func TestStartStepSave_OffTheReceiveLoop(t *testing.T) {
+func TestStartStepSave_OffTheReceiveLoop_WRK278(t *testing.T) {
 	t.Parallel()
 	registry := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-a", []string{"default"}, 2)
@@ -149,7 +149,7 @@ func TestStartStepSave_OffTheReceiveLoop(t *testing.T) {
 // A result of a run whose save is being written is parked in its own handler until the save ends, and the receive
 // loop reads on meanwhile: a save of another run that comes after the result starts while the first save still
 // holds. Before, the loop itself waited for the save, up to stepSaveWaitLimit, and read nothing else.
-func TestRecvLoop_ResultParkedBehindSaveOfItsRun(t *testing.T) {
+func TestRecvLoop_ResultParkedBehindSaveOfItsRun_WRK278(t *testing.T) {
 	t.Parallel()
 	registry := NewConnectionRegistry()
 	w := makeWorker("w1", "proj-a", "key-a", []string{"default"}, 2)

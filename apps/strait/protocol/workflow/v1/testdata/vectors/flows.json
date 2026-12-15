@@ -60,7 +60,7 @@
       }
     },
     {
-      "name": "a full run, second call: saved steps return their results and do not run again",
+      "name": "WFL-012 a full run, second call: saved steps return their results and do not run again",
       "call": {
         "journal": [
           {

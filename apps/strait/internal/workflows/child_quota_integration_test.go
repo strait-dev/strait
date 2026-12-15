@@ -157,7 +157,7 @@ func childAdmissionState(t *testing.T, db store.DBTX, project string, free bool)
 // deadlock with it (specs/lockorder, LockOrderBrokenChildStart). The fire fills the quota of one; the batch then
 // counts that run, starts no child and arms its timer again 1 s later (specs/admission, AdmissionBrokenChildren,
 // NeverOverQuota). Once the run ends, the next fire of the timer starts the child.
-func TestConform_AChildAtTheRunQuotaWaitsForAPlaceAndTakesTheLockBeforeItsParent(t *testing.T) {
+func TestConform_WFL236_AChildAtTheRunQuotaWaitsForAPlaceAndTakesTheLockBeforeItsParent(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	c := newChildQuota(t, "child-quota-lock")
@@ -233,7 +233,7 @@ func TestConform_AChildAtTheRunQuotaWaitsForAPlaceAndTakesTheLockBeforeItsParent
 // At the run quota the step of an invoke waits, its timer armed again with a delay that doubles with the time it
 // has waited, and fails with strait.quota_exceeded only once the invoke's own timeout passed (specs/workflowwait,
 // WorkflowWaitBrokenQuotaAtOnce, QuotaFailsAtTimeout). No child starts at any time.
-func TestIntegration_AnInvokeAtTheRunQuotaFailsWithQuotaExceededOnlyAtItsTimeout(t *testing.T) {
+func TestIntegration_WFL236_AnInvokeAtTheRunQuotaFailsWithQuotaExceededOnlyAtItsTimeout(t *testing.T) {
 	t.Parallel()
 	c := newChildQuota(t, "child-quota-timeout")
 	parent := c.parent(t)

@@ -37,7 +37,7 @@ func callHeadersAndBody(t *testing.T, run *store.WorkflowCallRun, now time.Time)
 	return req.Header.Get(HeaderDeadline), body
 }
 
-func TestCallCarriesTheDeadlineOfTheRun(t *testing.T) { // WFL-157
+func TestCallCarriesTheDeadlineOfTheRun_WFL157(t *testing.T) {
 	t.Parallel()
 	deadline := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	header, body := callHeadersAndBody(t, deadlineRun(&deadline, 1, 1), time.Now())
@@ -45,14 +45,14 @@ func TestCallCarriesTheDeadlineOfTheRun(t *testing.T) { // WFL-157
 	assert.Equal(t, header, body.Deadline, "the header copies the signed body")
 }
 
-func TestCallOfARunWithoutDeadline(t *testing.T) { // WFL-158
+func TestCallOfARunWithoutDeadline_WFL158(t *testing.T) {
 	t.Parallel()
 	header, body := callHeadersAndBody(t, deadlineRun(nil, 1, 1), time.Now())
 	assert.Empty(t, header, "the header is not sent")
 	assert.Empty(t, body.Deadline)
 }
 
-func TestRetryCarriesTheSameDeadline(t *testing.T) { // WFL-159
+func TestRetryCarriesTheSameDeadline_WFL159(t *testing.T) {
 	t.Parallel()
 	deadline := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 	first, _ := callHeadersAndBody(t, deadlineRun(&deadline, 1, 1), time.Now())
@@ -60,7 +60,7 @@ func TestRetryCarriesTheSameDeadline(t *testing.T) { // WFL-159
 	assert.Equal(t, first, retry, "a retry is not given a deadline counted from its own start")
 }
 
-func TestChildDeadlineIsTheEarlierOfTwo(t *testing.T) { // WFL-160
+func TestChildDeadlineIsTheEarlierOfTwo_WFL160(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
 	parent := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
