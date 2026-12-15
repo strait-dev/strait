@@ -5,11 +5,22 @@ package store
 //   - A child an invoke waits for that ends gets a workflow_child timer, which tells its parent in a later
 //     transaction (specs/workflowwait, rule 12). Written in the statement that ends the child, it cannot be lost
 //     between that end and the telling, and the timer is fired again until it is applied.
-//   - A workflow run that ends with open waits gets a workflow_cancel_children timer, which closes its waits and
-//     cancels the children of its invokes, each in a transaction of its own, so the cancel reaches every child.
+//   - A workflow run that ends, by any move and to any final state (the end of its call, the lease sweep, a
+//     cancel, a timeout), closes its open waits in the same statement, and gets a workflow_cancel_children timer,
+//     which cancels the children of its closed invokes, each in a transaction of its own, so the cancel reaches
+//     every child (specs/workflowwait, CancelReachesChild). A wait left open would keep its child out of
+//     ListWorkflowChildrenToCancel, which reads only closed waits.
 //
-// Both read the moves already made, and lock nothing: no transaction locks a parent and its child.
+// The close locks the wait rows of runs this statement locked first, the order of the opening and of the match
+// (runs, attempts, waits). The timer and the tell of a parent read the moves already made, and lock nothing: no
+// transaction locks a parent and its child.
 const runWorkflowWaitEffect = `
+run_workflow_wait_close AS (
+	UPDATE workflow_run_waits w SET state = 'canceled', closed_at = now()
+	FROM changed m
+	WHERE m.kind = 'workflow' AND w.run_id = m.id AND w.state = 'open'
+	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
+),
 run_workflow_wait AS (
 	INSERT INTO timers (kind, subject_id, project_id, environment_id, fire_at)
 	SELECT t.kind, t.subject_id, m.project_id, m.environment_id, now()
