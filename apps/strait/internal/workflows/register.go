@@ -155,7 +155,7 @@ func (s *Service) Register(ctx context.Context, scope store.TenantScope, req *Re
 	if err != nil {
 		return nil, registrationError(err)
 	}
-	reply := &RegisterReply{Protocol: domain.WorkflowProtocolVersion, Notice: notice, Workflows: replyEntries(out)}
+	reply := &RegisterReply{Protocol: domain.WorkflowProtocolVersion, Notice: notice, Workflows: replyEntries(out.Workflows)}
 	if out.FreshSecretUsed {
 		reply.SigningSecret = string(reg.FreshSecret.Reveal())
 	}
@@ -268,9 +268,9 @@ func registrationError(err error) error {
 	return fmt.Errorf("register workflows: %w", err)
 }
 
-func replyEntries(out *store.WorkflowsRegistered) []RegisteredWorkflow {
-	entries := make([]RegisteredWorkflow, len(out.Workflows))
-	for i, w := range out.Workflows {
+func replyEntries(workflows []store.RegisteredWorkflow) []RegisteredWorkflow {
+	entries := make([]RegisteredWorkflow, len(workflows))
+	for i, w := range workflows {
 		status := "unchanged"
 		if w.Created {
 			status = "created"

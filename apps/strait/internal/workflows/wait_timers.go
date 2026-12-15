@@ -494,49 +494,49 @@ func (p *eventPairing) take(ctx context.Context, wait *store.OpenWorkflowWait) (
 	if err != nil || !found {
 		return store.WorkflowWaitResult{}, false, err
 	}
-	return p.taken(wait, event), true, nil
+	return p.taken(wait, &event), true, nil
 }
 
-// kept looks for the event of the wait among the events kept, reading them a page at a time as the waits need
+// kept looks for the event of the wait among the events kept, and returns a copy of it, reading them a page at a time as the waits need
 // them.
-func (p *eventPairing) kept(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (*store.WorkflowEvent, bool, error) {
+func (p *eventPairing) kept(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (store.WorkflowEvent, bool, error) {
 	for i := 0; ; i++ {
 		if i == len(c.events) {
 			if !c.more || len(c.events) >= eventCandidatesKept {
-				return nil, false, nil
+				return store.WorkflowEvent{}, false, nil
 			}
 			if err := c.readPage(ctx, p.q); err != nil {
-				return nil, false, err
+				return store.WorkflowEvent{}, false, err
 			}
 			if i == len(c.events) {
-				return nil, false, nil
+				return store.WorkflowEvent{}, false, nil
 			}
 		}
 		if p.fit(wait, c, &c.events[i]) {
-			return &c.events[i], true, nil
+			return c.events[i], true, nil
 		}
 	}
 }
 
 // readOn looks for the event of the wait past the events kept, reading for this wait alone and keeping nothing.
-func (p *eventPairing) readOn(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (*store.WorkflowEvent, bool, error) {
+func (p *eventPairing) readOn(ctx context.Context, wait *store.OpenWorkflowWait, c *eventCandidates) (store.WorkflowEvent, bool, error) {
 	if !c.more || len(c.events) < eventCandidatesKept {
-		return nil, false, nil
+		return store.WorkflowEvent{}, false, nil
 	}
 	after := c.last()
 	for {
 		events, err := p.q.ListWorkflowEventCandidates(ctx, c.query, after, eventCandidatesPerRead)
 		if err != nil {
-			return nil, false, err
+			return store.WorkflowEvent{}, false, err
 		}
 		c.markUsed(events)
 		for i := range events {
 			if p.fit(wait, c, &events[i]) {
-				return &events[i], true, nil
+				return events[i], true, nil
 			}
 		}
 		if len(events) < eventCandidatesPerRead {
-			return nil, false, nil
+			return store.WorkflowEvent{}, false, nil
 		}
 		after = &events[len(events)-1]
 	}

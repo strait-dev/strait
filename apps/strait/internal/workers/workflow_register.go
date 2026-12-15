@@ -158,7 +158,7 @@ func (s *workerService) storeWorkerWorkflows(ctx context.Context, scope store.Te
 	for len(registration.Workflows) > 0 {
 		out, err := s.queries.RegisterWorkflows(ctx, scope, registration)
 		if err == nil {
-			answerStored(out, places, answer)
+			answerStored(out.Workflows, places, answer)
 			return
 		}
 		refused, ok := errors.AsType[*store.WorkflowRefusedError](err)
@@ -180,9 +180,9 @@ func (s *workerService) storeWorkerWorkflows(ctx context.Context, scope store.Te
 }
 
 // answerStored fills the answer of each workflow the store registered.
-func answerStored(out *store.WorkflowsRegistered, places []int, answer []*workerv1.WorkflowRegistered) {
-	for i := range out.Workflows {
-		w := &out.Workflows[i]
+func answerStored(workflows []store.RegisteredWorkflow, places []int, answer []*workerv1.WorkflowRegistered) {
+	for i := range workflows {
+		w := &workflows[i]
 		status := workflowStatusUnchanged
 		if w.Created {
 			status = workflowStatusCreated
