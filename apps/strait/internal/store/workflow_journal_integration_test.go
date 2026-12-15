@@ -162,7 +162,7 @@ func (j *journalDB) saveOne(t *testing.T, save store.WorkflowSave) store.Workflo
 // the bytes the first save sent, so a call that lost its answer goes on with what the journal holds (WFL-011,
 // WFL-021). In the model the first save is SaveReplyLost and the second Save: both are SaveWorkflowSteps and its
 // held, judged and written statement.
-func TestSaveWorkflowSteps_FirstSaveWins_WFL011_WFL021(t *testing.T) {
+func TestConform_SaveWorkflowSteps_FirstSaveWins_WFL011_WFL021(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)
@@ -186,7 +186,7 @@ func TestSaveWorkflowSteps_FirstSaveWins_WFL011_WFL021(t *testing.T) {
 // A save from a claim that is not the run's any more, or for a run that ended, saves nothing and says which
 // (specs/workflowcall, rule 1). A save that met another journal than the one there is code that changed. Each
 // refusal changes nothing the model holds.
-func TestSaveWorkflowSteps_ClaimCheck(t *testing.T) {
+func TestConform_SaveWorkflowSteps_ClaimCheck(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)
@@ -220,7 +220,7 @@ func TestSaveWorkflowSteps_ClaimCheck(t *testing.T) {
 // Two saves of the same step in one group write one row, and both callers get that row (WFL-022, and
 // specs/groupcommit: the same key twice in one batch is one row). The model sees the two as a save whose reply
 // was lost and the save sent again.
-func TestSaveWorkflowSteps_SameKeyInOneGroup_WFL022(t *testing.T) {
+func TestConform_SaveWorkflowSteps_SameKeyInOneGroup_WFL022(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)
@@ -255,7 +255,7 @@ func TestSaveWorkflowSteps_SameKeyInOneGroup_WFL022(t *testing.T) {
 // A save names its project and is refused in any other: the attempt row of a run of project B is not found from
 // project A, and the journal of B reads as empty from A (WFL-027). The journal of a run reads whole, in the order
 // of its step keys, which is what the page cursor is (WFL-026).
-func TestWorkflowJournal_TenantAndOrder_WFL026_WFL027(t *testing.T) {
+func TestConform_WorkflowJournal_TenantAndOrder_WFL026_WFL027(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)
@@ -290,7 +290,7 @@ func TestWorkflowJournal_TenantAndOrder_WFL026_WFL027(t *testing.T) {
 // A call that ends with the run asleep gives its open attempt the new claim number, so a save from that call that
 // arrives late is refused: before the fix it matched the attempt row and wrote into a sleeping run. The end is the
 // model's Suspend: EndWorkflowCall, its lock of the run and the attempt, and the move that raises the claim.
-func TestEndWorkflowCall_WaitingRaisesTheClaim(t *testing.T) {
+func TestConform_EndWorkflowCall_WaitingRaisesTheClaim(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)
@@ -323,7 +323,7 @@ func TestEndWorkflowCall_WaitingRaisesTheClaim(t *testing.T) {
 
 // A call that ends the run closes its open attempt in the same transaction as the move. The end is the model's
 // Complete, after every step of the run is saved.
-func TestEndWorkflowCall_EndClosesTheAttempt(t *testing.T) {
+func TestConform_EndWorkflowCall_EndClosesTheAttempt(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
 	r := trace(t)

@@ -17,7 +17,7 @@ import (
 // times out, and a step that fails while the run is paused. The third, the retry and replay routes, is
 // in controls_integration_test.go.
 
-func TestWaitTimeoutMovesAreInTheStepTable(t *testing.T) {
+func TestConform_WaitTimeoutMovesAreInTheStepTable(t *testing.T) {
 	t.Run("FSM-001 a timed out event wait takes its step along an edge of the step table", func(t *testing.T) {
 		s := newTimerStack(t)
 		run := s.run(t, domain.PipelineStep{StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: "go", EventTimeoutSecs: 600})
@@ -49,7 +49,7 @@ func TestWaitTimeoutMovesAreInTheStepTable(t *testing.T) {
 	})
 }
 
-func TestStepFailsWhileRunIsPaused(t *testing.T) {
+func TestConform_StepFailsWhileRunIsPaused(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("FSM-002 a step that fails in a paused run fails the run, which has nothing left to resume", func(t *testing.T) {

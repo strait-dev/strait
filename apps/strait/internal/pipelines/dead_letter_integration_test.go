@@ -59,7 +59,7 @@ func (s *timerStack) attempts(t *testing.T, kind store.TimerKind, subjectID stri
 	return attempts
 }
 
-func TestPipelineDeadLetter(t *testing.T) {
+func TestConform_PipelineDeadLetter(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-194 a report that cannot be applied is retried by a step_advance timer", func(t *testing.T) {

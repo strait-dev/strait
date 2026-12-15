@@ -102,7 +102,7 @@ func lifecycleState(t *testing.T, ctx context.Context, runID string) domain.RunS
 	return domain.RunStateName(state)
 }
 
-func TestWorkflowPauseWhileStepInFlightSavesTheStep(t *testing.T) { // WFL-099
+func TestConform_WorkflowPauseWhileStepInFlightSavesTheStep(t *testing.T) { // WFL-099
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -139,7 +139,7 @@ func TestWorkflowPauseWhileStepInFlightSavesTheStep(t *testing.T) { // WFL-099
 	rec.conform()
 }
 
-func TestWorkflowResumeOfAPausedRun(t *testing.T) { // WFL-100
+func TestConform_WorkflowResumeOfAPausedRun(t *testing.T) { // WFL-100
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -254,7 +254,7 @@ func TestWorkflowResumeOfAPausedRun(t *testing.T) { // WFL-100
 	})
 }
 
-func TestWorkflowCancelWhileStepInFlight(t *testing.T) { // WFL-101
+func TestConform_WorkflowCancelWhileStepInFlight(t *testing.T) { // WFL-101
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -282,7 +282,7 @@ func TestWorkflowCancelWhileStepInFlight(t *testing.T) { // WFL-101
 	rec.conform()
 }
 
-func TestWorkflowControlsOfAnEndedRun(t *testing.T) { // WFL-102
+func TestConform_WorkflowControlsOfAnEndedRun(t *testing.T) { // WFL-102
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -317,7 +317,7 @@ func TestWorkflowControlsOfAnEndedRun(t *testing.T) { // WFL-102
 	second.conform()
 }
 
-func TestWorkflowControlsOfAnotherProject(t *testing.T) { // WFL-105
+func TestConform_WorkflowControlsOfAnotherProject(t *testing.T) { // WFL-105
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -343,7 +343,7 @@ func TestWorkflowControlsOfAnotherProject(t *testing.T) { // WFL-105
 	rec.conform()
 }
 
-func TestWorkflowRunTimeoutDuringAStep(t *testing.T) { // WFL-103, WFL-161
+func TestConform_WorkflowRunTimeoutDuringAStep(t *testing.T) { // WFL-103, WFL-161
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -377,7 +377,7 @@ func TestWorkflowRunTimeoutDuringAStep(t *testing.T) { // WFL-103, WFL-161
 	}
 }
 
-func TestWorkflowCancelOfAParentEndsItsChildren(t *testing.T) { // WFL-162
+func TestConform_WorkflowCancelOfAParentEndsItsChildren(t *testing.T) { // WFL-162
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

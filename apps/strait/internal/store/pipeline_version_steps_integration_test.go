@@ -16,7 +16,7 @@ import (
 
 // A version's steps are its own: editing the pipeline, which replaces the live
 // step rows, changes nothing a run pinned to an earlier version reads.
-func TestPinnedPipelineVersionReadsItsOwnSteps(t *testing.T) {
+func TestConform_PinnedPipelineVersionReadsItsOwnSteps(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)

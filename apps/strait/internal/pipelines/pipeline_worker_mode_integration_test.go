@@ -16,7 +16,7 @@ import (
 // A job that runs on workers keeps its execution mode and its queue when a pipeline starts it,
 // so a worker of that queue claims the run. A run that took the HTTP defaults would sit on the
 // HTTP route of a job that has no endpoint to call.
-func TestPipelineJobRunKeepsWorkerModeAndQueue(t *testing.T) {
+func TestConform_PipelineJobRunKeepsWorkerModeAndQueue(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("a worker mode job in a pipeline reaches a worker of its queue", func(t *testing.T) {

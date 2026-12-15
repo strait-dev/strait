@@ -16,7 +16,7 @@ import (
 
 // PIPE-176: the debug view of a run the engine moved is built from its step runs and the
 // decisions the engine wrote, and tells why a step was skipped.
-func TestDebugViewIsBuiltFromStoredStepsAndDecisions_PIPE176(t *testing.T) {
+func TestConform_DebugViewIsBuiltFromStoredStepsAndDecisions_PIPE176(t *testing.T) {
 	ctx := t.Context()
 	s := newTimerStack(t)
 	never := jobStep("never", "first")
@@ -52,7 +52,7 @@ func TestDebugViewIsBuiltFromStoredStepsAndDecisions_PIPE176(t *testing.T) {
 
 // PIPE-189: the end of a run is told from the past runs of the same pipeline, and moves
 // with the steps that are left.
-func TestExpectedCompletionFromPastRuns_PIPE189(t *testing.T) {
+func TestConform_ExpectedCompletionFromPastRuns_PIPE189(t *testing.T) {
 	ctx := t.Context()
 	s := newTimerStack(t)
 	scope := projectScope(t, s.project)

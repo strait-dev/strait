@@ -30,8 +30,10 @@ jobs:
 
       - uses: $/.github/actions/everystate
 
-      # First, because they take a minute and the models take many. They are
-      # found by name. The integration shards run them too, with every other
+      # First, because they take minutes and the models take more. They are
+      # found by name. Every pipeline test of internal/pipelines records, and a
+      # fan out of 14 steps takes 30 s to check, so the timeout is that of the
+      # integration shards. The integration shards run them too, with every other
       # recording of workflows and pipelines; here they run beside the models
       # whose change may break them.
       - name: Check recorded runs of the code against the models
@@ -40,7 +42,7 @@ jobs:
           set -euo pipefail
           files="$(grep -rl --include='*_test.go' '^func TestConform_' internal)"
           mapfile -t packages < <(xargs -n 1 dirname <<<"$files" | sort -u | sed 's|^|./|')
-          go test -count=1 -tags=integration -run='^TestConform_' -timeout=10m "${packages[@]}"
+          go test -count=1 -tags=integration -run='^TestConform_' -timeout=20m "${packages[@]}"
 
       - name: Check every model
         if: ${{ !cancelled() }}

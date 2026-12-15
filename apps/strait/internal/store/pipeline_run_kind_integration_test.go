@@ -57,7 +57,7 @@ func sqlState(err error) string {
 
 // DB-023: a pipeline run is a row of runs, held to its project like any other. A session of one
 // project cannot read, add, change, remove or lock a pipeline run of another.
-func TestPipelineRunsAreIsolatedByProjectForTheApplicationRole(t *testing.T) {
+func TestConform_PipelineRunsAreIsolatedByProjectForTheApplicationRole(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -127,7 +127,7 @@ func TestPipelineRunsAreIsolatedByProjectForTheApplicationRole(t *testing.T) {
 }
 
 // RUNS-014: a pipeline run takes no place, work or row that belongs to the runs a worker does.
-func TestPipelineRunIsNoWorkForTheQueue(t *testing.T) {
+func TestConform_PipelineRunIsNoWorkForTheQueue(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -175,7 +175,7 @@ func TestPipelineRunIsNoWorkForTheQueue(t *testing.T) {
 }
 
 // PIPE-160: the undo setting of a run is the one of the version it was made from.
-func TestFailedPipelineRunIsUndoneAsItsVersionSays(t *testing.T) {
+func TestConform_FailedPipelineRunIsUndoneAsItsVersionSays(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -199,7 +199,7 @@ func TestFailedPipelineRunIsUndoneAsItsVersionSays(t *testing.T) {
 }
 
 // PIPE-027: a pipeline that is being deleted takes no new run, though runs has no foreign key to it.
-func TestPipelineRunIsRefusedForADeletedPipeline(t *testing.T) {
+func TestConform_PipelineRunIsRefusedForADeletedPipeline(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
@@ -230,7 +230,7 @@ func TestPipelineRunIsRefusedForADeletedPipeline(t *testing.T) {
 }
 
 // DB-079, DB-078, RUNS-255: the sweeps that take both kinds of runs take each once, and none takes one that another keeps.
-func TestSweepsSeeEachPipelineRunOnce(t *testing.T) {
+func TestConform_SweepsSeeEachPipelineRunOnce(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)

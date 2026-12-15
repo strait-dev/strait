@@ -19,10 +19,10 @@ import (
 	"strait/internal/workflows"
 )
 
-// TestRaceAndAllDecisions holds the promises of specs/workflowselect and specs/workflowall for the groups the
+// TestConform_RaceAndAllDecisions holds the promises of specs/workflowselect and specs/workflowall for the groups the
 // client decides: the row of the race or of the failFast all is saved once, the first save wins, and its save
 // closes the open waits under the branches that lost.
-func TestRaceAndAllDecisions(t *testing.T) {
+func TestConform_RaceAndAllDecisions(t *testing.T) {
 	b := newBranchDB(t)
 	ctx := t.Context()
 

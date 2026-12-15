@@ -62,7 +62,7 @@ func (s *timerStack) refuseRunsOf(t *testing.T, jobID string) func() {
 	return allow
 }
 
-func TestStepTransition(t *testing.T) {
+func TestConform_StepTransition(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-089 two parents that finish together start their dependent once", func(t *testing.T) {
@@ -192,7 +192,7 @@ func TestStepTransition(t *testing.T) {
 // A transition sends the same few statements however many came before it. Queue
 // route setup in particular happens once per process: inside the transaction it
 // would take the queue's creation lock until commit and serialize every step.
-func TestStepTransitionRoundTrips(t *testing.T) {
+func TestConform_StepTransitionRoundTrips(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-089 a chain step costs at most nine round trips", func(t *testing.T) {
@@ -311,7 +311,7 @@ func newOneConnection(t *testing.T, s *timerStack) oneConnection {
 
 // A transaction that waited for a second connection would stall the pool it
 // shares with every other one, which may be waiting for a row it holds.
-func TestStepTransitionUsesOneConnection(t *testing.T) {
+func TestConform_StepTransitionUsesOneConnection(t *testing.T) {
 	bounded := func(t *testing.T) context.Context {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

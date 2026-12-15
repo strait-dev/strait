@@ -21,6 +21,13 @@ func Model(up, hidden int) tracelog.Model {
 	return tracelog.Model{Spec: filepath.Join(parts...), Hidden: hidden}
 }
 
+// OnLastAttempt is m under WorkerResultLastAttempt.cfg, where the first claim of the run is on its last attempt:
+// the model of a test that seeds a run on the last attempt it has.
+func OnLastAttempt(m tracelog.Model) tracelog.Model {
+	m.Config = filepath.Join(filepath.Dir(m.Spec), "WorkerResultLastAttempt.cfg")
+	return m
+}
+
 // The states of a task in the model: open is assigned or accepted, recorded is result_received or
 // finalizing, given_up closed without an answer and closed with one.
 const (

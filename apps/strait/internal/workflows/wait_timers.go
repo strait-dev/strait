@@ -91,7 +91,7 @@ func fireWaitTimers(ctx context.Context, q *store.Queries, filter EventFilter, t
 	if err != nil {
 		return err
 	}
-	crashpoint.Hit(crashpoint.TimersBeforeCommit)
+	crashpoint.Hit(crashpoint.WaitTimersBeforeCommit)
 	if _, err := q.ResolveWorkflowWaits(ctx, states, results); err != nil {
 		return err
 	}

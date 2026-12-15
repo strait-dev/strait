@@ -95,13 +95,13 @@ as a mutation that fails on the promise it names.
    dead letter queue with no cleanup run. Protocol line 213 says a repeated save gets 200 and met is not
    checked. Fixed (MetFix): `workflow_run_steps.first_claim` keeps the claim that first saved a row, and met
    counts by it (migration 000107, workflow_journal_counts). Test:
-   `store_test.TestSaveWorkflowSteps_ResentRetryIsNoCodeChange`.
+   `store_test.TestConform_SaveWorkflowSteps_ResentRetryIsNoCodeChange`.
 2. `WorkflowAllToolsBrokenEndRace.cfg`, `ProgressSurvives`. The engine times a call out. lockWorkflowCall
    locked the run and read that the claim saved nothing. A save of the same claim committed in between,
    because it locks only the attempt. The move counted the call as empty: attempt plus one, or the dead
    letter queue at max_attempts, though the call saved a step. Fixed (EndLocksAttempt): workflowCallLockSQL
    locks the open attempt after the run while the claim holds it, and workflowCallSavedSQL reads what the
-   claim saved in a later statement. Test: `store_test.TestEndWorkflowCall_SaveWaitsForTheEnd`.
+   claim saved in a later statement. Test: `store_test.TestConform_EndWorkflowCall_SaveWaitsForTheEnd`.
 3. Fixed: `WorkflowAllToolsBrokenSweepPause.cfg`, `PauseNotLost`, was this finding. A person asks to pause
    a running run. The lease of its call runs out; the sweep ends the call as failed and queues the run, and
    the next claim resets pause_requested. The pause is gone. The fix (SweepPauses): the sweep of workflow
@@ -116,7 +116,7 @@ as a mutation that fails on the promise it names.
    end. The same held after `code_changed` and a failed last call. Fixed (EndClosesWaits): every move that
    ends a workflow run closes its open waits in the same statement (`run_workflow_wait_close` in
    `runWorkflowWaitEffect`), so the cancel timer finds the child. Test:
-   `store_test.TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits`.
+   `store_test.TestConform_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits`.
 
 ## Bounds
 
@@ -125,9 +125,10 @@ timeout, or a timer batch whose commit answer is lost), 2 attempts before the de
 one defer, one race of a run step with one retry against an event wait, one invoke with its child. The
 exhaustive checks are split so that each fits a sandbox of 8 GB: `WorkflowAllTools.cfg` has the cancel and
 the deadline, no pause and no deploy; `WorkflowAllToolsPause.cfg` has 1 pause request and one deploy, no
-cancel and no deadline. All of them at once (2 calls, 1 fault, 1 pause, ends and a deploy) are over 23
-million states with 6.6 million still queued, past 6 GB: they run in the release check, with
-`WorkflowAllTools.cfg` with `Deploys = TRUE` and `Pauses = 1`, on a larger machine or as a walk.
+cancel and no deadline; each takes under a minute and 1 GB. All of them at once (2 calls, 1 fault, 1 pause,
+ends and a deploy) hold at 50,700,415 states, in 3 minutes 47 seconds and 6.5 GB: too close to 8 GB for a
+shared machine, so they run in the release check, `WorkflowAllTools.cfg` with `Deploys = TRUE` and
+`Pauses = 1`.
 
 3 calls with 2 faults is too large to enumerate, so the release check runs it as two random walks of
 1,000,000 behaviours each, with 3 calls, 2 faults and 2 pause requests:
@@ -153,8 +154,8 @@ Both use the configuration of the code, which has every fix and checks every pro
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowAllTools.cfg` | the code as it is (the four fixes on), every promise, ends, no pause or deploy | holds, 8,666,458 states |
-| `WorkflowAllToolsPause.cfg` | the code as it is (the four fixes on), every promise, pause and deploy, no ends | holds, 13,258,207 states |
+| `WorkflowAllTools.cfg` | the code as it is (the four fixes on), every promise, ends, no pause or deploy | holds, 6,180,385 states |
+| `WorkflowAllToolsPause.cfg` | the code as it is (the four fixes on), every promise, pause and deploy, no ends | holds, 7,385,455 states |
 | `WorkflowAllToolsBrokenChildRuns.cfg` | an end other than a cancel leaves the invoke wait open | breaks `CancelReachesChild` |
 | `WorkflowAllToolsBrokenMetResend.cfg` | met counts by the claim that last saved a row | breaks `NoFalseCodeChange` |
 | `WorkflowAllToolsBrokenEndRace.cfg` | the end of a call locks only the run | breaks `ProgressSurvives` |

@@ -15,7 +15,7 @@ import (
 
 // The reaper's repair of a step that lost its wait keeps the step waiting, a move of the step
 // table, and the run asks for the wait again.
-func TestRepairedWaitAsksAgain(t *testing.T) {
+func TestConform_RepairedWaitAsksAgain(t *testing.T) {
 	t.Run("DUR-031 an approval step that lost its approval asks again and the pipeline proceeds", func(t *testing.T) {
 		ctx := context.Background()
 		s := newApprovalStack(t)

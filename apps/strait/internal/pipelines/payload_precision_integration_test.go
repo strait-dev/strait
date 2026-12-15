@@ -14,7 +14,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestStepJobRunPayloadsKeepLargeIntegers(t *testing.T) {
+func TestConform_StepJobRunPayloadsKeepLargeIntegers(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-219 the job runs of a pipeline get the integers it was given", func(t *testing.T) {

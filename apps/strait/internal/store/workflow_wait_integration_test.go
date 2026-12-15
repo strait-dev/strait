@@ -116,7 +116,7 @@ func (w *workflowWaits) timers(t *testing.T, kind store.TimerKind) int {
 // WFL-084: an event sent after the run started and before the wait opened is taken at once, the run does not
 // wait, and the event is used once: a second wait on the key stays open. An event sent before the run started
 // is not taken. Recorded against specs/workflowwait: two event waits, the second opened after the first.
-func TestIntegration_WFL084_AnEarlyEventIsTakenOnceAndOnlyAfterTheRunStarted(t *testing.T) {
+func TestConform_WFL084_AnEarlyEventIsTakenOnceAndOnlyAfterTheRunStarted(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"event", "event"}, dur: []string{"Never", "Never"}, after: []string{"{}", "{1}"}}
 	rec := shape.recorder()
@@ -159,7 +159,7 @@ func TestIntegration_WFL084_AnEarlyEventIsTakenOnceAndOnlyAfterTheRunStarted(t *
 // WFL-061, WFL-066, WFL-067: a sleep opens a wait with a wake time and a timer; a sleep_until in the past ends at
 // once and leaves no wait open; the same save sent again reads the saved rows and opens nothing twice. Recorded
 // against specs/workflowwait: a sleep with a due time ahead and one already due, opened in one save.
-func TestIntegration_WFL061_WFL066_WFL067_SleepsOpenOnceByTheDatabaseClock(t *testing.T) {
+func TestConform_WFL061_WFL066_WFL067_SleepsOpenOnceByTheDatabaseClock(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"sleep", "sleep"}, dur: []string{"2", "0"}, after: []string{"{}", "{}"}}
 	rec := shape.recorder()
@@ -198,7 +198,7 @@ func TestIntegration_WFL061_WFL066_WFL067_SleepsOpenOnceByTheDatabaseClock(t *te
 
 // A save under a claim the run no longer has writes nothing. Recorded against specs/workflowwait: the stale save
 // is no step of the model, and the state stays as it was.
-func TestIntegration_WaitsOpenOnlyUnderTheClaimOfTheRun(t *testing.T) {
+func TestConform_WaitsOpenOnlyUnderTheClaimOfTheRun(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"sleep"}, dur: []string{"1"}, after: []string{"{}"}}
 	rec := shape.recorder()
@@ -234,7 +234,7 @@ func (w *workflowWaits) decideRace(t *testing.T, run, name, winner string) {
 // A wait that a branch opens after its race was decided against it closes as it opens and takes no event: the
 // event stays for a later wait of the run (specs/workflowselect, rule 3). Recorded against specs/workflowwait:
 // the wait of the lost branch never opens, and the event is not used.
-func TestIntegration_AWaitOfALostBranchClosesAsItOpensAndTakesNoEvent(t *testing.T) {
+func TestConform_AWaitOfALostBranchClosesAsItOpensAndTakesNoEvent(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}, raced: "{1}"}
 	rec := shape.recorder()
@@ -262,7 +262,7 @@ func TestIntegration_AWaitOfALostBranchClosesAsItOpensAndTakesNoEvent(t *testing
 
 // A wait that opened before its race was decided against it is closed before any result is given, and its row
 // fails as the save of the race writes it. Recorded against specs/workflowwait, whose Lose closes the wait.
-func TestIntegration_AnOpenWaitOfALostBranchClosesBeforeItTakesAResult(t *testing.T) {
+func TestConform_AnOpenWaitOfALostBranchClosesBeforeItTakesAResult(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}, raced: "{1}"}
 	rec := shape.recorder()
@@ -299,7 +299,7 @@ func TestIntegration_AnOpenWaitOfALostBranchClosesBeforeItTakesAResult(t *testin
 // transaction under the lock of the parent: a start that is repeated, as after a kill, finds the child and
 // starts no second one. The child names its parent and is due at once. Recorded against specs/workflowwait: one
 // wait for a child, started by StartKid after the opening, once.
-func TestIntegration_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t *testing.T) {
+func TestConform_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"child"}, dur: []string{"Never"}, after: []string{"{}"}}
 	rec := shape.recorder()
@@ -358,7 +358,7 @@ func TestIntegration_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t
 // Design section 8, item 4: an event stays while an open workflow run may still take it, whatever the retention
 // says; an event stored before the oldest open run of its project goes at the retention. Recorded against
 // specs/workflowwait, whose Sweep may delete only an event from before the run while the run is open.
-func TestIntegration_TheSweepKeepsEveryEventAnOpenWorkflowRunMayTake(t *testing.T) {
+func TestConform_TheSweepKeepsEveryEventAnOpenWorkflowRunMayTake(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}}
 	rec := shape.recorder()

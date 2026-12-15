@@ -24,8 +24,10 @@ Two cases are not the model's:
 
 - A task row that an older server wrote holds no claim. Its answer is checked against the attempt of the run
   alone, which is `WorkerResultBrokenAttempt.cfg`, until the last such row is closed.
-- The model ends a run and gives up its task in either order, but never gives up the task of a run that still
-  runs under its claim. The code does for a time limit: the dispatch closes the task, and the executor ends the
+- The model gives up the task of a run that still runs under its claim in one case only: the last empty call of
+  a lost worker (`GiveUpLast`), whose run the reaper ends later. An answer that comes in between finds its task
+  given up under a running run and is not recorded; the worker reports it again once the run has ended. The
+  code gives up such a task for a time limit too: the dispatch closes the task, and the executor ends the
   run a moment later. An answer that arrives between the two is dropped, by every kind of process. An answer that is stored before the wait ends wins, which is
   [stoppedcalls](../stoppedcalls/README.md).
 
@@ -40,6 +42,7 @@ One claim of the run makes one worker task here, so both have the same number.
 | `ClaimRun` | the executor's claim and `CreateWorkerTasks`. The claim is `WorkerCall.Claim` in the task's row |
 | `Requeue` | the moves of a running run back to the queue. `requeueLostWorkerRunsSQL` and the reaper (`internal/scheduler/reaper.go`) spend the attempt; a pause and resume and `requeueWorkerModeRun` do not |
 | `EndRun` | a cancel, a time limit, and the reaper on the last attempt |
+| `GiveUpLast` | the disconnect sweep of a lost worker (`RequeueOpenWorkerTasks`, `requeueLostWorkerRunsSQL`) after a workflow call that saved nothing on the last attempt: the task is failed and the run stays running, for the reaper's `EndRun` |
 | `CloseTask` | `CancelWorkerTask`, `CloseLostWorkerTask` |
 | `StopWaiting` | the engine's `Send` returns because its call was ended |
 | `Finish` | the worker sends `TaskResult` |
@@ -64,9 +67,12 @@ everystate -config WorkerResultBrokenEarlyCheck.cfg WorkerResult.tla  # exit 12,
 everystate -config WorkerResultBrokenLate.cfg WorkerResult.tla        # exit 12, LateBesideItsAttempt
 everystate -config WorkerResultBrokenSweep.cfg WorkerResult.tla       # exit 13, EveryAnswerSettles
 everystate -config WorkerResultBrokenDrops.cfg WorkerResult.tla       # exit 13, LateAnswerIsKept
+everystate -config WorkerResultLastAttempt.cfg WorkerResult.tla       # exit 0, the first claim is on the last attempt
 ```
 
-The model has 1,518,373 distinct states. Each broken configuration removes one rule:
+The model has 1,538,131 distinct states, and 743,001 under `WorkerResultLastAttempt.cfg`, which starts the run
+on its last attempt: `store_test.TestConform_LostWorkerWorkflowRun_WFL224` records the last empty call of a lost
+worker under it, a `GiveUpLast`. Each broken configuration removes one rule:
 
 - `WorkerResultBroken.cfg` does not check the claim. The answer of the first claim moves the run while the
   second claim runs it.

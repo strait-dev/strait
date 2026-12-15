@@ -92,7 +92,7 @@ func deferOrders(t *testing.T, ctx context.Context, runID string) map[uuid.UUID]
 	return out
 }
 
-func TestWorkflowCleanupsAfterTheRunCompletes(t *testing.T) { // WFL-144
+func TestConform_WorkflowCleanupsAfterTheRunCompletes(t *testing.T) { // WFL-144
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -125,7 +125,7 @@ func TestWorkflowCleanupsAfterTheRunCompletes(t *testing.T) { // WFL-144
 	rec.conform()
 }
 
-func TestWorkflowCleanupsAfterTheRunFails(t *testing.T) { // WFL-145, WFL-150
+func TestConform_WorkflowCleanupsAfterTheRunFails(t *testing.T) { // WFL-145, WFL-150
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -159,7 +159,7 @@ func TestWorkflowCleanupsAfterTheRunFails(t *testing.T) { // WFL-145, WFL-150
 	assert.False(t, nested, "a cleanup run has no cleanup run")
 }
 
-func TestWorkflowCleanupsAfterACancel(t *testing.T) { // WFL-146, WFL-152
+func TestConform_WorkflowCleanupsAfterACancel(t *testing.T) { // WFL-146, WFL-152
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -212,7 +212,7 @@ func TestWorkflowCleanupsAfterACancel(t *testing.T) { // WFL-146, WFL-152
 	})
 }
 
-func TestWorkflowCleanupsAfterATimeout(t *testing.T) { // WFL-147
+func TestConform_WorkflowCleanupsAfterATimeout(t *testing.T) { // WFL-147
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -236,7 +236,7 @@ func TestWorkflowCleanupsAfterATimeout(t *testing.T) { // WFL-147
 	assert.Equal(t, 1, timers, "the deadline sweep ends a cleanup run that runs too long")
 }
 
-func TestWorkflowNoCleanupsAfterCodeChanged(t *testing.T) { // WFL-148
+func TestConform_WorkflowNoCleanupsAfterCodeChanged(t *testing.T) { // WFL-148
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -254,7 +254,7 @@ func TestWorkflowNoCleanupsAfterCodeChanged(t *testing.T) { // WFL-148
 	rec.conform()
 }
 
-func TestWorkflowNoCleanupForAnUnreachedDefer(t *testing.T) { // WFL-153, WFL-155
+func TestConform_WorkflowNoCleanupForAnUnreachedDefer(t *testing.T) { // WFL-153, WFL-155
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -271,7 +271,7 @@ func TestWorkflowNoCleanupForAnUnreachedDefer(t *testing.T) { // WFL-153, WFL-15
 	rec.conform()
 }
 
-func TestWorkflowDeferIsSavedOnce(t *testing.T) { // WFL-154, WFL-151
+func TestConform_WorkflowDeferIsSavedOnce(t *testing.T) { // WFL-154, WFL-151
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -329,7 +329,7 @@ func TestWorkflowDeferIsSavedOnce(t *testing.T) { // WFL-154, WFL-151
 	rec.conform()
 }
 
-func TestWorkflowDeferOrderAcrossBranches(t *testing.T) { // WFL-156
+func TestConform_WorkflowDeferOrderAcrossBranches(t *testing.T) { // WFL-156
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -364,7 +364,7 @@ func TestWorkflowDeferOrderAcrossBranches(t *testing.T) { // WFL-156
 	rec.conform()
 }
 
-func TestWorkflowOneCleanupRunForEachParent(t *testing.T) {
+func TestConform_WorkflowOneCleanupRunForEachParent(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

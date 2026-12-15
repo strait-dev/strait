@@ -61,7 +61,22 @@ the process that dies after the commit and before the drain call. That window is
 announced entry (the event is marked published in the pass that forwards it) and for a forwarded
 one, and the drain is in memory and best effort in both.
 
-Three writers with two appends of one or two entries each, and two retention runs. A hash is
+Two writers with two appends of one or two entries each, and two retention runs: 40,342 distinct states
+for `Record.cfg` and for `RecordDirect.cfg`, each in about 130 MB. The head lock makes the appends take turns,
+so a third writer only waits for it; every broken configuration needs at most two writers, and each still
+breaks its promise at this bound. Three writers made it 2,728,678 states and 4.5 GB: a hash is the history
+it covers, so a state grows with the square of the chain, and the check ran out of memory on a machine of
+8 GB beside anything else. The release check runs that bound on a larger machine:
+
+```sh
+cd apps/strait/specs/record
+for c in Record RecordDirect; do
+  sed 's/Writers = {w1, w2}/Writers = {w1, w2, w3}/' $c.cfg > /tmp/${c}3.cfg
+  everystate -workers auto -config /tmp/${c}3.cfg Record.tla   # exit 0, 2,728,678 states
+done
+```
+
+A hash is
 modelled as the history it covers, so hash collisions and the HMAC signature are outside the
 model, and so is a writer that edits rows directly (tamper detection is covered by tests).
 

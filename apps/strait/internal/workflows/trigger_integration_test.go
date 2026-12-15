@@ -123,7 +123,7 @@ func (w *registerWorld) end(t *testing.T, runID string, to domain.RunStateName) 
 	require.NoError(t, results[0])
 }
 
-func TestWFL001_ATriggerCreatesAQueuedRunPinnedToTheCurrentVersion(t *testing.T) {
+func TestConform_WFL001_ATriggerCreatesAQueuedRunPinnedToTheCurrentVersion(t *testing.T) {
 	t.Parallel()
 	w := newRegisterWorld(t)
 	reply := w.register(t, registration("v1"))
@@ -150,7 +150,7 @@ func TestWFL001_ATriggerCreatesAQueuedRunPinnedToTheCurrentVersion(t *testing.T)
 	assert.Equal(t, run.VersionID, byID.VersionID, "an id names the same workflow as its slug")
 }
 
-func TestWFL002_ARepeatedKeyWithinTheWindowReturnsTheFirstRun(t *testing.T) {
+func TestConform_WFL002_ARepeatedKeyWithinTheWindowReturnsTheFirstRun(t *testing.T) {
 	t.Parallel()
 	w := newRegisterWorld(t)
 	w.register(t, registration("v1"))
@@ -168,7 +168,7 @@ func TestWFL002_ARepeatedKeyWithinTheWindowReturnsTheFirstRun(t *testing.T) {
 	tracelog.Conform(t, trace.Log(), workflowCallModel)
 }
 
-func TestWFL003_AKeyReusedAfterTheWindowCreatesANewRun(t *testing.T) {
+func TestConform_WFL003_AKeyReusedAfterTheWindowCreatesANewRun(t *testing.T) {
 	t.Parallel()
 	w := newRegisterWorld(t)
 	w.register(t, registration("v1"))
@@ -237,7 +237,7 @@ func TestTriggerChecksTheInputSchema(t *testing.T) {
 	w.trigger(t, &TriggerRequest{Slug: "order", Payload: json.RawMessage(`{"order":1}`)})
 }
 
-func TestWFL104_ARunNotStartedWithinItsWindowEndsExpired(t *testing.T) {
+func TestConform_WFL104_ARunNotStartedWithinItsWindowEndsExpired(t *testing.T) {
 	t.Parallel()
 	w := newRegisterWorld(t)
 	ctx := context.Background()

@@ -91,11 +91,13 @@ func newTenancySweep(t *testing.T) *tenancySweep {
 	// removing the other project's member cannot remove the caller's.
 	_, err = api.db.Pool.Exec(ctx, `UPDATE project_member_roles SET user_id = 'mine' WHERE project_id = $1`, s.mine)
 	require.NoError(t, err)
-	// What the seeds leave out of the rows the routes read: a pipeline run, which is in
+	// What the seeds leave out of the rows the routes read: a pipeline run and a workflow run, which are in
 	// the table of the job run, and the version id that names a version.
 	for _, query := range []string{
 		`INSERT INTO runs (id, kind, definition_id, job_version, project_id, state, max_parallel_steps)
 		 SELECT uuidv7(), 'pipeline', id, 1, project_id, 'running', 1 FROM pipelines`,
+		`INSERT INTO runs (id, kind, definition_id, version_id, project_id, state, failure_reason, dispatch_mode, queue_name)
+		 SELECT uuidv7(), 'workflow', workflow_id, id, project_id, 'failed', 'job_error', dispatch_mode, queue_name FROM workflow_versions`,
 		`UPDATE job_versions SET version_id = gen_random_uuid()`,
 	} {
 		_, err := api.db.Pool.Exec(ctx, query)
@@ -145,6 +147,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 	}
 	ids["run"] = one(`SELECT id::text FROM runs WHERE project_id = $1 AND kind = 'job'`)
 	ids["pipelineRun"] = one(`SELECT id::text FROM runs WHERE project_id = $1 AND kind = 'pipeline' LIMIT 1`)
+	ids["workflowRun"] = one(`SELECT id::text FROM runs WHERE project_id = $1 AND kind = 'workflow'`)
 	ids["apiKey"] = one(`SELECT id::text FROM api_keys WHERE project_id = $1 ORDER BY created_at LIMIT 1`)
 	ids["eventKey"] = one(`SELECT event_key FROM run_waits WHERE project_id = $1`)
 	ids["sub"] = one(`SELECT s.id::text FROM event_subscriptions s JOIN event_sources e ON e.id = s.source_id WHERE e.project_id = $1`)
@@ -190,8 +193,13 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		}
 		return ids["resourcePolicy"]
 	case "runID", "run_id", "otherRunID":
-		if strings.HasPrefix(pattern, "/v1/pipeline-runs/") {
+		switch {
+		case strings.HasPrefix(pattern, "/v1/pipeline-runs/"):
 			return ids["pipelineRun"]
+		case strings.HasPrefix(pattern, "/v1/workflow-runs/"), strings.HasPrefix(pattern, "/v1/workflows/runs/"),
+			pattern == "/sdk/v1/runs/{runID}/steps":
+			// A route of workflow runs only: a job run would be refused for its kind, not its project.
+			return ids["workflowRun"]
 		}
 		return ids["run"]
 	}

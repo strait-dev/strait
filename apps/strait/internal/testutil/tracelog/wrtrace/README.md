@@ -21,5 +21,5 @@ model, so a test writes only what it read from the database.
 
 ## Testing
 
-`TestConform_WorkerResultRecorder` checks recorded runs against the model, with the tags `integration && longtest`,
+`TestConform_WorkerResultRecorder` checks recorded runs against the model, with the tag `integration`,
 as [tracelog](../README.md#testing) describes.

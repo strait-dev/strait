@@ -89,7 +89,7 @@ func (w *workflowWaits) cancelTimers(t *testing.T, run string) int {
 // fails, the wait closes, and the cancel of the child is asked for, so the child does not run on until the
 // parent next resolves a wait. Recorded against specs/workflowwait with the wait in a branch of a race: the save
 // is its Lose, and the timer that cancels the child its CancelFire.
-func TestIntegration_TheSaveThatDecidesARaceCancelsTheChildOfALostBranch(t *testing.T) {
+func TestConform_TheSaveThatDecidesARaceCancelsTheChildOfALostBranch(t *testing.T) {
 	w := newWorkflowWaits(t)
 
 	t.Run("a child that started is named for its cancel in the transaction of the save", func(t *testing.T) {

@@ -59,12 +59,12 @@ func TestWaitCrashChild(t *testing.T) {
 		if record {
 			require.NoError(t, rec.Record("EventCommit", []any{1}, wftrace.Set("log", []any{1})))
 		}
-		s.fire(t) // armed at timers.before_commit: the process dies in it
+		s.fire(t) // armed at timers.wait_before_commit: the process dies in it
 	case planOpenInvokeThenDie:
 		saved := s.open(t, run, 0, invokeStep(s))
 		require.Equal(t, store.StepStateWaiting, saved.State)
 		require.NoError(t, rec.Record("OpenCommit", nil, wftrace.Wait("1", "open")))
-		s.fire(t) // armed at timers.before_commit: the child is inserted and the process dies before the commit
+		s.fire(t) // armed at timers.wait_before_commit: the child is inserted and the process dies before the commit
 	case planFireThenDie:
 		s.fire(t)
 	default:
@@ -161,7 +161,7 @@ func TestWaitCrash(t *testing.T) {
 		require.NoError(t, rec.Record("Suspend", nil, wftrace.Run("waiting")))
 		require.NoError(t, rec.Close())
 
-		crashWaitChild(t, s, crashpoint.TimersBeforeCommit, planEventThenDie, s.project, run, trace, key, "record")
+		crashWaitChild(t, s, crashpoint.WaitTimersBeforeCommit, planEventThenDie, s.project, run, trace, key, "record")
 		assert.Equal(t, string(domain.RunStateWaiting), runState(t, s, run), "the killed match left nothing")
 		var stored int
 		require.NoError(t, s.pool.QueryRow(t.Context(),
@@ -201,7 +201,7 @@ func TestWaitCrash(t *testing.T) {
 		require.NoError(t, rec.Close())
 
 		// Killed with the child inserted and not committed: nothing of the start stays.
-		crashWaitChild(t, s, crashpoint.TimersBeforeCommit, planOpenInvokeThenDie, s.project, run, trace, "-", "record")
+		crashWaitChild(t, s, crashpoint.WaitTimersBeforeCommit, planOpenInvokeThenDie, s.project, run, trace, "-", "record")
 		children := func() []string {
 			rows, err := s.pool.Query(t.Context(), `SELECT id::text FROM runs WHERE parent_run_id = $1`, run)
 			require.NoError(t, err)
@@ -264,7 +264,7 @@ func TestWaitCrash(t *testing.T) {
 
 		// The child stores the event and dies in the batch that decides the select, both branches due. The event
 		// is no step of this model, so the child records nothing.
-		crashWaitChild(t, s, crashpoint.TimersBeforeCommit, planEventThenDie, s.project, run, trace, key, "-")
+		crashWaitChild(t, s, crashpoint.WaitTimersBeforeCommit, planEventThenDie, s.project, run, trace, key, "-")
 		assert.Equal(t, store.StepStateWaiting, s.decision(t, run).State, "no winner was saved")
 
 		calls.rec, err = wftrace.Resume(trace, wftrace.Vars{})

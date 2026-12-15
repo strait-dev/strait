@@ -37,7 +37,7 @@ func (j *journalDB) openAs(t *testing.T, run string, claim int64, met int) store
 // save of steps does. Before the fix it counted by saved_claim, which the retry moved to the new claim, and the run
 // went to the dead letter queue as code_changed (specs/workflowall-tools, MetFix). Recorded against
 // specs/workflowcall, whose journal keeps the claim that first saved a row.
-func TestIntegration_AnOpeningSentAgainAfterARetryIsNoCodeChange(t *testing.T) {
+func TestConform_AnOpeningSentAgainAfterARetryIsNoCodeChange(t *testing.T) {
 	j := newJournalDB(t)
 	r := trace(t)
 	run, claim := j.running(t, j.project, j.workflow, j.version, r)
@@ -131,7 +131,7 @@ func lostWait() store.WorkflowWaitStep {
 // reads it in a statement after its lock. The save of steps reads it in the statement that waits for the lock,
 // where workflow_branch_lost was STABLE and so read the snapshot from before the wait: the row was written
 // waiting under a branch that had lost. Recorded against specs/workflowwait up to the opening, which never opens.
-func TestIntegration_AWaitWrittenBehindTheDecisionOfItsRaceSeesIt(t *testing.T) {
+func TestConform_AWaitWrittenBehindTheDecisionOfItsRaceSeesIt(t *testing.T) {
 	w := newWorkflowWaits(t)
 
 	t.Run("the opening", func(t *testing.T) {
@@ -207,7 +207,7 @@ func TestIntegration_AWaitWrittenBehindTheDecisionOfItsRaceSeesIt(t *testing.T) 
 // waits open, the cancel read only closed waits, and the child ran on (specs/workflowwait, CancelReachesChild).
 // Recorded against specs/workflowwait to the cancel of the child: the move is its EndMove, and the timer that
 // cancels the child its CancelFire.
-func TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testing.T) {
+func TestConform_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testing.T) {
 	w := newWorkflowWaits(t)
 	for _, end := range []domain.RunStateName{domain.RunStateDeadLetter, domain.RunStateFailed, domain.RunStateCompleted} {
 		t.Run(string(end), func(t *testing.T) {

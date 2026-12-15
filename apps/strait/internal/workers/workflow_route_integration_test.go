@@ -39,14 +39,9 @@ func (r *routing) workflowRun(slug, codeVersion string) *domain.JobRun {
 	return run
 }
 
-// DISP-008: a call of a worker-mode workflow run goes only to a worker that serves the workflow in the code
-// version of the run, through the gateway that holds its stream, and the answer comes back to the engine that
-// waits for it.
-func TestSenderWorkflowDispatch_RoutesToTheWorkerOfTheVersion_DISP008(t *testing.T) {
-	routeWorkflowCall(t)
-}
-
-// routeWorkflowCall runs DISP-008 and returns the run as specs/gatewayroute names it, from the claim to the
+// routeWorkflowCall runs DISP-008: a call of a worker-mode workflow run goes only to a worker that serves the
+// workflow in the code version of the run, through the gateway that holds its stream, and the answer comes back
+// to the engine that waits for it. TestConform_WorkflowRoute_DISP008 runs it. It returns the run as specs/gatewayroute names it, from the claim to the
 // answer the engine reads: the task row it wrote, delivered by g1, holds the result.
 func routeWorkflowCall(t *testing.T) *wftrace.Recorder {
 	t.Helper()

@@ -11,7 +11,7 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestCreatePipelineRunLabels(t *testing.T) {
+func TestConform_CreatePipelineRunLabels(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
@@ -43,7 +43,7 @@ func TestCreatePipelineRunLabels(t *testing.T) {
 		got["region"])
 }
 
-func TestCreatePipelineRunLabels_Upsert(t *testing.T) {
+func TestConform_CreatePipelineRunLabels_Upsert(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
@@ -70,7 +70,7 @@ func TestCreatePipelineRunLabels_Upsert(t *testing.T) {
 		got["env"])
 }
 
-func TestCreatePipelineRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
+func TestConform_CreatePipelineRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
@@ -136,7 +136,7 @@ func TestCreatePipelineRunLabels_SameValueNoOpDoesNotRewrite(t *testing.T) {
 	)
 }
 
-func TestCreatePipelineRunLabels_EmptyLabels(t *testing.T) {
+func TestConform_CreatePipelineRunLabels_EmptyLabels(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
@@ -146,7 +146,7 @@ func TestCreatePipelineRunLabels_EmptyLabels(t *testing.T) {
 	// Should be a no-op.
 }
 
-func TestListPipelineRunLabels_Empty(t *testing.T) {
+func TestConform_ListPipelineRunLabels_Empty(t *testing.T) {
 	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
