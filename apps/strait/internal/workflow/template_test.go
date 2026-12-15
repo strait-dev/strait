@@ -492,6 +492,89 @@ func TestRenderTemplateVars_RepeatedVariablesPreserveBehavior(t *testing.T) {
 	}
 }
 
+func TestRenderTemplateVars_ExactEscapingAndNativeValues(t *testing.T) {
+	t.Parallel()
+	payload := json.RawMessage(`{
+		"text":"line {{value}}",
+		"whole":"{{object}}",
+		"repeat":"{{value}}/{{value}}",
+		"number":"{{number}}"
+	}`)
+	vars := json.RawMessage(`{
+		"value":"a\"b\\c\n<&>",
+		"object":{"z":"\u2028","a":[1.50,true,null]},
+		"number":9007199254740993
+	}`)
+	got := renderTemplateVars(payload, vars)
+	require.JSONEq(t,
+		`{
+		"text":"line a\"b\\c\n\u003c\u0026\u003e",
+		"whole":{"a":[1.50,true,null],"z":"\u2028"},
+		"repeat":"a\"b\\c\n\u003c\u0026\u003e/a\"b\\c\n\u003c\u0026\u003e",
+		"number":9007199254740993
+	}`,
+		string(got),
+	)
+
+	escaped := renderTemplateVars(
+		json.RawMessage(`{"v":"{{name}}"}`),
+		json.RawMessage(`{"name":"caf\u00e9"}`),
+	)
+	require.JSONEq(t, `{"v":"café"}`, string(escaped))
+}
+
+func TestRenderTemplateVars_DuplicateVariableKeysUseLast(t *testing.T) {
+	t.Parallel()
+	got := renderTemplateVars(
+		json.RawMessage(`{"v":"{{name}}","n":"{{count}}"}`),
+		json.RawMessage(`{"name":"first","name":"second","count":1,"count":2}`),
+	)
+	require.JSONEq(t, `{"v":"second","n":2}`, string(got))
+}
+
+//nolint:paralleltest // allocation measurement must run alone
+func TestRenderTemplateVars_AllocationBudget(t *testing.T) {
+	var builder strings.Builder
+	builder.WriteByte('{')
+	for i := range 64 {
+		if i > 0 {
+			builder.WriteByte(',')
+		}
+		builder.WriteString(`"field`)
+		builder.WriteByte(byte('a' + i%26))
+		builder.WriteString(`":"{{user.email}}/{{total}}/{{missing}}/{{user.email}}"`)
+	}
+	builder.WriteByte('}')
+	repeatedPayload := json.RawMessage(builder.String())
+	repeatedVars := json.RawMessage(`{"user":{"email":"john@example.com"},"total":42}`)
+
+	repeatedAllocs := testing.AllocsPerRun(50, func() {
+		if len(renderTemplateVars(repeatedPayload, repeatedVars)) == 0 {
+			panic("empty render")
+		}
+	})
+	require.LessOrEqual(t, repeatedAllocs, 18.0)
+
+	promptPayload := json.RawMessage(`{
+		"to":"{{user_email}}",
+		"subject":"Hello {{user_name}}",
+		"count":"{{total}}",
+		"nested":{"config":"{{settings}}","msg":"Welcome {{user_name}}, you have {{total}} items"}
+	}`)
+	promptVars := json.RawMessage(`{
+		"user_email":"john@example.com",
+		"user_name":"John",
+		"total":42,
+		"settings":{"theme":"dark","lang":"en"}
+	}`)
+	promptAllocs := testing.AllocsPerRun(50, func() {
+		if len(renderTemplateVars(promptPayload, promptVars)) == 0 {
+			panic("empty render")
+		}
+	})
+	require.LessOrEqual(t, promptAllocs, 35.0)
+}
+
 func TestRenderStringTemplate_RepeatedVariablesPreserveBehavior(t *testing.T) {
 	t.Parallel()
 	variables := json.RawMessage(`{"user":{"email":"ops@example.com"},"count":42}`)

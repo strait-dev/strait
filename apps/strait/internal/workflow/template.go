@@ -6,11 +6,16 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
 )
 
-var templateMarker = []byte("{{")
+var (
+	templateMarker    = []byte("{{")
+	templateClose     = []byte("}}")
+	jsonUnicodeEscape = []byte(`\u`)
+)
 
 // renderTemplateVars replaces {{var_name}} placeholders in JSON string values
 // of payload with corresponding values from the variables JSON object.
@@ -61,14 +66,206 @@ func payloadHasResolvableTemplateJSON(payload, variables []byte) bool {
 
 // decodeKeepingNumbers is json.Unmarshal with each number kept as it is spelled,
 // so that one a float64 cannot hold, such as a large id, is not rewritten.
+// Valid JSON objects take the direct parser, which keeps the same map,
+// json.Number, duplicate-key and string semantics without a stream decoder.
 func decodeKeepingNumbers(raw []byte, v any) error {
-	if !json.Valid(raw) {
+	valid := json.Valid(raw)
+	if target, ok := v.(*map[string]any); ok && valid {
+		if parsed, parsedOK := parseTemplateVars(raw); parsedOK {
+			*target = parsed
+			return nil
+		}
+	}
+	if !valid {
 		// A decoder stops at the end of the first value, and Unmarshal does not.
 		return json.Unmarshal(raw, v)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	return decoder.Decode(v)
+}
+
+type templateVarsParser struct {
+	raw []byte
+	pos int
+}
+
+// parseTemplateVars decodes a valid top-level JSON object or null into the
+// same map shape encoding/json produces with UseNumber. It returns false for
+// every other top-level value so the caller can keep the standard error path.
+func parseTemplateVars(raw []byte) (map[string]any, bool) {
+	p := templateVarsParser{raw: raw}
+	p.skipSpace()
+	if p.pos >= len(raw) {
+		return nil, false
+	}
+	switch raw[p.pos] {
+	case '{':
+		parsed, ok := p.parseObject()
+		if !ok {
+			return nil, false
+		}
+		p.skipSpace()
+		if p.pos != len(raw) {
+			return nil, false
+		}
+		return parsed, true
+	case 'n':
+		p.pos += len("null")
+		p.skipSpace()
+		if p.pos == len(raw) {
+			return nil, true
+		}
+		return nil, false
+	default:
+		return nil, false
+	}
+}
+
+func (p *templateVarsParser) skipSpace() {
+	for p.pos < len(p.raw) {
+		switch p.raw[p.pos] {
+		case ' ', '\t', '\n', '\r':
+			p.pos++
+		default:
+			return
+		}
+	}
+}
+
+//nolint:gocognit,cyclop,gocyclo // object parsing keeps keys, values and separators in one place.
+func (p *templateVarsParser) parseObject() (map[string]any, bool) {
+	p.pos++
+	object := make(map[string]any)
+	p.skipSpace()
+	if p.pos < len(p.raw) && p.raw[p.pos] == '}' {
+		p.pos++
+		return object, true
+	}
+	for {
+		p.skipSpace()
+		if p.pos >= len(p.raw) || p.raw[p.pos] != '"' {
+			return nil, false
+		}
+		key, ok := p.parseString()
+		if !ok {
+			return nil, false
+		}
+		p.skipSpace()
+		if p.pos >= len(p.raw) || p.raw[p.pos] != ':' {
+			return nil, false
+		}
+		p.pos++
+		p.skipSpace()
+		value, ok := p.parseValue()
+		if !ok {
+			return nil, false
+		}
+		object[key] = value
+		p.skipSpace()
+		if p.pos >= len(p.raw) {
+			return nil, false
+		}
+		switch p.raw[p.pos] {
+		case ',':
+			p.pos++
+		case '}':
+			p.pos++
+			return object, true
+		default:
+			return nil, false
+		}
+	}
+}
+
+func (p *templateVarsParser) parseArray() ([]any, bool) {
+	p.pos++
+	array := make([]any, 0)
+	p.skipSpace()
+	if p.pos < len(p.raw) && p.raw[p.pos] == ']' {
+		p.pos++
+		return array, true
+	}
+	for {
+		p.skipSpace()
+		value, ok := p.parseValue()
+		if !ok {
+			return nil, false
+		}
+		array = append(array, value)
+		p.skipSpace()
+		if p.pos >= len(p.raw) {
+			return nil, false
+		}
+		switch p.raw[p.pos] {
+		case ',':
+			p.pos++
+		case ']':
+			p.pos++
+			return array, true
+		default:
+			return nil, false
+		}
+	}
+}
+
+func (p *templateVarsParser) parseValue() (any, bool) {
+	p.skipSpace()
+	if p.pos >= len(p.raw) {
+		return nil, false
+	}
+	switch p.raw[p.pos] {
+	case '{':
+		return p.parseObject()
+	case '[':
+		return p.parseArray()
+	case '"':
+		return p.parseString()
+	case 't':
+		p.pos += len("true")
+		return true, true
+	case 'f':
+		p.pos += len("false")
+		return false, true
+	case 'n':
+		p.pos += len("null")
+		return nil, true
+	default:
+		start := p.pos
+		for p.pos < len(p.raw) && !isJSONDelimiter(p.raw[p.pos]) {
+			p.pos++
+		}
+		if p.pos == start {
+			return nil, false
+		}
+		return json.Number(string(p.raw[start:p.pos])), true
+	}
+}
+
+func (p *templateVarsParser) parseString() (string, bool) {
+	start := p.pos + 1
+	escaped := false
+	for i := start; i < len(p.raw); {
+		switch p.raw[i] {
+		case '\\':
+			escaped = true
+			i += 2
+		case '"':
+			end := i
+			p.pos = end + 1
+			if !escaped && utf8.Valid(p.raw[start:end]) {
+				return string(p.raw[start:end]), true
+			}
+			var decoded string
+			if err := json.Unmarshal(p.raw[start-1:end+1], &decoded); err != nil {
+				return "", false
+			}
+			return decoded, true
+		default:
+			i++
+		}
+	}
+	return "", false
 }
 
 // templatePayloadRenderer walks the payload's raw JSON and renders placeholders
@@ -249,11 +446,7 @@ func (r *templatePayloadRenderer) replaceWholeRawVariable(inner, name []byte, st
 		r.copied = end
 		return true
 	}
-	encoded, err := json.Marshal(val)
-	if err != nil {
-		return false
-	}
-	return r.commitEncoded(encoded, start, end)
+	return r.replaceWithEncodedValue(val, start, end)
 }
 
 func (r *templatePayloadRenderer) replaceEmbeddedRawVariables(inner []byte, start, end, open, tokenEnd int, name []byte) bool {
@@ -321,11 +514,7 @@ func (r *templatePayloadRenderer) replaceWholeVariable(value, name string, start
 		r.copied = end
 		return true
 	}
-	encoded, err := json.Marshal(val)
-	if err != nil {
-		return false
-	}
-	return r.commitEncoded(encoded, start, end)
+	return r.replaceWithEncodedValue(val, start, end)
 }
 
 func (r *templatePayloadRenderer) replaceEmbeddedVariables(value string, start, end int) bool {
@@ -355,12 +544,112 @@ func (r *templatePayloadRenderer) replaceEmbeddedVariables(value string, start, 
 	return true
 }
 
-func (r *templatePayloadRenderer) commitEncoded(encoded []byte, start, end int) bool {
+func (r *templatePayloadRenderer) replaceWithEncodedValue(value any, start, end int) bool {
+	r.scratch = r.scratch[:0]
+	encoded, ok := appendTemplateJSONValue(r.scratch, value)
+	r.scratch = encoded[:0]
+	if !ok {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return false
+		}
+		r.commitEncoded(encoded, start, end)
+		return true
+	}
+	r.commitEncoded(encoded, start, end)
+	return true
+}
+
+func (r *templatePayloadRenderer) commitEncoded(encoded []byte, start, end int) {
 	r.beginChange(len(encoded))
 	r.out = append(r.out, r.payload[r.copied:start]...)
 	r.out = append(r.out, encoded...)
 	r.copied = end
-	return true
+}
+
+// appendTemplateJSONValue writes the JSON encoding of a decoded variable value
+// with the same map key order, number spelling and string escaping as
+// json.Marshal. It returns false for values outside that decoded shape.
+func appendTemplateJSONValue(dst []byte, value any) ([]byte, bool) {
+	switch val := value.(type) {
+	case nil:
+		return append(dst, "null"...), true
+	case string:
+		return appendJSONValueString(dst, val), true
+	case json.Number:
+		return append(dst, val.String()...), true
+	case bool:
+		if val {
+			return append(dst, "true"...), true
+		}
+		return append(dst, "false"...), true
+	case map[string]any:
+		return appendTemplateJSONObject(dst, val)
+	case []any:
+		dst = append(dst, '[')
+		for index, item := range val {
+			if index > 0 {
+				dst = append(dst, ',')
+			}
+			var ok bool
+			dst, ok = appendTemplateJSONValue(dst, item)
+			if !ok {
+				return dst, false
+			}
+		}
+		return append(dst, ']'), true
+	default:
+		return dst, false
+	}
+}
+
+func appendTemplateJSONObject(dst []byte, object map[string]any) ([]byte, bool) {
+	var stackKeys [8]string
+	keys := stackKeys[:0]
+	if len(object) > len(stackKeys) {
+		keys = make([]string, 0, len(object))
+	}
+	for key := range object {
+		keys = append(keys, key)
+	}
+	for i := 1; i < len(keys); i++ {
+		key := keys[i]
+		j := i - 1
+		for j >= 0 && keys[j] > key {
+			keys[j+1] = keys[j]
+			j--
+		}
+		keys[j+1] = key
+	}
+	dst = append(dst, '{')
+	for index, key := range keys {
+		if index > 0 {
+			dst = append(dst, ',')
+		}
+		dst = appendJSONValueString(dst, key)
+		dst = append(dst, ':')
+		var ok bool
+		dst, ok = appendTemplateJSONValue(dst, object[key])
+		if !ok {
+			return dst, false
+		}
+	}
+	return append(dst, '}'), true
+}
+
+// appendJSONValueString matches json.Marshal for a decoded string, including
+// its escaping of the Unicode line separators.
+func appendJSONValueString(dst []byte, s string) []byte {
+	for i := 0; i+2 < len(s); i++ {
+		if s[i] == 0xe2 && s[i+1] == 0x80 && (s[i+2] == 0xa8 || s[i+2] == 0xa9) {
+			encoded, err := json.Marshal(s)
+			if err != nil {
+				return appendJSONQuoted(dst, s)
+			}
+			return append(dst, encoded...)
+		}
+	}
+	return appendJSONQuoted(dst, s)
 }
 
 func (r *templatePayloadRenderer) beginChange(extra int) {
@@ -418,7 +707,7 @@ func appendJSONEscaped[T ~string | ~[]byte](dst []byte, s T) []byte {
 func templateStringCandidate(raw []byte) bool {
 	// A brace can come from a raw brace or a unicode escape; check both so an
 	// escaped template marker is not skipped.
-	return bytes.Contains(raw, templateMarker) || bytes.Contains(raw, []byte(`\u`))
+	return bytes.Contains(raw, templateMarker) || bytes.Contains(raw, jsonUnicodeEscape)
 }
 
 func scanJSONString(b []byte, i int) (int, bool) {
@@ -465,7 +754,7 @@ func nextTemplateVarBytes(s []byte, start int) (open, end int, name []byte, ok b
 		}
 		open = start + relOpen
 		nameStart := open + len("{{")
-		relClose := bytes.Index(s[nameStart:], []byte("}}"))
+		relClose := bytes.Index(s[nameStart:], templateClose)
 		if relClose < 0 {
 			return 0, 0, nil, false
 		}
@@ -577,10 +866,16 @@ func renderPlaceholders(s string, memo *placeholderMemo, value func(name string)
 	return buf.String()
 }
 
+type placeholderName struct {
+	text  string
+	bytes []byte
+	raw   bool
+}
+
 // placeholderMemo keeps the text of the first few names of one render, so a payload
 // that repeats a placeholder looks it up and formats it once.
 type placeholderMemo struct {
-	names  [8]string
+	names  [8]placeholderName
 	values [8]string
 	found  [8]bool
 	count  int
@@ -610,7 +905,14 @@ func (m *placeholderMemo) lookupMap(name string, vars map[string]any) (string, b
 
 func (m *placeholderMemo) lookupMapBytes(name []byte, vars map[string]any) (string, bool) {
 	for i := range m.count {
-		if equalBytesString(name, m.names[i]) {
+		entry := &m.names[i]
+		if entry.raw {
+			if bytes.Equal(entry.bytes, name) {
+				return m.values[i], m.found[i]
+			}
+			continue
+		}
+		if equalBytesString(name, entry.text) {
 			return m.values[i], m.found[i]
 		}
 	}
@@ -619,13 +921,20 @@ func (m *placeholderMemo) lookupMapBytes(name []byte, vars map[string]any) (stri
 	if v, ok := resolveVarBytes(vars, name); ok {
 		val, found = stringify(v), true
 	}
-	m.store(string(name), val, found)
+	m.storeBytes(name, val, found)
 	return val, found
 }
 
 func (m *placeholderMemo) cached(name string) (value string, found, ok bool) {
 	for i := range m.count {
-		if m.names[i] == name {
+		entry := &m.names[i]
+		if entry.raw {
+			if equalBytesString(entry.bytes, name) {
+				return m.values[i], m.found[i], true
+			}
+			continue
+		}
+		if entry.text == name {
 			return m.values[i], m.found[i], true
 		}
 	}
@@ -634,7 +943,18 @@ func (m *placeholderMemo) cached(name string) (value string, found, ok bool) {
 
 func (m *placeholderMemo) store(name, val string, found bool) {
 	if m.count < len(m.names) {
-		m.names[m.count], m.values[m.count], m.found[m.count] = name, val, found
+		m.names[m.count] = placeholderName{text: name}
+		m.values[m.count] = val
+		m.found[m.count] = found
+		m.count++
+	}
+}
+
+func (m *placeholderMemo) storeBytes(name []byte, val string, found bool) {
+	if m.count < len(m.names) {
+		m.names[m.count] = placeholderName{bytes: name, raw: true}
+		m.values[m.count] = val
+		m.found[m.count] = found
 		m.count++
 	}
 }
@@ -803,6 +1123,10 @@ func stringify(v any) string {
 	case nil:
 		return ""
 	default:
+		var stack [64]byte
+		if encoded, ok := appendTemplateJSONValue(stack[:0], val); ok {
+			return string(encoded)
+		}
 		b, err := json.Marshal(val)
 		if err != nil {
 			return fmt.Sprintf("%v", val)
