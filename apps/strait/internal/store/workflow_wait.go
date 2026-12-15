@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -189,24 +190,30 @@ func (q *Queries) OpenWorkflowWaits(ctx context.Context, open WorkflowWaitOpenin
 	return answer, nil
 }
 
+// An opening costs five round trips (design.md section 5): the begin; the event keys, the run and its attempt
+// locked in one batch, in that order (specs/workflowwaitlocks, rules 1 to 3); the rows saved already, the count of
+// the journal, the branches lost and the first events of each key read in one batch, each statement after the
+// locks, so each sees what committed while they were awaited; the journal rows, the waits with their timers and
+// the lease written in one statement; and the commit. An invoke reads its target too, and a wait that reads past
+// the first events of its key reads on.
 func (q *Queries) openWorkflowWaits(ctx context.Context, projectID string, open WorkflowWaitOpening, fits WaitFilter) (WorkflowSaveAnswer, error) {
-	if err := q.holdWorkflowEventKeys(ctx, projectID, eventKeysOf(open.Steps)); err != nil {
-		return WorkflowSaveAnswer{}, err
-	}
 	run, verdict, err := q.lockWorkflowWaitRun(ctx, projectID, open)
 	if err != nil || verdict != WorkflowSaved {
 		return WorkflowSaveAnswer{Verdict: verdict}, err
 	}
 	answer := WorkflowSaveAnswer{Verdict: WorkflowSaved, Pause: run.pause, WaitsResolved: run.waitsResolved}
-	saved, err := q.workflowRowsOf(ctx, open.RunID, open.Steps)
+	read, err := q.readWorkflowOpening(ctx, projectID, run, open)
 	if err != nil {
 		return WorkflowSaveAnswer{}, err
 	}
-	if verdict, err := q.judgeWorkflowOpening(ctx, open, saved); err != nil || verdict != WorkflowSaved {
-		return WorkflowSaveAnswer{Verdict: verdict}, err
+	if verdict := judgeWorkflowOpening(open, read); verdict != WorkflowSaved {
+		return WorkflowSaveAnswer{Verdict: verdict}, nil
 	}
-	plan := workflowOpenPlan{run: run, open: open, projectID: projectID, fits: fits, taken: map[string]bool{}}
-	if answer.Steps, err = plan.decideAll(ctx, q, saved); err != nil {
+	plan := workflowOpenPlan{
+		run: run, open: open, projectID: projectID, fits: fits, taken: map[string]bool{}, lost: read.lost,
+		firstEvents: read.events,
+	}
+	if answer.Steps, err = plan.decideAll(ctx, q, read.saved); err != nil {
 		return WorkflowSaveAnswer{}, err
 	}
 	if len(plan.journal) == 0 {
@@ -230,73 +237,155 @@ func eventKeysOf(steps []WorkflowWaitStep) []string {
 	return keys
 }
 
-// holdWorkflowEventKeys takes the lock of each event key shared, all of them before the run, in the order of the
-// numbers the locks use, each once (specs/workflowwaitlocks, rules 2 and 3). The delivery of an event takes its
-// key alone before it reads the open waits, so an opening either sees the event or is seen by its delivery. The
-// events are read by a later statement, which sees what was committed while the lock was awaited.
-func (q *Queries) holdWorkflowEventKeys(ctx context.Context, projectID string, keys []string) error {
+// holdWorkflowEventKeys queues the statement that takes the lock of each event key shared, all of them before the
+// run, in the order of the numbers the locks use, each once (specs/workflowwaitlocks, rules 2 and 3), and returns
+// how many statements it queued. The delivery of an event takes its key alone before it reads the open waits, so
+// an opening either sees the event or is seen by its delivery. The events are read by a later statement, which
+// sees what was committed while the lock was awaited.
+func (q *Queries) holdWorkflowEventKeys(batch *pgx.Batch, projectID string, keys []string) int {
 	if len(keys) == 0 {
-		return nil
+		return 0
 	}
-	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(k.lock) FROM (
+	batch.Queue(`SELECT pg_advisory_xact_lock_shared(k.lock) FROM (
 		SELECT DISTINCT `+eventKeyLock("$1::uuid", "key")+` AS lock FROM unnest($2::text[]) AS key ORDER BY 1) k`,
-		projectID, keys); err != nil {
-		return fmt.Errorf("hold event keys: %w", err)
-	}
-	return nil
+		projectID, keys)
+	return 1
 }
 
-// lockWorkflowWaitRun locks the run and then its open attempt, and checks the claim as a save does.
+// lockWorkflowWaitRun takes the event keys, locks the run and then its open attempt, in one batch, and checks the
+// claim as a save does. Each statement of the batch runs after the one before it, so the order of the locks is
+// that of the statements. The attempt is locked also when the run turns out ended or claimed again: the verdict
+// then writes nothing, and the transaction ends at once.
 func (q *Queries) lockWorkflowWaitRun(ctx context.Context, projectID string, open WorkflowWaitOpening) (workflowWaitRun, WorkflowSaveVerdict, error) {
+	batch := &pgx.Batch{}
+	held := q.holdWorkflowEventKeys(batch, projectID, eventKeysOf(open.Steps))
+	batch.Queue(workflowWaitRunLockSQL, open.RunID, projectID)
+	batch.Queue(workflowWaitAttemptLockSQL, open.RunID, open.Attempt, projectID, open.Claim, open.EnvironmentID,
+		open.WorkerID, open.AssignmentID)
 	var (
-		run           workflowWaitRun
-		state         string
-		attempt       int32
-		depth         int32
-		waitsResolved int32
+		run                    workflowWaitRun
+		state                  string
+		attempt, depth, waits  int32
+		runFound, attemptFound bool
 	)
-	err := q.db.QueryRow(ctx, workflowWaitRunLockSQL, open.RunID, projectID).Scan(&state, &run.generation, &attempt,
-		&run.createdAt, &depth, &run.environmentID, &run.deadline, &run.now)
-	if errors.Is(err, pgx.ErrNoRows) {
+	err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+		if err := drain(results, held); err != nil {
+			return fmt.Errorf("hold event keys: %w", err)
+		}
+		err := results.QueryRow().Scan(&state, &run.generation, &attempt, &run.createdAt, &depth, &run.environmentID,
+			&run.deadline, &run.now)
+		if runFound = !errors.Is(err, pgx.ErrNoRows); runFound && err != nil {
+			return fmt.Errorf("lock run: %w", err)
+		}
+		err = results.QueryRow().Scan(&run.pause, &waits)
+		if attemptFound = !errors.Is(err, pgx.ErrNoRows); attemptFound && err != nil {
+			return fmt.Errorf("lock attempt: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return workflowWaitRun{}, "", err
+	}
+	if !runFound {
 		return workflowWaitRun{}, WorkflowRunEnded, nil
 	}
-	if err != nil {
-		return workflowWaitRun{}, "", fmt.Errorf("lock run: %w", err)
-	}
-	run.state, run.attempt, run.depth = domain.RunStateName(state), int(attempt), int(depth)
+	run.state, run.attempt, run.depth, run.waitsResolved = domain.RunStateName(state), int(attempt), int(depth), int(waits)
 	if run.state.IsFinal() {
 		return workflowWaitRun{}, WorkflowRunEnded, nil
 	}
-	if run.state != domain.RunStateRunning || run.generation != open.Claim || run.attempt != open.Attempt {
+	if run.state != domain.RunStateRunning || run.generation != open.Claim || run.attempt != open.Attempt || !attemptFound {
 		return workflowWaitRun{}, WorkflowClaimLost, nil
 	}
-	err = q.db.QueryRow(ctx, workflowWaitAttemptLockSQL, open.RunID, open.Attempt, projectID, open.Claim,
-		open.EnvironmentID, open.WorkerID, open.AssignmentID).Scan(&run.pause, &waitsResolved)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return workflowWaitRun{}, WorkflowClaimLost, nil
-	}
-	if err != nil {
-		return workflowWaitRun{}, "", fmt.Errorf("lock attempt: %w", err)
-	}
-	run.waitsResolved = int(waitsResolved)
 	return run, WorkflowSaved, nil
 }
 
-// workflowRowsOf reads the rows of the steps that are in the journal already.
-func (q *Queries) workflowRowsOf(ctx context.Context, runID string, steps []WorkflowWaitStep) (map[uuid.UUID]WorkflowSavedStep, error) {
-	keys := make([]uuid.UUID, len(steps))
-	for i := range steps {
-		keys[i] = steps[i].Key
+// workflowOpeningRead is what an opening reads after its locks.
+type workflowOpeningRead struct {
+	// saved are the rows of the steps in the journal already.
+	saved map[uuid.UUID]WorkflowSavedStep
+	// others counts the rows other claims first saved, and total the rows, up to one past the limit.
+	others, total int64
+	// lost are the branch paths of the opening whose group was decided against them.
+	lost map[string]bool
+	// events is the first page of the events of each key the opening waits on.
+	events map[string][]workflowEventCandidate
+}
+
+const workflowRowsOfSQL = `
+SELECT step_key, state, attempt, COALESCE(decided_by, ''), timed_out, COALESCE(child_run_id::text, ''),
+	error::text, result_ref::text, result::text
+FROM workflow_run_steps WHERE run_id = $1::uuid AND step_key = ANY($2::uuid[])`
+
+// workflowOpeningCountSQL counts the rows other claims first saved, so the next try of a row that this claim saved
+// after the opening does not make the opening, sent again, a change of code (specs/workflowall-tools, MetFix).
+const workflowOpeningCountSQL = `
+SELECT count(*) FILTER (WHERE COALESCE(first_claim, saved_claim) <> $2), count(*)
+FROM (SELECT first_claim, saved_claim FROM workflow_run_steps WHERE run_id = $1::uuid LIMIT $3) s`
+
+// readWorkflowOpening reads, in one batch after the locks, the rows of the steps in the journal already, the count
+// of the journal, the branches of the opening that lost their group, and the first events of each key it waits
+// on. The branches of steps saved already are read too, and not used.
+func (q *Queries) readWorkflowOpening(ctx context.Context, projectID string, run workflowWaitRun, open WorkflowWaitOpening) (workflowOpeningRead, error) {
+	keys := make([]uuid.UUID, len(open.Steps))
+	var paths []string
+	for i := range open.Steps {
+		keys[i] = open.Steps[i].Key
+		if path := open.Steps[i].Branch; path != "" && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
 	}
-	rows, err := q.db.Query(ctx, `
-		SELECT step_key, state, attempt, COALESCE(decided_by, ''), timed_out, COALESCE(child_run_id::text, ''),
-			error::text, result_ref::text, result::text
-		FROM workflow_run_steps WHERE run_id = $1::uuid AND step_key = ANY($2::uuid[])`, runID, keys)
+	eventKeys := eventKeysOf(open.Steps)
+	slices.Sort(eventKeys)
+	eventKeys = slices.Compact(eventKeys)
+
+	batch := &pgx.Batch{}
+	batch.Queue(workflowRowsOfSQL, open.RunID, keys)
+	batch.Queue(workflowOpeningCountSQL, open.RunID, open.Claim, open.MaxSteps+1)
+	if len(paths) > 0 {
+		batch.Queue(workflowBranchesLostSQL, open.RunID, paths)
+	}
+	for _, key := range eventKeys {
+		batch.Queue(workflowEventCandidatesSQL, projectID, key, run.createdAt, run.environmentID, open.RunID,
+			time.Time{}, uuid.Nil.String(), workflowEventPage)
+	}
+	read := workflowOpeningRead{lost: make(map[string]bool, len(paths)), events: make(map[string][]workflowEventCandidate, len(eventKeys))}
+	err := q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {
+		var err error
+		if read.saved, err = scanWorkflowRowsOf(results, len(open.Steps)); err != nil {
+			return err
+		}
+		if err := results.QueryRow().Scan(&read.others, &read.total); err != nil {
+			return fmt.Errorf("count saved steps: %w", err)
+		}
+		if len(paths) > 0 {
+			if err := scanWorkflowBranchesLost(results, read.lost); err != nil {
+				return err
+			}
+		}
+		for _, key := range eventKeys {
+			rows, err := results.Query()
+			if err != nil {
+				return fmt.Errorf("read events of a wait: %w", err)
+			}
+			if read.events[key], err = collectWorkflowEventCandidates(rows); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return workflowOpeningRead{}, err
+	}
+	return read, nil
+}
+
+func scanWorkflowRowsOf(results pgx.BatchResults, n int) (map[uuid.UUID]WorkflowSavedStep, error) {
+	rows, err := results.Query()
 	if err != nil {
 		return nil, fmt.Errorf("read saved steps: %w", err)
 	}
 	defer rows.Close()
-	saved := make(map[uuid.UUID]WorkflowSavedStep, len(steps))
+	saved := make(map[uuid.UUID]WorkflowSavedStep, n)
 	for rows.Next() {
 		var (
 			key                            uuid.UUID
@@ -318,26 +407,17 @@ func (q *Queries) workflowRowsOf(ctx context.Context, runID string, steps []Work
 	return saved, nil
 }
 
-// judgeWorkflowOpening checks met and the size of the journal as a save of plain steps does: met counts the rows
-// other claims first saved, so the next try of a row that this claim saved after the opening does not make the
-// opening, sent again, a change of code (specs/workflowall-tools, MetFix). It runs in a statement after the run and
-// the attempt are locked, so its snapshot holds what committed while the locks were awaited.
-func (q *Queries) judgeWorkflowOpening(ctx context.Context, open WorkflowWaitOpening, saved map[uuid.UUID]WorkflowSavedStep) (WorkflowSaveVerdict, error) {
-	var others, total int64
-	if err := q.db.QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE COALESCE(first_claim, saved_claim) <> $2), count(*)
-		FROM (SELECT first_claim, saved_claim FROM workflow_run_steps WHERE run_id = $1::uuid LIMIT $3) s`,
-		open.RunID, open.Claim, open.MaxSteps+1).Scan(&others, &total); err != nil {
-		return "", fmt.Errorf("count saved steps: %w", err)
+// judgeWorkflowOpening checks met and the size of the journal as a save of plain steps does, on the count read
+// after the run and the attempt are locked, whose snapshot holds what committed while the locks were awaited.
+func judgeWorkflowOpening(open WorkflowWaitOpening, read workflowOpeningRead) WorkflowSaveVerdict {
+	if open.Met >= 0 && int64(open.Met) != read.others {
+		return WorkflowCodeChanged
 	}
-	if open.Met >= 0 && int64(open.Met) != others {
-		return WorkflowCodeChanged, nil
+	fresh := len(open.Steps) - len(read.saved)
+	if fresh > 0 && int(read.total)+fresh > open.MaxSteps {
+		return WorkflowTooManySteps
 	}
-	fresh := len(open.Steps) - len(saved)
-	if fresh > 0 && int(total)+fresh > open.MaxSteps {
-		return WorkflowTooManySteps, nil
-	}
-	return WorkflowSaved, nil
+	return WorkflowSaved
 }
 
 // workflowOpenPlan collects the rows an opening writes.
@@ -349,9 +429,11 @@ type workflowOpenPlan struct {
 	// taken are the events this opening gave to a wait already.
 	taken map[string]bool
 	// lost are the branch paths of the opening whose group was decided against them.
-	lost    map[string]bool
-	journal []workflowJournalInsert
-	waits   []workflowWaitInsert
+	lost map[string]bool
+	// firstEvents are the first events of each key, read with the journal.
+	firstEvents map[string][]workflowEventCandidate
+	journal     []workflowJournalInsert
+	waits       []workflowWaitInsert
 }
 
 type workflowJournalInsert struct {
@@ -379,17 +461,8 @@ type workflowWaitInsert struct {
 // (specs/workflowselect).
 func (p *workflowOpenPlan) decideAll(ctx context.Context, q *Queries, saved map[uuid.UUID]WorkflowSavedStep) ([]WorkflowSavedStep, error) {
 	steps := p.open.Steps
-	branches := make([]string, 0, len(steps))
-	for i := range steps {
-		if _, ok := saved[steps[i].Key]; !ok {
-			branches = append(branches, steps[i].Branch)
-		}
-	}
-	var err error
-	if p.lost, err = q.workflowBranchesLost(ctx, p.open.RunID, branches); err != nil {
-		return nil, err
-	}
 	answers := make([]WorkflowSavedStep, len(steps))
+	var err error
 	for i := range steps {
 		if row, ok := saved[steps[i].Key]; ok {
 			answers[i] = row
@@ -522,35 +595,36 @@ const jsonNull = "null"
 // workflowEventPage is how many events one read of an opening returns.
 const workflowEventPage = 16
 
+// workflowEventCandidate is an event an opening may give a wait.
+type workflowEventCandidate struct {
+	id      string
+	at      time.Time
+	payload json.RawMessage
+}
+
+func collectWorkflowEventCandidates(rows pgx.Rows) ([]workflowEventCandidate, error) {
+	candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (workflowEventCandidate, error) {
+		var (
+			c       workflowEventCandidate
+			payload *string
+		)
+		err := row.Scan(&c.id, &c.at, &payload)
+		c.payload = rawOf(payload)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read events of a wait: %w", err)
+	}
+	return candidates, nil
+}
+
 // oldestEvent finds the oldest event the wait may take: its key, stored after the run was created, reaching the
-// runs of jobs and workflows in the run's environment, not used by the run, and fitting the filter. It is read in
-// a statement after the lock of the key (specs/workflowwait, rule 3).
+// runs of jobs and workflows in the run's environment, not used by the run, and fitting the filter. Its first
+// page was read with the journal, after the lock of the key (specs/workflowwait, rule 3); a wait that reads past
+// it reads on.
 func (p *workflowOpenPlan) oldestEvent(ctx context.Context, q *Queries, spec WorkflowWaitSpec) (id string, payload json.RawMessage, err error) {
-	var (
-		afterAt time.Time
-		afterID = uuid.Nil.String()
-	)
+	candidates := p.firstEvents[spec.EventKey]
 	for {
-		rows, err := q.db.Query(ctx, workflowEventCandidatesSQL, p.projectID, spec.EventKey, p.run.createdAt,
-			p.run.environmentID, p.open.RunID, afterAt, afterID, workflowEventPage)
-		if err != nil {
-			return "", nil, fmt.Errorf("read events of a wait: %w", err)
-		}
-		type candidate struct {
-			id      string
-			at      time.Time
-			payload json.RawMessage
-		}
-		candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
-			var c candidate
-			var payload *string
-			err := row.Scan(&c.id, &c.at, &payload)
-			c.payload = rawOf(payload)
-			return c, err
-		})
-		if err != nil {
-			return "", nil, fmt.Errorf("read events of a wait: %w", err)
-		}
 		for _, c := range candidates {
 			if p.taken[c.id] || !fitsFilter(p.fits, spec.Filter, c.payload) {
 				continue
@@ -562,7 +636,14 @@ func (p *workflowOpenPlan) oldestEvent(ctx context.Context, q *Queries, spec Wor
 			return "", nil, nil
 		}
 		last := candidates[len(candidates)-1]
-		afterAt, afterID = last.at, last.id
+		rows, err := q.db.Query(ctx, workflowEventCandidatesSQL, p.projectID, spec.EventKey, p.run.createdAt,
+			p.run.environmentID, p.open.RunID, last.at, last.id, workflowEventPage)
+		if err != nil {
+			return "", nil, fmt.Errorf("read events of a wait: %w", err)
+		}
+		if candidates, err = collectWorkflowEventCandidates(rows); err != nil {
+			return "", nil, err
+		}
 	}
 }
 
@@ -587,26 +668,46 @@ WHERE e.project_id = $1::uuid AND e.event_key = $2 AND e.received_at >= $3
 ORDER BY e.received_at, e.id
 LIMIT $8`
 
+// writeWorkflowOpeningSQL writes the journal rows, the waits and their timers, and renews the lease of the
+// attempt, in one statement. The attempt is locked already, and the rows it inserts are new. A wait that is met at
+// its opening is written closed, so the event it took counts as used.
+var writeWorkflowOpeningSQL = `
+WITH steps AS (
+	INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, attempt, saved_claim, started_at,
+		first_failed_at, result_size, child_run_id, branch, name, kind, state, decided_by, error, result, first_claim)
+	SELECT $1::uuid, k.step_key, $2::uuid, k.counter, 1, $3, now(), CASE WHEN k.state = 'failed' THEN now() END,
+		COALESCE(octet_length(k.result), 0), k.child::uuid, k.branch, k.name, k.kind, k.state, k.decided_by,
+		k.error::json, k.result::json, $3
+	FROM unnest($6::uuid[], $7::int[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[], $13::text[],
+		$14::text[], $15::text[]) AS k(step_key, counter, branch, name, kind, state, result, error, child, decided_by)
+	ORDER BY k.step_key
+	ON CONFLICT (run_id, step_key) DO NOTHING
+),
+written AS (
+	INSERT INTO workflow_run_waits (id, run_id, step_key, label, project_id, environment_id, kind, state,
+		event_key, filter, due_at, child_run_id, invoke, matched_event_id, closed_at)
+	SELECT k.id::uuid, $1::uuid, k.step_key, k.label, $2::uuid, $4::uuid, k.kind, k.state, k.event_key,
+		k.filter::jsonb, k.due_at, k.child::uuid, k.invoke::json, k.matched::uuid,
+		CASE WHEN k.state <> 'open' THEN now() END
+	FROM unnest($16::text[], $17::uuid[], $18::text[], $19::text[], $20::text[], $21::text[], $22::text[],
+		$23::timestamptz[], $24::text[], $25::text[], $26::text[])
+		AS k(id, step_key, label, kind, state, event_key, filter, due_at, child, invoke, matched)
+	ORDER BY k.step_key, k.label
+	RETURNING id, kind, state, due_at, project_id, environment_id
+),
+wait_timers AS (
+	` + timerInsert(`SELECT CASE WHEN w.kind = 'invoke' THEN 'workflow_invoke' ELSE 'workflow_wait' END, w.id::text,
+		w.project_id, w.environment_id, CASE WHEN w.kind = 'invoke' THEN now() ELSE w.due_at END
+	FROM written w WHERE w.state = 'open' AND (w.kind = 'invoke' OR w.due_at IS NOT NULL)`) + `
+),
+lease AS (
+	UPDATE run_attempts SET saved_steps = true, heartbeat_at = now()
+	WHERE run_id = $1::uuid AND attempt_number = $5 AND claim_generation = $3 AND outcome IS NULL
+)
+SELECT 1`
+
 // writeWorkflowOpening writes the journal rows, the waits and their timers, and renews the lease of the attempt.
 func (q *Queries) writeWorkflowOpening(ctx context.Context, p *workflowOpenPlan) error {
-	if err := q.insertWorkflowOpenRows(ctx, p); err != nil {
-		return err
-	}
-	if len(p.waits) > 0 {
-		if err := q.insertWorkflowWaits(ctx, p); err != nil {
-			return err
-		}
-	}
-	if _, err := q.db.Exec(ctx, `
-		UPDATE run_attempts SET saved_steps = true, heartbeat_at = now()
-		WHERE run_id = $1::uuid AND attempt_number = $2 AND claim_generation = $3 AND outcome IS NULL`,
-		p.open.RunID, p.open.Attempt, p.open.Claim); err != nil {
-		return fmt.Errorf("renew the lease of the call: %w", err)
-	}
-	return nil
-}
-
-func (q *Queries) insertWorkflowOpenRows(ctx context.Context, p *workflowOpenPlan) error {
 	n := len(p.journal)
 	keys, counters := make([]uuid.UUID, n), make([]int32, n)
 	branches, names, kinds, states := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
@@ -622,57 +723,24 @@ func (q *Queries) insertWorkflowOpenRows(ctx context.Context, p *workflowOpenPla
 			decided[i] = &row.decidedBy
 		}
 	}
-	if _, err := q.db.Exec(ctx, `
-		INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, attempt, saved_claim, started_at,
-			first_failed_at, result_size, child_run_id, branch, name, kind, state, decided_by, error, result, first_claim)
-		SELECT $1::uuid, k.step_key, $2::uuid, k.counter, 1, $3, now(), CASE WHEN k.state = 'failed' THEN now() END,
-			COALESCE(octet_length(k.result), 0), k.child::uuid, k.branch, k.name, k.kind, k.state, k.decided_by,
-			k.error::json, k.result::json, $3
-		FROM unnest($4::uuid[], $5::int[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[],
-			$12::text[], $13::text[]) AS k(step_key, counter, branch, name, kind, state, result, error, child, decided_by)
-		ORDER BY k.step_key
-		ON CONFLICT (run_id, step_key) DO NOTHING`,
-		p.open.RunID, p.projectID, p.open.Claim, keys, counters, branches, names, kinds, states, results, errs,
-		children, decided); err != nil {
-		return fmt.Errorf("save steps that wait: %w", err)
-	}
-	return nil
-}
-
-func (q *Queries) insertWorkflowWaits(ctx context.Context, p *workflowOpenPlan) error {
-	n := len(p.waits)
-	ids, labels, kinds, states := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
-	keys := make([]uuid.UUID, n)
-	eventKeys, filters, children, invokes, matched := make([]*string, n), make([]*string, n), make([]*string, n),
-		make([]*string, n), make([]*string, n)
-	dues := make([]*time.Time, n)
+	m := len(p.waits)
+	ids, labels, waitKinds, waitStates := make([]string, m), make([]string, m), make([]string, m), make([]string, m)
+	waitKeys := make([]uuid.UUID, m)
+	eventKeys, filters, waitChildren, invokes, matched := make([]*string, m), make([]*string, m), make([]*string, m),
+		make([]*string, m), make([]*string, m)
+	dues := make([]*time.Time, m)
 	for i := range p.waits {
 		w := &p.waits[i]
-		ids[i], labels[i], kinds[i], states[i], keys[i] = w.id, w.label, w.kind, w.state, w.key
-		eventKeys[i], filters[i], children[i], invokes[i], matched[i] = w.eventKey, jsonText(w.filter), w.child,
+		ids[i], labels[i], waitKinds[i], waitStates[i], waitKeys[i] = w.id, w.label, w.kind, w.state, w.key
+		eventKeys[i], filters[i], waitChildren[i], invokes[i], matched[i] = w.eventKey, jsonText(w.filter), w.child,
 			jsonText(w.invoke), w.matched
 		dues[i] = w.due
 	}
-	// A wait that is met at its opening is written closed, so the event it took counts as used.
-	if _, err := q.db.Exec(ctx, `
-		WITH written AS (
-			INSERT INTO workflow_run_waits (id, run_id, step_key, label, project_id, environment_id, kind, state,
-				event_key, filter, due_at, child_run_id, invoke, matched_event_id, closed_at)
-			SELECT k.id::uuid, $1::uuid, k.step_key, k.label, $2::uuid, $3::uuid, k.kind, k.state, k.event_key,
-				k.filter::jsonb, k.due_at, k.child::uuid, k.invoke::json, k.matched::uuid,
-				CASE WHEN k.state <> 'open' THEN now() END
-			FROM unnest($4::text[], $5::uuid[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
-				$11::timestamptz[], $12::text[], $13::text[], $14::text[])
-				AS k(id, step_key, label, kind, state, event_key, filter, due_at, child, invoke, matched)
-			ORDER BY k.step_key, k.label
-			RETURNING id, kind, state, due_at, project_id, environment_id
-		)
-		`+timerInsert(`SELECT CASE WHEN w.kind = 'invoke' THEN 'workflow_invoke' ELSE 'workflow_wait' END, w.id::text,
-			w.project_id, w.environment_id, CASE WHEN w.kind = 'invoke' THEN now() ELSE w.due_at END
-		FROM written w WHERE w.state = 'open' AND (w.kind = 'invoke' OR w.due_at IS NOT NULL)`),
-		p.open.RunID, p.projectID, p.run.environmentID, ids, keys, labels, kinds, states, eventKeys, filters, dues,
-		children, invokes, matched); err != nil {
-		return fmt.Errorf("open waits: %w", err)
+	if _, err := q.db.Exec(ctx, writeWorkflowOpeningSQL,
+		p.open.RunID, p.projectID, p.open.Claim, p.run.environmentID, p.open.Attempt,
+		keys, counters, branches, names, kinds, states, results, errs, children, decided,
+		ids, waitKeys, labels, waitKinds, waitStates, eventKeys, filters, dues, waitChildren, invokes, matched); err != nil {
+		return fmt.Errorf("save steps that wait: %w", err)
 	}
 	return nil
 }

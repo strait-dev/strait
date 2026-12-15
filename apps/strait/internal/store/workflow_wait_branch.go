@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 )
 
@@ -25,6 +26,36 @@ import (
 var branchCanceledError = json.RawMessage(`{"type":"` + ErrorTypeBranchCanceled +
 	`","message":"another branch decided","retry":false}`)
 
+// workflowBranchesLostSQL reads which of the branch paths of a run lost a group around them.
+const workflowBranchesLostSQL = `SELECT b.path, workflow_branch_lost($1::uuid, b.path) FROM unnest($2::text[]) AS b(path)`
+
+// scanWorkflowBranchesLost reads the answer of workflowBranchesLostSQL from a batch into lost.
+func scanWorkflowBranchesLost(results pgx.BatchResults, lost map[string]bool) error {
+	rows, err := results.Query()
+	if err != nil {
+		return fmt.Errorf("read the groups of branches: %w", err)
+	}
+	return collectWorkflowBranchesLost(rows, lost)
+}
+
+func collectWorkflowBranchesLost(rows pgx.Rows, lost map[string]bool) error {
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			path   string
+			isLost bool
+		)
+		if err := rows.Scan(&path, &isLost); err != nil {
+			return fmt.Errorf("read the groups of branches: %w", err)
+		}
+		lost[path] = isLost
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the groups of branches: %w", err)
+	}
+	return nil
+}
+
 // workflowBranchesLost reads which of the branch paths of a run lost a group around them. The attempt of the run
 // is locked, so no save that decides a group runs beside the read.
 func (q *Queries) workflowBranchesLost(ctx context.Context, runID string, paths []string) (map[string]bool, error) {
@@ -38,26 +69,11 @@ func (q *Queries) workflowBranchesLost(ctx context.Context, runID string, paths 
 	if len(unique) == 0 {
 		return lost, nil
 	}
-	rows, err := q.db.Query(ctx, `
-		SELECT b.path, workflow_branch_lost($1::uuid, b.path) FROM unnest($2::text[]) AS b(path)`, runID, unique)
+	rows, err := q.db.Query(ctx, workflowBranchesLostSQL, runID, unique)
 	if err != nil {
 		return nil, fmt.Errorf("read the groups of branches: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var (
-			path   string
-			isLost bool
-		)
-		if err := rows.Scan(&path, &isLost); err != nil {
-			return nil, fmt.Errorf("read the groups of branches: %w", err)
-		}
-		lost[path] = isLost
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read the groups of branches: %w", err)
-	}
-	return lost, nil
+	return lost, collectWorkflowBranchesLost(rows, lost)
 }
 
 // workflowWaitOfStep is an open wait with the state and branch of its journal row.
