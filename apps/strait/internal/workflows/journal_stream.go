@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -27,7 +28,7 @@ func (s *Saver) SaveStreamSteps(ctx context.Context, workerID, projectID, enviro
 		RunID: runID, ProjectID: projectID, EnvironmentID: environmentID,
 		Claim: msg.GetClaimGeneration(), WorkerID: workerID, AssignmentID: msg.GetAssignmentId(),
 	}
-	out, err := s.Save(ctx, caller, req)
+	out, err := s.saveStream(ctx, caller, req)
 	if err != nil {
 		var refusal *ProtocolError
 		if !errors.As(err, &refusal) {
@@ -49,6 +50,40 @@ func (s *Saver) SaveStreamSteps(ctx context.Context, workerID, projectID, enviro
 }
 
 const maxInt32 = 1<<31 - 1
+
+// cleanupRuns reads whether a run is a cleanup run. *store.Queries has it.
+type cleanupRuns interface {
+	IsWorkflowCleanupRun(ctx context.Context, scope store.TenantScope, runID string) (bool, error)
+}
+
+var _ cleanupRuns = (*store.Queries)(nil)
+
+// saveStream saves the steps of a StepSave with the cleanup flag of its run. The call token of a cleanup run says it
+// is one; a save on a stream has no token, so the flag comes from the run, which never stops or starts being a
+// cleanup run, and is kept for the next saves of the run (specs/workflowcleanup, NoNewStep).
+func (s *Saver) saveStream(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
+	runs, ok := s.db.(cleanupRuns)
+	if !ok {
+		return s.Save(ctx, caller, req)
+	}
+	cleanup, known := s.cleanups.get(caller.RunID)
+	if !known {
+		scope, err := store.NewProjectScope(caller.ProjectID)
+		if err != nil {
+			return nil, refuse(CodeBadRequest, "run_id", "the run is not of this project")
+		}
+		cleanup, err = runs.IsWorkflowCleanupRun(ctx, scope, caller.RunID)
+		if errors.Is(err, store.ErrRunNotFound) {
+			return nil, refuse(CodeNotFound, "run_id", "run not found")
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.cleanups.put(caller.RunID, cleanup)
+	}
+	caller.Cleanup = cleanup
+	return s.Save(ctx, caller, req)
+}
 
 func workflowErrorOf(e *ProtocolError) *workerv1.WorkflowError {
 	return &workerv1.WorkflowError{Code: e.Code, Message: e.Message, Field: e.Field, RetryAfterMs: e.RetryAfterMs}

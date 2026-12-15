@@ -1819,6 +1819,8 @@ type WorkerWorkflowCall struct {
 	EnvironmentID string `json:"environment_id,omitempty"`
 	// MaxSteps is the most rows the journal of the run may hold, which the call token carries.
 	MaxSteps int `json:"max_steps"`
+	// Cleanup marks the call of a cleanup run, which the call token carries.
+	Cleanup bool `json:"cleanup,omitempty"`
 	// Call is the encoded TaskAssignment.workflow_call: the first page of the journal and the limits.
 	Call []byte `json:"call"`
 }

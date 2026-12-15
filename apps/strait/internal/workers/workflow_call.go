@@ -120,7 +120,7 @@ func newWorkflowTask(call *workertask.WorkflowCall) (workflowTask, error) {
 		},
 		workflow: &domain.WorkerWorkflowCall{
 			Slug: call.Workflow, CodeVersion: call.CodeVersion, EnvironmentID: call.EnvironmentID,
-			MaxSteps: call.MaxSteps, Call: call.Call,
+			MaxSteps: call.MaxSteps, Cleanup: call.Cleanup, Call: call.Call,
 		},
 		key:      call.IdempotencyKey,
 		deadline: deadline,
@@ -165,6 +165,7 @@ type workflowCallClaims struct {
 	EnvironmentID string `json:"eid"`
 	MaxSteps      int    `json:"max_steps,omitempty"`
 	Workflow      bool   `json:"wf"`
+	Cleanup       bool   `json:"cleanup,omitempty"`
 }
 
 // workflowAssignment turns the assignment of a task into a workflow call: it carries the journal and the
@@ -184,7 +185,7 @@ func (s assignmentSigner) workflowAssignment(a *workerv1.TaskAssignment, task *s
 	}
 	claims := workflowCallClaims{
 		Attempt: task.Attempt, Claim: task.Call.Claim, AssignmentID: task.ID,
-		ProjectID: task.ProjectID, EnvironmentID: wf.EnvironmentID, MaxSteps: wf.MaxSteps, Workflow: true,
+		ProjectID: task.ProjectID, EnvironmentID: wf.EnvironmentID, MaxSteps: wf.MaxSteps, Workflow: true, Cleanup: wf.Cleanup,
 		Subject: task.RunID, Issuer: domain.RunTokenIssuer,
 		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(task.Call.TokenExpiresAt),
 	}

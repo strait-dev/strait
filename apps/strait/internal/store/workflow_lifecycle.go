@@ -375,3 +375,30 @@ func (q *Queries) IsWorkflowRun(ctx context.Context, scope TenantScope, runID st
 	}
 	return workflow, nil
 }
+
+// workflowCleanupRunSQL reads whether a workflow run of the project carries out the cleanups of another run. A
+// cleanup run is created with triggered_by 'cleanup', which never changes.
+const workflowCleanupRunSQL = `
+SELECT triggered_by IS NOT DISTINCT FROM 'cleanup' FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND kind = 'workflow'`
+
+// IsWorkflowCleanupRun reports whether a workflow run of the scope is a cleanup run. A run outside the scope, or of
+// another kind, is ErrRunNotFound. A save on a worker stream has no call token, so this is where its cleanup flag
+// comes from (specs/workflowcleanup, NoNewStep).
+func (q *Queries) IsWorkflowCleanupRun(ctx context.Context, scope TenantScope, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.IsWorkflowCleanupRun")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return false, fmt.Errorf("read cleanup run: %w", err)
+	}
+	var cleanup bool
+	err = q.db.QueryRow(ctx, workflowCleanupRunSQL, runID, projectID).Scan(&cleanup)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrRunNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read cleanup run: %w", err)
+	}
+	return cleanup, nil
+}

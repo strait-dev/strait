@@ -103,6 +103,8 @@ type WorkflowCall struct {
 	Timeout time.Duration
 	// MaxSteps is the most rows the journal of the run may hold, which the call token carries.
 	MaxSteps int
+	// Cleanup marks the call of a cleanup run, which the call token carries: it saves only steps of type cleanup.
+	Cleanup bool
 	// Call is the encoded workerv1.WorkflowCall.
 	Call []byte
 }

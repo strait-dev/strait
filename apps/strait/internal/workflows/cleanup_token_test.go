@@ -91,8 +91,64 @@ func TestCheckCleanupSave(t *testing.T) {
 	refusal := checkCleanupSave(runCall, save("cleanup"))
 	require.NotNil(t, refusal, "a call of the run itself cannot save a cleanup")
 	assert.Equal(t, CodeBadRequest, refusal.Code)
-	assert.Nil(t, checkCleanupSave(stream, save("cleanup")))
+	require.NotNil(t, checkCleanupSave(stream, save("cleanup")), "a stream call of the run itself cannot save a cleanup")
 	assert.Nil(t, checkCleanupSave(stream, save("run")))
+	stream.Cleanup = true
+	assert.Nil(t, checkCleanupSave(stream, save("cleanup")))
+	require.NotNil(t, checkCleanupSave(stream, save("run")), "a stream call of a cleanup run saves only cleanups")
+}
+
+// cleanupKindStore is a save store that knows which runs are cleanup runs, and counts how often it was asked.
+type cleanupKindStore struct {
+	SaveStore
+
+	cleanups map[string]bool
+	reads    int
+}
+
+func (f *cleanupKindStore) IsWorkflowCleanupRun(_ context.Context, _ store.TenantScope, runID string) (bool, error) {
+	f.reads++
+	cleanup, ok := f.cleanups[runID]
+	if !ok {
+		return false, store.ErrRunNotFound
+	}
+	return cleanup, nil
+}
+
+// A save on a worker stream has no call token: it takes the cleanup flag of its run, read once for each run, so a
+// cleanup run on a worker saves only its cleanups and a run of its own saves none (specs/workflowcleanup, NoNewStep).
+func TestSaveStream_TakesTheCleanupFlagOfTheRun(t *testing.T) {
+	t.Parallel()
+	const (
+		cleanupRun = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a80"
+		plainRun   = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a81"
+		project    = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a82"
+	)
+	db := &cleanupKindStore{cleanups: map[string]bool{cleanupRun: true, plainRun: false}}
+	saver := &Saver{db: db, cleanups: newRunFlagCache(8)}
+	step := func(typ string) *SaveRequest {
+		return &SaveRequest{Steps: []StepWrite{{Name: "s", Type: typ, State: StepCompleted}}}
+	}
+	caller := func(runID string) Caller {
+		return Caller{RunID: runID, ProjectID: project, Claim: 1, WorkerID: "w", AssignmentID: "a"}
+	}
+
+	for range 2 {
+		_, err := saver.saveStream(t.Context(), caller(cleanupRun), step("run"))
+		var refusal *ProtocolError
+		require.ErrorAs(t, err, &refusal)
+		assert.Equal(t, "a cleanup call saves only steps of type cleanup", refusal.Message)
+	}
+	assert.Equal(t, 1, db.reads, "the flag of a run is read once")
+
+	_, err := saver.saveStream(t.Context(), caller(plainRun), step("cleanup"))
+	var refusal *ProtocolError
+	require.ErrorAs(t, err, &refusal)
+	assert.Equal(t, "only a cleanup call saves steps of type cleanup", refusal.Message)
+
+	_, err = saver.saveStream(t.Context(), caller("0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a83"), step("run"))
+	require.ErrorAs(t, err, &refusal)
+	assert.Equal(t, CodeNotFound, refusal.Code)
 }
 
 // parentStepStore answers a read of the parent's journal with the caller and cursor it was asked for.

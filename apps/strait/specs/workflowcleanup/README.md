@@ -61,7 +61,7 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 | `CreateLater`, `CreateLost` | a cleanup run created after the commit; only in a Broken configuration |
 | `Report`, `Dies`, `LeaseOut` | the last call reports its end, dies, or loses its lease |
 | `Release`, `Claim`, `Finish`, `CrashClean` | the cleanup run becomes due, is claimed, ends (workflows.cleanupFailed when one failed), or loses its call |
-| `Begin`, `EndOne`, `NewStep` | one cleanup starts and is saved; a replay that runs on past the journal, which workflows.Saver.Save refuses for a call token with the cleanup flag |
+| `Begin`, `EndOne`, `NewStep` | one cleanup starts and is saved; a replay that runs on past the journal, which workflows.Saver.Save refuses for a call with the cleanup flag: the flag of the call token, or of the run for a save on a worker stream (workflows.Saver.saveStream) |
 
 ## Configurations
 

@@ -49,6 +49,16 @@ func TestWorkflowAssignment_CallTokenOfTheRun_DISP007(t *testing.T) {
 		RunID: runID, ProjectID: "proj-a", EnvironmentID: "env", Attempt: 2, Claim: 9, AssignmentID: "task-1", MaxSteps: 500,
 	}, token.Caller())
 
+	// The call of a cleanup run carries the signed cleanup flag, so it saves only its cleanups (specs/workflowcleanup,
+	// NoNewStep).
+	task.Call.Workflow.Cleanup = true
+	a, err = workers.SignAssignmentForTest("key", task, now)
+	require.NoError(t, err)
+	token, err = workflows.ParseCallToken("key", a.GetRunTokenJwt(), time.Now)
+	require.NoError(t, err)
+	assert.True(t, token.Caller().Cleanup, "the call token of a cleanup run says so")
+	task.Call.Workflow.Cleanup = false
+
 	// A call that names another version than its task is never sent.
 	task.Call.Workflow.CodeVersion = "v3"
 	_, err = workers.SignAssignmentForTest("key", task, now)

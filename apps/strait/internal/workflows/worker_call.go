@@ -58,7 +58,7 @@ func (e *Engine) workerCall(ctx context.Context, scope store.ProjectScope, run *
 			ExecutionMode: domain.ExecutionModeWorker,
 		},
 		EnvironmentID: run.EnvironmentID, Workflow: run.Workflow, CodeVersion: run.CodeVersion,
-		IdempotencyKey: run.IdempotencyKey, Timeout: timeout, MaxSteps: DefaultMaxSteps, Call: encoded,
+		IdempotencyKey: run.IdempotencyKey, Timeout: timeout, MaxSteps: DefaultMaxSteps, Cleanup: run.Cleanup, Call: encoded,
 	})
 	switch {
 	case err == nil:

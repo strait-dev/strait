@@ -109,9 +109,10 @@ the store directly, with the same definition checks from `internal/domain`.
 - An expired run keeps its idempotency key past the window, as a job run does.
 - A save is taken only from the claim that made the call, with the token of that run, inside its project and
   environment. The statement is the fence: the token only names who asks.
-- The call of a cleanup run saves only steps of type `cleanup`, and over HTTP only such a call saves one: the flag is
-  in the signed token, so a replay of the parent that runs on past its journal starts no step of the parent
-  (`specs/workflowcleanup`, NoNewStep). Only that token reads the parent's journal, found from its own run.
+- The call of a cleanup run saves only steps of type `cleanup`, and only such a call saves one: the flag is in the
+  signed token, over HTTP and on workers, so a replay of the parent that runs on past its journal starts no step of
+  the parent (`specs/workflowcleanup`, NoNewStep). A save on a worker stream has no token and takes the flag of its
+  run, read once for each run (`Saver.saveStream`). Only that token reads the parent's journal, found from its own run.
 - A move of a run to waiting or paused gives its open attempt the new claim number, so a late save of the old call
   is refused (`run_sql.go`, `run_attempt_close`). Ending the run closes the attempt in the same statement.
 - A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail

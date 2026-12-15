@@ -47,6 +47,7 @@ type Saver struct {
 	db       SaveStore
 	group    *groupcommit.Group[store.WorkflowSave, store.WorkflowSaveAnswer]
 	policies *policyCache
+	cleanups *runFlagCache
 	now      func() time.Time
 	random   func() float64
 	filter   EventFilter
@@ -58,6 +59,7 @@ func NewSaver(db SaveStore) *Saver {
 		db:       db,
 		group:    groupcommit.New(db.SaveWorkflowSteps),
 		policies: newPolicyCache(policyCacheSize),
+		cleanups: newRunFlagCache(policyCacheSize),
 		now:      time.Now,
 		random:   rand.Float64,
 	}
@@ -350,6 +352,34 @@ func (c *policyCache) put(runID string, raw json.RawMessage) {
 		clear(c.byID)
 	}
 	c.byID[runID] = raw
+}
+
+// runFlagCache keeps a flag of a run that never changes, such as whether it is a cleanup run. A full cache starts
+// over: it holds no more than its size.
+type runFlagCache struct {
+	mu   sync.Mutex
+	size int
+	byID map[string]bool
+}
+
+func newRunFlagCache(size int) *runFlagCache {
+	return &runFlagCache{size: size, byID: make(map[string]bool)}
+}
+
+func (c *runFlagCache) get(runID string) (flag, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	flag, ok = c.byID[runID]
+	return flag, ok
+}
+
+func (c *runFlagCache) put(runID string, flag bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.byID) >= c.size {
+		clear(c.byID)
+	}
+	c.byID[runID] = flag
 }
 
 // readResolved answers GET steps?seen=N: the waits of the run that resolved after seen.

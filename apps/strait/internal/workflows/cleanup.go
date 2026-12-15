@@ -149,9 +149,8 @@ func (h *StepRoutes) readParent(w http.ResponseWriter, r *http.Request, caller C
 
 // checkCleanupSave keeps the call of a cleanup run to its cleanups: it saves steps of type cleanup and nothing else,
 // so a replay of the parent that runs on past its journal cannot start a step of the parent (specs/workflowcleanup,
-// NoNewStep). Over HTTP a step of type cleanup is saved only by such a call. The flag comes from the signed call token,
-// so the client cannot drop it; a save on a worker stream has no token and carries no flag, so neither rule holds
-// there.
+// NoNewStep), and a step of type cleanup is saved only by such a call. The flag comes from the signed call token, so
+// the client cannot drop it; a save on a worker stream has no token and takes the flag of its run (saveStream).
 func checkCleanupSave(caller Caller, req *SaveRequest) *ProtocolError {
 	for i := range req.Steps {
 		isCleanup := req.Steps[i].Type == string(domain.StepTypeCleanup)
@@ -159,7 +158,7 @@ func checkCleanupSave(caller Caller, req *SaveRequest) *ProtocolError {
 		if caller.Cleanup && !isCleanup {
 			return refuse(CodeBadRequest, field, "a cleanup call saves only steps of type cleanup")
 		}
-		if !caller.Cleanup && isCleanup && caller.WorkerID == "" {
+		if !caller.Cleanup && isCleanup {
 			return refuse(CodeBadRequest, field, "only a cleanup call saves steps of type cleanup")
 		}
 	}
