@@ -75,7 +75,7 @@ The code has all four, so they are TRUE in every configuration but the mutation 
 | `Event` | an event is stored (SendKeyEvent with its `workflow_event` timer) and matched by `fireWaitTimers` in a later transaction; between the two only the timeout of `e` can act, and it takes a stored event first, so the model makes them one step |
 | `Timer` | `dueResults` of the `workflow_wait` timer of `e`: resolves the wait where it is still open, after a stored event |
 | `StartChild` | the `workflow_invoke` timer: `store.StartWorkflowChild` locks the parent, and inserts the child with the id the opening fixed if the wait is open, the parent has not ended and `child_started_at` is empty |
-| `ChildDone` | the child ends; its `workflow_child` timer resolves the wait of the parent (`ResolveWorkflowWaits`), or closes the open waits of a parent that ended (`closeWorkflowWaitsOfEndedRun`) |
+| `ChildDone` | the child ends; its `workflow_child` timer resolves the wait of the parent (`ResolveWorkflowWaits`), or closes the open waits of a parent that ended (`closeWorkflowWaitsOfEndedRuns`) |
 | `CancelFire` | the `workflow_cancel_children` timer that every end with an open wait writes (`runWorkflowWaitEffect`): `ChildCancels` cancels the children of closed invoke waits (`ListWorkflowChildrenToCancel`) |
 | `SweepEvent` | `store.SweepRetainedEvents` |
 | `Pause`, `Resume` | `store.PauseWorkflowRun` (a flag on the open attempt, or paused at once with the note `workflow_run_pauses` from waiting), and `store.ResumeWorkflowRun` (`ResumesToWaiting`: back to waiting only when paused from waiting and no wait resolved since) |

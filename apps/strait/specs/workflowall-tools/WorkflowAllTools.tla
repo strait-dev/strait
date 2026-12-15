@@ -430,7 +430,7 @@ StartChild ==
 
 \* The child ends; the statement that ends it writes a workflow_child timer, which tells the parent once under the
 \* parent's lock (ReadWorkflowChildEnds, ResolveWorkflowWaits). For a parent that ended, the batch closes its open
-\* waits instead (closeWorkflowWaitsOfEndedRun).
+\* waits instead (closeWorkflowWaitsOfEndedRuns).
 ChildDone ==
   /\ child = "running" /\ child' = "done" /\ RunFree
   /\ IF iOpen /\ J["i"].st = "waiting" /\ rs \in Open
