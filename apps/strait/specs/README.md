@@ -82,8 +82,10 @@ which function or statement each action stands for.
 | [workflowwaitlocks](workflowwaitlocks/README.md) | the lock order of saves, opens of waits, events, wakes and cancels of workflow runs: no deadlock; design of P5, before the code |
 | [stepretry](stepretry/README.md) | the tries of one workflow step: the count, the delay, the window, lost replies and dead calls; design of P5, before the code |
 | [workflowall](workflowall/README.md) | `step.all`: its limit, `failFast`, and the outcome and results a replay must give again; design of P5, before the code |
+| [workflowkeys](workflowkeys/README.md) | the keys of steps in branches inside branches: counters for each branch, the counter of a group in the path, and labels that do not depend on the order; design of P5, before the code |
 | [workflowversion](workflowversion/README.md) | code that changes under a workflow run: the mismatch check, `step.patched`, a version that is gone, `hold`, and the replay of a dead letter; design of P5, before the code |
 | [workflowcleanup](workflowcleanup/README.md) | the cleanups of `step.defer`: the run that carries them out, its start after the last call, the order, and kills; design of P5, before the code |
+| [deadline](deadline/README.md) | the ends of a workflow run beside its own outcome: a cancel, the deadline and the start window, the saves of a call after them, and the deadline of a child run; design of P5, before the code |
 | [approval](approval/README.md) | one approval: people who decide at once, expiry, escalation, a cancel of its run, and the Record entry of its end; design of P5, before the code |
 | [bigvalue](bigvalue/README.md) | one value in object storage: its upload, the transactions of the owners that refer to it, the delete of each owner and two sweeps, with a kill between any two steps |
 | [undo](undo/README.md) | the undo run of a pipeline run: its start, its order, steps that never answered, a cancel and a retry |

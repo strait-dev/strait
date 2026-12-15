@@ -11,6 +11,8 @@ model that passes says nothing about code that has moved away from it; this is t
 - `State`: the variables of the model the test can read, by their names in the model.
 - `Conform(tb, log, Model{Spec, Config, Hidden})`: fails the test when the model does not allow the run, and prints
   the run. `ErrNotAllowed` is the text to look for in a test of a run that must be refused.
+- [wftrace](wftrace/README.md) keeps the state of a workflow run in the names of a model, and writes each line to a file
+  that a crash test keeps after a kill.
 
 ## Invariants and gotchas
 
