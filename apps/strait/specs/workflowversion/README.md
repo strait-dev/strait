@@ -9,7 +9,8 @@ The model came before the code (P5-18). Ticket P5-24 fills in the Go names.
 
 1. A change of the code is found before any new step runs (`FoundBeforeSave`), and a run completes only when the code met
    every saved step (`CompleteFits`).
-2. Code that fits is never called changed (`NoFalseAlarm`).
+2. Code that fits is never called changed (`NoFalseAlarm`), and a change is not tried again: the run is in the dead letter
+   queue at once (`ChangeNotRetried`).
 3. `step.patched` gives one answer in the life of a run (`PatchStays`).
 4. A version that is gone ends no run (`GoneLosesNoRun`), with `hold` too, and the run goes on later (`Ends`).
 5. A request to replay a dead letter makes one new run (`OneReplay`), and the old run stays as it is (`OldRunStays`).
@@ -67,6 +68,8 @@ The model came before the code (P5-18). Ticket P5-24 fills in the Go names.
 | `WorkflowVersionBrokenNoMarker.cfg` | a "yes" is not saved | breaks `PatchStays` |
 | `WorkflowVersionBrokenGoneCounts.cfg` | a version that is gone counts as an empty call | breaks `GoneLosesNoRun` |
 | `WorkflowVersionBrokenReplay.cfg` | a replay has no key | breaks `OneReplay` |
+| `WorkflowVersionBrokenChangeRetried.cfg` | `code_changed` counts as a failed call and the run is queued again | breaks `ChangeNotRetried` |
+| `WorkflowVersionBrokenReplayOld.cfg` | a replay queues the old run again | breaks `OldRunStays` |
 
 ## Left out
 

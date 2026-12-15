@@ -6,16 +6,36 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tracelog/wftrace"
+	"strait/internal/workflows"
 )
+
+// The tests of code versions record each run they drive in the names of specs/workflowversion and check the
+// recording with everystate conform (conformVersion). The model has one run, the codes Old and a second
+// version, and these variables a test can read from the database:
+//
+//	run      the state of the run
+//	pin      1 or 2: the version the run is pinned to
+//	live     a call holds the run
+//	journal  the model names of the saved steps
+//	empty    calls in a row that saved nothing: the attempt of the run, less 1
+//	changed  the run ended with code_changed
+//	copies   for each request to replay, 1 once it has its run
+//	deployed, up  the newest version and the versions that answer, which the test sets
+//
+// A row of the journal is inserted where the save of a call would write it; the steps of the model a
+// test drives are the end of a call, the release of held runs and the replay.
 
 // versionFixture is a workflow with code versions and runs inserted as rows, the way the trigger and a claim leave
 // them, so these tests need neither.
@@ -26,12 +46,13 @@ type versionFixture struct {
 	scope    store.ProjectScope
 	workflow string
 	versions map[string]string // code version -> id
+	pins     map[string]int    // version id -> its number in the model
 }
 
 func newVersionFixture(t *testing.T, policy domain.VersionGonePolicy, codeVersions ...string) *versionFixture {
 	t.Helper()
 	ctx := context.Background()
-	f := &versionFixture{t: t, ctx: ctx, project: newID(), versions: map[string]string{}}
+	f := &versionFixture{t: t, ctx: ctx, project: newID(), versions: map[string]string{}, pins: map[string]int{}}
 	var err error
 	f.scope, err = store.NewProjectScope(f.project)
 	require.NoError(t, err)
@@ -39,49 +60,157 @@ func newVersionFixture(t *testing.T, policy domain.VersionGonePolicy, codeVersio
 		INSERT INTO workflows (project_id, slug, version_gone_policy) VALUES ($1, 'orders', $2) RETURNING id::text`,
 		f.project, string(policy)).Scan(&f.workflow))
 	for _, code := range codeVersions {
-		hash := sha256.Sum256([]byte(code))
-		var id string
-		require.NoError(t, testDB.Pool.QueryRow(ctx, `
-			INSERT INTO workflow_versions (project_id, workflow_id, code_version, definition_hash, name, max_attempts,
-				dispatch_mode, queue_name, protocol_version)
-			VALUES ($1, $2, $3, $4, 'orders', 3, 'worker', 'default', '1.0') RETURNING id::text`,
-			f.project, f.workflow, code, hash[:]).Scan(&id))
-		f.versions[code] = id
-		_, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET current_version_id = $2 WHERE id = $1`, f.workflow, id)
-		require.NoError(t, err)
+		f.register(code)
 	}
 	return f
 }
 
-// run inserts a workflow run on version code in state, with its open attempt claimed as claim 1.
-func (f *versionFixture) run(code string, state domain.RunStateName) string {
+// register adds a code version and makes it current, as a registration does.
+func (f *versionFixture) register(code string) string {
 	f.t.Helper()
-	id := newID()
-	reason := any(nil)
-	if state == domain.RunStateDeadLetter {
-		reason = string(domain.FailureReasonCodeChanged)
-	}
-	_, err := testDB.Pool.Exec(f.ctx, `
-		INSERT INTO runs (id, project_id, kind, state, failure_reason, dispatch_mode, definition_id, version_id, payload,
-			priority, tags, attempt, max_attempts, ready_generation)
-		VALUES ($1, $2, 'workflow', $3, $4, 'worker', $5, $6, '{"order": 7}', 3, '{"team": "a"}', 1, 3, 1)`,
-		id, f.project, string(state), reason, f.workflow, f.versions[code])
+	hash := sha256.Sum256([]byte(code))
+	var id string
+	require.NoError(f.t, testDB.Pool.QueryRow(f.ctx, `
+		INSERT INTO workflow_versions (project_id, workflow_id, code_version, definition_hash, name, max_attempts,
+			dispatch_mode, queue_name, protocol_version)
+		VALUES ($1, $2, $3, $4, 'orders', 3, 'worker', 'default', '1.0') RETURNING id::text`,
+		f.project, f.workflow, code, hash[:]).Scan(&id))
+	f.versions[code] = id
+	f.pins[id] = len(f.pins) + 1
+	_, err := testDB.Pool.Exec(f.ctx, `UPDATE workflows SET current_version_id = $2 WHERE id = $1`, f.workflow, id)
 	require.NoError(f.t, err)
-	if state == domain.RunStateRunning {
-		_, err = testDB.Pool.Exec(f.ctx, `
-			INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, heartbeat_at)
-			VALUES ($1, $2, 1, 1, interval '30 seconds', now())`, id, f.project)
-		require.NoError(f.t, err)
-	}
 	return id
 }
 
-func (f *versionFixture) end(runID string, move store.WorkflowCallMove) store.WorkflowCallMove {
+// modelRun is one run of the workflow and its recording.
+type modelRun struct {
+	f     *versionFixture
+	id    string
+	rec   *wftrace.Recorder
+	names map[uuid.UUID]string // step key -> model name
+}
+
+// start inserts a run on version code as a claim leaves it, running with its attempt open, and records the
+// first state of the model and the Claim.
+func (f *versionFixture) start(code string) *modelRun {
 	f.t.Helper()
-	got, err := mustStore(f.t).EndWorkflowCall(f.ctx, f.scope, store.WorkflowCallEnd{RunID: runID, Attempt: 1, Claim: 1},
-		func(store.WorkflowCallState) store.WorkflowCallMove { return move })
+	m := &modelRun{f: f, id: newID(), names: map[uuid.UUID]string{}}
+	_, err := testDB.Pool.Exec(f.ctx, `
+		INSERT INTO runs (id, project_id, kind, state, dispatch_mode, definition_id, version_id, payload,
+			priority, tags, attempt, max_attempts, ready_generation)
+		VALUES ($1, $2, 'workflow', 'running', 'worker', $3, $4, '{"order": 7}', 3, '{"team": "a"}', 1, 3, 1)`,
+		m.id, f.project, f.workflow, f.versions[code])
 	require.NoError(f.t, err)
-	return got
+	_, err = testDB.Pool.Exec(f.ctx, `
+		INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, heartbeat_at)
+		VALUES ($1, $2, 1, 1, interval '30 seconds', now())`, m.id, f.project)
+	require.NoError(f.t, err)
+	m.rec = wftrace.New(wftrace.Vars{},
+		wftrace.Run("queued"), wftrace.Set("pin", 1), wftrace.Set("live", false), wftrace.Set("journal", []string{}),
+		wftrace.Set("empty", 0), wftrace.Set("changed", false), wftrace.Set("copies", map[string]any{"1": 0, "2": 0}),
+		wftrace.Set("deployed", 1), wftrace.Set("up", []int{1}))
+	m.record("Claim", nil)
+	return m
+}
+
+// observe reads the variables of the model from the database.
+func (m *modelRun) observe() []wftrace.Change {
+	m.f.t.Helper()
+	var (
+		state, version string
+		reason         *string
+		attempt        int
+	)
+	require.NoError(m.f.t, testDB.Pool.QueryRow(m.f.ctx,
+		`SELECT state, version_id::text, failure_reason, attempt FROM runs WHERE id = $1`, m.id).Scan(&state, &version, &reason, &attempt))
+	rows, err := testDB.Pool.Query(m.f.ctx, `SELECT step_key FROM workflow_run_steps WHERE run_id = $1`, m.id)
+	require.NoError(m.f.t, err)
+	journal := []string{}
+	for rows.Next() {
+		var key uuid.UUID
+		require.NoError(m.f.t, rows.Scan(&key))
+		journal = append(journal, m.names[key])
+	}
+	require.NoError(m.f.t, rows.Err())
+	return []wftrace.Change{
+		wftrace.Run(state), wftrace.Set("pin", m.f.pins[version]), wftrace.Set("live", state == "running"),
+		wftrace.Set("journal", journal), wftrace.Set("empty", attempt-1),
+		wftrace.Set("changed", reason != nil && *reason == string(domain.FailureReasonCodeChanged)),
+	}
+}
+
+// record records one step of the model with the state the database has after it.
+func (m *modelRun) record(action string, params []any, extra ...wftrace.Change) {
+	m.f.t.Helper()
+	require.NoError(m.f.t, m.rec.Record(action, params, append(m.observe(), extra...)...))
+}
+
+// save inserts the journal row of a step of the model, where the save of the claim writes it. name is the model
+// name: a step of the main branch, or label under the race r, as "r/x".
+func (m *modelRun) save(name string) {
+	m.f.t.Helper()
+	branch, step := "", name
+	if len(name) > 2 && name[:2] == "r/" {
+		branch, step = "r:0:"+name[2:], name[2:]
+	}
+	key := domain.StepKey(branch, step, 0)
+	m.names[key] = name
+	_, err := testDB.Pool.Exec(m.f.ctx, `
+		INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, saved_claim, branch, name, kind, state)
+		VALUES ($1, $2, $3, 0, 1, $4, $5, 'run', 'completed')`, m.id, key, m.f.project, branch, step)
+	require.NoError(m.f.t, err)
+	// Save(n) is a step of the model under an existential, which conform does not name: the line holds the state
+	// after the save and lets the checker find the step.
+	require.NoError(m.f.t, m.rec.See(m.observe()...))
+}
+
+// deploy records a deploy after which only the new version answers.
+func (m *modelRun) deploy() {
+	m.f.t.Helper()
+	m.record("Deploy", nil, wftrace.Set("deployed", 2), wftrace.Set("up", []int{2}))
+}
+
+// reclaim puts a queued run back to running under its next claim, as the queue does, and records the Claim.
+func (m *modelRun) reclaim() {
+	m.f.t.Helper()
+	_, err := testDB.Pool.Exec(m.f.ctx, `UPDATE runs SET state = 'running', next_retry_at = NULL, ready_generation = 1 WHERE id = $1`, m.id)
+	require.NoError(m.f.t, err)
+	_, err = testDB.Pool.Exec(m.f.ctx, `UPDATE run_attempts SET outcome = NULL, claim_generation = 1 WHERE run_id = $1`, m.id)
+	require.NoError(m.f.t, err)
+	m.record("Claim", nil)
+}
+
+// endCall ends the call of the claim with end, through the engine and the store, as the engine ends a call.
+func (m *modelRun) endCall(end workflows.CallEnd) store.WorkflowCallMove {
+	m.f.t.Helper()
+	q := mustStore(m.f.t)
+	engine, err := workflows.NewEngine(q, workflows.EngineConfig{
+		RunTokenKey: "a key of the tests of code versions, long enough",
+		Client:      &http.Client{Transport: http.DefaultTransport},
+	})
+	require.NoError(m.f.t, err)
+	run, err := q.GetWorkflowCallRun(m.f.ctx, m.id)
+	require.NoError(m.f.t, err)
+	move, err := engine.End(m.f.ctx, m.f.scope, run, end)
+	require.NoError(m.f.t, err)
+	return move
+}
+
+func versionGoneEnd(code string) workflows.CallEnd {
+	return workflows.CallEnd{Refusal: &workflows.Refusal{Protocol: workflows.ProtocolVersion, Refusal: workflows.RefusalVersionGone, CodeVersion: code}}
+}
+
+func (m *modelRun) read() versionRunRow {
+	m.f.t.Helper()
+	var row versionRunRow
+	require.NoError(m.f.t, testDB.Pool.QueryRow(m.f.ctx, `
+		SELECT r.state, r.version_id::text, r.next_retry_at, r.attempt,
+			COALESCE(a.versions_gone, 0), COALESCE(a.version_held, false),
+			(SELECT count(*) FROM event_outbox o WHERE o.aggregate_id = r.id::text AND o.topic = $2)
+		FROM runs r LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+		WHERE r.id = $1`, m.id, store.TopicWorkflowRunVersionHeld).Scan(
+		&row.state, &row.versionID, &row.nextRetry, &row.attempt, &row.versionsGone, &row.versionHeld, &row.alerts))
+	return row
 }
 
 type versionRunRow struct {
@@ -92,136 +221,183 @@ type versionRunRow struct {
 	attempt, alerts  int
 }
 
-func (f *versionFixture) read(runID string) versionRunRow {
+// deadLetter drives a run on v1 into the dead letter queue by the way the model has: it saves a, the race and
+// b on the old code, its version goes, it moves to v2, and the code of v2 no longer has b.
+func (f *versionFixture) deadLetter() *modelRun {
 	f.t.Helper()
-	var row versionRunRow
-	require.NoError(f.t, testDB.Pool.QueryRow(f.ctx, `
-		SELECT r.state, r.version_id::text, r.next_retry_at, r.attempt,
-			COALESCE(a.versions_gone, 0), COALESCE(a.version_held, false),
-			(SELECT count(*) FROM event_outbox o WHERE o.aggregate_id = r.id::text AND o.topic = $2)
-		FROM runs r LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
-		WHERE r.id = $1`, runID, store.TopicWorkflowRunVersionHeld).Scan(
-		&row.state, &row.versionID, &row.nextRetry, &row.attempt, &row.versionsGone, &row.versionHeld, &row.alerts))
-	return row
-}
-
-// reclaim puts a queued run back to running under the next claim, as the queue would.
-func (f *versionFixture) reclaim(runID string) {
-	f.t.Helper()
-	_, err := testDB.Pool.Exec(f.ctx, `UPDATE runs SET state = 'running', next_retry_at = NULL, ready_generation = 1 WHERE id = $1`, runID)
-	require.NoError(f.t, err)
-	_, err = testDB.Pool.Exec(f.ctx, `UPDATE run_attempts SET outcome = NULL, claim_generation = 1 WHERE run_id = $1`, runID)
-	require.NoError(f.t, err)
-}
-
-func goneMove(code string, hold bool, now time.Time) store.WorkflowCallMove {
-	if hold {
-		return store.WorkflowCallMove{To: domain.RunStatePaused, VersionGone: &store.WorkflowVersionGone{CodeVersion: code, Hold: true}}
+	m := f.start("v1")
+	for _, step := range []string{"a", "r/x", "r", "b"} {
+		m.save(step)
 	}
-	return store.WorkflowCallMove{
-		To: domain.RunStateQueued, DueAt: new(now),
-		VersionGone: &store.WorkflowVersionGone{CodeVersion: code, DueAt: func(gone int) time.Time {
-			return now.Add(time.Duration(gone) * time.Hour)
-		}},
-	}
+	m.deploy()
+	m.endCall(versionGoneEnd("v2"))
+	m.record("Gone", nil)
+	m.reclaim()
+	move := m.endCall(workflows.CallEnd{Outcome: &workflows.Outcome{Protocol: workflows.ProtocolVersion, Outcome: workflows.OutcomeCodeChanged}})
+	require.Equal(f.t, domain.RunStateDeadLetter, move.To)
+	m.record("CodeChanged", nil)
+	return m
 }
 
-func TestWorkflowVersionGone(t *testing.T) {
+func TestConform_WorkflowVersionGone(t *testing.T) {
 	mustClean(t, context.Background())
-	now := time.Now().UTC().Truncate(time.Second)
 
 	t.Run("WFL-043 a run whose version is gone moves to the registered version that answers, at once", func(t *testing.T) {
 		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
-		id := f.run("v1", domain.RunStateRunning)
-		move := f.end(id, goneMove("v2", false, now))
+		m := f.start("v1")
+		m.save("a")
+		m.deploy()
+		move := m.endCall(versionGoneEnd("v2"))
+		m.record("Gone", nil)
 		assert.Equal(t, domain.RunStateQueued, move.To)
 		assert.Nil(t, move.DueAt, "the named version answers, so the run is due at once")
-		row := f.read(id)
+		row := m.read()
 		assert.Equal(t, "queued", row.state)
 		assert.Equal(t, f.versions["v2"], row.versionID)
 		assert.Nil(t, row.nextRetry)
 		assert.Equal(t, 1, row.attempt, "version_gone spends no attempt")
 		assert.Equal(t, 0, row.versionsGone)
 		assert.Equal(t, 0, row.alerts)
+		m.reclaim()
+		conformVersion(t, m.rec, "WorkflowVersion.cfg")
 	})
 
-	t.Run("a version nobody registered keeps the pin and waits longer each time", func(t *testing.T) {
-		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
-		id := f.run("v1", domain.RunStateRunning)
-		for gone := 1; gone <= 3; gone++ {
-			move := f.end(id, goneMove("v9", false, now))
-			require.NotNil(t, move.DueAt)
-			assert.Equal(t, now.Add(time.Duration(gone)*time.Hour), *move.DueAt)
-			row := f.read(id)
-			assert.Equal(t, "queued", row.state)
-			assert.Equal(t, f.versions["v1"], row.versionID, "the run stays pinned")
-			assert.Equal(t, gone, row.versionsGone)
-			assert.Equal(t, 1, row.attempt)
-			f.reclaim(id)
+	t.Run("WFL-036 code that returns before rows it never met ends code_changed, also on the version it moved to", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
+		m := f.start("v1")
+		for _, step := range []string{"a", "r/x", "r", "b"} {
+			m.save(step)
 		}
-	})
-
-	t.Run("an endpoint that names the version of the run itself does not move it", func(t *testing.T) {
-		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
-		id := f.run("v1", domain.RunStateRunning)
-		move := f.end(id, goneMove("v1", false, now))
-		require.NotNil(t, move.DueAt)
-		assert.Equal(t, f.versions["v1"], f.read(id).versionID)
+		m.deploy()
+		m.endCall(versionGoneEnd("v2"))
+		m.record("Gone", nil)
+		m.reclaim()
+		// The code of v2 ends after the race: it met a, the race and its winner, and answers completed.
+		move := m.endCall(workflows.CallEnd{Outcome: &workflows.Outcome{
+			Protocol: workflows.ProtocolVersion, Outcome: workflows.OutcomeCompleted, Met: new(3), Output: json.RawMessage(`{}`),
+		}})
+		assert.Equal(t, domain.RunStateDeadLetter, move.To)
+		assert.Equal(t, domain.FailureReasonCodeChanged, move.Reason)
+		m.record("CodeChanged", nil)
+		row := m.read()
+		assert.Equal(t, "dead_letter", row.state)
+		assert.Equal(t, 1, row.attempt, "a code change spends no attempt")
+		conformVersion(t, m.rec, "WorkflowVersionShorter.cfg")
 	})
 
 	t.Run("hold pauses the run with one alert, and a registration of its version lets it go on", func(t *testing.T) {
 		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
-		id := f.run("v1", domain.RunStateRunning)
-		other := f.run("v1", domain.RunStatePaused) // paused by a person, not held.
-		move := f.end(id, goneMove("v2", true, now))
+		m := f.start("v1")
+		m.save("a")
+		m.deploy()
+		move := m.endCall(versionGoneEnd("v2"))
+		m.record("Gone", nil)
 		assert.Equal(t, domain.RunStatePaused, move.To)
-		row := f.read(id)
+		row := m.read()
 		assert.Equal(t, "paused", row.state)
 		assert.Equal(t, f.versions["v1"], row.versionID, "a held run is not moved")
 		assert.True(t, row.versionHeld)
 		assert.Equal(t, 1, row.alerts)
 		assert.Equal(t, 1, row.attempt)
 
-		foreign, err := store.NewProjectScope(testutil.ID("wfversion-other"))
+		// A run a person paused is not held.
+		other := newID()
+		_, err := testDB.Pool.Exec(f.ctx, `
+			INSERT INTO runs (id, project_id, kind, state, dispatch_mode, definition_id, version_id)
+			VALUES ($1, $2, 'workflow', 'paused', 'worker', $3, $4)`, other, f.project, f.workflow, f.versions["v1"])
 		require.NoError(t, err)
-		released, err := mustStore(t).ReleaseHeldWorkflowRuns(f.ctx, foreign, f.versions["v1"])
+
+		q := mustStore(t)
+		foreign, err := store.NewProjectScope(newID())
+		require.NoError(t, err)
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, foreign, f.versions["v1"])
 		require.NoError(t, err)
 		assert.Zero(t, released, "another project releases nothing")
-		released, err = mustStore(t).ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v2"])
+		released, err = q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v2"])
 		require.NoError(t, err)
 		assert.Zero(t, released, "another version releases nothing")
+		require.NoError(t, m.rec.See(m.observe()...))
 
-		released, err = mustStore(t).ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		// The deploy brings v1 back.
+		released, err = q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
 		require.NoError(t, err)
 		assert.Equal(t, 1, released)
-		row = f.read(id)
+		m.record("Release", nil, wftrace.Set("up", []int{1, 2}))
+		row = m.read()
 		assert.Equal(t, "queued", row.state)
 		assert.False(t, row.versionHeld)
-		assert.Equal(t, "paused", f.read(other).state, "a run a person paused stays paused")
+		var otherState string
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `SELECT state FROM runs WHERE id = $1`, other).Scan(&otherState))
+		assert.Equal(t, "paused", otherState, "a run a person paused stays paused")
+		conformVersion(t, m.rec, "WorkflowVersionHold.cfg")
 	})
 }
 
-func TestWorkflowEndCountsJournal(t *testing.T) {
+// TestWorkflowVersionGoneUnknown covers the answers the model does not have: an endpoint that names a version
+// nobody registered, or the version of the run itself. specs/workflowversion moves a run to the newest version,
+// where protocol.md (rule 19) moves it only to the version the endpoint named, so these runs are not recorded.
+func TestWorkflowVersionGoneUnknown(t *testing.T) {
+	mustClean(t, context.Background())
+	now := time.Now().UTC().Truncate(time.Second)
+	gone := func(code string) store.WorkflowCallMove {
+		return store.WorkflowCallMove{
+			To: domain.RunStateQueued, DueAt: new(now),
+			VersionGone: &store.WorkflowVersionGone{CodeVersion: code, DueAt: func(gone int) time.Time {
+				return now.Add(time.Duration(gone) * time.Hour)
+			}},
+		}
+	}
+	end := func(f *versionFixture, m *modelRun, move store.WorkflowCallMove) store.WorkflowCallMove {
+		got, err := mustStore(t).EndWorkflowCall(f.ctx, f.scope, store.WorkflowCallEnd{RunID: m.id, Attempt: 1, Claim: 1},
+			func(store.WorkflowCallState) store.WorkflowCallMove { return move })
+		require.NoError(t, err)
+		return got
+	}
+
+	t.Run("a version nobody registered keeps the pin and waits longer each time", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
+		m := f.start("v1")
+		for answer := 1; answer <= 3; answer++ {
+			move := end(f, m, gone("v9"))
+			require.NotNil(t, move.DueAt)
+			assert.Equal(t, now.Add(time.Duration(answer)*time.Hour), *move.DueAt)
+			row := m.read()
+			assert.Equal(t, "queued", row.state)
+			assert.Equal(t, f.versions["v1"], row.versionID, "the run stays pinned")
+			assert.Equal(t, answer, row.versionsGone)
+			assert.Equal(t, 1, row.attempt)
+			m.reclaim()
+		}
+	})
+
+	t.Run("an endpoint that names the version of the run itself does not move it", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
+		m := f.start("v1")
+		move := end(f, m, gone("v1"))
+		require.NotNil(t, move.DueAt)
+		assert.Equal(t, f.versions["v1"], m.read().versionID)
+	})
+}
+
+func TestConform_WorkflowEndCountsJournal(t *testing.T) {
 	mustClean(t, context.Background())
 	f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
-	id := f.run("v1", domain.RunStateRunning)
-	for i, name := range []string{"a", "b"} {
-		_, err := testDB.Pool.Exec(f.ctx, `
-			INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, saved_claim, branch, name, kind, state)
-			VALUES ($1, $2, $3, 0, 1, '', $4, 'run', 'completed')`, id, domain.StepKey("", name, 0), f.project, name)
-		require.NoError(t, err, i)
-	}
+	m := f.start("v1")
+	m.save("a")
+	m.save("r/x")
 	var seen store.WorkflowCallState
-	_, err := mustStore(t).EndWorkflowCall(f.ctx, f.scope, store.WorkflowCallEnd{RunID: id, Attempt: 1, Claim: 1, CountRows: true},
+	_, err := mustStore(t).EndWorkflowCall(f.ctx, f.scope, store.WorkflowCallEnd{RunID: m.id, Attempt: 1, Claim: 1, CountRows: true},
 		func(state store.WorkflowCallState) store.WorkflowCallMove {
 			seen = state
 			return store.WorkflowCallMove{}
 		})
 	require.NoError(t, err)
 	assert.Equal(t, 2, seen.Rows, "WFL-036 the end of a completed call sees every row of the journal")
+	require.NoError(t, m.rec.See(m.observe()...), "an end that moves nothing changes nothing")
+	conformVersion(t, m.rec, "WorkflowVersion.cfg")
 }
 
-func TestReplayWorkflowDeadLetter(t *testing.T) {
+func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -240,18 +416,27 @@ func TestReplayWorkflowDeadLetter(t *testing.T) {
 		return id, err
 	}
 
-	for _, tc := range []struct{ row, name, onVersion string }{
-		{"WFL-040", "after a fix, on the version that is current now", "v1"},
-		{"WFL-041", "on the same version", "v2"},
+	for _, tc := range []struct {
+		row, name string
+		fixed     bool
+	}{
+		{"WFL-040", "after a fix, on the version that is current now", true},
+		{"WFL-041", "on the version of the dead letter", false},
 	} {
 		t.Run(tc.row+" a replay "+tc.name+" is a new linked run with the same input, and the dead letter stays", func(t *testing.T) {
 			f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
-			old := f.run(tc.onVersion, domain.RunStateDeadLetter)
+			m := f.deadLetter()
+			current := f.versions["v2"]
+			if tc.fixed {
+				// A build that is not in the model: its versions stop at two.
+				current = f.register("v3")
+			}
 			created = 0
-			replay, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, old, create)
+			replay, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, m.id, create)
 			require.NoError(t, err)
 			assert.True(t, replay.Created)
 			assert.Equal(t, f.workflow, replay.WorkflowID)
+			m.record("Replay", []any{1}, wftrace.SetKey("copies", "1", 1))
 
 			var (
 				state, version, linked string
@@ -262,40 +447,51 @@ func TestReplayWorkflowDeadLetter(t *testing.T) {
 				SELECT state, version_id::text, replay_of_run_id::text, payload, tags, priority FROM runs WHERE id = $1`,
 				replay.RunID).Scan(&state, &version, &linked, &payload, &tags, &priority))
 			assert.Equal(t, "queued", state)
-			assert.Equal(t, f.versions["v2"], version, "the replay starts on the current version")
-			assert.Equal(t, old, linked)
+			assert.Equal(t, current, version, "the replay starts on the current version")
+			assert.Equal(t, m.id, linked)
 			assert.JSONEq(t, `{"order": 7}`, string(payload))
 			assert.JSONEq(t, `{"team": "a"}`, string(tags))
 			assert.Equal(t, 3, priority)
-			assert.Equal(t, "dead_letter", f.read(old).state, "the old run never changes")
+			assert.Equal(t, "dead_letter", m.read().state, "the old run never changes")
 
-			again, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, old, create)
-			require.NoError(t, err)
-			assert.False(t, again.Created, "a repeat of the request gets the first run")
-			assert.Equal(t, replay.RunID, again.RunID)
+			// The answer was lost and the request comes again; then a second person asks.
+			for request := 1; request <= 2; request++ {
+				again, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, m.id, create)
+				require.NoError(t, err)
+				assert.False(t, again.Created, "a repeat gets the first run")
+				assert.Equal(t, replay.RunID, again.RunID)
+				m.record("Replay", []any{request}, wftrace.SetKey("copies", "1", 1), wftrace.SetKey("copies", "2", request-1))
+			}
 			assert.Equal(t, 1, created, "one run for each dead letter")
+			conformVersion(t, m.rec, "WorkflowVersion.cfg")
 		})
 	}
 
 	t.Run("a run that is not a dead letter, or of another project, is not replayed", func(t *testing.T) {
-		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
-		running := f.run("v1", domain.RunStateRunning)
-		_, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, running, create)
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
+		running := f.start("v1")
+		_, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, running.id, create)
 		require.ErrorIs(t, err, store.ErrRunConflict)
+		require.NoError(t, running.rec.See(running.observe()...))
+		conformVersion(t, running.rec, "WorkflowVersion.cfg")
 
-		dead := f.run("v1", domain.RunStateDeadLetter)
+		dead := f.deadLetter()
 		foreign, err := store.NewProjectScope(testutil.ID("wfversion-foreign"))
 		require.NoError(t, err)
-		_, err = q.ReplayWorkflowDeadLetter(ctx, foreign, dead, create)
+		_, err = q.ReplayWorkflowDeadLetter(ctx, foreign, dead.id, create)
 		require.ErrorIs(t, err, store.ErrRunNotFound)
+		require.NoError(t, dead.rec.See(dead.observe()...))
+		conformVersion(t, dead.rec, "WorkflowVersion.cfg")
 	})
 
 	t.Run("a disabled workflow starts no replay", func(t *testing.T) {
-		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
-		dead := f.run("v1", domain.RunStateDeadLetter)
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
+		dead := f.deadLetter()
 		_, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET enabled = false WHERE id = $1`, f.workflow)
 		require.NoError(t, err)
-		_, err = q.ReplayWorkflowDeadLetter(ctx, f.scope, dead, create)
+		_, err = q.ReplayWorkflowDeadLetter(ctx, f.scope, dead.id, create)
 		require.ErrorIs(t, err, store.ErrWorkflowNotReplayable)
+		require.NoError(t, dead.rec.See(dead.observe()...))
+		conformVersion(t, dead.rec, "WorkflowVersion.cfg")
 	})
 }
