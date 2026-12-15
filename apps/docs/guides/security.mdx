@@ -69,6 +69,15 @@ Controlled by `TRIGGER_RATE_LIMIT_REQUESTS`. This specifically limits the `/trig
 ### RBAC Control-Plane Rate Limits
 Mutating RBAC endpoints (role, member, and policy management) have stricter per-route limits to reduce abuse risk on authorization controls.
 
+## Response And Dashboard Hardening
+
+API and dashboard responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, a restrictive `Content-Security-Policy` with
+`frame-ancestors 'none'`, and `Strict-Transport-Security` on HTTPS deployments. Server fingerprint
+headers are stripped, and HTML/JSON dashboard responses default to `Cache-Control: no-store`.
+Stored outbound callback URLs are returned as scheme and host only; credentials and path segments
+are not echoed back.
+
 ## Request Protections
 
 ### Timeouts
@@ -79,20 +88,20 @@ The maximum allowed request body size prevents denial-of-service attacks via lar
 - **Default**: 1MB (`MAX_REQUEST_BODY_SIZE`)
 
 ### Validation
-All incoming JSON requests are validated against the expected schema. Missing or malformed fields are rejected with a 422 error.
+All incoming JSON requests are decoded into typed request structures and validated against the expected schema. Missing or malformed field values are rejected with a 422 error (malformed JSON syntax returns a 400). Unknown JSON fields are ignored unless an endpoint documents a stricter rule.
 
 ## CORS Configuration
 
 CORS (Cross-Origin Resource Sharing) controls which web origins can call the API.
 - **Allowed Origins**: Configurable via `CORS_ALLOWED_ORIGINS`. The list is deny by default: when it is empty, no cross-origin browser access is allowed. Only `STRAIT_ENV=development` or `test` keeps the open default for an empty list, and only those environments accept the `*` wildcard.
 - **Allowed Methods**: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`.
-- **Allowed Headers**: includes `Authorization`, `X-Internal-Secret`, and idempotency keys.
+- **Allowed Headers**: `Accept`, `Authorization`, `Content-Type`, `X-Idempotency-Key`, `Idempotency-Key`, `Traceparent`, `Tracestate`, `Sentry-Trace`, and `Baggage`.
 
 ## Input Sanitization
 
-Strait takes a strict approach to input:
-- **Unknown fields**: requests with unrecognized JSON fields are rejected.
-- **Typed input**: request bodies must match the expected shape.
+Strait validates input at the API boundary:
+- **Typed input**: request bodies are decoded into typed structures and schema constraints are enforced.
+- **Unknown fields**: unrecognized JSON fields are ignored unless an endpoint documents a stricter rule; client typos are not a substitute for validation.
 - **Secret checks**: server secret validation uses constant-time comparison.
 
 ## API Key Scope Enforcement
