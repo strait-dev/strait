@@ -168,8 +168,8 @@ func (q *Queries) GetLatestCheckpointScoped(ctx context.Context, scope ProjectSc
 	return q.getLatestCheckpoint(ctx, runID, projectID)
 }
 
-// getLatestCheckpoint reads the newest checkpoint of a run. A projectID holds the run to that project.
-func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID string) (*domain.RunCheckpoint, error) {
+//nolint:gocritic // unnamed results are clear from the signature.
+func latestCheckpointQuery(runID, projectID string) (string, []any) {
 	args := sqlArgs{runID}
 	query := `
 		SELECT id, run_id, sequence, source, state, created_at
@@ -183,6 +183,12 @@ func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID stri
 	query += `
 		ORDER BY sequence DESC
 		LIMIT 1`
+	return query, []any(args)
+}
+
+// getLatestCheckpoint reads the newest checkpoint of a run. A projectID holds the run to that project.
+func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID string) (*domain.RunCheckpoint, error) {
+	query, args := latestCheckpointQuery(runID, projectID)
 
 	row := q.db.QueryRow(ctx, query, args...)
 	cp, err := scanRunCheckpoint(row)

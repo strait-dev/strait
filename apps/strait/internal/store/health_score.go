@@ -23,8 +23,19 @@ func (q *Queries) GetEndpointHealthScore(ctx context.Context, endpointURL string
 		WHERE endpoint_url = $1
 	`
 
+	s, err := scanEndpointHealthScore(q.db.QueryRow(ctx, sql, endpointURL))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
+		}
+		return nil, fmt.Errorf("query endpoint health score: %w", err)
+	}
+	return s, nil
+}
+
+func scanEndpointHealthScore(scanner scanTarget) (*domain.EndpointHealthScore, error) {
 	var s domain.EndpointHealthScore
-	err := q.db.QueryRow(ctx, sql, endpointURL).Scan(
+	if err := scanner.Scan(
 		&s.EndpointURL,
 		&s.HealthScore,
 		&s.SuccessRate,
@@ -35,14 +46,9 @@ func (q *Queries) GetEndpointHealthScore(ctx context.Context, endpointURL string
 		&s.LastLatencyMs,
 		&s.UpdatedAt,
 		&s.CreatedAt,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
-		}
-		return nil, fmt.Errorf("query endpoint health score: %w", err)
+	); err != nil {
+		return nil, err
 	}
-
 	return &s, nil
 }
 
