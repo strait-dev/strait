@@ -21,7 +21,9 @@ model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
    call starts for nothing (`NoIdleCall`).
 6. A select has one result, and its other waits take nothing after it (`OneResult`).
 7. One child run for each step, also after a kill (`OneChild`). A cancel reaches the child (`CancelReachesChild`).
-   The child of an invoke in a branch that lost does not go on running (`LostChildStopped`).
+   The child of an invoke in a branch that lost does not go on running: its cancel is asked for (`LostChildStopped`).
+   A run that ends by any move has no open wait (`EndClosesWaits`), and the cancel of its children finds each child
+   (`CancelFindsChild`).
 8. A wait of a branch that lost takes no event (`LostTakesNothing`), and the sweep deletes no event an open run is owed
    (`NoEventMissed`).
 9. Every run ends (`Ends`), and `runs.state` takes only legal moves (`RunMovesLegal`).
@@ -71,6 +73,11 @@ A **cancel** locks the run and its attempt, and closes its waits in the same tra
 the commit, each in a transaction of its own, and a sweep repeats that after a kill. No transaction ever locks a parent and its child: their ids
 have no fixed order, because two processes make them.
 
+**Any other end** of a run (`store.MoveRuns`: a call that fails, the lease sweep to the dead letter queue, a timeout)
+closes the open waits of the run in the statement of the move and writes its `workflow_cancel_children` timer. The
+timer (`ListWorkflowChildrenToCancel`) reads the children of the closed waits only, so a wait left open keeps its child
+running. The save that decides a race closes the waits of the lost branches and writes the same timer.
+
 ## Where the design was wrong or not complete
 
 - **Rule 9 is new.** In design.md the client saves the winner and the losers stay open until then. After
@@ -93,23 +100,28 @@ have no fixed order, because two processes make them.
 | `EventLock`, `EventCommit` | the insert of an event (`SendKeyEvent`, `AddressEvent`, `SendPrefixEvents`) and its commit |
 | `Match`, `MatchLost` | `fireWaitTimers` for a `workflow_event` timer: `PassWorkflowEventKeys`, `NextWorkflowEventWaits`, `LockWorkflowRuns`, `CloseLostWorkflowWaits`, the pairing, `ResolveWorkflowWaits`; and its process that dies |
 | `StartKid` | the `workflow_invoke` timer: `store.StartWorkflowChild` under the lock of the run, with the child id the opening fixed |
-| `Lose` | the save of a race or a failed all that another branch decided (`workflowBranchCloseCTE`), with the close of the wait rows by `CloseLostWorkflowWaits` before any result |
+| `Lose` | the save of a race or a failed all that another branch decided (`workflowBranchCloseCTE`), with the close of the wait rows by `CloseLostWorkflowWaits` before any result; with the fix it writes the `workflow_cancel_children` timer |
 | `Sweep` | `store.SweepRetainedEvents` |
 | `Pick`, `Fire` | a timer leader reads the due timers, and resolves one; an old leader can be late |
 | `ChildEnds`, `Tell` | the child run ends, and its parent is told |
 | `Cancel`, `CancelChild` | the cancel, and its later transaction for each child |
+| `EndMove(to)` | an end of the run by `store.MoveRuns` to `completed`, `failed`, `timed_out` or `dead_letter`, which closes its open waits and writes the `workflow_cancel_children` timer (`asked`) |
+| `CancelFire(w)` | the `workflow_cancel_children` timer: `ListWorkflowChildrenToCancel` and the cancel of the child of a closed wait |
 | `Tick` | the database clock |
 
 ## Configurations
 
 | Configuration | Shape or mutation | Result |
 |---|---|---|
-| `WorkflowWait.cfg` | an event wait, then one with a timeout, beside a sleep; 2 events | holds, 103,315 states |
+| `WorkflowWait.cfg` | an event wait, then one with a timeout, beside a sleep; 2 events | holds, 229,851 states |
 | `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 4,006,167 states |
 | `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 244,439 states |
 | `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 87,319 states |
-| `WorkflowWaitRace.cfg` | an event wait and an invoke, each in a branch another branch may win, with the fix that cancels the child | holds, 229,071 states |
-| `WorkflowWaitFindingLostChild.cfg` | the code as it is | breaks `LostChildStopped` |
+| `WorkflowWaitRace.cfg` | an event wait and an invoke, each in a branch another branch may win, with the fix that cancels the child | holds, 590,737 states |
+| `WorkflowWaitFindingLostChild.cfg` | the save of a race asks for no cancel | breaks `LostChildStopped` |
+| `WorkflowWaitEnd.cfg` | an event wait, a sleep and a child at once; the run may end by any move | holds, 625,041 states |
+| `WorkflowWaitBrokenOpenAtEnd.cfg` | an end leaves the waits open | breaks `EndClosesWaits` |
+| `WorkflowWaitBrokenMissedChild.cfg` | the same mutation: the cancel of the children misses the child of the open wait | breaks `CancelFindsChild` |
 | `WorkflowWaitBrokenLostEvent.cfg` | a wait of a lost branch opens as any other | breaks `LostTakesNothing` |
 | `WorkflowWaitBrokenEarlySweep.cfg` | the sweep deletes events by their age alone | breaks `NoEventMissed` |
 | `WorkflowWaitLive.cfg`, `WorkflowWaitLiveMixed.cfg` | the first two, with every loop fair | every run ends |
@@ -135,7 +147,8 @@ have no fixed order, because two processes make them.
 `WorkflowWaitFindingLostChild.cfg`: a run invokes a child inside a branch of a race, the child starts, and another branch
 wins. The save of the race fails the journal row of the invoke, but nothing cancels its child: the wait row is closed only
 by a later transaction of the run's waits, and none is due. The child runs to its own end. Agent M owns the fix: the save
-that decides the group cancels the child in the same transaction (`LostCancelsChild`).
+that decides the group closes the wait and writes the timer that cancels the child in the same statement
+(`LostCancelsChild`, then `CancelFire`).
 
 ## Left out
 

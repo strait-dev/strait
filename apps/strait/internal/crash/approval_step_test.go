@@ -117,6 +117,7 @@ func TestApprovedCostGateSurvivesACrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(6*time.Minute))
 	defer cancel()
 	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
+	watchPipelines(t, s)
 	api, engine := s.Process("api"), s.Process("engine-1")
 
 	ask := func(t *testing.T, name string) string {

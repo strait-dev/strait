@@ -16,6 +16,7 @@ import (
 )
 
 func TestUpdatePipelineRunStatus_RunNotFound_ReturnsErrPipelineRunNotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -27,6 +28,7 @@ func TestUpdatePipelineRunStatus_RunNotFound_ReturnsErrPipelineRunNotFound(t *te
 }
 
 func TestUpdatePipelineRunStatus_WrongFromStatus_ReturnsConflictError(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -61,6 +63,7 @@ func TestUpdatePipelineRunStatus_WrongFromStatus_ReturnsConflictError(t *testing
 }
 
 func TestUpdatePipelineRunStatus_AlreadyInTargetStatus_ReturnsNil(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

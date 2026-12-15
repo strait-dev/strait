@@ -17,6 +17,7 @@ import (
 )
 
 func TestPipelineUndoRows(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

@@ -47,6 +47,7 @@ func stepRunStatus(t *testing.T, ctx context.Context, q *store.Queries, id strin
 }
 
 func TestPipelineStepDurability(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 

@@ -24,7 +24,33 @@ import (
 var (
 	workflowCallModel    = tracelog.Model{Spec: filepath.Join("..", "..", "specs", "workflowcall", "WorkflowCall.tla")}
 	workflowVersionModel = tracelog.Model{Spec: filepath.Join("..", "..", "specs", "workflowversion", "WorkflowVersion.tla")}
+	// deadlineModel checks the ends that are not the run's own outcome: a cancel and the end of the start
+	// window. The clock of the model may tick before a sweep reads a run as due, so one step may be hidden.
+	deadlineModel = tracelog.Model{Spec: filepath.Join("..", "..", "specs", "deadline", "Deadline.tla"), Hidden: 1}
 )
+
+// deadlineState reads a run in the names of deadline: its state, whether it was ever claimed, whether
+// an attempt is open, how many moves ended it, and its saves. A trigger makes no child.
+func (w *registerWorld) deadlineState(t *testing.T, runID string) []wftrace.Change {
+	t.Helper()
+	var state string
+	var started, open bool
+	var saves int64
+	require.NoError(t, w.pool.QueryRow(context.Background(), `
+		SELECT r.state,
+		       EXISTS (SELECT 1 FROM run_attempts a WHERE a.run_id = r.id),
+		       EXISTS (SELECT 1 FROM run_attempts a WHERE a.run_id = r.id AND a.outcome IS NULL),
+		       (SELECT count(*) FROM workflow_run_steps s WHERE s.run_id = r.id)
+		FROM runs r WHERE r.id = $1`, runID).Scan(&state, &started, &open, &saves))
+	ends := 0
+	if domain.RunStateName(state).IsFinal() {
+		ends = 1
+	}
+	return []wftrace.Change{
+		wftrace.Run(state), wftrace.Set("started", started), wftrace.Set("open", open), wftrace.Set("saves", saves),
+		wftrace.Set("ends", ends), wftrace.Set("child", "none"),
+	}
+}
 
 // callState reads a run in the names of workflowcall: its state, its newest claim, whether an
 // attempt is open, and its journal of three steps. No wait exists before the first call.
@@ -148,8 +174,12 @@ func TestWFL003_AKeyReusedAfterTheWindowCreatesANewRun(t *testing.T) {
 	w.register(t, registration("v1"))
 
 	first, _ := w.trigger(t, &TriggerRequest{Slug: "order", IdempotencyKey: "order-42"})
+	ended := wftrace.New(wftrace.Vars{}, w.deadlineState(t, first.ID)...)
 	// An expired run keeps its key past the window, so the first run ends canceled.
+	require.NoError(t, ended.Record("Ask", []any{"cancel"}, w.deadlineState(t, first.ID)...))
 	w.end(t, first.ID, domain.RunStateCanceled)
+	require.NoError(t, ended.Record("Write", []any{"cancel"}, w.deadlineState(t, first.ID)...))
+	tracelog.Conform(t, ended.Log(), deadlineModel)
 	_, err := w.pool.Exec(context.Background(),
 		`UPDATE trigger_keys SET expires_at = now() - interval '1 second' WHERE run_id = $1`, first.ID)
 	require.NoError(t, err)
@@ -158,6 +188,8 @@ func TestWFL003_AKeyReusedAfterTheWindowCreatesANewRun(t *testing.T) {
 	assert.True(t, fresh)
 	assert.NotEqual(t, first.ID, next.ID)
 	assert.Equal(t, 2, w.runs(t))
+	// The run made after the window is a new run: the first state of workflowcall.
+	tracelog.Conform(t, wftrace.New(wftrace.Vars{}, w.callState(t, next.ID)...).Log(), workflowCallModel)
 }
 
 func TestWFL004_ADisabledWorkflowIsRefusedAndWritesNothing(t *testing.T) {
@@ -212,6 +244,7 @@ func TestWFL104_ARunNotStartedWithinItsWindowEndsExpired(t *testing.T) {
 	w.register(t, registration("v1"))
 
 	run, _ := w.trigger(t, &TriggerRequest{Slug: "order", StartWithin: time.Minute})
+	trace := wftrace.New(wftrace.Vars{}, w.deadlineState(t, run.ID)...)
 	require.NotNil(t, run.ExpiresAt)
 	assert.WithinDuration(t, time.Now().Add(time.Minute), *run.ExpiresAt, 10*time.Second)
 	_, err := w.pool.Exec(ctx, `UPDATE runs SET expires_at = now() - interval '1 second' WHERE id = $1`, run.ID)
@@ -224,7 +257,10 @@ func TestWFL104_ARunNotStartedWithinItsWindowEndsExpired(t *testing.T) {
 		ids = append(ids, expired[i].ID)
 	}
 	require.Contains(t, ids, run.ID, "the reaper finds a workflow run past its start window")
+	require.NoError(t, trace.Record("Ask", []any{"expire"}, w.deadlineState(t, run.ID)...))
 	w.expire(t, run.ID)
+	require.NoError(t, trace.Record("Write", []any{"expire"}, w.deadlineState(t, run.ID)...))
+	tracelog.Conform(t, trace.Log(), deadlineModel)
 	got, err := w.queries.GetWorkflowRun(ctx, w.scope, run.ID)
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.RunStateExpired), string(got.State))

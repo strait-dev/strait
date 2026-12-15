@@ -14,10 +14,14 @@ model that passes says nothing about code that has moved away from it; this is t
 - [wftrace](wftrace/README.md) keeps the state of a workflow run in the names of a model, and writes each line to a file
   that a crash test keeps after a kill. [gwtrace](gwtrace/README.md) and [wrtrace](wrtrace/README.md) are such recorders
   for `specs/gatewayroute` and `specs/workerresult`.
+- [pipetrace](pipetrace/README.md) logs every move of a pipeline run in its database, and checks each run against
+  `specs/pipelinerun`.
+- `Check` is `Conform` for a test that expects a refusal: it returns the error.
 
 ## Invariants and gotchas
 
 - Without `everystate` a test is skipped with the reason. In CI (`CI` is set) it fails.
+- `Conform` may run in a clean up of the test: it does not use the context of the test, which ends first.
 - Start the log with `See`: the first line is the state the model starts from.
 - `Do` holds the log while the step runs, so steps of several goroutines take turns. To let them overlap, run them without the
   log and record only the state after all of them, with `Hidden` at the number of steps the model may need to get there.
@@ -28,12 +32,12 @@ model that passes says nothing about code that has moved away from it; this is t
 
 ## Testing
 
-`go test ./internal/testutil/tracelog` needs no checker. Tests that run the checker on real code have the build tags
-`integration && longtest` and a name that starts as `TestConform_StepWaitSend` does, in the package of the code they check. The
-integration shards of CI do not build `longtest`. The `specs` job finds these tests by name and runs them, because only it
-installs the checker:
+`go test ./internal/testutil/tracelog` needs no checker. Tests that run the checker on real code have the build tag
+`integration`, in the package of the code they check. Every test job of CI installs the checker
+(`.github/actions/everystate`), so a recording is checked in the shard that runs its test, on each pull request. The
+`specs` job also runs the tests whose names begin with TestConform_, beside the models:
 
 ```sh
 npm install -g everystate@0.4.11
-go test -tags integration,longtest -run '^TestConform_' ./internal/testutil/tracelog
+go test -tags integration -run '^TestConform_' ./internal/testutil/tracelog
 ```

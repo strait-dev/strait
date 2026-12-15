@@ -4,6 +4,8 @@ package workflows_test
 
 import (
 	"context"
+	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -13,6 +15,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tracelog/wftrace"
 	"strait/internal/workflows"
 )
 
@@ -31,10 +34,13 @@ func TestRaceAndAllDecisions(t *testing.T) {
 		otherGroup := b.wait(t, run, "fastest:1:us", "nap", "sleep")
 		top := b.wait(t, run, "", "nap", "sleep")
 
+		race := newRaceTrace()
 		saved := b.save(t, run, decision("race", "fastest", store.StepStateCompleted, "eu", `7`, ""))
 		assert.True(t, saved[0].Fresh)
 
 		rows := b.rows(t, run)
+		race.choose(t, "eu", rows[domain.StepKey("", "fastest", 0)].DecidedBy, saved[0].DecidedBy)
+		race.conform(t, 2)
 		for name, key := range map[string]uuid.UUID{"us": us, "us inner": usInner} {
 			assert.Equal(t, store.StepStateFailed, rows[key].State, name)
 			assert.Equal(t, "strait.branch_canceled", errorType(t, rows[key]), name)
@@ -47,9 +53,13 @@ func TestRaceAndAllDecisions(t *testing.T) {
 	t.Run("WFL-142 a replay gets the saved winner, and another winner sent later changes nothing", func(t *testing.T) {
 		run := b.run(t)
 		eu := b.wait(t, run, "fastest:0:eu", "nap", "sleep")
-		b.save(t, run, decision("race", "fastest", store.StepStateCompleted, "us", `1`, ""))
+		race := newRaceTrace()
+		first := b.save(t, run, decision("race", "fastest", store.StepStateCompleted, "us", `1`, ""))
+		race.choose(t, "us", b.rows(t, run)[domain.StepKey("", "fastest", 0)].DecidedBy, first[0].DecidedBy)
 
 		again := b.save(t, run, decision("race", "fastest", store.StepStateCompleted, "eu", `2`, ""))
+		race.choose(t, "eu", b.rows(t, run)[domain.StepKey("", "fastest", 0)].DecidedBy, again[0].DecidedBy)
+		race.conform(t, 2)
 		assert.False(t, again[0].Fresh)
 		assert.Equal(t, "us", again[0].DecidedBy, "the client goes on with the saved winner")
 		assert.JSONEq(t, `1`, string(again[0].Result))
@@ -64,12 +74,20 @@ func TestRaceAndAllDecisions(t *testing.T) {
 		for round := range 20 {
 			run := b.run(t)
 			labels := []string{"us", "eu"}
+			var mu sync.Mutex
+			var told []string
 			_, err := tick.RunAll(ctx, tick.NoLimit, func(_ context.Context, g *tick.Group) (tick.None, error) {
 				for _, label := range labels {
 					g.Go(label, func(ctx context.Context) ([]store.WorkflowSaveAnswer, error) {
-						return b.q.SaveWorkflowSteps(ctx, []store.WorkflowSave{
+						answers, err := b.q.SaveWorkflowSteps(ctx, []store.WorkflowSave{
 							b.saveOf(run, decision("race", "fastest", store.StepStateCompleted, label, `"`+label+`"`, "")),
 						})
+						if err == nil {
+							mu.Lock()
+							told = append(told, answers[0].Steps[0].DecidedBy)
+							mu.Unlock()
+						}
+						return answers, err
 					})
 				}
 				return tick.None{}, nil
@@ -78,6 +96,11 @@ func TestRaceAndAllDecisions(t *testing.T) {
 			row := b.rows(t, run)[domain.StepKey("", "fastest", 0)]
 			require.Contains(t, labels, row.DecidedBy, "round %d", round)
 			assert.JSONEq(t, `"`+row.DecidedBy+`"`, string(row.Result), "round %d: the winner keeps its own result", round)
+			// Two calls, each with the step of its branch and its save, in an order the test does not know.
+			race := newRaceTrace()
+			race.told(t, told...)
+			race.see(t, row.DecidedBy)
+			race.conform(t, 6)
 		}
 
 		// Two saves of one group, as a client sends again a save whose answer it lost, go in two rounds.
@@ -92,15 +115,22 @@ func TestRaceAndAllDecisions(t *testing.T) {
 		assert.True(t, answers[0].Steps[0].Fresh)
 		assert.False(t, answers[1].Steps[0].Fresh)
 		assert.Equal(t, "us", answers[1].Steps[0].DecidedBy)
+		race := newRaceTrace()
+		race.choose(t, "us", "us", answers[0].Steps[0].DecidedBy)
+		race.choose(t, "eu", b.rows(t, run)[domain.StepKey("", "fastest", 0)].DecidedBy, answers[1].Steps[0].DecidedBy)
+		race.conform(t, 2)
 	})
 
 	t.Run("WFL-141 a failure that ends first decides the race", func(t *testing.T) {
 		run := b.run(t)
 		eu := b.wait(t, run, "fastest:0:eu", "nap", "sleep")
+		race := newRaceTrace()
 		saved := b.save(t, run, decision("race", "fastest", store.StepStateFailed, "us", "", `{"message":"boom"}`))
 		assert.True(t, saved[0].Fresh)
 		assert.Equal(t, store.StepStateFailed, saved[0].State)
 		rows := b.rows(t, run)
+		race.choose(t, "us", rows[domain.StepKey("", "fastest", 0)].DecidedBy, saved[0].DecidedBy)
+		race.conform(t, 2)
 		assert.Equal(t, "us", rows[domain.StepKey("", "fastest", 0)].DecidedBy)
 		assert.Equal(t, store.StepStateFailed, rows[eu].State)
 	})
@@ -110,8 +140,19 @@ func TestRaceAndAllDecisions(t *testing.T) {
 		one := b.wait(t, run, "pages:0:1", "nap", "sleep")
 		nested := b.wait(t, run, "pages:0:4/sub:0:x", "nap", "sleep")
 		other := b.wait(t, run, "pages:1:1", "nap", "sleep")
+		// Item i is branch i+1 of specs/workflowall, whose outcome is the branch that failed first and whose seen
+		// is the outcomes the client was told.
+		all := wftrace.New(wftrace.Vars{}, wftrace.Set("outcome", 0), wftrace.Set("seen", []any{}))
+		told := func(saved []store.WorkflowSavedStep) {
+			item, err := strconv.Atoi(saved[0].DecidedBy)
+			require.NoError(t, err)
+			decided, err := strconv.Atoi(b.rows(t, run)[domain.StepKey("", "pages", 0)].DecidedBy)
+			require.NoError(t, err)
+			require.NoError(t, all.Record("Return", nil, wftrace.Set("outcome", decided+1), wftrace.Set("seen", []any{[]any{item + 1}})))
+		}
 		saved := b.save(t, run, decision("all", "pages", store.StepStateFailed, "3", "", `{"message":"boom"}`))
 		assert.True(t, saved[0].Fresh)
+		told(saved)
 
 		rows := b.rows(t, run)
 		assert.Equal(t, "3", rows[domain.StepKey("", "pages", 0)].DecidedBy)
@@ -128,11 +169,17 @@ func TestRaceAndAllDecisions(t *testing.T) {
 		again := b.save(t, run, decision("all", "pages", store.StepStateFailed, "1", "", `{"message":"later"}`))
 		assert.False(t, again[0].Fresh)
 		assert.Equal(t, "3", again[0].DecidedBy)
+		told(again)
+		// A call reaches items 0 to 3 and saves the failure of 3 before its all returns.
+		conformAll(t, all, allShape(t, 4, 2, 4), 6)
 	})
 
 	t.Run("WFL-140 a wait that a branch that lost opens later is closed at once", func(t *testing.T) {
 		run := b.run(t)
-		b.save(t, run, decision("race", "fastest", store.StepStateCompleted, "eu", `7`, ""))
+		race := newRaceTrace()
+		decided := b.save(t, run, decision("race", "fastest", store.StepStateCompleted, "eu", `7`, ""))
+		race.choose(t, "eu", b.rows(t, run)[domain.StepKey("", "fastest", 0)].DecidedBy, decided[0].DecidedBy)
+		race.conform(t, 2)
 
 		late := write("fastest:0:us", "nap", 0, "sleep", store.StepStateWaiting)
 		winner := write("fastest:0:eu/inner:0:a", "nap", 0, "sleep", store.StepStateWaiting)
@@ -159,6 +206,9 @@ func TestRaceAndAllDecisions(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, store.WorkflowSaved, answers[1].Verdict)
 		assert.Equal(t, store.StepStateFailed, b.rows(t, run)[late.Key].State, "no wait of a branch that lost stays open")
+		race := newRaceTrace()
+		race.choose(t, "eu", b.rows(t, run)[domain.StepKey("", "fastest", 0)].DecidedBy, answers[0].Steps[0].DecidedBy)
+		race.conform(t, 2)
 	})
 }
 

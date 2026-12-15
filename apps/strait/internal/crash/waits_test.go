@@ -82,6 +82,7 @@ func TestTimersFireOnceWithTwoEngineProcesses(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{})
+	watchPipelines(t, s)
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "timers-once"})
 	require.NoError(t, err)
 
@@ -128,6 +129,7 @@ func TestTimerDueDuringFailover(t *testing.T) {
 	defer cancel()
 
 	s := Start(t, Config{Endpoint: EndpointConfig{Dedupe: true}})
+	watchPipelines(t, s)
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "timers-failover"})
 	require.NoError(t, err)
 	workers := []*Process{s.Process("engine-1"), s.Process("engine-2")}
@@ -195,6 +197,7 @@ func TestRunDeadlinesAcrossCrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
 	s := Start(t, Config{})
+	watchPipelines(t, s)
 
 	t.Run("DUR-090 a run timeout fires at its stated time after a crash", func(t *testing.T) {
 		ep := s.NewEndpoint(EndpointConfig{Dedupe: true})

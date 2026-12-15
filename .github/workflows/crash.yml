@@ -95,6 +95,9 @@ jobs:
 
       - uses: $/.github/actions/service-images
 
+      # A crash test of workflows or pipelines checks what it recorded across the kills against the models.
+      - uses: $/.github/actions/everystate
+
       - name: Check every crash test is in exactly one shard
         run: apps/strait/scripts/crash-shards.sh check .github/crash-shards.json
 

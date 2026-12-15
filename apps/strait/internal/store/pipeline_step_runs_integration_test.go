@@ -17,6 +17,7 @@ import (
 )
 
 func TestListRunningStepRunsByPipelineRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -46,6 +47,7 @@ func TestListRunningStepRunsByPipelineRun(t *testing.T) {
 }
 
 func TestListStepRunStatusesByPipelineRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -68,6 +70,7 @@ func TestListStepRunStatusesByPipelineRun(t *testing.T) {
 }
 
 func TestListStepRunsByPipelineRun_CursorMovesForward(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -122,6 +125,7 @@ func TestListStepRunsByPipelineRun_CursorMovesForward(t *testing.T) {
 }
 
 func TestUpdateStepRunStatusFrom(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -217,6 +221,7 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 }
 
 func TestCountNonTerminalStepRuns(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -234,6 +239,7 @@ func TestCountNonTerminalStepRuns(t *testing.T) {
 }
 
 func TestListFailedStepRunRefs(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -254,6 +260,7 @@ func TestListFailedStepRunRefs(t *testing.T) {
 }
 
 func TestCancelNonTerminalStepRuns(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -272,6 +279,7 @@ func TestCancelNonTerminalStepRuns(t *testing.T) {
 }
 
 func TestSkipStepRunsByRefs(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -297,6 +305,7 @@ func TestSkipStepRunsByRefs(t *testing.T) {
 }
 
 func TestGetStepOutputs(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -326,6 +335,7 @@ func TestGetStepOutputs(t *testing.T) {
 }
 
 func TestListRunnableStepRunsByPipelineRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -366,6 +376,7 @@ func TestListRunnableStepRunsByPipelineRun(t *testing.T) {
 }
 
 func TestListOrphanedStepRuns_Empty(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -376,6 +387,7 @@ func TestListOrphanedStepRuns_Empty(t *testing.T) {
 }
 
 func TestGetPipelineStepRun_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -386,6 +398,7 @@ func TestGetPipelineStepRun_NotFound(t *testing.T) {
 }
 
 func TestIncrementStepRunAttempt_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -397,6 +410,7 @@ func TestIncrementStepRunAttempt_NotFound(t *testing.T) {
 }
 
 func TestGetStepRunByPipelineRunAndRef_LookupAndNotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

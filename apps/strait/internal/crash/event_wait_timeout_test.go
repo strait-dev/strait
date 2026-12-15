@@ -69,6 +69,7 @@ func TestEventWaitTimeoutAcrossCrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(4*time.Minute))
 	defer cancel()
 	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
+	watchPipelines(t, s)
 	worker := s.Process("engine-1")
 	point := crashpoint.TimersBeforeWaitedRunTimeout
 

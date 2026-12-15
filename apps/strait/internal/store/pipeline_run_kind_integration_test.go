@@ -17,6 +17,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
+	"strait/internal/testutil/tracelog/pipetrace"
 )
 
 // kindProject is a project with one pipeline that has an undo setting, and a job run beside its
@@ -57,6 +58,7 @@ func sqlState(err error) string {
 // DB-023: a pipeline run is a row of runs, held to its project like any other. A session of one
 // project cannot read, add, change, remove or lock a pipeline run of another.
 func TestPipelineRunsAreIsolatedByProjectForTheApplicationRole(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -126,6 +128,7 @@ func TestPipelineRunsAreIsolatedByProjectForTheApplicationRole(t *testing.T) {
 
 // RUNS-014: a pipeline run takes no place, work or row that belongs to the runs a worker does.
 func TestPipelineRunIsNoWorkForTheQueue(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -173,6 +176,7 @@ func TestPipelineRunIsNoWorkForTheQueue(t *testing.T) {
 
 // PIPE-160: the undo setting of a run is the one of the version it was made from.
 func TestFailedPipelineRunIsUndoneAsItsVersionSays(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -196,6 +200,7 @@ func TestFailedPipelineRunIsUndoneAsItsVersionSays(t *testing.T) {
 
 // PIPE-027: a pipeline that is being deleted takes no new run, though runs has no foreign key to it.
 func TestPipelineRunIsRefusedForADeletedPipeline(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -226,13 +231,14 @@ func TestPipelineRunIsRefusedForADeletedPipeline(t *testing.T) {
 
 // DB-079, DB-078, RUNS-255: the sweeps that take both kinds of runs take each once, and none takes one that another keeps.
 func TestSweepsSeeEachPipelineRunOnce(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
+	// exec writes the state a sweep starts from: the setup of the test, not a move of the code.
 	exec := func(t *testing.T, query string, args ...any) {
 		t.Helper()
-		_, err := testDB.Pool.Exec(ctx, query, args...)
-		require.NoError(t, err)
+		pipetrace.Fixture(t, testDB.Pool, query, args...)
 	}
 	count := func(t *testing.T, query string, args ...any) (n int) {
 		t.Helper()

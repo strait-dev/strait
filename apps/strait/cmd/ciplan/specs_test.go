@@ -97,6 +97,6 @@ func TestTheModelsRunWithTheCodeTheyName(t *testing.T) {
 		t.Parallel()
 		job := jobBlocks(t, repoFile(t, ".github/workflows/specs.yml"))[specsJob]
 		assert.Contains(t, job, "run: ./scripts/check-specs.sh\n")
-		assert.Contains(t, job, "go test -count=1 -tags=integration,longtest -run='^TestConform_'")
+		assert.Contains(t, job, "go test -count=1 -tags=integration -run='^TestConform_'")
 	})
 }
