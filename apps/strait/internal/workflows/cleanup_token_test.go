@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +98,7 @@ func TestCheckCleanupSave(t *testing.T) {
 // parentStepStore answers a read of the parent's journal with the caller and cursor it was asked for.
 type parentStepStore struct {
 	fakeStepStore
+
 	callers []Caller
 	afters  []string
 }
@@ -163,5 +163,5 @@ func TestStepRoutes_ReadParentPages(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	body, err := io.ReadAll(rec.Body)
 	require.NoError(t, err)
-	assert.False(t, strings.Contains(string(body), "steps"))
+	assert.NotContains(t, string(body), "steps")
 }

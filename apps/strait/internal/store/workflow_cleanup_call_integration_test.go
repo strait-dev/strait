@@ -4,7 +4,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -55,14 +54,14 @@ func TestConform_CleanupCallSavesNoNewStep(t *testing.T) {
 	assert.Equal(t, first.Steps[1], rest.Steps[0])
 	_, err = saver.ReadParentSteps(ctx, workflows.Caller{RunID: run.id, ProjectID: run.project, Claim: run.claim}, "")
 	var refusal *workflows.ProtocolError
-	require.True(t, errors.As(err, &refusal), "a call that is no cleanup call does not read a parent")
+	require.ErrorAs(t, err, &refusal, "a call that is no cleanup call does not read a parent")
 	assert.Equal(t, workflows.CodeForbidden, refusal.Code)
 
 	// A step of the parent is not saved in the cleanup run.
 	_, err = saver.Save(ctx, caller, &workflows.SaveRequest{Steps: []workflows.StepWrite{
 		{Name: "ship", Type: string(domain.StepTypeRun), State: workflows.StepCompleted, Result: []byte(`1`)},
 	}})
-	require.True(t, errors.As(err, &refusal))
+	require.ErrorAs(t, err, &refusal)
 	assert.Equal(t, workflows.CodeBadRequest, refusal.Code)
 	var rows int
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM workflow_run_steps WHERE run_id = $1`, cleanupRun.id).Scan(&rows))

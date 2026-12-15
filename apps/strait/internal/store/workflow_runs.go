@@ -89,15 +89,8 @@ func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentI
 		}
 	}
 	run := target.newRun(projectID, in)
-	if in.IdempotencyKey != "" {
-		holder, err := claimWorkflowTriggerKey(ctx, q.db, projectID, target.workflowID, in.IdempotencyKey, run.ID)
-		if err != nil {
-			return nil, false, err
-		}
-		if holder != "" {
-			run, err := q.getWorkflowRun(ctx, projectID, "", holder)
-			return run, false, err
-		}
+	if holder, err := q.workflowTriggerKeyHolder(ctx, projectID, target.workflowID, in.IdempotencyKey, run.ID); err != nil || holder != nil {
+		return holder, false, err
 	}
 	if err := insertWorkflowRun(ctx, q.db, run, in.StartWithin, target.runTimeout); err != nil {
 		return nil, false, err
@@ -108,6 +101,19 @@ func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentI
 		}
 	}
 	return run, true, nil
+}
+
+// workflowTriggerKeyHolder claims the idempotency key of a trigger for runID, and returns the run that already holds
+// it, or nil when the key is new or the trigger has none.
+func (q *Queries) workflowTriggerKeyHolder(ctx context.Context, projectID, workflowID, key, runID string) (*domain.WorkflowRun, error) {
+	if key == "" {
+		return nil, nil //nolint:nilnil // No key holds no run; the caller tests for nil.
+	}
+	holder, err := claimWorkflowTriggerKey(ctx, q.db, projectID, workflowID, key, runID)
+	if err != nil || holder == "" {
+		return nil, err
+	}
+	return q.getWorkflowRun(ctx, projectID, "", holder)
 }
 
 // workflowForTrigger is what a trigger reads of a workflow and its current version.
