@@ -98,6 +98,7 @@ A call that would pass a limit returns `429`. A subscribe to a full event source
 - For a meter limit the response carries `Retry-After` in seconds until the period resets.
 - The call that reaches the limit is allowed. The next one is refused.
 - Lowering a limit below current usage keeps existing rows and refuses new ones.
+- `stored_events` counts the events a project keeps stored. Its message says why a new event is refused, and `GET /v1/events/storage` returns how many are stored, the limit, and whether new events are refused now.
 
 If the usage store cannot answer, a call that a hard limit guards returns `503` with code `service_degraded` and nothing is written. Retry with backoff.
 

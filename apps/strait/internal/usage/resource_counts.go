@@ -23,6 +23,9 @@ var resourceCountSQL = map[LimitKey]string{
 	LimitProjects: `SELECT COUNT(*) FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL`,
 	LimitEventTriggers: `SELECT COUNT(*) FROM run_waits
 		WHERE project_id = $1 AND status = 'waiting' AND source_type = 'job_run'`,
+	// The statements that insert and delete events keep this count (migration project_event_counts), so a send
+	// does not count up to a million rows.
+	LimitStoredEvents: `SELECT COALESCE(sum(stored), 0)::bigint FROM project_event_counts WHERE project_id = $1`,
 }
 
 // CountResource counts how many rows of a counted resource scopeID holds, with db. scopeID

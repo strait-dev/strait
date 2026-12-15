@@ -113,6 +113,7 @@ export const queryKeys = createQueryKeyStore({
   events: {
     list: (search?: ListEventsSearch) => [{ search }],
     detail: (id: string) => [id],
+    storage: null,
   },
 
   approvals: {

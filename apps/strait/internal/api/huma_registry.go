@@ -1568,7 +1568,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Events --
 	RegisterTypedOp(api, OpMeta{
 		ID: "dispatch-event", Method: http.MethodPost, Path: "/v1/events/dispatch",
-		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
+		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and nothing is stored or started.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
 	// A 503 for a failed target has the body of a 200, not of an error.
@@ -1594,6 +1594,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleGetEventTriggerStats)
 
 	RegisterTypedOp(api, OpMeta{
+		ID: "get-event-storage", Method: http.MethodGet, Path: "/v1/events/storage",
+		Summary: "Get event storage", Description: "Returns how many events the project keeps stored and its stored_events limit. At the limit, every route that stores an event answers 429 with code limit_exceeded and kind stored_events until older events are deleted: an event is deleted once it is past the event retention and no open run may still take it.",
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 501, 503},
+	}, s.handleGetEventStorage)
+
+	RegisterTypedOp(api, OpMeta{
 		ID: "purge-event-triggers", Method: http.MethodPost, Path: "/v1/events/purge",
 		Summary: "Purge event triggers", Description: "Purges completed or expired event triggers.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
@@ -1601,7 +1607,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event-by-prefix", Method: http.MethodPost, Path: "/v1/events/prefix/{prefix}/send",
-		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached.",
+		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. A project at its stored_events limit gets 429 and stores nothing.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 429, 500},
 	}, s.handleSendEventByPrefix)
 
@@ -1619,7 +1625,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event", Method: http.MethodPost, Path: "/v1/events/{eventKey}/send",
-		Summary: "Send an event", Description: "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits.",
+		Summary: "Send an event", Description: "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and the event is not stored.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
 	}, s.handleSendEvent)
 

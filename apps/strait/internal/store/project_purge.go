@@ -279,6 +279,8 @@ var purgeSteps = []purgeStep{
 	purgeOwned("workflow_cleanups"),
 	purgeRows("event_subscriptions", purgeOfSources),
 	purgeOwned("events"),
+	// After events, whose deletes write to it.
+	purgeOwned("project_event_counts"),
 	purgeOwned("event_sources"),
 
 	purgeOwned("timers"),
