@@ -356,7 +356,6 @@ type ServerDeps struct {
 	BudgetService        BudgetService         // Optional: cost budgets and held runs.
 	UsageReader          UsageReader           // Optional: per-project usage meters and limit standing.
 	ResourceLimit        ResourceLimit         // Optional: limit seam consulted before a counted resource is created.
-	EventStoreLimit      EventStoreLimit       // Optional: the stored_events limit of the routes that store an event.
 	RetentionLimit       RetentionLimit        // Optional: configured retention a project setting cannot exceed.
 	RunAdmission         queue.RunAdmission    // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
 	Approvals            ApprovalService       // Optional: approvals, their routes and settings. Without it those routes answer 503.
@@ -656,7 +655,10 @@ func (s *Server) setUsageDeps(deps ServerDeps) {
 	s.usageReader = deps.UsageReader
 	s.runAdmission = deps.RunAdmission
 	s.resourceLimit = deps.ResourceLimit
-	s.eventStoreLimit = deps.EventStoreLimit
+	// The stored_events limit comes with the resource limits: usage.Service is both.
+	if limit, ok := deps.ResourceLimit.(EventStoreLimit); ok {
+		s.eventStoreLimit = limit
+	}
 	s.retentionLimit = deps.RetentionLimit
 	s.anomalyService = deps.AnomalyService
 	s.priorityLimit = deps.PriorityLimit

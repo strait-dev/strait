@@ -205,14 +205,6 @@ func usageRunDaysLimit(rt *usageRuntime) func(projectID string) (int, bool) {
 	}
 }
 
-// usageEventStoreLimit returns the stored_events seam of the API, or nil without a usage runtime.
-func usageEventStoreLimit(rt *usageRuntime) api.EventStoreLimit {
-	if rt == nil {
-		return nil
-	}
-	return rt.svc
-}
-
 func usageResourceLimit(rt *usageRuntime) api.ResourceLimit {
 	if rt == nil {
 		return nil

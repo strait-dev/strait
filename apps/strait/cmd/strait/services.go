@@ -733,7 +733,6 @@ func startAPIServer(deps apiServerDeps) {
 		Encryptor:            deps.encryptor,
 		UsageReader:          usageReader(deps.usage),
 		ResourceLimit:        usageResourceLimit(deps.usage),
-		EventStoreLimit:      usageEventStoreLimit(deps.usage),
 		RetentionLimit:       usageRetentionLimit(deps.usage),
 		RunAdmission:         usageRunAdmission(deps.usage),
 		ProjectLimit:         usageProjectLimit(deps.usage),

@@ -47,7 +47,8 @@ type ResourceLimit interface {
 }
 
 // EventStoreLimit guards the routes that store an event: a project keeps at most its stored_events limit of them,
-// and a new event past it is refused with 429. It is implemented by usage.Service.
+// and a new event past it is refused with 429. It is implemented by usage.Service, and the server takes it from
+// ServerDeps.ResourceLimit when that value has it.
 type EventStoreLimit interface {
 	AdmitStoredEvents(ctx context.Context, tx usage.DBTX, projectID string) error
 	StoredEvents(ctx context.Context, tx usage.DBTX, projectID string) (usage.StoredEvents, error)

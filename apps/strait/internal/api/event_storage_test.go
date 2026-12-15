@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 
@@ -84,7 +83,7 @@ func TestStoredEventsLimit_SendRoutesAnswer429AtTheLimit(t *testing.T) {
 func assertStoredEventsRefusal(t *testing.T, err error) {
 	t.Helper()
 	var refusal *typedAPIError
-	require.True(t, errors.As(err, &refusal), "want a typed refusal, got %v", err)
+	require.ErrorAs(t, err, &refusal, "want a typed refusal")
 	assert.Equal(t, http.StatusTooManyRequests, refusal.status)
 	assert.Equal(t, ErrorCodeLimitExceeded, refusal.apiError.Code)
 	assert.Equal(t, string(usage.LimitStoredEvents), refusal.apiError.Kind)
