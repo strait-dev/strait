@@ -116,7 +116,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `Succeed` | `handleSuccessWithStats`, `completeRunWithWebhook`, `internal/worker` |
 | `FailLast` | `handleFailure`, `handleTimeout`, `internal/worker` |
 | `FailRetry` | `requeueRunForRetry`, `internal/worker/executor_retry.go`: one write sets the state, attempt and `next_retry_at` |
-| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun`. With `sdkScope`, `admitRunToken` refuses them on a workflow run (`workflowRunTokenScope`, `GetRunTokenState` reads `runs.kind`) |
+| `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun`. With the guard "sdkScope", `admitRunToken` refuses them on a workflow run (`workflowRunTokenScope`, `GetRunTokenState` reads `runs.kind`) |
 | `SdkWait`, `Wake` | `handleSDKWaitForEvent`, `handleSDKSpawn`; the event or child that moves the run back to `queued` |
 | `DeadlinePasses` | `TimerDriver.timeOutRuns`, `internal/pipelines/timers.go`, fired by the run's `run_deadline` timer |
 | `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go`. A beat of a workflow call whose lease a journal save renewed less than a third of it ago writes nothing: the lease is `fresh` already, which is what `Flush` leaves (`TestWorkflowCallBeat_SkipsALeaseRenewedInItsLastThird_RUNS092`) |

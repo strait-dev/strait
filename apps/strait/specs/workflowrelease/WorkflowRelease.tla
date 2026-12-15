@@ -2,7 +2,7 @@
 \* The release of the runs that the hold policy paused, when a registration brings their code version back:
 \* store.ReleaseHeldWorkflowRuns, which releases them in batches, each batch a transaction of its own. Several
 \* registrations of the version may release at once, and a process may die between two batches.
-EXTENDS Integers, FiniteSets
+EXTENDS Integers, FiniteSets, RunFSM
 
 CONSTANTS
   Runs,          \* the runs pinned to the version
@@ -85,4 +85,6 @@ NoHeldAfterRelease == (\E g \in Regs : pc[g] = "done") => Held = {}
 PersonPauseStays == \A r \in Runs : pausedBy[r] = "person" => state[r] = "paused"
 \* Every held run is released, unless every registration died.
 Drains == <>(Held = {} \/ \A g \in Regs : pc[g] = "killed")
+\* Every step of a run's state is a move of a code-first run (internal/domain/run_kind_state.go).
+RunMovesLegal == [][\A r \in Runs : CodeFirstStep(state[r], state'[r])]_vars
 =============================================================================
