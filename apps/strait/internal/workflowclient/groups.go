@@ -89,36 +89,38 @@ func (c *Context) All(name string, branches []Branch, opts ...GroupOption) ([]Se
 	for _, opt := range opts {
 		opt(&o)
 	}
-	g, row, err := c.runGroup(typeAll, name, branches, o)
+	end, err := c.runGroup(typeAll, name, branches, o)
 	switch {
 	case err != nil:
 		return nil, err
-	case row != nil:
-		return nil, errorFromBody(row.Error, row.id().key())
-	case g.decideErr != nil:
-		return nil, g.decideErr
-	case g.decided != nil:
-		return nil, errorFromBody(g.decided.Error, g.id.key())
+	case end.saved != nil:
+		return nil, errorFromBody(end.saved.Error, end.saved.id().key())
+	case end.decideErr != nil:
+		return nil, end.decideErr
+	case end.decided != nil:
+		return nil, errorFromBody(end.decided.Error, end.id.key())
 	}
-	if err := strongestControl(g.results); err != nil {
+	if err := strongestControl(end.results); err != nil {
 		return nil, err
 	}
-	return g.results, nil
+	return end.results, nil
 }
 
 // Race runs the branches together. The first branch that ends decides, with its value or its
 // error; that end is saved before the code sees it. The other branches are told to stop.
 func (c *Context) Race(name string, branches []Branch) (string, jsontext.Value, error) {
-	g, row, err := c.runGroup(typeRace, name, branches, groupOptions{})
-	switch {
-	case err != nil:
+	end, err := c.runGroup(typeRace, name, branches, groupOptions{})
+	if err != nil {
 		return "", nil, err
-	case row == nil && g.decideErr != nil:
-		return "", nil, g.decideErr
-	case row == nil && g.decided != nil:
-		row = g.decided
+	}
+	row := end.saved
+	switch {
+	case row == nil && end.decideErr != nil:
+		return "", nil, end.decideErr
+	case row == nil && end.decided != nil:
+		row = end.decided
 	case row == nil:
-		if err := strongestControl(g.results); err != nil {
+		if err := strongestControl(end.results); err != nil {
 			return "", nil, err
 		}
 		return "", nil, errSuspend
@@ -137,26 +139,37 @@ func strongestControl(results []Settled) error {
 	return strongest
 }
 
+// groupEnd is how a group ended. saved is the decided row of the journal, when it had one: then the
+// branches were not entered and the other fields are empty. Otherwise decided or decideErr is what
+// the decider wrote, and results is how each branch ended, in item order.
+type groupEnd struct {
+	id        stepID
+	saved     *Row
+	decided   *Row
+	decideErr error
+	results   []Settled
+}
+
 // runGroup returns the decided row of the group if the journal has one: then the branches are not
 // entered. Otherwise it runs them and returns when the group is decided or all branches ended.
-func (c *Context) runGroup(kind, name string, branches []Branch, o groupOptions) (*groupRun, *Row, error) {
+func (c *Context) runGroup(kind, name string, branches []Branch, o groupOptions) (groupEnd, error) {
 	cs := c.cs
 	if err := c.checkGroup(name, branches); err != nil {
-		return nil, nil, err
+		return groupEnd{}, err
 	}
 	id := c.next(name)
 	row, err := cs.lookup(id, kind)
 	if err != nil {
-		return nil, nil, err
+		return groupEnd{}, err
 	}
 	if row != nil && row.final() {
 		cs.markGroupMet(id)
-		return nil, row, nil
+		return groupEnd{id: id, saved: row}, nil
 	}
 	prefix := id.groupPath()
 	for _, branch := range branches {
 		if !validBranch(prefix + escapePath(branch.Label)) {
-			return nil, nil, invalidStep("the branch path of %q is longer than %d bytes", branch.Label, maxBranchBytes)
+			return groupEnd{}, invalidStep("the branch path of %q is longer than %d bytes", branch.Label, maxBranchBytes)
 		}
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
@@ -181,7 +194,7 @@ func (c *Context) runGroup(kind, name string, branches []Branch, o groupOptions)
 		})
 	}
 	<-g.done
-	return g, nil, nil
+	return groupEnd{id: g.id, decided: g.decided, decideErr: g.decideErr, results: g.results}, nil
 }
 
 // children makes the Context of each branch. A branch of a group with a limit holds a place of the

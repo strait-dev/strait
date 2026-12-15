@@ -19,7 +19,8 @@
       "!**/_generated",
       "!**/routeTree.gen.ts",
       "!apps/app/src/lib/api/schema.d.ts",
-      "!apps/docs/api-reference/openapi.json"
+      "!apps/docs/api-reference/openapi.json",
+      "!apps/strait/internal/api/audit_schema_generated.json"
     ]
   },
   "css": {

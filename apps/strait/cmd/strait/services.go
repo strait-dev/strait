@@ -1701,17 +1701,21 @@ type budgetAdmission struct {
 }
 
 func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (func(), error) {
-	if run == nil || run.NoCostBudget || (job == nil && run.Kind != domain.RunKindWorkflow) {
+	if run == nil || run.NoCostBudget {
 		// A claim that found no budget of the run's project, organization or job left nothing to
 		// read or reserve.
 		return nil, nil //nolint:nilnil // nothing was reserved, so there is nothing to release
 	}
 	claim := usage.RunClaim{RunID: run.ID, Generation: run.ClaimGeneration, State: run.Status}
-	if run.Kind == domain.RunKindWorkflow {
-		// One call of a workflow run, whose definition is its workflow: it has no job budget.
+	switch {
+	case run.Kind == domain.RunKindWorkflow:
+		// One call of a workflow run, whose definition is its workflow: it has no job, so its project and
+		// budget scope come from the run, and it has no job budget.
 		claim.ProjectID, claim.WorkflowID = run.ProjectID, run.JobID
-	} else {
+	case job != nil:
 		claim.ProjectID, claim.JobID = job.ProjectID, job.ID
+	default:
+		return nil, nil //nolint:nilnil // a job run with no job has no budget to read, so nothing was reserved
 	}
 	err := b.budgets.Admit(ctx, claim)
 	switch {

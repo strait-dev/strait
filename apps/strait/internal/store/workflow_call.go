@@ -154,7 +154,9 @@ type WorkflowCallMove struct {
 	// NextAttempt counts the call against the run: the run goes on with the next attempt.
 	NextAttempt bool
 	// DueAt makes a queued run due later.
-	DueAt     *time.Time
+	DueAt *time.Time
+	// DueIn makes a queued run due this long after now, by the database clock. DueAt wins when both are set.
+	DueIn     time.Duration
 	Result    json.RawMessage
 	ResultRef *domain.ValueRef
 	Error     string
@@ -391,8 +393,11 @@ func (q *Queries) moveWorkflowCall(ctx context.Context, scope ProjectScope, end 
 	if move.NextAttempt {
 		fields[fieldAttempt] = state.Attempt + 1
 	}
-	if move.DueAt != nil {
+	switch {
+	case move.DueAt != nil:
 		fields[fieldNextRetryAt] = *move.DueAt
+	case move.DueIn > 0:
+		fields[fieldNextRetryAt] = move.DueIn
 	}
 	if move.Result != nil {
 		fields[fieldResult] = move.Result

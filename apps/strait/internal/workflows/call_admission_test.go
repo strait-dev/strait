@@ -35,14 +35,13 @@ func (s *uncalledStore) EndWorkflowCall(_ context.Context, _ store.ProjectScope,
 }
 
 // A claim that its cost budget refused, or whose admission could not be decided, ends with no call and no charge:
-// refused, the run fails non_retryable as a job run a budget blocks; undecided, it is queued again at the given
-// time. A claim the run has moved past is left alone (specs/budgets, WorkflowAdmits).
+// refused, the run fails non_retryable as a job run a budget blocks; undecided, it is queued again after the given
+// delay. A claim the run has moved past is left alone (specs/budgets, WorkflowAdmits).
 func TestEndUncalledClaimsChargeNothing(t *testing.T) {
 	t.Parallel()
 	running := store.WorkflowCallRun{
 		RunID: "run-1", ProjectID: "00000000-0000-0000-0000-000000000001", State: domain.RunStateRunning, Attempt: 1, Claim: 3,
 	}
-	due := time.Now().Add(time.Minute)
 
 	db := &uncalledStore{run: running}
 	engine := newLifecycleEngine(t, db)
@@ -50,11 +49,11 @@ func TestEndUncalledClaimsChargeNothing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.RunStateFailed, move.To)
 	assert.Equal(t, domain.FailureReasonNonRetryable, move.Reason)
-	move, err = engine.DeferCall(t.Context(), "run-1", 3, due)
+	move, err = engine.DeferCall(t.Context(), "run-1", 3, time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, domain.RunStateQueued, move.To)
-	require.NotNil(t, move.DueAt)
-	assert.Equal(t, due, *move.DueAt)
+	assert.Nil(t, move.DueAt, "the delay goes to the store, which adds it to the database clock")
+	assert.Equal(t, time.Minute, move.DueIn)
 	require.Len(t, db.ends, 2)
 	for _, end := range db.ends {
 		assert.Nil(t, end.Charge, "a claim that made no call is charged nothing")

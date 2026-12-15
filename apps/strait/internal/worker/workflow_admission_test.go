@@ -33,7 +33,7 @@ type endingWorkflowCaller struct {
 	recordingWorkflowCaller
 
 	refused []int64
-	dueAt   []time.Time
+	delays  []time.Duration
 }
 
 func (c *endingWorkflowCaller) RefuseCall(_ context.Context, _ string, claim int64, _ string) (orcstore.WorkflowCallMove, error) {
@@ -41,8 +41,8 @@ func (c *endingWorkflowCaller) RefuseCall(_ context.Context, _ string, claim int
 	return orcstore.WorkflowCallMove{To: domain.RunStateFailed}, nil
 }
 
-func (c *endingWorkflowCaller) DeferCall(_ context.Context, _ string, _ int64, dueAt time.Time) (orcstore.WorkflowCallMove, error) {
-	c.dueAt = append(c.dueAt, dueAt)
+func (c *endingWorkflowCaller) DeferCall(_ context.Context, _ string, _ int64, delay time.Duration) (orcstore.WorkflowCallMove, error) {
+	c.delays = append(c.delays, delay)
 	return orcstore.WorkflowCallMove{To: domain.RunStateQueued}, nil
 }
 
@@ -75,7 +75,6 @@ func TestAdmitWorkflowCallHoldsTheLimitsOfAJobRun(t *testing.T) {
 			caller := &endingWorkflowCaller{}
 			exec.SetWorkflowCaller(caller)
 
-			before := time.Now()
 			release, call := exec.admitWorkflowCall(t.Context(), run)
 			assert.Equal(t, tt.call, call)
 			require.Equal(t, []*domain.Job{nil}, admission.jobs, "a workflow run is admitted with no job")
@@ -84,9 +83,9 @@ func TestAdmitWorkflowCallHoldsTheLimitsOfAJobRun(t *testing.T) {
 			}
 			assert.Equal(t, btoi(tt.call), admission.released, "an admitted call releases what it reserved")
 			assert.Equal(t, tt.refused, caller.refused)
-			require.Len(t, caller.dueAt, tt.deferred)
-			for _, due := range caller.dueAt {
-				assert.False(t, due.Before(before.Add(admissionRetryDelay)), "a run whose limits were unread is queued later")
+			require.Len(t, caller.delays, tt.deferred)
+			for _, delay := range caller.delays {
+				assert.Equal(t, admissionRetryDelay, delay, "a run whose limits were unread is queued later, by the database clock")
 			}
 		})
 	}

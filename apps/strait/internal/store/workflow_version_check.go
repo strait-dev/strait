@@ -80,10 +80,10 @@ func (q *Queries) applyWorkflowVersionGone(ctx context.Context, end WorkflowCall
 	}
 	switch {
 	case gone.Hold:
-		move.DueAt = nil
+		move.DueAt, move.DueIn = nil, 0
 	case pinned:
 		// The named version answers: call it at once, and the check of the journal protects the run.
-		move.DueAt = nil
+		move.DueAt, move.DueIn = nil, 0
 	case gone.DueAt != nil:
 		move.DueAt = new(gone.DueAt(int(count)))
 	}

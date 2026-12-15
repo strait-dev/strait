@@ -38,11 +38,6 @@ const (
 	TimerWorkflowCancelChildren TimerKind = "workflow_cancel_children"
 )
 
-// WorkflowTimerKinds are the timer kinds of workflow waits.
-func WorkflowTimerKinds() []TimerKind {
-	return []TimerKind{TimerWorkflowWait, TimerWorkflowEvent, TimerWorkflowInvoke, TimerWorkflowChild, TimerWorkflowCancelChildren}
-}
-
 // The kinds and states of a workflow wait.
 const (
 	WorkflowWaitSleep  = "sleep"

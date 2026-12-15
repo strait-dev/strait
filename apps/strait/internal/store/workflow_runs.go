@@ -70,6 +70,10 @@ func (q *Queries) TriggerWorkflow(ctx context.Context, scope TenantScope, in *Wo
 	if err != nil {
 		return nil, false, fmt.Errorf("trigger workflow: %w", err)
 	}
+	if run == nil {
+		// The transaction returns the run it wrote or the run the key holds whenever it succeeds.
+		return nil, false, errors.New("trigger workflow: the transaction returned no run")
+	}
 	return run, fresh, nil
 }
 

@@ -238,6 +238,10 @@ var operatorEndpoints = map[string]string{
 	"internal/notification/email_resend.go": "the Resend API base URL is operator configuration",
 	"internal/pipelines/test_suites.go":     "a mocked endpoint: its transport answers from memory and opens no connection",
 	"internal/telemetry/sentry.go":          "the Sentry DSN is operator configuration",
+	// The workflow client runs on customer infrastructure and may import only internal/crypto
+	// (internal/depguardcheck). It calls the one API address its Options name, never one from a call,
+	// and a self-hosted API is often a private or loopback address the guard would refuse.
+	"internal/workflowclient/serve.go": "the Strait API address is customer configuration of the SDK, never one from a call",
 }
 
 // unsweptDirs are the guard itself and the suites that call servers they start.

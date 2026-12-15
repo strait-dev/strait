@@ -285,10 +285,10 @@ func (e *Engine) RefuseCall(ctx context.Context, runID string, claim int64, reas
 	})
 }
 
-// DeferCall gives back the claim of a run whose admission could not be decided: the run is queued again, due at
-// dueAt, and spends no attempt.
-func (e *Engine) DeferCall(ctx context.Context, runID string, claim int64, dueAt time.Time) (store.WorkflowCallMove, error) {
-	return e.endUncalled(ctx, runID, claim, store.WorkflowCallMove{To: domain.RunStateQueued, DueAt: &dueAt})
+// DeferCall gives back the claim of a run whose admission could not be decided: the run is queued again, due
+// delay after now by the database clock, and spends no attempt.
+func (e *Engine) DeferCall(ctx context.Context, runID string, claim int64, delay time.Duration) (store.WorkflowCallMove, error) {
+	return e.endUncalled(ctx, runID, claim, store.WorkflowCallMove{To: domain.RunStateQueued, DueIn: delay})
 }
 
 // CheckLimits returns the move that ends a run no call can run: a chain of invokes deeper than MaxInvokeDepth, or

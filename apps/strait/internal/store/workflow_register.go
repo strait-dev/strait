@@ -99,7 +99,7 @@ type WorkflowsRegistered struct {
 //
 // Registrations of one workflow wait for each other. All of them lock workflows by slug first and the
 // endpoint after, so none waits in a circle.
-func (q *Queries) RegisterWorkflows(ctx context.Context, scope TenantScope, reg *WorkflowRegistration) (*WorkflowsRegistered, error) {
+func (q *Queries) RegisterWorkflows(ctx context.Context, scope TenantScope, reg *WorkflowRegistration) (WorkflowsRegistered, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RegisterWorkflows")
 	defer span.End()
 
@@ -107,26 +107,26 @@ func (q *Queries) RegisterWorkflows(ctx context.Context, scope TenantScope, reg 
 	// lock nothing.
 	known, complete, err := q.GetRegisteredWorkflows(ctx, scope, reg)
 	if err != nil {
-		return nil, err
+		return WorkflowsRegistered{}, err
 	}
 	if complete {
-		q.releaseHeldAfterRegistration(ctx, registrationProject(scope), known)
+		q.releaseHeldAfterRegistration(ctx, registrationProject(scope), known.Workflows)
 		return known, nil
 	}
 
 	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return nil, fmt.Errorf("register workflows: %w", err)
+		return WorkflowsRegistered{}, fmt.Errorf("register workflows: %w", err)
 	}
-	var out *WorkflowsRegistered
+	var out WorkflowsRegistered
 	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
 		out, err = tq.registerWorkflowsTx(ctx, projectID, environmentID, reg)
 		return err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("register workflows: %w", err)
+		return WorkflowsRegistered{}, fmt.Errorf("register workflows: %w", err)
 	}
-	q.releaseHeldAfterRegistration(ctx, registrationProject(scope), out)
+	q.releaseHeldAfterRegistration(ctx, registrationProject(scope), out.Workflows)
 	return out, nil
 }
 
@@ -140,13 +140,13 @@ func registrationProject(scope TenantScope) ProjectScope {
 // for each version the registration names: the version answers again. It runs after the registration committed
 // and does not fail it, since the answer may carry a signing secret that is shown once; a release that fails is
 // logged, and the next registration, which repeats this one, releases the runs.
-func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, project ProjectScope, out *WorkflowsRegistered) {
-	for i := range out.Workflows {
-		if out.Workflows[i].VersionID == "" {
+func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, project ProjectScope, workflows []RegisteredWorkflow) {
+	for i := range workflows {
+		if workflows[i].VersionID == "" {
 			continue
 		}
-		if _, err := q.ReleaseHeldWorkflowRuns(ctx, project, out.Workflows[i].VersionID); err != nil {
-			slog.WarnContext(ctx, "release held workflow runs", "version_id", out.Workflows[i].VersionID, "error", err)
+		if _, err := q.ReleaseHeldWorkflowRuns(ctx, project, workflows[i].VersionID); err != nil {
+			slog.WarnContext(ctx, "release held workflow runs", "version_id", workflows[i].VersionID, "error", err)
 		}
 	}
 }
@@ -154,17 +154,17 @@ func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, project Proj
 // GetRegisteredWorkflows reads what Strait knows of a registration. Each entry of Workflows has a
 // VersionID when the code version is registered with the definition of the registration. complete reports
 // that registering it would change nothing.
-func (q *Queries) GetRegisteredWorkflows(ctx context.Context, scope TenantScope, reg *WorkflowRegistration) (out *WorkflowsRegistered, complete bool, err error) {
+func (q *Queries) GetRegisteredWorkflows(ctx context.Context, scope TenantScope, reg *WorkflowRegistration) (out WorkflowsRegistered, complete bool, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRegisteredWorkflows")
 	defer span.End()
 
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
-		return nil, false, fmt.Errorf("read registered workflows: %w", err)
+		return WorkflowsRegistered{}, false, fmt.Errorf("read registered workflows: %w", err)
 	}
 	stored, err := q.getStoredRegistrations(ctx, projectID, environmentID, reg)
 	if err != nil {
-		return nil, false, err
+		return WorkflowsRegistered{}, false, err
 	}
 	out, complete = matchStoredRegistrations(reg, stored)
 	if !complete || reg.URL == "" {
@@ -172,11 +172,11 @@ func (q *Queries) GetRegisteredWorkflows(ctx context.Context, scope TenantScope,
 	}
 	endpoint, err := q.getWorkflowEndpoint(ctx, projectID, environmentID, reg.URL, "")
 	if err != nil {
-		return nil, false, err
+		return WorkflowsRegistered{}, false, err
 	}
 	signs, err := hasWorkflowSecret(q.secretEncryptionKeyCandidates(), projectID, endpoint, reg.SigningSecret)
 	if err != nil {
-		return nil, false, err
+		return WorkflowsRegistered{}, false, err
 	}
 	out.EndpointID = endpoint.id
 	return out, signs, nil
@@ -184,8 +184,8 @@ func (q *Queries) GetRegisteredWorkflows(ctx context.Context, scope TenantScope,
 
 // matchStoredRegistrations fills what is known of each workflow of reg. complete reports that every
 // one is registered with its definition, where the registration would leave it.
-func matchStoredRegistrations(reg *WorkflowRegistration, stored []storedRegistration) (*WorkflowsRegistered, bool) {
-	out := &WorkflowsRegistered{Workflows: make([]RegisteredWorkflow, len(reg.Workflows))}
+func matchStoredRegistrations(reg *WorkflowRegistration, stored []storedRegistration) (WorkflowsRegistered, bool) {
+	out := WorkflowsRegistered{Workflows: make([]RegisteredWorkflow, len(reg.Workflows))}
 	complete := true
 	for i := range reg.Workflows {
 		w, s := &reg.Workflows[i], &stored[i]
@@ -276,32 +276,35 @@ func exactEnvironment(args *sqlArgs, column, environmentID string) string {
 	return column + " = " + args.add(environmentID)
 }
 
-func (q *Queries) registerWorkflowsTx(ctx context.Context, projectID, environmentID string, reg *WorkflowRegistration) (*WorkflowsRegistered, error) {
+func (q *Queries) registerWorkflowsTx(ctx context.Context, projectID, environmentID string, reg *WorkflowRegistration) (WorkflowsRegistered, error) {
 	if err := q.lockWorkflowsForRegistration(ctx, projectID, environmentID, reg); err != nil {
-		return nil, err
+		return WorkflowsRegistered{}, err
 	}
 	// Read again under the locks: an earlier registration may have committed while this one waited.
 	stored, err := q.getStoredRegistrations(ctx, projectID, environmentID, reg)
 	if err != nil {
-		return nil, err
+		return WorkflowsRegistered{}, err
 	}
 	if err := refuseStoredRegistrations(reg, stored); err != nil {
-		return nil, err
+		return WorkflowsRegistered{}, err
 	}
 
 	out := &WorkflowsRegistered{Workflows: make([]RegisteredWorkflow, len(reg.Workflows))}
 	if reg.URL != "" {
 		if err := q.registerWorkflowEndpoint(ctx, projectID, environmentID, reg, out); err != nil {
-			return nil, err
+			return WorkflowsRegistered{}, err
 		}
 	}
 	if err := q.insertWorkflowVersions(ctx, projectID, environmentID, reg, stored, out); err != nil {
-		return nil, err
+		return WorkflowsRegistered{}, err
 	}
 	if err := q.moveWorkflowVersions(ctx, projectID, reg, out); err != nil {
-		return nil, err
+		return WorkflowsRegistered{}, err
 	}
-	return out, q.setCurrentWorkflowVersions(ctx, projectID, out)
+	if err := q.setCurrentWorkflowVersions(ctx, projectID, out); err != nil {
+		return WorkflowsRegistered{}, err
+	}
+	return *out, nil
 }
 
 // refuseStoredRegistrations returns the refusal of the first workflow of reg that the stored rows do not

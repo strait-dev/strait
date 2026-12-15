@@ -264,8 +264,8 @@ func (q *Queries) SaveWorkflowSteps(ctx context.Context, saves []WorkflowSave) (
 // workflowSaveRounds splits the saves, by index, into rounds in which no step occurs twice. Most groups are one
 // round: only a save sent again while its first send is in the group repeats a step.
 func workflowSaveRounds(saves []WorkflowSave) [][]int {
-	var rounds [][]int
-	var seen []map[workflowStepOf]bool
+	rounds := make([][]int, 0, 1)
+	seen := make([]map[workflowStepOf]bool, 0, 1)
 	for i := range saves {
 		save := &saves[i]
 		blockedBy, marks := workflowRoundMarks(save)
@@ -275,10 +275,11 @@ func workflowSaveRounds(saves []WorkflowSave) [][]int {
 		})
 		if r < 0 {
 			r = len(rounds)
-			rounds = append(rounds, nil)
+			rounds = append(rounds, []int{i})
 			seen = append(seen, make(map[workflowStepOf]bool, len(save.Steps)))
+		} else {
+			rounds[r] = append(rounds[r], i)
 		}
-		rounds[r] = append(rounds[r], i)
 		for k := range save.Steps {
 			seen[r][stepKey(&save.Steps[k])] = true
 		}
