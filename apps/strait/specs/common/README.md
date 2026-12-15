@@ -79,8 +79,7 @@ statements. It fails when a statement ends a wait without `status = 'waiting'` o
 `state = 'pending'` in its `WHERE`, when a statement sets a state from a parameter that is not listed in the test
 with what it may set, and when the moves of the statements and of the module differ in either direction. The
 statements are found by text, so one built in pieces across Go functions can escape it: list such a statement by
-hand. `store.Queries.UpdateEventTriggerStatus` moves a wait without the guard and is listed as having no caller
-outside tests.
+hand. No statement moves a wait without the guard today.
 
 ## The failure-reason rule
 

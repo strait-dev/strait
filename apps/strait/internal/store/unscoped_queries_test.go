@@ -163,7 +163,7 @@ var unscopedStatements = map[string][]string{
 		"ResetWorkerTaskFinalizingToResultReceived", "ResolveStepRuns", "ResumeFromReceivedWait",
 		"RetryStepAdvances", "ScheduleRetry", "SkipStepRunsByRefs", "SnoozeRunWithLock", "StartStepRuns",
 		"SumRunCostMicrousd", "TakeTimers", "TimeOutEventWaits", "TouchAPIKeyLastUsed",
-		"TrimRecordChain", "UpdateEventTriggerNotifyStatus", "UpdateEventTriggerStatus",
+		"TrimRecordChain", "UpdateEventTriggerNotifyStatus",
 		"UpdateEventTriggerStatusFrom", "UpdateHeartbeat", "UpdateRunMetadata", "UpdateRunStatus",
 		"UpdateRunStatusForActiveRun", "UpdateRunStatusForActiveRunTrimmed", "UpdateRunStatusReturningOld",
 		"UpdateRunStatusTrimmed", "UpdateStepRunStatus", "UpdateStepRunStatusFrom", "UpdateWorkerTaskStatus",
