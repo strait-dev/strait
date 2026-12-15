@@ -407,6 +407,7 @@ func (s *Server) routes() chi.Router {
 			})
 		})
 
+		s.mountWorkflowReplayRoutes(r)
 		r.Route("/runs", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListRuns))
 			r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/dlq", TypedHandler(s, http.StatusOK, s.handleListDeadLetterRuns))

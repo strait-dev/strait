@@ -220,6 +220,7 @@ type Server struct {
 	pipelineEngine             PipelineTrigger
 	txPool                     store.TxBeginner
 	workflowSteps              WorkflowStepSaver
+	workflowReplays            WorkflowReplayer
 	values                     RunValues
 	largeTriggers              largeTriggerSlots
 	actorSyncer                ActorSyncer
@@ -367,6 +368,8 @@ type ServerDeps struct {
 	LogDrainAllowlist *httputil.PrivateAllowlist
 	// WorkflowSteps saves and reads the steps of workflow runs. Nil answers those routes with 503.
 	WorkflowSteps WorkflowStepSaver
+	// WorkflowReplays replays dead letters of workflow runs. Nil answers that route with 503.
+	WorkflowReplays WorkflowReplayer
 }
 
 // PoolStatter provides connection pool statistics for backpressure.
@@ -428,6 +431,7 @@ func NewServer(deps ServerDeps) *Server {
 		pipelineEngine:     deps.PipelineEngine,
 		txPool:             deps.TxPool,
 		workflowSteps:      deps.WorkflowSteps,
+		workflowReplays:    deps.WorkflowReplays,
 		values:             valuesOr(deps.Values),
 		actorSyncer:        deps.ActorSyncer,
 		validate:           newRequestValidator(),
