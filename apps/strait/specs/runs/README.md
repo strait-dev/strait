@@ -118,7 +118,7 @@ the release of runs held on dependencies is, in [depwait](../depwait/README.md).
 | `SdkComplete`, `SdkFail` | `handleSDKComplete`, `handleSDKFail`, `internal/api/sdk_terminal.go`; `runTokenAuth`, `internal/api/sdk.go`; `UpdateRunStatusForActiveRun` |
 | `SdkWait`, `Wake` | `handleSDKWaitForEvent`, `handleSDKSpawn`; the event or child that moves the run back to `queued` |
 | `DeadlinePasses` | `TimerDriver.timeOutRuns`, `internal/pipelines/timers.go`, fired by the run's `run_deadline` timer |
-| `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go` |
+| `Flush` | `HeartbeatManager.flush`, `internal/worker/heartbeat.go`; `runHeartbeatSQL`, `internal/store/run_moves.go`. A beat of a workflow call whose lease a journal save renewed less than a third of it ago writes nothing: the lease is `fresh` already, which is what `Flush` leaves (`TestWorkflowCallBeat_SkipsALeaseRenewedInItsLastThird_RUNS092`) |
 | `Age`, `Silence`, `Die`, `Recover` | environment: time, GC pauses, partitions, crashes |
 | `ReaperList` | `Queries.ListStaleRuns`, `internal/store/runs.go` |
 | `ReaperDecide`, `ReaperRequeue`, `ReaperCrash` | `reapStale`, `requeueStaleMove`, `crashStaleMoves`, `internal/scheduler/reaper.go`; `store.RunMove.Claim` and `.Silence` |

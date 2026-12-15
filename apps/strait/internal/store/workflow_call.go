@@ -212,15 +212,19 @@ a AS (
 SELECT r.state, r.ready_generation, r.attempt, r.max_attempts, COALESCE((SELECT a.pause_requested FROM a), false)
 FROM r`
 
-// workflowCallSavedSQL reads what the claim of the call saved and the rows of the journal the end asks about. It
-// is a statement of its own, after the locks: its snapshot holds every save that committed before the end took the
-// attempt, and a wait that resolved while the end waited for the run (specs/workflowcall, rule 3).
+// workflowCallSavedSQL reads what the claim of the call saved, the rows of the journal the end asks about and,
+// when $4 asks for it, the number of rows of the journal. It is a statement of its own, after the locks: its
+// snapshot holds every save that committed before the end took the attempt, and a wait that resolved while the
+// end waited for the run (specs/workflowcall, rule 3). The count is part of it so that the end of a completed call
+// costs no round trip of its own for it (BenchmarkWorkflowCallEnd).
 const workflowCallSavedSQL = `
-SELECT h.saved, h.last_saved, s.step_key, s.state, s.next_try_at
+SELECT h.saved, h.last_saved, h.journal_rows, s.step_key, s.state, s.next_try_at
 FROM (
 	SELECT EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = $1::uuid AND s.saved_claim = $2::bigint) AS saved,
 		COALESCE((SELECT max(p.attempt_number) FROM run_attempts p WHERE p.run_id = $1::uuid AND p.saved_steps), 0)
-			AS last_saved
+			AS last_saved,
+		CASE WHEN $4::boolean THEN (SELECT count(*) FROM workflow_run_steps c WHERE c.run_id = $1::uuid) ELSE 0 END
+			AS journal_rows
 ) h
 LEFT JOIN workflow_run_steps s ON s.run_id = $1::uuid AND s.step_key = ANY($3::uuid[])`
 
@@ -253,11 +257,6 @@ func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, p
 	state, err := q.lockWorkflowCall(ctx, projectID, end)
 	if err != nil {
 		return WorkflowCallMove{}, err
-	}
-	if end.CountRows && state.Held {
-		if state.Rows, err = q.countWorkflowJournal(ctx, end.RunID); err != nil {
-			return WorkflowCallMove{}, err
-		}
 	}
 	// A call whose claim is gone settles nothing: its reservation stops counting and expires (specs/budgets,
 	// WfCallLate).
@@ -334,22 +333,24 @@ func (q *Queries) lockWorkflowCall(ctx context.Context, projectID string, end Wo
 	if steps == nil {
 		steps = []uuid.UUID{}
 	}
-	rows, err := q.db.Query(ctx, workflowCallSavedSQL, end.RunID, end.Claim, steps)
+	// The journal is counted only for a call that still holds the run: no save of the call can add a row now.
+	rows, err := q.db.Query(ctx, workflowCallSavedSQL, end.RunID, end.Claim, steps, end.CountRows && state.Held)
 	if err != nil {
 		return WorkflowCallState{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			lastSaved int32
-			key       *uuid.UUID
-			stepState *string
-			nextTry   *time.Time
+			lastSaved   int32
+			journalRows int64
+			key         *uuid.UUID
+			stepState   *string
+			nextTry     *time.Time
 		)
-		if err := rows.Scan(&state.Saved, &lastSaved, &key, &stepState, &nextTry); err != nil {
+		if err := rows.Scan(&state.Saved, &lastSaved, &journalRows, &key, &stepState, &nextTry); err != nil {
 			return WorkflowCallState{}, err
 		}
-		state.LastSavedAttempt = int(lastSaved)
+		state.LastSavedAttempt, state.Rows = int(lastSaved), int(journalRows)
 		if key != nil && stepState != nil {
 			state.Steps[*key] = JournalStepState{State: *stepState, NextTry: nextTry}
 		}

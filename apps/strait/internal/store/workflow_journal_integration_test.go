@@ -38,7 +38,7 @@ func trace(t *testing.T) *wftrace.Recorder {
 }
 
 // record records one action of the model after the code that is that action committed.
-func record(t *testing.T, r *wftrace.Recorder, action string, params []any, changes ...wftrace.Change) {
+func record(t testing.TB, r *wftrace.Recorder, action string, params []any, changes ...wftrace.Change) {
 	t.Helper()
 	require.NoError(t, r.Record(action, params, changes...))
 }
@@ -60,7 +60,7 @@ type journalDB struct {
 	version  string
 }
 
-func newJournalDB(t *testing.T) *journalDB {
+func newJournalDB(t testing.TB) *journalDB {
 	t.Helper()
 	ctx := t.Context()
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "store-workflow-journal")
@@ -72,7 +72,7 @@ func newJournalDB(t *testing.T) *journalDB {
 	return j
 }
 
-func (j *journalDB) register(t *testing.T) (project, workflow, version string) {
+func (j *journalDB) register(t testing.TB) (project, workflow, version string) {
 	t.Helper()
 	ctx := t.Context()
 	project, workflow, version = newID(), newID(), newID()
@@ -92,7 +92,7 @@ func (j *journalDB) register(t *testing.T) (project, workflow, version string) {
 // running writes a workflow run that its first claim holds, with its open attempt, and returns its id and
 // claim. It stands for the claim of the queue (queue.pgQueClaimSQL), which internal/queue tests; r, when
 // given, records it as the model's Claim.
-func (j *journalDB) running(t *testing.T, project, workflow, version string, r *wftrace.Recorder) (string, int64) {
+func (j *journalDB) running(t testing.TB, project, workflow, version string, r *wftrace.Recorder) (string, int64) {
 	t.Helper()
 	id := newID()
 	_, err := j.Pool.Exec(t.Context(), `
