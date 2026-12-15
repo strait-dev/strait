@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -20,14 +21,16 @@ import (
 // in the code version of the run. The worker's TaskResult.workflow_outcome comes back as the outcome document of
 // an HTTP call, so it is read by ParseOutcome and ended by End, under the lock of the run, as an HTTP call is.
 
-const (
-	// noWorkerWait is how long a run waits for a worker that serves its workflow and code version when none
-	// does now. Asking again at once would get the same answer.
-	noWorkerWait = 2 * time.Second
-	// unsentWait is how long a run waits when its call reached no worker: those it was offered to were full or
-	// leaving, which may be read wrong again a moment later.
-	unsentWait = time.Second
-)
+// versionGoneAfter is how long no connected worker may have had a run's code version, while another version
+// of the workflow has been served for as long, before the run is answered version_gone (protocol, section 8).
+const versionGoneAfter = time.Minute
+
+// workerVersions is the read of what the workers of a project serve of a workflow. *store.Queries has it.
+type workerVersions interface {
+	ServedWorkflowVersions(ctx context.Context, scope store.ProjectScope, environmentID, workflow, codeVersion string, cutoff time.Time) (store.WorkflowServed, error)
+}
+
+var _ workerVersions = (*store.Queries)(nil)
 
 // workerCall makes one call of run on a worker and reads its answer. Every way it can fail becomes a CallEnd:
 // only the end of the call changes the run, and it is fenced by the claim, so a worker that saves after the
@@ -57,19 +60,38 @@ func (e *Engine) workerCall(ctx context.Context, scope store.ProjectScope, run *
 		EnvironmentID: run.EnvironmentID, Workflow: run.Workflow, CodeVersion: run.CodeVersion,
 		IdempotencyKey: run.IdempotencyKey, Timeout: timeout, MaxSteps: DefaultMaxSteps, Call: encoded,
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+		return WorkerAnswer(task)
+	case errors.Is(err, dispatch.ErrNoWorkerAvailable), errors.Is(err, dispatch.ErrCallNotSent):
+		// ErrNoWorkerForJob is an ErrNoWorkerAvailable too.
+		return CallEnd{Unserved: e.unserved(ctx, scope, run)}
+	default:
 		return workerCallFailure(ctx, err)
 	}
-	return WorkerAnswer(task)
+}
+
+// unserved says why a call reached no worker. A read that fails says only that it did not: the run then
+// waits as when the version may still come.
+func (e *Engine) unserved(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun) *Unserved {
+	versions, ok := e.db.(workerVersions)
+	if !ok {
+		return &Unserved{}
+	}
+	served, err := versions.ServedWorkflowVersions(ctx, scope, run.EnvironmentID, run.Workflow, run.CodeVersion, e.now().Add(-versionGoneAfter))
+	if err != nil {
+		slog.WarnContext(ctx, "workflow call: read the versions the workers serve", "run_id", run.RunID, "error", err)
+		return &Unserved{}
+	}
+	if served.Served || served.Seen || served.Other == "" {
+		return &Unserved{}
+	}
+	return &Unserved{Gone: true, Other: served.Other}
 }
 
 // workerCallFailure is the end of a call whose worker gave no answer.
 func workerCallFailure(ctx context.Context, err error) CallEnd {
 	switch {
-	case errors.Is(err, dispatch.ErrNoWorkerForJob):
-		return CallEnd{NotSent: noWorkerWait}
-	case errors.Is(err, dispatch.ErrNoWorkerAvailable), errors.Is(err, dispatch.ErrCallNotSent):
-		return CallEnd{NotSent: unsentWait}
 	case ctx.Err() != nil:
 		// The engine stops: the end is tried, and if it cannot be written the lease sweep hands the run on.
 		return CallEnd{Failure: ctx.Err(), FailureReason: domain.FailureReasonCrash}

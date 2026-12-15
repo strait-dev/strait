@@ -669,3 +669,59 @@ func (q *Queries) ListClaimedGatewayTasks(ctx context.Context, system SystemScop
 	}
 	return tasks, nil
 }
+
+// WorkflowServed is what the workers of a project serve of one workflow, as a run of one code version of it
+// asks: whether a connected worker serves that version, whether a worker that served it was seen since a
+// cutoff, and which other version connected workers have served since before it.
+type WorkflowServed struct {
+	// Served is true when a connected worker serves the version.
+	Served bool
+	// Seen is true when a worker that serves the version, connected or not, was seen after the cutoff.
+	Seen bool
+	// Any is true when a connected worker serves the workflow in some version.
+	Any bool
+	// Other is a version of the workflow a connected worker has served since before the cutoff: the current
+	// version of the workflow when one does, else the one served longest. Empty when there is none.
+	Other string
+}
+
+// workflowServedSQL reads the workers of a project that list a workflow. A worker of no environment serves
+// every one. A worker is connected while its row is active and its stream lease runs.
+const workflowServedSQL = `
+WITH listed AS (
+	SELECT w.code_version, w.last_seen_at,
+	       w.status = 'active' AND COALESCE(w.stream_lease_expires_at > now(), false) AS live,
+	       COALESCE(w.code_version_since, w.registered_at) AS since
+	FROM workers w
+	WHERE w.project_id = $1::uuid AND w.code_version IS NOT NULL AND $3::text = ANY(w.workflow_slugs)
+	  AND (w.environment_id IS NULL OR w.environment_id = NULLIF($2::text, '')::uuid)
+),
+current AS (
+	SELECT v.code_version FROM workflows f JOIN workflow_versions v ON v.id = f.current_version_id
+	WHERE f.project_id = $1::uuid AND f.slug = $3::text
+)
+SELECT COALESCE(bool_or(l.live AND l.code_version = $4::text), false),
+       COALESCE(bool_or(l.code_version = $4::text AND l.last_seen_at > $5::timestamptz), false),
+       COALESCE(bool_or(l.live), false),
+       COALESCE((array_agg(l.code_version ORDER BY l.code_version IS NOT DISTINCT FROM (SELECT code_version FROM current) DESC, l.since)
+                 FILTER (WHERE l.live AND l.code_version <> $4::text AND l.since <= $5::timestamptz))[1], '')
+FROM listed l`
+
+// ServedWorkflowVersions reads what the workers of the scope's project, in environmentID or in every
+// environment, serve of the workflow with the slug, for a run of codeVersion; cutoff is the start of the
+// time a version must have been served, or not served, to count.
+func (q *Queries) ServedWorkflowVersions(ctx context.Context, scope ProjectScope, environmentID, workflow, codeVersion string, cutoff time.Time) (WorkflowServed, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ServedWorkflowVersions")
+	defer span.End()
+
+	bound, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return WorkflowServed{}, fmt.Errorf("served workflow versions: %w", err)
+	}
+	var served WorkflowServed
+	if err := bound.db.QueryRow(ctx, workflowServedSQL, projectID, environmentID, workflow, codeVersion, cutoff).
+		Scan(&served.Served, &served.Seen, &served.Any, &served.Other); err != nil {
+		return WorkflowServed{}, fmt.Errorf("served workflow versions: %w", err)
+	}
+	return served, nil
+}

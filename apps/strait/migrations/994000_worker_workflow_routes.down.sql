@@ -179,5 +179,6 @@ END;
 $$;
 
 
+ALTER TABLE workers DROP COLUMN code_version_since;
 ALTER TABLE workers DROP COLUMN workflow_slugs;
 ALTER TABLE workers DROP COLUMN code_version;

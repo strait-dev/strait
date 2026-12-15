@@ -4,6 +4,10 @@
 -- process sends a workflow call only to a worker that lists the workflow in the code version of the run.
 ALTER TABLE workers ADD COLUMN code_version text;
 ALTER TABLE workers ADD COLUMN workflow_slugs text[] DEFAULT '{}'::text[] NOT NULL;
+-- code_version_since is when the worker started to serve its code version: a worker that connects again
+-- with another build keeps its row. A run whose version no worker has served for a minute, while another
+-- version has been served for as long, is answered version_gone (protocol, section 8).
+ALTER TABLE workers ADD COLUMN code_version_since timestamp with time zone;
 
 -- A workflow with max_concurrency or max_concurrency_per_key parks its runs as a job does, and a freed
 -- slot releases them the same way.

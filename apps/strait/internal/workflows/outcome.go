@@ -238,10 +238,17 @@ type CallEnd struct {
 	// Final is a move decided before the call was sent, for a run that breaks a limit no other call can meet. It
 	// is not counted as an empty call and not turned into a pause.
 	Final *store.WorkflowCallMove
-	// NotSent is set when the call reached no worker: none serves the workflow in the run's code version now,
-	// or each one it was offered to refused it. No code ran, so it is no empty call: the run is queued again on
-	// its attempt after this long, or paused when a pause was asked for.
-	NotSent time.Duration
+	// Unserved is set when the call reached no worker. No code ran, so it is no empty call.
+	Unserved *Unserved
+}
+
+// Unserved is why the call of a run on workers reached none of them.
+type Unserved struct {
+	// Gone says that no connected worker has had the run's code version for a minute while Other has been
+	// served for as long: the run is answered version_gone, naming Other. Otherwise the version may still
+	// come, or the workers that have it were busy, and the run waits 1 s doubling to 60 s.
+	Gone  bool
+	Other string
 }
 
 // steps returns the keys of the rows the end of the call looks at.
@@ -279,9 +286,8 @@ func (d decider) decide(state store.WorkflowCallState) store.WorkflowCallMove {
 	switch {
 	case d.end.Final != nil:
 		return *d.end.Final
-	case d.end.NotSent > 0:
-		due := d.now.Add(d.end.NotSent)
-		return d.pausable(state, store.WorkflowCallMove{To: domain.RunStateQueued, DueAt: &due})
+	case d.end.Unserved != nil:
+		return d.unserved(state, *d.end.Unserved)
 	case d.end.Outcome != nil:
 		return d.pausable(state, d.decideOutcome(state))
 	case d.end.Refusal != nil:

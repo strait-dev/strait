@@ -25,6 +25,14 @@ type workerCallStore struct {
 	fakeCallStore
 
 	state store.WorkflowCallState
+	// served is what ServedWorkflowVersions answers, and asked the cutoffs it was asked with.
+	served store.WorkflowServed
+	asked  []time.Time
+}
+
+func (f *workerCallStore) ServedWorkflowVersions(_ context.Context, _ store.ProjectScope, _, _, _ string, cutoff time.Time) (store.WorkflowServed, error) {
+	f.asked = append(f.asked, cutoff)
+	return f.served, nil
 }
 
 func (f *workerCallStore) EndWorkflowCall(_ context.Context, _ store.ProjectScope, _ store.WorkflowCallEnd, decide func(store.WorkflowCallState) store.WorkflowCallMove) (store.WorkflowCallMove, error) {
@@ -102,26 +110,55 @@ func TestEngineRunCall_WorkerTarget_DISP007(t *testing.T) {
 	assert.Equal(t, int32(InlineBytes), sent.GetLimits().GetInlineBytes())
 }
 
-// DISP-008: a call that reached no worker spends no attempt. The run is queued again on its attempt after a
-// short wait, or paused when a pause was asked for, and no empty call is counted.
-func TestEngineRunCall_NoWorkerKeepsTheAttempt_DISP008(t *testing.T) {
+// DISP-008: a call that reached no worker spends no attempt and makes no busy loop. While some worker may
+// still take the run's code version, the run waits 1 s doubling to 60 s on the count of version_gone answers.
+// Once no connected worker has had the version for a minute while another version has been served for as
+// long, the run is answered version_gone (protocol, section 8): with move_on it moves to the served version,
+// with hold it is paused with its alert. With no worker of the workflow at all it stays queued, also with hold.
+func TestEngineRunCall_UnservedVersion_DISP008(t *testing.T) {
 	t.Parallel()
+	waits := &store.WorkflowVersionGone{}
 	for _, tc := range []struct {
-		name  string
-		err   error
-		pause bool
-		to    domain.RunStateName
-		wait  time.Duration
+		name   string
+		err    error
+		served store.WorkflowServed
+		policy domain.VersionGonePolicy
+		pause  bool
+		to     domain.RunStateName
+		gone   *store.WorkflowVersionGone
 	}{
-		{name: "no worker serves the version", err: dispatch.ErrNoWorkerForJob, to: domain.RunStateQueued, wait: noWorkerWait},
-		{name: "no worker of the queue", err: dispatch.ErrNoWorkerAvailable, to: domain.RunStateQueued, wait: unsentWait},
-		{name: "offered but not sent", err: dispatch.ErrCallNotSent, to: domain.RunStateQueued, wait: unsentWait},
+		{name: "no worker of the workflow", err: dispatch.ErrNoWorkerAvailable, to: domain.RunStateQueued, gone: waits},
+		{name: "no worker of the workflow, hold", err: dispatch.ErrNoWorkerAvailable, policy: domain.VersionGoneHold, to: domain.RunStateQueued, gone: waits},
+		{
+			name: "the version was served a moment ago", err: dispatch.ErrNoWorkerForJob,
+			served: store.WorkflowServed{Seen: true, Any: true, Other: "v8"}, to: domain.RunStateQueued, gone: waits,
+		},
+		{
+			name: "workers of the version are busy", err: dispatch.ErrCallNotSent,
+			served: store.WorkflowServed{Served: true, Seen: true, Any: true}, to: domain.RunStateQueued, gone: waits,
+		},
+		{
+			name: "another version is served, but not for a minute", err: dispatch.ErrNoWorkerForJob,
+			served: store.WorkflowServed{Any: true}, to: domain.RunStateQueued, gone: waits,
+		},
+		{
+			name: "gone for a minute, move on", err: dispatch.ErrNoWorkerForJob,
+			served: store.WorkflowServed{Any: true, Other: "v8"}, to: domain.RunStateQueued,
+			gone: &store.WorkflowVersionGone{CodeVersion: "v8"},
+		},
+		{
+			name: "gone for a minute, hold", err: dispatch.ErrNoWorkerForJob, policy: domain.VersionGoneHold,
+			served: store.WorkflowServed{Any: true, Other: "v8"}, to: domain.RunStatePaused,
+			gone: &store.WorkflowVersionGone{CodeVersion: "v8", Hold: true},
+		},
 		{name: "pause asked for", err: dispatch.ErrNoWorkerForJob, pause: true, to: domain.RunStatePaused},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := newWorkerCallStore()
+			db.run.VersionGone = tc.policy
 			db.state.PauseRequested = tc.pause
+			db.served = tc.served
 			engine := newWorkerEngine(t, db, &fakeWorkflowWorkers{err: tc.err})
 
 			before := time.Now()
@@ -129,9 +166,20 @@ func TestEngineRunCall_NoWorkerKeepsTheAttempt_DISP008(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.to, move.To)
 			assert.False(t, move.NextAttempt, "no code ran, so the attempt is not spent")
-			if tc.wait > 0 {
-				require.NotNil(t, move.DueAt)
-				assert.WithinDuration(t, before.Add(tc.wait), *move.DueAt, time.Second)
+			require.Len(t, db.asked, 1, "the engine asks which versions the workers serve")
+			assert.WithinDuration(t, before.Add(-time.Minute), db.asked[0], time.Second)
+
+			if tc.gone == nil {
+				assert.Nil(t, move.VersionGone, "a paused run waits for no time")
+				return
+			}
+			require.NotNil(t, move.VersionGone, "the wait is counted with the version_gone answers")
+			assert.Equal(t, tc.gone.CodeVersion, move.VersionGone.CodeVersion)
+			assert.Equal(t, tc.gone.Hold, move.VersionGone.Hold)
+			if move.To == domain.RunStateQueued && !move.VersionGone.Hold {
+				require.NotNil(t, move.VersionGone.DueAt)
+				assert.WithinDuration(t, before.Add(time.Second), move.VersionGone.DueAt(1), time.Second)
+				assert.WithinDuration(t, before.Add(time.Minute), move.VersionGone.DueAt(9), time.Second, "at most 60 s")
 			}
 		})
 	}

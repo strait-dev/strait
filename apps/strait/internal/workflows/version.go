@@ -52,6 +52,29 @@ func (d decider) versionGone(codeVersion string) store.WorkflowCallMove {
 	}
 }
 
+// unserved decides the end of a call that reached no worker. It spends no attempt. A version gone for a minute
+// is answered as the version_gone of an HTTP call. Otherwise the run waits, 1 s doubling to 60 s on the count of
+// version_gone answers in a row, and keeps its version: the store pins it to no other, since none is named. With
+// no worker of the workflow at all it stays queued even with hold, because no other version is there to move to
+// (protocol, section 8). A pause asked for meanwhile wins, and a paused run waits for no time.
+func (d decider) unserved(state store.WorkflowCallState, u Unserved) store.WorkflowCallMove {
+	if u.Gone {
+		return d.pausable(state, d.versionGone(u.Other))
+	}
+	now := d.now
+	move := d.pausable(state, store.WorkflowCallMove{
+		To:    domain.RunStateQueued,
+		DueAt: new(now.Add(versionGoneFirstWait)),
+		VersionGone: &store.WorkflowVersionGone{
+			DueAt: func(gone int) time.Time { return now.Add(VersionGoneDelay(gone)) },
+		},
+	})
+	if move.To == domain.RunStatePaused {
+		move.VersionGone = nil
+	}
+	return move
+}
+
 // codeChangedMove ends a run whose code no longer matches its journal: dead letter at once, with no retry, no
 // timer and no new attempt (rule 6).
 func codeChangedMove(message string) store.WorkflowCallMove {
