@@ -119,7 +119,7 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 
 ## Usage limits
 
-Strait counts usage meters per project (runs, turns, actions, compute cost, token cost) and refuses work past a limit you set here. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`) and `serve_callbacks_per_second` (`200`).
+Strait counts usage meters per project (runs, turns, actions, compute cost, token cost) and refuses work past a limit you set here. There are no plans or tiers. A project with no limit, and no `default`, is not limited, and its meters are still recorded. These limits have a built-in value instead: `subscriptions_per_source` (`100`), `workers` (`1000`), `workers_per_key` (`100`), `worker_messages_per_second` (`200`), `serve_callbacks_per_second` (`200`) and `stored_events` (`1000000`).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -140,6 +140,7 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | `worker_messages_per_second` | Log lines and tool messages one worker stream may send per second, with a burst of two seconds. `200` when not set, and a value under `50` counts as `50`. Past it, Strait reads the stream more slowly and loses nothing. Heartbeats and results are not counted, but one that the worker sends after a flood of log lines waits behind them. |
 | `serve_callbacks_per_second` | Callbacks of `serve()` handlers a project may receive per second, with a burst of two seconds. `200` when not set. Reserved: no route uses it yet. |
 | `event_triggers` | Event waits the jobs of a project may hold open at once. A job that calls wait-for-event, or spawns with `await_completion`, at the limit gets `429` with code `limit_exceeded` and nothing is written. Waits opened by pipeline steps do not count and are not refused. |
+| `stored_events` | Events a project may keep stored. `1000000` when not set; `"unlimited"` removes it. At the limit, every route that stores an event (send, send by prefix, and dispatch from an event source) returns `429` with code `limit_exceeded` and kind `stored_events`, and stores and starts nothing. No stored event is deleted to make room: an event is deleted once it is past `retention_events_days` and no open run may still take it. Events stored at the same moment may pass the limit by as many as are in flight. Events Strait writes for its own waits are never refused. |
 | `projects` | Live projects an organization may hold. Set it under `default`; the count is per organization. |
 | `max_dispatch_priority` | The highest dispatch priority a project may use. A higher priority returns `429`. |
 | `pipeline_steps` | The most steps one pipeline may have. |

@@ -258,6 +258,7 @@ type Server struct {
 	usageReader                UsageReader
 	runAdmission               queue.RunAdmission
 	resourceLimit              ResourceLimit
+	eventStoreLimit            EventStoreLimit
 	retentionLimit             RetentionLimit
 	anomalyService             AnomalyService
 	priorityLimit              DispatchPriorityLimit
@@ -654,6 +655,10 @@ func (s *Server) setUsageDeps(deps ServerDeps) {
 	s.usageReader = deps.UsageReader
 	s.runAdmission = deps.RunAdmission
 	s.resourceLimit = deps.ResourceLimit
+	// The stored_events limit comes with the resource limits: usage.Service is both.
+	if limit, ok := deps.ResourceLimit.(EventStoreLimit); ok {
+		s.eventStoreLimit = limit
+	}
 	s.retentionLimit = deps.RetentionLimit
 	s.anomalyService = deps.AnomalyService
 	s.priorityLimit = deps.PriorityLimit

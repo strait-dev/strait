@@ -54,3 +54,29 @@ export const eventsQueryOptions = (
     gcTime: DEFAULT_GC_TIME,
     placeholderData: keepPreviousData,
   });
+
+/** How many events the active project keeps stored, against its stored_events limit. */
+export type EventStorage = {
+  stored: number;
+  /** Null when the project has no limit. */
+  limit: number | null;
+  /** New events are refused with 429 until older ones are deleted. */
+  full: boolean;
+};
+
+const fetchEventStorage = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }): Promise<EventStorage> => {
+    await requireActiveProjectAccess(context);
+    return await runWithSentryReport(
+      apiEffect<EventStorage>("/v1/events/storage")
+    );
+  });
+
+export const eventStorageQueryOptions = () =>
+  queryOptions({
+    queryKey: queryKeys.events.storage.queryKey,
+    queryFn: () => fetchEventStorage(),
+    staleTime: DEFAULT_STALE_TIME,
+    gcTime: DEFAULT_GC_TIME,
+  });

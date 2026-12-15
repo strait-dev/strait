@@ -28,11 +28,15 @@ import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
+import { EventStorage } from "@/components/events/event-storage";
 import { logColumns } from "@/components/events/log-columns";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { EventTrigger, PaginatedResponse } from "@/hooks/api/types";
-import { eventsQueryOptions } from "@/hooks/api/use-events";
+import {
+  eventStorageQueryOptions,
+  eventsQueryOptions,
+} from "@/hooks/api/use-events";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
@@ -63,12 +67,17 @@ export const Route = createFileRoute("/app/events/")({
     const { session } = context as AppRouteContext;
     const hasProject = !!session.user.activeProjectId;
     if (hasProject) {
-      await context.queryClient.ensureQueryData(
-        eventsQueryOptions({
-          limit: deps.limit,
-          cursor: deps.cursor,
-        })
-      );
+      // The storage line is optional: prefetchQuery never throws, so a failed
+      // read of it does not fail the page.
+      await Promise.all([
+        context.queryClient.ensureQueryData(
+          eventsQueryOptions({
+            limit: deps.limit,
+            cursor: deps.cursor,
+          })
+        ),
+        context.queryClient.prefetchQuery(eventStorageQueryOptions()),
+      ]);
     }
     return { hasProject, session };
   },
@@ -182,6 +191,10 @@ function EventsPage() {
           }))}
           values={selectedStatuses}
         />
+      </div>
+
+      <div className="pb-2.5">
+        <EventStorage />
       </div>
 
       <section aria-label="Events">

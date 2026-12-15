@@ -46,6 +46,30 @@ type ResourceLimit interface {
 	AdmitSubscription(ctx context.Context, tx usage.DBTX, projectID, sourceID string) error
 }
 
+// EventStoreLimit guards the routes that store an event: a project keeps at most its stored_events limit of them,
+// and a new event past it is refused with 429. It is implemented by usage.Service, and the server takes it from
+// ServerDeps.ResourceLimit when that value has it.
+type EventStoreLimit interface {
+	AdmitStoredEvents(ctx context.Context, tx usage.DBTX, projectID string) error
+	StoredEvents(ctx context.Context, tx usage.DBTX, projectID string) (usage.StoredEvents, error)
+}
+
+// admitStoredEvent refuses a new event of a project at its stored_events limit. Only the public routes that store
+// an event ask: an event the server writes for its own waits is never refused.
+func (s *Server) admitStoredEvent(ctx context.Context, projectID string) error {
+	if s.eventStoreLimit == nil || projectID == "" {
+		return nil
+	}
+	var tx usage.DBTX
+	if t, ok := store.TxFromContext(ctx); ok {
+		tx = t
+	}
+	if err := s.eventStoreLimit.AdmitStoredEvents(ctx, tx, projectID); err != nil {
+		return limitSeamError("store an event", err)
+	}
+	return nil
+}
+
 // admitCreate refuses a create that would pass the project's limit on key. When the request
 // runs in the per-request database transaction, the count and the insert that follows are
 // serialized per project inside it, so two creates at limit minus one cannot both pass.

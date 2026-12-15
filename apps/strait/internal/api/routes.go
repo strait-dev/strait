@@ -721,6 +721,7 @@ func (s *Server) routes() chi.Router {
 		r.Route("/events", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListEventTriggers))
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/stats", TypedHandler(s, http.StatusOK, s.handleGetEventTriggerStats))
+			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/storage", TypedHandler(s, http.StatusOK, s.handleGetEventStorage))
 			r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/purge", TypedHandler(s, http.StatusOK, s.handlePurgeEventTriggers))
 			r.Route("/prefix/{prefix}", func(r chi.Router) {
 				r.With(s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopePipelinesTrigger), s.idempotencyMiddleware, rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)).Post("/send", TypedHandler(s, http.StatusOK, s.handleSendEventByPrefix))

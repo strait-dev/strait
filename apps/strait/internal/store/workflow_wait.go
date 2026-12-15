@@ -318,12 +318,15 @@ func (q *Queries) workflowRowsOf(ctx context.Context, runID string, steps []Work
 	return saved, nil
 }
 
-// judgeWorkflowOpening checks met and the size of the journal as a save of plain steps does.
+// judgeWorkflowOpening checks met and the size of the journal as a save of plain steps does: met counts the rows
+// other claims first saved, so the next try of a row that this claim saved after the opening does not make the
+// opening, sent again, a change of code (specs/workflowall-tools, MetFix). It runs in a statement after the run and
+// the attempt are locked, so its snapshot holds what committed while the locks were awaited.
 func (q *Queries) judgeWorkflowOpening(ctx context.Context, open WorkflowWaitOpening, saved map[uuid.UUID]WorkflowSavedStep) (WorkflowSaveVerdict, error) {
 	var others, total int64
 	if err := q.db.QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE saved_claim <> $2), count(*)
-		FROM (SELECT saved_claim FROM workflow_run_steps WHERE run_id = $1::uuid LIMIT $3) s`,
+		SELECT count(*) FILTER (WHERE COALESCE(first_claim, saved_claim) <> $2), count(*)
+		FROM (SELECT first_claim, saved_claim FROM workflow_run_steps WHERE run_id = $1::uuid LIMIT $3) s`,
 		open.RunID, open.Claim, open.MaxSteps+1).Scan(&others, &total); err != nil {
 		return "", fmt.Errorf("count saved steps: %w", err)
 	}
@@ -621,10 +624,10 @@ func (q *Queries) insertWorkflowOpenRows(ctx context.Context, p *workflowOpenPla
 	}
 	if _, err := q.db.Exec(ctx, `
 		INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, attempt, saved_claim, started_at,
-			first_failed_at, result_size, child_run_id, branch, name, kind, state, decided_by, error, result)
+			first_failed_at, result_size, child_run_id, branch, name, kind, state, decided_by, error, result, first_claim)
 		SELECT $1::uuid, k.step_key, $2::uuid, k.counter, 1, $3, now(), CASE WHEN k.state = 'failed' THEN now() END,
 			COALESCE(octet_length(k.result), 0), k.child::uuid, k.branch, k.name, k.kind, k.state, k.decided_by,
-			k.error::json, k.result::json
+			k.error::json, k.result::json, $3
 		FROM unnest($4::uuid[], $5::int[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[],
 			$12::text[], $13::text[]) AS k(step_key, counter, branch, name, kind, state, result, error, child, decided_by)
 		ORDER BY k.step_key

@@ -27,6 +27,9 @@ product view.
 - `AdmitSubscription(ctx, tx, project, source)`: `AdmitResource` for one more subscription of an event
   source. The count is the source's, the lock the project's (`specs/subscription-cap`). The API answers its
   refusal with `409`, not `429`.
+- `AdmitStoredEvents(ctx, tx, project)` and `StoredEvents(ctx, tx, project)`: the `stored_events` limit of the
+  routes that store an event, read from `project_event_counts` (migration 993000) and taken without a lock, so
+  sends under way together may pass the limit by a few events. A refusal is `*OverLimitError` (REST `429`).
 - `Record(ctx, tx, project, meter, amount)`: add usage that already happened, such as cost, with no check.
 - `Check`, `Status`, `Tightest`, `Report`: reads. `Check` is a cheap pre-check and never decides admission.
   `Report` is exact: it includes what leases have not flushed.
@@ -87,10 +90,10 @@ project's settings, else `USAGE_LIMITS`, else the built-in value, always answere
 **Limits config** (`limits.go`, types in `domain/usage_limits.go`): `ParseLimits(json)` from `USAGE_LIMITS`.
 Keys are `<meter>_per_day` and `<meter>_per_month`, the counted resources, `concurrency`,
 `run_retention_days`, `record_retention_days`, `rest_requests_per_minute`, `projects`,
-`max_dispatch_priority`, `pipeline_steps`, `subscriptions_per_source`, `workers_per_key`,
+`max_dispatch_priority`, `pipeline_steps`, `subscriptions_per_source`, `stored_events`, `workers_per_key`,
 `worker_messages_per_second` and `serve_callbacks_per_second`. A value is a positive integer or
 `"unlimited"`; anything else, and any unknown key, fails the load with a `*ConfigError` naming the key.
-`subscriptions_per_source` (100), `workers` (1000), `workers_per_key` (100), `worker_messages_per_second` (200) and
+`subscriptions_per_source` (100), `stored_events` (1,000,000), `workers` (1000), `workers_per_key` (100), `worker_messages_per_second` (200) and
 `serve_callbacks_per_second` (200) have a built-in value, used when neither the project nor `default` sets them. The user-facing table is on the
 [environment variables page](../../../docs/configuration/environment-variables.mdx). `USAGE_ENFORCEMENT` is
 `enforce` (default), `warn` (allow, report the breach through `OnBreach`) or `disabled` (skip the check,

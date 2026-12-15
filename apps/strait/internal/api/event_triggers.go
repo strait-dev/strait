@@ -121,6 +121,9 @@ func (s *Server) handleSendEvent(ctx context.Context, input *SendEventInput) (*S
 	if err != nil {
 		return nil, err
 	}
+	if err := s.admitStoredEvent(ctx, event.ProjectID); err != nil {
+		return nil, err
+	}
 	if err := s.eventTriggerStore().SendKeyEvent(ctx, scope, event); err != nil {
 		return nil, internalError("failed to send the event", err)
 	}
@@ -320,6 +323,9 @@ type SendEventByPrefixResponse struct {
 func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventByPrefixInput) (*SendEventByPrefixOutput, error) {
 	event, scope, err := s.newKeyEvent(ctx, input.Prefix, input.Body.Payload)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.admitStoredEvent(ctx, event.ProjectID); err != nil {
 		return nil, err
 	}
 	sent, err := s.eventTriggerStore().SendPrefixEvents(ctx, scope, input.Prefix, event)
