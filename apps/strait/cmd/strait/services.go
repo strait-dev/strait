@@ -745,6 +745,7 @@ func startAPIServer(deps apiServerDeps) {
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
 	})
+	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(workflows.NewSaver(queries), cfg.JWTSigningKey))
 	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{
@@ -933,6 +934,7 @@ func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries
 		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		workers.WithVersion(version),
 		workers.WithSecretDecryptor(decryptor),
+		workers.WithStepSaver(workflows.NewSaver(queries)),
 	}
 	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
 		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
@@ -1090,6 +1092,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
+	setWorkflowEngine(exec, cfg, deps.dispatch.queries)
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}

@@ -797,6 +797,7 @@ func (s *Server) routes() chi.Router {
 	})
 
 	r.Route("/sdk/v1", func(r chi.Router) {
+		s.mountWorkflowStepRoutes(r)
 		r.Route("/runs/{runID}", func(r chi.Router) {
 			r.Use(s.runTokenAuth) // must be inside {runID} group so chi.URLParam("runID") is populated
 			r.Use(s.sdkResponseHeaders)

@@ -152,6 +152,8 @@ type workerService struct {
 	delivery *delivery
 	// notifyEngine wakes the engine of another process. Without it engines poll.
 	notifyEngine func(channel string)
+	// stepSaver saves the steps of workflow calls. Without it a step save is answered as unavailable.
+	stepSaver StepSaver
 	// streams counts the open streams of this process. A nil streamCount admits every stream.
 	streams *streamCount
 }
@@ -508,6 +510,9 @@ func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, proje
 		return s.handleLogLine(ctx, workerID, projectID, p.LogLine)
 	case *workerv1.WorkerMessage_Ack:
 		return s.handleAck(ctx, workerID, projectID, p.Ack)
+	case *workerv1.WorkerMessage_StepSave:
+		s.handleStepSave(ctx, workerID, projectID, p.StepSave)
+		return nil
 	case *workerv1.WorkerMessage_Registration, *workerv1.WorkerMessage_TokenRefresh:
 		// The guard of the receive loop drops a second registration and hands a
 		// token refresh to the goroutine that owns the token. The loop takes a

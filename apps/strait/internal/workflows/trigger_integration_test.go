@@ -168,7 +168,7 @@ func TestWFL004_ADisabledWorkflowIsRefusedAndWritesNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	_, _, err = w.service.Trigger(context.Background(), w.scope, &TriggerRequest{Slug: "order", IdempotencyKey: "k"})
-	assert.Equal(t, CodeConflict, refusalOf(t, err).Code)
+	assert.Equal(t, CodeConflict, registerRefusal(t, err).Code)
 	assert.Equal(t, 0, w.runs(t))
 	assert.Equal(t, 0, w.createdEvents(t))
 	assert.Equal(t, 0, w.count(t, `SELECT count(*) FROM trigger_keys WHERE project_id = $1`, w.project))
@@ -186,7 +186,7 @@ func TestWFL005_AnotherProjectGetsNotFoundAndWritesNothing(t *testing.T) {
 		"by slug": {Slug: "order"},
 	} {
 		_, _, err := w.service.Trigger(context.Background(), other, req)
-		assert.Equal(t, CodeNotFound, refusalOf(t, err).Code, name)
+		assert.Equal(t, CodeNotFound, registerRefusal(t, err).Code, name)
 	}
 	assert.Equal(t, 0, w.count(t, `SELECT count(*) FROM runs`))
 	assert.Equal(t, 0, w.count(t, `SELECT count(*) FROM event_outbox WHERE topic = 'run.created'`))
@@ -200,7 +200,7 @@ func TestTriggerChecksTheInputSchema(t *testing.T) {
 	}))
 
 	_, _, err := w.service.Trigger(context.Background(), w.scope, &TriggerRequest{Slug: "order", Payload: json.RawMessage(`{}`)})
-	assert.Equal(t, CodeBadRequest, refusalOf(t, err).Code)
+	assert.Equal(t, CodeBadRequest, registerRefusal(t, err).Code)
 	assert.Equal(t, 0, w.runs(t))
 	w.trigger(t, &TriggerRequest{Slug: "order", Payload: json.RawMessage(`{"order":1}`)})
 }

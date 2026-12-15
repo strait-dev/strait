@@ -19,6 +19,7 @@ func (s *Server) registerHumaOperations(api huma.API) {
 	s.registerStreamOps(api)
 	registerValueOps(api)
 	registerRunValueOps(api)
+	registerWorkflowStepOps(api)
 }
 
 type uploadValueOutput struct{ Body domain.ValueRef }

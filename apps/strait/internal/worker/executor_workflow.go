@@ -1,0 +1,34 @@
+package worker
+
+import (
+	"context"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+// WorkflowCaller makes one call of a workflow run the executor claimed and ends it. The workflows module
+// implements it; a workflow run never goes through the job dispatch path.
+type WorkflowCaller interface {
+	RunCall(ctx context.Context, runID string, claim int64) (store.WorkflowCallMove, error)
+}
+
+// SetWorkflowCaller sets what makes the calls of workflow runs. It is called before Start.
+func (e *Executor) SetWorkflowCaller(caller WorkflowCaller) { e.workflowCalls = caller }
+
+// executeWorkflowCall hands a claimed workflow run to the workflow engine. A run the engine cannot call keeps its
+// claim: the lease sweep hands it on, so no call is lost and none is made twice at once.
+func (e *Executor) executeWorkflowCall(ctx context.Context, run *domain.JobRun) {
+	if e.workflowCalls == nil {
+		e.logger.Error("a workflow run was claimed by an executor without a workflow engine", "run_id", run.ID)
+		return
+	}
+	move, err := e.workflowCalls.RunCall(ctx, run.ID, run.ClaimGeneration)
+	if err != nil {
+		e.logger.Error("workflow call failed", "run_id", run.ID, "error", err)
+		return
+	}
+	if move.To != "" {
+		e.logger.Debug("workflow call ended", "run_id", run.ID, "state", string(move.To))
+	}
+}

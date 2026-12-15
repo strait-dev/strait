@@ -175,11 +175,11 @@ var workerMessageRules = map[workerMessageKind]workerMessageRule{
 	workerMessageAck:          workerMessageHandle,
 	workerMessageTokenRefresh: workerMessageHandle,
 	workerMessageDrain:        workerMessageHandle,
+	workerMessageStepSave:     workerMessageHandle,
 	// Part of protocol 1.0, which this gateway does not act on yet. A worker
 	// that sends them is not at fault, so its stream stays open.
 	workerMessageCredits:     workerMessageIgnore,
 	workerMessageToolCatalog: workerMessageIgnore,
-	workerMessageStepSave:    workerMessageIgnore,
 	workerMessageUnknown:     workerMessageRefuse,
 }
 

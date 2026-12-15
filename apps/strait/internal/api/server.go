@@ -220,6 +220,7 @@ type Server struct {
 	pipelineCallback           PipelineCallback
 	pipelineEngine             PipelineTrigger
 	txPool                     store.TxBeginner
+	workflowSteps              WorkflowStepRoutes
 	values                     RunValues
 	largeTriggers              largeTriggerSlots
 	actorSyncer                ActorSyncer

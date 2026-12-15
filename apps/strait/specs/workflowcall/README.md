@@ -3,7 +3,7 @@
 One code-first workflow run from its first call to its end: calls that save steps, one wait for an event, a pause, a
 cancel, crashes, lost replies, lost leases and the cleanup run. The workflow of the model is step 1, a wait, step 3.
 
-The model came before the code (P5-18). Ticket P5-20 fills in the Go names of the table below.
+The model came before the code (P5-18). The table below names the code of each action.
 
 ## Promises
 
@@ -38,16 +38,22 @@ The model came before the code (P5-18). Ticket P5-20 fills in the Go names of th
 
 ## What each action stands for
 
-| Action | Code to write |
-|---|---|
-| `Claim`, `Retrace`, `Work` | an engine claims the run and sends the call; the client takes a saved result, or runs the step |
-| `Save`, `SaveReplyLost`, `Refused` | the save statement; its reply is lost and the client sends it again; `claim_lost` |
-| `Check`, `LateWrite` | the same save as a read and a later write; only in a Broken configuration |
-| `OpenWait`, `Event`, `Hear`, `Suspend` | the wait is opened, resolved, told to a live call, and the call ends as `waiting` |
-| `Complete`, `Continue`, `YieldPaused`, `Dropped` | the other ends of a call |
-| `Crash`, `LeaseOut` | a process dies; the sweep of leases, which today treats a run with a pause request as running (SweepPauses is FALSE) |
-| `Pause`, `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due. The cancel closes the attempt in its transaction (store.Queries.CancelWorkflowRun of P5-25) |
-| `LeaseEnds` | the lease of the attempt a cancel closed ends: the call reported its end, or time passed; the trigger workflow_run_cleanup made the cleanup run due then |
+| Action | Code | Go and SQL |
+|---|---|---|
+| `Claim` | an engine claims the run and sends the call | `queue.pgQueClaimSQL` with `workflowClaimable`, then `workflows.Engine.RunCall` |
+| `Retrace`, `Work` | the client takes a saved result, or runs the step | the SDK, not the server |
+| `Save`, `SaveReplyLost` | the save statement; its reply is lost and the client sends it again | `store.SaveWorkflowSteps`, `workflowSaveSQL`, from `workflows.Saver.Save` and `Saver.SaveStreamSteps` |
+| `Refused` | `claim_lost` or `run_ended` | `workflowSaveSQL`, answered by `Saver.Save` |
+| `Check`, `LateWrite` | the same save as a read and a later write; only in a Broken configuration | none |
+| `OpenWait` | the wait is opened | `workflowSaveSQL` writing a `waiting` row |
+| `Event` | the wait is resolved | `store.ResolveWorkflowSteps`, `workflowResolveSQL` |
+| `Hear` | the resolved wait is told to a live call | the save reply (`waits_resolved`) and `Saver.ReadSteps` |
+| `Suspend`, `Complete`, `Continue` | the call ends as `waiting`, the run ends, or the run goes back to the queue | `workflows.Engine.End` and its decider, `store.EndWorkflowCall` with `workflowCallLockSQL` |
+| `YieldPaused`, `Dropped` | the other ends of a call | `store.EndWorkflowCall` |
+| `Crash`, `LeaseOut` | a process dies; the sweep of leases, which today treats a run with a pause request as running (SweepPauses is FALSE) | the lease sweep |
+| `Pause` | a pause of a running run is a flag | `store.RequestWorkflowPause`, `workflowPauseRequestSQL` |
+| `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due; the cancel closes the attempt in its transaction | `store.Queries.CancelWorkflowRun` and the routes of P5-25 |
+| `LeaseEnds` | the lease of the attempt a cancel closed ends: the call reported its end, or time passed | the trigger `workflow_run_cleanup` makes the cleanup run due then |
 
 A run that is `paused` with `open` stands for "running, pause asked for".
 

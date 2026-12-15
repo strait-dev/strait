@@ -1,78 +1,133 @@
 # workflows
 
-Owns code-first workflows: the registration of the workflows of one build at one customer
-endpoint, and the trigger that creates a workflow run. A workflow run is a row of the table of
-runs with kind workflow, pinned to the code version that was current when it was triggered. The
-API calls this module for both; `internal/workers` registers the workflows a worker serves through
-the store directly, with the same definition checks from `internal/domain`.
+Owns code-first workflows: the registration of the workflows of one build at one customer endpoint, the trigger
+that creates a workflow run, and the engine that calls the code of a run, saves the steps the code reports, and
+ends each call by moving the run. A workflow run is a row of the table of runs with kind workflow, pinned to the
+code version that was current when it was triggered. A call has no table of its own: it is one claim of the run,
+whose number is the run's `ready_generation` and whose lease is the open `run_attempts` row. The design proofs are
+the models in `specs/` (`workflowcall`, `groupcommit`, `workflowversion` and the models of the step tools), and the
+wire is protocol 1.0 in `protocol/workflow/v1`.
 
 ## Interface
 
-`New(Config)` returns a `Service`. `Config.Store` and `Config.CheckURL` are required: `CheckURL`
-is the SSRF guard of the server, and every endpoint address passes it before anything is stored.
+Registration and trigger:
 
-- `Register(ctx, scope, req)` stores the workflows of one code version at one endpoint, all of
-  them or none. A new code version adds a version row and becomes current; the same version
-  again is a no-op, and the same version with another definition is `CodeCodeVersionConflict`.
-  An old version becomes current again only with `Activate`. A new endpoint with no secret gets
-  one, returned once in `RegisterReply.SigningSecret`. Changing the address or the secret of an
-  endpoint or workflow that exists needs `MayChangeTargets`, which the API sets from the
-  secrets:write permission.
-- `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or
-  slug. A repeated idempotency key within 24 hours returns the first run with fresh false. The
-  payload is checked against the input schema of the version.
+- `New(Config)` returns a `Service`. `Config.Store` and `Config.CheckURL` are required: `CheckURL` is the SSRF
+  guard of the server, and every endpoint address passes it before anything is stored.
+- `Register(ctx, scope, req)` stores the workflows of one code version at one endpoint, all of them or none. A new
+  code version adds a version row and becomes current; the same version again is a no-op, and the same version
+  with another definition is `CodeCodeVersionConflict`. An old version becomes current again only with
+  `Activate`. A new endpoint with no secret gets one, returned once in `RegisterReply.SigningSecret`. Changing the
+  address or the secret of an endpoint or workflow that exists needs `MayChangeTargets`, which the API sets from
+  the secrets:write permission.
+- `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated
+  idempotency key within 24 hours returns the first run with fresh false. The payload is checked against the input
+  schema of the version.
 
-Both return an `*Error` with a code, an HTTP status and the field at fault: `CodeBadRequest`,
-`CodeForbidden`, `CodeNotFound`, `CodeConflict` (a disabled or archived workflow),
-`CodeURLNotAllowed`, `CodeTooLarge` and the protocol codes.
+Both return an `*Error` with a code, an HTTP status and the field at fault: `CodeBadRequest`, `CodeForbidden`,
+`CodeNotFound`, `CodeConflict` (a disabled or archived workflow), `CodeURLNotAllowed`, `CodeTooLarge` and the
+protocol codes.
+
+The call:
+
+- `NewEngine(db, EngineConfig) (*Engine, error)` and `Engine.RunCall(ctx, runID, claim)`: make one call over HTTP
+  of a run the caller claimed, and end it. A run whose claim moved on is left alone.
+- `Engine.End(ctx, scope, run, CallEnd)`: end a call from its outcome, refusal or failure under the lock of the
+  run. A worker's outcome is to end its call with it; the gateway does not send it yet.
+- `NewSaver(db) *Saver`, `Saver.Save(ctx, Caller, *SaveRequest)` and `Saver.ReadSteps`: the save and the journal
+  read of a call. `Saver.SaveStreamSteps` is the same save for a `StepSave` on a worker stream.
+- `NewStepRoutes(StepStore, tokenKey) *StepRoutes`: the HTTP handlers `Save` and `Read` of `POST` and
+  `GET /sdk/v1/runs/{runID}/steps`, which `api` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
+  header, read the caller from the bearer run token and refuse a token of another run.
+- `SignCallToken`, `ParseCallToken` and `CallToken.Caller()`: the run token of a call. It is a run token as every
+  SDK route reads it, with the project, environment and step limit of the run.
+- `NewCallRequest`, `ReadAnswer`, `ParseOutcome`, `ParseRefusal`: the signed call and its answer.
+- `CheckLimits` and `Durations`: the depth and input limits, and the budget and timeout of a call.
+- `ProtocolError` and the `Code*` constants: the error document of the protocol and its HTTP status.
 
 ## Hides
 
-The order of the locks, how a registration finds what it already stored, the encryption of
-signing secrets, and the trigger key of a run.
+The order of the locks, how a registration finds what it already stored, the encryption of signing secrets, the
+trigger key of a run, the journal statement and its group commit, the step key, the retry of a failed step, how
+an outcome maps to a move of the run, and the count of calls that failed without saving a step.
 
 ## Seams
 
 - `Config.CheckURL`: `httputil` in the server, a function that allows all in the tests.
-- `Config.RunCreated`: called in the transaction of a new run. Nil today; the ready event of a
-  workflow run is not sent yet. Hypothetical.
+- `Config.RunCreated`: called in the transaction of a new run. The server sends the ready event of the run there
+  (`queue.AnnounceWorkflowRunInTx`).
+- `CallStore` and `SaveStore` are the store methods the engine and the saver use. `*store.Queries` meets both.
+- `EngineConfig.Client` replaces the SSRF-guarded client of `dispatch` in tests. A client without a transport of
+  its own is refused.
 
 ## Edges
 
-Imports `store` and `domain`. Imported by `internal/api` and `cmd/strait`.
+Imports `dispatch` (the guarded HTTP client), `store`, `domain`, `crypto`, `groupcommit` and the worker protocol
+types. Imported by `cmd/strait` (wiring) and `internal/api`, and through interfaces of their own by `worker`
+(`WorkflowCaller`) and `workers` (`StepSaver`). `internal/workers` registers the workflows a worker serves through
+the store directly, with the same definition checks from `internal/domain`.
 
 ## Data
 
-The tables of migration 990000 (`workflows`, `workflow_endpoints`, `workflow_versions`) through
-`store`, plus `runs`, `trigger_keys`, `event_outbox` and `timers` for a run. Migration 990002
-holds the tables of workflow events, which nothing writes yet.
+- `workflows`, `workflow_endpoints`, `workflow_versions` (the registration migration) through `store`, plus
+  `runs`, `trigger_keys`, `event_outbox` and `timers` for a run.
+- `workflow_run_steps` (the journal migration): one row per step of a run, keyed by `(run_id, step_key)`,
+  partitioned by run id. Results are `json`, not `jsonb`, so a call gets the bytes the first save sent.
+- `run_attempts.saved_steps`, `pause_requested` and `waits_resolved` (the journal migration): what the next save
+  of a call learns, and whether a claim made progress.
+- Moves runs through the run state table of `store`.
 
 ## How it works
 
-1. Register checks the protocol, the request and each definition, then asks the guard about the
-   address, then stores it all in one transaction of the store.
-2. Trigger checks the request, then the store locks the workflow and its current version,
-   checks the input, claims the idempotency key, and inserts the run with its run.created event
-   and its deadline timer.
+1. Register checks the protocol, the request and each definition, then asks the guard about the address, then
+   stores it all in one transaction of the store.
+2. Trigger checks the request, then the store locks the workflow and its current version, checks the input, claims
+   the idempotency key, and inserts the run with its run.created event, its deadline timer and its ready event
+   (`queue.AnnounceWorkflowRunInTx`).
+3. The claim of the HTTP runs takes the ready event with its kind, and the executor calls `RunCall`. The engine
+   reads the run and the first megabyte of its journal, signs the body with the endpoint secret (and the previous
+   one during a rotation), and POSTs it with a run token valid for the timeout plus a minute.
+4. The code saves steps with that token. A save is checked, then joins a group: one statement locks the open
+   attempt rows in run id order, checks the claim, project, environment and, on a stream, the worker task, checks
+   `met` and the step limit, renews the lease, and writes the rows. The first save of a step wins; only the next
+   try of a `running` step changes a row. Each save gets the rows as they are.
+5. The answer of the call is an outcome or a refusal. `EndWorkflowCall` locks the run, and the decider picks the
+   move from the outcome and the state under the lock (rules 3 to 5 of `specs/workflowcall`).
 
 ## Invariants and gotchas
 
 - A run keeps its version: a new code version changes only the runs triggered after it.
 - A refused registration or trigger writes nothing: no run, no outbox row, no key.
 - A project the scope does not reach answers not found, never forbidden.
-- Payloads above the inline value limit are refused with `CodeTooLarge`; large values are not
-  wired to workflow runs.
+- Payloads above the inline value limit are refused with `CodeTooLarge`; large values are not wired to workflow
+  runs.
 - An expired run keeps its idempotency key past the window, as a job run does.
+- A save is taken only from the claim that made the call, with the token of that run, inside its project and
+  environment. The statement is the fence: the token only names who asks.
+- A move of a run to waiting or paused gives its open attempt the new claim number, so a late save of the old call
+  is refused (`run_sql.go`, `run_attempt_close`). Ending the run closes the attempt in the same statement.
+- A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail
+  the group (`specs/groupcommit`, rule 1). If the group's statement fails, each caller saves alone.
+- Only a call that saved nothing counts toward `max_attempts`. A call that saved goes on with the same attempt.
+- A fresh row comes back without its result: the client has what it sent.
+- Journal pages are in step key order, which is what their cursor is.
+- Results in object storage (`result_ref`) are refused for now; the call sends an inline limit of 256 KiB.
 
 ## Testing
 
-Unit tests use a store with no database for the refusals. Integration tests (tag integration)
-start a database per test and prove the WFL rows of the coverage: registration, pinning, keys,
-disabled workflows, other projects and the start window. A new run is recorded with wftrace and checked
-with everystate conform against the first state of specs/workflowcall, and a deploy under a run against
-specs/workflowversion: the run keeps its pin.
+Unit tests use a store with no database for the refusals, and cover the checks, the outcomes, the decider, the
+retry policy, the call token and the signed call against `protocol/workflow/v1/testdata/vectors/signatures.json`.
+Integration tests (tag integration) start a database per test and prove the WFL rows of the coverage:
+registration, pinning, keys, disabled workflows, other projects and the start window, and in
+`internal/store/workflow_journal_integration_test.go` the save statement, the tenant fence, the claim raise on
+waiting and the close of the attempt, and in `internal/queue/pgque_workflow_integration_test.go` the ready event
+and the claim. Each records its runs with `internal/testutil/tracelog/wftrace` and checks them with
+`everystate conform` (against `specs/workflowcall`, and a deploy under a run against `specs/workflowversion`),
+which runs when everystate is installed.
 
 ## Changing it
 
-A change to a request or answer changes the route in `internal/api`, its OpenAPI, the protocol
-schemas, and this README.
+A change to a request or answer changes the route in `internal/api`, its OpenAPI, the protocol schemas, and this
+README. A change of a field, a key or a signature is a new protocol version (`protocol/workflow/v1/README.md`). A
+change of how a call ends is a change of `specs/workflowcall`: run `make specs`. A new import needs
+`internal/depguardcheck`.

@@ -30,18 +30,13 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
-// The codes of a registration and of a trigger.
+// The codes only a registration or a trigger answers. The codes it shares with the step routes
+// (CodeBadRequest, CodeForbidden, CodeNotFound, CodeTooLarge, CodeInternal and the protocol
+// version codes) are in journal_errors.go.
 const (
-	CodeBadRequest          = "bad_request"
-	CodeUpgradeRequired     = "upgrade_required"
-	CodeServerOlder         = "server_older"
-	CodeForbidden           = "forbidden"
-	CodeNotFound            = "not_found"
 	CodeConflict            = "conflict"
 	CodeCodeVersionConflict = "code_version_conflict"
 	CodeURLNotAllowed       = "url_not_allowed"
-	CodeTooLarge            = "too_large"
-	CodeInternal            = "internal_error"
 )
 
 func badRequest(field, message string) *Error {

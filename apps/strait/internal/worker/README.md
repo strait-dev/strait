@@ -26,6 +26,8 @@ off the call path, also from the pass over late results that one process at a ti
   with a growing delay), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`),
   `RunValues` (payloads and results in object storage), and the worker
   dispatcher.
+- `SetWorkflowCaller(WorkflowCaller)`, before `Run`: a claimed run of kind `workflow` goes to it and never
+  through the job path. Without one such a run keeps its claim until its lease ends.
 
 ## Hides
 

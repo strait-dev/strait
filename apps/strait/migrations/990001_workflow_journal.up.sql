@@ -1,3 +1,11 @@
+-- What a call learns from the reply to a save. Both are written by a transaction that locks the open attempt,
+-- so a save, which locks it too, reads them as they are, and no index names them. saved_steps says the claim of
+-- the attempt saved a step, so a call that ends without saving any counts against the run.
+ALTER TABLE run_attempts
+    ADD COLUMN pause_requested boolean DEFAULT false,
+    ADD COLUMN waits_resolved integer DEFAULT 0,
+    ADD COLUMN saved_steps boolean DEFAULT false;
+
 -- The journal of a workflow run: one row for each step its code reached. A call reads all of it and
 -- walks the function over it.
 --

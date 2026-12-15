@@ -36,7 +36,7 @@ func TestTriggerRefusalsWriteNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, _, err := unitService(t, allowAll).Trigger(context.Background(), store.ProjectScope{}, &tc.req)
-			refusal := refusalOf(t, err)
+			refusal := registerRefusal(t, err)
 			assert.Equal(t, tc.code, refusal.Code)
 			assert.Equal(t, tc.field, refusal.Field)
 		})
@@ -46,9 +46,9 @@ func TestTriggerRefusalsWriteNothing(t *testing.T) {
 func TestTriggerErrorsOfTheStore(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, CodeNotFound, refusalOf(t, triggerError(store.ErrWorkflowNotFound)).Code)
-	disabled := refusalOf(t, triggerError(store.ErrWorkflowDisabled))
+	assert.Equal(t, CodeNotFound, registerRefusal(t, triggerError(store.ErrWorkflowNotFound)).Code)
+	disabled := registerRefusal(t, triggerError(store.ErrWorkflowDisabled))
 	assert.Equal(t, CodeConflict, disabled.Code)
 	assert.Equal(t, 409, disabled.Status)
-	assert.Equal(t, "payload", refusalOf(t, triggerError(domain.ErrWorkflowInputInvalid)).Field)
+	assert.Equal(t, "payload", registerRefusal(t, triggerError(domain.ErrWorkflowInputInvalid)).Field)
 }

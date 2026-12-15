@@ -32,7 +32,7 @@ func validRequest() *RegisterRequest {
 	}
 }
 
-func refusalOf(t *testing.T, err error) *Error {
+func registerRefusal(t *testing.T, err error) *Error {
 	t.Helper()
 	refusal, ok := errors.AsType[*Error](err)
 	require.True(t, ok, "want a refusal, got %v", err)
@@ -50,7 +50,7 @@ func TestWFL008_ARegistrationOfAnAddressTheGuardRefusesStoresNothing(t *testing.
 	req := validRequest()
 	req.URL = "http://169.254.169.254/latest"
 	_, err := service.Register(context.Background(), store.ProjectScope{}, req)
-	refusal := refusalOf(t, err)
+	refusal := registerRefusal(t, err)
 	assert.Equal(t, CodeURLNotAllowed, refusal.Code)
 	assert.Equal(t, 422, refusal.Status)
 	assert.Equal(t, []string{req.URL}, asked)
@@ -92,7 +92,7 @@ func TestRegistrationRefusals(t *testing.T) {
 			req := validRequest()
 			tc.edit(req)
 			_, err := unitService(t, allowAll).Register(context.Background(), store.ProjectScope{}, req)
-			refusal := refusalOf(t, err)
+			refusal := registerRefusal(t, err)
 			assert.Equal(t, tc.code, refusal.Code)
 			assert.Equal(t, tc.field, refusal.Field)
 		})

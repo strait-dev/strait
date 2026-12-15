@@ -418,17 +418,16 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 }
 
 func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain.JobRun, error) {
-	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	rows, err := db.Query(ctx, `
 		SELECT r.id, r.definition_id, r.project_id, r.state, r.attempt, r.priority,
 		       r.dispatch_mode, r.queue_name
 		FROM runs r
-		JOIN jobs j ON j.id = r.definition_id
+		LEFT JOIN jobs j ON j.id = r.definition_id AND r.kind <> 'workflow'
 		LEFT JOIN strait_pgque_ready_events emit
 		  ON emit.run_id = r.id AND emit.ready_generation = r.ready_generation
 		WHERE r.state = 'queued' AND r.index_state = 'active'
 		  AND (emit.run_id IS NULL OR emit.emitted_at < NOW() - make_interval(secs => $2::double precision))
-		  AND j.enabled AND NOT j.paused
+		  AND (j.enabled AND NOT j.paused OR `+workflowClaimable+`) IS TRUE
 		  AND (r.next_retry_at IS NULL OR r.next_retry_at <= NOW())
 		  AND NOT EXISTS (
 		      SELECT 1 FROM run_parked p

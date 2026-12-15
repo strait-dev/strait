@@ -38,6 +38,7 @@ var schemaStateColumns = map[string][]string{
 	"run_waits.status":             stateNames(domain.EventTriggerStatuses()),
 	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
 	"workers.status":               stateNames(domain.WorkerStatuses()),
+	"workflow_run_steps.state":     stateNames(domain.StepStates()),
 }
 
 // schemaUncheckedStateColumns are the state columns of tables a later phase

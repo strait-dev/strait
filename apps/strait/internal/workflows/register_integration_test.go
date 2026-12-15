@@ -122,7 +122,7 @@ func TestWFL010_TheSameCodeVersionTwiceIsANoOp(t *testing.T) {
 
 	changed := registration("v1", domain.WorkflowDefinitionInput{Slug: "order", Description: "another definition"})
 	_, err := w.service.Register(context.Background(), w.scope, changed)
-	assert.Equal(t, CodeCodeVersionConflict, refusalOf(t, err).Code)
+	assert.Equal(t, CodeCodeVersionConflict, registerRefusal(t, err).Code)
 	assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM workflow_versions WHERE project_id = $1`, w.project))
 }
 
@@ -146,7 +146,7 @@ func TestRegistrationOfAllOrNone(t *testing.T) {
 	w.register(t, registration("v1", domain.WorkflowDefinitionInput{Slug: "a"}))
 	mixed := registration("v1", domain.WorkflowDefinitionInput{Slug: "b"}, domain.WorkflowDefinitionInput{Slug: "a", Name: "renamed"})
 	_, err := w.service.Register(context.Background(), w.scope, mixed)
-	assert.Equal(t, CodeCodeVersionConflict, refusalOf(t, err).Code)
+	assert.Equal(t, CodeCodeVersionConflict, registerRefusal(t, err).Code)
 	assert.Equal(t, 0, w.count(t, `SELECT count(*) FROM workflow_versions v JOIN workflows f ON f.id = v.workflow_id
 		WHERE f.project_id = $1 AND f.slug = 'b'`, w.project), "b is not registered when a is refused")
 }
@@ -165,7 +165,7 @@ func TestRegistrationSecrets(t *testing.T) {
 	rotate := registration("v1")
 	rotate.SigningSecret = "another-signing-secret-of-32-bytes-or-more"
 	_, err := w.service.Register(ctx, w.scope, rotate)
-	assert.Equal(t, CodeForbidden, refusalOf(t, err).Code, "a rotation needs secrets:write")
+	assert.Equal(t, CodeForbidden, registerRefusal(t, err).Code, "a rotation needs secrets:write")
 
 	rotate.MayChangeTargets = true
 	w.register(t, rotate)
@@ -188,7 +188,7 @@ func TestRegistrationOfAnotherAddressNeedsSecretsWrite(t *testing.T) {
 	moved := registration("v2")
 	moved.URL = "https://elsewhere.example.com/strait"
 	_, err := w.service.Register(context.Background(), w.scope, moved)
-	assert.Equal(t, CodeForbidden, refusalOf(t, err).Code)
+	assert.Equal(t, CodeForbidden, registerRefusal(t, err).Code)
 	moved.MayChangeTargets = true
 	assert.True(t, w.register(t, moved).Workflows[0].Current)
 }
