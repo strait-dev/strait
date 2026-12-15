@@ -15,7 +15,9 @@ CONSTANTS
   SkipLosers,    \* a saved winner stands for every row of its race
   SaveMarker,    \* step.patched saves its "yes" before the code goes on
   GoneIsNoTry,   \* a version that is gone does not count as a call that saved nothing
-  KeyedReplay    \* a replay is unique for its request
+  KeyedReplay,   \* a replay is unique for its request
+  ChangedIsFinal, \* code_changed ends the run at once; FALSE: it counts as a failed call and is tried again
+  ReplayIsNew    \* a replay makes a new run; FALSE: it queues the old one again
 
 VARIABLES
   deployed, up,  \* the newest version, and the versions that still answer
@@ -24,9 +26,10 @@ VARIABLES
   answers,       \* what step.patched ever told the code
   empty, faults,
   copies,        \* request -> runs made for it
+  changed,       \* a call ended with code_changed
   bad
 
-vars == <<deployed, up, run, pin, live, journal, answers, empty, faults, copies, bad>>
+vars == <<deployed, up, run, pin, live, journal, answers, empty, faults, copies, changed, bad>>
 Final == {"completed", "dead_letter"}
 
 Step(n) == [k |-> "step", n |-> n, subs |-> {}, yes |-> <<>>, no |-> <<>>]
@@ -62,17 +65,17 @@ Fits == journal \ Walk(Codes[pin], journal, {}, {}, TRUE).vis = {}
 
 Init ==
   /\ deployed = 1 /\ up = {1} /\ run = "queued" /\ pin = 1 /\ live = FALSE /\ journal = {}
-  /\ answers = {} /\ empty = 0 /\ faults = 0 /\ copies = [r \in Requests |-> 0] /\ bad = {}
+  /\ answers = {} /\ empty = 0 /\ faults = 0 /\ copies = [r \in Requests |-> 0] /\ changed = FALSE /\ bad = {}
 
 \* A deploy. A serverless host has only the newest version; workers may keep old ones.
 Deploy ==
   /\ deployed < Len(Codes) /\ deployed' = deployed + 1
   /\ up' \in {{deployed + 1}, up \cup {deployed + 1}}
-  /\ UNCHANGED <<run, pin, live, journal, answers, empty, faults, copies, bad>>
+  /\ UNCHANGED <<run, pin, live, journal, answers, empty, faults, copies, changed, bad>>
 
 Claim ==
   /\ run = "queued" /\ run' = "running" /\ live' = TRUE
-  /\ UNCHANGED <<deployed, up, pin, journal, answers, empty, faults, copies, bad>>
+  /\ UNCHANGED <<deployed, up, pin, journal, answers, empty, faults, copies, changed, bad>>
 
 \* The endpoint says that it does not have the version of the run.
 Gone ==
@@ -83,14 +86,14 @@ Gone ==
             /\ IF Hold THEN run' = (IF GoneIsNoTry THEN "paused" ELSE "queued") /\ UNCHANGED pin
                        ELSE run' = "queued" /\ pin' = deployed
             /\ UNCHANGED bad
-  /\ UNCHANGED <<deployed, up, journal, answers, faults, copies>>
+  /\ UNCHANGED <<deployed, up, journal, answers, faults, copies, changed>>
 
 \* A person lets a held run go on: with its old version, which is back, or with the new one.
 Release ==
   /\ run = "paused" /\ run' = "queued"
   /\ \/ pin' = deployed /\ UNCHANGED up
      \/ up' = up \cup {pin} /\ UNCHANGED pin
-  /\ UNCHANGED <<deployed, live, journal, answers, empty, faults, copies, bad>>
+  /\ UNCHANGED <<deployed, live, journal, answers, empty, faults, copies, changed, bad>>
 
 Answering == live /\ pin \in up
 \* A new step runs and is saved.
@@ -99,27 +102,31 @@ Save(n) ==
   /\ journal' = journal \cup {n} /\ empty' = 0
   /\ answers' = answers \cup Here.said
   /\ bad' = IF ~Fits THEN bad \cup {"SavedOnMismatch"} ELSE bad
-  /\ UNCHANGED <<deployed, up, run, pin, live, faults, copies>>
+  /\ UNCHANGED <<deployed, up, run, pin, live, faults, copies, changed>>
 
 CodeChanged ==
   /\ Answering /\ Mismatch /\ (CheckFirst \/ Here.next = {}) /\ (CheckEnd \/ Here.next # {})
-  /\ live' = FALSE /\ run' = "dead_letter" /\ answers' = answers \cup Here.said
-  /\ UNCHANGED <<deployed, up, pin, journal, empty, faults, copies, bad>>
+  /\ live' = FALSE /\ answers' = answers \cup Here.said /\ changed' = TRUE
+  /\ IF ChangedIsFinal \/ empty + 1 >= MaxEmpty
+       THEN run' = "dead_letter" /\ UNCHANGED empty
+       ELSE run' = "queued" /\ empty' = empty + 1
+  /\ UNCHANGED <<deployed, up, pin, journal, faults, copies, bad>>
 
 Complete ==
   /\ Answering /\ Here.next = {} /\ ~(CheckEnd /\ Mismatch)
   /\ live' = FALSE /\ run' = "completed" /\ answers' = answers \cup Here.said
-  /\ UNCHANGED <<deployed, up, pin, journal, empty, faults, copies, bad>>
+  /\ UNCHANGED <<deployed, up, pin, journal, empty, faults, copies, changed, bad>>
 
 Crash ==
   /\ live /\ faults < MaxFaults /\ faults' = faults + 1 /\ live' = FALSE /\ run' = "queued"
-  /\ UNCHANGED <<deployed, up, pin, journal, answers, empty, copies, bad>>
+  /\ UNCHANGED <<deployed, up, pin, journal, answers, empty, copies, changed, bad>>
 
 \* A person asks for a replay. The reply can be lost, and the request is sent again.
 Replay(r) ==
   /\ run = "dead_letter" /\ copies[r] < 2
   /\ copies' = [copies EXCEPT ![r] = IF KeyedReplay THEN 1 ELSE @ + 1]
-  /\ UNCHANGED <<deployed, up, run, pin, live, journal, answers, empty, faults, bad>>
+  /\ run' = IF ReplayIsNew THEN run ELSE "queued"
+  /\ UNCHANGED <<deployed, up, pin, live, journal, answers, empty, faults, changed, bad>>
 
 Next == Deploy \/ Claim \/ Gone \/ Release \/ CodeChanged \/ Complete \/ Crash
         \/ (\E n \in Here.next : Save(n)) \/ \E r \in Requests : Replay(r)
@@ -140,6 +147,8 @@ NoFalseAlarm == (run = "dead_letter" /\ "LostByGone" \notin bad) => ~Fits
 PatchStays == Cardinality(answers) <= 1
 \* A version that is gone ends no run.
 GoneLosesNoRun == "LostByGone" \notin bad
+\* A code change is not tried again: the run is in the dead letter queue at once.
+ChangeNotRetried == changed => run = "dead_letter"
 \* One new run for each request to replay.
 OneReplay == \A r \in Requests : copies[r] <= 1
 \* A finished run stays as it is, also when it is replayed.

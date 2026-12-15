@@ -13,7 +13,10 @@ CONSTANTS
   SavedDelay,    \* the time of the next try is saved with the failure and sent with the journal
   ServerStops,   \* the server ends the step at the last try, or at an error that must not be retried
   WakeSaved,     \* the timer of the next try is a row of the transaction that saves the failure
-  LookAtEnd      \* the end of a call sees that the time of the next try has come
+  LookAtEnd,     \* the end of a call sees that the time of the next try has come
+  FatalFinal,    \* the server fails the step at an error that must not be retried
+  WindowCheck,   \* the server fails the step when the next try would start after the window
+  FixedDelay     \* the time of the next try is fixed by the save; FALSE: each call counts it from its start
 
 VARIABLES
   now, run, live, step, tries, nextAt,
@@ -36,10 +39,13 @@ Init ==
 
 Journal == [tries |-> tries, at |-> IF SavedDelay THEN nextAt ELSE 0]
 
+\* A client that keeps the delay in memory counts it again from the start of each call.
 Claim ==
   /\ run = "queued" /\ ~live
-  /\ run' = "running" /\ live' = TRUE /\ knows' = Journal /\ res' = "none" /\ saved' = FALSE
-  /\ UNCHANGED <<now, step, tries, nextAt, timer, real, fatal, lost, empty, faults, wakes, bad>>
+  /\ run' = "running" /\ live' = TRUE /\ res' = "none" /\ saved' = FALSE
+  /\ nextAt' = IF ~FixedDelay /\ step = "running" THEN now + Delay ELSE nextAt
+  /\ knows' = [tries |-> tries, at |-> IF SavedDelay THEN nextAt' ELSE 0]
+  /\ UNCHANGED <<now, step, tries, timer, real, fatal, lost, empty, faults, wakes, bad>>
 
 StepOver == step \in {"completed", "failed"}
 
@@ -58,7 +64,9 @@ Try ==
 Saved(reply) ==
   LET again == NumberedTry /\ res # "ok" /\ knows.tries # tries   \* the row has this try already
       n == tries + 1
-      over == IF ServerStops THEN n >= Max \/ res = "fatal" \/ now + Delay > Window ELSE FALSE
+      over == IF ServerStops
+                THEN n >= Max \/ (FatalFinal /\ res = "fatal") \/ (WindowCheck /\ now + Delay > Window)
+                ELSE FALSE
   IN /\ live /\ res \notin {"none", "sleep"}
      /\ IF StepOver \/ again THEN UNCHANGED <<step, tries, nextAt, timer, saved>>
         ELSE /\ tries' = n /\ saved' = TRUE
