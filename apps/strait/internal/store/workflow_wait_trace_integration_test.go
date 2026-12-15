@@ -68,10 +68,14 @@ func (s waitShape) conform(t *testing.T, rec *wftrace.Recorder) {
 	if raced == "" {
 		raced = "{}"
 	}
+	// The save that decides a race closes the invoke of a branch that lost and asks for the cancel of its child in
+	// the same statement, as the configurations of a race have it.
 	config := strings.NewReplacer("Kind <- KindEvents", "Kind <- KindShape", "Dur <- DurEvents", "Dur <- DurShape",
-		"After <- AfterSeq", "After <- AfterShape", "Raced = {}", "Raced = "+raced).Replace(string(base))
+		"After <- AfterSeq", "After <- AfterShape", "Raced = {}", "Raced = "+raced,
+		"LostCancelsChild = FALSE", "LostCancelsChild = TRUE").Replace(string(base))
 	require.Contains(t, config, "Kind <- KindShape", "the configuration of specs/workflowwait changed its shape")
 	require.Contains(t, config, "Raced = "+raced, "the configuration of specs/workflowwait changed its branches")
+	require.Contains(t, config, "LostCancelsChild = TRUE", "the configuration of specs/workflowwait changed its lost branches")
 	cfg := filepath.Join(dir, "WaitShape.cfg")
 	require.NoError(t, os.WriteFile(cfg, []byte(config), 0o600))
 	tracelog.Conform(t, rec.Log(), tracelog.Model{Spec: spec, Config: cfg, Hidden: 6})

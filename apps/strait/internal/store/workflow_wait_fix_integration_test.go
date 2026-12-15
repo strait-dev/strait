@@ -205,8 +205,8 @@ func TestIntegration_AWaitWrittenBehindTheDecisionOfItsRaceSeesIt(t *testing.T) 
 // queue, closes its open waits in the statement of the move, so the cancel of the children that the same
 // statement asks for finds the child of each invoke. Before the fix the move asked for the cancel and left the
 // waits open, the cancel read only closed waits, and the child ran on (specs/workflowwait, CancelReachesChild).
-// Recorded against specs/workflowwait up to the start of the child: the model ends a run only by completing it or
-// by a cancel, not by the end of its call.
+// Recorded against specs/workflowwait to the cancel of the child: the move is its EndMove, and the timer that
+// cancels the child its CancelFire.
 func TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testing.T) {
 	w := newWorkflowWaits(t)
 	for _, end := range []domain.RunStateName{domain.RunStateDeadLetter, domain.RunStateFailed, domain.RunStateCompleted} {
@@ -228,6 +228,7 @@ func TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testi
 			require.NoError(t, w.Pool.QueryRow(t.Context(),
 				`SELECT id::text FROM workflow_run_waits WHERE run_id = $1`, run).Scan(&waitID))
 			require.True(t, w.startChild(t, waitID).Started)
+			record(t, rec, "StartKid", []any{1}, wftrace.SetKey("kids", "1", 1), wftrace.SetKey("child", "1", "running"))
 
 			fields := map[string]any{"finished_at": time.Now()}
 			if end != domain.RunStateCompleted {
@@ -238,6 +239,8 @@ func TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testi
 			}})
 			require.NoError(t, err)
 			require.NoError(t, results[0])
+			record(t, rec, "EndMove", []any{string(end)}, wftrace.Run(string(end)), wftrace.Wait("1", "closed"),
+				wftrace.Set("asked", true))
 
 			rows := w.waitRows(t, run)
 			require.Len(t, rows, 1)
@@ -247,7 +250,8 @@ func TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testi
 			require.NoError(t, err)
 			require.Len(t, children, 1, "the cancel finds the child")
 			assert.Equal(t, child, children[0].RunID)
-			require.NoError(t, rec.See())
+			assert.Equal(t, domain.RunStateCanceled, w.fireChildCancels(t, run, child), "the timer cancels the child")
+			record(t, rec, "CancelFire", []any{1}, wftrace.SetKey("child", "1", "canceled"))
 			shape.conform(t, rec)
 		})
 	}

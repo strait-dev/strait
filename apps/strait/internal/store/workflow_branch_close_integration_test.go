@@ -14,6 +14,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil/tracelog/wftrace"
+	"strait/internal/workflows"
 )
 
 // invokeInBranch opens an invoke of the job of the database inside branch a of the race "first", and returns its
@@ -62,6 +63,20 @@ func (w *workflowWaits) startChild(t *testing.T, waitID string) store.WorkflowCh
 	return start
 }
 
+// fireChildCancels fires the workflow_cancel_children timer of the run as its owner does, and returns the state of
+// child after it.
+func (w *workflowWaits) fireChildCancels(t *testing.T, run, child string) domain.RunStateName {
+	t.Helper()
+	_, err := workflows.NewChildCancels(w.q, nil).FireTaken(t.Context(),
+		func(context.Context, *store.Queries) ([]store.Timer, error) {
+			return []store.Timer{{Kind: store.TimerWorkflowCancelChildren, SubjectID: run, ProjectID: w.project}}, nil
+		})
+	require.NoError(t, err)
+	var state string
+	require.NoError(t, w.Pool.QueryRow(t.Context(), `SELECT state FROM runs WHERE id = $1`, child).Scan(&state))
+	return domain.RunStateName(state)
+}
+
 func (w *workflowWaits) cancelTimers(t *testing.T, run string) int {
 	t.Helper()
 	var n int
@@ -72,23 +87,26 @@ func (w *workflowWaits) cancelTimers(t *testing.T, run string) int {
 
 // The save that decides a race closes the invoke of a branch that lost in its own statement: the journal row
 // fails, the wait closes, and the cancel of the child is asked for, so the child does not run on until the
-// parent next resolves a wait. Recorded against specs/workflowwait up to the opening: the model has no branch of
-// a race, so the close of a lost branch's wait is a step it does not have yet.
+// parent next resolves a wait. Recorded against specs/workflowwait with the wait in a branch of a race: the save
+// is its Lose, and the timer that cancels the child its CancelFire.
 func TestIntegration_TheSaveThatDecidesARaceCancelsTheChildOfALostBranch(t *testing.T) {
 	w := newWorkflowWaits(t)
 
 	t.Run("a child that started is named for its cancel in the transaction of the save", func(t *testing.T) {
-		shape := waitShape{kind: []string{"child"}, dur: []string{"Never"}, after: []string{"{}"}}
+		shape := waitShape{kind: []string{"child"}, dur: []string{"Never"}, after: []string{"{}"}, raced: "{1}"}
 		rec := shape.recorder()
 		run := w.runningWorkflow(t)
-		record(t, rec, "Create", nil, wftrace.Set("created", true))
+		record(t, rec, "Create", nil, wftrace.Set("created", true), wftrace.Set("lost", []any{}))
 		record(t, rec, "Claim", nil, wftrace.Run("running"))
 		waitID, child, key := w.invokeInBranch(t, run)
 		record(t, rec, "OpenCommit", nil, wftrace.Wait("1", "open"))
 		require.True(t, w.startChild(t, waitID).Started)
+		record(t, rec, "StartKid", []any{1}, wftrace.SetKey("kids", "1", 1), wftrace.SetKey("child", "1", "running"))
 		require.Zero(t, w.cancelTimers(t, run))
 
 		w.saveRace(t, run)
+		record(t, rec, "Lose", []any{1}, wftrace.Set("lost", []any{1}), wftrace.Wait("1", "closed"),
+			wftrace.Set("asked", true))
 
 		rows := w.waitRows(t, run)
 		require.Len(t, rows, 1)
@@ -102,20 +120,23 @@ func TestIntegration_TheSaveThatDecidesARaceCancelsTheChildOfALostBranch(t *test
 		require.NoError(t, err)
 		require.Len(t, children, 1)
 		assert.Equal(t, child, children[0].RunID)
-		require.NoError(t, rec.See())
+		assert.Equal(t, domain.RunStateCanceled, w.fireChildCancels(t, run, child), "the timer cancels the child")
+		record(t, rec, "CancelFire", []any{1}, wftrace.SetKey("child", "1", "canceled"))
 		shape.conform(t, rec)
 	})
 
 	t.Run("a child that has not started never starts", func(t *testing.T) {
-		shape := waitShape{kind: []string{"child"}, dur: []string{"Never"}, after: []string{"{}"}}
+		shape := waitShape{kind: []string{"child"}, dur: []string{"Never"}, after: []string{"{}"}, raced: "{1}"}
 		rec := shape.recorder()
 		run := w.runningWorkflow(t)
-		record(t, rec, "Create", nil, wftrace.Set("created", true))
+		record(t, rec, "Create", nil, wftrace.Set("created", true), wftrace.Set("lost", []any{}))
 		record(t, rec, "Claim", nil, wftrace.Run("running"))
 		waitID, child, _ := w.invokeInBranch(t, run)
 		record(t, rec, "OpenCommit", nil, wftrace.Wait("1", "open"))
 
 		w.saveRace(t, run)
+		record(t, rec, "Lose", []any{1}, wftrace.Set("lost", []any{1}), wftrace.Wait("1", "closed"),
+			wftrace.Set("asked", true))
 
 		start := w.startChild(t, waitID)
 		assert.False(t, start.Started, "the wait closed before its child started")
