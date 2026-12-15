@@ -47,6 +47,7 @@ type Saver struct {
 	policies *policyCache
 	now      func() time.Time
 	random   func() float64
+	filter   EventFilter
 }
 
 // NewSaver returns a Saver that writes through db.
@@ -65,6 +66,9 @@ func NewSaver(db SaveStore) *Saver {
 func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
 	if err := checkSave(req); err != nil {
 		return nil, err
+	}
+	if isWaitSave(req) {
+		return s.openWaits(ctx, caller, req)
 	}
 	save, err := s.prepare(ctx, caller, req)
 	if err != nil {

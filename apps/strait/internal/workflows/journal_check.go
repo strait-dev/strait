@@ -58,6 +58,9 @@ const (
 // checkSave refuses a save that breaks a rule of protocol 1.0, before it joins a group: anything that could fail
 // for one save in the statement would fail every save of the group (specs/groupcommit, rule 1).
 func checkSave(req *SaveRequest) *ProtocolError {
+	if isWaitSave(req) {
+		return checkWaitSave(req)
+	}
 	if len(req.Steps) == 0 || len(req.Steps) > MaxSaveSteps {
 		return refuse(CodeBadRequest, "steps", fmt.Sprintf("a save has 1 to %d steps", MaxSaveSteps))
 	}
