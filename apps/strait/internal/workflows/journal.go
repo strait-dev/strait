@@ -131,36 +131,19 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 	if err != nil {
 		return nil, err
 	}
+	var answer store.WorkflowSaveAnswer
 	if namesValues(save) {
 		// A save that names large values goes alone: the take of a value it cannot have rolls back its
 		// transaction, which must not be that of other calls.
-		answer, err := s.db.SaveWorkflowStepsTakingValues(ctx, save)
+		answer, err = s.db.SaveWorkflowStepsTakingValues(ctx, save)
 		if err != nil {
-			return nil, fmt.Errorf("save workflow steps: %w", err)
+			err = fmt.Errorf("save workflow steps: %w", err)
 		}
-		if refusal := refusalOf(answer.Verdict); refusal != nil {
-			return nil, refusal
-		}
-		return s.reply(ctx, caller, req, save, answer)
+	} else {
+		answer, err = s.saveInGroup(ctx, save)
 	}
-	answer, err := s.group.Add(ctx, save)
-	switch {
-	case errors.Is(err, groupcommit.ErrBusy):
-		return nil, s.busy()
-	case err != nil && ctx.Err() != nil:
-		return nil, fmt.Errorf("save workflow steps: %w", err)
-	case err != nil:
-		// The statement of a group failed: one save of it may be at fault. This one goes again alone, and is
-		// safe to repeat (specs/groupcommit, rule 5). The saves of the group are spread a little, so they do not
-		// all reach the database at the same moment.
-		if waitErr := s.wait(ctx, time.Duration(s.random()*float64(aloneJitter))); waitErr != nil {
-			return nil, fmt.Errorf("save workflow steps: %w", errors.Join(err, waitErr))
-		}
-		answers, aloneErr := s.db.SaveWorkflowSteps(ctx, []store.WorkflowSave{save})
-		if aloneErr != nil {
-			return nil, fmt.Errorf("save workflow steps: %w", errors.Join(err, aloneErr))
-		}
-		answer = answers[0]
+	if err != nil {
+		return nil, err
 	}
 	if refusal := refusalOf(answer.Verdict); refusal != nil {
 		return nil, refusal
@@ -179,6 +162,30 @@ func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen
 		return s.readResolved(ctx, scope, caller.RunID, *seen)
 	}
 	return s.readJournalPage(ctx, scope, caller.RunID, after)
+}
+
+// saveInGroup writes a save in the statement of a group, or alone when the statement of its group failed.
+func (s *Saver) saveInGroup(ctx context.Context, save store.WorkflowSave) (store.WorkflowSaveAnswer, error) {
+	answer, err := s.group.Add(ctx, save)
+	switch {
+	case errors.Is(err, groupcommit.ErrBusy):
+		return store.WorkflowSaveAnswer{}, s.busy()
+	case err != nil && ctx.Err() != nil:
+		return store.WorkflowSaveAnswer{}, fmt.Errorf("save workflow steps: %w", err)
+	case err != nil:
+		// The statement of a group failed: one save of it may be at fault. This one goes again alone, and is
+		// safe to repeat (specs/groupcommit, rule 5). The saves of the group are spread a little, so they do not
+		// all reach the database at the same moment.
+		if waitErr := s.wait(ctx, time.Duration(s.random()*float64(aloneJitter))); waitErr != nil {
+			return store.WorkflowSaveAnswer{}, fmt.Errorf("save workflow steps: %w", errors.Join(err, waitErr))
+		}
+		answers, aloneErr := s.db.SaveWorkflowSteps(ctx, []store.WorkflowSave{save})
+		if aloneErr != nil {
+			return store.WorkflowSaveAnswer{}, fmt.Errorf("save workflow steps: %w", errors.Join(err, aloneErr))
+		}
+		answer = answers[0]
+	}
+	return answer, nil
 }
 
 // readJournalPage reads the page of the journal of runID after the key after, or the first page when after is empty.
@@ -261,35 +268,53 @@ func (s *Saver) prepare(ctx context.Context, caller Caller, req *SaveRequest) (s
 		save.Met = *req.Met
 	}
 	for i := range req.Steps {
-		step := &req.Steps[i]
-		row := store.WorkflowStepWrite{
-			Key: domain.StepKey(step.Branch, step.Name, step.Counter), Branch: step.Branch, Name: step.Name,
-			Counter: step.Counter, Type: step.Type, State: step.State, Attempt: max(step.Attempt, 1),
-			Took: time.Duration(step.TookMs) * time.Millisecond, Result: step.Result, DecidedBy: step.DecidedBy,
-		}
-		if step.Error != nil {
-			stored := *step.Error
-			// The reason belongs to Strait.
-			stored.Reason = ""
-			encoded, err := json.Marshal(stored)
-			if err != nil {
-				return store.WorkflowSave{}, fmt.Errorf("encode step error: %w", err)
-			}
-			row.Error = encoded
-			if err := s.decideTry(ctx, caller.RunID, step, &row); err != nil {
-				return store.WorkflowSave{}, err
-			}
-		}
-		if step.ResultRef != nil {
-			encoded, err := json.Marshal(step.ResultRef)
-			if err != nil {
-				return store.WorkflowSave{}, fmt.Errorf("encode step result reference: %w", err)
-			}
-			row.ResultRef = encoded
+		row, err := s.stepRow(ctx, caller, &req.Steps[i])
+		if err != nil {
+			return store.WorkflowSave{}, err
 		}
 		save.Steps[i] = row
 	}
 	return save, nil
+}
+
+// stepRow is the row the statement writes for one step of a checked save.
+func (s *Saver) stepRow(ctx context.Context, caller Caller, step *StepWrite) (store.WorkflowStepWrite, error) {
+	row := store.WorkflowStepWrite{
+		Key: domain.StepKey(step.Branch, step.Name, step.Counter), Branch: step.Branch, Name: step.Name,
+		Counter: step.Counter, Type: step.Type, State: step.State, Attempt: max(step.Attempt, 1),
+		Took: time.Duration(step.TookMs) * time.Millisecond, Result: step.Result, DecidedBy: step.DecidedBy,
+	}
+	ref, err := encodeResultRef(step.ResultRef)
+	if err != nil {
+		return store.WorkflowStepWrite{}, err
+	}
+	row.ResultRef = ref
+	if step.Error != nil {
+		stored := *step.Error
+		// The reason belongs to Strait.
+		stored.Reason = ""
+		encoded, err := json.Marshal(stored)
+		if err != nil {
+			return store.WorkflowStepWrite{}, fmt.Errorf("encode step error: %w", err)
+		}
+		row.Error = encoded
+		if err := s.decideTry(ctx, caller.RunID, step, &row); err != nil {
+			return store.WorkflowStepWrite{}, err
+		}
+	}
+	return row, nil
+}
+
+// encodeResultRef is the reference of a large result as the journal row holds it, or nil.
+func encodeResultRef(ref *domain.ValueRef) (json.RawMessage, error) {
+	if ref == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(ref)
+	if err != nil {
+		return nil, fmt.Errorf("encode step result reference: %w", err)
+	}
+	return encoded, nil
 }
 
 // namesValues reports whether a step of the save names a large value.

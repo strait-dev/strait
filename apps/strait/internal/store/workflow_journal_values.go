@@ -30,40 +30,18 @@ var errWorkflowValueRefused = errors.New("a step names a value the run cannot us
 func (q *Queries) SaveWorkflowStepsTakingValues(ctx context.Context, save WorkflowSave) (WorkflowSaveAnswer, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SaveWorkflowStepsTakingValues")
 	defer span.End()
-	refs := make([]*domain.ValueRef, len(save.Steps))
-	for i := range save.Steps {
-		if save.Steps[i].ResultRef == nil {
-			continue
-		}
-		var ref domain.ValueRef
-		if err := json.Unmarshal(save.Steps[i].ResultRef, &ref); err != nil {
-			return WorkflowSaveAnswer{Verdict: WorkflowValueMissing}, nil
-		}
-		refs[i] = &ref
+	refs, ok := workflowResultRefs(save)
+	if !ok {
+		return WorkflowSaveAnswer{Verdict: WorkflowValueMissing}, nil
 	}
-	ctx = PlatformContext(ctx, PlatformExecutor)
+	// A lone save names one project, so it runs under the row level security of that project, which the statement
+	// checks against the run as well.
+	bound := q.boundTo(save.ProjectID)
 	saves := []WorkflowSave{save}
 	answers := make([]WorkflowSaveAnswer, 1)
-	err := q.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
+	err := bound.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
 		answers[0] = WorkflowSaveAnswer{}
-		if err := tx.saveWorkflowRound(ctx, saves, []int{0}, answers); err != nil {
-			return err
-		}
-		if answers[0].Verdict != WorkflowSaved {
-			return nil
-		}
-		taken := make([]domain.ValueRef, 0, len(refs))
-		for i, ref := range refs {
-			if ref != nil && answers[0].Steps[i].Fresh {
-				taken = append(taken, *ref)
-			}
-		}
-		run := RunValueOwner(save.ProjectID, save.RunID)
-		err := TakeBigValues(ctx, tx.db, run, []ValueOwner{run}, taken...)
-		if err != nil && bigValueRefused(err) {
-			return errWorkflowValueRefused
-		}
-		return err
+		return tx.saveTakingValues(ctx, saves, refs, answers)
 	})
 	switch {
 	case errors.Is(err, errWorkflowValueRefused):
@@ -71,8 +49,48 @@ func (q *Queries) SaveWorkflowStepsTakingValues(ctx context.Context, save Workfl
 	case err != nil:
 		return WorkflowSaveAnswer{}, fmt.Errorf("save workflow steps taking values: %w", err)
 	}
-	if err := q.nameRefusedSaves(ctx, saves, answers); err != nil {
+	if err := bound.nameRefusedSaves(ctx, saves, answers); err != nil {
 		return WorkflowSaveAnswer{}, err
 	}
 	return answers[0], nil
+}
+
+// workflowResultRefs reads the reference of each step of the save that has one, by index, or false when one does
+// not read.
+func workflowResultRefs(save WorkflowSave) ([]*domain.ValueRef, bool) {
+	refs := make([]*domain.ValueRef, len(save.Steps))
+	for i := range save.Steps {
+		if save.Steps[i].ResultRef == nil {
+			continue
+		}
+		var ref domain.ValueRef
+		if err := json.Unmarshal(save.Steps[i].ResultRef, &ref); err != nil {
+			return nil, false
+		}
+		refs[i] = &ref
+	}
+	return refs, true
+}
+
+// saveTakingValues is the transaction of SaveWorkflowStepsTakingValues: the save statement, then the take of the
+// values its fresh rows name.
+func (q *Queries) saveTakingValues(ctx context.Context, saves []WorkflowSave, refs []*domain.ValueRef, answers []WorkflowSaveAnswer) error {
+	if err := q.saveWorkflowRound(ctx, saves, []int{0}, answers); err != nil {
+		return err
+	}
+	if answers[0].Verdict != WorkflowSaved {
+		return nil
+	}
+	taken := make([]domain.ValueRef, 0, len(refs))
+	for i, ref := range refs {
+		if ref != nil && answers[0].Steps[i].Fresh {
+			taken = append(taken, *ref)
+		}
+	}
+	run := RunValueOwner(saves[0].ProjectID, saves[0].RunID)
+	err := TakeBigValues(ctx, q.db, run, []ValueOwner{run}, taken...)
+	if err != nil && bigValueRefused(err) {
+		return errWorkflowValueRefused
+	}
+	return err
 }

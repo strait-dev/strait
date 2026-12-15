@@ -377,13 +377,18 @@ func (c *Context) waitStep(name string, wait Wait) (*Row, error) {
 		}
 	}
 	if row.State == stateFailed {
-		failure := errorFromBody(row.Error, id.key())
-		if row.Child != nil {
-			failure.childRun = row.Child.RunID
-		}
-		return nil, failure
+		return nil, waitFailure(row, id)
 	}
 	return row, nil
+}
+
+// waitFailure is the error of a wait that failed. The error of a failed invoke names the child it started.
+func waitFailure(row *Row, id stepID) *Error {
+	failure := errorFromBody(row.Error, id.key())
+	if row.Child != nil {
+		failure.childRun = row.Child.RunID
+	}
+	return failure
 }
 
 func (c *Context) patchedAnswer(id stepID) (bool, error) {

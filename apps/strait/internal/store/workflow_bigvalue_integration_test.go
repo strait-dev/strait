@@ -222,11 +222,13 @@ func resultRefSave(t *testing.T, project, run string, claim int64, name string, 
 	t.Helper()
 	encoded, err := json.Marshal(ref)
 	require.NoError(t, err)
-	return store.WorkflowSave{RunID: run, ProjectID: project, Attempt: 1, Claim: claim, Met: -1, MaxSteps: 1000,
+	return store.WorkflowSave{
+		RunID: run, ProjectID: project, Attempt: 1, Claim: claim, Met: -1, MaxSteps: 1000,
 		Steps: []store.WorkflowStepWrite{{
 			Key: domain.StepKey("", name, 0), Name: name, Type: "run", State: store.StepStateCompleted, Attempt: 1,
 			ResultRef: encoded,
-		}}}
+		}},
+	}
 }
 
 // A step whose result is a large value the run uploaded makes the run its owner in the transaction that writes the
