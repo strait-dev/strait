@@ -18690,7 +18690,7 @@
     },
     "/v1/approvals": {
       "get": {
-        "description": "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
+        "description": "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one, and so does an owner or admin of the organization who holds no role in the project. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
         "operationId": "list-approvals",
         "parameters": [
           {

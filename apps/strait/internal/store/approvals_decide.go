@@ -66,12 +66,24 @@ type ApprovalCase struct {
 	ReasonCodes       []string
 }
 
+// approverIsOrgManager says the person $2 holds no role in the project $1 and is
+// an owner or admin of the project's organization. Such a person answers
+// approvals as every admin of the project does, and only approvals: everywhere
+// else an organization role opens no project. Another organization's managers
+// do not match, because the organization is the project's own.
+const approverIsOrgManager = `(NOT EXISTS (SELECT 1 FROM project_member_roles m WHERE m.project_id = $1 AND m.user_id = $2)
+		AND EXISTS (SELECT 1 FROM projects p JOIN org_members o ON o.org_id = p.org_id
+			WHERE p.id = $1 AND p.deleted_at IS NULL AND o.user_id = $2
+			  AND o.role IN ('` + string(domain.OrgRoleOwner) + `', '` + string(domain.OrgRoleAdmin) + `')))`
+
 // approvalVoterCTE is what the statements know about the voter: $1 is the project,
 // $2 the actor, $3 the keys the caller worked out and $4 the permission a person
 // needs. It is read with the rows it decides about, so it is as new as they are.
 var approvalVoterCTE = memberRoleTreeCTE + `,
 	granted AS MATERIALIZED (
-		SELECT ARRAY(SELECT DISTINCT p FROM role_tree, unnest(permissions) AS p ORDER BY p) AS permissions
+		SELECT CASE WHEN $4::text IS NOT NULL AND ` + approverIsOrgManager + `
+		            THEN ARRAY['` + domain.ScopeAll + `']
+		            ELSE ARRAY(SELECT DISTINCT p FROM role_tree, unnest(permissions) AS p ORDER BY p) END AS permissions
 	),
 	voter AS MATERIALIZED (
 		SELECT g.permissions, '` + domain.ScopeAll + `' = ANY(g.permissions) AS is_admin,
@@ -189,11 +201,38 @@ func (q *Queries) GetApprovalCase(ctx context.Context, scope TenantScope, approv
 	return &cases[0], nil
 }
 
-// HoldApprovalRights keeps the role of the person and the route from changing until
-// the transaction ends. What the next statements read about the right to decide
-// is then true when the decision commits: a removal either committed before, and
-// they see it, or waits for the decision. It takes these locks after those of the
-// run, and a removal holds nothing that a decision waits for with them.
+// GetApproverPermissionsScoped returns what a person may do about the approvals
+// of a project: what their role grants, every permission for an owner or admin of
+// the project's organization who holds no role there, and nil for nobody. It
+// agrees with what the statements that read an approval decide.
+func (q *Queries) GetApproverPermissionsScoped(ctx context.Context, scope ProjectScope, userID string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetApproverPermissions")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get approver permissions: %w", err)
+	}
+	var permissions []string
+	err = q.db.QueryRow(ctx, `
+		WITH RECURSIVE `+approvalVoterCTE+`
+		SELECT permissions FROM granted`, projectID, userID, textArray(nil), "").Scan(&permissions)
+	if err != nil {
+		return nil, fmt.Errorf("get approver permissions: %w", err)
+	}
+	if len(permissions) == 0 {
+		return nil, nil
+	}
+	return permissions, nil
+}
+
+// HoldApprovalRights keeps the role of the person, their place in the project's
+// organization and the route from changing until the transaction ends. What the
+// next statements read about the right to decide is then true when the decision
+// commits: a removal either committed before, and they see it, or waits for the
+// decision. It takes these locks after those of the run, and in the order a
+// removal from the organization deletes them (project roles, then the member), so
+// a removal holds nothing that a decision waits for with them.
 func (q *Queries) HoldApprovalRights(ctx context.Context, scope TenantScope, userID, routeID string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.HoldApprovalRights")
 	defer span.End()
@@ -209,8 +248,12 @@ func (q *Queries) HoldApprovalRights(ctx context.Context, scope TenantScope, use
 		),
 		route AS MATERIALIZED (
 			SELECT 1 FROM approval_routes WHERE project_id = $1 AND id = $3::uuid FOR SHARE
+		),
+		org AS MATERIALIZED (
+			SELECT 1 FROM org_members o JOIN projects p ON p.org_id = o.org_id
+			WHERE p.id = $1 AND o.user_id = $2 FOR SHARE OF o
 		)
-		SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM route)`,
+		SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM route), (SELECT count(*) FROM org)`,
 		Args:   []any{projectID, userID, nilIfEmptyString(routeID)},
 		Failed: func(err error) error { return fmt.Errorf("hold approval rights: %w", err) },
 	})

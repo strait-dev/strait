@@ -1641,7 +1641,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-approvals", Method: http.MethodGet, Path: "/v1/approvals",
 		Summary:     "List approvals",
-		Description: "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
+		Description: "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one, and so does an owner or admin of the organization who holds no role in the project. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
 		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 503},
 	}, s.handleListApprovals)
 
