@@ -10,8 +10,8 @@ import {
 import { Spinner } from "@strait/ui/components/spinner";
 import { toast } from "@strait/ui/components/toast";
 import { useState } from "react";
-import { safeRedirectPath } from "@/lib/auth-search-schema";
 import { authClient } from "@/lib/auth-client";
+import { safeRedirectPath } from "@/lib/auth-search-schema";
 import { captureSentryAuthError } from "@/lib/sentry";
 
 type TwoFactorFormProps = {

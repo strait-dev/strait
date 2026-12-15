@@ -28,7 +28,9 @@ vi.mock("@tanstack/react-start", async (original) => ({
       inputValidator: () => builder,
       middleware: () => builder,
       handler:
-        (run: (args: { context: unknown; data: unknown }) => Promise<unknown>) =>
+        (
+          run: (args: { context: unknown; data: unknown }) => Promise<unknown>
+        ) =>
         async (args?: { data?: unknown }) =>
           await run({ context: mocks.context, data: args?.data ?? {} }),
     };

@@ -112,7 +112,7 @@ async function findAdminRole(
   pagesLeft = 20
 ): Promise<ProjectRole | undefined> {
   if (pagesLeft <= 0) {
-    return undefined;
+    return;
   }
   const params = new URLSearchParams({ limit: "100" });
   if (cursor) {
@@ -128,7 +128,7 @@ async function findAdminRole(
     return admin;
   }
   if (roles.has_more !== true || !roles.next_cursor) {
-    return undefined;
+    return;
   }
   return await findAdminRole(projectId, roles.next_cursor, pagesLeft - 1);
 }

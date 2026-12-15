@@ -19,15 +19,14 @@ function hasForbiddenRedirectChar(value: string): boolean {
  * and carriage return characters, so "/\t/evil.example" would otherwise become
  * protocol-relative "//evil.example".
  */
-export function safeRedirectPath(value: string | undefined): string | undefined {
+export function safeRedirectPath(
+  value: string | undefined
+): string | undefined {
   const path = value ?? "";
   if (!path.startsWith("/") || path.startsWith("//")) {
     return;
   }
-  if (
-    hasForbiddenRedirectChar(path) ||
-    REDIRECT_ENCODED_FORBIDDEN.test(path)
-  ) {
+  if (hasForbiddenRedirectChar(path) || REDIRECT_ENCODED_FORBIDDEN.test(path)) {
     return;
   }
   try {

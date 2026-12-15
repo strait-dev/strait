@@ -133,22 +133,24 @@ afterEach(() => {
 
 describe.each(pages)("the $name detail loader", ({ route, entity }) => {
   describe.each(arrivals)("on $on", ({ inBrowser }) => {
-    it.each(orders)(
-      "REST-264 is not found, with nothing left pending, when the missing entity answers $when",
-      async ({ entityAfter, restAfter }) => {
-        wire.inBrowser = inBrowser;
-        stubApi((path) =>
-          entity.test(path)
-            ? { status: 404, after: entityAfter }
-            : { status: 400, after: restAfter }
-        );
+    it.each(
+      orders
+    )("REST-264 is not found, with nothing left pending, when the missing entity answers $when", async ({
+      entityAfter,
+      restAfter,
+    }) => {
+      wire.inBrowser = inBrowser;
+      stubApi((path) =>
+        entity.test(path)
+          ? { status: 404, after: entityAfter }
+          : { status: 400, after: restAfter }
+      );
 
-        const { outcome, queryClient } = load(route, ENTITY_ID);
+      const { outcome, queryClient } = load(route, ENTITY_ID);
 
-        expect(await outcome).toBe("not found");
-        expect(pendingQueries(queryClient)).toEqual([]);
-      }
-    );
+      expect(await outcome).toBe("not found");
+      expect(pendingQueries(queryClient)).toEqual([]);
+    });
   });
 
   it("REST-264 is not found for an id that cannot be put in an API path", async () => {
@@ -160,15 +162,16 @@ describe.each(pages)("the $name detail loader", ({ route, entity }) => {
 });
 
 describe("the webhook detail loader", () => {
-  it.each(arrivals)(
-    "REST-265 is not found on $on for an id no subscription has",
-    async ({ inBrowser }) => {
-      wire.inBrowser = inBrowser;
-      stubApi(() => ({ body: [{ id: "sub-1" }] }));
+  it.each(
+    arrivals
+  )("REST-265 is not found on $on for an id no subscription has", async ({
+    inBrowser,
+  }) => {
+    wire.inBrowser = inBrowser;
+    stubApi(() => ({ body: [{ id: "sub-1" }] }));
 
-      expect(await load(webhookRoute, ENTITY_ID).outcome).toBe("not found");
-    }
-  );
+    expect(await load(webhookRoute, ENTITY_ID).outcome).toBe("not found");
+  });
 
   it("REST-265 loads a subscription of the list", async () => {
     stubApi(() => ({ body: [{ id: ENTITY_ID }] }));
@@ -186,43 +189,38 @@ describe("the webhook detail loader", () => {
 describe.each([
   { name: "job", route: jobRoute, related: /\/health$/ },
   { name: "workflow", route: workflowRoute, related: /\/runs$/ },
-])(
-  "the $name detail loader of an entity that is there",
-  ({ route, related }) => {
-    it("REST-266 shows a failing related request as an error", async () => {
-      stubApi((path) =>
-        related.test(path) ? { status: 409 } : { body: { data: [] } }
-      );
+])("the $name detail loader of an entity that is there", ({
+  route,
+  related,
+}) => {
+  it("REST-266 shows a failing related request as an error", async () => {
+    stubApi((path) =>
+      related.test(path) ? { status: 409 } : { body: { data: [] } }
+    );
 
-      expect(await load(route, ENTITY_ID).outcome).toContain("(409)");
-    });
+    expect(await load(route, ENTITY_ID).outcome).toContain("(409)");
+  });
 
-    it("REST-290 shows a 404 of a related request as an error, not as not found", async () => {
-      stubApi((path) =>
-        related.test(path) ? { status: 404 } : { body: { data: [] } }
-      );
+  it("REST-290 shows a 404 of a related request as an error, not as not found", async () => {
+    stubApi((path) =>
+      related.test(path) ? { status: 404 } : { body: { data: [] } }
+    );
 
-      expect(await load(route, ENTITY_ID).outcome).toContain("(404)");
-    });
-  }
-);
+    expect(await load(route, ENTITY_ID).outcome).toContain("(404)");
+  });
+});
 
 describe("the organization detail loader", () => {
   it.each([
     ["BAD_REQUEST", "ORGANIZATION_NOT_FOUND"],
     ["FORBIDDEN", "USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION"],
-  ] as const)(
-    "REST-267 is not found when the organization answers %s %s",
-    async (status, code) => {
-      auth.getFullOrganization.mockRejectedValue(
-        new APIError(status, { code, message: code })
-      );
+  ] as const)("REST-267 is not found when the organization answers %s %s", async (status, code) => {
+    auth.getFullOrganization.mockRejectedValue(
+      new APIError(status, { code, message: code })
+    );
 
-      expect(await load(organizationRoute, "garbage").outcome).toBe(
-        "not found"
-      );
-    }
-  );
+    expect(await load(organizationRoute, "garbage").outcome).toBe("not found");
+  });
 
   it("REST-267 shows any other failure as an error", async () => {
     auth.getFullOrganization.mockRejectedValue(
@@ -305,28 +303,29 @@ describe("deleting the backend projects of an organization", () => {
   });
 });
 
-describe.each([...pages, { name: "webhook", route: webhookRoute }])(
-  "an address of a $name page with an id that is not a UUID",
-  ({ route }) => {
-    it.each(["garbage", "run_01jx", `${ENTITY_ID}0`])(
-      "REST-464 %s is not found without a request",
-      async (id) => {
-        stubApi(() => ({ status: 400 }));
+describe.each([
+  ...pages,
+  { name: "webhook", route: webhookRoute },
+])("an address of a $name page with an id that is not a UUID", ({ route }) => {
+  it.each([
+    "garbage",
+    "run_01jx",
+    `${ENTITY_ID}0`,
+  ])("REST-464 %s is not found without a request", async (id) => {
+    stubApi(() => ({ status: 400 }));
 
-        expect(await load(route, id).outcome).toBe("not found");
-        expect(fetch).not.toHaveBeenCalled();
-      }
-    );
+    expect(await load(route, id).outcome).toBe("not found");
+    expect(fetch).not.toHaveBeenCalled();
+  });
 
-    it.each([
-      ENTITY_ID.toUpperCase(),
-      ENTITY_ID.replaceAll("-", ""),
-      `{${ENTITY_ID}}`,
-    ])("REST-464 %s is asked for, as the API reads it", async (id) => {
-      stubApi(() => ({ status: 404 }));
+  it.each([
+    ENTITY_ID.toUpperCase(),
+    ENTITY_ID.replaceAll("-", ""),
+    `{${ENTITY_ID}}`,
+  ])("REST-464 %s is asked for, as the API reads it", async (id) => {
+    stubApi(() => ({ status: 404 }));
 
-      expect(await load(route, id).outcome).toBe("not found");
-      expect(fetch).toHaveBeenCalled();
-    });
-  }
-);
+    expect(await load(route, id).outcome).toBe("not found");
+    expect(fetch).toHaveBeenCalled();
+  });
+});
