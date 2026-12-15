@@ -144,6 +144,138 @@ func TestScopedReadsByIDHoldTheProject(t *testing.T) {
 	})
 }
 
+func TestWorkflowAccessBatchReads(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	owner := scopedProject(newID())
+	other := scopedProject(newID())
+	ownerProjectID, otherProjectID := owner.ProjectID(), other.ProjectID()
+	ownerJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &ownerProjectID})
+	otherJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &otherProjectID})
+	ownerWorkflow := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &ownerProjectID})
+	otherWorkflow := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &otherProjectID})
+	refs := []string{"first", "second"}
+	ownerSteps := make([]*domain.WorkflowStep, 0, len(refs))
+	for _, ref := range refs {
+		ownerSteps = append(ownerSteps, testutil.MustCreateWorkflowStep(t, ctx, q, ownerWorkflow.ID,
+			&testutil.WorkflowStepOpts{JobID: &ownerJob.ID, StepRef: &ref}))
+	}
+	otherStepRef := "other"
+	otherStep := testutil.MustCreateWorkflowStep(t, ctx, q, otherWorkflow.ID,
+		&testutil.WorkflowStepOpts{JobID: &otherJob.ID, StepRef: &otherStepRef})
+	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx, ownerWorkflow.ID, ownerWorkflow.Version))
+	require.NoError(t, q.CreateWorkflowVersionSnapshot(ctx, otherWorkflow.ID, otherWorkflow.Version))
+
+	ownerStepValues := make([]domain.WorkflowStep, 0, len(ownerSteps))
+	for _, step := range ownerSteps {
+		ownerStepValues = append(ownerStepValues, *step)
+	}
+	snapshot, err := q.GetOrCreateWorkflowSnapshot(ctx, ownerWorkflow, ownerStepValues)
+	require.NoError(t, err)
+
+	canary := &domain.CanaryDeployment{
+		WorkflowID: ownerWorkflow.ID, ProjectID: ownerProjectID,
+		SourceVersion: 1, TargetVersion: 2, TrafficPct: 25, Status: "active",
+	}
+	require.NoError(t, q.CreateCanaryDeployment(ctx, canary))
+	otherCanary := &domain.CanaryDeployment{
+		WorkflowID: otherWorkflow.ID, ProjectID: otherProjectID,
+		SourceVersion: 1, TargetVersion: 2, TrafficPct: 50, Status: "active",
+	}
+	require.NoError(t, q.CreateCanaryDeployment(ctx, otherCanary))
+
+	running := domain.WfStatusRunning
+	run := testutil.MustCreateWorkflowRun(t, ctx, q, ownerWorkflow.ID, &testutil.WorkflowRunOpts{ProjectID: &ownerProjectID, Status: &running})
+	otherRun := testutil.MustCreateWorkflowRun(t, ctx, q, otherWorkflow.ID, &testutil.WorkflowRunOpts{ProjectID: &otherProjectID, Status: &running})
+	stepRun := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, ownerSteps[0].ID,
+		&testutil.WorkflowStepRunOpts{StepRef: &refs[0]})
+	testutil.MustCreateWorkflowStepRun(t, ctx, q, otherRun.ID, otherStep.ID,
+		&testutil.WorkflowStepRunOpts{StepRef: &otherStepRef})
+
+	t.Run("DB-001 workflows load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.GetWorkflowsByIDsScoped(ctx, owner, []string{ownerWorkflow.ID, otherWorkflow.ID, ownerWorkflow.ID, "", newID()})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		want, err := q.GetWorkflowScoped(ctx, owner, ownerWorkflow.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[ownerWorkflow.ID])
+		empty, err := q.GetWorkflowsByIDsScoped(ctx, owner, nil)
+		require.NoError(t, err)
+		assert.Empty(t, empty)
+		_, err = q.GetWorkflowsByIDsScoped(ctx, store.ProjectScope{}, []string{ownerWorkflow.ID})
+		assert.ErrorIs(t, err, store.ErrMissingScope)
+	})
+
+	t.Run("DB-001 jobs load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.GetJobsByIDsScoped(ctx, owner, []string{ownerJob.ID, otherJob.ID, ownerJob.ID, "", newID()})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		want, err := q.GetJobScoped(ctx, owner, ownerJob.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[ownerJob.ID])
+	})
+
+	t.Run("DB-001 version step sets load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.ListStepsByWorkflowVersionsScoped(ctx, owner, []store.WorkflowVersionRef{
+			{WorkflowID: ownerWorkflow.ID, Version: 1},
+			{WorkflowID: otherWorkflow.ID, Version: 1},
+			{WorkflowID: ownerWorkflow.ID, Version: 1},
+			{WorkflowID: ownerWorkflow.ID, Version: 7},
+		})
+		require.NoError(t, err)
+		want, err := q.ListStepsByWorkflowVersionScoped(ctx, owner, ownerWorkflow.ID, 1)
+		require.NoError(t, err)
+		require.Len(t, got[store.WorkflowVersionRef{WorkflowID: ownerWorkflow.ID, Version: 1}], len(want))
+		for i := range want {
+			assert.Equal(t, want[i].ID, got[store.WorkflowVersionRef{WorkflowID: ownerWorkflow.ID, Version: 1}][i].ID)
+		}
+		assert.Empty(t, got[store.WorkflowVersionRef{WorkflowID: otherWorkflow.ID, Version: 1}])
+		assert.Empty(t, got[store.WorkflowVersionRef{WorkflowID: ownerWorkflow.ID, Version: 7}])
+	})
+
+	t.Run("DB-001 latest canaries load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.GetLatestWorkflowCanariesScoped(ctx, owner, []string{ownerWorkflow.ID, otherWorkflow.ID, ownerWorkflow.ID, ""})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		want, err := q.GetLatestWorkflowCanary(ctx, owner, ownerWorkflow.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[ownerWorkflow.ID])
+	})
+
+	t.Run("DB-001 snapshots load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.GetWorkflowSnapshotsByIDsScoped(ctx, owner, []string{snapshot.ID, snapshot.ID, "", newID()})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		want, err := q.GetWorkflowSnapshotScoped(ctx, owner, snapshot.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[snapshot.ID])
+	})
+
+	t.Run("DB-001 step runs load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.ListStepRunsByWorkflowRunsScoped(ctx, owner, []string{run.ID, otherRun.ID, run.ID, "", newID()}, 10000)
+		require.NoError(t, err)
+		want, err := q.ListStepRunsByWorkflowRunScoped(ctx, owner, run.ID, 10000, nil)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[run.ID])
+		assert.NotEmpty(t, got[run.ID])
+		assert.Empty(t, got[otherRun.ID])
+		for i := range got[run.ID] {
+			assert.Equal(t, stepRun.ID, got[run.ID][i].ID)
+		}
+	})
+
+	t.Run("DB-001 running counts load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.CountRunningWorkflowRunsByIDsScoped(ctx, owner, []string{ownerWorkflow.ID, otherWorkflow.ID, ownerWorkflow.ID, ""})
+		require.NoError(t, err)
+		want, err := q.CountRunningWorkflowRunsScoped(ctx, owner, ownerWorkflow.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[ownerWorkflow.ID])
+		assert.Zero(t, got[otherWorkflow.ID])
+	})
+}
+
 func TestGetWorkflowRunsByIDsBatch(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)

@@ -26,8 +26,15 @@ const cronFireRunIndex = "idx_workflow_runs_cron_fire_key"
 // starts.
 const chainSourceRunIndex = "idx_workflow_runs_chain_source"
 
-//nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
 func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error {
+	return q.createWorkflowRun(ctx, run, true)
+}
+
+// createWorkflowRun inserts a workflow run. verifySnapshot checks that the
+// snapshot it names exists first, unless the caller already read it.
+//
+//nolint:cyclop,gocognit,gocyclo,maintidx // One insert with the defaults and encodings of its columns.
+func (q *Queries) createWorkflowRun(ctx context.Context, run *domain.WorkflowRun, verifySnapshot bool) error {
 	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWorkflowRun")
 	defer span.End()
@@ -44,7 +51,7 @@ func (q *Queries) CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun
 	if run.WorkflowVersion == 0 {
 		run.WorkflowVersion = 1
 	}
-	if run.WorkflowSnapshotID != "" {
+	if verifySnapshot && run.WorkflowSnapshotID != "" {
 		var snapshotExists bool
 		if err := q.db.QueryRow(
 			ctx,
@@ -726,6 +733,157 @@ func (q *Queries) CreateWorkflowRunBootstrap(ctx context.Context, run *domain.Wo
 		}
 		return nil
 	})
+}
+
+// CreateRetryWorkflowRunBootstrap is CreateWorkflowRunBootstrap for a retry
+// whose snapshot was already read, as bulk replay prepares its runs: it does
+// not verify the snapshot again and writes all step runs in one statement.
+//
+//nolint:gocognit // one query path with per-row scanning
+func (q *Queries) CreateRetryWorkflowRunBootstrap(ctx context.Context, scope ProjectScope, run *domain.WorkflowRun, stepRuns []domain.WorkflowStepRun, startedAt time.Time, maxRunning int) error {
+	if _, _, err := bindScope(scope); err != nil {
+		return fmt.Errorf("create retry workflow run bootstrap: %w", err)
+	}
+	q = q.forRecord(ctx, run.ProjectID)
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRetryWorkflowRunBootstrap")
+	defer span.End()
+
+	if _, ok := q.db.(TxBeginner); !ok {
+		if maxRunning > 0 {
+			return noTxSupportError("create workflow run with a run limit")
+		}
+		if err := q.createWorkflowRun(ctx, run, false); err != nil {
+			return err
+		}
+		if err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
+			return err
+		}
+		return q.createWorkflowStepRunsBatched(ctx, stepRuns)
+	}
+
+	return q.withTx(ctx, func(txQ *Queries) error {
+		if maxRunning > 0 {
+			if err := txQ.takeWorkflowRunPlace(ctx, run, maxRunning); err != nil {
+				return err
+			}
+		}
+		if err := txQ.createWorkflowRun(ctx, run, false); err != nil {
+			return fmt.Errorf("create workflow run bootstrap: %w", err)
+		}
+		if err := txQ.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{fieldStartedAt: startedAt}); err != nil {
+			return fmt.Errorf("mark workflow running bootstrap: %w", err)
+		}
+		if err := txQ.createWorkflowStepRunsBatched(ctx, stepRuns); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+// createWorkflowStepRunsBatched inserts the step runs of one workflow run in
+// one statement, with the defaults and null encodings of CreateWorkflowStepRun.
+//
+//nolint:maintidx // one insert statement with per-column bindings.
+func (q *Queries) createWorkflowStepRunsBatched(ctx context.Context, stepRuns []domain.WorkflowStepRun) error {
+	if len(stepRuns) == 0 {
+		return nil
+	}
+	n := len(stepRuns)
+	ids := make([]string, n)
+	workflowRunIDs := make([]string, n)
+	workflowStepIDs := make([]string, n)
+	stepRefs := make([]string, n)
+	jobRunIDs := make([]string, n)
+	statuses := make([]string, n)
+	depsCompleted := make([]int, n)
+	depsRequired := make([]int, n)
+	outputs := make([]string, n)
+	errorTexts := make([]string, n)
+	startedAt := make([]*time.Time, n)
+	finishedAt := make([]*time.Time, n)
+	attempts := make([]int, n)
+	advanced := make([]bool, n)
+	for i := range stepRuns {
+		sr := &stepRuns[i]
+		if sr.ID == "" {
+			sr.ID = domain.NewIDString()
+		}
+		if sr.Status == "" {
+			sr.Status = domain.StepPending
+		}
+		if sr.Attempt == 0 {
+			sr.Attempt = 1
+		}
+		ids[i] = sr.ID
+		workflowRunIDs[i] = sr.WorkflowRunID
+		workflowStepIDs[i] = sr.WorkflowStepID
+		stepRefs[i] = sr.StepRef
+		jobRunIDs[i] = sr.JobRunID
+		statuses[i] = string(sr.Status)
+		depsCompleted[i] = sr.DepsCompleted
+		depsRequired[i] = sr.DepsRequired
+		outputs[i] = string(sr.Output)
+		errorTexts[i] = sr.Error
+		startedAt[i] = sr.StartedAt
+		finishedAt[i] = sr.FinishedAt
+		attempts[i] = sr.Attempt
+		advanced[i] = sr.Counted
+	}
+	_, err := q.db.Exec(ctx, `
+		WITH input AS (
+			SELECT * FROM unnest(
+				$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[],
+				$7::int[], $8::int[], $9::text[], $10::text[],
+				$11::timestamptz[], $12::timestamptz[], $13::int[], $14::bool[]
+			) AS s(id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
+				deps_completed, deps_required, output, error, started_at, finished_at, attempt, advanced)
+		)
+		INSERT INTO workflow_step_runs (
+			id, workflow_run_id, workflow_step_id, step_ref, job_run_id, status,
+			deps_completed, deps_required, output, error, started_at, finished_at, attempt, advanced
+		)
+		SELECT
+			id, workflow_run_id, workflow_step_id, step_ref, NULLIF(job_run_id, '')::uuid, status,
+			deps_completed, deps_required, NULLIF(output, '')::jsonb, NULLIF(error, ''), started_at, finished_at, attempt, advanced
+		FROM input`,
+		ids, workflowRunIDs, workflowStepIDs, stepRefs, jobRunIDs, statuses,
+		depsCompleted, depsRequired, outputs, errorTexts, startedAt, finishedAt, attempts, advanced)
+	if err != nil {
+		return fmt.Errorf("create workflow step runs bootstrap: %w", err)
+	}
+	return nil
+}
+
+// CopyRunStates copies the run state of several runs in one statement. Each
+// pair has the behavior of CopyRunState: existing target keys are kept, and
+// earlier pairs win over later ones.
+func (q *Queries) CopyRunStates(ctx context.Context, scope ProjectScope, copies []RunStateCopy) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CopyRunStates")
+	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("copy run states: %w", err)
+	}
+	if len(copies) == 0 {
+		return nil
+	}
+	fromRunIDs := make([]string, len(copies))
+	toRunIDs := make([]string, len(copies))
+	for i, stateCopy := range copies {
+		fromRunIDs[i], toRunIDs[i] = stateCopy.FromRunID, stateCopy.ToRunID
+	}
+	_, err = q.db.Exec(ctx, `
+		INSERT INTO run_state (run_id, state_key, value, updated_at)
+		SELECT c.to_run_id, rs.state_key, rs.value, NOW()
+		FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS c(from_run_id, to_run_id, ord)
+		JOIN run_state rs ON rs.run_id = c.from_run_id
+		ORDER BY c.ord
+		ON CONFLICT DO NOTHING`, fromRunIDs, toRunIDs)
+	if err != nil {
+		return fmt.Errorf("copy run states: %w", err)
+	}
+	return nil
 }
 
 // takeWorkflowRunPlace holds the workflow's run-limit lock until the

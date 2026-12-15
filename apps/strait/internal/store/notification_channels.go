@@ -388,6 +388,96 @@ func (q *Queries) CreateNotificationDelivery(ctx context.Context, d *domain.Noti
 	return nil
 }
 
+// CreateNotificationDeliveries writes the delivery rows in one statement. It
+// skips a row whose dedupe key is taken and fills each written row's timestamps
+// in place, as CreateNotificationDelivery does. Every row names the same
+// project so the statement runs under one project binding. On error the
+// statement wrote no row, and the caller may retry the rows individually.
+//
+//nolint:gocognit,maintidx,gocyclo,cyclop // one query path with per-row scanning
+func (q *Queries) CreateNotificationDeliveries(ctx context.Context, deliveries []*domain.NotificationDelivery) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateNotificationDeliveries")
+	defer span.End()
+
+	n := len(deliveries)
+	if n == 0 {
+		return nil
+	}
+	for i, d := range deliveries {
+		if d == nil {
+			return fmt.Errorf("create notification deliveries: row %d is nil", i)
+		}
+	}
+	projectID := deliveries[0].ProjectID
+	for _, d := range deliveries {
+		if d.ProjectID != projectID {
+			return errors.New("create notification deliveries: rows name more than one project")
+		}
+		if d.ID == "" {
+			d.ID = domain.NewIDString()
+		}
+	}
+	q = q.forRecord(ctx, deliveries[0].ProjectID)
+
+	var (
+		ids, channels, projects = make([]string, n), make([]string, n), make([]string, n)
+		eventTypes, payloads    = make([]string, n), make([]string, n)
+		statuses, dedupeKeys    = make([]string, n), make([]string, n)
+		maxAttempts             = make([]int, n)
+		nextRetries             = make([]*time.Time, n)
+	)
+	for i, d := range deliveries {
+		ids[i], channels[i], projects[i] = d.ID, d.ChannelID, d.ProjectID
+		eventTypes[i], payloads[i], statuses[i] = d.EventType, string(d.Payload), d.Status
+		maxAttempts[i], nextRetries[i], dedupeKeys[i] = d.MaxAttempts, d.NextRetryAt, d.DedupeKey
+	}
+
+	const query = `
+		INSERT INTO notification_deliveries (
+			id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key,
+			environment_id)
+		SELECT d.id, d.channel_id, d.project_id, d.event_type, d.payload::jsonb, d.status, d.max_attempts,
+		       d.next_retry_at, NULLIF(d.dedupe_key, ''),
+		       (SELECT c.environment_id FROM notification_channels c WHERE c.id = d.channel_id)
+		FROM unnest(
+			$1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::text[], $7::int[], $8::timestamptz[], $9::text[]
+		) AS d(id, channel_id, project_id, event_type, payload, status, max_attempts, next_retry_at, dedupe_key)
+		ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL AND dedupe_key <> '' DO NOTHING
+		RETURNING id, created_at, updated_at`
+
+	rows, err := q.db.Query(ctx, query,
+		ids, channels, projects, eventTypes, payloads, statuses, maxAttempts, nextRetries, dedupeKeys,
+	)
+	if err != nil {
+		// The row failures are counted by the per-row fallback, when the caller
+		// uses it, and counting the batch error as well would double count them.
+		return fmt.Errorf("create notification deliveries: %w", err)
+	}
+	defer rows.Close()
+
+	byID := make(map[string]*domain.NotificationDelivery, n)
+	for _, d := range deliveries {
+		byID[d.ID] = d
+	}
+	for rows.Next() {
+		var (
+			id                   string
+			createdAt, updatedAt time.Time
+		)
+		if err := rows.Scan(&id, &createdAt, &updatedAt); err != nil {
+			return fmt.Errorf("create notification deliveries scan: %w", err)
+		}
+		if d, ok := byID[id]; ok {
+			d.CreatedAt, d.UpdatedAt = createdAt, updatedAt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("create notification deliveries rows: %w", err)
+	}
+
+	return nil
+}
+
 func scanNotificationDelivery(scanner scanTarget, includeClaimFields bool) (*domain.NotificationDelivery, error) {
 	var d domain.NotificationDelivery
 	var lastError *string
