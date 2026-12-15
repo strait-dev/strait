@@ -35,11 +35,15 @@ CONSTANTS
   PauseIsRequest,  \* a pause of a running run is a flag; the run moves when the call ends
   CheckWaits,      \* the end of a call looks at its blocked waits again under the run's lock
   HoldCleanup,     \* the cleanup run starts only once the last call is over
-  OneChildPerKey,  \* the child is created only by the insert of the invoke row
-  CancelChild,     \* the end of the parent cancels its child in the same transaction
+  OneChildPerKey,  \* the child has the id the opening fixed: a second start finds it and starts nothing
+  CancelChild,     \* a cancel or the deadline cancels the child in its own transaction
+  StartChecksParent, \* the start of the child locks the parent and starts nothing for one that ended
+  LostOpensClosed, \* a wait opened under a branch that lost is closed as it opens
+  SweepKeeps,      \* the event sweep keeps an event that an unfinished run created before it may take
   MetFix,          \* fix: a retry keeps the claim that first saved the row, so met counts it alike
   EndLocksAttempt, \* fix: the end of a call locks the attempt before it reads what the call saved
-  SweepPauses      \* fix: the lease sweep pauses a running run that has a pause request
+  SweepPauses,     \* fix: the lease sweep pauses a running run that has a pause request
+  EndClosesWaits   \* fix: the cancel timer of a run that ended closes its open waits and cancels their children
 
 K == {"d", "r", "e", "w", "i"}
 Waits == {"e", "i"}
@@ -88,11 +92,16 @@ VARIABLES
   msgs,        \* saves in flight to Strait, also those of calls that ended
   ending,      \* the end of the call of gen that read its state and has not moved the run: [c, to, reason, next]
   winners,     \* every winner of the race a call went on with
+  iOpen,       \* the workflow_run_waits row of i is open
+  iStart,      \* the workflow_invoke timer of i is due: the child is started in a later transaction
+  cancelTimer, \* a workflow_cancel_children timer of the run is due
+  pnote,       \* workflow_run_pauses: "none", "clean" (paused while waiting, no wait resolved since), "dirty"
   faults, pauses, bad
 
 vars == <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children, iResolves,
           codeChanged, reason, cleanup, cleanups, cs, vw, vt, pend, sent, first, met, seenPause, stop,
-          msgs, ending, winners, faults, pauses, bad>>
+          msgs, ending, winners, faults, pauses, bad, iOpen, iStart, cancelTimer, pnote>>
+waitVars == <<iOpen, iStart, cancelTimer, pnote>>
 callVars == <<cs, vw, vt, pend, sent, first, met, seenPause, stop>>
 
 NoEnd == [c |-> 0, to |-> "none", why |-> "none", next |-> FALSE]
@@ -114,6 +123,7 @@ Init ==
   /\ stop = [c \in Claims |-> "no"]
   /\ msgs = {} /\ ending = NoEnd /\ winners = {}
   /\ faults = 0 /\ pauses = 0 /\ bad = {}
+  /\ iOpen = FALSE /\ iStart = FALSE /\ cancelTimer = FALSE /\ pnote = "none"
 
 Rows == {k \in K : J[k].st # "none"}
 Done(k) == J[k].st \in {"completed", "failed"}
@@ -130,8 +140,12 @@ CleanupAt(why) ==
   IF Done("d") /\ why # "code" /\ cleanup = "none"
   THEN cleanup' = "held" /\ cleanups' = cleanups + 1
   ELSE UNCHANGED <<cleanup, cleanups>>
-\* Every end of the run cancels its child in the same transaction.
-ChildAtEnd == IF CancelChild /\ child = "running" THEN child' = "canceled" ELSE UNCHANGED child
+\* A cancel (CancelWorkflowRun) or the deadline (TimerDriver.timeOutRuns) cancels the runs below the run in its
+\* own transaction: cancelDescendantsOf.
+ChildAtCancel == IF CancelChild /\ child = "running" THEN child' = "canceled" ELSE UNCHANGED child
+\* Every end of a run with an open wait writes a workflow_cancel_children timer in the statement of the move
+\* (runWorkflowWaitEffect). The waits themselves stay open.
+TimerAtEnd == cancelTimer' = (cancelTimer \/ iOpen)
 
 \* No transaction holds the run's lock. The end of a call holds it from its read to its move, so
 \* only a save, which locks the attempt alone, can come between them.
@@ -149,7 +163,7 @@ Claim ==
        /\ met' = [met EXCEPT ![c] = IF codeChanged /\ Rows # {} THEN Cardinality(Rows) - 1 ELSE Cardinality(Rows)]
   /\ rs' = "running" /\ attOpen' = TRUE /\ pauseReq' = FALSE
   /\ UNCHANGED <<att, lastSaved, J, ev, eResolves, child, children, iResolves, codeChanged, reason, cleanup,
-                 cleanups, pend, sent, first, seenPause, stop, msgs, ending, winners, faults, pauses, bad>>
+                 cleanups, pend, sent, first, seenPause, stop, msgs, ending, winners, faults, pauses, bad, waitVars>>
 
 \* The client sends a save (workflows.Saver.Save, over HTTP or the stream). The first save of a call
 \* carries met and goes alone (protocol 6); the client starts nothing after a refusal or a pause.
@@ -162,7 +176,7 @@ Send(c, k, st, t, v) ==
   /\ pend' = [pend EXCEPT ![c] = @ \cup {k}]
   /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children, iResolves,
                  codeChanged, reason, cleanup, cleanups, cs, vw, vt, first, met, seenPause, stop, ending,
-                 winners, faults, pauses, bad>>
+                 winners, faults, pauses, bad, waitVars>>
 
 SendDefer(c) == vw[c]["d"] = 0 /\ Send(c, "d", "completed", 1, c)
 \* Branch A runs r. A first try may fail with its retry left: saved running.
@@ -183,7 +197,7 @@ PickWinner(c) ==
                /\ vw' = [vw EXCEPT ![c]["w"] = win] /\ winners' = winners \cup {win}
                /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children,
                               iResolves, codeChanged, reason, cleanup, cleanups, cs, vt, pend, sent, first, met,
-                              seenPause, stop, msgs, ending, faults, pauses, bad>>
+                              seenPause, stop, msgs, ending, faults, pauses, bad, waitVars>>
 SendInvoke(c) == vw[c]["w"] > 0 /\ vw[c]["i"] = 0 /\ Send(c, "i", "waiting", 1, 0)
 
 \* An answer was lost, the save timed out after 10 s, or the stream reconnected: the client sends the
@@ -192,7 +206,7 @@ Resend(c, k) ==
   /\ cs[c] = "live" /\ k \in pend[c] /\ sent[c][k] \notin msgs
   /\ msgs' = msgs \cup {sent[c][k]}
   /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children, iResolves,
-                 codeChanged, reason, cleanup, cleanups, callVars, ending, winners, faults, pauses, bad>>
+                 codeChanged, reason, cleanup, cleanups, callVars, ending, winners, faults, pauses, bad, waitVars>>
 
 -----------------------------------------------------------------------------
 \* workflowSaveSQL for one save: lock the open attempt of the claim, check met against the rows other
@@ -207,9 +221,12 @@ Write(m) ==
       row == IF insert THEN Row(m.st, m.t, m.c, m.v)
              ELSE IF retry THEN [old EXCEPT !.st = m.st, !.t = m.t, !.by = m.c, !.v = m.v]
              ELSE old
+      \* Branch B lost the race already: workflow_branch_lost in the opening closes its wait as it opens.
+      lost == insert /\ m.k = "e" /\ J["w"].st = "completed" /\ J["w"].v = WA
       \* Opening e looks for the event first, in the same transaction (protocol 7).
-      takesEvent == insert /\ m.k = "e" /\ ev = "stored" /\ OpenLooksBack
-      eRow == IF takesEvent THEN [row EXCEPT !.st = "completed", !.v = EV] ELSE row
+      takesEvent == insert /\ m.k = "e" /\ ev = "stored" /\ OpenLooksBack /\ ~(lost /\ LostOpensClosed)
+      eRow == IF lost /\ LostOpensClosed THEN [row EXCEPT !.st = "failed", !.v = CL]
+              ELSE IF takesEvent THEN [row EXCEPT !.st = "completed", !.v = EV] ELSE row
       \* The race row closes the wait of the losing branch in the same transaction.
       closes == insert /\ m.k = "w" /\ m.v = WA /\ J["e"].st = "waiting"
       new == [J EXCEPT ![m.k] = eRow,
@@ -217,14 +234,16 @@ Write(m) ==
   IN /\ J' = new
      /\ ev' = IF takesEvent THEN "used" ELSE ev
      /\ eResolves' = IF takesEvent THEN eResolves + 1 ELSE eResolves
-     /\ IF m.k = "i" /\ (insert \/ ~OneChildPerKey)
-        THEN child' = "running" /\ children' = children + 1
-        ELSE UNCHANGED <<child, children>>
+     \* The opening of i fixes the id of the child and writes its workflow_invoke timer; it starts no child.
+     /\ IF m.k = "i" /\ insert
+        THEN iOpen' = TRUE /\ iStart' = TRUE
+        ELSE UNCHANGED <<iOpen, iStart>>
      \* The beat of the statement marks saved_steps only for a fresh row, not for a retry.
      /\ lastSaved' = IF insert THEN att ELSE lastSaved
      /\ winners' = IF m.k = "w" THEN winners \cup {new["w"].v} ELSE winners
-     /\ bad' = IF (insert \/ retry) /\ ~(rs = "running" /\ m.c = gen /\ attOpen)
-               THEN bad \cup {"StaleSave"} ELSE bad
+     /\ bad' = (IF (insert \/ retry) /\ ~(rs = "running" /\ m.c = gen /\ attOpen)
+                THEN bad \cup {"StaleSave"} ELSE bad)
+               \cup (IF takesEvent /\ lost THEN {"LostTook"} ELSE {})
 
 \* The client hears the answer: the rows of its save as they are now, the waits that resolved, the pause.
 Hear(m, new) ==
@@ -243,7 +262,7 @@ Deliver(m) ==
   /\ LET held == attOpen /\ m.c = gen
          changed == m.met >= 0 /\ m.met # Other(m.c)
          refuse(why) ==
-           /\ UNCHANGED <<J, ev, eResolves, child, children, lastSaved, winners, vw, vt, first, seenPause>>
+           /\ UNCHANGED <<J, ev, eResolves, lastSaved, winners, vw, vt, first, seenPause, iOpen, iStart>>
            /\ IF cs[m.c] = "live" /\ m.k \in pend[m.c]
               THEN stop' = [stop EXCEPT ![m.c] = why] /\ pend' = [pend EXCEPT ![m.c] = @ \ {m.k}]
               ELSE UNCHANGED <<stop, pend>>
@@ -263,7 +282,7 @@ Deliver(m) ==
         \/ held /\ changed /\ refuse("code_changed") /\ UNCHANGED faults
   /\ msgs' = msgs \ {m}
   /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, codeChanged, reason, cleanup, cleanups, cs, sent, met, ending, iResolves,
-                 pauses>>
+                 pauses, child, children, cancelTimer, pnote>>
 
 -----------------------------------------------------------------------------
 \* The end of a call: store.EndWorkflowCall. lockWorkflowCall locks the run and reads what the call
@@ -298,7 +317,9 @@ Decide(c, out) ==
 MoveAlso(c, d, more) ==
   /\ rs' = d.to /\ attOpen' = FALSE /\ att' = IF d.next THEN att + 1 ELSE att
   /\ reason' = d.why
-  /\ IF d.to \in Final THEN CleanupAt(d.why) /\ ChildAtEnd ELSE UNCHANGED <<cleanup, cleanups, child>>
+  \* The end of a call and the lease sweep cancel no child: moveWorkflowCall and the sweep move the run alone.
+  /\ IF d.to \in Final THEN CleanupAt(d.why) /\ TimerAtEnd ELSE UNCHANGED <<cleanup, cleanups, cancelTimer>>
+  /\ UNCHANGED <<child, iOpen, iStart, pnote>>
   /\ bad' = (IF d.why = "empty" /\ CallSaved(c) THEN bad \cup {"ProgressKilled"} ELSE bad) \cup more
 Move(c, d) == MoveAlso(c, d, {})
 
@@ -325,7 +346,7 @@ EndRead(c, out) ==
        IF EndLocksAttempt
        THEN Move(c, d) /\ UNCHANGED ending
        ELSE ending' = [c |-> c, to |-> d.to, why |-> d.why, next |-> d.next]
-            /\ UNCHANGED <<rs, att, attOpen, reason, cleanup, cleanups, child, bad>>
+            /\ UNCHANGED <<rs, att, attOpen, reason, cleanup, cleanups, child, bad, waitVars>>
   /\ UNCHANGED <<gen, pauseReq, lastSaved, J, ev, eResolves, children, iResolves, codeChanged, vw, vt, pend,
                  sent, first, met, seenPause, stop, msgs, winners, pauses>>
 
@@ -334,7 +355,7 @@ EndMove ==
   /\ ending # NoEnd /\ ending' = NoEnd
   /\ IF rs = "running" /\ attOpen /\ gen = ending.c
      THEN Move(ending.c, [to |-> ending.to, why |-> ending.why, next |-> ending.next])
-     ELSE UNCHANGED <<rs, att, attOpen, reason, cleanup, cleanups, child, bad>>
+     ELSE UNCHANGED <<rs, att, attOpen, reason, cleanup, cleanups, child, bad, waitVars>>
   /\ UNCHANGED <<gen, pauseReq, lastSaved, J, ev, eResolves, children, iResolves, codeChanged, callVars, msgs,
                  winners, faults, pauses>>
 
@@ -344,14 +365,14 @@ Quit(c) ==
   /\ cs' = [cs EXCEPT ![c] = "gone"]
   /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children, iResolves,
                  codeChanged, reason, cleanup, cleanups, vw, vt, pend, sent, first, met, seenPause, stop,
-                 msgs, ending, winners, faults, pauses, bad>>
+                 msgs, ending, winners, faults, pauses, bad, waitVars>>
 
 \* The customer's process dies, between any two of its steps. Its saves in flight may still land.
 Kill(c) ==
   /\ cs[c] = "live" /\ Fault /\ cs' = [cs EXCEPT ![c] = "gone"]
   /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children, iResolves,
                  codeChanged, reason, cleanup, cleanups, vw, vt, pend, sent, first, met, seenPause, stop,
-                 msgs, ending, winners, pauses, bad>>
+                 msgs, ending, winners, pauses, bad, waitVars>>
 
 \* The lease of the open attempt runs out: its process is dead, or alive and cut off (a fault). The
 \* sweep ends the call as failed, in one transaction that locks the run and the attempt. The sweep of the
@@ -367,72 +388,117 @@ LeaseOut ==
                  ending, winners, pauses>>
 
 -----------------------------------------------------------------------------
-\* The event is sent once, while the run is open. It resolves the open wait of e and wakes the run,
-\* or is stored for the open of e.
+\* An event resolves its wait only where the journal row still waits, so a resolve marks the note of a pause.
+Dirty == IF pnote = "clean" THEN "dirty" ELSE pnote
+
+\* The event is sent once, while the run is open. It resolves the open wait of e and wakes the run, or is stored
+\* for the open of e. In the code the insert of the event writes its workflow_event timer and the match comes in a
+\* later transaction (fireWaitTimers: PassWorkflowEventKeys, LockWorkflowRuns, CloseLostWorkflowWaits, then the
+\* pairing). Between the two only the timeout of e can act, and it takes a stored event first (dueResult), so the
+\* outcome is the one of this single step.
 Event ==
   /\ ev = "none" /\ rs \in Open /\ RunFree
   /\ IF J["e"].st = "waiting"
      THEN /\ J' = [J EXCEPT !["e"] = [@ EXCEPT !.st = "completed", !.v = EV]]
-          /\ ev' = "used" /\ eResolves' = eResolves + 1 /\ rs' = Wake(rs)
-     ELSE ev' = "stored" /\ UNCHANGED <<J, eResolves, rs>>
+          /\ ev' = "used" /\ eResolves' = eResolves + 1 /\ rs' = Wake(rs) /\ pnote' = Dirty
+     ELSE ev' = "stored" /\ UNCHANGED <<J, eResolves, rs, pnote>>
   /\ UNCHANGED <<gen, att, attOpen, pauseReq, lastSaved, child, children, iResolves, codeChanged, reason, cleanup,
-                 cleanups, callVars, msgs, ending, winners, faults, pauses, bad>>
+                 cleanups, callVars, msgs, ending, winners, faults, pauses, bad, iOpen, iStart, cancelTimer>>
 
-\* The timer of e (the sleep of its timeout), on any leader, any number of times.
+\* The timer of e (the sleep of its timeout), on any leader, any number of times: dueResults.
 Timer ==
   /\ rs \in Open /\ RunFree /\ (ResolveGuarded => J["e"].st = "waiting") /\ J["e"].st # "none"
   /\ eResolves < 2
   /\ J' = [J EXCEPT !["e"] = [@ EXCEPT !.st = "completed", !.v = TO]]
-  /\ eResolves' = eResolves + 1 /\ rs' = Wake(rs)
+  /\ eResolves' = eResolves + 1 /\ rs' = Wake(rs) /\ pnote' = Dirty
   /\ UNCHANGED <<gen, att, attOpen, pauseReq, lastSaved, ev, child, children, iResolves, codeChanged, reason,
-                 cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad>>
+                 cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad, iOpen, iStart, cancelTimer>>
 
-\* The child ends; its parent hears once (end_awaited_child for workflows, under the parent's lock).
+\* The workflow_invoke timer: StartWorkflowChild locks the parent, and starts the child with the id the opening
+\* fixed when the wait is open, the parent has not ended and no child was started (child_started_at). Without
+\* OneChildPerKey a batch whose commit answer is lost runs again (a fault); with it a second run finds the child
+\* and starts nothing, so the model leaves that step out.
+StartChild ==
+  /\ iStart /\ RunFree
+  /\ \/ iStart' = FALSE /\ UNCHANGED faults
+     \/ ~OneChildPerKey /\ Fault /\ UNCHANGED iStart
+  /\ IF iOpen /\ (StartChecksParent => rs \notin Final) /\ (OneChildPerKey => child = "none") /\ children < 2
+     THEN child' = "running" /\ children' = children + 1
+     ELSE UNCHANGED <<child, children>>
+  /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, iResolves, codeChanged, reason,
+                 cleanup, cleanups, callVars, msgs, ending, winners, pauses, bad, iOpen, cancelTimer, pnote>>
+
+\* The child ends; the statement that ends it writes a workflow_child timer, which tells the parent once under the
+\* parent's lock (ReadWorkflowChildEnds, ResolveWorkflowWaits). For a parent that ended, the batch closes its open
+\* waits instead (closeWorkflowWaitsOfEndedRun).
 ChildDone ==
   /\ child = "running" /\ child' = "done" /\ RunFree
-  /\ IF J["i"].st = "waiting" /\ rs \in Open
+  /\ IF iOpen /\ J["i"].st = "waiting" /\ rs \in Open
      THEN /\ J' = [J EXCEPT !["i"] = [@ EXCEPT !.st = "completed", !.v = CH]]
-          /\ iResolves' = iResolves + 1 /\ rs' = Wake(rs)
-     ELSE UNCHANGED <<J, iResolves, rs>>
+          /\ iResolves' = iResolves + 1 /\ rs' = Wake(rs) /\ pnote' = Dirty /\ iOpen' = FALSE
+     ELSE /\ iOpen' = (iOpen /\ rs \notin Final)
+          /\ UNCHANGED <<J, iResolves, rs, pnote>>
   /\ UNCHANGED <<gen, att, attOpen, pauseReq, lastSaved, ev, eResolves, children, codeChanged, reason, cleanup,
-                 cleanups, callVars, msgs, ending, winners, faults, pauses, bad>>
+                 cleanups, callVars, msgs, ending, winners, faults, pauses, bad, iStart, cancelTimer>>
 
-\* RequestWorkflowPause for a running run; a queued or waiting run is paused at once.
+\* The workflow_cancel_children timer (ChildCancels.FireTaken): it cancels the children of the invoke waits of the
+\* run that are closed (ListWorkflowChildrenToCancel reads waits canceled or expired), each in a move of its own.
+\* The code leaves the open waits of a run that ended open. EndClosesWaits closes them first.
+CancelFire ==
+  /\ cancelTimer /\ cancelTimer' = FALSE
+  /\ LET closes == EndClosesWaits /\ rs \in Final
+     IN /\ iOpen' = (iOpen /\ ~closes)
+        /\ IF (~iOpen \/ closes) /\ child = "running" THEN child' = "canceled" ELSE UNCHANGED child
+  /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, children, iResolves, codeChanged,
+                 reason, cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad, iStart, pnote>>
+
+\* SweepRetainedEvents deletes an event past its retention. It keeps one with a key while a run of the project
+\* that was created before it has not ended, since that run may still open a wait for it.
+SweepEvent ==
+  /\ ev = "stored" /\ (SweepKeeps => rs \in Final) /\ ev' = "swept"
+  /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, eResolves, child, children, iResolves, codeChanged,
+                 reason, cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad, waitVars>>
+
+\* PauseWorkflowRun: a running run gets a request; a queued or waiting run is paused at once, and a waiting one
+\* gets the note a resume reads (workflowPauseNoteSQL).
 Pause ==
   /\ pauses < Pauses /\ pauses' = pauses + 1 /\ RunFree
-  /\ \/ rs = "running" /\ PauseIsRequest /\ pauseReq' = TRUE /\ UNCHANGED <<rs, attOpen>>
-     \/ rs = "running" /\ ~PauseIsRequest /\ rs' = "paused" /\ attOpen' = FALSE /\ UNCHANGED pauseReq
-     \/ rs \in {"queued", "waiting"} /\ rs' = "paused" /\ UNCHANGED <<pauseReq, attOpen>>
+  /\ \/ rs = "running" /\ PauseIsRequest /\ pauseReq' = TRUE /\ UNCHANGED <<rs, attOpen, pnote>>
+     \/ rs = "running" /\ ~PauseIsRequest /\ rs' = "paused" /\ attOpen' = FALSE /\ UNCHANGED <<pauseReq, pnote>>
+     \/ rs = "queued" /\ rs' = "paused" /\ UNCHANGED <<pauseReq, attOpen, pnote>>
+     \/ rs = "waiting" /\ rs' = "paused" /\ pnote' = "clean" /\ UNCHANGED <<pauseReq, attOpen>>
   /\ UNCHANGED <<gen, att, lastSaved, J, ev, eResolves, child, children, iResolves, codeChanged, reason, cleanup,
-                 cleanups, callVars, msgs, ending, winners, faults, bad>>
+                 cleanups, callVars, msgs, ending, winners, faults, bad, iOpen, iStart, cancelTimer>>
 
-\* Resume: to waiting if a wait is still open, else to the queue. A request not yet seen is dropped.
+\* ResumeWorkflowRun: back to waiting when the run was paused while it waited and no wait resolved since
+\* (ResumesToWaiting), else to the queue. A request not yet seen is dropped.
 Resume ==
   /\ RunFree
-  /\ \/ rs = "paused" /\ rs' = (IF OpenWaits # {} THEN "waiting" ELSE "queued") /\ UNCHANGED pauseReq
-     \/ rs = "running" /\ pauseReq /\ pauseReq' = FALSE /\ UNCHANGED rs
+  /\ \/ rs = "paused" /\ rs' = (IF pnote = "clean" THEN "waiting" ELSE "queued") /\ pnote' = "none"
+        /\ UNCHANGED pauseReq
+     \/ rs = "running" /\ pauseReq /\ pauseReq' = FALSE /\ UNCHANGED <<rs, pnote>>
   /\ UNCHANGED <<gen, att, attOpen, lastSaved, J, ev, eResolves, child, children, iResolves, codeChanged, reason,
-                 cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad>>
+                 cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad, iOpen, iStart, cancelTimer>>
 
-\* A cancel or the deadline: the first end wins, closes the attempt, cancels the child, and creates
-\* the cleanup run.
+\* A cancel (CancelWorkflowRun) or the deadline (timeOutRuns): the first end wins, closes the attempt, cancels the
+\* runs below in the same transaction, and creates the cleanup run.
 EndRun(to) ==
   /\ Ends /\ rs \in Open /\ RunFree /\ rs' = to /\ attOpen' = FALSE /\ reason' = "other"
-  /\ CleanupAt("other") /\ ChildAtEnd
+  /\ CleanupAt("other") /\ ChildAtCancel /\ TimerAtEnd
   /\ UNCHANGED <<gen, att, pauseReq, lastSaved, J, ev, eResolves, children, iResolves, codeChanged, callVars,
-                 msgs, ending, winners, faults, pauses, bad>>
+                 msgs, ending, winners, faults, pauses, bad, iOpen, iStart, pnote>>
 
 \* A deploy changes the code between two calls.
 Deploy ==
   /\ Deploys /\ RunFree /\ ~codeChanged /\ rs # "running" /\ rs \in Open /\ codeChanged' = TRUE
   /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children, iResolves, reason,
-                 cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad>>
+                 cleanup, cleanups, callVars, msgs, ending, winners, faults, pauses, bad, waitVars>>
 
 \* The cleanup run becomes due once the last call is over: it reported its end, or its process is gone.
 StartCleanup ==
   /\ cleanup = "held" /\ (HoldCleanup => cs[gen] # "live" /\ ending = NoEnd) /\ cleanup' = "started"
   /\ UNCHANGED <<rs, gen, att, attOpen, pauseReq, lastSaved, J, ev, eResolves, child, children, iResolves,
-                 codeChanged, reason, cleanups, callVars, msgs, ending, winners, faults, pauses, bad>>
+                 codeChanged, reason, cleanups, callVars, msgs, ending, winners, faults, pauses, bad, waitVars>>
 
 CallStep(c) ==
   \/ SendDefer(c) \/ SendRun(c) \/ SendWait(c) \/ PickWinner(c) \/ SendInvoke(c)
@@ -442,8 +508,8 @@ CallStep(c) ==
 
 Next ==
   \/ Claim \/ (\E c \in Claims : CallStep(c)) \/ (\E m \in msgs : Deliver(m)) \/ EndMove \/ LeaseOut
-  \/ Event \/ Timer \/ ChildDone \/ Pause \/ Resume \/ EndRun("canceled") \/ EndRun("timed_out")
-  \/ Deploy \/ StartCleanup
+  \/ Event \/ Timer \/ StartChild \/ ChildDone \/ CancelFire \/ SweepEvent \/ Pause \/ Resume
+  \/ EndRun("canceled") \/ EndRun("timed_out") \/ Deploy \/ StartCleanup
 
 Spec == Init /\ [][Next]_vars
 
@@ -451,8 +517,9 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ rs \in Open \cup Final /\ gen \in 0..MaxClaims /\ attOpen \in BOOLEAN /\ pauseReq \in BOOLEAN
   /\ \A k \in K : J[k].st \in RowStates /\ J[k].v \in Values /\ J[k].by \in 0..MaxClaims
-  /\ ev \in {"none", "stored", "used"} /\ child \in {"none", "running", "done", "canceled"}
+  /\ ev \in {"none", "stored", "used", "swept"} /\ child \in {"none", "running", "done", "canceled"}
   /\ cleanup \in {"none", "held", "started"} /\ reason \in {"none", "code", "empty", "other"}
+  /\ iOpen \in BOOLEAN /\ iStart \in BOOLEAN /\ cancelTimer \in BOOLEAN /\ pnote \in {"none", "clean", "dirty"}
 
 \* Row 2. Only the claim that holds the run saves a step.
 NoStaleSave == "StaleSave" \notin bad
@@ -462,8 +529,11 @@ SavedStays == [][\A k \in K : Done(k) => J'[k].st = J[k].st /\ J'[k].v = J[k].v]
 SamePast == \A c \in Claims, k \in K : vw[c][k] > 0 => vw[c][k] = J[k].v
 \* Row 7. One event is used once; e ends once, by the event or by the timeout, never both.
 EventOnce == eResolves <= 1
-\* Row 7. An open wait never misses an event that came after the run was created.
-EventNotLost == ~(J["e"].st = "waiting" /\ ev = "stored")
+\* Row 7. An open wait never misses an event that came after the run was created, also when the sweep of events
+\* runs while the run sleeps before it opens the wait.
+EventNotLost == ~(J["e"].st = "waiting" /\ ev \in {"stored", "swept"})
+\* Row 10. A branch that lost the race takes no event: it would be gone for a later wait of the run.
+LostTakesNothing == "LostTook" \notin bad
 \* Row 10. One winner, for ever: every call went on with the same one.
 OneWinner == Cardinality(winners) <= 1
 \* Row 16. No save while paused, and the step in flight of a pause request is saved.
@@ -472,10 +542,13 @@ PauseKeepsStep == "PauseLostStep" \notin bad
 \* of the call runs out.
 PauseNotLost == "PauseLost" \notin bad
 \* Row 16. A run sleeps only on a wait that will wake it.
-NoLostWake == rs = "waiting" => (J["e"].st = "waiting" \/ (J["i"].st = "waiting" /\ child = "running"))
+NoLostWake == rs = "waiting" => (J["e"].st = "waiting" \/ (J["i"].st = "waiting" /\ (child = "running" \/ iStart)))
 \* Row 8. One child for the invoke, the parent hears once, an end of the parent reaches the child.
 OneChild == children <= 1 /\ iResolves <= 1
-CancelReachesChild == rs \in Final \ {"completed"} => child # "running"
+\* A cancel and the deadline stop the child at once, in their transaction, also when the child starts later.
+CancelStopsChild == rs \in {"canceled", "timed_out"} => child # "running"
+\* Once the transaction of the end and the cancel timer it wrote are done, no child of the run still runs.
+CancelReachesChild == (rs \in Final \ {"completed"} /\ ~cancelTimer) => child # "running"
 \* Row 18. One cleanup run, only after an end other than code_changed, never beside the last call.
 OneCleanup == cleanups <= 1 /\ (cleanup # "none" => rs \in Final /\ reason # "code")
 CleanupAlone == cleanup = "started" => cs[gen] # "live"

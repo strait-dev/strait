@@ -23,9 +23,11 @@ import (
 const workflowWaitSpecs = "../../specs/workflowwait"
 
 // waitShape is the shape of a workflow for the model: for each wait its kind, its time to the due time in the
-// model's ticks (or Never), and the waits whose results the code needs before it opens it, as TLA+ sets.
+// model's ticks (or Never), and the waits whose results the code needs before it opens it, as TLA+ sets. raced is
+// the TLA+ set of the waits inside a branch of a race that another branch may win, empty for none.
 type waitShape struct {
 	kind, dur, after []string
+	raced            string
 }
 
 // recorder starts a recording of a run of the shape: queued, not created, no events, no waits.
@@ -62,9 +64,14 @@ func (s waitShape) conform(t *testing.T, rec *wftrace.Recorder) {
 	require.NoError(t, os.WriteFile(spec, []byte(module), 0o600))
 	base, err := os.ReadFile(filepath.Join(workflowWaitSpecs, "WorkflowWait.cfg"))
 	require.NoError(t, err)
+	raced := s.raced
+	if raced == "" {
+		raced = "{}"
+	}
 	config := strings.NewReplacer("Kind <- KindEvents", "Kind <- KindShape", "Dur <- DurEvents", "Dur <- DurShape",
-		"After <- AfterSeq", "After <- AfterShape").Replace(string(base))
+		"After <- AfterSeq", "After <- AfterShape", "Raced = {}", "Raced = "+raced).Replace(string(base))
 	require.Contains(t, config, "Kind <- KindShape", "the configuration of specs/workflowwait changed its shape")
+	require.Contains(t, config, "Raced = "+raced, "the configuration of specs/workflowwait changed its branches")
 	cfg := filepath.Join(dir, "WaitShape.cfg")
 	require.NoError(t, os.WriteFile(cfg, []byte(config), 0o600))
 	tracelog.Conform(t, rec.Log(), tracelog.Model{Spec: spec, Config: cfg, Hidden: 6})
