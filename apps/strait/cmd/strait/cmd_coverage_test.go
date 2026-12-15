@@ -2,15 +2,20 @@ package main
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
 	"strait/internal/insights"
+	"strait/internal/store"
 	"strait/internal/usage"
 )
 
@@ -482,6 +487,48 @@ func TestBudgetAdmission_NilJobAdmits(t *testing.T) {
 	release, err := budgetAdmission{}.AdmitRun(context.Background(), nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, release)
+}
+
+// budgetLookups records which budgets an admission reads. Any other method of BudgetData panics on the nil
+// interface it embeds, so the test sees every read the admission makes.
+type budgetLookups struct {
+	usage.BudgetData
+
+	projects []string
+	jobs     []string
+}
+
+var errBudgetsUnread = errors.New("budgets could not be read")
+
+func (b *budgetLookups) CostBudgetsForJob(_ context.Context, scope store.ProjectScope, jobID string) (domain.CostBudgetSet, error) {
+	b.projects = append(b.projects, scope.ProjectID())
+	b.jobs = append(b.jobs, jobID)
+	return domain.CostBudgetSet{}, errBudgetsUnread
+}
+
+// A workflow run is admitted with no job (worker.admitWorkflowCall): its project and budget scope come from the
+// run, it reads no job budget, and the claim does not dereference the missing job.
+func TestBudgetAdmission_WorkflowRunTakesItsProjectFromTheRun(t *testing.T) {
+	t.Parallel()
+
+	data := &budgetLookups{}
+	admission := budgetAdmission{budgets: usage.NewBudgets(data, slog.Default())}
+	run := &domain.JobRun{
+		ID: "00000000-0000-0000-0000-0000000000a1", ProjectID: "00000000-0000-0000-0000-000000000001",
+		JobID: "00000000-0000-0000-0000-0000000000f1", Kind: domain.RunKindWorkflow, ClaimGeneration: 2,
+		Status: domain.RunStateRunning,
+	}
+	release, err := admission.AdmitRun(t.Context(), nil, run)
+	require.ErrorIs(t, err, errBudgetsUnread, "the budgets of the workflow run's project were read")
+	assert.Nil(t, release)
+	assert.Equal(t, []string{run.ProjectID}, data.projects)
+	assert.Equal(t, []string{""}, data.jobs, "a workflow run has no job budget")
+
+	jobRun := &domain.JobRun{ID: run.ID, ProjectID: run.ProjectID, Kind: domain.RunKindJob}
+	release, err = admission.AdmitRun(t.Context(), nil, jobRun)
+	require.NoError(t, err)
+	assert.Nil(t, release)
+	assert.Len(t, data.projects, 1, "a job run with no job reads no budget")
 }
 
 // services.go: logWorkerShutdownStart / logWorkerShutdownComplete
