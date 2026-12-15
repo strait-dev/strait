@@ -23,7 +23,8 @@ off the call path, also from the pass over late results that one process at a ti
   over 64 lock shards.
 - Seams the config supplies: `ExecutorStore`, `queue.Queue`, `RunAdmission` (budget and concurrency check
   before a call; `ErrRunHeld` and `ErrRunRefused` say what happens to the run, any other error requeues it
-  with a growing delay), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`),
+  with a growing delay; a workflow run is admitted at each call with a nil job, and a `WorkflowCaller` that is
+  also a `WorkflowAdmissionEnds` fails a refused claim or queues it again), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`),
   `RunValues` (payloads and results in object storage), and the worker
   dispatcher.
 - `SetWorkflowCaller(WorkflowCaller)`, before `Run`: a claimed run of kind `workflow` goes to it and never

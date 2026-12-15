@@ -129,7 +129,7 @@ func requeue(ctx context.Context, tx BudgetTx, scope store.ProjectScope, hold do
 // nextClaim is what a released run reserves for the claim that will follow.
 func nextClaim(hold domain.CostHold, estimate runEstimate) domain.CostReservation {
 	return domain.CostReservation{
-		RunID: hold.RunID, JobID: hold.JobID,
+		RunID: hold.RunID, JobID: hold.JobID, WorkflowID: hold.WorkflowID,
 		ClaimGeneration: hold.RunGeneration + 1, AmountMicroUSD: estimate.reservation(),
 	}
 }

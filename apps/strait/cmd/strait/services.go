@@ -1212,9 +1212,9 @@ func newWorkflowSaver(queries *store.Queries) *workflows.Saver {
 // endpoint address passes the outbound guard of the deployment at registration, as at every call. A new run, from a
 // trigger or a replay, is counted once on the usage meter and gets its ready event in the transaction that creates
 // it (runs).
-func newWorkflows(queries *store.Queries, cfg *config.Config, runs *queue.PgQueQueue) (*workflows.Service, api.WorkflowReplayer, error) {
+func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.PgQueQueue) (*workflows.Service, api.WorkflowReplayer, error) {
 	created := func(ctx context.Context, tx store.DBTX, run *domain.WorkflowRun) error {
-		return runs.WorkflowRunCreatedInTx(ctx, tx, queue.WorkflowRunReady{
+		return runQueue.WorkflowRunCreatedInTx(ctx, tx, queue.WorkflowRunReady{
 			RunID: run.ID, ProjectID: run.ProjectID, Priority: run.Priority, Mode: run.DispatchMode,
 		})
 	}
@@ -1701,15 +1701,19 @@ type budgetAdmission struct {
 }
 
 func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (func(), error) {
-	if job == nil || run == nil || run.NoCostBudget {
+	if run == nil || run.NoCostBudget || (job == nil && run.Kind != domain.RunKindWorkflow) {
 		// A claim that found no budget of the run's project, organization or job left nothing to
 		// read or reserve.
 		return nil, nil //nolint:nilnil // nothing was reserved, so there is nothing to release
 	}
-	err := b.budgets.Admit(ctx, usage.RunClaim{
-		ProjectID: job.ProjectID, JobID: job.ID, RunID: run.ID,
-		Generation: run.ClaimGeneration, State: run.Status,
-	})
+	claim := usage.RunClaim{RunID: run.ID, Generation: run.ClaimGeneration, State: run.Status}
+	if run.Kind == domain.RunKindWorkflow {
+		// One call of a workflow run, whose definition is its workflow: it has no job budget.
+		claim.ProjectID, claim.WorkflowID = run.ProjectID, run.JobID
+	} else {
+		claim.ProjectID, claim.JobID = job.ProjectID, job.ID
+	}
+	err := b.budgets.Admit(ctx, claim)
 	switch {
 	case errors.Is(err, usage.ErrBudgetHeld):
 		return nil, fmt.Errorf("%w: %w", worker.ErrRunHeld, err)

@@ -14,7 +14,10 @@ import (
 type RunClaim struct {
 	ProjectID string
 	JobID     string
-	RunID     string
+	// WorkflowID is set, in place of JobID, for the claim of a workflow run: one call, which reserves, settles
+	// at its end with a ledger row of its own (WorkflowCallChargeKey), and is held or refused as a job run is.
+	WorkflowID string
+	RunID      string
 	// Generation is the claim's generation: a later claim of the run has another.
 	Generation int64
 	// State is the state the claim left the run in.
@@ -23,6 +26,19 @@ type RunClaim struct {
 
 // runChargeKey is the cost ledger key of a run's own price.
 func runChargeKey(runID string) string { return "strait:cost_recorded:" + runID }
+
+// WorkflowCallChargeKey is the cost ledger key of one call of a workflow run, the call of claim generation.
+func WorkflowCallChargeKey(runID string, generation int64) string {
+	return runChargeKey(runID) + ":" + strconv.FormatInt(generation, 10)
+}
+
+// chargeKey is the ledger key the claim's cost is recorded under.
+func (c RunClaim) chargeKey() string {
+	if c.WorkflowID != "" {
+		return WorkflowCallChargeKey(c.RunID, c.Generation)
+	}
+	return runChargeKey(c.RunID)
+}
 
 type runEstimate struct {
 	// average is the job's average run cost, or 0 when it has no history.
@@ -332,10 +348,10 @@ func (b *Budgets) admit(ctx context.Context, scope store.ProjectScope, set domai
 ) (budgetDecision, error) {
 	admission := domain.CostAdmission{
 		Reservation: domain.CostReservation{
-			RunID: claim.RunID, JobID: claim.JobID,
+			RunID: claim.RunID, JobID: claim.JobID, WorkflowID: claim.WorkflowID,
 			ClaimGeneration: claim.Generation, AmountMicroUSD: estimate.reservation(),
 		},
-		ChargeKey:        runChargeKey(claim.RunID),
+		ChargeKey:        claim.chargeKey(),
 		EstimateMicroUSD: estimate.average,
 		Budgets:          windowsOf(applied),
 	}
@@ -401,6 +417,7 @@ func (b *Budgets) hold(ctx context.Context, tx BudgetTx, scope store.ProjectScop
 		return err
 	}
 	return tx.OpenCostHold(ctx, scope, domain.CostHold{
-		RunID: claim.RunID, JobID: claim.JobID, BudgetIDs: decision.budgetIDs(), Reason: decision.reason(),
+		RunID: claim.RunID, JobID: claim.JobID, WorkflowID: claim.WorkflowID, BudgetIDs: decision.budgetIDs(),
+		Reason: decision.reason(),
 	})
 }

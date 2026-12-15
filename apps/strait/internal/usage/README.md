@@ -49,6 +49,9 @@ it, `ErrBudgetInvalid` is 400) and `*ConfigError` (a bad limit in config; start 
 `NewBudgets(NewPGBudgetStore(queries), logger)`; a nil `*Budgets` admits every run.
 
 - `Admit(ctx, RunClaim)`: decide a claimed run before it is called. Nil reserves its expected cost.
+  A claim of a workflow run sets `RunClaim.WorkflowID` in place of `JobID`: it is checked at each call against
+  the project and organization budgets, its reservation and hold name the workflow, and the call's end settles
+  it under `WorkflowCallChargeKey(run, claim)` (`store.WorkflowCallEnd.Charge`).
 - `ReportRunCost(ctx, scope, CostReport)`: record the total a running run says it has cost and apply its
   per-run budgets. `block` ends the run in `dead_letter` as `non_retryable` (through `WithDeadLetterCap`, in
   the same transaction), `hold` pauses it, `warn` only announces. A report for another claim, or for a run
