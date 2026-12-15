@@ -28,8 +28,7 @@ var admissionChildren = tracelog.Model{
 	Config: filepath.Join("..", "..", "specs", "admission", "AdmissionChildren.cfg"), Hidden: 3,
 }
 
-// childQuota is a selectDB whose project allows one queued run besides the workflow run, with the child limits
-// the server sets.
+// childQuota is a selectDB whose project allows one queued run, with the child limits the server sets.
 type childQuota struct {
 	*selectDB
 	job string
@@ -46,12 +45,28 @@ func newChildQuota(t *testing.T, name string) *childQuota {
 }
 
 func (c *childQuota) admit() store.WorkflowChildAdmit {
-	// The quota of the model is one run, and the parent counts as one more: the count of the code reads a running
-	// workflow run as queued, since the slot of a running run is found through its job (countAdmissionRunsSQL).
 	quotas := func(context.Context, store.DBTX, string) (*store.ProjectQuota, error) {
-		return &store.ProjectQuota{MaxQueuedRuns: 2}, nil
+		return &store.ProjectQuota{MaxQueuedRuns: 1}, nil
 	}
 	return runs.Admission{Store: c.q}.AdmitChild(quotas)
+}
+
+// parent writes a running workflow run of a workflow of the project, holding its slot as a claim takes it, so the
+// counts of the run quotas read it as running, not queued.
+func (c *childQuota) parent(t *testing.T) string {
+	t.Helper()
+	workflow := uuid.NewString()
+	_, err := c.pool.Exec(t.Context(), `INSERT INTO workflows (id, project_id, slug) VALUES ($1, $2, $3)`,
+		workflow, c.project, "wf-"+workflow)
+	require.NoError(t, err)
+	run := c.run(t)
+	_, err = c.pool.Exec(t.Context(), `UPDATE runs SET definition_id = $2 WHERE id = $1`, run, workflow)
+	require.NoError(t, err)
+	_, err = c.pool.Exec(t.Context(), `
+		INSERT INTO run_slots (run_id, project_id, environment_id, definition_id, queue_name)
+		SELECT id, project_id, environment_id, definition_id, queue_name FROM runs WHERE id = $1`, run)
+	require.NoError(t, err)
+	return run
 }
 
 // invoke opens the invoke step "mail" of the run, whose child is due at once.
@@ -146,7 +161,7 @@ func TestConform_AChildAtTheRunQuotaWaitsForAPlaceAndTakesTheLockBeforeItsParent
 	t.Parallel()
 	ctx := context.Background()
 	c := newChildQuota(t, "child-quota-lock")
-	parent := c.run(t)
+	parent := c.parent(t)
 	c.invoke(t, parent, time.Hour)
 
 	var log tracelog.Log
@@ -221,7 +236,7 @@ func TestConform_AChildAtTheRunQuotaWaitsForAPlaceAndTakesTheLockBeforeItsParent
 func TestIntegration_AnInvokeAtTheRunQuotaFailsWithQuotaExceededOnlyAtItsTimeout(t *testing.T) {
 	t.Parallel()
 	c := newChildQuota(t, "child-quota-timeout")
-	parent := c.run(t)
+	parent := c.parent(t)
 	c.queuedJobRun(t, c.pool)
 	c.invoke(t, parent, time.Minute)
 

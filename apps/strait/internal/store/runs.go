@@ -399,7 +399,7 @@ func (f RunListFilter) stateTerm(args *sqlArgs, project string) string {
 	case len(states) == 0:
 		return ""
 	case len(states) == 1 && states[0] == domain.RunStateRunning:
-		return "r.state = 'running' AND r.id IN (SELECT s.run_id FROM " + projectSlots + slotsIn("= "+project) + ")"
+		return "r.state = 'running' AND r.id IN (SELECT s.run_id FROM " + projectSlots("= "+project) + ")"
 	case len(states) == 1:
 		return "r.state = " + args.add(string(states[0])) + " AND r.index_state = " + args.add(runIndexState(states[0]))
 	}
