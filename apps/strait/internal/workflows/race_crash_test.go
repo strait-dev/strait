@@ -19,6 +19,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/testutil/tracelog/wftrace"
 	"strait/internal/workflows"
 )
 
@@ -119,9 +120,19 @@ func TestBranchCrash(t *testing.T) {
 			us := b.wait(t, run, "fastest:0:us", "nap", "sleep")
 			eu := b.wait(t, run, "fastest:0:eu", "nap", "sleep")
 			crashChild(t, b, run, point, "race")
+			// The database keeps the race as the kill left it: the child's call and its save are steps the
+			// test cannot see. A winner it saved was answered to its code.
+			race := newRaceTrace()
+			left := b.rows(t, run)[raceKey].DecidedBy
+			if left != "" {
+				race.told(t, left)
+			}
+			race.see(t, left)
 
 			saved := b.save(t, run, decision("race", "fastest", store.StepStateCompleted, "us", `"us"`, ""))
 			rows := b.rows(t, run)
+			race.choose(t, "us", rows[raceKey].DecidedBy, saved[0].DecidedBy)
+			race.conform(t, 3)
 			winner, loser := "us", eu
 			if point == killAfterCommit {
 				winner, loser = "eu", us
@@ -137,8 +148,25 @@ func TestBranchCrash(t *testing.T) {
 
 	t.Run("WFL-136 3 of 5 branches saved, then a kill: only the 2 missing ones are saved anew", func(t *testing.T) {
 		run := b.run(t)
+		// Branch i is item i-1 of specs/workflowall: row is the saved step of each branch, twice a saved result
+		// that a later save replaced.
+		rows := func(n int, done ...int) wftrace.Change {
+			return wftrace.Set("row", func() map[string]any {
+				m := make(map[string]any, n)
+				for i := 1; i <= n; i++ {
+					m[fmt.Sprint(i)] = "none"
+				}
+				for _, i := range done {
+					m[fmt.Sprint(i+1)] = "completed"
+				}
+				return m
+			}())
+		}
+		all := wftrace.New(wftrace.Vars{}, rows(5), wftrace.Set("twice", false))
 		crashChild(t, b, run, killBeforeCommit, "all")
 		require.Len(t, b.rows(t, run), 3)
+		// A call reached and saved three branches, then died with its fourth save.
+		require.NoError(t, all.See(rows(5, 0, 1, 2)))
 
 		steps := make([]store.WorkflowStepWrite, 5)
 		for i := range steps {
@@ -153,5 +181,12 @@ func TestBranchCrash(t *testing.T) {
 			}
 		}
 		assert.Len(t, b.rows(t, run), 5)
+		kept := true
+		for i, s := range saved {
+			kept = kept && (i >= 3 || string(s.Result) == fmt.Sprint(i))
+		}
+		// The next call reaches the five branches and saves the two that had no row.
+		require.NoError(t, all.See(rows(5, 0, 1, 2, 3, 4), wftrace.Set("twice", !kept)))
+		conformAll(t, all, allShape(t, 5), 8)
 	})
 }
