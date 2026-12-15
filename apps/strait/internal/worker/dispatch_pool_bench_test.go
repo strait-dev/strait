@@ -1,4 +1,3 @@
-//nolint:nilnil // test doubles answer "nothing there" with nil, nil
 package worker
 
 import (
@@ -10,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/domain"
 	"strait/internal/store"
 )
 
@@ -44,8 +42,9 @@ func BenchmarkDispatchPool(b *testing.B) {
 }
 
 // BenchmarkDispatchPrefetch measures the reads before a dispatch: the endpoint guards with an
-// empty cache, and the inputs of the headers. A read of 0 shows the cost of the fan-out alone,
-// and one of 1 ms shows that the reads still run together.
+// empty cache, and the inputs of the headers. The batched store reads answer each setup in one
+// round trip; a read of 0 shows the cost of the setup alone, and one of 1 ms shows that the
+// setup reads still run together.
 func BenchmarkDispatchPrefetch(b *testing.B) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.DiscardHandler))
@@ -53,25 +52,20 @@ func BenchmarkDispatchPrefetch(b *testing.B) {
 
 	for _, read := range []time.Duration{0, time.Millisecond} {
 		mock := &mockExecutorStore{
-			canDispatchFn: func(context.Context, string, time.Time) (bool, *time.Time, error) {
+			readEndpointDispatchFn: func(
+				context.Context, string, time.Time, string, string, time.Time,
+			) (store.EndpointDispatchRead, error) {
 				time.Sleep(read)
-				return true, nil, nil
+				return store.EndpointDispatchRead{
+					CircuitAllowed: true,
+					JobHealth:      &store.JobHealthStats{},
+				}, nil
 			},
-			getEndpointHealthScoreFn: func(context.Context, string) (*domain.EndpointHealthScore, error) {
+			readDispatchHeaderInputsFn: func(
+				context.Context, store.ProjectScope, string, string, store.ProjectScope, string,
+			) (store.DispatchHeaderRead, error) {
 				time.Sleep(read)
-				return nil, nil
-			},
-			getJobHealthStatsFn: func(context.Context, string, time.Time) (*store.JobHealthStats, error) {
-				time.Sleep(read)
-				return &store.JobHealthStats{}, nil
-			},
-			listSecretsFn: func(context.Context, string, string) ([]domain.JobSecret, error) {
-				time.Sleep(read)
-				return nil, nil
-			},
-			getLatestCheckpointFn: func(context.Context, string) (*domain.RunCheckpoint, error) {
-				time.Sleep(read)
-				return nil, nil
+				return store.DispatchHeaderRead{CheckpointLoaded: true}, nil
 			},
 		}
 		exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: mock, AdaptiveTimeoutEnabled: true})
@@ -85,7 +79,7 @@ func BenchmarkDispatchPrefetch(b *testing.B) {
 			timeout int
 		}{
 			{name: "guards, 2 reads"},
-			{name: "guards, 3 reads", timeout: 30}, // the third one is cached after the first time
+			{name: "guards, 3 reads", timeout: 30}, // adds the adaptive job health window
 		} {
 			b.Run(guards.name+"/read="+read.String(), func(b *testing.B) {
 				policy := executionPolicy{timeoutSecs: guards.timeout}

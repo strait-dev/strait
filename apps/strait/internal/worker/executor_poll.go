@@ -132,7 +132,7 @@ func (e *Executor) submitClaimed(ctx context.Context, runs []domain.JobRun, clai
 			"priority", run.Priority,
 		)
 
-		execCtx := telemetry.EnsureSentryHub(withDispatchCache(context.WithoutCancel(ctx)))
+		execCtx := telemetry.EnsureSentryHub(context.WithoutCancel(ctx))
 		addWorkerRunBreadcrumb(execCtx, "queue.claim", "run claimed", &run, nil, map[string]any{
 			"priority": run.Priority,
 		})

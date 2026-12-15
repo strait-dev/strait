@@ -33,19 +33,48 @@ func dispatchSecretsCacheKey(job *domain.Job) string {
 	return "secrets:" + job.ProjectID + ":" + job.ID + ":" + job.EnvironmentID
 }
 
+// dispatchHeaderBatchReader is the store's one-round-trip dispatch header read.
+// Stores that do not implement it keep the separate secrets and checkpoint reads.
+type dispatchHeaderBatchReader interface {
+	ReadDispatchHeaderInputs(
+		ctx context.Context,
+		secretScope store.ProjectScope,
+		jobID, environment string,
+		runScope store.ProjectScope,
+		runID string,
+	) (store.DispatchHeaderRead, error)
+}
+
 func (e *Executor) dispatchSecrets(ctx context.Context, job *domain.Job) ([]domain.JobSecret, error) {
 	secretsCacheKey := dispatchSecretsCacheKey(job)
 	if cached, ok := dispatchCacheGet[[]domain.JobSecret](ctx, secretsCacheKey); ok {
 		return cached, nil
 	}
-
-	secrets, err := e.dispatchSecretsCache.Load(ctx, secretsCacheKey, func(loadCtx context.Context) ([]domain.JobSecret, error) {
-		scope, err := store.NewProjectScope(job.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		return e.store.ListJobSecretsByJob(loadCtx, scope, job.ID, job.EnvironmentID)
+	return e.loadDispatchSecrets(ctx, secretsCacheKey, job, func(loadCtx context.Context) ([]domain.JobSecret, error) {
+		return e.readJobSecrets(loadCtx, job)
 	})
+}
+
+func (e *Executor) readJobSecrets(ctx context.Context, job *domain.Job) ([]domain.JobSecret, error) {
+	if reader, ok := e.store.(dispatchHeaderBatchReader); ok {
+		scope, err := store.NewProjectScope(job.ProjectID)
+		if err == nil {
+			read, readErr := reader.ReadDispatchHeaderInputs(ctx, scope, job.ID, job.EnvironmentID, store.ProjectScope{}, "")
+			if readErr == nil {
+				return read.Secrets, nil
+			}
+		}
+	}
+	return e.listJobSecrets(ctx, job)
+}
+
+func (e *Executor) loadDispatchSecrets(
+	ctx context.Context,
+	secretsCacheKey string,
+	job *domain.Job,
+	loader func(context.Context) ([]domain.JobSecret, error),
+) ([]domain.JobSecret, error) {
+	secrets, err := e.dispatchSecretsCache.Load(ctx, secretsCacheKey, loader)
 	if err != nil {
 		// A deleted project never comes back for this run; anything else,
 		// a key store outage included, may pass.
@@ -53,6 +82,31 @@ func (e *Executor) dispatchSecrets(ctx context.Context, job *domain.Job) ([]doma
 	}
 	dispatchCacheSet(ctx, secretsCacheKey, secrets)
 	return secrets, nil
+}
+
+func (e *Executor) listJobSecrets(ctx context.Context, job *domain.Job) ([]domain.JobSecret, error) {
+	scope, err := store.NewProjectScope(job.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return e.store.ListJobSecretsByJob(ctx, scope, job.ID, job.EnvironmentID)
+}
+
+func (e *Executor) readDispatchHeaderInputs(
+	ctx context.Context,
+	reader dispatchHeaderBatchReader,
+	job *domain.Job,
+	run *domain.JobRun,
+) (store.DispatchHeaderRead, error) {
+	secretScope, err := store.NewProjectScope(job.ProjectID)
+	if err != nil {
+		return store.DispatchHeaderRead{}, err
+	}
+	runScope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return store.DispatchHeaderRead{}, err
+	}
+	return reader.ReadDispatchHeaderInputs(ctx, secretScope, job.ID, job.EnvironmentID, runScope, run.ID)
 }
 
 func cloneJobSecrets(secrets []domain.JobSecret) []domain.JobSecret {
@@ -142,23 +196,36 @@ func buildDispatchHeaders(run *domain.JobRun, secrets []domain.JobSecret, cp *do
 	return headers
 }
 
+func dispatchCheckpointCacheKey(runID string) string {
+	return "checkpoint:" + runID
+}
+
+func (e *Executor) readDispatchCheckpoint(ctx context.Context, run *domain.JobRun) (*domain.RunCheckpoint, bool) {
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return nil, false
+	}
+	cp, err := e.store.GetLatestCheckpointScoped(ctx, scope, run.ID)
+	if err != nil {
+		return nil, false
+	}
+	return cp, true
+}
+
 // dispatchCheckpoint loads the latest run checkpoint for a retry, preferring the
 // per-execution dispatch cache populated by the primary path so the fallback path
-// reuses it instead of re-querying. Returns nil on the first attempt.
+// reuses it instead of re-querying. Returns nil on the first attempt. A missing
+// checkpoint is cached for the execution too, so the fallback does not query again.
 func (e *Executor) dispatchCheckpoint(ctx context.Context, run *domain.JobRun) *domain.RunCheckpoint {
 	if run.Attempt <= 1 {
 		return nil
 	}
-	checkpointCacheKey := "checkpoint:" + run.ID
+	checkpointCacheKey := dispatchCheckpointCacheKey(run.ID)
 	if cached, ok := dispatchCacheGet[*domain.RunCheckpoint](ctx, checkpointCacheKey); ok {
 		return cached
 	}
-	scope, err := store.NewProjectScope(run.ProjectID)
-	if err != nil {
-		return nil
-	}
-	cp, _ := e.store.GetLatestCheckpointScoped(ctx, scope, run.ID)
-	if cp != nil {
+	cp, loaded := e.readDispatchCheckpoint(ctx, run)
+	if loaded {
 		dispatchCacheSet(ctx, checkpointCacheKey, cp)
 	}
 	return cp

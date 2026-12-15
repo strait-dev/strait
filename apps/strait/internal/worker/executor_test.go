@@ -26,29 +26,31 @@ type statusUpdateCall struct {
 }
 
 type mockExecutorStore struct {
-	getJobFn                 func(ctx context.Context, id string) (*domain.Job, error)
-	getJobAtVersionFn        func(ctx context.Context, jobID string, version int) (*domain.Job, error)
-	listSecretsFn            func(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
-	getWorkflowStepRunFn     func(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	getWorkflowRunFn         func(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	listStepsByWorkflowVerFn func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
-	updateRunStatusFn        func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
-	snoozeRunWithLockFn      func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
-	updateHeartbeatFn        func(ctx context.Context, id string) error
-	batchUpdateHeartbeatFn   func(ctx context.Context, ids []string) error
-	canDispatchFn            func(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
-	recordFailureFn          func(ctx context.Context, endpointURL string, now time.Time, threshold int, openDuration time.Duration) error
-	recordSuccessFn          func(ctx context.Context, endpointURL string) error
-	getJobHealthStatsFn      func(ctx context.Context, jobID string, since time.Time) (*orcstore.JobHealthStats, error)
-	getResolvedEnvVarsFn     func(ctx context.Context, id string) (map[string]string, error)
-	getLatestCheckpointFn    func(ctx context.Context, runID string) (*domain.RunCheckpoint, error)
-	getRunFn                 func(ctx context.Context, id string) (*domain.JobRun, error)
-	insertEventFn            func(ctx context.Context, event *domain.RunEvent) error
-	getEndpointHealthScoreFn func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
-	claimHealthProbeFn       func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
-	listCanceledFn           func(ctx context.Context, runIDs []string) ([]string, error)
-	recordCallSentFn         func(ctx context.Context, runID string, via orcstore.CallVia) (bool, error)
-	recordHealthResultErr    error
+	getJobFn                   func(ctx context.Context, id string) (*domain.Job, error)
+	getJobAtVersionFn          func(ctx context.Context, jobID string, version int) (*domain.Job, error)
+	listSecretsFn              func(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
+	getWorkflowStepRunFn       func(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
+	getWorkflowRunFn           func(ctx context.Context, id string) (*domain.WorkflowRun, error)
+	listStepsByWorkflowVerFn   func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
+	updateRunStatusFn          func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	snoozeRunWithLockFn        func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
+	updateHeartbeatFn          func(ctx context.Context, id string) error
+	batchUpdateHeartbeatFn     func(ctx context.Context, ids []string) error
+	canDispatchFn              func(ctx context.Context, endpointURL string, now time.Time) (bool, *time.Time, error)
+	recordFailureFn            func(ctx context.Context, endpointURL string, now time.Time, threshold int, openDuration time.Duration) error
+	recordSuccessFn            func(ctx context.Context, endpointURL string) error
+	getJobHealthStatsFn        func(ctx context.Context, jobID string, since time.Time) (*orcstore.JobHealthStats, error)
+	getResolvedEnvVarsFn       func(ctx context.Context, id string) (map[string]string, error)
+	getLatestCheckpointFn      func(ctx context.Context, runID string) (*domain.RunCheckpoint, error)
+	getRunFn                   func(ctx context.Context, id string) (*domain.JobRun, error)
+	insertEventFn              func(ctx context.Context, event *domain.RunEvent) error
+	getEndpointHealthScoreFn   func(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
+	claimHealthProbeFn         func(ctx context.Context, endpointURL string, cooldown time.Duration) (bool, error)
+	readEndpointDispatchFn     func(ctx context.Context, endpointKey string, now time.Time, projectID, jobID string, since time.Time) (orcstore.EndpointDispatchRead, error)
+	readDispatchHeaderInputsFn func(ctx context.Context, secretScope orcstore.ProjectScope, jobID, environment string, runScope orcstore.ProjectScope, runID string) (orcstore.DispatchHeaderRead, error)
+	listCanceledFn             func(ctx context.Context, runIDs []string) ([]string, error)
+	recordCallSentFn           func(ctx context.Context, runID string, via orcstore.CallVia) (bool, error)
+	recordHealthResultErr      error
 
 	mu               sync.Mutex
 	statusCalls      []statusUpdateCall
@@ -287,6 +289,65 @@ func (m *mockExecutorStore) GetEndpointHealthScore(ctx context.Context, endpoint
 		return m.getEndpointHealthScoreFn(ctx, endpointURL)
 	}
 	return nil, nil
+}
+
+func (m *mockExecutorStore) ReadEndpointDispatch(
+	ctx context.Context,
+	endpointKey string,
+	now time.Time,
+	projectID, jobID string,
+	since time.Time,
+) (orcstore.EndpointDispatchRead, error) {
+	if m.readEndpointDispatchFn != nil {
+		return m.readEndpointDispatchFn(ctx, endpointKey, now, projectID, jobID, since)
+	}
+	allowed, retryAt, err := m.CanDispatchEndpoint(ctx, endpointKey, now)
+	if err != nil {
+		return orcstore.EndpointDispatchRead{}, err
+	}
+	health, err := m.GetEndpointHealthScore(ctx, endpointKey)
+	if err != nil {
+		return orcstore.EndpointDispatchRead{}, err
+	}
+	read := orcstore.EndpointDispatchRead{
+		CircuitAllowed: allowed,
+		CircuitRetryAt: retryAt,
+		HealthScore:    health,
+	}
+	if jobID != "" {
+		stats, statsErr := m.GetJobHealthStats(ctx, jobID, since)
+		if statsErr != nil {
+			return orcstore.EndpointDispatchRead{}, statsErr
+		}
+		read.JobHealth = stats
+	}
+	return read, nil
+}
+
+func (m *mockExecutorStore) ReadDispatchHeaderInputs(
+	ctx context.Context,
+	secretScope orcstore.ProjectScope,
+	jobID, environment string,
+	runScope orcstore.ProjectScope,
+	runID string,
+) (orcstore.DispatchHeaderRead, error) {
+	if m.readDispatchHeaderInputsFn != nil {
+		return m.readDispatchHeaderInputsFn(ctx, secretScope, jobID, environment, runScope, runID)
+	}
+	secrets, err := m.ListJobSecretsByJob(ctx, secretScope, jobID, environment)
+	if err != nil {
+		return orcstore.DispatchHeaderRead{}, err
+	}
+	read := orcstore.DispatchHeaderRead{Secrets: secrets}
+	if runID != "" {
+		checkpoint, cpErr := m.GetLatestCheckpointScoped(ctx, runScope, runID)
+		if cpErr != nil {
+			return orcstore.DispatchHeaderRead{}, cpErr
+		}
+		read.Checkpoint = checkpoint
+		read.CheckpointLoaded = true
+	}
+	return read, nil
 }
 
 func (m *mockExecutorStore) UpsertEndpointHealthScore(_ context.Context, _ *domain.EndpointHealthScore) error {
