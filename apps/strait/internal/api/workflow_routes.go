@@ -11,6 +11,8 @@ import (
 	"github.com/google/uuid"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
+	"strait/internal/store"
 	"strait/internal/workflows"
 )
 
@@ -166,12 +168,19 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		StartWithin: time.Duration(input.Body.TTLSecs) * time.Second, CreatedBy: actorFromContext(ctx),
 		IdempotencyKey: firstNonEmpty(input.Body.IdempotencyKey, input.XIdempotencyKey, input.IdempotencyKeyAlt),
 	}
+	req.Admit = s.admitWorkflowRun(req.Priority)
 	if _, err := uuid.Parse(input.WorkflowID); err == nil {
 		req.WorkflowID = input.WorkflowID
 	} else {
 		req.Slug = input.WorkflowID
 	}
 	run, fresh, err := s.workflows.Trigger(ctx, scope, req)
+	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrAdmissionBusy) {
+		return nil, s.triggerLimitAPIError(err, "failed to trigger workflow")
+	}
+	if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
+		return nil, statusErr
+	}
 	if err != nil {
 		return nil, workflowAPIError(err)
 	}
@@ -182,6 +191,28 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		IdempotencyKey: run.IdempotencyKey, ExpiresAt: run.ExpiresAt, DeadlineAt: run.DeadlineAt, CreatedAt: run.CreatedAt,
 		Created: fresh,
 	}}, nil
+}
+
+// admitWorkflowRun holds the limits of a job trigger for a workflow run, in the transaction that creates it: the
+// dispatch priority, the daily cost budget, and the run quotas under the project's admission lock (specs/admission,
+// WorkflowAdmits). A workflow has no rate limit of its own.
+func (s *Server) admitWorkflowRun(priority int) func(ctx context.Context, tx store.DBTX, projectID string) error {
+	return func(ctx context.Context, tx store.DBTX, projectID string) error {
+		if err := s.checkTriggerDispatchPriority(ctx, projectID, priority); err != nil {
+			return err
+		}
+		if s.quotaCache == nil {
+			return nil
+		}
+		quota, err := s.quotaCache.Get(ctx, projectID)
+		if err != nil {
+			return internalError("failed to load project quota", err)
+		}
+		if err := s.checkTriggerDailyCostBudget(ctx, projectID, quota); err != nil {
+			return err
+		}
+		return s.triggerAdmission().GuardProject(ctx, tx, projectID, quota)
+	}
 }
 
 func firstNonEmpty(values ...string) string {
@@ -220,7 +251,7 @@ func registerWorkflowOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "trigger-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/trigger",
-		Summary: "Trigger a workflow", Description: "Creates a run of the workflow, named by its id or its slug, pinned to its current code version. A disabled or archived workflow answers 409, and one of another project or environment 404.",
+		Summary: "Trigger a workflow", Description: "Creates a run of the workflow, named by its id or its slug, pinned to its current code version. A disabled or archived workflow answers 409, and one of another project or environment 404. The run counts against the project's run quotas as a job run does: a trigger at a quota answers 429.",
 		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 413, 429, 500, 503},
 	}, s.handleTriggerWorkflow)
 }

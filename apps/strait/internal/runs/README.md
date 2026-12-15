@@ -32,6 +32,8 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   cost budget. `Guard(ctx, job, quota, fn)` checks the queued and executing quotas and the job's
   rate limit and calls `fn` in the transaction that holds them; `CountQueued`, `CountExecuting` and
   `CountRunsSince` are the same counts for a caller that checks many items at once.
+  `GuardProject(ctx, tx, projectID, quota)` is `Guard` for a run with no job, a workflow run: it takes the
+  same lock and counts the run quotas inside the caller's transaction.
 - `PublishRejections(ctx, tx, rejections...)` records triggers dropped for good as
   `trigger.rejected` events, in the transaction that drops them. `RejectionReason(err)` names a
   refusal for such an event; event dispatch and the scheduler share the names.

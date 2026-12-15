@@ -39,6 +39,9 @@ type TriggerRequest struct {
 	StartWithin time.Duration
 	TriggeredBy string
 	CreatedBy   string
+	// Admit, when set, holds the limits of the project in the transaction that creates the run, as for a job
+	// run. See store.WorkflowTrigger.
+	Admit func(ctx context.Context, tx store.DBTX, projectID string) error
 }
 
 // Trigger creates a run of the workflow, pinned to its current code version. A repeated
@@ -57,7 +60,7 @@ func (s *Service) Trigger(ctx context.Context, scope store.TenantScope, req *Tri
 	trigger := &store.WorkflowTrigger{
 		WorkflowID: req.WorkflowID, Slug: req.Slug, Payload: req.Payload, IdempotencyKey: req.IdempotencyKey,
 		Priority: req.Priority, ConcurrencyKey: req.ConcurrencyKey, TriggeredBy: triggeredBy, CreatedBy: req.CreatedBy,
-		StartWithin: req.StartWithin,
+		StartWithin: req.StartWithin, Admit: req.Admit,
 		CheckInput: func(schema json.RawMessage) error {
 			return domain.CheckWorkflowInput(schema, req.Payload)
 		},

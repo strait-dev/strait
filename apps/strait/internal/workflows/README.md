@@ -22,7 +22,8 @@ Registration and trigger:
   the secrets:write permission.
 - `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated
   idempotency key within 24 hours returns the first run with fresh false. The payload is checked against the input
-  schema of the version.
+  schema of the version. `TriggerRequest.Admit` holds the project's limits first in the transaction that creates
+  the run; the API sets it so a workflow run counts against the run quotas as a job run does.
 
 Both return an `*Error` with a code, an HTTP status and the field at fault: `CodeBadRequest`, `CodeForbidden`,
 `CodeNotFound`, `CodeConflict` (a disabled or archived workflow), `CodeURLNotAllowed`, `CodeTooLarge` and the

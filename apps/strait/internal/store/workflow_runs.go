@@ -38,6 +38,10 @@ type WorkflowTrigger struct {
 	// CheckInput, when set, checks the payload against the input schema of the version the run is
 	// pinned to, before anything is written. schema is nil when the version has none.
 	CheckInput func(schema json.RawMessage) error
+	// Admit, when set, holds the project's run quotas first in the transaction, before any lock of the
+	// trigger: it takes the admission lock of the project, as a job trigger does, and refuses the run when
+	// the count is at the quota.
+	Admit func(ctx context.Context, tx DBTX, projectID string) error
 }
 
 // WorkflowRunCreated runs in the transaction that creates a run, after its row is written, so
@@ -48,8 +52,8 @@ type WorkflowRunCreated func(ctx context.Context, tx DBTX, run *domain.WorkflowR
 // run.created event and its deadline timer. A repeated idempotency key returns the run the key
 // holds, and fresh is false: nothing is written then.
 //
-// The project, the workflow, the key and the run are locked and written in that order, the order
-// of every run insert.
+// The admission lock of the project (with Admit), the project, the workflow, the key and the run are
+// locked and written in that order, the order of every run insert.
 func (q *Queries) TriggerWorkflow(ctx context.Context, scope TenantScope, in *WorkflowTrigger, created WorkflowRunCreated) (run *domain.WorkflowRun, fresh bool, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TriggerWorkflow")
 	defer span.End()
@@ -70,6 +74,11 @@ func (q *Queries) TriggerWorkflow(ctx context.Context, scope TenantScope, in *Wo
 
 // triggerWorkflowTx is the transaction of TriggerWorkflow, on queries its caller bound.
 func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentID string, in *WorkflowTrigger, created WorkflowRunCreated) (*domain.WorkflowRun, bool, error) {
+	if in.Admit != nil {
+		if err := in.Admit(ctx, q.db, projectID); err != nil {
+			return nil, false, err
+		}
+	}
 	target, err := q.lockWorkflowForTrigger(ctx, projectID, environmentID, in)
 	if err != nil {
 		return nil, false, err

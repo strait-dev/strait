@@ -157,8 +157,8 @@ Key limit fields:
 
 | Field | Description |
 |---|---|
-| `max_queued_runs` | Maximum runs waiting in the queue. |
-| `max_executing_runs` | Maximum runs executing concurrently. |
+| `max_queued_runs` | Maximum runs waiting in the queue, job runs and workflow runs together. |
+| `max_executing_runs` | Maximum runs executing concurrently, job runs and workflow runs together. |
 | `max_jobs` | Maximum job definitions in the project. Creating, cloning or batch creating a job past it is refused. |
 | `max_pipelines` | Maximum pipeline definitions in the project. |
 | `rate_limit_requests` | Maximum API requests per second. |
@@ -166,7 +166,7 @@ Key limit fields:
 | `max_workers_per_key` | Maximum worker streams open at once with one API key. `100` when not set. |
 | `worker_messages_per_second` | Maximum log lines and tool messages one worker stream sends per second, with a burst of two seconds. `200` when not set, and a value under `50` counts as `50`. Past it the stream is slowed down. |
 
-When a limit is reached, Strait rejects the operation with a clear error rather than silently dropping work. A trigger that would exceed the queued or executing-run quota returns `429` with the `enqueue_throttled` code:
+When a limit is reached, Strait rejects the operation with a clear error rather than silently dropping work. A trigger of a job or a workflow that would exceed the queued or executing-run quota returns `429` with the `enqueue_throttled` code:
 
 ```json
 {

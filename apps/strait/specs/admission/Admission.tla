@@ -9,10 +9,12 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS
     Fires,      \* schedule fire transactions (lockCronAdmission)
     Triggers,   \* API trigger transactions (runs.Admission.Guard)
+    Workflows,  \* workflow trigger transactions (store.TriggerWorkflowRun through Config.RunCreated)
     Quota,
-    SharedLock  \* the API takes the project's admission lock before its rows
+    SharedLock, \* the API takes the project's admission lock before its rows
+    WorkflowAdmits \* a workflow trigger takes the admission lock and counts, as a fire does
 
-Txs == Fires \cup Triggers
+Txs == Fires \cup Triggers \cup Workflows
 None == "none"
 
 VARIABLES
@@ -31,7 +33,7 @@ Init ==
 
 \* Fire: pg_advisory_xact_lock(cronAdmissionLockID(project)).
 FireLock(t) ==
-    /\ t \in Fires /\ pc[t] = "start" /\ lockA = None
+    /\ t \in Fires \cup (IF WorkflowAdmits THEN Workflows ELSE {}) /\ pc[t] = "start" /\ lockA = None
     /\ lockA' = t /\ pc' = [pc EXCEPT ![t] = "locked"]
     /\ UNCHANGED <<runs, lockR, seen>>
 
@@ -47,6 +49,13 @@ TriggerLockR(t) ==
     /\ lockR = None
     /\ lockR' = t /\ pc' = [pc EXCEPT ![t] = "locked"]
     /\ UNCHANGED <<runs, lockA, seen>>
+
+\* The code today: a workflow trigger inserts its run with no lock and no count; the run is counted with the
+\* project's queued runs (CountProjectQueuedRuns reads every kind) by the job triggers that come after it.
+WorkflowInsert(t) ==
+    /\ t \in Workflows /\ ~WorkflowAdmits /\ pc[t] = "start"
+    /\ runs' = runs + 1 /\ pc' = [pc EXCEPT ![t] = "committing"]
+    /\ UNCHANGED <<lockA, lockR, seen>>
 
 \* checkCounts, on the transaction.
 Count(t) ==
@@ -72,7 +81,7 @@ Commit(t) ==
 
 Finished == /\ \A t \in Txs : pc[t] = "done" /\ UNCHANGED vars
 
-Next == (\E t \in Txs : FireLock(t) \/ TriggerLockA(t) \/ TriggerLockR(t)
+Next == (\E t \in Txs : FireLock(t) \/ TriggerLockA(t) \/ TriggerLockR(t) \/ WorkflowInsert(t)
                          \/ Count(t) \/ Insert(t) \/ Commit(t)) \/ Finished
 
 Spec == Init /\ [][Next]_vars
