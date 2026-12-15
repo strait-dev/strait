@@ -377,7 +377,11 @@ func (c *Context) waitStep(name string, wait Wait) (*Row, error) {
 		}
 	}
 	if row.State == stateFailed {
-		return nil, errorFromBody(row.Error, id.key())
+		failure := errorFromBody(row.Error, id.key())
+		if row.Child != nil {
+			failure.childRun = row.Child.RunID
+		}
+		return nil, failure
 	}
 	return row, nil
 }

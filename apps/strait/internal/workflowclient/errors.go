@@ -36,7 +36,8 @@ type Error struct {
 	Reason     string // set by Strait only
 	Cut        bool
 
-	step string // the key of the failed step whose error this is
+	step     string // the key of the failed step whose error this is
+	childRun string // the run an invoke started, for the error of a failed invoke
 }
 
 func (e *Error) Error() string {
@@ -48,6 +49,10 @@ func (e *Error) Error() string {
 
 // Step returns the key of the step whose saved error this is, or "".
 func (e *Error) Step() string { return e.step }
+
+// ChildRunID returns the run that a failed invoke started, whose failure this is, or "". Reason holds how the child
+// ended.
+func (e *Error) ChildRunID() string { return e.childRun }
 
 func (e *Error) body() *ErrorBody {
 	return &ErrorBody{
