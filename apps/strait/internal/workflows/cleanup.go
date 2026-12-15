@@ -1,0 +1,104 @@
+package workflows
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+// Cleanups (step.defer, specs/workflowcleanup). A step.defer is a saved step of type defer, numbered under the lock
+// of the attempt that saves it. When the run ends in any way but code_changed, the move that ends it creates one
+// cleanup run, due when the lease of the last call ends. Its call carries the journal of the parent: the client walks
+// the parent's function over it to collect the cleanup functions, runs nothing of the parent, and runs the cleanups
+// from the highest order down, each saved as a step of type cleanup in the journal of the cleanup run.
+
+// ErrTypeCleanupFailed is the error a cleanup call ends with when a cleanup used up its tries.
+const ErrTypeCleanupFailed = "strait.cleanup_failed"
+
+// CleanupCall is the part of a call that carries out the cleanups of another run (schemas/call.json, cleanup).
+type CleanupCall struct {
+	// RunID is the public id of the run whose cleanups run.
+	RunID   string        `json:"run_id"`
+	Journal []JournalStep `json:"journal"`
+	Steps   int           `json:"steps"`
+	// Next is where the next page of the parent's journal starts. The client reads it with GET steps?of=parent.
+	Next string `json:"next,omitempty"`
+}
+
+// cleanupStore reads the parent of a cleanup run. The engine's store has it; a store without it cannot make the
+// call of a cleanup run.
+type cleanupStore interface {
+	GetWorkflowCleanupParent(ctx context.Context, scope store.TenantScope, runID string) (store.WorkflowCleanupParent, error)
+}
+
+var _ cleanupStore = (*store.Queries)(nil)
+
+var errNoCleanupStore = errors.New("the store of the engine cannot read the parent of a cleanup run")
+
+// addCleanup puts the parent of a cleanup run and the first page of its journal into the call. A cleanup run has no
+// idempotency key of its own: it takes the one of its parent, so a cleanup gets the same key for its customer calls as
+// the defer row it carries out. The run is changed too, because the header of the call copies the body.
+func (e *Engine) addCleanup(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, call *CallBody) error {
+	if !run.Cleanup {
+		return nil
+	}
+	db, ok := e.db.(cleanupStore)
+	if !ok {
+		return errNoCleanupStore
+	}
+	parent, err := db.GetWorkflowCleanupParent(ctx, scope, run.RunID)
+	if err != nil {
+		return fmt.Errorf("read the parent of the cleanup run: %w", err)
+	}
+	cleanup, err := e.cleanupCall(ctx, scope, parent.RunID)
+	if err != nil {
+		return err
+	}
+	call.Cleanup = cleanup
+	if run.IdempotencyKey == "" {
+		run.IdempotencyKey = parent.IdempotencyKey
+		call.IdempotencyKey = parent.IdempotencyKey
+	}
+	return nil
+}
+
+func (e *Engine) cleanupCall(ctx context.Context, scope store.ProjectScope, parentID string) (*CleanupCall, error) {
+	page, err := e.db.ReadWorkflowJournal(ctx, scope, parentID, uuid.Nil, MaxJournalBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read the journal of the parent: %w", err)
+	}
+	publicID, err := publicRunID(parentID)
+	if err != nil {
+		return nil, err
+	}
+	cleanup := &CleanupCall{RunID: publicID, Journal: make([]JournalStep, 0, len(page.Rows)), Steps: page.Total}
+	for i := range page.Rows {
+		step, err := journalStepOf(page.Rows[i])
+		if err != nil {
+			return nil, err
+		}
+		cleanup.Journal = append(cleanup.Journal, step)
+	}
+	if page.Next != nil {
+		cleanup.Next = KeyText(*page.Next)
+	}
+	return cleanup, nil
+}
+
+// cleanupFailed is the end of a cleanup call in which a cleanup used up its tries. The others ran, each was saved,
+// and another call would find the same journal, so the cleanup run ends failed at once (specs/workflowcleanup, rule
+// 6). The run whose cleanups they were keeps its own end (WFL-Q21).
+func cleanupFailed(o *Outcome) (store.WorkflowCallMove, bool) {
+	if o.Error == nil || o.Error.Type != ErrTypeCleanupFailed {
+		return store.WorkflowCallMove{}, false
+	}
+	return store.WorkflowCallMove{
+		To: domain.RunStateFailed, Reason: domain.FailureReasonNonRetryable, Error: o.Error.Message,
+		Declared: declaredOf(o.Error),
+	}, true
+}

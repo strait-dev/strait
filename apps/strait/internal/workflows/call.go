@@ -136,6 +136,7 @@ type CallBody struct {
 	Next           string           `json:"next,omitempty"`
 	Seen           int              `json:"seen,omitempty"`
 	Limits         CallLimits       `json:"limits"`
+	Cleanup        *CleanupCall     `json:"cleanup,omitempty"`
 }
 
 // CallLimits are the limits the client checks before it saves.
@@ -367,6 +368,9 @@ func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.
 	}
 	if page.Next != nil {
 		call.Next = KeyText(*page.Next)
+	}
+	if err := e.addCleanup(ctx, scope, run, &call); err != nil {
+		return nil, err
 	}
 	body, err := json.Marshal(call)
 	if err != nil {
