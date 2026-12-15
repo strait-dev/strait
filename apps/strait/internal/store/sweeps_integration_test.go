@@ -231,20 +231,19 @@ func TestSweepWindows(t *testing.T) {
 		mustClean(t, ctx)
 		job := mustCreateJob(t, ctx, q, testutil.ID("project-sweep-pipeline"))
 		run := finishedKeyedRun(t, ctx, q, job, "step", 40*24*time.Hour)
-		workflow, step, pipelineRun, stepRun := newID(), newID(), newID(), newID()
-		sweepExec(t, ctx, `INSERT INTO workflows (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, workflow, job.ProjectID, workflow)
-		sweepExec(t, ctx, `INSERT INTO workflow_steps (id, workflow_id, step_ref) VALUES ($1, $2, 'a')`, step, workflow)
-		sweepExec(t, ctx, `INSERT INTO workflow_runs (id, workflow_id, project_id, status) VALUES ($1, $2, $3, 'running')`,
-			pipelineRun, workflow, job.ProjectID)
-		sweepExec(t, ctx, `INSERT INTO workflow_step_runs (id, workflow_run_id, workflow_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
+		pipeline, step, pipelineRun, stepRun := newID(), newID(), newID(), newID()
+		sweepExec(t, ctx, `INSERT INTO pipelines (id, project_id, name, slug) VALUES ($1, $2, 'flow', $3)`, pipeline, job.ProjectID, pipeline)
+		sweepExec(t, ctx, `INSERT INTO runs (kind, max_parallel_steps, id, definition_id, project_id, state) VALUES ('pipeline', 0, $1, $2, $3, 'running')`,
+			pipelineRun, pipeline, job.ProjectID)
+		sweepExec(t, ctx, `INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref) VALUES ($1, $2, $3, 'a')`,
 			stepRun, pipelineRun, step)
-		sweepExec(t, ctx, `UPDATE runs SET workflow_step_run_id = $2 WHERE id = $1`, run.ID, stepRun)
+		sweepExec(t, ctx, `UPDATE runs SET pipeline_step_run_id = $2 WHERE id = $1`, run.ID, stepRun)
 
 		deleted, err := retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 		require.NoError(t, err)
 		assert.Zero(t, deleted)
 
-		sweepExec(t, ctx, `UPDATE workflow_runs SET status = 'completed' WHERE id = $1`, pipelineRun)
+		sweepExec(t, ctx, `UPDATE runs SET state = 'completed' WHERE id = $1`, pipelineRun)
 		deleted, err = retainFor(ctx, q, job.ProjectID, 30*24*time.Hour)
 		require.NoError(t, err)
 		assert.EqualValues(t, 1, deleted)
@@ -416,7 +415,7 @@ func TestSweepBuffers(t *testing.T) {
 // runRowTables are the tables that hold rows of one run.
 var runRowTables = []string{
 	"run_attempts", "run_slots", "run_events", "run_checkpoints", "run_iterations", "run_outputs",
-	"run_resource_snapshots", "run_state", "run_child_waits", "run_chains", "run_timeline_counts", "worker_tasks", "cost_reservations", "cost_holds",
+	"run_resource_snapshots", "run_state", "run_child_waits", "run_timeline_counts", "worker_tasks", "cost_reservations", "cost_holds",
 }
 
 // finishedRunWithRows stores a dead-letter run with one row in each of
@@ -444,7 +443,6 @@ func finishedRunWithRows(t *testing.T, ctx context.Context, q *store.Queries, jo
 	sweepExec(t, ctx, `INSERT INTO run_timeline_counts (run_id, events) VALUES ($1, 1)`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_checkpoints (run_id, sequence, state) VALUES ($1, 1, '{}')`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_child_waits (run_id) VALUES ($1)`, run.ID)
-	sweepExec(t, ctx, `INSERT INTO run_chains (run_id, project_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, run.ID, job.ProjectID)
 	sweepExec(t, ctx, `INSERT INTO run_iterations (run_id, iteration) VALUES ($1, 1)`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_outputs (run_id, output_key, value) VALUES ($1, 'k', '1')`, run.ID)
 	sweepExec(t, ctx, `INSERT INTO run_resource_snapshots (run_id) VALUES ($1)`, run.ID)

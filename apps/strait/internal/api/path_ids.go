@@ -23,10 +23,10 @@ var textPathParams = []string{"eventKey", "prefix", fieldKey, "stepRef", "orgID"
 // pathParamRunID is the parameter of every route about one run.
 const pathParamRunID = "runID"
 
-// isTextPathParam reports whether the parameter takes any text. A workflow
+// isTextPathParam reports whether the parameter takes any text. A pipeline
 // version is addressed by text; a job version of the same name is a UUID.
 func isTextPathParam(pattern, name string) bool {
-	if name == "versionID" && strings.Contains(pattern, "/workflows/") {
+	if name == "versionID" && strings.Contains(pattern, "/pipelines/") {
 		return true
 	}
 	return slices.Contains(textPathParams, name)

@@ -1,0 +1,440 @@
+{
+  "description": "Calls that serve() accepts or refuses, for a clock that shows now. The secrets exist only here. A case without a body uses the one at the top. All strings are used as their UTF-8 bytes.",
+  "tolerance_seconds": 300,
+  "body": "{\"protocol\":\"1.0\",\"run_id\":\"run_01h455vb4pex5vsknk084sn02q\",\"workflow\":\"checkout\",\"code_version\":\"2026-12-14.1\",\"claim\":1,\"attempt\":1,\"idempotency_key\":\"ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713\",\"budget_ms\":20000,\"timeout_ms\":60000,\"input\":{\"order_id\":\"ord_123\"},\"journal\":[],\"steps\":0,\"limits\":{\"inline_bytes\":32768,\"steps\":1000,\"branches\":200}}",
+  "cases": [
+    {
+      "name": "correct",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "ok"
+    },
+    {
+      "name": "300 seconds old",
+      "now": 1797156300,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "ok"
+    },
+    {
+      "name": "301 seconds old",
+      "now": 1797156301,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "stale_signature"
+    },
+    {
+      "name": "300 seconds ahead",
+      "now": 1797155700,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "ok"
+    },
+    {
+      "name": "301 seconds ahead",
+      "now": 1797155699,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "stale_signature"
+    },
+    {
+      "name": "another secret",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=fa8e04c69166cca1578f2329d2cd530d2e539c41005afa6c43fe4c40b2182ae7"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "last digit changed",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f21"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "first digit changed",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=0f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "one byte of the body changed",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "body": "{\"protocol\":\"1.0\",\"run_id\":\"run_01h455vb4pex5vsknk084sn02q\",\"workflow\":\"checkout\",\"code_version\":\"2026-12-14.1\",\"claim\":1,\"attempt\":1,\"idempotency_key\":\"ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713\",\"budget_ms\":20000,\"timeout_ms\":60000,\"input\":{\"order_id\":\"ord_124\"},\"journal\":[],\"steps\":0,\"limits\":{\"inline_bytes\":32768,\"steps\":1000,\"branches\":200}}",
+      "want": "invalid_signature"
+    },
+    {
+      "name": "a space added to the body",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "body": "{ \"protocol\":\"1.0\",\"run_id\":\"run_01h455vb4pex5vsknk084sn02q\",\"workflow\":\"checkout\",\"code_version\":\"2026-12-14.1\",\"claim\":1,\"attempt\":1,\"idempotency_key\":\"ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713\",\"budget_ms\":20000,\"timeout_ms\":60000,\"input\":{\"order_id\":\"ord_123\"},\"journal\":[],\"steps\":0,\"limits\":{\"inline_bytes\":32768,\"steps\":1000,\"branches\":200}}",
+      "want": "invalid_signature"
+    },
+    {
+      "name": "another run id in the header",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02r",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "signed as a webhook, without the run id",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=83a1075eced2283b7928e68ee77ed6860f301dc7823bc4e0e0cb1acec6dfe20a"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "timestamp changed inside the window",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156001",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "no signature",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "no timestamp",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "timestamp is not a number",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "2026-12-14T10:00:00Z",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "upper case hex",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1F5F390F76E3FC2D6EAF571957BA93CF2AE36B6E8604026C2F112EB4FB095F20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "no version prefix",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "rotation: the handler has the new secret",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20",
+        "X-Strait-Signature-Previous": "v1=5078f4288f1deff2b758707714d12f17d480fd278733a220901bd37c00343414"
+      },
+      "want": "ok"
+    },
+    {
+      "name": "rotation: the handler still has the old secret",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_previous_0123456789abcde"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20",
+        "X-Strait-Signature-Previous": "v1=5078f4288f1deff2b758707714d12f17d480fd278733a220901bd37c00343414"
+      },
+      "want": "ok"
+    },
+    {
+      "name": "rotation: the handler has both, Strait signs with the old one only",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        },
+        {
+          "secret": "whsec_test_previous_0123456789abcde"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=5078f4288f1deff2b758707714d12f17d480fd278733a220901bd37c00343414"
+      },
+      "want": "ok"
+    },
+    {
+      "name": "after the rotation: the handler still has the old secret",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_previous_0123456789abcde"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "the old secret is of no use against a handler with the new one",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=5078f4288f1deff2b758707714d12f17d480fd278733a220901bd37c00343414",
+        "X-Strait-Signature-Previous": "v1=5078f4288f1deff2b758707714d12f17d480fd278733a220901bd37c00343414"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "a previous signature does not widen the window",
+      "now": 1797156301,
+      "secrets": [
+        {
+          "secret": "whsec_test_previous_0123456789abcde"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20",
+        "X-Strait-Signature-Previous": "v1=5078f4288f1deff2b758707714d12f17d480fd278733a220901bd37c00343414"
+      },
+      "want": "stale_signature"
+    },
+    {
+      "name": "the deadline header is a copy of the body",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=39228faacfaa0be8068f532a02244d476d64441729bc90006504322caa03a133",
+        "Strait-Deadline": "2026-12-21T10:00:00.000Z"
+      },
+      "body": "{\"protocol\":\"1.0\",\"run_id\":\"run_01h455vb4pex5vsknk084sn02q\",\"workflow\":\"checkout\",\"code_version\":\"2026-12-14.1\",\"claim\":1,\"attempt\":1,\"idempotency_key\":\"ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713\",\"budget_ms\":20000,\"timeout_ms\":60000,\"input\":{\"order_id\":\"ord_123\"},\"journal\":[],\"steps\":0,\"limits\":{\"inline_bytes\":32768,\"steps\":1000,\"branches\":200},\"deadline\":\"2026-12-21T10:00:00.000Z\"}",
+      "want": "ok"
+    },
+    {
+      "name": "the deadline header was changed on the way",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=39228faacfaa0be8068f532a02244d476d64441729bc90006504322caa03a133",
+        "Strait-Deadline": "2026-12-28T10:00:00.000Z"
+      },
+      "body": "{\"protocol\":\"1.0\",\"run_id\":\"run_01h455vb4pex5vsknk084sn02q\",\"workflow\":\"checkout\",\"code_version\":\"2026-12-14.1\",\"claim\":1,\"attempt\":1,\"idempotency_key\":\"ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713\",\"budget_ms\":20000,\"timeout_ms\":60000,\"input\":{\"order_id\":\"ord_123\"},\"journal\":[],\"steps\":0,\"limits\":{\"inline_bytes\":32768,\"steps\":1000,\"branches\":200},\"deadline\":\"2026-12-21T10:00:00.000Z\"}",
+      "want": "invalid_signature"
+    },
+    {
+      "name": "a deadline header was added on the way",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20",
+        "Strait-Deadline": "2026-12-28T10:00:00.000Z"
+      },
+      "want": "invalid_signature"
+    },
+    {
+      "name": "the idempotency key header was changed on the way",
+      "now": 1797156000,
+      "secrets": [
+        {
+          "secret": "whsec_test_current_0123456789abcdef"
+        }
+      ],
+      "headers": {
+        "X-Run-Id": "run_01h455vb4pex5vsknk084sn02q",
+        "X-Strait-Timestamp": "1797156000",
+        "X-Strait-Signature": "v1=1f5f390f76e3fc2d6eaf571957ba93cf2ae36b6e8604026c2f112eb4fb095f20",
+        "Strait-Idempotency-Key": "ik_00000000000000000000000000000000"
+      },
+      "want": "invalid_signature"
+    }
+  ]
+}

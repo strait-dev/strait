@@ -356,14 +356,14 @@ func TestOBS070_TheDependencyWaitCountHasNoIDLabels(t *testing.T) {
 
 	reader := sdkmetric.NewManualReader()
 	waits, err := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).
-		Meter("dependency-waits").Int64Counter("strait_workflow_dependency_waits_total")
+		Meter("dependency-waits").Int64Counter("strait_pipeline_dependency_waits_total")
 	require.NoError(t, err)
 	srv := newTestServer(t, &APIStoreMock{
 		ListJobDependenciesFunc:         oneDependency,
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) { return false, nil },
 	}, &mockQueue{}, nil)
 	srv.jobDependencyCache = nil
-	srv.metrics = &telemetry.Metrics{WorkflowDependencyWaits: waits}
+	srv.metrics = &telemetry.Metrics{PipelineDependencyWaits: waits}
 
 	held, err := srv.holdForDependencies(context.Background(), &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1"})
 	require.NoError(t, err)

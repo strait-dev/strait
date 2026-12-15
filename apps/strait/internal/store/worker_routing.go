@@ -64,6 +64,8 @@ func (q *Queries) CreateWorkerTasks(ctx context.Context, system SystemScope, tas
 	}
 	// The statement of CreateWorkerTask, each run checked against its own project. NOWAIT fails it
 	// when another transaction holds one of the attempts.
+	//
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `
 WITH asked AS MATERIALIZED (
 	SELECT t.*, r.environment_id, r.state, r.attempt AS run_attempt
@@ -449,6 +451,8 @@ func (q *Queries) ClaimGatewayTasks(ctx context.Context, system SystemScope, gat
 	// No SKIP LOCKED: it reads without a lock, locks what it picked in id order, and checks each row
 	// again under its lock (specs/rowclaim). A worker that has moved to another gateway leaves its
 	// rows unclaimed, for their engine to take back.
+	//
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `
 WITH picked AS MATERIALIZED (
 	SELECT t.id

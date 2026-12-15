@@ -89,6 +89,7 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		Run: domain.JobRun{
 			ReplayOfRunID:  original.ID,
 			Payload:        original.Payload,
+			PayloadRef:     original.PayloadRef,
 			TriggeredBy:    domain.TriggerReplay,
 			Priority:       original.Priority,
 			ConcurrencyKey: original.ConcurrencyKey,

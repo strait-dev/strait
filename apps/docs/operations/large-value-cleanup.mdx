@@ -1,0 +1,70 @@
+---
+title: "Large Value Cleanup"
+description: "Diagnose payloads and results that stay in object storage after their runs are deleted."
+icon: "bucket"
+---
+
+Use this runbook when `StraitBigValueSweepBehind` or `StraitBigValueDeleteFailing` fires, or when the bucket of `BLOB_S3_BUCKET` grows although runs are deleted.
+
+A payload or result over 256 KB is an object in the bucket. Several runs can use the same object, such as a run and its replay. When the last of them is deleted, a sweep deletes the object. The sweep also deletes uploads that no run used within 24 hours. It runs every minute in `engine` and `all` mode processes, one at a time. See [Large Values](/concepts/large-values).
+
+## Prerequisites
+
+- Access to service logs and metrics
+- Read access to the database. The queries below read `big_values`.
+- Access to the settings and permissions of the bucket
+
+## 1. Check the Backlog
+
+| Metric | Meaning |
+|---|---|
+| `strait_scheduler_big_values_oldest_due_seconds` | How long the oldest due value has waited. `StraitBigValueSweepBehind` fires above 1800 for 10 minutes. |
+| `strait_scheduler_big_values_due` | Values the sweep may look at now. |
+| `strait_scheduler_big_values_swept_total` | Values handled, by `outcome`: `deleted` or `failed`. |
+
+```sql
+SELECT state, count(*), pg_size_pretty(sum(size_bytes)) AS size, min(sweep_after) AS oldest
+FROM big_values
+WHERE sweep_after <= now()
+GROUP BY state;
+```
+
+`deleting` is a value whose object could not be deleted yet. `stored` and `uploading` are values the sweep has not looked at.
+
+## 2. If the Sweep Is Behind
+
+Check:
+
+- an `engine` or `all` mode process is running, and has `BLOB_S3_BUCKET`. Without it the sweep does not start.
+- the logs for `scheduler job failed` with `job=big_value_sweep`
+- `strait_scheduler_big_values_swept_total{outcome="deleted"}` rising. If it rises, the sweep works and is catching up: one pass takes up to 4,000 values.
+
+## 3. If Deletes Fail
+
+Every failed object is in the log, and is tried again after 10 minutes. Check:
+
+- the credentials may call `s3:DeleteObject` on the objects of the bucket
+- the bucket has no object lock or retention that refuses deletes
+- the bucket still exists, and `BLOB_S3_ENDPOINT` is reachable
+
+Expected result: after the cause is fixed, `failed` stops rising within 10 minutes and the oldest due age returns to near zero. Nothing has to be deleted by hand.
+
+## 4. Communicate User Impact
+
+- No run is affected. A value that a run uses is never due.
+- The bytes of deleted runs stay in your bucket longer than your retention says. Tell whoever answers for data deletion if that lasts.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| The bucket was replaced | Deleting an object that does not exist succeeds, so the rows go away. Delete the objects of the old bucket yourself. Runs that use one of them can no longer read it. |
+| `BLOB_S3_BUCKET` was removed | The rows stay and nothing deletes the objects. Set it again until no row of `big_values` is left. |
+| Objects exist that no row of `big_values` names | Strait never leaves one. Check whether something else writes to the bucket, or whether the database was restored from a backup. |
+| The bucket has versions | A delete keeps the old version. Add a lifecycle rule that expires noncurrent versions. Do not add one for current objects. |
+
+## Next
+
+- [Large Values](/concepts/large-values)
+- [Object storage settings](/configuration/environment-variables#object-storage)
+- [Incident Response](/operations/incident-response)

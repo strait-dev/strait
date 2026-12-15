@@ -63,6 +63,7 @@ func (q *Queries) UpsertRunStateForActiveRun(ctx context.Context, scope ProjectS
 		return fmt.Errorf("upsert active run state: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		WITH active_run AS MATERIALIZED (
 			SELECT jr.id
@@ -149,6 +150,7 @@ func (q *Queries) GetRunStateForActiveRun(ctx context.Context, scope ProjectScop
 		return nil, fmt.Errorf("get active run state: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		SELECT rs.run_id, rs.state_key, rs.value, rs.updated_at
 		FROM run_state rs
@@ -212,7 +214,7 @@ func (q *Queries) ListRunStateScoped(ctx context.Context, scope ProjectScope, ru
 		SELECT rs.run_id, rs.state_key, rs.value, rs.updated_at
 		FROM run_state rs
 		JOIN runs r ON r.id = rs.run_id
-		WHERE rs.run_id = $1 AND `+runOfProject("r", 2)+`
+		WHERE rs.run_id = $1 AND r.kind <> 'pipeline' AND `+runOfProject("r", 2)+`
 		ORDER BY rs.state_key ASC LIMIT 10000`, runID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list run state: %w", err)
@@ -300,6 +302,7 @@ func (q *Queries) DeleteRunStateForActiveRun(ctx context.Context, scope ProjectS
 	}
 
 	var active bool
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		WITH active_run AS (
 			SELECT jr.id

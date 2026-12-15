@@ -40,9 +40,9 @@ func newSSEFixture(t *testing.T, writeTimeout time.Duration) *sseFixture {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: id, JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning, Attempt: 1}, nil
 		},
-		GetEventTriggerByEventKeyForProjectFunc: func(context.Context, string, string) (*domain.EventTrigger, error) {
+		ListWaitsOfKeyScopedFunc: waitsOfKey(func(context.Context, string, string) (*domain.EventTrigger, error) {
 			return &domain.EventTrigger{ID: "evt-1", ProjectID: "proj-1", EventKey: "key-1", Status: domain.EventTriggerStatusWaiting}, nil
-		},
+		}),
 	}
 	f := &sseFixture{feed: make(chan []byte, 8), reconnected: make(chan struct{}, 1), overflowed: make(chan struct{}, 1)}
 	var once sync.Once

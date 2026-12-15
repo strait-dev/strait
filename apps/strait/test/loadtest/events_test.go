@@ -85,7 +85,7 @@ func TestEvents_GetEventTriggerStats(t *testing.T) {
 
 func TestEvents_SendEvent(t *testing.T) {
 	projectID := newProject(t)
-	// A trigger takes one event, so each baseline request gets its own.
+	// Each baseline request ends a wait of its own.
 	eventKeys := make([]string, baselineRequests())
 	for i := range eventKeys {
 		_, eventKeys[i] = seedEventTrigger(t, projectID)
@@ -97,6 +97,7 @@ func TestEvents_SendEvent(t *testing.T) {
 		tgt.Method = "POST"
 		tgt.URL = baseURL + "/v1/events/" + eventKeys[i%int64(len(eventKeys))] + "/send"
 		tgt.Header = internalHeader()
+		tgt.Header.Set("X-Project-Id", projectID)
 		tgt.Body = fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, newID())
 		return nil
 	}
@@ -118,9 +119,14 @@ func TestEvents_SendEventByPrefix(t *testing.T) {
 		seedEventTrigger(t, projectID)
 	}
 
-	tgt := newTargeter("POST", "/v1/events/prefix/load/send", func() []byte {
+	send := newTargeter("POST", "/v1/events/prefix/load/send", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"data":"%s"}}`, newID())
 	})
+	tgt := func(tgt *vegeta.Target) error {
+		err := send(tgt)
+		tgt.Header.Set("X-Project-Id", projectID)
+		return err
+	}
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "send-event-prefix", tgt)

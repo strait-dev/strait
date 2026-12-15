@@ -109,11 +109,11 @@ func TestRecordSizeCountsEveryStringField(t *testing.T) {
 	for _, zero := range []any{
 		RunEventRecord{},
 		RunAnalyticsRecord{},
-		WorkflowApprovalEventRecord{},
+		PipelineApprovalEventRecord{},
 		JobMetadataRecord{},
 		EventTriggerEventRecord{},
-		WorkflowRunAnalyticsRecord{},
-		WorkflowStepAnalyticsRecord{},
+		PipelineRunAnalyticsRecord{},
+		PipelineStepAnalyticsRecord{},
 		WebhookDeliveryEventRecord{},
 		BillingEventRecord{},
 	} {

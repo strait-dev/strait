@@ -15,8 +15,8 @@ import (
 func TestBUN005_PipelineStepsKeepTheirFields(t *testing.T) {
 	t.Parallel()
 
-	workflows := []domain.Workflow{{ID: "wf-1", Slug: "release", Name: "Release", MaxConcurrentRuns: 2}}
-	steps := map[string][]domain.WorkflowStep{
+	pipelines := []domain.Pipeline{{ID: "wf-1", Slug: "release", Name: "Release", MaxConcurrentRuns: 2}}
+	steps := map[string][]domain.PipelineStep{
 		"wf-1": {
 			{StepRef: "build", JobID: "j-build", DependsOn: []string{}, OnFailure: domain.FailurePolicy("fail")},
 			{StepRef: "test", JobID: "j-test", DependsOn: []string{"build"}, Condition: json.RawMessage(`{"if":"ok"}`), OnFailure: domain.FailurePolicy("continue")},
@@ -25,11 +25,11 @@ func TestBUN005_PipelineStepsKeepTheirFields(t *testing.T) {
 	}
 	slugs := map[string]string{"j-build": "build-job", "j-test": "test-job", "j-ship": "ship-job"}
 
-	b, err := ExportBundle("proj-1", nil, workflows, steps, nil, slugs, nil)
+	b, err := ExportBundle("proj-1", nil, pipelines, steps, nil, slugs, nil)
 	require.NoError(t, err)
 
-	require.Len(t, b.Resources.Workflows, 1)
-	got := b.Resources.Workflows[0].Steps
+	require.Len(t, b.Resources.Pipelines, 1)
+	got := b.Resources.Pipelines[0].Steps
 	require.Len(t, got, 3)
 
 	assert.Equal(t, "build", got[0].StepRef)
@@ -49,26 +49,26 @@ func TestBUN005_PipelineStepsKeepTheirFields(t *testing.T) {
 func TestBUN006_StepWithoutJobSlugFailsTheExport(t *testing.T) {
 	t.Parallel()
 
-	workflows := []domain.Workflow{{ID: "wf-1", Slug: "release", Name: "Release"}}
+	pipelines := []domain.Pipeline{{ID: "wf-1", Slug: "release", Name: "Release"}}
 	for name, slugs := range map[string]map[string]string{
 		"BUN-006 job id absent from the slug map": {},
 		"BUN-006 job id mapped to an empty slug":  {"j-gone": ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			steps := map[string][]domain.WorkflowStep{
+			steps := map[string][]domain.PipelineStep{
 				"wf-1": {
 					{StepRef: "ok", JobID: "j-ok"},
 					{StepRef: "orphan", JobID: "j-gone"},
 				},
 			}
 			slugs["j-ok"] = "ok-job"
-			b, err := ExportBundle("proj-1", nil, workflows, steps, nil, slugs, nil)
+			b, err := ExportBundle("proj-1", nil, pipelines, steps, nil, slugs, nil)
 			require.Nil(t, b)
 
 			var missing *MissingJobSlugError
 			require.ErrorAs(t, err, &missing)
-			assert.Equal(t, "release", missing.WorkflowSlug)
+			assert.Equal(t, "release", missing.PipelineSlug)
 			assert.Equal(t, "orphan", missing.StepRef, "the error names the step")
 			assert.Equal(t, "j-gone", missing.JobID)
 			assert.Contains(t, err.Error(), "orphan")
@@ -77,8 +77,8 @@ func TestBUN006_StepWithoutJobSlugFailsTheExport(t *testing.T) {
 
 	t.Run("BUN-006 a nil slug map fails on the first step with a job", func(t *testing.T) {
 		t.Parallel()
-		steps := map[string][]domain.WorkflowStep{"wf-1": {{StepRef: "first", JobID: "j-1"}}}
-		_, err := ExportBundle("proj-1", nil, workflows, steps, nil, nil, nil)
+		steps := map[string][]domain.PipelineStep{"wf-1": {{StepRef: "first", JobID: "j-1"}}}
+		_, err := ExportBundle("proj-1", nil, pipelines, steps, nil, nil, nil)
 		var missing *MissingJobSlugError
 		require.ErrorAs(t, err, &missing)
 		assert.Equal(t, "first", missing.StepRef)
@@ -86,10 +86,10 @@ func TestBUN006_StepWithoutJobSlugFailsTheExport(t *testing.T) {
 
 	t.Run("BUN-006 a step with no job at all is not an error", func(t *testing.T) {
 		t.Parallel()
-		steps := map[string][]domain.WorkflowStep{"wf-1": {{StepRef: "approve"}}}
-		b, err := ExportBundle("proj-1", nil, workflows, steps, nil, nil, nil)
+		steps := map[string][]domain.PipelineStep{"wf-1": {{StepRef: "approve"}}}
+		b, err := ExportBundle("proj-1", nil, pipelines, steps, nil, nil, nil)
 		require.NoError(t, err)
-		assert.Empty(t, b.Resources.Workflows[0].Steps[0].JobSlug)
+		assert.Empty(t, b.Resources.Pipelines[0].Steps[0].JobSlug)
 	})
 }
 
@@ -241,7 +241,7 @@ func TestBUN047_ResultCountsAddUp(t *testing.T) {
 		{ResourceType: "job", Slug: "a", Action: DiffCreate},
 		{ResourceType: "job", Slug: "b", Action: DiffUpdate},
 		{ResourceType: "job", Slug: "c", Action: DiffUpdate},
-		{ResourceType: "workflow", Slug: "w", Action: DiffCreate},
+		{ResourceType: "pipeline", Slug: "w", Action: DiffCreate},
 		{ResourceType: "webhook_subscription", Slug: "https://h", Action: DiffAction("MERGE")},
 	}
 
@@ -291,7 +291,7 @@ func TestBUN047_ResultCountsAddUp(t *testing.T) {
 		b := &Bundle{Resources: Resources{
 			Environments:         []EnvironmentSpec{{Slug: "e1"}, {Slug: "std", IsStandard: true}},
 			Jobs:                 []JobSpec{{Slug: "j1"}, {Slug: "j2"}},
-			Workflows:            []WorkflowSpec{{Slug: "w1"}},
+			Pipelines:            []PipelineSpec{{Slug: "w1"}},
 			WebhookSubscriptions: []WebhookSubscriptionSpec{{URL: "https://h/1"}},
 		}}
 		res := NewImportResult(ComputeDiff(b, map[string]bool{"j2": true}, nil, nil), nil)

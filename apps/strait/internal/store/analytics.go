@@ -62,7 +62,7 @@ func (q *Queries) AggregateHourlyStats(ctx context.Context, hour time.Time) erro
 				jr.started_at,
 				jr.finished_at
 			FROM runs jr
-			WHERE jr.created_at >= $1 AND jr.created_at < $2
+			WHERE jr.kind = 'job' AND jr.created_at >= $1 AND jr.created_at < $2
 			  AND jr.state IN ('completed', 'failed', 'dead_letter', 'timed_out', 'canceled')
 		)
 		INSERT INTO job_stats_hourly (job_id, project_id, environment_id, hour, total, completed, failed, timed_out, canceled, avg_duration_ms, p95_duration_ms, total_cost_microusd)
@@ -145,6 +145,7 @@ func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope Proje
 				r.finished_at
 			FROM runs r
 			WHERE r.project_id = $1
+			  AND r.kind <> 'pipeline'
 			  AND r.created_at >= $2
 		)
 		SELECT j.id, j.slug,
@@ -182,7 +183,7 @@ func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope Proje
 		WITH recent AS (
 			SELECT r.state AS status
 			FROM runs r
-			WHERE r.project_id = $1 AND r.created_at >= $2
+			WHERE r.project_id = $1 AND r.kind <> 'pipeline' AND r.created_at >= $2
 		)
 		SELECT
 			COUNT(*) FILTER (WHERE status = 'completed') as completed,
@@ -208,7 +209,7 @@ func (q *Queries) GetPerformanceAnalyticsScoped(ctx context.Context, scope Proje
 				r.started_at,
 				r.finished_at
 			FROM runs r
-			WHERE r.project_id = $1 AND r.created_at >= $2
+			WHERE r.project_id = $1 AND r.kind <> 'pipeline' AND r.created_at >= $2
 		)
 		SELECT
 			(SELECT COUNT(*) FROM jobs WHERE project_id = $1) as total_jobs,

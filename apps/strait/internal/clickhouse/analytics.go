@@ -268,7 +268,7 @@ func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string,
 		SELECT
 			uniqExact(approval_id) AS total_requested,
 			uniqExactIf(approval_id, status = 'approved') AS total_approved,
-			uniqExactIf(approval_id, status = 'timed_out') AS total_timed_out,
+			uniqExactIf(approval_id, status IN ('expired', 'timed_out')) AS total_timed_out,
 			uniqExact(approval_id) - uniqExactIf(approval_id, status != 'pending') AS total_pending,
 			ifNotFinite(
 				avgIf(
@@ -276,7 +276,7 @@ func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string,
 					status = 'approved' AND approved_at IS NOT NULL
 				), 0
 			) AS avg_approval_time_secs
-		FROM workflow_approval_events
+		FROM pipeline_approval_events
 		WHERE project_id = ?
 			AND requested_at >= ?
 			AND requested_at < ?`
@@ -922,8 +922,8 @@ func (s *AnalyticsStore) GetTagCost(ctx context.Context, projectID string, from,
 	return result, rows.Err()
 }
 
-// GetWorkflowStepDurations returns duration stats per workflow step.
-func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID, workflowID string, from, to time.Time) ([]store.StepDuration, error) {
+// GetPipelineStepDurations returns duration stats per pipeline step.
+func (s *AnalyticsStore) GetPipelineStepDurations(ctx context.Context, projectID, pipelineID string, from, to time.Time) ([]store.StepDuration, error) {
 	query := `
 		SELECT step_ref,
 			ifNotFinite(avg(duration_ms), 0) AS avg_ms,
@@ -933,14 +933,14 @@ func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID
 				THEN countIf(status = 'failed') / count()
 				ELSE 0
 			END AS failure_rate
-		FROM workflow_step_analytics
-		WHERE project_id = ? AND workflow_id = ? AND created_at >= ? AND created_at < ?
+		FROM pipeline_step_analytics
+		WHERE project_id = ? AND pipeline_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY step_ref
 		ORDER BY avg_ms DESC`
 
-	rows, err := s.client.Query(ctx, query, projectID, workflowID, from, to)
+	rows, err := s.client.Query(ctx, query, projectID, pipelineID, from, to)
 	if err != nil {
-		return nil, fmt.Errorf("clickhouse workflow step durations: %w", err)
+		return nil, fmt.Errorf("clickhouse pipeline step durations: %w", err)
 	}
 	defer rows.Close()
 
@@ -948,17 +948,17 @@ func (s *AnalyticsStore) GetWorkflowStepDurations(ctx context.Context, projectID
 	for rows.Next() {
 		var d store.StepDuration
 		if err := rows.Scan(&d.StepRef, &d.AvgMs, &d.P95Ms, &d.Count, &d.FailureRate); err != nil {
-			return nil, fmt.Errorf("clickhouse workflow step durations scan: %w", err)
+			return nil, fmt.Errorf("clickhouse pipeline step durations scan: %w", err)
 		}
 		result = append(result, d)
 	}
 	return result, rows.Err()
 }
 
-// Workflow Analytics.
+// Pipeline Analytics.
 
-// GetWorkflowCompletionRates returns completion counts by time bucket.
-func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
+// GetPipelineCompletionRates returns completion counts by time bucket.
+func (s *AnalyticsStore) GetPipelineCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.PipelineCompletionBucket, error) { //nolint:dupl // two reports over different tables; each keeps its columns in view
 	truncFn := truncDay
 	if bucket == bucketHour {
 		truncFn = truncHour
@@ -969,23 +969,23 @@ func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, project
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
 			countIf(status = 'timed_out') AS timed_out
-		FROM workflow_run_analytics
+		FROM pipeline_run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY period
 		ORDER BY period`, truncFn)
 
 	rows, err := s.client.Query(ctx, query, projectID, from, to)
 	if err != nil {
-		return nil, fmt.Errorf("clickhouse workflow completion rates: %w", err)
+		return nil, fmt.Errorf("clickhouse pipeline completion rates: %w", err)
 	}
 	defer rows.Close()
 
-	result := make([]store.WorkflowCompletionBucket, 0)
+	result := make([]store.PipelineCompletionBucket, 0)
 	for rows.Next() {
-		var b store.WorkflowCompletionBucket
+		var b store.PipelineCompletionBucket
 		var period time.Time
 		if err := rows.Scan(&period, &b.Completed, &b.Failed, &b.TimedOut); err != nil {
-			return nil, fmt.Errorf("clickhouse workflow completion rates scan: %w", err)
+			return nil, fmt.Errorf("clickhouse pipeline completion rates scan: %w", err)
 		}
 		b.Period = period.Format(time.RFC3339)
 		result = append(result, b)
@@ -993,8 +993,8 @@ func (s *AnalyticsStore) GetWorkflowCompletionRates(ctx context.Context, project
 	return result, rows.Err()
 }
 
-// GetWorkflowSummary returns aggregate workflow analytics.
-func (s *AnalyticsStore) GetWorkflowSummary(ctx context.Context, projectID string, from, to time.Time) (*store.WorkflowSummary, error) {
+// GetPipelineSummary returns aggregate pipeline analytics.
+func (s *AnalyticsStore) GetPipelineSummary(ctx context.Context, projectID string, from, to time.Time) (*store.PipelineSummary, error) {
 	query := `
 		SELECT
 			count() AS total,
@@ -1005,19 +1005,19 @@ func (s *AnalyticsStore) GetWorkflowSummary(ctx context.Context, projectID strin
 				ELSE 0
 			END AS success_rate,
 			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms
-		FROM workflow_run_analytics
+		FROM pipeline_run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
 
-	var summary store.WorkflowSummary
+	var summary store.PipelineSummary
 	wfRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
 	if err != nil {
-		return nil, fmt.Errorf("clickhouse workflow summary: %w", err)
+		return nil, fmt.Errorf("clickhouse pipeline summary: %w", err)
 	}
 	if err := wfRow.Scan(
 		&summary.Total, &summary.Completed, &summary.Failed,
 		&summary.SuccessRate, &summary.AvgDurationMs,
 	); err != nil {
-		return nil, fmt.Errorf("clickhouse workflow summary: %w", err)
+		return nil, fmt.Errorf("clickhouse pipeline summary: %w", err)
 	}
 	return &summary, nil
 }

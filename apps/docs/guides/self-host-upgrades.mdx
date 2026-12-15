@@ -20,6 +20,15 @@ The stack moved from the Alpine to the Debian image of PostgreSQL 19. The two im
 If you run [private workers](/guides/private-workers), upgrade them with the server. A worker that states no `protocol_version` is refused, and one that never sends `token_refresh` loses its stream after 5 minutes. Read [Upgrade the Workers](#upgrade-the-workers) before you start.
 </Warning>
 
+<Warning>
+Workflows are now called pipelines. The old names are not accepted:
+
+- In `.env.selfhost`, rename `WORKFLOW_RETENTION`, `WORKFLOW_RUN_RETENTION_DAYS` and `MAX_WORKFLOW_NESTING_DEPTH` to the same names with `PIPELINE`. A variable with an old name is ignored without a message.
+- The API routes are `/v1/pipelines` and `/v1/pipeline-runs`.
+- An API key with a `workflows:*` scope needs the `pipelines:*` scope, and a webhook subscription to `workflow_run.*` events needs `pipeline_run.*`. The migration does not change them.
+- The metrics and the ClickHouse analytics tables have new names too. The old rows stay in the old tables.
+</Warning>
+
 ## 1. Check the Current Version
 
 ```bash

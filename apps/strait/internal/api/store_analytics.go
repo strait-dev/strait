@@ -21,7 +21,7 @@ type AnalyticsStore interface {
 	RunAnalytics
 	JobAnalytics
 	TagAnalytics
-	WorkflowAnalytics
+	PipelineAnalytics
 	WebhookAnalytics
 	EventAnalytics
 	SpendAnalytics
@@ -73,11 +73,11 @@ type TagAnalytics interface {
 	GetTagCost(ctx context.Context, projectID string, from, to time.Time, limit int) ([]store.TagCost, error)
 }
 
-// WorkflowAnalytics is what the workflow analytics handlers need.
-type WorkflowAnalytics interface {
-	GetWorkflowStepDurations(ctx context.Context, projectID, workflowID string, from, to time.Time) ([]store.StepDuration, error)
-	GetWorkflowCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.WorkflowCompletionBucket, error)
-	GetWorkflowSummary(ctx context.Context, projectID string, from, to time.Time) (*store.WorkflowSummary, error)
+// PipelineAnalytics is what the pipeline analytics handlers need.
+type PipelineAnalytics interface {
+	GetPipelineStepDurations(ctx context.Context, projectID, pipelineID string, from, to time.Time) ([]store.StepDuration, error)
+	GetPipelineCompletionRates(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.PipelineCompletionBucket, error)
+	GetPipelineSummary(ctx context.Context, projectID string, from, to time.Time) (*store.PipelineSummary, error)
 }
 
 // WebhookAnalytics is what the webhook analytics handlers need.
@@ -106,7 +106,7 @@ var (
 	_ RunAnalytics      = (*store.Queries)(nil)
 	_ JobAnalytics      = (*store.Queries)(nil)
 	_ TagAnalytics      = (*store.Queries)(nil)
-	_ WorkflowAnalytics = (*store.Queries)(nil)
+	_ PipelineAnalytics = (*store.Queries)(nil)
 	_ WebhookAnalytics  = (*store.Queries)(nil)
 	_ EventAnalytics    = (*store.Queries)(nil)
 	_ SpendAnalytics    = (*store.Queries)(nil)
@@ -141,4 +141,4 @@ func (s *Server) requireAnalytics() (AnalyticsStore, error) {
 
 func (s *Server) requireCostRollups() (CostRollupStore, error) { return s.requireAnalytics() }
 
-func (s *Server) requireWorkflowAnalytics() (WorkflowAnalytics, error) { return s.requireAnalytics() }
+func (s *Server) requirePipelineAnalytics() (PipelineAnalytics, error) { return s.requireAnalytics() }

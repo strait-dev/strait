@@ -15,7 +15,7 @@ const (
 	ComplexityBatch         ComplexityClass = "O(batch)"
 	ComplexityProjectActive ComplexityClass = "O(project_active)"
 	ComplexityJobHistory    ComplexityClass = "O(job_history)"
-	ComplexityWorkflowSteps ComplexityClass = "O(workflow_steps)"
+	ComplexityPipelineSteps ComplexityClass = "O(pipeline_steps)"
 	ComplexityRequest       ComplexityClass = "O(request)"
 	ComplexityStatement     ComplexityClass = "O(statement)"
 	ComplexityPayload       ComplexityClass = "O(payload)"
@@ -136,11 +136,11 @@ func DefaultPerformanceComplexityLedger() []ComplexityLedgerEntry {
 			ImprovementReason: "passing the resolved job through helpers removes extra round trips",
 		},
 		{
-			Area:              "workflow progression",
-			Current:           ComplexityWorkflowSteps,
+			Area:              "pipeline progression",
+			Current:           ComplexityPipelineSteps,
 			Target:            ComplexityBatch,
-			Evidence:          "fan-in progression can revisit workflow step state per completion",
-			ImprovementReason: "batching by workflow run bounds progression work per processor batch",
+			Evidence:          "fan-in progression can revisit pipeline step state per completion",
+			ImprovementReason: "batching by pipeline run bounds progression work per processor batch",
 		},
 		{
 			Area:              "event fan-out",
@@ -631,7 +631,7 @@ func complexityRank(class ComplexityClass) int {
 		return 2
 	case ComplexityProjectActive:
 		return 3
-	case ComplexityWorkflowSteps:
+	case ComplexityPipelineSteps:
 		return 4
 	case ComplexityJobHistory:
 		return 5

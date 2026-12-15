@@ -1,7 +1,7 @@
 # errors
 
 Error wrapping that captures a stack trace: a thin layer over `samber/oops` meant for critical paths
-(worker, queue, workflow, scheduler). No package imports it yet; code wraps with
+(worker, queue, pipeline, scheduler). No package imports it yet; code wraps with
 `fmt.Errorf("...: %w", err)`. Reach for it when an error crosses many frames and the stack is what an
 on-call engineer will need.
 

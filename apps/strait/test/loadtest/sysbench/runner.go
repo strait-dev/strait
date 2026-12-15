@@ -693,7 +693,7 @@ func (e *env) stop(ctx context.Context) {
 // errScenarioFailed marks a scenario that could not produce a result.
 var errScenarioFailed = errors.New("scenario failed")
 
-// newProject registers a project row, which the workflow engine requires to
+// newProject registers a project row, which the pipeline engine requires to
 // find the project runnable before it starts a run. Both binaries accept the
 // id as text, whatever column type their schema gives it.
 func (e *env) newProject(ctx context.Context) (string, error) {

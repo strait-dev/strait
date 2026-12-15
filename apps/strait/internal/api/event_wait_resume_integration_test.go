@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
-	"strait/internal/workflow"
 )
 
 // movesOnAfterList lets the listed run be resumed and wait again before the repair acts on
@@ -34,9 +33,9 @@ func (s movesOnAfterList) ListReceivedEventTriggersWithStaleSteps(ctx context.Co
 	return triggers, err
 }
 
-// stepWait is a workflow step that waits for an event, as the engine leaves it.
+// stepWait is a pipeline step that waits for an event, as the engine leaves it.
 type stepWait struct {
-	workflowRunID, stepRunID, eventKey string
+	pipelineRunID, stepRunID, eventKey string
 }
 
 // stepWaitState is what a send has left on a step wait.
@@ -46,23 +45,23 @@ type stepWaitState struct {
 	Output string
 }
 
-func (f *spawnFixture) newStepWait(t *testing.T, workflowStatus domain.WorkflowRunStatus) stepWait {
+func (f *spawnFixture) newStepWait(t *testing.T, pipelineStatus domain.PipelineRunStatus) stepWait {
 	t.Helper()
 	ctx := context.Background()
-	workflow := testutil.MustCreateWorkflow(t, ctx, f.q, &testutil.WorkflowOpts{ProjectID: &f.job.ProjectID})
-	step := testutil.MustCreateWorkflowStep(t, ctx, f.q, workflow.ID, &testutil.WorkflowStepOpts{JobID: &f.job.ID})
-	run := testutil.MustCreateWorkflowRun(t, ctx, f.q, workflow.ID,
-		&testutil.WorkflowRunOpts{ProjectID: &f.job.ProjectID, Status: &workflowStatus})
+	pipeline := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.job.ProjectID})
+	step := testutil.MustCreatePipelineStep(t, ctx, f.q, pipeline.ID, &testutil.PipelineStepOpts{JobID: &f.job.ID})
+	run := testutil.MustCreatePipelineRun(t, ctx, f.q, pipeline.ID,
+		&testutil.PipelineRunOpts{ProjectID: &f.job.ProjectID, Status: &pipelineStatus})
 	waiting := domain.StepWaiting
-	stepRun := testutil.MustCreateWorkflowStepRun(t, ctx, f.q, run.ID, step.ID, &testutil.WorkflowStepRunOpts{Status: &waiting})
-	got := stepWait{workflowRunID: run.ID, stepRunID: stepRun.ID, eventKey: "step:" + stepRun.ID}
+	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, f.q, run.ID, step.ID, &testutil.PipelineStepRunOpts{Status: &waiting})
+	got := stepWait{pipelineRunID: run.ID, stepRunID: stepRun.ID, eventKey: "step:" + stepRun.ID}
 	require.NoError(t, f.q.CreateEventTrigger(ctx, &domain.EventTrigger{
 		ID:                uuid.Must(uuid.NewV7()).String(),
 		EventKey:          got.eventKey,
 		ProjectID:         f.job.ProjectID,
-		SourceType:        domain.EventSourceWorkflowStep,
-		WorkflowRunID:     run.ID,
-		WorkflowStepRunID: stepRun.ID,
+		SourceType:        domain.EventSourcePipelineStep,
+		PipelineRunID:     run.ID,
+		PipelineStepRunID: stepRun.ID,
 		Status:            domain.EventTriggerStatusWaiting,
 		TimeoutSecs:       300,
 		RequestedAt:       time.Now(),
@@ -76,7 +75,7 @@ func (f *spawnFixture) readStepWait(t *testing.T, w stepWait) stepWaitState {
 	var got stepWaitState
 	require.NoError(t, f.db.Pool.QueryRow(context.Background(), `
 		SELECT t.status, s.status, COALESCE(s.output::text, '')
-		FROM event_triggers t JOIN workflow_step_runs s ON s.id = t.workflow_step_run_id
+		FROM run_waits t JOIN pipeline_step_runs s ON s.id = t.pipeline_step_run_id
 		WHERE s.id = $1`, w.stepRunID).Scan(&got.Wait, &got.Step, &got.Output))
 	return got
 }
@@ -123,7 +122,8 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		w := f.sendByPrefix(t, "order:"+parent.ID, `{"payload":{"paid":true}}`)
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Contains(t, w.Body.String(), `"resolved":1`)
+		assert.Contains(t, w.Body.String(), `"sent":1`)
+		f.deliver(t)
 		assert.Equal(t, awaitedWrites{Parent: domain.RunStateQueued, Total: 1}, f.read(t, parent.ID))
 		var payload string
 		require.NoError(t, f.db.Pool.QueryRow(ctx,
@@ -132,37 +132,14 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		assert.NotEmpty(t, wait(t, parent.ID).SentBy)
 	})
 
-	t.Run("SDK-093 a send to a run that is not waiting answers a typed conflict", func(t *testing.T) {
+	t.Run("SDK-092 a run that is not waiting keeps its wait and does not move", func(t *testing.T) {
 		parent := f.newParent(t)
 		f.mustWaitForEvent(t, parent.ID)
 		require.NoError(t, f.q.UpdateRunStatus(ctx, parent.ID, domain.RunStateWaiting, domain.RunStateQueued, nil))
 
-		w := f.send(t, "order:"+parent.ID, `{"payload":{}}`)
+		require.Equal(t, http.StatusOK, f.send(t, "order:"+parent.ID, `{"payload":{}}`).Code)
+		f.deliver(t)
 
-		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-		var body struct {
-			Error struct {
-				Code      string `json:"code"`
-				State     string `json:"state"`
-				Operation string `json:"operation"`
-			} `json:"error"`
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-		assert.Equal(t, "invalid_run_state", body.Error.Code)
-		assert.Equal(t, "queued", body.Error.State)
-		assert.Equal(t, "send_event", body.Error.Operation)
-		assert.Equal(t, awaitedWrites{Parent: domain.RunStateQueued, Waiting: 1, Total: 1}, f.read(t, parent.ID))
-	})
-
-	t.Run("SDK-092 a send by prefix keeps the wait of a run that cannot resume", func(t *testing.T) {
-		parent := f.newParent(t)
-		f.mustWaitForEvent(t, parent.ID)
-		require.NoError(t, f.q.UpdateRunStatus(ctx, parent.ID, domain.RunStateWaiting, domain.RunStateQueued, nil))
-
-		w := f.sendByPrefix(t, "order:"+parent.ID, `{"payload":{}}`)
-
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Contains(t, w.Body.String(), `"resolved":0`)
 		assert.Equal(t, awaitedWrites{Parent: domain.RunStateQueued, Waiting: 1, Total: 1}, f.read(t, parent.ID))
 	})
 
@@ -184,7 +161,7 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		assert.Equal(t, domain.RunStateWaiting, f.read(t, parent.ID).Parent)
 	})
 
-	// A send that held the wait while it waited for the run would deadlock a writer that
+	// A delivery that held the wait while it waited for the run would deadlock a writer that
 	// holds the run and closes its waits, as a finished child and a timeout do.
 	t.Run("SDK-092 a sent event takes the run before its wait", func(t *testing.T) {
 		parent := f.newParent(t)
@@ -196,11 +173,10 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		_, err = holder.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR NO KEY UPDATE`, parent.ID)
 		require.NoError(t, err)
 
-		var sendErr error
+		require.Equal(t, http.StatusOK, f.send(t, "order:"+parent.ID, `{}`).Code)
+		var deliverErr error
 		wg := tasks.New(t)
-		wg.Go(func() {
-			sendErr = f.q.ReceiveEventAndRequeueRun(ctx, testutil.AccessProjectScope(trigger.ProjectID), trigger.ID, json.RawMessage(`{}`), time.Now(), parent.ID)
-		})
+		wg.Go(func() { deliverErr = f.fireTimers(t) })
 		require.Eventually(t, func() bool {
 			var blocked bool
 			err := f.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
@@ -208,12 +184,12 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 			return err == nil && blocked
 		}, 5*time.Second, 10*time.Millisecond)
 
-		_, err = holder.Exec(ctx, `SELECT 1 FROM event_triggers WHERE id = $1 FOR UPDATE NOWAIT`, trigger.ID)
-		assert.NoError(t, err, "the send holds the wait while it waits for the run")
+		_, err = holder.Exec(ctx, `SELECT 1 FROM run_waits WHERE id = $1 FOR UPDATE NOWAIT`, trigger.ID)
+		assert.NoError(t, err, "the delivery holds the wait while it waits for the run")
 		require.NoError(t, holder.Rollback(ctx))
 		wg.Wait()
 
-		require.NoError(t, sendErr)
+		require.NoError(t, deliverErr)
 		assert.Equal(t, domain.RunStateQueued, f.read(t, parent.ID).Parent)
 	})
 
@@ -230,15 +206,15 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		heldRun := testutil.MustCreateRun(t, ctx, f.q, f.job, &testutil.RunOpts{Status: &held})
 		done := testutil.MustCreateRun(t, ctx, f.q, upstream, &testutil.RunOpts{Status: &completed})
 
-		require.NoError(t, workflow.NewStepCallback(f.q, nil, nil).OnJobRunTerminal(ctx, done))
+		require.NoError(t, pipelines.NewStepCallback(f.q, nil, nil).OnJobRunTerminal(ctx, done))
 
 		assert.Equal(t, domain.RunStateQueued, f.read(t, heldRun.ID).Parent, "the held run")
 		assert.Equal(t, awaitedWrites{Parent: domain.RunStateWaiting, Waiting: 1, Total: 1}, f.read(t, waiting.ID))
 	})
 }
 
-// TestIntegration_StepWaitSend pins that an event and the workflow step it completes commit
-// together, under the lock of the workflow run.
+// TestIntegration_StepWaitSend pins that an event and the pipeline step it completes commit
+// together, under the lock of the pipeline run.
 func TestIntegration_StepWaitSend(t *testing.T) {
 	ctx := context.Background()
 	f := newSpawnFixture(t, "")
@@ -250,97 +226,37 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 		w := f.sendByPrefix(t, wait.eventKey, `{"payload":{"paid":true}}`)
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Contains(t, w.Body.String(), `"resolved":1`)
+		assert.Contains(t, w.Body.String(), `"sent":1`)
+		f.deliver(t)
 		got := f.readStepWait(t, wait)
 		assert.JSONEq(t, `{"paid":true}`, got.Output)
 		got.Output = ""
 		assert.Equal(t, stepWaitState{Wait: domain.EventTriggerStatusReceived, Step: domain.StepCompleted}, got)
 	})
 
-	t.Run("WFL-074 a send by prefix keeps the wait when its step cannot be completed", func(t *testing.T) {
-		wait := f.newStepWait(t, domain.WfStatusRunning)
-		_, err := f.db.Pool.Exec(ctx, `
-			CREATE FUNCTION refuse_completion() RETURNS trigger LANGUAGE plpgsql AS
-			$$ BEGIN RAISE EXCEPTION 'completion refused'; END $$;
-			CREATE TRIGGER refuse_completion BEFORE UPDATE ON workflow_step_runs
-			FOR EACH ROW WHEN (NEW.status = 'completed') EXECUTE FUNCTION refuse_completion()`)
-		require.NoError(t, err)
-		t.Cleanup(func() {
-			_, err := f.db.Pool.Exec(ctx,
-				`DROP TRIGGER refuse_completion ON workflow_step_runs; DROP FUNCTION refuse_completion()`)
-			require.NoError(t, err)
-		})
-
-		w := f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`)
-
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Contains(t, w.Body.String(), `"resolved":0`)
-		assert.Equal(t, untouched, f.readStepWait(t, wait))
-	})
-
-	t.Run("WFL-074 a send does not receive the wait of a canceled workflow", func(t *testing.T) {
+	t.Run("WFL-074 a send does not receive the wait of a canceled pipeline", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusCanceled)
 
-		byPrefix := f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`)
-		single := f.send(t, wait.eventKey, `{"payload":{}}`)
+		require.Equal(t, http.StatusOK, f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`).Code)
+		require.Equal(t, http.StatusOK, f.send(t, wait.eventKey, `{"payload":{}}`).Code)
+		f.deliver(t)
 
-		require.Equal(t, http.StatusOK, byPrefix.Code, byPrefix.Body.String())
-		assert.Contains(t, byPrefix.Body.String(), `"resolved":0`)
-		assert.Equal(t, http.StatusConflict, single.Code, single.Body.String())
 		assert.Equal(t, untouched, f.readStepWait(t, wait))
 	})
 
-	// An approval step opens a wait too. Approving takes a permission and an approver identity
-	// that sending an event does not, so a send must not pass the step.
-	t.Run("APPR-020 a send does not complete a step that awaits an approval", func(t *testing.T) {
-		wait := f.newStepWait(t, domain.WfStatusRunning)
-		require.NoError(t, f.q.CreateWorkflowStepApproval(ctx, &domain.WorkflowStepApproval{
-			ID:                uuid.Must(uuid.NewV7()).String(),
-			WorkflowRunID:     wait.workflowRunID,
-			WorkflowStepRunID: wait.stepRunID,
-			Approvers:         []string{"user:approver"},
-			Status:            domain.ApprovalStatusPending,
-			RequestedAt:       time.Now(),
-		}))
-
-		single := f.send(t, wait.eventKey, `{"payload":{}}`)
-		byPrefix := f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`)
-
-		assert.Equal(t, http.StatusConflict, single.Code, single.Body.String())
-		assert.Contains(t, byPrefix.Body.String(), `"resolved":0`)
-		assert.Equal(t, untouched, f.readStepWait(t, wait))
-	})
-
-	// A step approved before it started, as a cost gate is, then waits like any other.
-	t.Run("APPR-020 a send completes a step whose approval was granted", func(t *testing.T) {
-		wait := f.newStepWait(t, domain.WfStatusRunning)
-		require.NoError(t, f.q.CreateWorkflowStepApproval(ctx, &domain.WorkflowStepApproval{
-			ID:                uuid.Must(uuid.NewV7()).String(),
-			WorkflowRunID:     wait.workflowRunID,
-			WorkflowStepRunID: wait.stepRunID,
-			Approvers:         []string{"user:approver"},
-			Status:            domain.ApprovalStatusApproved,
-			RequestedAt:       time.Now(),
-		}))
-
-		single := f.send(t, wait.eventKey, `{"payload":{}}`)
-
-		require.Equal(t, http.StatusOK, single.Code, single.Body.String())
-		assert.Equal(t, domain.StepCompleted, f.readStepWait(t, wait).Step)
-	})
-
-	// The paths that advance a workflow hold its run while they write its steps and waits.
-	t.Run("WFL-074 a send takes the workflow run before the wait", func(t *testing.T) {
+	// The paths that advance a pipeline hold its run while they write its steps and waits.
+	t.Run("WFL-074 a delivery takes the pipeline run before the wait", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusRunning)
 		holder, err := f.db.Pool.Begin(ctx)
 		require.NoError(t, err)
 		defer func() { _ = holder.Rollback(ctx) }()
-		_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, wait.workflowRunID)
+		_, err = holder.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR NO KEY UPDATE`, wait.pipelineRunID)
 		require.NoError(t, err)
 
+		require.Equal(t, http.StatusOK, f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`).Code)
 		wg := tasks.New(t)
-		var sent *httptest.ResponseRecorder
-		wg.Go(func() { sent = f.sendByPrefix(t, wait.eventKey, `{"payload":{}}`) })
+		var deliverErr error
+		wg.Go(func() { deliverErr = f.fireTimers(t) })
 		defer wg.Wait()
 		defer func() { _ = holder.Rollback(ctx) }()
 		require.Eventually(t, func() bool {
@@ -348,14 +264,14 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 			err := f.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
 				WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&blocked)
 			return err == nil && blocked
-		}, 5*time.Second, 10*time.Millisecond, "the send does not lock the workflow run")
+		}, 5*time.Second, 10*time.Millisecond, "the delivery does not lock the pipeline run")
 
-		_, err = holder.Exec(ctx, `SELECT 1 FROM event_triggers WHERE workflow_step_run_id = $1 FOR UPDATE NOWAIT`, wait.stepRunID)
-		assert.NoError(t, err, "the send holds the wait while it waits for the workflow run")
+		_, err = holder.Exec(ctx, `SELECT 1 FROM run_waits WHERE pipeline_step_run_id = $1 FOR UPDATE NOWAIT`, wait.stepRunID)
+		assert.NoError(t, err, "the delivery holds the wait while it waits for the pipeline run")
 		require.NoError(t, holder.Rollback(ctx))
 		wg.Wait()
 
-		require.Equal(t, http.StatusOK, sent.Code, sent.Body.String())
+		require.NoError(t, deliverErr)
 		assert.Equal(t, domain.StepCompleted, f.readStepWait(t, wait).Step)
 	})
 }

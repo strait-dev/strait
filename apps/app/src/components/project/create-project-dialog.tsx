@@ -90,7 +90,7 @@ const CreateProjectDialog = ({
           <DialogHeader>
             <DialogTitle>Create new project</DialogTitle>
             <DialogDescription>
-              Projects organize your jobs, workflows, and runs within an
+              Projects organize your jobs, pipelines, and runs within an
               organization.
             </DialogDescription>
           </DialogHeader>

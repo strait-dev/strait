@@ -173,87 +173,6 @@ func TestHandleApproveDeviceCode_ScopesMatchCLIDefaults(t *testing.T) {
 
 // Issue 2: Cross-project event trigger access must return 404, not 403.
 
-func TestHandleSendEvent_CrossProject_Returns404(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, key string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:        "evt-1",
-				EventKey:  key,
-				ProjectID: "proj-owner",
-				Status:    domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-	}
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	body := `{"payload":{"data":"test"}}`
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	// Set a different project context to simulate cross-project access.
-	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-attacker")
-	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAll})
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:attacker-key")
-	req = req.WithContext(ctx)
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusNotFound,
-		rr.Code,
-	)
-
-	// Verify the error message does not leak resource existence.
-	var errResp map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &errResp); err == nil {
-		detail, _ := errResp["detail"].(string)
-		assert.NotContains(
-			t, strings.ToLower(detail), "does not belong")
-	}
-}
-
-func TestHandleSendEvent_SameProject_Succeeds(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, key string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:                "evt-1",
-				EventKey:          key,
-				ProjectID:         "proj-1",
-				SourceType:        "external",
-				Status:            domain.EventTriggerStatusWaiting,
-				WorkflowStepRunID: "",
-				JobRunID:          "",
-			}, nil
-		},
-		UpdateEventTriggerStatusFunc: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			return nil
-		},
-		SetEventTriggerSentByFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error {
-			return nil
-		},
-	}
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	body := `{"payload":{"data":"test"}}`
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	ctx := context.WithValue(req.Context(), ctxProjectIDKey, "proj-1")
-	ctx = context.WithValue(ctx, ctxScopesKey, []string{domain.ScopeAll})
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:test-key")
-	req = req.WithContext(ctx)
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-}
-
 func TestHandleCancelEventTrigger_CrossProject_Returns404(t *testing.T) {
 	t.Parallel()
 
@@ -304,7 +223,7 @@ func TestHandleCancelEventTrigger_SameProject_Succeeds(t *testing.T) {
 				Status:     domain.EventTriggerStatusWaiting,
 			}, nil
 		},
-		UpdateEventTriggerStatusFunc: func(_ context.Context, _ string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
 	}

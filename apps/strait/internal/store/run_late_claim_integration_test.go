@@ -50,7 +50,7 @@ func requeueAndClaim(t *testing.T, ctx context.Context, tx pgx.Tx, runID string,
 type lateClaimRun struct {
 	q                       *store.Queries
 	run                     *domain.JobRun
-	parentID, workflowRunID string
+	parentID, pipelineRunID string
 }
 
 func newLateClaimRun(t *testing.T, ctx context.Context, q *store.Queries) lateClaimRun {
@@ -67,15 +67,15 @@ func newLateClaimRun(t *testing.T, ctx context.Context, q *store.Queries) lateCl
 	run.ParentRunID = parent.ID
 	require.NoError(t, q.CreateRun(ctx, run))
 
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &projectID})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: &job.ID})
-	workflowRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
-	testutil.MustCreateWorkflowStepRun(t, ctx, q, workflowRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: &run.ID})
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &projectID})
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: &job.ID})
+	pipelineRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: &projectID})
+	testutil.MustCreatePipelineStepRun(t, ctx, q, pipelineRun.ID, step.ID, &testutil.PipelineStepRunOpts{JobRunID: &run.ID})
 
 	slots, open := runSlotsAndOpenAttempts(t, ctx, run.ID)
 	require.Equal(t, 1, slots)
 	require.Equal(t, 1, open)
-	return lateClaimRun{q: q, run: run, parentID: parent.ID, workflowRunID: workflowRun.ID}
+	return lateClaimRun{q: q, run: run, parentID: parent.ID, pipelineRunID: pipelineRun.ID}
 }
 
 func TestDUR361_MoveWithoutAClaimFreesTheClaimTakenWhileItWaited(t *testing.T) {
@@ -115,12 +115,12 @@ func TestDUR361_MoveWithoutAClaimFreesTheClaimTakenWhileItWaited(t *testing.T) {
 			_, err := f.q.CancelActiveRunsForJob(ctx, f.run.JobID, "stop")
 			return err
 		}},
-		{"cancel of a workflow run's job runs", domain.RunStateCanceled, anyAttempt, func(f lateClaimRun) error {
-			_, err := f.q.CancelJobRunsByWorkflowRun(ctx, f.workflowRunID, time.Now(), "stop")
+		{"cancel of a pipeline run's job runs", domain.RunStateCanceled, anyAttempt, func(f lateClaimRun) error {
+			_, err := f.q.CancelJobRunsByPipelineRun(ctx, f.pipelineRunID, time.Now(), "stop")
 			return err
 		}},
-		{"pause of a workflow run's job runs", domain.RunStatePaused, anyAttempt, func(f lateClaimRun) error {
-			_, err := f.q.MarkJobRunsPausedByWorkflowRun(ctx, f.workflowRunID)
+		{"pause of a pipeline run's job runs", domain.RunStatePaused, anyAttempt, func(f lateClaimRun) error {
+			_, err := f.q.MarkJobRunsPausedByPipelineRun(ctx, f.pipelineRunID)
 			return err
 		}},
 		{"batch that ends runs past their timeout", domain.RunStateTimedOut, anyAttempt, func(f lateClaimRun) error {

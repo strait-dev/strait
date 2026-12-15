@@ -5,8 +5,8 @@ that reacts to it: live updates, webhook and notification deliveries, run audit 
 Record), cache invalidation, SLO wakes, the job health rollup, analytics export, and the audit log
 drain. A change and its event commit in one transaction; the relay later turns the event into
 effects, at least once, in order per aggregate. `cmd/strait` runs the relay in `engine` and `all`
-modes. Run events are written by the statements in `internal/store` and `internal/queue` that change
-a run, workflow and cache events by database capture triggers, and Go code that has an event of its
+modes. The events of a run, of every kind, are written by the statements in `internal/store` and
+`internal/queue` that change it, pipeline step and cache events by database capture triggers, and Go code that has an event of its
 own calls `Publish` in the transaction that makes the change.
 
 ## Interface
@@ -65,7 +65,7 @@ Owns `event_outbox` (partitioned by day on the time in the UUIDv7 id, pages fill
 the two marks of a row land on its page), `event_outbox_relay` (the fence) and `event_export_dead`
 (events whose analytics row ClickHouse refused).
 
-Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `event_triggers`, webhook
+Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `run_waits`, webhook
 subscriptions, notification channels, which projects have a log drain, and the Record entries a
 `record.appended` event names. Writes `webhook_deliveries`, `notification_deliveries`,
 `run_stats` (finished runs per job, which health scores, adaptive timeouts and SLOs read instead
@@ -75,9 +75,10 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 | Topic | Written by | Sinks |
 |---|---|---|
 | `run.created`, `.state_changed`, `.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, run log drains, audit, job stats, SLO wake, analytics |
-| `workflow_run.*` | triggers on `workflow_runs` | realtime, webhooks, analytics |
-| `workflow_step_run.*`, `workflow_step_approval.*` | triggers | analytics |
-| `event_trigger.*` | triggers on `event_triggers` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
+| `pipeline_run.*` | triggers on `runs` for kind `pipeline` | realtime, webhooks, analytics |
+| `pipeline_step_run.*` | triggers | analytics; on a `.state_changed` to completed, failed or skipped, notifications for a step whose `stage_notifications` asks (`stage_sinks.go`) |
+| `approval.created`, `.state_changed`, `.escalated` | the statement of `internal/store` that writes the approval | webhooks (`approval.requested`, `.escalated`, and the state it ended in); analytics for the approval of a pipeline step |
+| `event_trigger.*` | triggers on `run_waits` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
 | `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 | `record.appended` | every Record append except the relay's own, one event per chain | log drain |
@@ -105,7 +106,7 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    row.
 4. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record entries
    the pass appended or announced are queued on the log drain.
-5. A loop on the leader exports finished runs, workflow runs, steps, event waits and approvals to
+5. A loop on the leader exports finished runs, pipeline runs, steps, event waits and approvals to
    ClickHouse every 2 s. A finished run is one row with its queue wait, duration and costs, then its
    timeline, read for the whole batch 5,000 rows at a time. A run's event is marked once its last
    timeline row is in, so a pass given up keeps what it finished ([the model](../../specs/timeline-export/README.md)).
@@ -148,8 +149,9 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
 - **Payloads are encoded with keys in alphabetical order** (webhook, notification, audit), because a
   receiver may hash the bytes. A new field goes in its place.
 - **A subscription gets one delivery per state change.** A `dead_letter` run is sent as `run.failed`
-  and an `expired` one as `run.canceled`. A final workflow state is sent as `workflow.completed` or
-  `workflow.failed`, so a run that fails and is then compensated is sent twice.
+  and an `expired` one as `run.canceled`. A final pipeline state is sent as `pipeline.completed` or
+  `pipeline.failed`, once per run. The end of an undo is an event of its own (`undo.completed`,
+  `undo.failed`), from the topic `pipeline_run.undo_changed`.
 - **`last_error` holds the sink and the kind of failure only**; an error's text can repeat a payload,
   a secret, or a URL with credentials.
 - **Redis is best effort**, except the barrier of a cache event for a permission or an API key
@@ -208,14 +210,14 @@ The measured effect of the pass spacing and of appending the Record last is in t
 
 Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real store
 against PostgreSQL and Redis. `internal/crash/outbox_relay_test.go` (`-tags crash`) kills, pauses and
-cuts off relays of the real binary, and `workflow_status_test.go` and `outbox_waits_test.go` there
-kill every process as a workflow change, an approval decision or a new event wait commits. A unit
+cuts off relays of the real binary, and `pipeline_status_test.go` and `outbox_waits_test.go` there
+kill every process as a pipeline change, an approval decision or a new event wait commits. A unit
 test here checks that every strong cache policy has a capture trigger and an invalidation topic. The
 TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 
 ## Changing it
 
-- A new topic needs its capture trigger or `Publish` call, its sink mapping, and the table above.
+- A new topic needs its writing statement, capture trigger or `Publish` call, its sink mapping, and the table above.
 - A new sink needs a `Config` field, its wiring in `cmd/strait`, and a tenant test.
 - A new cached table needs a trigger, an entry in the cache key map, and a strong cache policy.
 - New event types for subscriptions go in `domain.SubscribableWebhookEventTypes` and

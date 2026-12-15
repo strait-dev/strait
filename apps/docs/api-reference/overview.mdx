@@ -59,7 +59,7 @@ List endpoints use cursor-based pagination.
   - `cursor`: The `next_cursor` of the previous page. Treat it as opaque. An RFC 3339 timestamp is also accepted and returns the items strictly past that instant in the list's order.
 - **Response**: Includes a `next_cursor` field if more results are available.
 
-A list ordered by creation time breaks ties by ID, so items that share a timestamp are each returned once. Most lists return the newest items first. Run events, child runs and workflow step runs return the oldest first.
+A list ordered by creation time breaks ties by ID, so items that share a timestamp are each returned once. Most lists return the newest items first. Run events, child runs and pipeline step runs return the oldest first.
 
 ## Rate Limiting
 
@@ -79,7 +79,7 @@ Additional endpoint-specific limits:
 ## Common Query Parameters
 
 - `project_id`: Required for most list endpoints to scope results to a specific project.
-- `status`: Used on run and workflow-run listings to filter by current state.
+- `status`: Used on run and pipeline-run listings to filter by current state.
 
 
 ## Endpoint Categories
@@ -88,9 +88,9 @@ Additional endpoint-specific limits:
 |---|---|---|
 |Jobs|`/v1/jobs`|Create, update, trigger, and manage job definitions|
 |Runs|`/v1/runs`|Track, cancel, retry, and inspect job runs|
-|Workflows|`/v1/workflows`|Define and manage workflows|
-|Workflow Runs|`/v1/workflow-runs`|Monitor and control workflow executions|
-|Workflow Dead Letters|`/v1/workflow-dead-letters`|List and replay workflow events that used up their retries|
+|Pipelines|`/v1/pipelines`|Define and manage pipelines|
+|Pipeline Runs|`/v1/pipeline-runs`|Monitor and control pipeline executions|
+|Pipeline Dead Letters|`/v1/pipeline-dead-letters`|List and replay pipeline events that used up their retries|
 |Events|`/v1/events`|Send events to triggers and dispatch to sources|
 |Event Sources|`/v1/event-sources`|Manage inbound event channels and subscriptions|
 |Projects|`/v1/projects`|Create and manage projects and quotas|
@@ -174,31 +174,31 @@ Every error response follows the same shape:
 |`forbidden`|403|Authenticated but insufficient permissions.|
 |`not_found`|404|The requested resource or route does not exist.|
 |`method_not_allowed`|405|The route exists but not for this method. The `Allow` header lists the methods it accepts.|
-|`conflict`|409|A unique value is already taken, a resource is still in use, an idempotency key conflict (a run with this key already exists), or the resource's state does not allow the call, such as a trigger of a workflow that is disabled or has no steps.|
+|`conflict`|409|A unique value is already taken, a resource is still in use, an idempotency key conflict (a run with this key already exists), or the resource's state does not allow the call, such as a trigger of a pipeline that is disabled or has no steps.|
 |`invalid_run_state`|409|The run's state does not allow the call. The body names the `state` and the `operation` (`cancel`, `pause`, `resume`, `replay`, `send_event`).|
 |`validation_failed`|422|Request body failed schema or field-level validation, see `details`; or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
 |`rate_limited`|429|Too many requests. Wait and retry.|
-|`enqueue_throttled`|429|The project is over its enqueue rate. Every request that starts runs answers it alike: a job or workflow trigger, a retry, a replay, or an event send. Nothing was written. Wait for `Retry-After` and send it again.|
+|`enqueue_throttled`|429|The project is over its enqueue rate. Every request that starts runs answers it alike: a job or pipeline trigger, a retry, a replay, or an event send. Nothing was written. Wait for `Retry-After` and send it again.|
 |`limit_exceeded`|429, 409|A per-project limit refused the call. The body names the limit. `409` is a full event source (`subscriptions_per_source`). See [Usage API](/api-reference/usage).|
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
 |`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff. When the message says that the request may or may not have been stored, the database did not confirm it in time: send it again with the same [idempotency key](/guides/idempotency), or check first.|
 |`gateway_timeout`|504|The request ran past `REQUEST_TIMEOUT` and was ended. The work was interrupted. Retry with backoff.|
 |`service_degraded`|503|The usage store could not answer, so a limit could not be checked. Nothing was written. Retry with backoff.|
 
-## Workflow and Dependency Endpoints
+## Pipeline and Dependency Endpoints
 
 ### Planning and Diagnostics
 
-- `POST /v1/workflows/{workflowID}/plan`: Topological plan preview for the current workflow version (supports step overrides).
+- `POST /v1/pipelines/{pipelineID}/plan`: Topological plan preview for the current pipeline version (supports step overrides).
 - `GET /v1/runs/{runID}/dependency-status`: Returns dependency definitions for a run and whether it is currently unblocked.
-- `GET /v1/workflow-runs/{workflowRunID}/graph`: Workflow graph for a run.
-- `GET /v1/workflow-runs/{workflowRunID}/explain`: Scheduler/condition decision stream with optional `step_ref` and `decision_type` filters.
+- `GET /v1/pipeline-runs/{pipelineRunID}/graph`: Pipeline graph for a run.
+- `GET /v1/pipeline-runs/{pipelineRunID}/explain`: Scheduler/condition decision stream with optional `step_ref` and `decision_type` filters.
 
 ### Recovery and Governance
 
-- `POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry`: Reset one terminal step to `pending` and resume progression.
-- `POST /v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree`: Reset the selected step and descendants, then resume progression.
-- `GET /v1/workflow-policies/{projectID}` / `PUT /v1/workflow-policies/{projectID}`: Read and update project-level workflow policy.
+- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry`: Make a new run from a finished one that runs the step again, with every step that did not complete.
+- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree`: Make a new run from a finished one that runs the step and everything after it again.
+- `GET /v1/pipeline-policies/{projectID}` / `PUT /v1/pipeline-policies/{projectID}`: Read and update project-level pipeline policy.
 
 ### Bulk Operations
 
@@ -207,26 +207,29 @@ Every error response follows the same shape:
 
 ### Version Analysis
 
-- `POST /v1/workflows/{workflowID}/simulate`: Returns snapshot ordering metadata (`predicted_order`, `step_count`).
-- `GET /v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID}`: Added/removed step refs between versions.
-- `GET /v1/workflows/{workflowID}/versions/{versionID}/impact`: How many sampled runs currently match a version.
+- `POST /v1/pipelines/{pipelineID}/simulate`: Plays a run in memory and returns its trace. See [Pipeline Simulator](/concepts/pipeline-simulator).
+- `POST /v1/pipelines/{pipelineID}/simulations`: Simulates and keeps the result for 30 days. `GET .../simulations/{simulationID}` reads it, and `POST` or `DELETE .../simulations/{simulationID}/share` shares it or ends the share.
+- `POST /v1/pipeline-simulations/shared`: Reads a shared simulation by its token.
+- `POST /v1/pipeline-test-suites/run`: Runs a [test suite](/concepts/pipeline-test-suites) and answers with JSON or JUnit XML.
+- `GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID}`: Added/removed step refs between versions.
+- `GET /v1/pipelines/{pipelineID}/versions/{versionID}/impact`: How many sampled runs currently match a version.
 
 ## Example Requests
 
 ```bash
 # Runtime graph snapshot
-curl -X GET "$STRAIT_BASE_URL/v1/workflow-runs/wr_abc123/graph" \
+curl -X GET "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/graph" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 ```bash
 # Explain why a step is waiting/skipped
-curl -X GET "$STRAIT_BASE_URL/v1/workflow-runs/wr_abc123/explain?step_ref=deploy&decision_type=resource" \
+curl -X GET "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/explain?step_ref=deploy&decision_type=resource" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 ```bash
-# Replay a failed branch from step 'deploy'
-curl -X POST "$STRAIT_BASE_URL/v1/workflow-runs/wr_abc123/steps/deploy/replay-subtree" \
+# Make a new run that runs step 'deploy' and everything after it again
+curl -X POST "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/steps/deploy/replay-subtree" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```

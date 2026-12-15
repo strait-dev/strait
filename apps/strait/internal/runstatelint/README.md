@@ -1,15 +1,25 @@
 # runstatelint
 
-The lint that keeps every query that finds runs by state on an index. The state indexes of `runs`
-name `index_state`, which reads `active` for queued and for running runs, so that a claim writes no
-index. A query that filters on `state` alone matches none of them and reads the whole table. Nothing
-imports this package; its test runs in `go test ./...`.
+Two checks of the SQL on `runs`. Nothing imports this package; its tests run in `go test ./...`.
+
+- **State.** The state indexes of `runs` name `index_state`, which reads `active` for queued and for
+  running runs, so that a claim writes no index. A query that filters on `state` alone matches none of
+  them and reads the whole table.
+- **Kind.** A row of `runs` is a job run, a pipeline run or a run of another kind. A statement written
+  for jobs that also reaches a pipeline run counts it, ends it or queues it without a sign. So each
+  statement says which kinds it covers.
 
 ## Interface
 
 - `Check(root) ([]Problem, error)`: every query in the non-test Go files under `cmd/` and `internal/`
   of `root` that finds runs by `state` without `index_state`, and every exemption that has no reason
   or exempts nothing.
+- `CheckKinds(root) ([]Problem, error)`: every statement on `runs` in the same files that neither
+  compares `kind` nor has a `run-kinds` comment, every `INSERT INTO runs` without the column `kind`, and
+  every such comment that is wrong or not needed.
+- `CheckKindsTree(root) ([]Problem, error)`: the same without the statements the allow-list covers,
+  and every entry of the list that covers more statements than there are.
+- `ParseKindsAllowList(r) ([]KindsEntry, error)`: the entries of the allow-list.
 
 ## Hides
 
@@ -26,7 +36,7 @@ Imports only the standard library (tests add testify). Nothing imports it.
 
 ## Data
 
-None. It reads Go files.
+None. It reads Go files and `kinds_allowlist.txt`.
 
 ## How it works
 
@@ -51,6 +61,28 @@ query := `SELECT id FROM runs WHERE parent_run_id = $1 AND state = 'queued'`
 The reason is required. A comment that exempts nothing is a finding too, so it goes away with its
 query.
 
+## Run kinds
+
+A statement that does not compare `kind` says why it is right, in a comment at the same place:
+
+```go
+// run-kinds: job, workflow, agent. The id comes from a claim.
+```
+
+The kinds are those of `domain.RunKind`, or `all` for a statement that is right for every kind, also
+for one that is added later. The reason is required.
+
+"It finds runs by index_state." holds because a kind that jobs code must not see, such as a pipeline
+run, has values of `index_state` of its own.
+
+### The allow-list
+
+[`kinds_allowlist.txt`](kinds_allowlist.txt) holds the statements whose kinds are not decided, one name
+of a file per line, with the number of its open statements and the work item that decides them. An
+entry that covers too many is a finding. `testdata/kinds.start` is the list as it was first written, and
+a test holds the list to it, so it can only shrink. To decide a statement, compare `kind` in it or give
+it the comment, then lower or remove its entry.
+
 ## Invariants and gotchas
 
 - A filter on both columns keeps both: `index_state` picks the index, `state` decides. Only a count
@@ -61,11 +93,15 @@ query.
   running program joins, unless the condition names the alias `r`. The plan tests in
   `internal/store` (`TestRunStateQueriesUseTheirIndex`) cover the queries that matter most.
 
+- `CheckKinds` trusts the comment. It does not see a condition that only the running program adds,
+  or SQL inside a database function.
+
 ## Testing
 
-Unit tests on fixture code, and one test that runs the lint on this repository. Scenario ID:
-`TOOL-212`.
+Unit tests on fixture code, and one test for each check that runs it on this repository. Scenario IDs:
+`TOOL-212` (state) and `TOOL-213` (kind).
 
 ## Changing it
 
-A new test tool under `internal/` joins `exemptDirs` in `lint.go`.
+Never add a line to `testdata/kinds.start`. A function that is renamed or moves takes its line along in
+both files. A new test tool under `internal/` joins `exemptDirs` in `lint.go`.

@@ -25,10 +25,10 @@ Postgres counted with pg_stat_statements.track=top, so statements are counted pe
 | HTTP job runs, trigger to start to complete | triggers/s | not run | not run | not run | 800 (800 to 1600) | n/a (not run) | n/a (not run) | n/a (not run) |
 | Worker-mode runs over 100 gRPC streams | triggers/s | not run | not run | not run | 800 (600 to 1200) | n/a (not run) | n/a (not run) | n/a (not run) |
 | Worker-mode runs over 1,000 gRPC streams | triggers/s | not run | not run | not run | 800 (800 to 1200) | n/a (not run) | n/a (not run) | n/a (not run) |
-| Workflow chain of 50 steps | chains/s | not run | not run | not run | 32 (16 to 32) noisy | n/a (not run) | n/a (not run) | n/a (not run) |
-| Workflow fan-out 1,000 wide | fan-outs started together | not run | not run | not run | 8 | n/a (not run) | n/a (not run) | n/a (not run) |
-| Workflow DAG: 5 levels with fan-in | runs/s | not run | not run | not run | 80 | n/a (not run) | n/a (not run) | n/a (not run) |
-| Workflow DAG: a diamond | runs/s | not run | not run | not run | 200 (100 to 200) | n/a (not run) | n/a (not run) | n/a (not run) |
+| Pipeline chain of 50 steps | chains/s | not run | not run | not run | 32 (16 to 32) noisy | n/a (not run) | n/a (not run) | n/a (not run) |
+| Pipeline fan-out 1,000 wide | fan-outs started together | not run | not run | not run | 8 | n/a (not run) | n/a (not run) | n/a (not run) |
+| Pipeline DAG: 5 levels with fan-in | runs/s | not run | not run | not run | 80 | n/a (not run) | n/a (not run) | n/a (not run) |
+| Pipeline DAG: a diamond | runs/s | not run | not run | not run | 200 (100 to 200) | n/a (not run) | n/a (not run) | n/a (not run) |
 | Schedules: 10,000 due at once and steady cron | schedules due at once | not run | not run | not run | 50000 | n/a (not run) | n/a (not run) | n/a (not run) |
 | Event send that resumes N waiting runs | waiting runs resumed by one event | not run | not run | not run | 16000 (8000 to 24000) noisy | n/a (not run) | n/a (not run) | n/a (not run) |
 | Job chaining: a completed job triggers the next | chains/s | not run | not run | not run | 600 (300 to 800) noisy | n/a (not run) | n/a (not run) | n/a (not run) |
@@ -47,10 +47,10 @@ The first step of every ladder is the load all columns share. Statements are per
 | HTTP job runs, trigger to start to complete | n/a | n/a | n/a | 27.3 | n/a | n/a | n/a | 5.92 |
 | Worker-mode runs over 100 gRPC streams | n/a | n/a | n/a | 29.7 | n/a | n/a | n/a | 5.38 |
 | Worker-mode runs over 1,000 gRPC streams | n/a | n/a | n/a | 33.0 | n/a | n/a | n/a | 8.93 |
-| Workflow chain of 50 steps | n/a | n/a | n/a | 25.3 | n/a | n/a | n/a | 7.93 |
-| Workflow fan-out 1,000 wide | n/a | n/a | n/a | 8.75 | n/a | n/a | n/a | 2.39 |
-| Workflow DAG: 5 levels with fan-in | n/a | n/a | n/a | 26.1 | n/a | n/a | n/a | 5.96 |
-| Workflow DAG: a diamond | n/a | n/a | n/a | 38.0 | n/a | n/a | n/a | 6.30 |
+| Pipeline chain of 50 steps | n/a | n/a | n/a | 25.3 | n/a | n/a | n/a | 7.93 |
+| Pipeline fan-out 1,000 wide | n/a | n/a | n/a | 8.75 | n/a | n/a | n/a | 2.39 |
+| Pipeline DAG: 5 levels with fan-in | n/a | n/a | n/a | 26.1 | n/a | n/a | n/a | 5.96 |
+| Pipeline DAG: a diamond | n/a | n/a | n/a | 38.0 | n/a | n/a | n/a | 6.30 |
 | Schedules: 10,000 due at once and steady cron | n/a | n/a | n/a | 5.39 | n/a | n/a | n/a | 0.72 |
 | Event send that resumes N waiting runs | n/a | n/a | n/a | 8.56 | n/a | n/a | n/a | 3.82 |
 | Job chaining: a completed job triggers the next | n/a | n/a | n/a | 30.4 | n/a | n/a | n/a | 7.93 |
@@ -69,10 +69,10 @@ How the tables and the queue of D moved over the highest load each area held. [q
 | HTTP job runs, trigger to start to complete | 800 | 0.43 to 0.44 | 19724 to 26766 | 0 to 0.00 | 0 to 0 | 7.97 to 9.06 | 17.5 to 16.6 | too short to judge a rise |
 | Worker-mode runs over 100 gRPC streams | 800 | 0.38 to 0.42 | 12689 to 20383 | 0 to 0 | 0 to 0 | 6.94 to 8.52 | 41.7 to 100 | too short to judge a rise |
 | Worker-mode runs over 1,000 gRPC streams | 800 | 0.40 to 0.43 | 13976 to 21682 | 0 to 0.01 | 0 to 1 | 7.90 to 8.62 | 48.9 to 54.6 | too short to judge a rise |
-| Workflow chain of 50 steps | 32 | 0.10 to 0.23 | 4443 to 29058 | 0.00 to 0 | 0 to 0 | 8.90 to 8.43 | 26.3 to 20.4 | too short to judge a rise |
-| Workflow fan-out 1,000 wide | 8 | 0.51 to 0.51 | 15716 to 22044 | 0 to 0.01 | 0 to 0 | 5.32 to 4.67 | 20.7 to 24.6 | too short to judge a rise |
-| Workflow DAG: 5 levels with fan-in | 80 | 0.52 to 0.52 | 9174 to 17296 | 0 to 0.00 | 0 to 0 | 8.12 to 9.18 | 16.1 to 17.3 | too short to judge a rise |
-| Workflow DAG: a diamond | 200 | 0.35 to 0.42 | 6030 to 13502 | 0 to 0.00 | 0 to 1 | 7.11 to 9.07 | 20.3 to 20.1 | too short to judge a rise |
+| Pipeline chain of 50 steps | 32 | 0.10 to 0.23 | 4443 to 29058 | 0.00 to 0 | 0 to 0 | 8.90 to 8.43 | 26.3 to 20.4 | too short to judge a rise |
+| Pipeline fan-out 1,000 wide | 8 | 0.51 to 0.51 | 15716 to 22044 | 0 to 0.01 | 0 to 0 | 5.32 to 4.67 | 20.7 to 24.6 | too short to judge a rise |
+| Pipeline DAG: 5 levels with fan-in | 80 | 0.52 to 0.52 | 9174 to 17296 | 0 to 0.00 | 0 to 0 | 8.12 to 9.18 | 16.1 to 17.3 | too short to judge a rise |
+| Pipeline DAG: a diamond | 200 | 0.35 to 0.42 | 6030 to 13502 | 0 to 0.00 | 0 to 1 | 7.11 to 9.07 | 20.3 to 20.1 | too short to judge a rise |
 | Schedules: 10,000 due at once and steady cron | 50000 | 0.11 to 0.17 | 13517 to 12112 | 0 to 0.01 | 0 to 44.5 | 0 to 576 | 5027 to 4310 | too short to judge a rise |
 | Event send that resumes N waiting runs | 24000 | 0.25 to 0.20 | 0 to 12493 | 0.46 to 0.13 | 0 to 19 | 636 to 667 | 852 to 11826 | fail: pgque.tick_lag_secs is 10.2, over its limit of 10 |
 | Job chaining: a completed job triggers the next | 600 | 0.47 to 0.49 | 23531 to 35085 | 0 to 0.00 | 0 to 1 | 13.8 to 14.9 | 15.0 to 49.2 | too short to judge a rise |
@@ -174,7 +174,7 @@ Load unit: triggers/s. Kind: rate.
 | Verdict | | | | | n/a (not run) | n/a (not run) | n/a (not run) |
 | First step that broke (load: reason) | not run | not run | not run | 1200: shed 6.5% | | | |
 
-## Workflow chain of 50 steps
+## Pipeline chain of 50 steps
 
 Load unit: chains/s. Kind: rate.
 
@@ -201,7 +201,7 @@ Load unit: chains/s. Kind: rate.
 | Verdict | | | | | n/a (not run) | n/a (not run) | n/a (not run) |
 | First step that broke (load: reason) | not run | not run | not run | held every step | | | |
 
-## Workflow fan-out 1,000 wide
+## Pipeline fan-out 1,000 wide
 
 Load unit: fan-outs started together. Kind: burst.
 
@@ -228,7 +228,7 @@ Load unit: fan-outs started together. Kind: burst.
 | Verdict | | | | | n/a (not run) | n/a (not run) | n/a (not run) |
 | First step that broke (load: reason) | not run | not run | not run | 12: shed 16.7% | | | |
 
-## Workflow DAG: 5 levels with fan-in
+## Pipeline DAG: 5 levels with fan-in
 
 Load unit: runs/s. Kind: rate.
 
@@ -255,7 +255,7 @@ Load unit: runs/s. Kind: rate.
 | Verdict | | | | | n/a (not run) | n/a (not run) | n/a (not run) |
 | First step that broke (load: reason) | not run | not run | not run | 120: handoff p99 4040 ms | | | |
 
-## Workflow DAG: a diamond
+## Pipeline DAG: a diamond
 
 Load unit: runs/s. Kind: rate.
 

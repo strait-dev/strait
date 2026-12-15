@@ -1,0 +1,125 @@
+# The waits of a workflow run
+
+`step.sleep`, `step.waitForEvent`, `step.invoke`, several of them at once, and a `step.select` over them, in one run.
+Events arrive, timers fire and child runs end in other processes, while calls open waits, end and die.
+
+The model came before the code (P5-18). Tickets P5-13, P5-22 and P5-23 fill in the Go names. The order of the locks has a
+model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
+
+## Promises
+
+1. An event stored after the run started is never missed, before, during or after the opening of its wait
+   (`NoEventMissed`). One stored earlier is never taken (`NoOldEvent`).
+2. A run uses each event once (`EventOnce`), and a wait takes the oldest one it can (`OldestFirst`).
+3. A wait has one result and it never changes (`ResultStays`). A timeout never beats an event that was stored before it
+   (`EventBeatsTimeout`).
+4. No sleep and no timeout ends early by the database clock (`NeverEarly`).
+5. A run sleeps only when it heard every result and a wait is open (`SleepsOnlyBlocked`). Two results make one call, and no
+   call starts for nothing (`NoIdleCall`).
+6. A select has one result, and its other waits take nothing after it (`OneResult`).
+7. One child run for each step, also after a kill (`OneChild`). A cancel reaches the child (`CancelReachesChild`).
+8. Every run ends (`Ends`), and `runs.state` takes only legal moves (`RunMovesLegal`).
+
+## Rules the code must follow
+
+**Opening a wait** is one transaction, in this order:
+
+1. Take the lock of the event key, **shared**: `pg_advisory_xact_lock_shared` on a hash of project, environment and key.
+2. Lock the run's row, then the open `run_attempts` row, and check the claim as a save does.
+3. In a **new statement**, look for the oldest event with this key, stored since the run started, that fits the filter and
+   that no wait of this run has used. A statement that takes the lock and reads the events at once reads a snapshot from
+   before the lock, and misses the event it waited for. So the open of an event wait cannot be one statement.
+4. Insert the wait and the journal row: `waiting`, or `completed` with the event. A child run is created here too. The due time
+   is `now()` of the database plus the length, computed once. A due time in the past completes the step here.
+
+**Storing an event** is one transaction: take the lock of its key **alone** (`pg_advisory_xact_lock`), then in a new
+statement insert the event with `received_at = clock_timestamp()` and a mark that its waits were not looked at.
+`now()` is the start of the transaction, before the wait for the lock, and would put events in the wrong order.
+
+**Matching** comes after that commit, in blocks of 500 runs:
+
+5. Read the open waits of the key, lock their runs by id, and read waits and events again in a new statement. Then pair open
+   waits and unused events **from the oldest of each**, whichever event caused the match.
+6. Clear the mark in the transaction of the last block. A sweep repeats an event whose mark is still there.
+7. `run_waits` has a unique index on `(run_id, matched_event_id)`. It is a second guard. The lock of the run is the first.
+
+**A result** (event, timer, child) is one transaction that holds the run's row:
+
+8. Update the wait `WHERE state = 'open'`, write the journal row, and move the run `waiting` to `queued`. If the wait is not open
+   any more, do nothing.
+9. The first result of a select closes the other waits of that select in the same transaction. So each wait row has the
+   key of its select. A wait of a select that has its result already is closed at its opening.
+10. A timeout of an event wait looks for a stored event first, as in step 5, and takes it.
+11. A timer is due when `due_at <= now()` in the statement, never by the clock of the engine.
+12. The end of a child is told to the parent in a later transaction, which a sweep repeats.
+
+**The end of a call**:
+
+13. The client sends the waits it is blocked on. Under the lock of the run, the server queues the run if **one of these** has a
+    result, and else sets it `waiting`. "Any wait of the run has a result" is the wrong question: one finished
+    wait would then start calls for ever.
+
+A **cancel** locks the run and its attempt, and closes its waits in the same transaction. Its child runs are canceled after
+the commit, each in a transaction of its own, and a sweep repeats that after a kill. No transaction ever locks a parent and its child: their ids
+have no fixed order, because two processes make them.
+
+## Where the design was wrong or not complete
+
+- **Rule 9 is new.** In design.md the client saves the winner and the losers stay open until then. After
+  `select({approved: event X, timeout})` ends with the timeout, an event X that arrives before the winner is saved is
+  taken by the losing wait. A later `waitForEvent(X)` then never gets it.
+- **"Started" is the first claim.** An event that arrives after the trigger, while the run stands in the queue, is ignored
+  (founder decision 6 and WFL-084), and the run may then wait for ever. The model does what was decided. I recommend to
+  count from `runs.created_at` instead: it is the same rule with one other column.
+- **Events are deleted after 7 to 30 days**, and a run may sleep for 30 days before it opens its wait. An event that
+  an open run may still take must not be deleted, or the promise needs an end date in the docs.
+- **One statement for a save** holds for plain steps only. Opening an event wait needs three.
+
+## What each action stands for
+
+| Action | Code to write |
+|---|---|
+| `Claim`, `Hear`, `Suspend`, `Complete`, `Crash` | the call of a run, see [workflowcall](../workflowcall/README.md); a crash also rolls back an open transaction |
+| `OpenAsk`, `OpenLock`, `OpenCommit` | the transaction that opens a wait: it starts, has its locks, commits |
+| `EventLock`, `EventCommit` | the transaction that stores an event |
+| `Match`, `MatchLost` | the match of a stored event, and its process that dies |
+| `Pick`, `Fire` | a timer leader reads the due timers, and resolves one; an old leader can be late |
+| `ChildEnds`, `Tell` | the child run ends, and its parent is told |
+| `Cancel`, `CancelChild` | the cancel, and its later transaction for each child |
+| `Tick` | the database clock |
+
+## Configurations
+
+| Configuration | Shape or mutation | Result |
+|---|---|---|
+| `WorkflowWait.cfg` | an event wait, then one with a timeout, beside a sleep; 2 events | holds, 24,883 states |
+| `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 405,531 states |
+| `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 37,958 states |
+| `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 14,067 states |
+| `WorkflowWaitLive.cfg`, `WorkflowWaitLiveMixed.cfg` | the first two, with every loop fair | every run ends |
+| `WorkflowWaitLiveCancel.cfg` | with a cancel | the cancel reaches the child |
+| `WorkflowWaitBroken.cfg` | no lock on the event key | breaks `NoEventMissed` |
+| `WorkflowWaitBrokenStaleRead.cfg` | the lock and the read of the events are one statement | breaks `NoEventMissed` |
+| `WorkflowWaitBrokenLostMatch.cfg` | a stored event has no mark | breaks `NoEventMissed` |
+| `WorkflowWaitBrokenNoRunLock.cfg` | an open does not lock the run | breaks `EventOnce` |
+| `WorkflowWaitBrokenOwnEvent.cfg` | a match gives the event that caused it | breaks `OldestFirst` |
+| `WorkflowWaitBrokenBlindTimeout.cfg` | a timeout does not look for an event | breaks `EventBeatsTimeout` |
+| `WorkflowWaitBrokenOldLeader.cfg` | a timer does not check that the wait is open | breaks `ResultStays` |
+| `WorkflowWaitBrokenOwnClock.cfg` | a leader uses a clock that is ahead | breaks `NeverEarly` |
+| `WorkflowWaitBrokenOpenLosers.cfg` | the losers of a select stay open | breaks `OneResult` |
+| `WorkflowWaitBrokenAnyResult.cfg` | the end of a call asks for any result | breaks `NoIdleCall` |
+| `WorkflowWaitBrokenBlindSleep.cfg` | the end of a call does not look | breaks `SleepsOnlyBlocked` |
+| `WorkflowWaitBrokenLostCancel.cfg` | nothing repeats the cancel of a child | breaks `CancelReachesChild` |
+| `WorkflowWaitBrokenChildFirst.cfg` | the child is created before the transaction of its wait | breaks `OneChild` |
+
+## Left out
+
+One run, one event key, at most three waits, two events and one crash. Filters, a pause, the deadline of the run and steps
+between the waits are not modeled. The clock moves only while an open wait has a due time ahead.
+
+## Run
+
+```sh
+cd apps/strait
+scripts/check-specs.sh workflowwait
+```

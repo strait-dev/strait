@@ -73,7 +73,7 @@ type exportRowKind uint8
 const (
 	exportRowNone exportRowKind = iota
 	exportRowFinishedRun
-	exportRowWorkflowRun
+	exportRowPipelineRun
 	exportRowWait
 	exportRowApproval
 	exportRowClosedWait
@@ -85,7 +85,7 @@ const (
 type exportRowExtra struct {
 	approval approvalPayload
 	closed   closedWaitPayload
-	step     workflowStepPayload
+	step     pipelineStepPayload
 }
 
 // exportRow is the analytics row an event calls for: what has to be read before
@@ -108,8 +108,8 @@ func (r exportRow) record(read exportReads) (any, bool) {
 	switch r.kind {
 	case exportRowFinishedRun:
 		return analyticsRecord(r.event.event, *r.event.run, runDetail(read.details, r.event.event.ProjectID, r.event.run.RunID)), true
-	case exportRowWorkflowRun:
-		return workflowRunRecord(r.event.event, *r.event.workflow), true
+	case exportRowPipelineRun:
+		return pipelineRunRecord(r.event.event, *r.event.pipeline), true
 	case exportRowWait:
 		wait, ok := read.wait(r.event.event.ProjectID, r.waitID)
 		if !ok {
@@ -153,8 +153,8 @@ func (e *batchEvent) exportRow() (exportRow, bool) {
 	switch {
 	case e.finished():
 		return exportRow{kind: exportRowFinishedRun, event: e}, true
-	case e.workflow != nil && e.workflow.firstOutcome():
-		return exportRow{kind: exportRowWorkflowRun, event: e}, true
+	case e.pipeline != nil && e.pipeline.ended():
+		return exportRow{kind: exportRowPipelineRun, event: e}, true
 	case e.waitID != "":
 		return exportRow{kind: exportRowWait, event: e, waitID: e.waitID}, true
 	}

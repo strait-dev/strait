@@ -10,19 +10,19 @@ EXTENDS Naturals
 
 CONSTANTS
     Instances,       \* scheduler processes
-    Kinds,           \* subset of {"job", "workflow"}
+    Kinds,           \* subset of {"job", "pipeline"}
     Policies,        \* subset of {"allow", "skip", "cancel_running"}
     LastFire,        \* the schedule is due at minutes 1..LastFire
-    Lease,           \* cronWorkflowFireLease, in minutes
+    Lease,           \* cronPipelineFireLease, in minutes
     MaxCrashes,      \* processes that die, and later start again
     MaxFaults,       \* fires that end in a transient error
     MaxDrops,        \* leader sessions lost while the process keeps working
     \* Guards of the code. A configuration that turns one off is a mutation.
     AdvanceInFireTx, \* a job's next_fire_at commits with its run
-    AdvanceAfterRun, \* a workflow's next_fire_at moves only once decided
+    AdvanceAfterRun, \* a pipeline's next_fire_at moves only once decided
     ClaimKey,        \* a fire claims its fire key
     KeepWatermark,   \* a put-off fire keeps pending_since
-    UniqueFireKey    \* one cron workflow run per fire key
+    UniqueFireKey    \* one cron pipeline run per fire key
 
 VARIABLES
     kind, policy,    \* chosen once
@@ -98,7 +98,7 @@ TypeOK ==
 Init ==
     /\ kind \in Kinds
     /\ policy \in Policies
-    /\ kind = "workflow" => policy # "cancel_running"
+    /\ kind = "pipeline" => policy # "cancel_running"
     /\ \E backfilled \in BOOLEAN :
          /\ now = IF backfilled THEN 1 ELSE 0
          /\ claim = [t \in FireTimes |->
@@ -236,7 +236,7 @@ Take(i) ==
           THEN /\ rowLock' = i
                /\ inst' = [inst EXCEPT ![i].pass = [pass EXCEPT !.pc = "advance"]]
                /\ UNCHANGED row
-          ELSE \* the batch transaction commits before any workflow is started
+          ELSE \* the batch transaction commits before any pipeline is started
                /\ row' = IF AdvanceAfterRun THEN row
                          ELSE [at |-> nxt, since |-> None]
                /\ inst' = [inst EXCEPT ![i].pass = [pass EXCEPT !.pc = "wfClaim"]]
@@ -310,11 +310,11 @@ JobCommit(i) ==
                    drops>>
 
 ---------------------------------------------------------------------------
-(* A workflow fire: its run is created in a transaction of its own. *)
+(* A pipeline fire: its run is created in a transaction of its own. *)
 
 \* TryAcquireCronFire with the short lease.
 WfClaim(i) ==
-    /\ kind = "workflow" /\ At(i, "wfClaim")
+    /\ kind = "pipeline" /\ At(i, "wfClaim")
     /\ LET t == Pass(i).t IN
        IF ~ClaimKey
        THEN Goto(i, "exists") /\ UNCHANGED claim
@@ -331,31 +331,31 @@ WfClaim(i) ==
 \* A refused claim is decided only when the run exists; otherwise the schedule
 \* is put off and asked about again.
 WfRefused(i) ==
-    /\ kind = "workflow" /\ At(i, "refused")
+    /\ kind = "pipeline" /\ At(i, "refused")
     /\ Goto(i, IF created[Pass(i).t] > 0 \/ Pass(i).t \in skipped
                THEN "wfAdvance" ELSE "defer")
     /\ UNCHANGED <<kind, policy, now, row, rowLock, leaderLock, claim, created,
                    active, skipped, crashes, faults, drops, overlapped>>
 
-\* CronWorkflowRunExists
+\* CronPipelineRunExists
 WfExists(i) ==
-    /\ kind = "workflow" /\ At(i, "exists")
+    /\ kind = "pipeline" /\ At(i, "exists")
     /\ Goto(i, IF created[Pass(i).t] > 0 THEN "keep"
                ELSE IF policy = "skip" THEN "wfCount" ELSE "trigger")
     /\ UNCHANGED <<kind, policy, now, row, rowLock, leaderLock, claim, created,
                    active, skipped, crashes, faults, drops, overlapped>>
 
-\* CountRunningWorkflowRuns, an early exit with nothing held.
+\* CountRunningPipelineRuns, an early exit with nothing held.
 WfCount(i) ==
-    /\ kind = "workflow" /\ At(i, "wfCount")
+    /\ kind = "pipeline" /\ At(i, "wfCount")
     /\ Goto(i, IF AnyActive THEN "keepSkip" ELSE "trigger")
     /\ UNCHANGED <<kind, policy, now, row, rowLock, leaderLock, claim, created,
                    active, skipped, crashes, faults, drops, overlapped>>
 
-\* TriggerWorkflow -> CreateWorkflowRunBootstrap, one transaction: it locks the
-\* workflow and counts, then inserts under the unique fire key.
+\* TriggerPipeline -> CreatePipelineRunBootstrap, one transaction: it locks the
+\* pipeline and counts, then inserts under the unique fire key.
 WfTrigger(i) ==
-    /\ kind = "workflow" /\ At(i, "trigger")
+    /\ kind = "pipeline" /\ At(i, "trigger")
     /\ LET t == Pass(i).t IN
        IF policy = "skip" /\ AnyActive
        THEN /\ Goto(i, "keepSkip")
@@ -372,7 +372,7 @@ WfTrigger(i) ==
 
 \* KeepCronFire
 WfKeep(i) ==
-    /\ kind = "workflow" /\ (At(i, "keep") \/ At(i, "keepSkip"))
+    /\ kind = "pipeline" /\ (At(i, "keep") \/ At(i, "keepSkip"))
     /\ claim' = IF ClaimKey
                 THEN [claim EXCEPT ![Pass(i).t] = KeptClaim]
                 ELSE claim
@@ -384,7 +384,7 @@ WfKeep(i) ==
 
 \* AdvanceSchedules: the same compare-and-set as Defer.
 WfAdvance(i) ==
-    /\ kind = "workflow" /\ At(i, "wfAdvance")
+    /\ kind = "pipeline" /\ At(i, "wfAdvance")
     /\ rowLock = NoOne
     /\ row' = IF AdvanceAfterRun /\ row.at = Pass(i).seenAt
               THEN Advanced(i) ELSE row

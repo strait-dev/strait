@@ -238,7 +238,7 @@ func TestDUR053_RollingReplaceOfEveryEngine(t *testing.T) {
 	jobID, err := s.CreateJob(ctx, JobSpec{Name: "rolling"})
 	require.NoError(t, err)
 	napID := shapePipeline(ctx, t, s, "nap", []map[string]any{
-		{"step_ref": "nap", "step_type": string(domain.WorkflowStepTypeSleep), "sleep_duration_secs": napSeconds},
+		{"step_ref": "nap", "step_type": string(domain.PipelineStepTypeSleep), "sleep_duration_secs": napSeconds},
 	})
 	cronIDs := createCronJobs(ctx, t, s, "rolling-cron", 3)
 	due := nextMinute(5 * time.Second)
@@ -271,7 +271,7 @@ func TestDUR053_RollingReplaceOfEveryEngine(t *testing.T) {
 		require.Equal(t, domain.WfStatusCompleted, run.Status, id)
 	}
 	rows, err := s.DB.Query(ctx, `
-		SELECT EXTRACT(EPOCH FROM finished_at - started_at)::float8 FROM workflow_step_runs
+		SELECT EXTRACT(EPOCH FROM finished_at - started_at)::float8 FROM pipeline_step_runs
 		WHERE step_ref = 'nap' AND finished_at IS NOT NULL`)
 	require.NoError(t, err)
 	slept, err := pgx.CollectRows(rows, pgx.RowTo[float64])

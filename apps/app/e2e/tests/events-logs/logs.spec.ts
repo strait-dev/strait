@@ -11,11 +11,11 @@ test.describe("Logs", () => {
   let eventKey: string;
   let otherEventKey: string;
 
-  /** Park a workflow run on a wait_for_event step so the logs list has a waiting event. */
+  /** Park a pipeline run on a wait_for_event step so the logs list has a waiting event. */
   async function seedWaitingEvent(prefix: string) {
     const key = data.name(prefix);
-    const workflow = await api.createWorkflow({
-      name: data.name(`${prefix}-workflow`),
+    const pipeline = await api.createPipeline({
+      name: data.name(`${prefix}-pipeline`),
       steps: [
         {
           step_ref: "await-event",
@@ -25,8 +25,8 @@ test.describe("Logs", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(workflow.id));
-    const workflowRun = await api.triggerWorkflow(workflow.id, {
+    data.cleanup.add(() => api.deletePipeline(pipeline.id));
+    const pipelineRun = await api.triggerPipeline(pipeline.id, {
       source: "logs-e2e",
       event_key: key,
     });
@@ -36,7 +36,7 @@ test.describe("Logs", () => {
     await api.waitForEventTrigger(
       (event) =>
         event.event_key === key &&
-        event.workflow_run_id === workflowRun.id &&
+        event.pipeline_run_id === pipelineRun.id &&
         event.status === "waiting",
       60_000
     );

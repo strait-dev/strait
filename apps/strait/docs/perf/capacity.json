@@ -6340,7 +6340,7 @@
                   "why": "handoff p99 1252 ms"
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 175.06
@@ -6402,7 +6402,7 @@
                   "why": "handoff p99 1068 ms"
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 65.121
@@ -6464,7 +6464,7 @@
                   "why": "handoff p99 1082 ms"
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 50.615
@@ -6705,7 +6705,7 @@
                   }
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 120.45
@@ -7183,7 +7183,7 @@
                   "why": "handoff p99 1096 ms"
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 47.514
@@ -7245,7 +7245,7 @@
                   "why": "2 of 500 units unfinished; handoff p99 1017 ms"
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 68.654
@@ -7307,7 +7307,7 @@
                   "why": "handoff p99 1084 ms"
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 46.344
@@ -7548,7 +7548,7 @@
                   }
                 }
               ],
-              "title": "Workflow chain of 50 steps",
+              "title": "Pipeline chain of 50 steps",
               "unit": "chains/s",
               "vcpu": 4,
               "wall_secs": 117.55
@@ -7968,7 +7968,7 @@
         }
       },
       "kind": "rate",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -8123,7 +8123,7 @@
                   "why": "168 of 3000 units unfinished; took 31 s of a 30 s budget"
                 }
               ],
-              "title": "Workflow fan-out 1,000 wide",
+              "title": "Pipeline fan-out 1,000 wide",
               "unit": "fan-outs started together",
               "vcpu": 4,
               "wall_secs": 61.225
@@ -8275,7 +8275,7 @@
                   "why": "120 of 3000 units unfinished; took 32 s of a 30 s budget"
                 }
               ],
-              "title": "Workflow fan-out 1,000 wide",
+              "title": "Pipeline fan-out 1,000 wide",
               "unit": "fan-outs started together",
               "vcpu": 4,
               "wall_secs": 65.71
@@ -8427,7 +8427,7 @@
                   "why": "160 of 3000 units unfinished; took 32 s of a 30 s budget"
                 }
               ],
-              "title": "Workflow fan-out 1,000 wide",
+              "title": "Pipeline fan-out 1,000 wide",
               "unit": "fan-outs started together",
               "vcpu": 4,
               "wall_secs": 68.212
@@ -8623,7 +8623,7 @@
                   }
                 }
               ],
-              "title": "Workflow fan-out 1,000 wide",
+              "title": "Pipeline fan-out 1,000 wide",
               "unit": "fan-outs started together",
               "vcpu": 4,
               "wall_secs": 26.263
@@ -9039,7 +9039,7 @@
         }
       },
       "kind": "burst",
-      "title": "Workflow fan-out 1,000 wide",
+      "title": "Pipeline fan-out 1,000 wide",
       "unit": "fan-outs started together"
     },
     {
@@ -9104,7 +9104,7 @@
                   "why": "handoff p99 1092 ms"
                 }
               ],
-              "title": "Workflow DAG: 5 levels with fan-in",
+              "title": "Pipeline DAG: 5 levels with fan-in",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 28.309
@@ -9166,7 +9166,7 @@
                   "why": "handoff p99 1099 ms"
                 }
               ],
-              "title": "Workflow DAG: 5 levels with fan-in",
+              "title": "Pipeline DAG: 5 levels with fan-in",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 28.008
@@ -9363,7 +9363,7 @@
                   "why": "handoff p99 1164 ms"
                 }
               ],
-              "title": "Workflow DAG: 5 levels with fan-in",
+              "title": "Pipeline DAG: 5 levels with fan-in",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 70.231
@@ -9650,7 +9650,7 @@
                   "why": "errors 2.50%; start p99 2258 ms; handoff p99 7679 ms"
                 }
               ],
-              "title": "Workflow DAG: 5 levels with fan-in",
+              "title": "Pipeline DAG: 5 levels with fan-in",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 95.59
@@ -10064,7 +10064,7 @@
         }
       },
       "kind": "rate",
-      "title": "Workflow DAG: 5 levels with fan-in",
+      "title": "Pipeline DAG: 5 levels with fan-in",
       "unit": "runs/s"
     },
     {
@@ -10264,7 +10264,7 @@
                   "why": "handoff p99 3932 ms"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 70.941
@@ -10461,7 +10461,7 @@
                   "why": "handoff p99 5589 ms"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 69.62
@@ -10658,7 +10658,7 @@
                   "why": "handoff p99 8976 ms"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 74.984
@@ -10945,7 +10945,7 @@
                   "why": "shed 2.6%"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 87.892
@@ -11603,7 +11603,7 @@
                   "why": "handoff p99 1902 ms"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 81.809
@@ -11800,7 +11800,7 @@
                   "why": "shed 9.8%; start p99 2369 ms; handoff p99 9963 ms"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 74.154
@@ -11997,7 +11997,7 @@
                   "why": "handoff p99 1651 ms"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 65.685
@@ -12284,7 +12284,7 @@
                   "why": "shed 4.2%; handoff p99 1009 ms"
                 }
               ],
-              "title": "Workflow DAG: a diamond",
+              "title": "Pipeline DAG: a diamond",
               "unit": "runs/s",
               "vcpu": 4,
               "wall_secs": 88.069
@@ -12705,7 +12705,7 @@
         }
       },
       "kind": "rate",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -25269,7 +25269,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25336,7 +25336,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25403,7 +25403,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25470,7 +25470,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25537,7 +25537,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25604,7 +25604,7 @@
       "noisy": false,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25671,7 +25671,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25738,7 +25738,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow chain of 50 steps",
+      "title": "Pipeline chain of 50 steps",
       "unit": "chains/s"
     },
     {
@@ -25805,7 +25805,7 @@
       "noisy": false,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow fan-out 1,000 wide",
+      "title": "Pipeline fan-out 1,000 wide",
       "unit": "fan-outs started together"
     },
     {
@@ -25872,7 +25872,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow fan-out 1,000 wide",
+      "title": "Pipeline fan-out 1,000 wide",
       "unit": "fan-outs started together"
     },
     {
@@ -25939,7 +25939,7 @@
       "noisy": false,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow fan-out 1,000 wide",
+      "title": "Pipeline fan-out 1,000 wide",
       "unit": "fan-outs started together"
     },
     {
@@ -26006,7 +26006,7 @@
       "noisy": false,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow fan-out 1,000 wide",
+      "title": "Pipeline fan-out 1,000 wide",
       "unit": "fan-outs started together"
     },
     {
@@ -26073,7 +26073,7 @@
       "noisy": false,
       "rounds": 1,
       "status": "ok",
-      "title": "Workflow DAG: 5 levels with fan-in",
+      "title": "Pipeline DAG: 5 levels with fan-in",
       "unit": "runs/s"
     },
     {
@@ -26140,7 +26140,7 @@
       "noisy": false,
       "rounds": 1,
       "status": "ok",
-      "title": "Workflow DAG: 5 levels with fan-in",
+      "title": "Pipeline DAG: 5 levels with fan-in",
       "unit": "runs/s"
     },
     {
@@ -26207,7 +26207,7 @@
       "noisy": false,
       "rounds": 1,
       "status": "ok",
-      "title": "Workflow DAG: 5 levels with fan-in",
+      "title": "Pipeline DAG: 5 levels with fan-in",
       "unit": "runs/s"
     },
     {
@@ -26274,7 +26274,7 @@
       "noisy": false,
       "rounds": 1,
       "status": "ok",
-      "title": "Workflow DAG: 5 levels with fan-in",
+      "title": "Pipeline DAG: 5 levels with fan-in",
       "unit": "runs/s"
     },
     {
@@ -26341,7 +26341,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -26408,7 +26408,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -26475,7 +26475,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -26542,7 +26542,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -26609,7 +26609,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -26676,7 +26676,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -26743,7 +26743,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {
@@ -26810,7 +26810,7 @@
       "noisy": true,
       "rounds": 3,
       "status": "ok",
-      "title": "Workflow DAG: a diamond",
+      "title": "Pipeline DAG: a diamond",
       "unit": "runs/s"
     },
     {

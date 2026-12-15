@@ -257,10 +257,15 @@ func decodeBody(s *Server, r *http.Request, input any) error {
 		return nil
 	}
 	defer r.Body.Close()
+	return decodeJSONBody(http.MaxBytesReader(nil, r.Body, s.maxRequestBodySize), bodyField)
+}
+
+// decodeJSONBody reads a JSON document into v, which is addressable, the way every request body is read.
+func decodeJSONBody(body io.Reader, v reflect.Value) error {
 	// MaxBytesReader reports an over-limit body as an error, so it is refused
 	// with 413 and not read as a truncated, malformed document.
-	dec := json.NewDecoder(&nullByteStrippingReader{r: http.MaxBytesReader(nil, r.Body, s.maxRequestBodySize)})
-	err := dec.Decode(bodyField.Addr().Interface())
+	dec := json.NewDecoder(&nullByteStrippingReader{r: body})
+	err := dec.Decode(v.Addr().Interface())
 	if errors.Is(err, io.EOF) {
 		return nil // empty body is OK -- fields stay at zero values
 	}
@@ -268,8 +273,8 @@ func decodeBody(s *Server, r *http.Request, input any) error {
 		// Strip null bytes from decoded string fields. JSON \u0000 escapes
 		// are decoded by encoding/json into real \x00 bytes which Postgres
 		// rejects with "invalid byte sequence".
-		stripNullBytesFromStruct(bodyField)
-		canonicalizeIDs(bodyField)
+		stripNullBytesFromStruct(v)
+		canonicalizeIDs(v)
 	}
 	return err
 }

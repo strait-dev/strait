@@ -47,6 +47,8 @@ func callMark(via CallVia, claim int64) string {
 // The project is a check on the run the id finds. IS TRUE keeps the planner from reading the
 // project's runs through an index on project_id instead, which costs the same as the primary key
 // while the table is small and stays in the prepared statement's plan as it grows.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const recordCallSentSQL = `
 UPDATE run_attempts a SET target = COALESCE(a.target, $3::text)
 FROM runs r
@@ -93,6 +95,8 @@ type SentCall struct {
 
 // recordCallsSentSQL is recordCallSentSQL for several runs, each checked against its own project.
 // NOWAIT fails the statement when another transaction holds one of the attempts.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const recordCallsSentSQL = `
 WITH calling AS MATERIALIZED (
 	SELECT a.id, c.ord, c.mark
@@ -158,6 +162,7 @@ func (q *Queries) WithdrawCall(ctx context.Context, scope ProjectScope, runID st
 	if err != nil {
 		return fmt.Errorf("withdraw call: %w", err)
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	_, err = q.db.Exec(ctx, `
 		UPDATE run_attempts a SET target = NULL
 		FROM runs r
@@ -241,6 +246,7 @@ func (q *Queries) RecordUncalledClaim(ctx context.Context, scope ProjectScope, r
 	if err != nil {
 		return fmt.Errorf("record uncalled claim: %w", err)
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	_, err = q.db.Exec(ctx, `
 		WITH uncalled AS (
 			UPDATE run_attempts a SET

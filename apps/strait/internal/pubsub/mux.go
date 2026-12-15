@@ -29,7 +29,7 @@ var (
 	controlPatterns = []string{"apikey:*", "worker:disconnect*", "strait:cachebus:*"}
 	dataPatterns    = []string{
 		"run:*", "run_stream:*", "worker:log:*", "event_trigger:*",
-		"events:project:*", "workflow-run:*", "workflow:*",
+		"events:project:*", "pipeline-run:*", "pipeline:*",
 	}
 )
 

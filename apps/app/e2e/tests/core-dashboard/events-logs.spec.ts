@@ -5,7 +5,7 @@ import { TestDataFactory } from "../../support/test-data";
 let api: ApiHelper;
 let data: TestDataFactory;
 let eventKey: string;
-let workflowRunId: string;
+let pipelineRunId: string;
 
 test.describe("Events and logs dashboard", () => {
   test.describe.configure({ timeout: 120_000 });
@@ -16,8 +16,8 @@ test.describe("Events and logs dashboard", () => {
     data = new TestDataFactory(api);
 
     eventKey = data.name("approval-event");
-    const workflow = await api.createWorkflow({
-      name: data.name("event-workflow"),
+    const pipeline = await api.createPipeline({
+      name: data.name("event-pipeline"),
       steps: [
         {
           step_ref: "await-approval",
@@ -27,20 +27,20 @@ test.describe("Events and logs dashboard", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(workflow.id));
+    data.cleanup.add(() => api.deletePipeline(pipeline.id));
     data.cleanup.add(() =>
       api.sendEvent(eventKey, { approved: true }).catch(() => undefined)
     );
 
-    const workflowRun = await api.triggerWorkflow(workflow.id, {
+    const pipelineRun = await api.triggerPipeline(pipeline.id, {
       case_id: eventKey,
     });
-    workflowRunId = workflowRun.id;
+    pipelineRunId = pipelineRun.id;
 
     await api.waitForEventTrigger(
       (event) =>
         event.event_key === eventKey &&
-        event.workflow_run_id === workflowRunId &&
+        event.pipeline_run_id === pipelineRunId &&
         event.status === "waiting",
       60_000
     );
@@ -65,7 +65,7 @@ test.describe("Events and logs dashboard", () => {
       })
     ).toBeVisible();
     await expect(
-      page.getByRole("cell", { name: "workflow_step" })
+      page.getByRole("cell", { name: "pipeline_step" })
     ).toBeVisible();
     await expect(
       page.getByRole("cell", { name: "event", exact: true })
@@ -117,7 +117,7 @@ test.describe("Events and logs dashboard", () => {
     // The step logs when it starts waiting and again when the event resumes
     // it, so the source cell appears once per entry.
     await expect(
-      logsRegion.getByRole("cell", { name: "workflow_step" }).first()
+      logsRegion.getByRole("cell", { name: "pipeline_step" }).first()
     ).toBeVisible();
     await expect(
       logsRegion.getByRole("cell", { name: "event", exact: true }).first()

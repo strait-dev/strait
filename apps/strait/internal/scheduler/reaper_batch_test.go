@@ -65,9 +65,9 @@ func (c *fakeDeadLetterCap) AdmitDeadLetters(_ context.Context, scopes []store.D
 
 func (c *fakeDeadLetterCap) TrimOnEntry() store.DLQLimits { return c.limits }
 
-// callbackLog records the runs the workflow engine is told ended.
+// callbackLog records the runs the pipeline engine is told ended.
 type callbackLog struct {
-	mockWorkflowCallback
+	mockPipelineCallback
 
 	ended []string
 }
@@ -114,7 +114,7 @@ func movedIDs(moves []store.RunMove) []string {
 func TestReaper_StaleRunsAreMovedAsOneBatch(t *testing.T) {
 	t.Parallel()
 
-	reaper := func(s ReaperStore, callback WorkflowCallback) *Reaper {
+	reaper := func(s ReaperStore, callback PipelineCallback) *Reaper {
 		return NewReaper(s, time.Second, 30*time.Second, 0, 0, false, callback)
 	}
 
@@ -268,9 +268,9 @@ func TestReaper_ExpiryPassesMoveAsOneBatch(t *testing.T) {
 	})
 }
 
-// batchCallback is a workflow engine that takes the ended runs of a pass together.
+// batchCallback is a pipeline engine that takes the ended runs of a pass together.
 type batchCallback struct {
-	mockWorkflowCallback
+	mockPipelineCallback
 
 	calls  [][]string
 	claims []int64
@@ -322,7 +322,7 @@ func TestReaper_EndedRunsReachABatchingEngineTogether(t *testing.T) {
 		t.Parallel()
 		s := staleStore(staleRun("dead-1", "job-1", 3), staleRun("dead-2", "job-1", 3))
 		var told []string
-		engine := &mockWorkflowCallback{onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
+		engine := &mockPipelineCallback{onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 			told = append(told, run.ID+":"+string(run.Status))
 			return errors.New("engine unavailable")
 		}}

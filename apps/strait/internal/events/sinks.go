@@ -127,10 +127,12 @@ type runWebhookPayload struct {
 	JobID     string          `json:"job_id"`
 	ProjectID string          `json:"project_id"`
 	Result    json.RawMessage `json:"result"`
-	RunID     string          `json:"run_id"`
-	Status    string          `json:"status"`
-	Timestamp time.Time       `json:"timestamp"`
-	Type      string          `json:"type"`
+	// ResultRef is set when the result is kept in object storage, and Result is null then.
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
+	RunID     string           `json:"run_id"`
+	Status    string           `json:"status"`
+	Timestamp time.Time        `json:"timestamp"`
+	Type      string           `json:"type"`
 }
 
 type runNotificationPayload struct {
@@ -207,6 +209,7 @@ func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due tim
 				JobID:     e.run.JobID,
 				ProjectID: e.run.ProjectID,
 				Result:    detail.Result,
+				ResultRef: detail.ResultRef,
 				RunID:     e.run.RunID,
 				Status:    e.run.State,
 				Timestamp: e.event.CreatedAt.UTC(),
@@ -298,15 +301,21 @@ func notificationRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 	if err != nil {
 		return nil, fmt.Errorf("marshal notification payload: %w", err)
 	}
+	return channelDeliveries(e, detail.EnvironmentID, eventType, payload, due), nil
+}
+
+// channelDeliveries is one delivery for each channel of the event that hears of the
+// run's environment.
+func channelDeliveries(e *batchEvent, environmentID, eventType string, payload []byte, due time.Time) []domain.NotificationDelivery {
 	rows := make([]domain.NotificationDelivery, 0, len(e.channels))
 	for _, channel := range e.channels {
 		// A channel pinned to an environment is told only of that environment's runs.
-		if channel.EnvironmentID != "" && channel.EnvironmentID != detail.EnvironmentID {
+		if channel.EnvironmentID != "" && channel.EnvironmentID != environmentID {
 			continue
 		}
 		rows = append(rows, domain.NotificationDelivery{
 			ChannelID:   channel.ID,
-			ProjectID:   e.run.ProjectID,
+			ProjectID:   e.event.ProjectID,
 			EventType:   eventType,
 			Payload:     payload,
 			Status:      "pending",
@@ -315,7 +324,7 @@ func notificationRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 			DedupeKey:   deliveryKey(e.event.ID, channel.ID),
 		})
 	}
-	return rows, nil
+	return rows
 }
 
 // realtimeEnvelope is what a live subscriber receives. A client drops repeats by
@@ -338,8 +347,8 @@ func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
 	switch event.AggregateType {
 	case "run":
 		feed = domain.RealtimeRuns
-	case "workflow_run":
-		feed = domain.RealtimeWorkflowRuns
+	case "pipeline_run":
+		feed = domain.RealtimePipelineRuns
 	case "event_trigger":
 		feed = domain.RealtimeEventTriggers
 	default:

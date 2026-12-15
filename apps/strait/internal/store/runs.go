@@ -64,7 +64,7 @@ func (q *Queries) GetRunStatus(ctx context.Context, id string) (domain.RunStateN
 	defer span.End()
 
 	var status domain.RunStateName
-	if err := q.db.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1`, id).Scan(&status); err != nil {
+	if err := q.db.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1 AND kind <> 'pipeline'`, id).Scan(&status); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", ErrRunNotFound
 		}
@@ -87,6 +87,7 @@ func (q *Queries) GetRunTokenState(ctx context.Context, id string) (RunTokenStat
 	defer span.End()
 
 	var run RunTokenState
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err := q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation, project_id FROM runs WHERE id = $1`, id).
 		Scan(&run.State, &run.Attempt, &run.ClaimGeneration, &run.ProjectID)
 	if err != nil {
@@ -109,6 +110,7 @@ func (q *Queries) GetRunEnvironmentID(ctx context.Context, scope ProjectScope, r
 		return "", fmt.Errorf("get run environment: %w", err)
 	}
 	var environmentID string
+	// run-kinds: all. The environment of a run is the same fact for each kind.
 	err = q.db.QueryRow(ctx, `SELECT COALESCE(environment_id::text, '') FROM runs
 		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), runID, projectID).Scan(&environmentID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -129,13 +131,14 @@ func (q *Queries) EnsureRunActiveForAttempt(ctx context.Context, scope ProjectSc
 	return q.requireRunHeld(ctx, scope, id, "", attempt)
 }
 
-// GetRun returns one run, or ErrRunNotFound.
+// GetRun returns one run, or ErrRunNotFound. A pipeline run is not one: it is read as a
+// domain.PipelineRun.
 func (q *Queries) GetRun(ctx context.Context, id string) (*domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRun")
 	defer span.End()
 
-	query := `SELECT ` + runSelectColumns() + ` FROM runs r WHERE r.id = $1`
-	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, query, id))
+	query := `SELECT ` + runSelectColumns() + `, now() FROM runs r WHERE r.id = $1 AND r.kind <> 'pipeline'`
+	run, err := dbscan.ScanRunWithClock(q.db.QueryRow(ctx, query, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrRunNotFound
@@ -150,7 +153,7 @@ func (q *Queries) GetRunWithCacheVersion(ctx context.Context, id string) (*domai
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRunWithCacheVersion")
 	defer span.End()
 
-	query := `SELECT ` + runSelectColumns() + `, ` + runCacheVersionColumn + ` FROM runs r WHERE r.id = $1`
+	query := `SELECT ` + runSelectColumns() + `, ` + runCacheVersionColumn + ` FROM runs r WHERE r.id = $1 AND r.kind <> 'pipeline'`
 	run, err := dbscan.ScanRunWithCacheVersion(q.db.QueryRow(ctx, query, id))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -168,6 +171,7 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FindRecentRunByPayload")
 	defer span.End()
 
+	// run-kinds: job. The statement names the job.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r
 		WHERE r.definition_id = $1
@@ -187,6 +191,35 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 	return run, nil
 }
 
+// GetRecentRunByPayloadHash is FindRecentRunByPayload for a payload in object storage. Runs are compared
+// by the hex SHA-256 of the stored bytes.
+func (q *Queries) GetRecentRunByPayloadHash(ctx context.Context, scope ProjectScope, jobID, sha256 string, since time.Time) (*domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRecentRunByPayloadHash")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("find recent run by payload hash: %w", err)
+	}
+	// run-kinds: job. The statement names the job.
+	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, `SELECT `+runSelectColumns()+`
+		FROM runs r
+		WHERE r.definition_id = $1 AND r.project_id = $2
+		  AND r.payload_ref->>'sha256' = $3
+		  AND r.created_at >= $4
+		  AND r.environment_id IS NOT DISTINCT FROM (SELECT j.environment_id FROM jobs j WHERE j.id = $1)
+		ORDER BY r.created_at DESC
+		LIMIT 1`, jobID, projectID, sha256, since))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find recent run by payload hash: %w", err)
+	}
+	return run, nil
+}
+
+// run-kinds: job. The statement names the job.
 const countRunsForJobSinceSQL = `SELECT count(*) FROM runs WHERE definition_id = $1 AND created_at >= $2`
 
 // CountRunsForJobSince counts the runs of a job created since the given time.
@@ -208,6 +241,7 @@ func (q *Queries) CountActiveRunsForJob(ctx context.Context, jobID string) (int,
 	defer span.End()
 
 	var count int
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs
 		WHERE definition_id = $1 AND index_state IN `+runUnfinishedIndexStates,
@@ -263,6 +297,7 @@ func (q *Queries) ListRunsByJob(ctx context.Context, jobID string, limit, offset
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsByJob")
 	defer span.End()
 
+	// run-kinds: job. The statement names the job.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r WHERE r.definition_id = $1
 		ORDER BY r.created_at DESC LIMIT $2 OFFSET $3`
@@ -292,8 +327,9 @@ type RunListFilter struct {
 }
 
 // conditions returns the WHERE terms of the filter over runs r. project is the placeholder of the
-// project the list is of.
+// project the list is of. No pipeline run is listed, whatever the filter names.
 func (f RunListFilter) conditions(args *sqlArgs, project string) (where []string) {
+	where = append(where, "r.kind <> 'pipeline'")
 	if term := f.stateTerm(args, project); term != "" {
 		where = append(where, term)
 	}
@@ -395,6 +431,7 @@ func (q *Queries) listRuns(ctx context.Context, op, projectID string, filter Run
 	filters := filter.splitRunning()
 	pages := lo.Map(filters, func(f RunListFilter, _ int) string {
 		where := append([]string{"r.project_id = $1", liveProject("$1")}, f.conditions(&args, "$1")...)
+		// run-kinds: job, workflow, agent, external. RunListFilter.conditions leaves out a pipeline run.
 		return `SELECT ` + runSummaryColumns() + ` FROM runs r` +
 			` WHERE ` + strings.Join(where, " AND ") +
 			keysetAfter(&args, f.Cursor, "r.created_at", "r.id", newestFirst) +
@@ -435,6 +472,8 @@ func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([
 	defer span.End()
 
 	// state-ok: the open attempts are read through their own partial index, and each names its run.
+	//
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `/* action=reaper */ SELECT ` + RunColumns("r", "a.heartbeat_at") + `, r.ready_generation
 		FROM runs r
 		JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
@@ -459,6 +498,7 @@ func (q *Queries) ListDueRuns(ctx context.Context) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDueRuns")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r WHERE r.state = 'scheduled' AND r.index_state = 'scheduled' AND r.scheduled_at <= now()
 		ORDER BY r.scheduled_at LIMIT 1000`
@@ -472,6 +512,7 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListExpiredRuns")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `SELECT ` + runSelectColumns() + `
 		FROM runs r WHERE r.state = 'queued' AND r.index_state = 'active' AND r.expires_at <= now()
 		  AND ` + RunNeverStarted("r") + `
@@ -490,7 +531,7 @@ func (q *Queries) ListChildRunsScoped(ctx context.Context, scope TenantScope, pa
 	}
 	args := sqlArgs{parentRunID, projectID}
 	query := `SELECT ` + runSummaryColumns() + ` FROM runs r
-		WHERE r.parent_run_id = $1 AND r.project_id = $2 AND ` + liveProject("$2") +
+		WHERE r.parent_run_id = $1 AND r.project_id = $2 AND r.kind <> 'pipeline' AND ` + liveProject("$2") +
 		inEnvironment(&args, "r.environment_id", environmentID)
 	query += keysetAfter(&args, cursor, "r.created_at", "r.id", oldestFirst)
 	query += keysetOrder("r.created_at", "r.id", oldestFirst) + " LIMIT " + args.add(limit)
@@ -509,6 +550,7 @@ func (q *Queries) ListQueueDepthByJob(ctx context.Context) ([]QueueJobDepth, err
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListQueueDepthByJob")
 	defer span.End()
 
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 		SELECT j.id, active.runs - running.runs, j.queue_depth_alert_threshold
 		FROM jobs j
@@ -553,7 +595,7 @@ func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.Deb
 	// the debug endpoint would defeat that decision. UnmaskDLQRun is
 	// the supported path back to visibility.
 	var visibleUntil *time.Time
-	if err := q.db.QueryRow(ctx, `SELECT visible_until FROM runs WHERE id = $1`, runID).Scan(&visibleUntil); err != nil {
+	if err := q.db.QueryRow(ctx, `SELECT visible_until FROM runs WHERE id = $1 AND kind <> 'pipeline'`, runID).Scan(&visibleUntil); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrRunNotFound
 		}
@@ -612,6 +654,7 @@ func (q *Queries) ListRunLineageScoped(ctx context.Context, scope TenantScope, r
 	rootID := runID
 	for range 20 { // safety bound
 		var continuationOf *string
+		// run-kinds: job, workflow, agent, external. Only a run that is called continues in another.
 		err := q.db.QueryRow(ctx, "SELECT continued_from_run_id FROM runs WHERE id = $1", rootID).Scan(&continuationOf)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -630,8 +673,10 @@ func (q *Queries) ListRunLineageScoped(ctx context.Context, scope TenantScope, r
 	args := sqlArgs{rootID, projectID}
 	inScope := " AND " + liveProject("$2") + inEnvironment(&args, "r.environment_id", environmentID)
 	pageStart := keysetAfterRank(&args, cursor, "(r.lineage_depth, r.id)", "r.created_at", oldestFirst, func(id string) string {
+		// run-kinds: job, workflow, agent, external. The cursor names a run of the list.
 		return "SELECT c.lineage_depth, c.id FROM runs c WHERE c.id = " + id
 	})
+	// run-kinds: job, workflow, agent, external. The list leaves out a pipeline run.
 	query := `
 		WITH RECURSIVE lineage AS (
 			SELECT id FROM runs WHERE id = $1
@@ -641,7 +686,7 @@ func (q *Queries) ListRunLineageScoped(ctx context.Context, scope TenantScope, r
 		SELECT ` + runSummaryColumns() + `
 		FROM lineage l
 		JOIN runs r ON r.id = l.id
-		WHERE r.project_id = $2` + inScope + pageStart + `
+		WHERE r.project_id = $2 AND r.kind <> 'pipeline'` + inScope + pageStart + `
 		ORDER BY r.lineage_depth, r.id
 		LIMIT ` + args.add(limit)
 	return q.queryRuns(ctx, "list run lineage", query, args...)
@@ -655,7 +700,7 @@ func (q *Queries) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*d
 		return nil, nil //nolint:nilnil // No ids match no runs.
 	}
 	runs, err := q.queryRuns(ctx, "get runs by ids",
-		`SELECT `+runSelectColumns()+` FROM runs r WHERE r.id = ANY($1)`, ids)
+		`SELECT `+runSelectColumns()+` FROM runs r WHERE r.id = ANY($1) AND r.kind <> 'pipeline'`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -710,6 +755,7 @@ func (q *Queries) CreateRunIterationForActiveRun(ctx context.Context, iter *doma
 		iter.ID = domain.NewIDString()
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `
 		WITH active_run AS (
 			SELECT id FROM runs

@@ -32,14 +32,14 @@ func (s *tenantReadStore) GetJobScoped(_ context.Context, scope store.TenantScop
 	return nil, store.ErrJobNotFound
 }
 
-func (s *tenantReadStore) GetWorkflowScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.Workflow, error) {
+func (s *tenantReadStore) GetPipelineScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.Pipeline, error) {
 	s.scopes = append(s.scopes, scope)
-	return nil, store.ErrWorkflowNotFound
+	return nil, store.ErrPipelineNotFound
 }
 
-func (s *tenantReadStore) GetWorkflowRunScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.WorkflowRun, error) {
+func (s *tenantReadStore) GetPipelineRunScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.PipelineRun, error) {
 	s.scopes = append(s.scopes, scope)
-	return nil, store.ErrWorkflowRunNotFound
+	return nil, store.ErrPipelineRunNotFound
 }
 
 func (s *tenantReadStore) GetWebhookSubscriptionScoped(_ context.Context, scope store.ProjectScope, _ string) (*domain.WebhookSubscription, error) {
@@ -51,8 +51,8 @@ func readEachByID(ctx context.Context, srv *Server) {
 	_, _ = srv.tenantRun(ctx, "run-1")
 	_, _ = srv.tenantJob(ctx, "job-1")
 	_, _ = srv.projectJob(ctx, "job-1")
-	_, _ = srv.tenantWorkflow(ctx, "workflow-1")
-	_, _ = srv.tenantWorkflowRun(ctx, "workflow-run-1")
+	_, _ = srv.tenantPipeline(ctx, "pipeline-1")
+	_, _ = srv.tenantPipelineRun(ctx, "pipeline-run-1")
 	_, _ = tenantWebhookSubscription(ctx, srv.webhookSubscriptionStore(), "subscription-1")
 }
 
@@ -98,8 +98,8 @@ func TestReadsByIDCarryTheCallersScope(t *testing.T) {
 			assert.Equal(t, tc.want, ms.scopes)
 			assert.Len(t, ms.GetRunCalls(), tc.by)
 			assert.Len(t, ms.GetJobCalls(), tc.jobBy)
-			assert.Len(t, ms.GetWorkflowCalls(), tc.by)
-			assert.Len(t, ms.GetWorkflowRunCalls(), tc.by)
+			assert.Len(t, ms.GetPipelineCalls(), tc.by)
+			assert.Len(t, ms.GetPipelineRunCalls(), tc.by)
 			assert.Len(t, ms.GetWebhookSubscriptionCalls(), tc.by)
 		})
 	}
@@ -112,7 +112,7 @@ func TestDB002_HandlersDoNotReadByIDAroundTheScope(t *testing.T) {
 	t.Parallel()
 
 	// A read goes through the composed store or an area accessor of it.
-	unscoped := regexp.MustCompile(`(\.store|Store\(\))\.(GetRun|GetJob|GetWorkflow|GetWorkflowRun|GetWebhookSubscription)\(`)
+	unscoped := regexp.MustCompile(`(\.store|Store\(\))\.(GetRun|GetJob|GetPipeline|GetPipelineRun|GetWebhookSubscription)\(`)
 	allowed, err := os.ReadFile("tenant_reads.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, unscoped.FindAllString(string(allowed), -1), "the pattern no longer matches how the store is called")

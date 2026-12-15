@@ -1,11 +1,10 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	mathrand "math/rand/v2"
 	"net/http"
 	"time"
@@ -18,14 +17,12 @@ import (
 	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
 	"strait/internal/domain"
-	"strait/internal/fanout"
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
 const (
-	defaultWorkflowRetention     = 30 * 24 * time.Hour
 	defaultEventTriggerRetention = 30 * 24 * time.Hour
 	defaultDeleteBatchLimit      = 100
 )
@@ -34,15 +31,14 @@ const (
 type ReaperStore interface {
 	ListStaleRuns(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error)
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
-	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
+	ListStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error)
+	UpdatePipelineRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.PipelineRunStatus, fields map[string]any) error
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
 	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
 	ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error)
-	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	// DatabaseTime is the clock every retention window of the reaper is counted on.
@@ -63,7 +59,9 @@ type ReaperStore interface {
 	// GetJob and GetJobsByIDs read the jobs the retry decision of a stale run needs.
 	GetJob(ctx context.Context, id string) (*domain.Job, error)
 	GetJobsByIDs(ctx context.Context, system store.SystemScope, ids []string) (map[string]*domain.Job, error)
-	ListStalledWorkflowRuns(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
+	// ListRetrySettingsOfSteps reads what the pipeline steps of stale runs set about their retries.
+	ListRetrySettingsOfSteps(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]*domain.PipelineStep, error)
+	ListStalledPipelineRuns(ctx context.Context, threshold time.Duration) ([]domain.PipelineRun, error)
 	// PurgeDeadAPIKeys deletes keys that stopped working before the cutoff.
 	PurgeDeadAPIKeys(ctx context.Context, cutoff time.Time, limit int) (int64, error)
 	DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, cutoff time.Time, maxAgeDays int) (map[string]int64, error)
@@ -72,8 +70,6 @@ type ReaperStore interface {
 	StepRepairStore
 	QueueDepthMonitorStore
 	AutoRotateAPIKeysStore
-	ApprovalReminderStore
-	ApprovalNotifierStore
 }
 
 var _ ReaperStore = (*store.Queries)(nil)
@@ -100,30 +96,21 @@ type QueueDepthMonitorStore interface {
 	ListQueueDepthByJob(ctx context.Context) ([]store.QueueJobDepth, error)
 }
 
-// WorkflowCallback tells the workflow engine what the scheduler ended or resumed.
-type WorkflowCallback interface {
+// PipelineCallback tells the pipeline engine what the scheduler ended or resumed.
+type PipelineCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 	OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error
-	OnStepCompleted(ctx context.Context, workflowRunID string, stepRunID string)
-	OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string)
-	ResumeWorkflowRun(ctx context.Context, workflowRunID string) error
-	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
+	OnStepCompleted(ctx context.Context, pipelineRunID string, stepRunID string)
+	OnStepFailed(ctx context.Context, pipelineRunID string, stepRunID string)
+	ResumePipelineRun(ctx context.Context, pipelineRunID string) error
+	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
 	// OnJobRunsTerminal takes the runs a pass ended in one call, so that it can
 	// advance them in a fixed number of round trips. ctx holds the claims the
 	// pass judged, so anything written to those runs stays fenced on them. It
 	// handles every run it is given: a failure is reported, not retried run by run.
 	OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error
-	// ReconcileWorkflowRun advances a running pipeline run in place.
-	ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error
-}
-
-// ApprovalNotifierStore sends approval lifecycle notifications.
-type ApprovalNotifierStore interface {
-	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
-	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
-	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	GetWorkflowRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error)
-	ListEnabledNotificationChannelsByProjectIDs(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
+	// ReconcilePipelineRun advances a running pipeline run in place.
+	ReconcilePipelineRun(ctx context.Context, pipelineRunID string) error
 }
 
 // AdvisoryLocker attempts to acquire a PostgreSQL advisory lock.
@@ -138,12 +125,7 @@ type AdvisoryLockRunner interface {
 	RunWithAdvisoryLock(ctx context.Context, lockID int64, fn func(context.Context) error) (bool, error)
 }
 
-// ApprovalReminderStore queries the approvals past their reminder point.
-type ApprovalReminderStore interface {
-	ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.WorkflowStepApproval, error)
-}
-
-// stalledActionReconcile is the default handling of a stalled workflow run.
+// stalledActionReconcile is the default handling of a stalled pipeline run.
 const stalledActionReconcile = "reconcile"
 
 // Keys of the run columns a reaper move writes.
@@ -156,7 +138,6 @@ type Reaper struct {
 	store                      ReaperStore
 	interval                   time.Duration
 	staleThreshold             time.Duration
-	workflowRetention          time.Duration
 	eventTriggerRetention      time.Duration
 	stalledThreshold           time.Duration
 	deleteBatchLimit           int
@@ -164,13 +145,12 @@ type Reaper struct {
 	shortRetention             time.Duration
 	longRetention              time.Duration
 	retentionEnabled           bool
-	workflowCallback           WorkflowCallback
+	pipelineCallback           PipelineCallback
 	metrics                    *telemetry.Metrics
 	logger                     *slog.Logger
 	stalledAction              string
 	dlqAlertCooldown           map[string]time.Time
 	queueAlertCooldown         map[string]time.Time
-	reminderSent               map[string]time.Time
 	auditDLQReclaimBatch       int
 	auditDLQMaxAgeDays         int
 	auditDLQMaxReclaimAttempts int
@@ -197,7 +177,7 @@ func NewReaper(
 	shortRetention time.Duration,
 	longRetention time.Duration,
 	retentionEnabled bool,
-	workflowCallback WorkflowCallback,
+	pipelineCallback PipelineCallback,
 ) *Reaper {
 	if shortRetention <= 0 {
 		shortRetention = defaultShortRunRetention
@@ -209,34 +189,23 @@ func NewReaper(
 		store:                 s,
 		interval:              interval,
 		staleThreshold:        staleThreshold,
-		workflowRetention:     defaultWorkflowRetention,
 		eventTriggerRetention: defaultEventTriggerRetention,
 		stalledThreshold:      15 * time.Minute,
 		deleteBatchLimit:      defaultDeleteBatchLimit,
 		shortRetention:        shortRetention,
 		longRetention:         longRetention,
 		retentionEnabled:      retentionEnabled,
-		workflowCallback:      workflowCallback,
+		pipelineCallback:      pipelineCallback,
 		logger:                slog.Default(),
 		stalledAction:         stalledActionReconcile,
 		dlqAlertCooldown:      make(map[string]time.Time),
 		queueAlertCooldown:    make(map[string]time.Time),
-		reminderSent:          make(map[string]time.Time),
 	}
 }
 
 // WithMetrics sets the telemetry metrics for the reaper.
 func (r *Reaper) WithMetrics(m *telemetry.Metrics) *Reaper {
 	r.metrics = m
-	return r
-}
-
-// WithWorkflowRetention sets the retention period for completed workflow runs.
-// Runs older than this duration are purged by the reaper.
-func (r *Reaper) WithWorkflowRetention(d time.Duration) *Reaper {
-	if d > 0 {
-		r.workflowRetention = d
-	}
 	return r
 }
 
@@ -248,7 +217,7 @@ func (r *Reaper) WithEventTriggerRetention(d time.Duration) *Reaper {
 	return r
 }
 
-// WithDeleteBatchSize sets the number of workflow runs to delete per reaper cycle.
+// WithDeleteBatchSize sets the number of pipeline runs to delete per reaper cycle.
 func (r *Reaper) WithDeleteBatchSize(n int) *Reaper {
 	if n > 0 {
 		r.deleteBatchLimit = n
@@ -265,7 +234,7 @@ func (r *Reaper) WithStalledThreshold(d time.Duration) *Reaper {
 
 func (r *Reaper) WithStalledAction(action string) *Reaper {
 	switch action {
-	case "", "log_only", stalledActionReconcile, "fail_workflow":
+	case "", "log_only", stalledActionReconcile, "fail_pipeline":
 		if action == "" {
 			r.stalledAction = stalledActionReconcile
 		} else {
@@ -387,13 +356,13 @@ func (r *Reaper) recordDeleted(ctx context.Context, recordType string, count int
 	r.metrics.ReaperRecordsDeleted.Add(ctx, count, metric.WithAttributes(attribute.String("type", recordType)))
 }
 
-// notifyEndedRuns tells the workflow engine about the runs a pass ended.
+// notifyEndedRuns tells the pipeline engine about the runs a pass ended.
 func (r *Reaper) notifyEndedRuns(ctx context.Context, runs []*domain.JobRun) {
-	if len(runs) == 0 || r.workflowCallback == nil {
+	if len(runs) == 0 || r.pipelineCallback == nil {
 		return
 	}
-	if err := r.workflowCallback.OnJobRunsTerminal(ctx, runs); err != nil {
-		r.logger.Error("workflow callback failed", "runs", len(runs), "error", err)
+	if err := r.pipelineCallback.OnJobRunsTerminal(ctx, runs); err != nil {
+		r.logger.Error("pipeline callback failed", "runs", len(runs), "error", err)
 	}
 }
 
@@ -413,15 +382,13 @@ func (r *Reaper) recoverRuns(ctx context.Context) {
 }
 
 func (r *Reaper) repairPipelines(ctx context.Context) {
-	r.reapApprovalReminders(ctx)
 	r.reapInconsistentEventTriggers(ctx)
-	r.reapStalledWorkflows(ctx)
+	r.reapStalledPipelines(ctx)
 	r.reapOrphanedStepRuns(ctx)
 }
 
 // keepHouse holds both depth monitors, which share the cooldown pruning.
 func (r *Reaper) keepHouse(ctx context.Context) {
-	r.reapOldWorkflowRuns(ctx)
 	r.reapOldEventTriggers(ctx)
 	r.monitorDLQDepth(ctx)
 	r.monitorQueueDepth(ctx)
@@ -478,195 +445,6 @@ func (r *Reaper) deleteAged(ctx context.Context, d agedDelete) {
 	}
 }
 
-func (r *Reaper) reapOldWorkflowRuns(ctx context.Context) {
-	if r.workflowRetention <= 0 {
-		return
-	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapOldWorkflowRuns")
-	defer span.End()
-
-	r.deleteAged(ctx, agedDelete{
-		operation: "reap_old_workflow_runs", records: "workflow_runs",
-		window: r.workflowRetention, delete: r.store.DeleteWorkflowRunsFinishedBefore,
-	})
-}
-
-func (r *Reaper) reapApprovalReminders(ctx context.Context) {
-	// Clean stale entries from reminderSent once the approval has expired.
-	now := time.Now()
-	for id, expiresAt := range r.reminderSent {
-		if now.After(expiresAt) {
-			delete(r.reminderSent, id)
-		}
-	}
-
-	approvals, err := r.store.ListApprovalsPastReminderPoint(ctx)
-	if err != nil {
-		slog.Warn("failed to list approvals past reminder point", "error", err)
-		return
-	}
-	if len(approvals) == 0 {
-		return
-	}
-
-	workflowRuns, projectIDs := r.approvalReminderRuns(ctx, approvals)
-	channelsByProject := make(map[string][]domain.NotificationChannel)
-	if len(projectIDs) > 0 {
-		bulkChannels, chBulkErr := r.store.ListEnabledNotificationChannelsByProjectIDs(ctx, projectIDs)
-		if chBulkErr != nil {
-			slog.Warn("failed to bulk-list notification channels for approval reminders", "error", chBulkErr)
-		} else {
-			maps.Copy(channelsByProject, bulkChannels)
-		}
-	}
-
-	for i := range approvals {
-		approval := &approvals[i]
-		if _, sent := r.reminderSent[approval.ID]; sent {
-			continue
-		}
-		wfRun := workflowRuns[approval.WorkflowRunID]
-		if wfRun == nil {
-			continue
-		}
-		r.sendApprovalReminder(ctx, *approval, wfRun, channelsByProject, now)
-	}
-}
-
-// approvalReminderRuns reads the workflow runs of the approvals still to be
-// reminded, and the projects of those runs. A run that cannot be read is left
-// out.
-//
-//nolint:gocognit,gocyclo,cyclop,maintidx // batch load, fallback and project collection stay on one path
-func (r *Reaper) approvalReminderRuns(
-	ctx context.Context,
-	approvals []domain.WorkflowStepApproval,
-) (workflowRuns map[string]*domain.WorkflowRun, projectIDs []string) {
-	projectIDs = make([]string, 0, len(approvals))
-	seenProjectIDs := make(map[string]struct{})
-	ids := make([]string, 0, len(approvals))
-	seenRunIDs := make(map[string]struct{}, len(approvals))
-	for i := range approvals {
-		approval := &approvals[i]
-		if _, sent := r.reminderSent[approval.ID]; sent {
-			continue
-		}
-		if _, seen := seenRunIDs[approval.WorkflowRunID]; !seen {
-			seenRunIDs[approval.WorkflowRunID] = struct{}{}
-			ids = append(ids, approval.WorkflowRunID)
-		}
-	}
-	if len(ids) == 0 {
-		return map[string]*domain.WorkflowRun{}, projectIDs
-	}
-
-	loaded, err := r.store.GetWorkflowRunsByIDs(ctx, ids)
-	if err != nil {
-		slog.Warn("failed to bulk-get workflow runs for approval reminders; falling back to single reads", "error", err)
-		loaded = make(map[string]*domain.WorkflowRun, len(ids))
-		for _, id := range ids {
-			wfRun, wfErr := r.store.GetWorkflowRun(ctx, id)
-			if wfErr != nil {
-				slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", id, "error", wfErr)
-				continue
-			}
-			if wfRun == nil {
-				slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", id)
-				continue
-			}
-			loaded[id] = wfRun
-		}
-	}
-
-	if loaded == nil {
-		loaded = make(map[string]*domain.WorkflowRun)
-	}
-	workflowRuns = loaded
-	for i := range approvals {
-		approval := &approvals[i]
-		if _, sent := r.reminderSent[approval.ID]; sent {
-			continue
-		}
-		wfRun := loaded[approval.WorkflowRunID]
-		if wfRun == nil {
-			slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", approval.WorkflowRunID)
-			continue
-		}
-		if _, seen := seenProjectIDs[wfRun.ProjectID]; !seen {
-			seenProjectIDs[wfRun.ProjectID] = struct{}{}
-			projectIDs = append(projectIDs, wfRun.ProjectID)
-		}
-	}
-	return workflowRuns, projectIDs
-}
-
-// approvalReminderPayload is the body of one approval reminder.
-func approvalReminderPayload(approval domain.WorkflowStepApproval, wfRun *domain.WorkflowRun) (json.RawMessage, error) {
-	var timeRemainingSecs float64
-	if approval.ExpiresAt != nil {
-		timeRemainingSecs = time.Until(*approval.ExpiresAt).Seconds()
-	}
-	return json.Marshal(struct {
-		ApprovalID        string  `json:"approval_id"`
-		WorkflowRunID     string  `json:"workflow_run_id"`
-		WorkflowID        string  `json:"workflow_id"`
-		StepRunID         string  `json:"step_run_id"`
-		TimeRemainingSecs float64 `json:"time_remaining_secs"`
-	}{
-		ApprovalID:        approval.ID,
-		WorkflowRunID:     approval.WorkflowRunID,
-		WorkflowID:        wfRun.WorkflowID,
-		StepRunID:         approval.WorkflowStepRunID,
-		TimeRemainingSecs: timeRemainingSecs,
-	})
-}
-
-// sendApprovalReminder queues one reminder on each channel that receives the
-// run's environment and remembers the approval until it expires.
-func (r *Reaper) sendApprovalReminder(
-	ctx context.Context,
-	approval domain.WorkflowStepApproval,
-	wfRun *domain.WorkflowRun,
-	channelsByProject map[string][]domain.NotificationChannel,
-	now time.Time,
-) {
-	channels, ok := channelsByProject[wfRun.ProjectID]
-	if !ok {
-		var chErr error
-		channels, chErr = r.store.ListEnabledNotificationChannels(ctx, wfRun.ProjectID)
-		if chErr != nil {
-			slog.Warn("failed to list notification channels for approval reminder", "error", chErr)
-			return
-		}
-		channelsByProject[wfRun.ProjectID] = channels
-	}
-
-	payload, marshalErr := approvalReminderPayload(approval, wfRun)
-	if marshalErr != nil {
-		return
-	}
-
-	deliveries := lo.FilterMap(channels, func(ch domain.NotificationChannel, _ int) (domain.NotificationDelivery, bool) {
-		return domain.NotificationDelivery{
-			ChannelID: ch.ID,
-			ProjectID: wfRun.ProjectID,
-			EventType: domain.NotificationEventApprovalReminder,
-			Payload:   payload,
-		}, ch.Receives(wfRun.EnvironmentID)
-	})
-	for i, err := range fanout.Notifications(ctx, r.store, deliveries) {
-		if err != nil {
-			slog.Warn("failed to create approval reminder delivery", "channel_id", deliveries[i].ChannelID, "error", err)
-		}
-	}
-
-	if approval.ExpiresAt != nil {
-		r.reminderSent[approval.ID] = *approval.ExpiresAt
-	} else {
-		r.reminderSent[approval.ID] = now.Add(time.Hour)
-	}
-}
-
 // reapInconsistentEventTriggers finds triggers marked 'received' whose associated
 // step run or job run is still 'waiting'. This happens when the process crashes
 // between the trigger status update and the step/run completion. The 30-second
@@ -686,12 +464,12 @@ func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 	for i := range triggers {
 		trigger := &triggers[i]
 		switch trigger.SourceType {
-		case domain.EventSourceWorkflowStep:
-			if r.workflowCallback != nil {
+		case domain.EventSourcePipelineStep:
+			if r.pipelineCallback != nil {
 				// Sleep triggers use OnStepCompleted; event triggers use OnEventReceived.
 				if trigger.TriggerType == domain.TriggerTypeSleep {
-					r.workflowCallback.OnStepCompleted(ctx, trigger.WorkflowRunID, trigger.WorkflowStepRunID)
-				} else if err := r.workflowCallback.OnEventReceived(ctx, trigger); err != nil {
+					r.pipelineCallback.OnStepCompleted(ctx, trigger.PipelineRunID, trigger.PipelineStepRunID)
+				} else if err := r.pipelineCallback.OnEventReceived(ctx, trigger); err != nil {
 					slog.Error("failed to reconcile event trigger step completion", "trigger_id", trigger.ID, "error", err)
 					continue
 				}
@@ -713,50 +491,50 @@ func (r *Reaper) reapInconsistentEventTriggers(ctx context.Context) {
 }
 
 //nolint:gocognit // stalled run recovery finalizes runs and stays whole
-func (r *Reaper) reapStalledWorkflows(ctx context.Context) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStalledWorkflows")
+func (r *Reaper) reapStalledPipelines(ctx context.Context) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStalledPipelines")
 	defer span.End()
 
-	runs, err := r.store.ListStalledWorkflowRuns(ctx, r.stalledThreshold)
+	runs, err := r.store.ListStalledPipelineRuns(ctx, r.stalledThreshold)
 	if err != nil {
-		slog.Error("failed to list stalled workflow runs", "error", err)
+		slog.Error("failed to list stalled pipeline runs", "error", err)
 		return
 	}
 	for i := range runs {
 		run := &runs[i]
-		slog.Warn("detected stalled workflow run", "workflow_run_id", run.ID, "workflow_id", run.WorkflowID, "started_at", run.StartedAt, "action", r.stalledAction)
+		slog.Warn("detected stalled pipeline run", "pipeline_run_id", run.ID, "pipeline_id", run.PipelineID, "started_at", run.StartedAt, "action", r.stalledAction)
 		if r.metrics != nil {
-			r.metrics.WorkflowStalledRuns.Add(ctx, 1)
+			r.metrics.PipelineStalledRuns.Add(ctx, 1)
 		}
 		switch r.stalledAction {
-		case "fail_workflow":
-			if r.workflowCallback == nil {
-				slog.Warn("stalled workflow failure requested without callback", "workflow_run_id", run.ID)
+		case "fail_pipeline":
+			if r.pipelineCallback == nil {
+				slog.Warn("stalled pipeline failure requested without callback", "pipeline_run_id", run.ID)
 				continue
 			}
 			// The run is failed under its own project, whatever scope the reaper runs under.
 			scope, err := store.NewProjectScope(run.ProjectID)
 			if err == nil {
-				_, err = r.workflowCallback.EndRuns(ctx, scope, []string{run.ID}, domain.WorkflowRunEnd{
+				_, err = r.pipelineCallback.EndRuns(ctx, scope, []string{run.ID}, domain.PipelineRunEnd{
 					Status: domain.WfStatusFailed,
-					Error:  "failed by stalled workflow recovery policy",
-					From:   []domain.WorkflowRunStatus{run.Status},
+					Error:  "failed by stalled pipeline recovery policy",
+					From:   []domain.PipelineRunStatus{run.Status},
 				})
 			}
 			if err != nil {
-				slog.Error("failed to fail stalled workflow run", "workflow_run_id", run.ID, "error", err)
+				slog.Error("failed to fail stalled pipeline run", "pipeline_run_id", run.ID, "error", err)
 			}
 		case stalledActionReconcile:
-			if r.workflowCallback == nil {
-				slog.Warn("stalled workflow reconcile requested without callback", "workflow_run_id", run.ID)
+			if r.pipelineCallback == nil {
+				slog.Warn("stalled pipeline reconcile requested without callback", "pipeline_run_id", run.ID)
 				continue
 			}
-			// A stalled run is `running`, which ResumeWorkflowRun refuses (it
+			// A stalled run is `running`, which ResumePipelineRun refuses (it
 			// resumes a paused run), so reconcile it in place.
-			if err := r.workflowCallback.ReconcileWorkflowRun(ctx, run.ID); err != nil {
-				slog.Error("failed to reconcile stalled workflow run", "workflow_run_id", run.ID, "error", err)
+			if err := r.pipelineCallback.ReconcilePipelineRun(ctx, run.ID); err != nil {
+				slog.Error("failed to reconcile stalled pipeline run", "pipeline_run_id", run.ID, "error", err)
 			} else {
-				slog.Info("reconciled stalled workflow run", "workflow_run_id", run.ID)
+				slog.Info("reconciled stalled pipeline run", "pipeline_run_id", run.ID)
 			}
 		}
 	}
@@ -775,7 +553,6 @@ func (r *Reaper) reapOldEventTriggers(ctx context.Context) {
 	})
 }
 
-//nolint:gocognit,maintidx // lease recovery stays whole: the moves and their results are matched by index
 func (r *Reaper) reapStale(ctx context.Context) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "reaper.ReapStale")
 	defer span.End()
@@ -792,24 +569,7 @@ func (r *Reaper) reapStale(ctx context.Context) {
 		return
 	}
 
-	jobs, unread := r.staleRunJobs(ctx, runs)
-	moves := make([]store.RunMove, 0, len(runs))
-	moving := make([]*domain.JobRun, 0, len(runs))
-	var exhausted []*domain.JobRun
-	for i := range runs {
-		run := &runs[i]
-		if unread[run.JobID] {
-			continue
-		}
-		job := jobs[run.JobID]
-		if job == nil || run.Attempt >= run.AttemptBudget(job.MaxAttempts) || !job.RetryRules().Allows(domain.FailureReasonCrash) {
-			exhausted = append(exhausted, run)
-			continue
-		}
-		moves, moving = append(moves, requeueStaleMove(run, job)), append(moving, run)
-	}
-	moves = append(moves, r.crashStaleMoves(ctx, exhausted)...)
-	moving = append(moving, exhausted...)
+	moves, moving := r.judgeStaleRuns(ctx, runs)
 
 	crashpoint.Hit(crashpoint.SchedulerBeforeStaleMoves)
 	results := r.moveRuns(ctx, operation, moves)
@@ -847,11 +607,83 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	r.notifyEndedRuns(store.WithRunClaims(ctx, claims), ended)
 }
 
+// judgeStaleRuns returns the move of every stale run that can be judged in this pass, and parallel to
+// them the runs.
+func (r *Reaper) judgeStaleRuns(ctx context.Context, runs []domain.JobRun) (moves []store.RunMove, moving []*domain.JobRun) {
+	jobs, unread := r.staleRunJobs(ctx, runs)
+	steps, stepsRead := r.staleRunSteps(ctx, runs)
+	moves = make([]store.RunMove, 0, len(runs))
+	moving = make([]*domain.JobRun, 0, len(runs))
+	var exhausted []*domain.JobRun
+	endings := make(map[string]string)
+	now, clockRead := r.staleRetryClock(ctx, jobs)
+	for i := range runs {
+		run := &runs[i]
+		if unread[run.JobID] {
+			continue
+		}
+		job := jobs[run.JobID]
+		if job == nil {
+			exhausted = append(exhausted, run)
+			continue
+		}
+		rules := staleRunRules(job, steps[run.PipelineStepRunID])
+		if run.PipelineStepRunID != "" && !stepsRead || !clockRead && rules.ReadsClock() {
+			continue
+		}
+		next := rules.Next(domain.FailedAttempt{
+			Attempt: run.Attempt, MaxAttempts: run.AttemptBudget(job.MaxAttempts), Reason: domain.FailureReasonCrash,
+			Now: now, FirstStartedAt: run.FirstFailureStart(now),
+			Random: mathrand.Float64(), //nolint:gosec // retry jitter needs no cryptographic randomness
+		})
+		if !next.Retry() {
+			if next.Stop == domain.RetryStopTime {
+				endings[run.ID] = rules.TimeUpError(heartbeatLostError)
+			}
+			exhausted = append(exhausted, run)
+			continue
+		}
+		moves, moving = append(moves, requeueStaleMove(run, next.Wait, now)), append(moving, run)
+	}
+	moves = append(moves, r.crashStaleMoves(ctx, exhausted, endings)...)
+	moving = append(moving, exhausted...)
+	return moves, moving
+}
+
+// staleRunRules is the retry policy of a run of job, which step executes unless it is nil.
+func staleRunRules(job *domain.Job, step *domain.PipelineStep) domain.RetryPolicy {
+	if step == nil {
+		return job.RetryRules()
+	}
+	return job.RetryRules().ForStep(step)
+}
+
 // recordHeartbeatReclaim counts a run taken from a worker whose heartbeat stopped.
 func recordHeartbeatReclaim(ctx context.Context) {
 	if m, err := queue.Metrics(); err == nil {
 		m.HeartbeatReclaims.Add(ctx, 1)
 	}
+}
+
+// heartbeatLostError is the error of a run whose last attempt lost its heartbeat.
+const heartbeatLostError = "heartbeat lost"
+
+// staleRetryClock returns the time the retry decisions of a pass are made at. A policy with a time
+// window or a limit on the time spent needs the clock of the database; when that cannot be read,
+// ok is false and the runs under such a policy wait for the next pass.
+func (r *Reaper) staleRetryClock(ctx context.Context, jobs map[string]*domain.Job) (now time.Time, ok bool) {
+	for _, job := range jobs {
+		if job == nil || !job.RetryRules().ReadsClock() {
+			continue
+		}
+		now, err := r.store.DatabaseTime(ctx)
+		if err != nil {
+			slog.Warn("failed to read the database clock; leaving stale runs whose retry policy needs it for the next pass", "error", err)
+			return time.Now(), false
+		}
+		return now, true
+	}
+	return time.Now(), true
 }
 
 // staleRunJobs loads the jobs of runs. A job that no longer exists has no
@@ -888,6 +720,23 @@ func (r *Reaper) staleRunJobs(ctx context.Context, runs []domain.JobRun) (jobs m
 	return jobs, unread
 }
 
+// staleRunSteps loads what the pipeline steps of runs set about retries, by step run. When they cannot be
+// read, ok is false and the runs of steps wait for the next pass: the job's own delays are not theirs.
+func (r *Reaper) staleRunSteps(ctx context.Context, runs []domain.JobRun) (steps map[string]*domain.PipelineStep, ok bool) {
+	ids := lo.FilterMap(runs, func(run domain.JobRun, _ int) (string, bool) {
+		return run.PipelineStepRunID, run.PipelineStepRunID != ""
+	})
+	if len(ids) == 0 {
+		return nil, true
+	}
+	steps, err := r.store.ListRetrySettingsOfSteps(ctx, store.NewSystemScope("stale_run_reaper"), ids)
+	if err != nil {
+		slog.Warn("failed to load the pipeline steps of stale runs; leaving their runs for the next pass", "steps", len(ids), "error", err)
+		return nil, false
+	}
+	return steps, true
+}
+
 // staleRunMove is a move of a run judged stale. It is fenced on the claim this
 // pass read and on that claim's last heartbeat, so a run that moved on or
 // reported in since the read is left alone.
@@ -904,20 +753,22 @@ func staleRunMove(run *domain.JobRun, to domain.RunStateName, fields map[string]
 
 // requeueStaleMove requeues the run and sets its retry time in one write, so a
 // crash cannot leave one without the other.
-func requeueStaleMove(run *domain.JobRun, job *domain.Job) store.RunMove {
+func requeueStaleMove(run *domain.JobRun, wait time.Duration, now time.Time) store.RunMove {
 	return staleRunMove(run, domain.RunStateQueued, map[string]any{
 		"attempt":          run.Attempt + 1,
 		"started_at":       nil,
 		runFieldFinishedAt: nil,
-		"next_retry_at":    time.Now().Add(job.RetryRules().Delay(run.Attempt, mathrand.Float64())), //nolint:gosec // retry jitter needs no cryptographic randomness
+		"next_retry_at":    time.Now().Add(wait),
+		"retrying_since":   run.FirstFailureStart(now),
 		runFieldError:      "heartbeat lost; retry scheduled",
 	})
 }
 
 // crashStaleMoves ends the runs that lost their heartbeat on their last
 // attempt. A run the dead-letter cap turns away ends failed, with the overflow
-// stated in its error.
-func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []store.RunMove {
+// stated in its error. errMsgs holds, by run id, the error of a run that ends for another reason than its
+// attempts.
+func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun, errMsgs map[string]string) []store.RunMove {
 	if len(runs) == 0 {
 		return nil
 	}
@@ -936,7 +787,7 @@ func (r *Reaper) crashStaleMoves(ctx context.Context, runs []*domain.JobRun) []s
 	now := time.Now()
 	moves := make([]store.RunMove, len(runs))
 	for i, run := range runs {
-		target, errMsg := domain.RunStateDeadLetter, "heartbeat lost"
+		target, errMsg := domain.RunStateDeadLetter, cmp.Or(errMsgs[run.ID], heartbeatLostError)
 		if i < len(admitted) && !admitted[i] {
 			target, errMsg = deadletter.TurnedAway(errMsg)
 		}
@@ -1134,18 +985,18 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 
 	var jobRuns map[string]*domain.JobRun
 	var loadErr error
-	if len(orphans) > 0 && r.workflowCallback != nil {
+	if len(orphans) > 0 && r.pipelineCallback != nil {
 		ids := lo.Uniq(lo.Map(orphans, func(o store.OrphanedStepRun, _ int) string { return o.JobRunID }))
 		jobRuns, loadErr = r.store.GetRunsByIDs(ctx, ids)
 	}
 	for _, o := range orphans {
 		r.logger.Warn("reconciling orphaned step run",
 			"step_run_id", o.StepRunID,
-			"workflow_run_id", o.WorkflowRunID,
+			"pipeline_run_id", o.PipelineRunID,
 			"job_run_id", o.JobRunID,
 			"job_status", o.JobStatus,
 		)
-		if r.workflowCallback == nil {
+		if r.pipelineCallback == nil {
 			continue
 		}
 		jobRun := jobRuns[o.JobRunID]
@@ -1157,7 +1008,7 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 			r.logger.Error("failed to load job run for orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", runErr)
 			continue
 		}
-		if err := r.workflowCallback.OnJobRunTerminal(ctx, jobRun); err != nil {
+		if err := r.pipelineCallback.OnJobRunTerminal(ctx, jobRun); err != nil {
 			r.logger.Error("failed to reconcile orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", err)
 		}
 	}
@@ -1167,7 +1018,7 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 }
 
 // repairStalledRuns hands the steps of pipeline runs that stopped moving to the
-// timer driver, which retries them like any failed workflow event. A step
+// timer driver, which retries them like any failed pipeline event. A step
 // advances its run in the transaction that ends it, so this is a backstop.
 func (r *Reaper) repairStalledRuns(ctx context.Context) {
 	scheduled, err := r.store.ScheduleStepRepairs(ctx, stepRepairGrace, 100)
@@ -1224,9 +1075,9 @@ func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
 			continue
 		}
 		r.logger.Warn("restarting step that waited with no wait row",
-			"step_run_id", w.StepRunID, "workflow_run_id", w.WorkflowRunID)
-		if r.workflowCallback != nil {
-			if err := r.workflowCallback.ReconcileWorkflowRun(ctx, w.WorkflowRunID); err != nil {
+			"step_run_id", w.StepRunID, "pipeline_run_id", w.PipelineRunID)
+		if r.pipelineCallback != nil {
+			if err := r.pipelineCallback.ReconcilePipelineRun(ctx, w.PipelineRunID); err != nil {
 				r.logger.Error("failed to restart reopened step", "step_run_id", w.StepRunID, "error", err)
 			}
 		}

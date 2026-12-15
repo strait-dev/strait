@@ -73,7 +73,7 @@ func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) 
 	}
 	metadata := base.metadata.newMap(extractDependencyKey(state.payload))
 
-	return runs.NewRun(job, runs.Spec{
+	run := runs.NewRun(job, runs.Spec{
 		Run: domain.JobRun{
 			Tags:           req.Tags,
 			Payload:        state.payload,
@@ -96,7 +96,9 @@ func (s *Server) newTriggerRun(base triggerRunBase, state *triggerRequestState) 
 		TTL:         triggerTTL(req),
 		DefaultTTL:  s.defaultRunTTL(),
 		Now:         base.now,
-	}), nil
+	})
+	state.large.apply(run)
+	return run, nil
 }
 
 type immediateTriggerResult struct {
@@ -190,7 +192,7 @@ func (s *Server) holdWhileUnmet(ctx context.Context, run *domain.JobRun) (bool, 
 	}
 	run.Status = domain.RunStateWaiting
 	if s.metrics != nil {
-		s.metrics.WorkflowDependencyWaits.Add(ctx, 1)
+		s.metrics.PipelineDependencyWaits.Add(ctx, 1)
 	}
 	return true, nil
 }

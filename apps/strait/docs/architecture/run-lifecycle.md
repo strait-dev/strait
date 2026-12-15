@@ -31,6 +31,13 @@ this file covers who makes each move.
 | `waiting` | `running`, `queued`, `timed_out`, `canceled` |
 | `paused` | `queued`, `canceled`, `timed_out` |
 
+This is the table of a job run. `domain.NextRunStatesOf` gives the table of each kind:
+
+- A workflow or agent run also moves from `queued` and `waiting` to `paused`, and from `paused` to
+  `waiting`, because an operator can pause it while it waits for something.
+- A pipeline run starts `running` and is never queued: it has only `running`, `paused`, `completed`,
+  `failed`, `timed_out` and `canceled`, and moves between `running` and `paused`.
+
 A final state has no move. A finished run is never written again, so its record stays as it was.
 
 ## Replay
@@ -62,27 +69,25 @@ A run is one row in `runs`, and `runs.state` is its state.
 
 | Table | Holds |
 |---|---|
-| `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. `index_state` is `state` with `queued` and `running` folded into `active`; Postgres computes it, and the state indexes name it (see [What an index costs a run](#what-an-index-costs-a-run)). |
+| `runs` | The run: state, failure reason, attempt number, retry time, and the current claim generation. `index_state` is `state` with `queued` and `running` folded into `active`, or `pipeline_` and the state for a pipeline run; Postgres computes it, and the state indexes name it (see [What an index costs a run](#what-an-index-costs-a-run)). |
 | `run_attempts` | One row per attempt: the claim generation that opened it, its last heartbeat, the length of its lease, and its outcome. |
 | `run_slots` | One row per `running` run. Concurrency limits count these rows, and the counts of queued and of running runs start from them (see [Counting queued and running runs](#counting-queued-and-running-runs)). |
 | `run_parked` | One row per `queued` run whose job had no room for it (see [Parked runs](#parked-runs)). |
 | `run_events` | The timeline, including one `state_changed` event per move with `from`, `to`, `attempt`, `failure_reason`, and the retry time when the move set one. A claim writes its event only for a run in debug mode: `run_attempts` holds when each attempt started. |
 | `run_timeline_counts` | How many events count against the timeline's cap and how many it dropped. Claims outside debug mode and the move that ends a run are not counted. |
-| `run_chains` | One row per run that ended with a job or workflow to chain to and whose chain has not started yet (see [Job chaining](#job-chaining)). |
 | `run_child_waits` | For a run that started others: how many it has spawned or continued into, how many of its waits for children are open, and the claim generation they belong to. |
 
 A move is one statement: it changes the run only if the run is still in the state the caller
 saw, and in the same statement opens or closes the attempt, takes or frees the slot, adds the
 timeline event, and publishes `run.state_changed` to the
 [event outbox](data-and-tenancy.md#the-event-outbox). A move into a final state also cancels the
-event waits of the run and clears its retry time, and records the chain of a run that has one
-(see [Job chaining](#job-chaining)). A move into `queued` cancels the waits the run
+event waits of the run and clears its retry time. A move into `queued` cancels the waits the run
 opened for children it spawned, so an expired one cannot end a run that has resumed. A sent event
 marks its wait and queues the run in one transaction. As a backstop, the reaper queues a waiting run
 whose event arrived but never resumed it, only while the run is still on the start that opened that
 wait (`store.ResumeFromReceivedWait`). A run created while its job's dependencies are unmet is stored
 `waiting` and never started, with no wake time. The process that ends the dependency's run queues
-it after its commit (`workflow.StepCallback.OnJobRunTerminal`); a dependency-release sweep under one
+it after its commit (`pipelines.StepCallback.OnJobRunTerminal`); a dependency-release sweep under one
 leader lock repairs what that pass loses, whether the process stopped before it, the run was
 inserted after it listed, or more than 1000 older held runs hid it (`scheduler.DependencyRelease`,
 every 5 seconds, `store.ListHeldRuns`). An event wait that expires is marked `timed_out` in the
@@ -118,7 +123,7 @@ its child cannot wait for it (`runChildEndCounters`, `runChildEndLocks`, `specs/
 `max_child_runs`.
 
 Closing the waits of a run reads only the open waits of the run that moved, through the partial
-index `idx_event_triggers_job_run_waiting`, and only when the move reaches a final state or queues
+index `idx_run_waits_job_run_waiting`, and only when the move reaches a final state or queues
 a run whose counter says it still awaits children. Any other move of a run that holds tens of
 thousands of waits costs the same as a move of any other run; the statement is written so the
 planner never estimates the waits from the table's skewed per-run row counts. `end_awaited_child` is declared `ROWS 1`: its
@@ -175,11 +180,9 @@ before and what it writes now.
 
 The worker path drops two indexes of `worker_tasks`, which every task writes once and updates twice
 (`idx_worker_tasks_assignment` is served by the primary key, `idx_worker_tasks_project_worker` by the
-worker index, because a worker id is global). The workflow path drops `idx_step_runs_workflow_run_status`:
-every status filter names the workflow run, whose few step runs the unique key on `(workflow_run_id,
-step_ref)` finds, and without it finishing a step run is HOT. `idx_workflow_step_runs_workflow_step_id`
-is kept although the load never scans it: it is the index behind the foreign key to `workflow_steps`,
-and deleting a step would scan every step run without it.
+worker index, because a worker id is global). The pipeline path drops `idx_step_runs_pipeline_run_status`:
+every status filter names the pipeline run, whose few step runs the unique key on `(pipeline_run_id,
+step_ref)` finds, and without it finishing a step run is HOT.
 
 `index_state` is a stored generated column, so it cannot drift from `state`. An index on an expression
 over `state` would not do: Postgres counts it as naming `state`, and the claim is then not HOT. A
@@ -187,6 +190,25 @@ query that finds runs by state filters on both columns, `index_state` for the in
 the truth, or names in a `// state-ok:` comment the other index that finds its runs.
 [`internal/runstatelint`](../../internal/runstatelint/README.md) fails the test run for one that does
 neither.
+
+A pipeline run has values of its own (`pipeline_running`, `pipeline_paused` and so on), because no engine
+claims it and it holds no slot. So a search by `index_state` for queued, live or finished runs never
+finds one, and a pipeline statement names the `pipeline_` values, which small partial indexes serve.
+An index of `runs` must not name a column that a claim writes, such as `started_at`, in its key or its
+predicate: every claim would then write an entry in every index.
+
+### What a check costs a run
+
+Postgres reads and plans the expression of every `CHECK` and generated column again for each statement
+that writes a row, whatever the statement changes. So `runs` has one check, `runs_rules_check`, which
+calls `run_rules_hold`, and `index_state` comes from `run_index_state`. Both are plpgsql functions, which a
+session plans once. Eleven plain checks with the same rules took a sixth of the database time of a run,
+and one plain check that merged them was no cheaper. A new rule goes into `run_rules_hold`, in a migration
+that replaces the function and adds the check again, because Postgres does not look at the rows that
+exist when a function changes. Name its file `<number>_run_rules_<what>`: a test reads the last one.
+
+A statement trigger fires for a statement that changed no row, so a trigger function on the path of a
+run first looks for a row it cares for.
 
 ### Counting queued and running runs
 
@@ -210,23 +232,23 @@ A count still checks the state of each slot's run and does not count slots alone
 fault takes a run off a limit at worst and never makes a count wrong. Both halves are read by one
 statement, so a run claimed between them is not counted twice or missed.
 
-### Worker and workflow paths
+### Worker and pipeline paths
 
 The same harness runs a job answered by a gRPC worker (`WRITES_PATH=worker`) and a three-step linear
-workflow of job steps (`WRITES_PATH=workflow`, one run is one workflow run), at 50 and 15 starts per
-second. Counts are per run, and per workflow run for the third; the earlier value is first.
+pipeline of job steps (`WRITES_PATH=pipeline`, one run is one pipeline run), at 50 and 15 starts per
+second. Counts are per run, and per pipeline run for the third; the earlier value is first.
 
 | Path | Transactions | Rows | WAL bytes | Index entries |
 |---|---|---|---|---|
 | Plain HTTP | 17.7 then 17.5 | 30.6 then 30.5 | 15.8 KiB then 15.1 KiB | 72.3 then 64.2 |
 | Worker | 24.2 then 24.3 | 35.3 then 35.3 | 19.2 KiB then 17.8 KiB | 90.4 then 76.1 |
-| Workflow, 3 steps | 112 then 113 | 139 then 139 | 66.1 KiB then 63.0 KiB | 296.8 then 268.0 |
+| Pipeline, 3 steps | 112 then 113 | 139 then 139 | 66.1 KiB then 63.0 KiB | 296.8 then 268.0 |
 
 The worker path adds `worker_tasks` (1 insert and 2 non-HOT updates: the result is stored, then the task
 is finished) and about 6 more transactions per run than the plain path for the task and its result.
-The workflow path adds per step a `workflow_step_runs` row (1 insert and 3.6 updates: the start claim, the
+The pipeline path adds per step a `pipeline_step_runs` row (1 insert and 3.6 updates: the start claim, the
 move to running, the dependency count of a dependent, and the finish), three progression tables
-(`workflow_progression_events`, `_claims`, `_processed`: one insert each, and the claim deleted) and 7
+(`pipeline_progression_events`, `_claims`, `_processed`: one insert each, and the claim deleted) and 7
 outbox events in place of 3. The outbox and the Record dominate the WAL on every path, and the relay and
 the chain allocation own them.
 
@@ -410,7 +432,7 @@ endpoint is not interrupted; its answer is recorded as a late result.
 
 | Timeout | Set by | Counts | When it passes |
 |---|---|---|---|
-| Attempt timeout | The job's `timeout_secs`, or the endpoint override; a trigger's `timeout_secs` (up to 86400 and no longer than the run timeout) or a workflow step with its own timeout replaces it, stored as `runs.timeout_secs_override`. With `ADAPTIVE_TIMEOUT_ENABLED`, an HTTP call gets 1.5 times the job's recent p95 when that is longer, unless the trigger set the timeout. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
+| Attempt timeout | The job's `timeout_secs`, or the endpoint override; a trigger's `timeout_secs` (up to 86400 and no longer than the run timeout) or a pipeline step with its own timeout replaces it, stored as `runs.timeout_secs_override`. With `ADAPTIVE_TIMEOUT_ENABLED`, an HTTP call gets 1.5 times the job's recent p95 when that is longer, unless the trigger set the timeout. | One call to customer code. The fallback call gets its own. | The attempt fails with `job_error` and is retried while attempts are left; the last one ends the run `dead_letter`. |
 | Run timeout | The job's `run_timeout_secs`, or the trigger's. Zero means none; the most is 30 days. | The whole run, retries and waits included, from the time it is due. Stored as `runs.deadline_at`; a reschedule moves it. | The run ends `timed_out`, with no further attempt. |
 | Start deadline | The trigger's `ttl_secs` (`runs.expires_at`); a trigger without one gets the job's attempt timeout plus 60 seconds. | The wait for the first start only, from the moment the run is queued. | The run ends `expired`. |
 
@@ -420,9 +442,19 @@ resume, or a wake of a started run is limited by the run timeout alone.
 
 The claim passes over a run past either deadline, so one that the timer leader or the reaper has
 not reached yet starts no call. The executor bounds each call by what is left of the run timeout, and a worker
-task's `timeout_secs` is the time that leaves: whole seconds, rounded up. A run that ends
-`timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
-`400`. A job chained on the failure is not a descendant.
+task's `timeout_secs` is the time that leaves: whole seconds, rounded up. The end of that time leaves with
+the call, as `Strait-Deadline` or the `deadline` of an assignment, on the clock of the database. Every
+claim reads that clock (`JobRun.Clock`), so an executor whose clock is off judges a deadline as
+the database does. The executor looks again right before the call, and a run past its deadline then ends
+`timed_out` with nothing sent. The reads one run makes for itself (its variables and checkpoint) end at
+the deadline too. A read that other runs share does not, because the deadline of one run must not fail it for
+the others.
+
+A spawned child gets the earlier of its own deadline and its parent's, in the statement that creates it
+(`runInsertChildDeadline`), and a reschedule keeps it there. A continuation has only its own.
+
+A run that ends `timed_out` cancels its unfinished descendants, and cannot spawn another child: `spawn` answers
+`400`.
 
 An answer that arrives for a `canceled` or `timed_out` run changes nothing. It is kept in
 `run_attempts.late_result`, and the timeline gets a `late_result` event. This includes a worker
@@ -439,7 +471,7 @@ The database enforces both, and `code_changed` is allowed on `dead_letter` only.
 | `unreachable` | The target could not be reached, or no worker was available. | Yes |
 | `crash` | The attempt's heartbeat was lost, or a worker reported the task abandoned. | Yes |
 | `system_error` | Strait could not run the attempt. | See below |
-| `non_retryable` | The target answered with a `3xx` or another `4xx`, the outbound address guard refused it, or a `block` cost budget stopped it. | Never |
+| `non_retryable` | The customer's code declared an error that is not retried, the target answered with a `3xx` or another `4xx`, the outbound address guard refused it, or a `block` cost budget stopped it. | Never |
 | `code_changed` | The code a waiting run would resume no longer matches. No path records it today. | Never |
 
 `failure_reason` is also the label on `strait_dispatch_attempts_total`, a filter on
@@ -451,16 +483,30 @@ A run carries its own attempt budget, `max_attempts`, set when it is created: th
 job-step's retry policy, the `max_attempts` of the trigger, or the job's. Editing the job does not
 change it.
 
+`RetryPolicy.Next` in `internal/domain` decides. It is a pure function: the caller gives it the attempt,
+the reason, the clock of the database and a random number. The executor and the reaper both use it, and the write
+that ends the attempt carries its answer.
+
 1. An attempt that fails with a reason that allows a retry, with attempts left, goes back to
-   `queued` with its next attempt number and a retry time. The run records no failure reason yet.
-2. Otherwise the run ends `dead_letter` with the reason. This includes a last attempt that timed
+   `queued` with its next attempt number and a retry time. The run records no failure reason yet. A retry due
+   outside the policy's `window_cron` gets the time the window opens. `runs.retrying_since` keeps
+   the start of the first attempt that failed; when the next attempt would start more than
+   `give_up_after_secs` after it, there is none.
+2. An attempt that fails with a declared error (`domain.DeclaredError`) follows what the error says, not the status
+   of the answer. One that is not retried ends the run `failed` with `non_retryable`, and is
+   no dead letter. `runs.declared_error` holds the error next to its text, and the next write of `error`
+   without one clears it.
+3. Otherwise the run ends `dead_letter` with the reason. This includes a last attempt that timed
    out, a lost heartbeat on the last attempt (`crash`), and a job whose poison pill threshold
    is reached.
-3. A platform failure (`system_error`) ends the run `dead_letter` without spending another
+4. A platform failure (`system_error`) ends the run `dead_letter` without spending another
    attempt: a missing job, a permanent dispatch setup error, or too many snoozes
    (`MAX_SNOOZE_COUNT`). A setup error that may pass is snoozed instead.
-4. The SDK `fail` call, and a worker result handled with no executor attached, end the run
+5. The SDK `fail` call, and a worker result handled with no executor attached, end the run
    `failed` with `job_error`.
+
+A lost worker's run is usually requeued in SQL (`requeueLostWorkerRunsSQL`), which cannot judge a window or a time
+limit. A run whose policy has one waits for the reaper.
 
 ### Dead-letter cap
 
@@ -501,35 +547,13 @@ Strait derives keys for its own triggers: `schedule:<schedule_id>:<scheduled_tim
 schedule fire, `event:<event_id>:<subscription_id>` for an event, `debounce:<pending_id>` and
 `batch:...` for buffered triggers. The model of the claim is in `specs/triggers`.
 
-## Job chaining
+## One job after another
 
-A job can name a job or a workflow to start when its run completes, or when it ends `failed`,
-`timed_out` or `dead_letter`. The executor chains the runs it ends itself
-(`worker.OnCompleteTrigger`). Runs ended by the API (a report through the SDK) or by the scheduler
-chain through `worker.ChainingCallback`, which wraps the step callback of those two. The executor
-must not be given the wrapped callback.
-
-Both create what they chain through `runs.Chain`: the job check, the quotas, the rate limit, the
-daily cost budget, the dead-letter cap and the version pin of a trigger, under the key
-`chain:<run_id>` for each target. The lineage depth limit of the project is checked before either
-target. A chained workflow run carries its depth in the tag `strait_lineage_depth`, which a step's
-run is measured by, so a loop through workflows ends too.
-
-A run's end is committed first and the chain starts after it, so the move that ends a run also
-writes the chain down. When the run ends in `completed` with a success target, or in `failed`,
-`timed_out` or `dead_letter` with a failure target, the same statement inserts a row in `run_chains`
-(`runChainEffect`, `internal/store/run_chains.go`). The process that ended the run starts the chain
-at once and deletes the row (`OnCompleteTrigger.finish`). A process that dies in between leaves the
-row, and `scheduler.ChainRelay` starts the chain of every row older than its grace through
-`ChainingCallback.ChainRun`, under the leader lock of the `chain_relay` loop. The key
-`chain:<run_id>` makes a second start of the same end start nothing, so the inline start and the
-relay cannot both create a run: a chained job claims the key in the transaction that inserts the
-run, and a chained workflow run is refused by a unique index on its source run
-(`idx_workflow_runs_chain_source`) when a start that stalled past the relay's grace meets the
-relay's start. A start the engine refuses for good (a limit, a missing target, a
-project that does not accept runs) deletes the row without a chained run. Any other failure retries
-with a backoff and, after ten attempts, leaves the row with `failed_at` set. Retention and the
-project purge delete the rows with the run. Model: `specs/job-chain`.
+A job names nothing to start at its end, so the move that ends a run writes nothing about what
+follows. One job after another is a pipeline of two steps (see [Pipeline steps](#pipeline-steps)):
+the second step depends on the first, and its payload takes values from `parent_outputs`. A job for
+the failure of another is a step with a `step_status` condition behind a step whose `on_failure` is
+`continue`.
 
 ## Debounce and batch
 
@@ -544,15 +568,14 @@ one run holding them in one transaction.
 
 ## Pipeline steps
 
-`internal/workflow` maps the end of a job run onto its step: `completed` completes the step and
+`internal/pipelines` maps the end of a job run onto its step: `completed` completes the step and
 keeps the result, `canceled` cancels it, and `failed`, `dead_letter`, `timed_out`, and
 `expired` fail it with the run's error.
 
 ## Changing it
 
-A new state, move, or reason changes `internal/domain`, the `CHECK` constraints in
-`migrations/000004_runs.up.sql`, the state names written in the triggers and functions of that
-file and `000003_jobs.up.sql`, the statements in `internal/store` and `internal/queue` that name
+A new state, move, or reason changes `internal/domain`, the function `run_rules_hold`
+(see [What a check costs a run](#what-a-check-costs-a-run)), the state names written in the triggers and functions of
+`migrations/000004_runs.up.sql` and `000003_jobs.up.sql`, the statements in `internal/store` and `internal/queue` that name
 states, the model in `specs/runs`, and this file.
-`internal/store/run_state_check_integration_test.go` compares the constraints with the domain
-lists.
+`internal/store/run_kind_checks_integration_test.go` tries the values of the domain against the table.

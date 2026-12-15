@@ -21,7 +21,7 @@ and dispatched by `internal/worker`.
   `Job()`, `Retention.Jobs` gives one per delete, and `CanaryJob` wraps the canary evaluator.
 - Options: `WithJobs` adds jobs; a job with no pass does not start. `New` builds the jobs every
   engine runs (the reaper's three, index maintainer, debounce, batch, stats) and `cmd/strait` adds the
-  rest. `WithTimers` (the timer leader of `internal/workflow`) and `WithSLOEvaluator` have loops of
+  rest. `WithTimers` (the timer leader of `internal/pipelines`) and `WithSLOEvaluator` have loops of
   their own, as the schedule leader and `DelayedPoller` do, because they also wake between ticks.
 - `WithDueRunLeader(sessionURL)` lets `DelayedPoller` lead. Without it, it releases only runs that
   are overdue by an interval.
@@ -30,7 +30,7 @@ and dispatched by `internal/worker`.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
   both; a nil locker runs the loop unlocked, which only tests do.
 - `Singletons()` (`singletons.go`): the registry of every loop that runs on one process at a time, also
-  the outbox relay and the timer leader, whose code is in `events` and `workflow`. Each entry has the
+  the outbox relay and the timer leader, whose code is in `events` and `pipelines`. Each entry has the
   name, lock id, owner module, the component of `cmd/strait` that starts it, its modes, and its bound:
   the longest it goes without a holder after the holder's process is killed.
   `Singleton.FailsOverInTarget` tells the loops that another process leads within `FailoverTarget` (45 s)
@@ -50,7 +50,7 @@ ticks, and the order of the passes in each reaper job.
   fakes that grant or refuse the lock.
 - The per-loop store interfaces: the adapter in production is `store.Queries`; unit tests use
   fakes, integration tests the real store.
-- `WorkflowCallback` and `WorkflowTrigger`: implemented by `internal/workflow`, so the scheduler
+- `PipelineCallback` and `PipelineTrigger`: implemented by `internal/pipelines`, so the scheduler
   does not import the engine.
 - `ProjectPurger`, `ConnectionPurger`, `ProjectDeleteNotifier`, `RecordRetention`: retention's
   seams, wired in `cmd/strait`.
@@ -85,7 +85,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    time, claims each fire's idempotency key, admits against the project run quota, and writes the
    job runs. `CRON_FIRE_WORKERS` workers each own a shard of projects so two never contend for one
    project's admission lock ([specs/cron-shards](../../specs/cron-shards/README.md),
-   [specs/schedules](../../specs/schedules/README.md)). Workflow schedules start their runs after the
+   [specs/schedules](../../specs/schedules/README.md)). Pipeline schedules start their runs after the
    batch commits; the starts and the fire transactions of all workers share `CRON_FIRE_WORKERS` slots, so
    cron never holds more background connections than that. A leader holds the lock for one 30 s term
    and asks again.
@@ -94,8 +94,8 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    `crash` once their attempts are spent, using batched run moves; expired runs end; stuck webhook
    deliveries are reset; API keys due are rotated (`api_key_rotation.go`): the mark and its audit event are one transaction, and a rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). Stale detection runs on shorter scan ticks than
    the rest so a lost run is found within a quarter of the stale threshold. `pipeline_repair`
-   handles approval reminders, stalled pipelines, orphaned step runs and received events a step
-   missed; approval reminder workflow runs and orphaned step job runs are read in one batch per
+   handles stalled pipelines, orphaned step runs and received events a step
+   missed; orphaned step job runs and waiting step reopens are read in one batch per
    pass, with single reads as the fallback when a batch read fails.
    `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
    reports job queue depth.
@@ -103,11 +103,11 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
    gates that opened. It is the repair for a crash between a run's row and its event.
    It takes no lock and runs on every engine, as the canary evaluator and the backpressure sampler do.
-5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `ChainRelay` starts
-   chained jobs whose pending row was never started, `DebouncePoller` and `BatchFlusher` fire
+5. **Sweeps.** `DependencyRelease` queues runs held on job dependencies, `DebouncePoller` and `BatchFlusher` fire
    buffered triggers, `DelayedPoller` releases scheduled runs, retries and
    snoozes whose time came, and `PriorityPromoter` raises the priority of old queued runs so they
-   are not starved.
+   are not starved. `BigValueSweep` deletes the objects of large values that nothing refers to any more, with
+   the metrics and the alerts of a backlog; it runs only with object storage.
 6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
    that take one project at a time, and a ninth that trims the Record when `internal/record` gives
    one: finished runs past each project's retention, capped by the
@@ -156,6 +156,8 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
   pages a pass. A batch that cannot flush (its project is over a limit, or its write failed) is
   put off until the next pass, so it never takes another batch's place in a page. The batches of a
   disabled job are not listed; they wait for the job or the 24 hour sweep.
+- A stale run is retried by the job's `RetryPolicy`, as an executor would. A policy with a window or a time limit is judged
+  on the database clock, and its runs wait for the next pass when that cannot be read.
 - A job that cannot be read leaves its stale runs for the next pass: ending them could end a run
   with attempts left.
 - A trigger dropped for good publishes `trigger.rejected` in the transaction that decides it: a
@@ -183,7 +185,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
   `SchedulerBeforeFireCommit`, `SchedulerBeforeStaleMoves` and `SchedulerAfterStaleMoves`
   (`schedules_crash_test.go`, `run_batch_test.go`, `kill_matrix_jobs_test.go`).
 - Specs: `schedules`, `cron-shards`, `leader-failover`, `lock-sessions`, `activation`, `depwait`,
-  `dependency-release`, `job-chain`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
+  `dependency-release`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
   in `runs`, `claim` and `lockorder`.
 - Scenario prefixes: `TRIG` for schedules and triggers, `RUNS` and `DUR` for recovery.
 

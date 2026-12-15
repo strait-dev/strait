@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -53,7 +54,7 @@ type PipelineSpec struct {
 	MaxAttempts int
 }
 
-// Pipeline is a pipeline the harness created: a workflow with one job per job
+// Pipeline is a pipeline the harness created: a pipeline with one job per job
 // step.
 type Pipeline struct {
 	ID string
@@ -99,7 +100,7 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 	}
 	if spec.Approval {
 		steps = append(steps, map[string]any{
-			bodyStepRef: StepApprove, "step_type": string(domain.WorkflowStepTypeApproval), bodyDependsOn: []string{StepBranchTaken},
+			bodyStepRef: StepApprove, "step_type": string(domain.PipelineStepTypeApproval), bodyDependsOn: []string{StepBranchTaken},
 			"approval_approvers": []string{PipelineApprover}, "approval_timeout_secs": 3600,
 		})
 		finishDeps = []string{StepApprove}
@@ -115,7 +116,7 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/workflows/", "", body, &out)
+	status, err := s.post(ctx, "/v1/pipelines/", "", body, &out)
 	if err != nil {
 		return Pipeline{}, fmt.Errorf("create pipeline %s: %w", spec.Name, err)
 	}
@@ -138,6 +139,16 @@ func (s *Stack) ensureProject(ctx context.Context) error {
 	if err := store.New(s.DB).CreateProject(ctx, project); err != nil {
 		return fmt.Errorf("create project %s: %w", s.projectID, err)
 	}
+	// An approval is answered by a member whose role may approve.
+	if _, err := s.DB.Exec(ctx, `
+		WITH approvers AS (
+			INSERT INTO project_roles (id, project_id, name, permissions) VALUES ($1::uuid, $1, 'crash approvers', ARRAY[$3::text])
+			ON CONFLICT DO NOTHING RETURNING id
+		)
+		INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $1, $2, id FROM approvers`,
+		s.projectID, PipelineApprover, domain.ScopePipelinesWrite); err != nil {
+		return fmt.Errorf("add the approver to project %s: %w", s.projectID, err)
+	}
 	return nil
 }
 
@@ -153,7 +164,7 @@ func (s *Stack) TriggerPipeline(ctx context.Context, pipelineID, key string) (st
 		var out struct {
 			ID string `json:"id"`
 		}
-		status, err := s.post(ctx, "/v1/workflows/"+pipelineID+"/trigger", key, body, &out)
+		status, err := s.post(ctx, "/v1/pipelines/"+pipelineID+"/trigger", key, body, &out)
 		return out.ID, status, err
 	})
 }
@@ -161,7 +172,7 @@ func (s *Stack) TriggerPipeline(ctx context.Context, pipelineID, key string) (st
 // ApproveStep approves the approval step of one pipeline run as
 // PipelineApprover. It makes one call and does not retry.
 func (s *Stack) ApproveStep(ctx context.Context, pipelineRunID, stepRef string) error {
-	status, err := s.postAs(ctx, "/v1/workflow-runs/"+pipelineRunID+"/steps/"+stepRef+"/approve", "", PipelineApprover, map[string]any{}, nil)
+	status, err := s.postAs(ctx, "/v1/pipeline-runs/"+pipelineRunID+"/steps/"+stepRef+"/approve", "", PipelineApprover, map[string]any{}, nil)
 	if err != nil {
 		return fmt.Errorf("approve %s of pipeline run %s: %w", stepRef, pipelineRunID, err)
 	}
@@ -238,12 +249,12 @@ func (a *Approver) Stop() (approved, calls int) {
 
 func (s *Stack) waitingApprovals(ctx context.Context) ([]string, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT sr.workflow_run_id
-		FROM workflow_step_runs sr
-		JOIN workflow_runs wr ON wr.id = sr.workflow_run_id
-		JOIN workflow_step_approvals a ON a.workflow_step_run_id = sr.id
-		WHERE wr.project_id = $1 AND sr.step_ref = $2 AND sr.status = $3 AND a.status = $4`,
-		s.projectID, StepApprove, string(domain.StepWaiting), string(domain.ApprovalStatusPending))
+		SELECT sr.pipeline_run_id
+		FROM pipeline_step_runs sr
+		JOIN runs wr ON wr.id = sr.pipeline_run_id
+		JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
+		WHERE wr.project_id = $1 AND sr.step_ref = $2 AND sr.status = $3 AND a.state = $4`,
+		s.projectID, StepApprove, string(domain.StepWaiting), approvals.StatePending)
 	if err != nil {
 		return nil, fmt.Errorf("read waiting approvals: %w", err)
 	}
@@ -287,9 +298,9 @@ type StepRunState struct {
 type PipelineRunState struct {
 	ID         string
 	TriggerKey string
-	Status     domain.WorkflowRunStatus
+	Status     domain.PipelineRunStatus
 	Error      string
-	// ExpectsApproval is true when the run's workflow has an approval step.
+	// ExpectsApproval is true when the run's pipeline has an approval step.
 	ExpectsApproval bool
 	// Steps maps step ref to its step run.
 	Steps map[string]StepRunState
@@ -301,10 +312,11 @@ type PipelineRunState struct {
 //nolint:maintidx // crash harness: one scenario read top to bottom, proved only by the kill suite
 func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	rows, err := s.DB.Query(ctx, `
-		SELECT wr.id, wr.status, COALESCE(wr.payload->>'`+pipelineKeyField+`', ''), COALESCE(wr.error, ''),
-		       EXISTS (SELECT 1 FROM workflow_steps ws WHERE ws.workflow_id = wr.workflow_id AND ws.step_type = $2)
-		FROM workflow_runs wr
-		WHERE wr.project_id = $1`, s.projectID, string(domain.WorkflowStepTypeApproval))
+		SELECT wr.id, wr.state, COALESCE(wr.payload->>'`+pipelineKeyField+`', ''), COALESCE(wr.error, ''),
+		       EXISTS (SELECT 1 FROM pipeline_versions v, jsonb_array_elements(v.definition -> 'steps') s(step)
+		               WHERE v.pipeline_id = wr.definition_id AND v.version = wr.job_version AND s.step ->> 'step_type' = $2)
+		FROM runs wr
+		WHERE wr.kind = 'pipeline' AND wr.project_id = $1`, s.projectID, string(domain.PipelineStepTypeApproval))
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline runs: %w", err)
 	}
@@ -317,7 +329,7 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 			rows.Close()
 			return nil, fmt.Errorf("scan pipeline run: %w", err)
 		}
-		r.Status = domain.WorkflowRunStatus(status)
+		r.Status = domain.PipelineRunStatus(status)
 		r.Steps = make(map[string]StepRunState)
 		byID[r.ID] = &r
 		order = append(order, r.ID)
@@ -328,14 +340,14 @@ func (s *Stack) PipelineRuns(ctx context.Context) ([]PipelineRunState, error) {
 	}
 
 	srows, err := s.DB.Query(ctx, `
-		SELECT sr.id, sr.workflow_run_id, sr.step_ref, sr.status, COALESCE(sr.job_run_id::text, ''),
+		SELECT sr.id, sr.pipeline_run_id, sr.step_ref, sr.status, COALESCE(sr.job_run_id::text, ''),
 		       COALESCE(rs.state, ''), COALESCE(rs.attempt, 0),
-		       (SELECT count(*) FROM runs j WHERE j.project_id = $1 AND j.workflow_step_run_id = sr.id),
-		       COALESCE(a.status, ''), COALESCE(sr.output::text, ''), COALESCE(sr.error, '')
-		FROM workflow_step_runs sr
-		JOIN workflow_runs wr ON wr.id = sr.workflow_run_id
+		       (SELECT count(*) FROM runs j WHERE j.project_id = $1 AND j.pipeline_step_run_id = sr.id AND j.kind <> 'pipeline'),
+		       COALESCE(a.state, ''), COALESCE(sr.output::text, ''), COALESCE(sr.error, '')
+		FROM pipeline_step_runs sr
+		JOIN runs wr ON wr.id = sr.pipeline_run_id
 		LEFT JOIN runs rs ON rs.id = sr.job_run_id
-		LEFT JOIN workflow_step_approvals a ON a.workflow_step_run_id = sr.id
+		LEFT JOIN approvals a ON a.project_id = $1 AND a.run_id = wr.id AND a.pipeline_step_run_id = sr.id
 		WHERE wr.project_id = $1`, s.projectID)
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline step runs: %w", err)
@@ -388,7 +400,7 @@ type PipelineReport struct {
 	// Finished is how many pipeline runs reached a terminal state.
 	Finished int
 	// ByStatus counts pipeline runs per state.
-	ByStatus map[domain.WorkflowRunStatus]int
+	ByStatus map[domain.PipelineRunStatus]int
 	// Missing lists accepted pipeline run IDs that have no row.
 	Missing []string
 	// NotFinished lists pipeline runs that never reached a terminal state.
@@ -519,7 +531,7 @@ func (s *Stack) checkPipelines(pipes []PipelineRunState, accepted map[string]str
 	rep := PipelineReport{
 		Accepted:           len(accepted),
 		Created:            len(pipes),
-		ByStatus:           make(map[domain.WorkflowRunStatus]int),
+		ByStatus:           make(map[domain.PipelineRunStatus]int),
 		DuplicateTriggers:  make(map[string]int),
 		RepeatedStepStarts: make(map[string]int),
 	}
@@ -621,7 +633,7 @@ func wrongSteps(p PipelineRunState) string {
 	}
 	st, ok := p.Steps[StepApprove]
 	switch {
-	case ok && (st.Status != domain.StepCompleted || st.Approval != string(domain.ApprovalStatusApproved)):
+	case ok && (st.Status != domain.StepCompleted || st.Approval != approvals.StateApproved):
 		wrong = append(wrong, fmt.Sprintf("%s=%s approval=%s", StepApprove, st.Status, st.Approval))
 	case !ok && p.ExpectsApproval:
 		wrong = append(wrong, StepApprove+" has no step run, but the pipeline has an approval step")

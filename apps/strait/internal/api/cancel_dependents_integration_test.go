@@ -16,7 +16,7 @@ import (
 )
 
 // runOfNewJob creates a run, in state and under parent, of a job of its own.
-func (f *reopenFixture) runOfNewJob(t *testing.T, state domain.RunStateName, parent *domain.JobRun) *domain.JobRun {
+func (f *pipelineRouteFixture) runOfNewJob(t *testing.T, state domain.RunStateName, parent *domain.JobRun) *domain.JobRun {
 	t.Helper()
 	ctx := context.Background()
 	job := testutil.MustCreateJob(t, ctx, f.q, &testutil.JobOpts{ProjectID: &f.project})
@@ -30,7 +30,7 @@ func (f *reopenFixture) runOfNewJob(t *testing.T, state domain.RunStateName, par
 
 // waitingOn creates a waiting run of a new job that depends on the job of on
 // under condition.
-func (f *reopenFixture) waitingOn(t *testing.T, on *domain.JobRun, condition string) *domain.JobRun {
+func (f *pipelineRouteFixture) waitingOn(t *testing.T, on *domain.JobRun, condition string) *domain.JobRun {
 	t.Helper()
 	run := f.runOfNewJob(t, domain.RunStateWaiting, nil)
 	require.NoError(t, f.q.CreateJobDependency(context.Background(),
@@ -38,7 +38,7 @@ func (f *reopenFixture) waitingOn(t *testing.T, on *domain.JobRun, condition str
 	return run
 }
 
-func (f *reopenFixture) assertState(t *testing.T, run *domain.JobRun, want domain.RunStateName, msg string) {
+func (f *pipelineRouteFixture) assertState(t *testing.T, run *domain.JobRun, want domain.RunStateName, msg string) {
 	t.Helper()
 	got, err := f.q.GetRun(context.Background(), run.ID)
 	require.NoError(t, err)
@@ -46,11 +46,11 @@ func (f *reopenFixture) assertState(t *testing.T, run *domain.JobRun, want domai
 }
 
 func TestIntegration_CancelReleasesJobDependents(t *testing.T) {
-	cancelOne := func(f *reopenFixture, runID string) *http.Request {
+	cancelOne := func(f *pipelineRouteFixture, runID string) *http.Request {
 		return authedProjectRequest(http.MethodDelete, "/v1/runs/"+runID, "", f.project)
 	}
 	routes := append(bulkCancelRoutes()[:1:1], bulkCancelRoute{name: "of one run", request: cancelOne})
-	serve := func(t *testing.T, f *reopenFixture, request *http.Request) {
+	serve := func(t *testing.T, f *pipelineRouteFixture, request *http.Request) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		f.srv.ServeHTTP(w, request)
@@ -59,7 +59,7 @@ func TestIntegration_CancelReleasesJobDependents(t *testing.T) {
 
 	for _, route := range routes {
 		t.Run("PIPE-239 a cancel "+route.name+" releases what waits for any end of the run", func(t *testing.T) {
-			f := newReopenFixture(t)
+			f := newPipelineRouteFixture(t)
 			run := f.runOfNewJob(t, domain.RunStateQueued, nil)
 			released, held := f.waitingOn(t, run, "any"), f.waitingOn(t, run, "completed")
 
@@ -71,7 +71,7 @@ func TestIntegration_CancelReleasesJobDependents(t *testing.T) {
 		})
 
 		t.Run("PIPE-240 a cancel "+route.name+" releases what waits for any end of a child run", func(t *testing.T) {
-			f := newReopenFixture(t)
+			f := newPipelineRouteFixture(t)
 			run := f.runOfNewJob(t, domain.RunStateQueued, nil)
 			child := f.runOfNewJob(t, domain.RunStateQueued, run)
 			released, held := f.waitingOn(t, child, "any"), f.waitingOn(t, child, "failed")
@@ -85,7 +85,7 @@ func TestIntegration_CancelReleasesJobDependents(t *testing.T) {
 	}
 
 	t.Run("PIPE-241 a cancel of one run releases what waits for any end of a grandchild run", func(t *testing.T) {
-		f := newReopenFixture(t)
+		f := newPipelineRouteFixture(t)
 		run := f.runOfNewJob(t, domain.RunStateQueued, nil)
 		child := f.runOfNewJob(t, domain.RunStateQueued, run)
 		grandchild := f.runOfNewJob(t, domain.RunStateQueued, child)

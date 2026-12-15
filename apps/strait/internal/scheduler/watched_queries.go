@@ -20,6 +20,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 	return []WatchedQuery{
 		{
 			Name: "ClaimCandidates",
+			// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 			SQL: `SELECT r.id FROM runs r
 				JOIN jobs j ON j.id = r.definition_id
 				WHERE r.state = ` + queued + ` AND r.index_state = 'active'
@@ -31,6 +32,8 @@ func DefaultWatchedQueries() []WatchedQuery {
 			Name: "StaleRuns",
 			// state-ok: the open attempts are read through their own partial index, and each names
 			// its run.
+			//
+			// run-kinds: job, workflow, agent, external. A pipeline run has no attempt.
 			SQL: `SELECT r.id FROM runs r
 				JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
 				WHERE r.state = 'running' AND a.heartbeat_at < now() - a.lease_duration
@@ -39,6 +42,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 		},
 		{
 			Name: "DueRetries",
+			// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 			SQL: `SELECT id FROM runs
 				WHERE state = ` + queued + ` AND index_state = 'active' AND next_retry_at <= now()
 				ORDER BY next_retry_at, id
@@ -46,6 +50,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 		},
 		{
 			Name: "DueSnoozes",
+			// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 			SQL: `SELECT id FROM runs
 				WHERE state = 'waiting' AND index_state = 'waiting' AND next_retry_at <= now()
 				ORDER BY next_retry_at, id
@@ -53,6 +58,7 @@ func DefaultWatchedQueries() []WatchedQuery {
 		},
 		{
 			Name: "DLQAgeOutMask",
+			// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 			SQL: `SELECT id FROM runs
 				WHERE state = 'dead_letter' AND index_state = 'dead_letter'
 				  AND visible_until IS NULL

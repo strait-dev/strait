@@ -86,7 +86,18 @@ Expected result: replay creates a new run linked to the original work.
 
 For the API operator flow, read [Inspect Runs and Logs](/guides/inspect-runs).
 
-## 6. Configure Webhooks
+## 6. Answer an Approval
+
+1. Open **Approvals**. It lists what waits for you; **Show** picks the others.
+2. Open an approval and read who asked and when it expires.
+3. Choose **Approve** or **Reject**, and a reason. Add a note if it helps.
+4. Send the answer.
+
+Expected result: the approval shows your answer. When somebody else answered first, it shows theirs and yours is not saved.
+
+For who may answer, read [Approvals](/concepts/approvals).
+
+## 7. Configure Webhooks
 
 1. Open the project.
 2. Open **Webhooks**.
@@ -100,7 +111,7 @@ Expected result: your receiver gets a signed `webhook.test` payload.
 
 For event type details, read [Create Webhooks and Event Sources](/guides/webhooks-and-events).
 
-## 7. Invite Members and Assign Roles
+## 8. Invite Members and Assign Roles
 
 1. Open the organization or project access settings.
 2. Invite the member by email.
@@ -118,6 +129,7 @@ For permissions, read [RBAC](/guides/rbac).
 | API key cannot create jobs | Add `jobs:write` or use a key with the right project. |
 | HTTP job endpoint is rejected | Use public HTTPS or switch to private workers. |
 | Worker job stays queued | Confirm a worker is connected to the same queue. |
+| **Approvals** is empty for an owner of the organization | Give them a role in the project. Only project roles count for approvals. |
 | Webhook test fails | Check TLS, receiver status code, and signature verification. |
 
 ## Next

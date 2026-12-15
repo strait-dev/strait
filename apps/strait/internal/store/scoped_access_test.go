@@ -69,8 +69,8 @@ func scopedTenantCalls() []scopedCall {
 		{"DeleteProject", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
 			return q.DeleteProject(ctx, p)
 		}},
-		{"IsProjectRunnable", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
-			_, err := q.IsProjectRunnable(ctx, p)
+		{"CheckPipelineStart", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
+			_, _, err := q.CheckPipelineStart(ctx, p, "pipeline", 1)
 			return err
 		}},
 		{"CreateEnvironment", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
@@ -490,6 +490,8 @@ var platformAccess = map[string]int{
 	"internal/workers/selector.go SnapshotWorkerQueueAvailability": 1,
 
 	// One transaction each.
+	"internal/bigvalue/sweep.go Backlog":                                                       1,
+	"internal/bigvalue/sweep.go Sweep":                                                         1,
 	"internal/events/export.go copyTimelinePage":                                               1,
 	"internal/events/export.go markExported":                                                   1,
 	"internal/events/export.go readExportBatch":                                                1,

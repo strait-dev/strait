@@ -30,7 +30,7 @@ func (f *spawnFixture) environmentOf(t *testing.T, runID, slug string) string {
 func (f *spawnFixture) waitEnvironments(t *testing.T, runID string) []string {
 	t.Helper()
 	rows, err := f.db.Pool.Query(context.Background(),
-		`SELECT COALESCE(environment_id::text, '') FROM event_triggers WHERE job_run_id = $1 ORDER BY requested_at`, runID)
+		`SELECT COALESCE(environment_id::text, '') FROM run_waits WHERE job_run_id = $1 ORDER BY requested_at`, runID)
 	require.NoError(t, err)
 	defer rows.Close()
 	var got []string

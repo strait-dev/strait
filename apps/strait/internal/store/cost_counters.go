@@ -144,6 +144,7 @@ func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, ad
 			WHERE b.id = ANY($2::uuid[]) AND `+costBudgetOwned+`
 			ORDER BY (b.scope_kind <> 'organization'), b.id
 		) o`, projectID, columns.ids)
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	batch.Queue(`
 		WITH own AS (
 			SELECT COALESCE(SUM(amount_microusd), 0) AS amount FROM cost_reservations
@@ -341,6 +342,7 @@ func (q *Queries) ExpireCostReservations(ctx context.Context, scope ProjectScope
 		// alone and not the caller's transaction.
 		err := q.atomically(ctx, func(ctx context.Context, q *Queries) error {
 			var err error
+			// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 			tag, err = q.db.Exec(ctx, `
 		WITH stale AS (
 			SELECT r.run_id FROM cost_reservations r

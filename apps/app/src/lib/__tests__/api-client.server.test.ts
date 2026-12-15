@@ -139,6 +139,21 @@ describe("apiRequest path validation", () => {
     );
   });
 
+  it("names the person a request is for, and nobody when there is none", async () => {
+    vi.stubEnv("INTERNAL_SECRET", "test-secret");
+    const fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 204 });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    await apiRequest("/v1/approvals", { actorId: "user-1" });
+    await apiRequest("/v1/approvals");
+
+    const [named, unnamed] = fetchSpy.mock.calls.map(([, init]) =>
+      Object.entries(init.headers)
+    );
+    expect(named).toContainEqual(["X-Actor-Id", "user-1"]);
+    expect(unnamed.map(([name]) => name)).not.toContain("X-Actor-Id");
+  });
+
   it("can override the project ID for target-project operations", async () => {
     vi.stubEnv("INTERNAL_SECRET", "test-secret");
     const fetchSpy = vi.fn().mockResolvedValue({

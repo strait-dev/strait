@@ -1,0 +1,75 @@
+# The calls of a workflow run
+
+One code-first workflow run from its first call to its end: calls that save steps, one wait for an event, a pause, a
+cancel, crashes, lost replies, lost leases and the cleanup run. The workflow of the model is step 1, a wait, step 3.
+
+The model came before the code (P5-18). Ticket P5-20 fills in the Go names of the table below.
+
+## Promises
+
+1. Only the claim that holds the run saves a step (`NoStaleSave`).
+2. A saved step is never replaced (`SavedStays`), and every call that went past a step went on with the saved result
+   (`SamePast`).
+3. A pause alone never throws away a step that customer code finished (`PauseKeepsStep`).
+4. Crashes never end a run that makes progress (`ProgressSurvives`), and a run always ends (`Ends`).
+5. A run that sleeps has an open wait that will wake it (`NoLostWake`).
+6. A final run stays as it is (`FinalStays`), its journal too (`JournalEndsWithRun`), and a completed run has every step
+   (`CompleteIsWhole`).
+7. The cleanup run follows an end (`CleanupOnlyAtEnd`, `CleanupRuns`) and never runs beside a call that holds its lease
+   (`CleanupAlone`, `NoStepInCleanup`).
+8. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
+
+## Rules the code must follow
+
+1. **One locked check.** A save locks the open `run_attempts` row (`FOR UPDATE`), checks run, claim number and lease, and
+   inserts the step in the same transaction. Every move that ends the right to save writes that row too.
+2. **Use the answer.** The client goes on with the row the server returns, never with the result it computed.
+3. **Look again before sleeping.** The end of a call locks the run, then reads its waits in a new statement. A wait that
+   resolved and that the call has not heard of sends the run to `queued`. See [workflowwait](../workflowwait/README.md).
+4. **A pause of a running run is a flag.** The state stays `running` and the claim stays open. The reply to the next save
+   carries the flag, the call ends, and that move makes the run `paused`. If the lease runs out first, the sweep does it.
+5. **Count only empty calls.** A lease that runs out adds one to the run's empty calls when its claim saved nothing new, and
+   sets them to 0 when it did. At the limit the run is `dead_letter`.
+6. **Hold the cleanup run** until the claim is over. See [workflowcleanup](../workflowcleanup/README.md).
+7. **Three moves a job does not have:** `queued` to `paused`, `waiting` to `paused`, and `paused` to `waiting`. They are in the table of
+   code-first kinds (`CheckRunMoveOf`, `internal/domain/run_kind_state.go`). The statements that make them come with P5-25.
+
+## What each action stands for
+
+| Action | Code to write |
+|---|---|
+| `Claim`, `Retrace`, `Work` | an engine claims the run and sends the call; the client takes a saved result, or runs the step |
+| `Save`, `SaveReplyLost`, `Refused` | the save statement; its reply is lost and the client sends it again; `claim_lost` |
+| `Check`, `LateWrite` | the same save as a read and a later write; only in a Broken configuration |
+| `OpenWait`, `Event`, `Hear`, `Suspend` | the wait is opened, resolved, told to a live call, and the call ends as `waiting` |
+| `Complete`, `Continue`, `YieldPaused`, `Dropped` | the other ends of a call |
+| `Crash`, `LeaseOut` | a process dies; the sweep of leases |
+| `Pause`, `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due |
+
+A run that is `paused` with `open` stands for "running, pause asked for".
+
+## Configurations
+
+| Configuration | Mutation | Result |
+|---|---|---|
+| `WorkflowCall.cfg` | the design: 5 calls, 3 faults, 1 pause, cancel | holds, 516,285 states |
+| `WorkflowCallLive.cfg` | 6 calls, 2 faults | every run ends, every cancel gets its cleanup, 104,957 states |
+| `WorkflowCallBroken.cfg` | no claim check | breaks `NoStaleSave` |
+| `WorkflowCallBrokenUnlocked.cfg` | the check and the write are not one locked step | breaks `NoStaleSave` |
+| `WorkflowCallBrokenOwnResult.cfg` | the client keeps its own result, and no claim check | breaks `SamePast` |
+| `WorkflowCallBrokenBlindSleep.cfg` | the end of a call does not look at its wait | breaks `NoLostWake` |
+| `WorkflowCallBrokenPauseFences.cfg` | a pause ends the claim, as `releasesRunClaim` does today | breaks `PauseKeepsStep` |
+| `WorkflowCallBrokenCountAll.cfg` | every lost call counts | breaks `ProgressSurvives` |
+| `WorkflowCallBrokenEarlyCleanup.cfg` | the cleanup run starts with the cancel | breaks `CleanupAlone` |
+
+## Left out
+
+Parallel branches, retries of a step, deadlines, several waits and the code version have models of their own. A process
+cut off from Strait for longer than its lease can still run customer code beside the next call: no rule here stops that.
+
+## Run
+
+```sh
+cd apps/strait
+scripts/check-specs.sh workflowcall
+```

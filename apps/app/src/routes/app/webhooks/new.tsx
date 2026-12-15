@@ -52,19 +52,59 @@ const EVENTS = [
     description: "Fired when a job run is manually canceled",
   },
   {
-    value: "workflow.completed",
-    label: "Workflow completed",
-    description: "Fired when a workflow run completes",
+    value: "pipeline.completed",
+    label: "Pipeline completed",
+    description: "Fired when a pipeline run completes",
   },
   {
-    value: "workflow.failed",
-    label: "Workflow failed",
-    description: "Fired when a workflow run fails",
+    value: "pipeline.failed",
+    label: "Pipeline failed",
+    description: "Fired when a pipeline run fails, times out or is canceled",
+  },
+  {
+    value: "undo.completed",
+    label: "Undo completed",
+    description: "Fired when every undo job of a pipeline run completed",
+  },
+  {
+    value: "undo.failed",
+    label: "Undo failed",
+    description: "Fired when an undo job of a pipeline run failed",
   },
   {
     value: "slo.budget_warning",
     label: "SLO budget warning",
     description: "Fired when SLO error budget is running low",
+  },
+  {
+    value: "approval.requested",
+    label: "Approval requested",
+    description: "Fired when an approval starts to wait for an answer",
+  },
+  {
+    value: "approval.escalated",
+    label: "Approval escalated",
+    description: "Fired when the escalation list may answer an approval",
+  },
+  {
+    value: "approval.approved",
+    label: "Approval approved",
+    description: "Fired when an approval is approved",
+  },
+  {
+    value: "approval.rejected",
+    label: "Approval rejected",
+    description: "Fired when an approval is rejected",
+  },
+  {
+    value: "approval.expired",
+    label: "Approval expired",
+    description: "Fired when nobody answered an approval in time",
+  },
+  {
+    value: "approval.canceled",
+    label: "Approval canceled",
+    description: "Fired when the run of an approval ended first",
   },
 ] as const;
 

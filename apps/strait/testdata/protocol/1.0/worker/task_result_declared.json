@@ -1,0 +1,16 @@
+{
+  "taskResult": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "status": "failed",
+    "durationMs": "90",
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "attempt": 1,
+    "claimGeneration": "3",
+    "declaredError": {
+      "type": "card_declined",
+      "message": "no funds",
+      "retry": false,
+      "dataJson": "eyJjb2RlIjo1MX0="
+    }
+  }
+}

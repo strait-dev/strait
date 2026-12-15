@@ -39,7 +39,7 @@ func normalizeSDKEventTimeoutSecs(timeoutSecs int) (int, error) {
 	return timeoutSecs, nil
 }
 
-//nolint:gocognit,gocyclo,maintidx,cyclop // The run token checks and the durable wait stay together.
+//nolint:gocyclo,cyclop // The run token checks and the durable wait stay together.
 func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEventInput) (*SDKWaitForEventOutput, error) {
 	runID := input.RunID
 	req := input.Body
@@ -76,9 +76,6 @@ func (s *Server) handleSDKWaitForEvent(ctx context.Context, input *SDKWaitForEve
 	expiresAt := now.Add(time.Duration(timeoutSecs) * time.Second)
 	trigger := &domain.EventTrigger{ID: domain.NewIDString(), EventKey: req.EventKey, ProjectID: run.ProjectID, EnvironmentID: waitEnvironment, SourceType: domain.EventSourceJobRun, JobRunID: run.ID, Status: domain.EventTriggerStatusWaiting, TimeoutSecs: timeoutSecs, RequestedAt: now, ExpiresAt: expiresAt, NotifyURL: req.NotifyURL, FilterExpr: req.FilterExpr}
 	if err := s.openSDKWait(ctx, run, trigger); err != nil {
-		if errors.Is(err, store.ErrEventKeyConflict) {
-			return nil, huma.Error409Conflict("event key already in use")
-		}
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
 		}

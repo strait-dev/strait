@@ -61,3 +61,9 @@ func (e *Executor) DispatchHTTPForTest(ctx context.Context, job *domain.Job, run
 	_, _, err := e.tracedDispatch(ctx, job, run)
 	return err
 }
+
+// FailForTest ends the attempt of a claimed run the way a failed dispatch does.
+func (e *Executor) FailForTest(ctx context.Context, run *domain.JobRun, job *domain.Job, err error) bool {
+	ctx = store.WithRunClaim(ctx, run.ID, run.ClaimGeneration)
+	return e.handleFailure(ctx, run, job, defaultExecutionPolicy(job).forRun(run), err, nil)
+}

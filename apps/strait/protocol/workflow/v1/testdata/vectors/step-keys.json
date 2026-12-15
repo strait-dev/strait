@@ -1,0 +1,196 @@
+{
+  "description": "Keys of steps. hashed is the hex of the bytes that are hashed, for debugging. idempotency_key is what customer code gets for that step in a run whose key is run_idempotency_key.",
+  "run_idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+  "keys": [
+    {
+      "name": "a step outside of parallel parts",
+      "branch": "",
+      "step": "charge",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e763100000000000000000000000000000006636861726765000000000000000130",
+      "key": "a2ce069adc25bc9f24f52fac9f28df67",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_a2ce069adc25bc9f24f52fac9f28df67"
+    },
+    {
+      "name": "the second step of that name",
+      "branch": "",
+      "step": "charge",
+      "counter": 1,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e763100000000000000000000000000000006636861726765000000000000000131",
+      "key": "6c517e6dec08915eda4a1d8baf068bf4",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_6c517e6dec08915eda4a1d8baf068bf4"
+    },
+    {
+      "name": "a branch of step.all, by index",
+      "branch": "fetch pages:0:3",
+      "step": "fetch",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e7631000000000000000f66657463682070616765733a303a3300000000000000056665746368000000000000000130",
+      "key": "8824502cc15c5777e8583701909460a2",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_8824502cc15c5777e8583701909460a2"
+    },
+    {
+      "name": "another branch, same name",
+      "branch": "fetch pages:0:4",
+      "step": "fetch",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e7631000000000000000f66657463682070616765733a303a3400000000000000056665746368000000000000000130",
+      "key": "42b97dcf057a2c2ed0205f9897723884",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_42b97dcf057a2c2ed0205f9897723884"
+    },
+    {
+      "name": "a branch of a race, by label",
+      "branch": "fastest:0:eu",
+      "step": "call",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e7631000000000000000c666173746573743a303a6575000000000000000463616c6c000000000000000130",
+      "key": "0e9c89c2981ba2bbce6d843972c2d55d",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_0e9c89c2981ba2bbce6d843972c2d55d"
+    },
+    {
+      "name": "a branch inside a branch",
+      "branch": "orders:0:12/fastest:1:us",
+      "step": "call",
+      "counter": 2,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e763100000000000000186f72646572733a303a31322f666173746573743a313a7573000000000000000463616c6c000000000000000132",
+      "key": "37b127a6472459fc9c0256df03b8bbb4",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_37b127a6472459fc9c0256df03b8bbb4"
+    },
+    {
+      "name": "names with the characters of a path",
+      "branch": "a%2Fb%3Ac%25d:0:x%2Fy",
+      "step": "a/b:c%d",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e76310000000000000015612532466225334163253235643a303a78253246790000000000000007612f623a632564000000000000000130",
+      "key": "769a213fc6fff9c5d90e9de94dd82e21",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_769a213fc6fff9c5d90e9de94dd82e21"
+    },
+    {
+      "name": "name and branch do not run together",
+      "branch": "a:0:b",
+      "step": "c",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e76310000000000000005613a303a62000000000000000163000000000000000130",
+      "key": "c0214e49291a04e7992fdf11f19e26a1",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_c0214e49291a04e7992fdf11f19e26a1"
+    },
+    {
+      "name": "name and branch do not run together, other cut",
+      "branch": "a:0:bc",
+      "step": "c",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e76310000000000000006613a303a6263000000000000000163000000000000000130",
+      "key": "a1cc6886de3528a9c28da7e13dee1b3b",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_a1cc6886de3528a9c28da7e13dee1b3b"
+    },
+    {
+      "name": "a counter is not part of the name",
+      "branch": "",
+      "step": "step1",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e7631000000000000000000000000000000057374657031000000000000000130",
+      "key": "257e57e608acc1ee318c3b2d7368e699",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_257e57e608acc1ee318c3b2d7368e699"
+    },
+    {
+      "name": "a counter is not part of the name, other cut",
+      "branch": "",
+      "step": "step",
+      "counter": 10,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e7631000000000000000000000000000000047374657000000000000000023130",
+      "key": "325915afaf22293f865b49715b055260",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_325915afaf22293f865b49715b055260"
+    },
+    {
+      "name": "non-ascii, composed",
+      "branch": "",
+      "step": "café ☃ 鍵",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e76310000000000000000000000000000000d636166c3a920e2988320e98db5000000000000000130",
+      "key": "9e0c0b4d33c12d9687b9c8d78c3086a5",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_9e0c0b4d33c12d9687b9c8d78c3086a5"
+    },
+    {
+      "name": "non-ascii, decomposed: no normalization",
+      "branch": "",
+      "step": "café ☃ 鍵",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e76310000000000000000000000000000000e63616665cc8120e2988320e98db5000000000000000130",
+      "key": "1caf8de628d87fe91dcba9ef02aa7a7f",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_1caf8de628d87fe91dcba9ef02aa7a7f"
+    },
+    {
+      "name": "outside of the basic multilingual plane",
+      "branch": "",
+      "step": "𠮷𝄞",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e763100000000000000000000000000000008f0a0aeb7f09d849e000000000000000130",
+      "key": "64a3c34a3576977981894b65fceb1a33",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_64a3c34a3576977981894b65fceb1a33"
+    },
+    {
+      "name": "the longest name",
+      "branch": "",
+      "step": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+      "counter": 0,
+      "hashed": "000000000000001b7374726169742e776f726b666c6f772e737465702d6b65792e7631000000000000000000000000000000ff6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e000000000000000130",
+      "key": "3ee7a1657d624645ee75c190f83c4fad",
+      "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713_3ee7a1657d624645ee75c190f83c4fad"
+    }
+  ],
+  "branches": [
+    {
+      "parent": "",
+      "group": "fetch pages",
+      "counter": 0,
+      "label": "3",
+      "branch": "fetch pages:0:3"
+    },
+    {
+      "parent": "",
+      "group": "fastest",
+      "counter": 1,
+      "label": "eu",
+      "branch": "fastest:1:eu"
+    },
+    {
+      "parent": "orders:0:12",
+      "group": "fastest",
+      "counter": 1,
+      "label": "us",
+      "branch": "orders:0:12/fastest:1:us"
+    },
+    {
+      "parent": "",
+      "group": "a/b:c%d",
+      "counter": 0,
+      "label": "x/y",
+      "branch": "a%2Fb%3Ac%25d:0:x%2Fy"
+    },
+    {
+      "parent": "",
+      "group": "50%2F",
+      "counter": 0,
+      "label": "%",
+      "branch": "50%252F:0:%25"
+    }
+  ],
+  "invalid_names": [
+    {
+      "why": "empty",
+      "step": ""
+    },
+    {
+      "why": "256 characters",
+      "step": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "why": "a line break",
+      "step": "a\nb"
+    },
+    {
+      "why": "a C1 control character",
+      "step": "ab"
+    }
+  ]
+}

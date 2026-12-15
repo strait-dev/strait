@@ -4,7 +4,7 @@
 (* the state of a step's journal row), once, for every spec that moves a   *)
 (* journal step. A step that never ran has no row and no state.            *)
 (*                                                                         *)
-(* TestSpecsWorkflowFSMsMatchDomain derives the move table from the Go     *)
+(* TestSpecsPipelineFSMsMatchDomain derives the move table from the Go     *)
 (* code and fails when StepMoves below differs from it. Keep one pair per  *)
 (* line: that test reads this file. domain.TransitionStep has no caller    *)
 (* outside tests today.                                                    *)

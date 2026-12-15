@@ -16,24 +16,22 @@ import (
 // by whoever wrote it.
 
 const (
-	topicEventWaitCreated     = "event_trigger.created"
-	topicApprovalCreated      = "workflow_step_approval.created"
-	topicApprovalStateChanged = "workflow_step_approval.state_changed"
-	topicEventWaitChanged     = "event_trigger.state_changed"
+	topicEventWaitCreated = "event_trigger.created"
+	topicEventWaitChanged = "event_trigger.state_changed"
 
 	// waitNotifyMaxAttempts is the attempt limit of a wait's notification. It is
 	// not the limit of subscription deliveries, which is configured.
 	waitNotifyMaxAttempts = 5
 )
 
-// approvalPayload is the payload of an approval event.
+// approvalPayload is what the analytics keep of the event of a pipeline step's approval.
 type approvalPayload struct {
-	ApprovalID    string     `json:"approval_id"`
-	WorkflowRunID string     `json:"workflow_run_id"`
-	StepRunID     string     `json:"step_run_id"`
-	State         string     `json:"state"`
-	RequestedAt   time.Time  `json:"requested_at"`
-	ApprovedAt    *time.Time `json:"approved_at"`
+	ApprovalID  string     `json:"approval_id"`
+	RunID       string     `json:"run_id"`
+	StepRunID   string     `json:"step_run_id"`
+	State       string     `json:"state"`
+	RequestedAt time.Time  `json:"requested_at"`
+	DecidedAt   *time.Time `json:"decided_at"`
 }
 
 // closedWaitPayload is what the relay reads from the event of a wait that was
@@ -75,10 +73,10 @@ func decodeClosedWait(event store.OutboxEvent) (closedWaitPayload, bool) {
 	return closed, closed.State == domain.EventTriggerStatusReceived || closed.State == domain.EventTriggerStatusTimedOut
 }
 
-// decodeApproval reads an approval being requested or decided, in a project.
+// decodeApproval reads the approval of a pipeline step being requested or ended, in a project.
 func decodeApproval(event store.OutboxEvent) (approvalPayload, bool) {
 	switch event.Topic {
-	case topicApprovalCreated, topicApprovalStateChanged:
+	case store.TopicApprovalCreated, store.TopicApprovalStateChanged:
 	default:
 		return approvalPayload{}, false
 	}
@@ -86,7 +84,7 @@ func decodeApproval(event store.OutboxEvent) (approvalPayload, bool) {
 		return approvalPayload{}, false
 	}
 	var approval approvalPayload
-	if err := json.Unmarshal(event.Payload, &approval); err != nil || approval.ApprovalID == "" {
+	if err := json.Unmarshal(event.Payload, &approval); err != nil || approval.ApprovalID == "" || approval.StepRunID == "" {
 		return approvalPayload{}, false
 	}
 	return approval, true
@@ -157,14 +155,14 @@ func closedWaitRecord(event store.OutboxEvent, closed closedWaitPayload, wait st
 	return record, true
 }
 
-func approvalRecord(event store.OutboxEvent, approval approvalPayload) clickhouse.WorkflowApprovalEventRecord {
-	return clickhouse.WorkflowApprovalEventRecord{
+func approvalRecord(event store.OutboxEvent, approval approvalPayload) clickhouse.PipelineApprovalEventRecord {
+	return clickhouse.PipelineApprovalEventRecord{
 		ApprovalID:    approval.ApprovalID,
-		WorkflowRunID: approval.WorkflowRunID,
+		PipelineRunID: approval.RunID,
 		StepRunID:     approval.StepRunID,
 		ProjectID:     event.ProjectID,
 		Status:        approval.State,
 		RequestedAt:   approval.RequestedAt,
-		ApprovedAt:    approval.ApprovedAt,
+		ApprovedAt:    approval.DecidedAt,
 	}
 }

@@ -8,7 +8,8 @@ state.
 ## Interface
 
 - `Call(ctx, target, payload, opts) (Result, error)` makes one attempt. `Options.Key` is
-  required. `ctx` is the only bound on the attempt.
+  required. `ctx` is the only bound on the attempt. `Options.Deadline` only tells the target about it, and
+  is zero for a call that has none.
 - `Fallback(ctx, target, payload, opts, primaryErr)` makes the second call of an attempt. Pass
   a context the primary call has not spent.
 - `Target` has one method, `Send`. `HTTPTarget` and `WorkerTarget` implement it.
@@ -23,12 +24,13 @@ Errors, tested with `errors.Is` and `errors.As`:
 | --- | --- |
 | `ErrCallTimedOut` | The call ran out of time, connecting or waiting. |
 | `ErrTargetUnreachable` | The target was not reached or went away before it answered. |
-| `TargetRejectedError` | The target answered and did not accept the call. `Retryable` says whether another attempt can help. |
+| `TargetRejectedError` | The target answered and did not accept the call. `Retryable` says whether another attempt can help. `Declared` is the typed error the customer's code answered with, and decides over the status. |
 | `ErrTargetBlocked` | The SSRF guard refused the address. Nothing was sent. |
 | `ErrNoWorkerAvailable` | No connected worker can take the call. Nothing was sent and no attempt is spent. |
 | `ErrNoWorkerForJob` | Also an `ErrNoWorkerAvailable`: the queue has workers, but none of them runs the job. |
 | `ErrCallRequeued` | Also an `ErrTargetUnreachable`: the worker was lost, and its gateway already put the run back in the queue. |
 | `ErrBadResult` | The output does not match the result schema. It is not returned. |
+| `ErrBadReference` | The answer refers to a value that is malformed, missing, not the run's own, or of another size or hash. |
 | `SetupError` | The call could not be built, so nothing was sent. It never counts against the target. |
 
 `Call` sets `Result.NotSent` for the three errors that say nothing was sent (`ErrTargetBlocked`,
@@ -59,7 +61,7 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
 ## How it works
 
 1. The caller builds a `Target` from the job and `Options` from the run.
-2. `Call` refuses a missing key. The attempt time is the caller's: `worker` puts the attempt
+2. `Call` refuses a missing key, and a context that is already past its deadline. The attempt time is the caller's: `worker` puts the attempt
    timeout, cut short by the run timeout, on the context.
 3. `HTTPTarget` refuses a call with no signing secret or run token key, writes the job headers,
    then the headers Strait owns, signs the bytes it sends, and POSTs once. The run token carries
@@ -68,12 +70,21 @@ None. Circuit and health rows are written by `worker` through `store`, keyed by 
    `TargetRejectedError`.
 5. `Call` checks a non-empty output against the result schema.
 
+A payload in object storage (`Options.PayloadRef`) is sent as the JSON of its reference, with
+`ValueRefContentType` over HTTP and in `payload_ref` to a worker. An answer of that content type, or a worker's
+`output_ref`, comes back as `Result.OutputRef`, with its shape checked. Dispatch does not know whether the value
+exists: the caller takes it, and checks its bytes against the result schema.
+
 ## Invariants and gotchas
 
 - Every call for one run carries one idempotency key: retries, the fallback, a worker
   assignment and a redelivery. Dispatch never makes a new one. The endpoint deduplicates.
 - No call leaves without a signature (HTTP) or a run token (HTTP and worker).
 - Headers Strait owns are written after job secrets, so a secret name cannot replace them.
+- A declared error counts only with the content type `DeclaredErrorContentType`, so an API that answers JSON
+  of the same shape changes nothing. One that cannot be read declares nothing.
+- A reference counts only with the content type `ValueRefContentType`, for the same reason. It is never used as an
+  address.
 - A redirect is an answer. `Location` is removed before `net/http` reads it, because its parse
   error quotes the value. `NewHTTPClient` installs the remover once, around the guarded transport
   (`httputil.WithoutRedirectLocation`); `HTTPTarget.Send` makes no copy of the client.

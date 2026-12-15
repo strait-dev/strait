@@ -54,6 +54,9 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 	if releaseAdmission != nil {
 		defer releaseAdmission()
 	}
+	if e.endPastDeadline(ctx, run, job) {
+		return
+	}
 
 	switch job.ExecutionMode {
 	case domain.ExecutionModeHTTP, "":
@@ -63,7 +66,7 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 		return
 	default:
 		e.logger.Error("unknown execution_mode", "run_id", run.ID, "job_id", run.JobID, "execution_mode", job.ExecutionMode)
-		e.handleSystemFailureWithJob(ctx, run, job, fmt.Sprintf("unknown execution_mode: %s", job.ExecutionMode))
+		e.handleSystemFailure(ctx, run, fmt.Sprintf("unknown execution_mode: %s", job.ExecutionMode))
 		return
 	}
 
@@ -82,6 +85,9 @@ func (e *Executor) executeInner(ctx context.Context, ec *ExecutionContext) {
 // dispatchRunning makes the HTTP call of a run that is now running and settles it.
 func (e *Executor) dispatchRunning(ctx context.Context, ec *ExecutionContext, policy executionPolicy, readiness httpDispatchReadiness) {
 	run, job, executeStart := ec.Run, ec.Job, ec.Start
+	if e.endPastDeadline(ctx, run, job) {
+		return
+	}
 	if overrideErr, ok := errors.AsType[*dispatch.SetupError](readiness.setupErr); ok {
 		e.handleDispatchSetupFailure(ctx, run, job, overrideErr)
 		return
@@ -114,7 +120,31 @@ func (e *Executor) dispatchRunning(ctx context.Context, ec *ExecutionContext, po
 		return
 	}
 
-	e.handleSuccessWithStats(ctx, run, job, result, execTrace, readiness.prefetch.adaptiveStats)
+	e.settleAnswer(ctx, answeredDispatch{
+		run: run, job: job, policy: policy, trace: execTrace, stats: readiness.prefetch.adaptiveStats,
+	}, result.Output, result.OutputRef)
+}
+
+// answeredDispatch is an HTTP attempt whose endpoint answered.
+type answeredDispatch struct {
+	run    *domain.JobRun
+	job    *domain.Job
+	policy executionPolicy
+	trace  *domain.ExecutionTrace
+	stats  *store.JobHealthStats
+}
+
+// settleAnswer ends a run with what its endpoint returned. A reference the run may not end with fails
+// the attempt, and so does one that could not be taken in time.
+func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output json.RawMessage, ref *domain.ValueRef) {
+	if err := e.takeResult(ctx, d.run, d.job, ref); err != nil {
+		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
+		return
+	}
+	if ref == nil && e.storeResult(ctx, d.run, output) {
+		output = nil
+	}
+	e.handleSuccessWithStats(ctx, d.run, d.job, output, d.trace, d.stats)
 }
 
 // failedDispatch is an HTTP attempt whose primary call returned an error.
@@ -133,12 +163,17 @@ type failedDispatch struct {
 func (e *Executor) settleFailedDispatch(ctx context.Context, d failedDispatch) {
 	run, job, err, timedOut := d.run, d.job, d.err, d.timedOut
 	if setupErr, ok := errors.AsType[*dispatch.SetupError](err); ok {
+		if e.endPastDeadline(ctx, run, job) {
+			return
+		}
 		e.handleDispatchSetupFailure(ctx, run, job, setupErr)
 		return
 	}
 	fallback := e.tryFallbackDispatch(ctx, job, run, err, d.attemptTimeout)
 	if fallback.succeeded {
-		e.handleSuccessWithStats(ctx, run, job, fallback.result, d.trace, d.stats)
+		e.settleAnswer(ctx, answeredDispatch{
+			run: run, job: job, policy: d.policy, trace: d.trace, stats: d.stats,
+		}, fallback.result, fallback.resultRef)
 		return
 	}
 	if errors.Is(fallback.err, domain.ErrRunCanceled) {
@@ -169,7 +204,7 @@ func (e *Executor) handleDispatchSetupFailure(ctx context.Context, run *domain.J
 		"error", setupErr,
 	)
 	if setupErr.Permanent {
-		e.handleSystemFailureWithJob(ctx, run, job, "dispatch setup failed")
+		e.handleSystemFailure(ctx, run, "dispatch setup failed")
 		return
 	}
 	retryAt := NextRetryAt(run.Attempt)
@@ -204,6 +239,7 @@ func (e *Executor) transitionRunToRunning(ctx context.Context, run *domain.JobRu
 // value means no fallback call was made.
 type fallbackAttempt struct {
 	result    json.RawMessage
+	resultRef *domain.ValueRef
 	err       error
 	succeeded bool
 	// timedOut reports that the fallback's own attempt time ran out.
@@ -232,7 +268,7 @@ func (e *Executor) tryFallbackDispatch(
 	if err != nil {
 		return fallbackAttempt{err: errors.Join(primaryErr, err)}
 	}
-	target, opts, err := e.httpCall(job.FallbackEndpointURL, job, run, headers)
+	target, opts, err := e.httpCall(fallbackCtx, job.FallbackEndpointURL, job, run, headers)
 	if err != nil {
 		return fallbackAttempt{err: errors.Join(primaryErr, err)}
 	}
@@ -251,5 +287,5 @@ func (e *Executor) tryFallbackDispatch(
 	if err != nil {
 		return fallbackAttempt{err: err, timedOut: result.AttemptExpired}
 	}
-	return fallbackAttempt{result: result.Output, succeeded: true}
+	return fallbackAttempt{result: result.Output, resultRef: result.OutputRef, succeeded: true}
 }

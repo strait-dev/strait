@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
@@ -22,12 +21,12 @@ import (
 	"strait/internal/testutil/tasks"
 )
 
-func newEventTriggersTestServer(t *testing.T, s APIStore, wfCallback WorkflowCallback) *Server {
+func newEventTriggersTestServer(t *testing.T, s APIStore, wfCallback PipelineCallback) *Server {
 	t.Helper()
 	return newEventTriggersTestServerWithPubSub(t, s, wfCallback, &mockPublisher{})
 }
 
-func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback WorkflowCallback, ps pubsub.Publisher) *Server {
+func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback PipelineCallback, ps pubsub.Publisher) *Server {
 	t.Helper()
 	if ms, ok := s.(*APIStoreMock); ok {
 		installEventTriggerProjectLookupFallback(ms)
@@ -42,15 +41,15 @@ func newEventTriggersTestServerWithPubSub(t *testing.T, s APIStore, wfCallback W
 		Store:            s,
 		Queue:            &mockQueue{},
 		PubSub:           ps,
-		WorkflowCallback: wfCallback,
+		PipelineCallback: wfCallback,
 	})
 	closeOnCleanup(t, srv)
 	return srv
 }
 
 func installEventTriggerProjectLookupFallback(ms *APIStoreMock) {
-	if ms.GetEventTriggerByEventKeyForProjectFunc == nil && ms.GetEventTriggerByEventKeyFunc != nil {
-		ms.GetEventTriggerByEventKeyForProjectFunc = func(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
+	if ms.ListWaitsOfKeyScopedFunc == nil && ms.GetEventTriggerByEventKeyFunc != nil {
+		ms.ListWaitsOfKeyScopedFunc = waitsOfKey(func(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
 			trigger, err := ms.GetEventTriggerByEventKeyFunc(ctx, eventKey)
 			if err != nil || trigger == nil {
 				return trigger, err
@@ -59,195 +58,8 @@ func installEventTriggerProjectLookupFallback(ms *APIStoreMock) {
 				return nil, nil
 			}
 			return trigger, nil
-		}
+		})
 	}
-}
-
-func TestReceiveJobRunEventTrigger_EnqueuesExistingReadyRun(t *testing.T) {
-	t.Parallel()
-
-	trigger := &domain.EventTrigger{
-		ID:         "evt-ready-run",
-		ProjectID:  "proj-ready-run",
-		SourceType: domain.EventSourceJobRun,
-		JobRunID:   "run-ready",
-	}
-	run := &domain.JobRun{
-		ID:        "run-ready",
-		ProjectID: "proj-ready-run",
-		Status:    domain.RunStateQueued,
-	}
-	payload := json.RawMessage(`{"checkpoint":"resume"}`)
-
-	var received bool
-	var enqueuedRunID string
-	ms := &APIStoreMock{
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, triggerID string, gotPayload json.RawMessage, _ time.Time, jobRunID string) error {
-			require.Equal(t, trigger.ID, triggerID)
-			require.Equal(t, trigger.JobRunID,
-				jobRunID,
-			)
-			require.Equal(t, string(payload), string(gotPayload))
-
-			received = true
-			return nil
-		},
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			require.Equal(t, run.ID, id)
-
-			return run, nil
-		},
-	}
-	queue := &mockQueue{
-		enqueueExistingFn: func(_ context.Context, got *domain.JobRun) error {
-			enqueuedRunID = got.ID
-			return nil
-		},
-	}
-	srv := NewServer(ServerDeps{
-		Config: &config.Config{
-			InternalSecret:      "test-secret-value",
-			MaxBulkTriggerItems: 500,
-			JWTSigningKey:       testJWTSigningKey,
-		},
-		Store:  ms,
-		Queue:  queue,
-		PubSub: &mockPublisher{},
-	})
-	closeOnCleanup(t, srv)
-	require.NoError(t, srv.deliverEventToWait(context.WithValue(context.Background(), ctxProjectIDKey, trigger.ProjectID),
-		trigger, payload, trigger.EventKey))
-	require.True(
-		t, received)
-	require.Equal(t, run.ID, enqueuedRunID)
-}
-
-func TestHandleSendEvent_Success(t *testing.T) {
-	t.Parallel()
-
-	var updatedPayload json.RawMessage
-	getTrigger := func(_ context.Context, key string) (*domain.EventTrigger, error) {
-		if key == "aml-check:app-123" {
-			return &domain.EventTrigger{
-				ID:                "evt-1",
-				EventKey:          "aml-check:app-123",
-				ProjectID:         "proj-1",
-				SourceType:        "workflow_step",
-				WorkflowRunID:     "wr-1",
-				WorkflowStepRunID: "sr-1",
-				Status:            domain.EventTriggerStatusWaiting,
-			}, nil
-		}
-		return nil, nil
-	}
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: getTrigger,
-		GetEventTriggerByEventKeyForProjectFunc: func(ctx context.Context, key, _ string) (*domain.EventTrigger, error) {
-			return getTrigger(ctx, key)
-		},
-		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, _ string, payload json.RawMessage, _ time.Time, stepRunID string) error {
-			assert.Equal(t, "sr-1", stepRunID)
-			updatedPayload = payload
-			return nil
-		},
-	}
-
-	wfCallback := &mockWorkflowTrigger{}
-	srv := newEventTriggersTestServer(t, ms, wfCallback)
-
-	body := `{"payload":{"result":"approved"}}`
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/aml-check:app-123/send", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-	assert.Contains(t, rr.Body.String(), `"status":"received"`)
-
-	var result map[string]any
-	require.NoError(t, json.Unmarshal(updatedPayload,
-		&result,
-	))
-	require.Equal(t, "approved", result["result"])
-}
-
-func TestHandleSendEvent_NotFound(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return nil, nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/nonexistent/send", nil)
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusNotFound,
-		rr.
-			Code)
-}
-
-func TestHandleSendEvent_AlreadyReceived_DifferentPayload(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:              "evt-1",
-				EventKey:        "some-key",
-				ProjectID:       "proj-1",
-				Status:          domain.EventTriggerStatusReceived,
-				ResponsePayload: json.RawMessage(`{"original":true}`),
-			}, nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	// Different payload -> 409.
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", strings.NewReader(`{"payload":{"different":true}}`))
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	req.Header.Set("Content-Type", "application/json")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusConflict,
-		rr.
-			Code)
-}
-
-func TestHandleSendEvent_StoreError(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return nil, errors.New("db down")
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/some-key/send", nil)
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusInternalServerError,
-
-		rr.
-			Code)
 }
 
 func TestHandleGetEventTrigger_SuccessInternalSecret(t *testing.T) {
@@ -259,16 +71,16 @@ func TestHandleGetEventTrigger_SuccessInternalSecret(t *testing.T) {
 			ID:          "evt-1",
 			EventKey:    key,
 			ProjectID:   "proj-1",
-			SourceType:  "workflow_step",
+			SourceType:  "pipeline_step",
 			Status:      domain.EventTriggerStatusWaiting,
 			RequestedAt: now,
 		}, nil
 	}
 	ms := &APIStoreMock{
 		GetEventTriggerByEventKeyFunc: getTrigger,
-		GetEventTriggerByEventKeyForProjectFunc: func(ctx context.Context, key, _ string) (*domain.EventTrigger, error) {
+		ListWaitsOfKeyScopedFunc: waitsOfKey(func(ctx context.Context, key, _ string) (*domain.EventTrigger, error) {
 			return getTrigger(ctx, key)
-		},
+		}),
 	}
 
 	srv := newEventTriggersTestServer(t, ms, nil)
@@ -373,365 +185,6 @@ func TestHandleListEventTriggers_EnvironmentScopedCallerPassesEnvironmentFilter(
 	require.Equal(t, "env-prod", gotEnvironmentID)
 }
 
-func TestHandleSendEvent_EmptyBody(t *testing.T) {
-	t.Parallel()
-
-	var capturedTrigger *domain.EventTrigger
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:         "evt-1",
-				EventKey:   "my-event",
-				ProjectID:  "proj-1",
-				SourceType: "job_run",
-				JobRunID:   "run-1",
-				Status:     domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			require.Equal(t, domain.EventTriggerStatusWaiting,
-
-				from,
-			)
-
-			return nil
-		},
-		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
-			return nil
-		},
-	}
-
-	wfCallback := &mockWorkflowTrigger{
-		onEventReceivedFn: func(_ context.Context, trigger *domain.EventTrigger) error {
-			capturedTrigger = trigger
-			return nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, wfCallback)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", nil)
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	req.ContentLength = 0
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-	require.Nil(t, capturedTrigger)
-
-	// For job_run source type, callback shouldn't be called
-}
-
-func TestHandleSendEvent_WorkflowStepCallsCallback(t *testing.T) {
-	t.Parallel()
-
-	var callbackCalled bool
-	var completedStep string
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:                "evt-1",
-				EventKey:          "my-event",
-				ProjectID:         "proj-1",
-				SourceType:        "workflow_step",
-				WorkflowRunID:     "wr-1",
-				WorkflowStepRunID: "sr-1",
-				Status:            domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-		ReceiveEventAndCompleteStepFunc: func(_ context.Context, _ store.TenantScope, triggerID string, _ json.RawMessage, _ time.Time, stepRunID string) error {
-			assert.Equal(t, "evt-1", triggerID)
-			completedStep = stepRunID
-			return nil
-		},
-	}
-
-	wfCallback := &mockWorkflowTrigger{
-		onEventReceivedFn: func(_ context.Context, _ *domain.EventTrigger) error {
-			callbackCalled = true
-			return nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, wfCallback)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-	require.True(
-		t, callbackCalled,
-	)
-	require.Equal(t, "sr-1", completedStep)
-}
-
-func TestHandleSendEvent_UpdateStatusConflictReturns409(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:         "evt-conflict",
-				EventKey:   "race-event",
-				ProjectID:  "proj-1",
-				SourceType: "external",
-				Status:     domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			require.Equal(t, domain.EventTriggerStatusWaiting,
-
-				from,
-			)
-
-			return store.ErrEventTriggerConflict
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/race-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusConflict,
-		rr.
-			Code)
-}
-
-func TestHandleSendEvent_IdempotentResend(t *testing.T) {
-	t.Parallel()
-
-	receivedAt := time.Now()
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:              "evt-1",
-				EventKey:        "my-event",
-				ProjectID:       "proj-1",
-				SourceType:      "workflow_step",
-				Status:          domain.EventTriggerStatusReceived,
-				ResponsePayload: json.RawMessage(`{"ok":true}`),
-				ReceivedAt:      &receivedAt,
-			}, nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	// Same payload -> 200 (idempotent).
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":true}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	// Different payload -> 409.
-	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{"ok":false}}`))
-	req2.Header.Set("Content-Type", "application/json")
-	req2.Header.Set("X-Internal-Secret", "test-secret-value")
-	req2.Header.Set("X-Project-Id", "proj-1")
-	w2 := httptest.NewRecorder()
-	srv.ServeHTTP(w2, req2)
-	require.Equal(t, http.StatusConflict,
-		w2.
-			Code)
-}
-
-func TestHandleSendEventByPrefix_ResolvesMultiple(t *testing.T) {
-	t.Parallel()
-
-	now := time.Now().Add(-time.Minute)
-	var resumed []string
-
-	ms := &APIStoreMock{
-		ListEventTriggersByKeyPrefixFunc: func(_ context.Context, prefix string, _ string) ([]domain.EventTrigger, error) {
-			if prefix == "order:" {
-				return []domain.EventTrigger{
-					{ID: "evt-1", EventKey: "order:100", ProjectID: "proj-1", SourceType: "job_run", JobRunID: "run-1", Status: domain.EventTriggerStatusWaiting, RequestedAt: now},
-					{ID: "evt-2", EventKey: "order:200", ProjectID: "proj-1", SourceType: "job_run", JobRunID: "run-2", Status: domain.EventTriggerStatusWaiting, RequestedAt: now},
-				}, nil
-			}
-			return nil, nil
-		},
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, triggerID string, _ json.RawMessage, _ time.Time, runID string) error {
-			resumed = append(resumed, triggerID+" "+runID)
-			return nil
-		},
-		SetEventTriggerSentByFunc: func(context.Context, store.TenantScope, string, string) error { return nil },
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/prefix/order:/send", strings.NewReader(`{"payload":{"batch":true}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-	require.Equal(t, []string{"evt-1 run-1", "evt-2 run-2"}, resumed)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(rr.Body.
-		Bytes(), &resp))
-	require.InDelta(t, 2, mustBe[float64](t, resp["resolved"]), 1e-9)
-}
-
-func TestHandleSendEventByPrefix_NoMatches(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		ListEventTriggersByKeyPrefixFunc: func(_ context.Context, _ string, _ string) ([]domain.EventTrigger, error) {
-			return nil, nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/prefix/nonexistent:/send", nil)
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(rr.Body.
-		Bytes(), &resp))
-	require.InDelta(t, 0, mustBe[float64](t, resp["resolved"]), 1e-9)
-}
-
-func TestHandleSendEvent_ProjectScoping_Forbidden(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:        "evt-1",
-				EventKey:  "my-event",
-				ProjectID: "proj-other",
-				Status:    domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-		GetAPIKeyByHashFunc: func(_ context.Context, _ string) (*domain.APIKey, error) {
-			return &domain.APIKey{ID: "key-1", ProjectID: "proj-mine", Scopes: []string{domain.ScopeAll}}, nil
-		},
-		TouchAPIKeyLastUsedFunc: func(_ context.Context, _ string) error {
-			return nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	// Use API key auth to set project context.
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/my-event/send", strings.NewReader(`{"payload":{}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer strait_testapikey123")
-
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusNotFound,
-		rr.
-			Code)
-
-	// Returns 404 (not 403) to avoid leaking resource existence to other projects.
-}
-
-func TestPayloadsMatch(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		a, b json.RawMessage
-		want bool
-	}{
-		{"both nil", nil, nil, true},
-		{"both empty", json.RawMessage(``), json.RawMessage(``), true},
-		{"equal", json.RawMessage(`{"k":"v"}`), json.RawMessage(`{"k":"v"}`), true},
-		{"whitespace diff", json.RawMessage(`{ "k" : "v" }`), json.RawMessage(`{"k":"v"}`), true},
-		{"different", json.RawMessage(`{"a":1}`), json.RawMessage(`{"a":2}`), false},
-		{"one nil", json.RawMessage(`{"a":1}`), nil, false},
-		{"nil vs null literal", nil, json.RawMessage(`null`), false},
-		{"null vs null", json.RawMessage(`null`), json.RawMessage(`null`), true},
-		{"key order diff", json.RawMessage(`{"a":1,"b":2}`), json.RawMessage(`{"b":2,"a":1}`), true},
-		{"number equivalent", json.RawMessage(`{"n":1}`), json.RawMessage(`{"n":1.0}`), true},
-		{"invalid json", json.RawMessage(`{"a":`), json.RawMessage(`{"a":`), true},
-		{"invalid json different bytes", json.RawMessage(`{"a":`), json.RawMessage(`{"a":1}`), false},
-		{"invalid json whitespace diff", json.RawMessage(`{ "a" :`), json.RawMessage(`{"a":`), false},
-		{"array whitespace diff", json.RawMessage(`[1, 2, {"a": true}]`), json.RawMessage(`[1,2,{"a":true}]`), true},
-		{"string whitespace remains significant", json.RawMessage(`{"k":"a b"}`), json.RawMessage(`{"k":"ab"}`), false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			require.Equal(t, tt.want, payloadsMatch(
-				tt.a, tt.b))
-		})
-	}
-}
-
-func BenchmarkPayloadsMatch(b *testing.B) {
-	identical := json.RawMessage(`{"key":"value","count":42}`)
-	whitespaceA := json.RawMessage(`{ "key" : "value", "count" : 42, "nested" : { "enabled" : true } }`)
-	whitespaceB := json.RawMessage(`{"key":"value","count":42,"nested":{"enabled":true}}`)
-	semanticA := json.RawMessage(`{"key":"value","count":42}`)
-	semanticB := json.RawMessage(`{"count":42,"key":"value"}`)
-	numberA := json.RawMessage(`{"count":1}`)
-	numberB := json.RawMessage(`{"count":1.0}`)
-	different := json.RawMessage(`{"key":"other"}`)
-	invalid := json.RawMessage(`{"key":`)
-
-	b.Run("identical", func(b *testing.B) {
-		for range b.N {
-			payloadsMatch(identical, identical)
-		}
-	})
-	b.Run("whitespace_equal", func(b *testing.B) {
-		for range b.N {
-			payloadsMatch(whitespaceA, whitespaceB)
-		}
-	})
-	b.Run("semantic_equal", func(b *testing.B) {
-		for range b.N {
-			payloadsMatch(semanticA, semanticB)
-		}
-	})
-	b.Run("number_equal", func(b *testing.B) {
-		for range b.N {
-			payloadsMatch(numberA, numberB)
-		}
-	})
-	b.Run("different", func(b *testing.B) {
-		for range b.N {
-			payloadsMatch(identical, different)
-		}
-	})
-	b.Run("invalid", func(b *testing.B) {
-		for range b.N {
-			payloadsMatch(invalid, different)
-		}
-	})
-}
-
 func TestHandleCancelEventTrigger(t *testing.T) {
 	t.Parallel()
 
@@ -746,9 +199,9 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 					ID:                "evt-cancel",
 					EventKey:          "cancel-me",
 					ProjectID:         "proj-1",
-					SourceType:        domain.EventSourceWorkflowStep,
-					WorkflowRunID:     "wfr-1",
-					WorkflowStepRunID: "wsr-1",
+					SourceType:        domain.EventSourcePipelineStep,
+					PipelineRunID:     "wfr-1",
+					PipelineStepRunID: "wsr-1",
 					Status:            domain.EventTriggerStatusWaiting,
 					RequestedAt:       time.Now(),
 				}, nil
@@ -770,7 +223,7 @@ func TestHandleCancelEventTrigger(t *testing.T) {
 		},
 	}
 
-	wfCallback := &mockWorkflowTrigger{
+	wfCallback := &mockPipelineTrigger{
 		onStepFailedFn: func(_ context.Context, _ string, _ string) {
 			onStepFailedCalled = true
 		},
@@ -808,7 +261,7 @@ func TestHandleCancelEventTrigger_NotWaiting(t *testing.T) {
 		},
 	}
 
-	srv := newEventTriggersTestServer(t, ms, &mockWorkflowTrigger{})
+	srv := newEventTriggersTestServer(t, ms, &mockPipelineTrigger{})
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/events/already-received", nil)
 	req.Header.Set("X-Internal-Secret", "test-secret-value")
@@ -870,7 +323,7 @@ func TestMarshalTriggerStatusChangePayload(t *testing.T) {
 		Status:        domain.EventTriggerStatusReceived,
 		ProjectID:     "proj-1",
 		EnvironmentID: "env-1",
-		SourceType:    "workflow",
+		SourceType:    "pipeline",
 		ReceivedAt:    &receivedAt,
 		Error:         "none",
 	}, timestamp)
@@ -883,7 +336,7 @@ func TestMarshalTriggerStatusChangePayload(t *testing.T) {
 	require.Equal(t, string(domain.EventTriggerStatusReceived), got["status"])
 	require.Equal(t, "proj-1", got["project_id"])
 	require.Equal(t, "env-1", got["environment_id"])
-	require.Equal(t, "workflow", got["source_type"])
+	require.Equal(t, "pipeline", got["source_type"])
 	require.Equal(t, "none", got["error"])
 	require.Equal(t, receivedAt.Format(time.RFC3339), got["received_at"])
 	require.Equal(t, timestamp.Format(time.RFC3339), got["timestamp"])
@@ -899,11 +352,11 @@ func TestMarshalTriggerStatusChangePayloadEscapesFields(t *testing.T) {
 		Status:        domain.EventTriggerStatusTimedOut,
 		ProjectID:     "proj-<&>",
 		EnvironmentID: "env\n1",
-		SourceType:    "workflow",
+		SourceType:    "pipeline",
 		Error:         "boom <&>",
 	}, timestamp)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"id":"trigger-\"1","event_key":"order.\\\n<&>","status":"timed_out","project_id":"proj-<&>","environment_id":"env\n1","source_type":"workflow","received_at":null,"error":"boom <&>","timestamp":"2026-06-07T12:00:00.123456789-03:00"}`, string(payload))
+	require.JSONEq(t, `{"id":"trigger-\"1","event_key":"order.\\\n<&>","status":"timed_out","project_id":"proj-<&>","environment_id":"env\n1","source_type":"pipeline","received_at":null,"error":"boom <&>","timestamp":"2026-06-07T12:00:00.123456789-03:00"}`, string(payload))
 }
 
 func BenchmarkMarshalTriggerStatusChangePayload(b *testing.B) {
@@ -915,7 +368,7 @@ func BenchmarkMarshalTriggerStatusChangePayload(b *testing.B) {
 		Status:        domain.EventTriggerStatusReceived,
 		ProjectID:     "proj-1",
 		EnvironmentID: "env-1",
-		SourceType:    "workflow",
+		SourceType:    "pipeline",
 		ReceivedAt:    &receivedAt,
 		Error:         "none",
 	}
@@ -1137,7 +590,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 
 	srv := newEventTriggersTestServer(t, ms, nil)
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/?status=waiting&workflow_run_id=wfr-1&source_type=workflow_step", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/?status=waiting&pipeline_run_id=wfr-1&source_type=pipeline_step", nil)
 	req.Header.Set("Authorization", "Bearer strait_testapikey123")
 	rr := httptest.NewRecorder()
 	srv.ServeHTTP(rr, req)
@@ -1145,7 +598,7 @@ func TestHandleListEventTriggers_WithFilters(t *testing.T) {
 		rr.Code)
 	require.Equal(t, "waiting", calledStatus)
 	require.Equal(t, "wfr-1", calledWfRunID)
-	require.Equal(t, "workflow_step",
+	require.Equal(t, "pipeline_step",
 		calledSourceType,
 	)
 }
@@ -1197,138 +650,11 @@ func TestHandleCancelEventTrigger_JobRunSource(t *testing.T) {
 	)
 }
 
-// Send event with workflow step resume.
-
-func TestHandleSendEvent_WorkflowStepResume(t *testing.T) {
-	t.Parallel()
-
-	var receivedCalled bool
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:                "evt-wf",
-				EventKey:          "wf-event",
-				ProjectID:         "proj-1",
-				SourceType:        domain.EventSourceWorkflowStep,
-				WorkflowRunID:     "wfr-1",
-				WorkflowStepRunID: "wsr-1",
-				Status:            domain.EventTriggerStatusWaiting,
-				RequestedAt:       time.Now(),
-			}, nil
-		},
-		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, from string, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			require.Equal(t, domain.EventTriggerStatusWaiting,
-
-				from,
-			)
-
-			return nil
-		},
-	}
-
-	wfCallback := &mockWorkflowTrigger{
-		onEventReceivedFn: func(_ context.Context, _ *domain.EventTrigger) error {
-			receivedCalled = true
-			return nil
-		},
-	}
-	srv := newEventTriggersTestServer(t, ms, wfCallback)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/wf-event/send", strings.NewReader(`{"payload":{"approved":true}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-	require.True(
-		t, receivedCalled,
-	)
-}
+// Send event with pipeline step resume.
 
 // Idempotent re-send with matching payload.
 
-func TestHandleSendEvent_IdempotentResendMatchingPayload(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:              "evt-idem",
-				EventKey:        "idem-key",
-				ProjectID:       "proj-1",
-				Status:          domain.EventTriggerStatusReceived,
-				ResponsePayload: json.RawMessage(`{"ok":true}`),
-				RequestedAt:     time.Now(),
-			}, nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/idem-key/send", strings.NewReader(`{"payload":{"ok":true}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusOK,
-		rr.Code)
-}
-
-func TestHandleSendEvent_ConflictDifferentPayload(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:              "evt-conf",
-				EventKey:        "conf-key",
-				ProjectID:       "proj-1",
-				Status:          domain.EventTriggerStatusReceived,
-				ResponsePayload: json.RawMessage(`{"ok":true}`),
-				RequestedAt:     time.Now(),
-			}, nil
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/conf-key/send", strings.NewReader(`{"payload":{"ok":false}}`))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusConflict,
-		rr.
-			Code)
-}
-
 // Store error.
-
-func TestHandleSendEvent_GetTriggerStoreError(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return nil, errors.New("db down")
-		},
-	}
-
-	srv := newEventTriggersTestServer(t, ms, nil)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/events/any-key/send", nil)
-	req.Header.Set("X-Internal-Secret", "test-secret-value")
-	req.Header.Set("X-Project-Id", "proj-1")
-	rr := httptest.NewRecorder()
-	srv.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusInternalServerError,
-
-		rr.
-			Code)
-}
 
 // SSE stream: full long-poll lifecycle with mock pubsub.
 func TestEventTriggerStreamStatusCloses(t *testing.T) {
@@ -1922,7 +1248,7 @@ func TestHandleGetEventTrigger_ResponseBody(t *testing.T) {
 				ID:          "evt-ok",
 				EventKey:    "ok-key",
 				ProjectID:   "proj-1",
-				SourceType:  domain.EventSourceWorkflowStep,
+				SourceType:  domain.EventSourcePipelineStep,
 				Status:      domain.EventTriggerStatusWaiting,
 				RequestedAt: time.Now(),
 			}, nil
@@ -1943,7 +1269,7 @@ func TestHandleGetEventTrigger_ResponseBody(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rr.Body.
 		Bytes(), &resp))
 	require.Equal(t, "ok-key", resp["event_key"])
-	require.Equal(t, domain.EventSourceWorkflowStep,
+	require.Equal(t, domain.EventSourcePipelineStep,
 
 		resp["source_type"])
 }
@@ -1978,51 +1304,6 @@ func TestPublishTriggerStatusChange_PublishError(t *testing.T) {
 		EventKey: "key-1",
 		Status:   domain.EventTriggerStatusReceived,
 	})
-}
-
-// resumeEventSource: nil callback for workflow step is a no-op.
-func TestResumeEventSource_NilCallback(t *testing.T) {
-	t.Parallel()
-
-	srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
-	err := srv.resumeEventSource(context.Background(), &domain.EventTrigger{
-		SourceType:        domain.EventSourceWorkflowStep,
-		WorkflowStepRunID: "wsr-1",
-	})
-	require.NoError(t, err)
-}
-
-// resumeEventSource: empty step run ID is a no-op.
-func TestResumeEventSource_EmptyStepRunID(t *testing.T) {
-	t.Parallel()
-
-	srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
-	err := srv.resumeEventSource(context.Background(), &domain.EventTrigger{
-		SourceType: domain.EventSourceWorkflowStep,
-	})
-	require.NoError(t, err)
-}
-
-// resumeEventSource: empty job run ID is a no-op.
-func TestResumeEventSource_EmptyJobRunID(t *testing.T) {
-	t.Parallel()
-
-	srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
-	err := srv.resumeEventSource(context.Background(), &domain.EventTrigger{
-		SourceType: domain.EventSourceJobRun,
-	})
-	require.NoError(t, err)
-}
-
-// resumeEventSource: unknown source type is a no-op.
-func TestResumeEventSource_UnknownSourceType(t *testing.T) {
-	t.Parallel()
-
-	srv := newEventTriggersTestServer(t, &APIStoreMock{}, nil)
-	err := srv.resumeEventSource(context.Background(), &domain.EventTrigger{
-		SourceType: "unknown",
-	})
-	require.NoError(t, err)
 }
 
 func TestValidateEventKey(t *testing.T) {

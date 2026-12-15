@@ -22,43 +22,42 @@ type Bundle struct {
 // Resources contains all exportable project resources.
 type Resources struct {
 	Jobs                 []JobSpec                 `yaml:"jobs,omitempty" json:"jobs,omitempty"`
-	Workflows            []WorkflowSpec            `yaml:"workflows,omitempty" json:"workflows,omitempty"`
+	Pipelines            []PipelineSpec            `yaml:"pipelines,omitempty" json:"pipelines,omitempty"`
 	Environments         []EnvironmentSpec         `yaml:"environments,omitempty" json:"environments,omitempty"`
 	WebhookSubscriptions []WebhookSubscriptionSpec `yaml:"webhook_subscriptions,omitempty" json:"webhook_subscriptions,omitempty"`
 }
 
 // JobSpec represents a job in the bundle format.
 type JobSpec struct {
-	Slug                      string            `yaml:"slug" json:"slug"`
-	Name                      string            `yaml:"name" json:"name"`
-	Description               string            `yaml:"description,omitempty" json:"description,omitempty"`
-	EndpointURL               string            `yaml:"endpoint_url" json:"endpoint_url"`
-	FallbackEndpointURL       string            `yaml:"fallback_endpoint_url,omitempty" json:"fallback_endpoint_url,omitempty"`
-	MaxAttempts               int               `yaml:"max_attempts" json:"max_attempts"`
-	TimeoutSecs               int               `yaml:"timeout_secs" json:"timeout_secs"`
-	MaxConcurrency            int               `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty"`
-	Cron                      string            `yaml:"cron,omitempty" json:"cron,omitempty"`
-	Timezone                  string            `yaml:"timezone,omitempty" json:"timezone,omitempty"`
-	PayloadSchema             json.RawMessage   `yaml:"payload_schema,omitempty" json:"payload_schema,omitempty"`
-	Tags                      map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
-	RetryStrategy             string            `yaml:"retry_strategy,omitempty" json:"retry_strategy,omitempty"`
-	Enabled                   bool              `yaml:"enabled" json:"enabled"`
-	WebhookURL                string            `yaml:"webhook_url,omitempty" json:"webhook_url,omitempty"`
-	EnvironmentSlug           string            `yaml:"environment_slug,omitempty" json:"environment_slug,omitempty"`
-	OnCompleteTriggerWorkflow string            `yaml:"on_complete_trigger_workflow,omitempty" json:"on_complete_trigger_workflow,omitempty"`
+	Slug                string            `yaml:"slug" json:"slug"`
+	Name                string            `yaml:"name" json:"name"`
+	Description         string            `yaml:"description,omitempty" json:"description,omitempty"`
+	EndpointURL         string            `yaml:"endpoint_url" json:"endpoint_url"`
+	FallbackEndpointURL string            `yaml:"fallback_endpoint_url,omitempty" json:"fallback_endpoint_url,omitempty"`
+	MaxAttempts         int               `yaml:"max_attempts" json:"max_attempts"`
+	TimeoutSecs         int               `yaml:"timeout_secs" json:"timeout_secs"`
+	MaxConcurrency      int               `yaml:"max_concurrency,omitempty" json:"max_concurrency,omitempty"`
+	Cron                string            `yaml:"cron,omitempty" json:"cron,omitempty"`
+	Timezone            string            `yaml:"timezone,omitempty" json:"timezone,omitempty"`
+	PayloadSchema       json.RawMessage   `yaml:"payload_schema,omitempty" json:"payload_schema,omitempty"`
+	Tags                map[string]string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	RetryStrategy       string            `yaml:"retry_strategy,omitempty" json:"retry_strategy,omitempty"`
+	Enabled             bool              `yaml:"enabled" json:"enabled"`
+	WebhookURL          string            `yaml:"webhook_url,omitempty" json:"webhook_url,omitempty"`
+	EnvironmentSlug     string            `yaml:"environment_slug,omitempty" json:"environment_slug,omitempty"`
 }
 
-// WorkflowSpec represents a workflow in the bundle format.
-type WorkflowSpec struct {
+// PipelineSpec represents a pipeline in the bundle format.
+type PipelineSpec struct {
 	Slug              string             `yaml:"slug" json:"slug"`
 	Name              string             `yaml:"name" json:"name"`
 	Description       string             `yaml:"description,omitempty" json:"description,omitempty"`
 	MaxConcurrentRuns int                `yaml:"max_concurrent_runs,omitempty" json:"max_concurrent_runs,omitempty"`
-	Steps             []WorkflowStepSpec `yaml:"steps,omitempty" json:"steps,omitempty"`
+	Steps             []PipelineStepSpec `yaml:"steps,omitempty" json:"steps,omitempty"`
 }
 
-// WorkflowStepSpec represents a workflow step in the bundle format.
-type WorkflowStepSpec struct {
+// PipelineStepSpec represents a pipeline step in the bundle format.
+type PipelineStepSpec struct {
 	StepRef   string   `yaml:"step_ref" json:"step_ref"`
 	JobSlug   string   `yaml:"job_slug,omitempty" json:"job_slug,omitempty"`
 	DependsOn []string `yaml:"depends_on,omitempty" json:"depends_on,omitempty"`

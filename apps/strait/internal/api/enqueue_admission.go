@@ -32,18 +32,18 @@ const (
 	bulkTriggerAction = "trigger/bulk"
 )
 
-// isWorkflowTriggerRequest reports whether r triggers a workflow, which creates the runs of its
+// isPipelineTriggerRequest reports whether r triggers a pipeline, which creates the runs of its
 // first steps in the request's transaction.
-func isWorkflowTriggerRequest(r *http.Request) bool {
+func isPipelineTriggerRequest(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
-	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/v1/workflows/")
+	rest, ok := strings.CutPrefix(strings.TrimSuffix(r.URL.Path, "/"), "/v1/pipelines/")
 	if !ok {
 		return false
 	}
-	workflowID, tail, ok := strings.Cut(rest, "/")
-	return ok && workflowID != "" && tail == triggerAction
+	pipelineID, tail, ok := strings.Cut(rest, "/")
+	return ok && pipelineID != "" && tail == triggerAction
 }
 
 // isEventSendRequest reports whether r sends or dispatches an event, which creates the
@@ -57,13 +57,13 @@ func isEventSendRequest(r *http.Request) bool {
 }
 
 // usesTriggerPool reports whether r runs on the trigger pool: a trigger of a job or a
-// workflow, single or bulk, or an event send. It reads the path alone, because the
+// pipeline, single or bulk, or an event send. It reads the path alone, because the
 // request is admitted before it is routed.
 func usesTriggerPool(r *http.Request) bool {
 	if _, job := triggeredJobID(r); job {
 		return true
 	}
-	return isWorkflowTriggerRequest(r) || isEventSendRequest(r)
+	return isPipelineTriggerRequest(r) || isEventSendRequest(r)
 }
 
 // markTriggers gives a request that creates runs a context that runs it on the trigger
@@ -78,7 +78,7 @@ func markTriggers(next http.Handler) http.Handler {
 }
 
 // prepareLeaseBeforeTx tops up the project's rate limit lease for a request that triggers a
-// workflow, before the request begins its transaction. The request then spends tokens from the
+// pipeline, before the request begins its transaction. The request then spends tokens from the
 // process lease and takes none from the bucket row, which it would otherwise lock until it commits
 // while every other trigger of the project waits for the row and holds a connection meanwhile.
 //
@@ -87,7 +87,7 @@ func markTriggers(next http.Handler) http.Handler {
 // permission to trigger prepares nothing.
 func (s *Server) prepareLeaseBeforeTx(r *http.Request, projectID string) {
 	ctx := r.Context()
-	if s.leasePreparer == nil || !isWorkflowTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeWorkflowsTrigger) {
+	if s.leasePreparer == nil || !isPipelineTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopePipelinesTrigger) {
 		return
 	}
 	prepareCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)
@@ -120,10 +120,11 @@ func isSingleTriggerRequest(r *http.Request) bool {
 //
 // A caller without the permission to trigger takes nothing: the request goes on
 // to be refused, and a key that may not trigger cannot spend the bucket of a
-// project that may. A token the request does not spend is not given back.
+// project that may. A trigger with a large payload took its token before it stored
+// the payload. A token the request does not spend is not given back.
 func (s *Server) admitEnqueueBeforeTx(w http.ResponseWriter, r *http.Request, projectID string) (context.Context, bool) {
 	ctx := r.Context()
-	if s.enqueueAdmitter == nil || !isSingleTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
+	if s.enqueueAdmitter == nil || ctx.Value(enqueueAdmittedKey{}) != nil || !isSingleTriggerRequest(r) || !s.hasProjectPermission(ctx, domain.ScopeJobsTrigger) {
 		return ctx, true
 	}
 	admitCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)

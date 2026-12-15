@@ -23,6 +23,9 @@ type failureRunTransition struct {
 	reason     domain.FailureReason
 	fields     map[string]any
 	poisonPill *failurePoisonPillDetection
+	// expected marks the end the customer's code declared as one that needs no retry and no
+	// review: the run ends failed and not as a dead letter.
+	expected bool
 }
 
 func newFailureRunTransition(
@@ -34,7 +37,12 @@ func newFailureRunTransition(
 	reason domain.FailureReason,
 	finishedAt time.Time,
 ) failureRunTransition {
-	shouldRetry := run.Attempt < policy.maxAttempts && policy.retryRules().Allows(reason)
+	declared, _ := errors.AsType[*domain.DeclaredError](err)
+	next := policy.nextAttempt(run, reason, askedRetryDelay(err, declared), finishedAt)
+	shouldRetry := next.Retry()
+	if next.Stop == domain.RetryStopTime {
+		errMsg = policy.retry.TimeUpError(errMsg)
+	}
 
 	var metadataModified bool
 	var poisonPill *failurePoisonPillDetection
@@ -54,51 +62,42 @@ func newFailureRunTransition(
 		}
 	}
 
-	if shouldRetry {
-		fields := retryStatusFields(run, job, errMsg)
-		if metadataModified {
-			fields["metadata"] = run.Metadata
-		}
-		return failureRunTransition{
-			retry:   true,
-			retryAt: retryNoSoonerThanAsked(policy.nextRetryAt(run.Attempt), err, finishedAt, policy.retryMaxSecs),
-			errMsg:  errMsg,
-			reason:  reason,
-			fields:  fields,
-		}
-	}
-
-	fields := terminalStatusFields(finishedAt, errMsg, reason)
-	if metadataModified {
-		fields["metadata"] = run.Metadata
-	}
-	return failureRunTransition{
+	transition := failureRunTransition{
+		retry:      shouldRetry,
 		errMsg:     errMsg,
 		reason:     reason,
-		fields:     fields,
 		poisonPill: poisonPill,
+		expected:   isExpectedEnd(declared),
 	}
+	if shouldRetry {
+		transition.retryAt = finishedAt.Add(next.Wait)
+		transition.fields = retryStatusFields(run, job, errMsg, finishedAt)
+	} else {
+		transition.fields = terminalStatusFields(finishedAt, errMsg, reason)
+	}
+	if metadataModified {
+		transition.fields["metadata"] = run.Metadata
+	}
+	if declared != nil {
+		transition.fields[fieldDeclaredError] = declared
+	}
+	return transition
 }
 
-// defaultRetryAfterCap bounds a requested delay when the policy sets no maximum.
-const defaultRetryAfterCap = time.Hour
+// isExpectedEnd reports an error the customer's code declared as one that is not retried.
+func isExpectedEnd(declared *domain.DeclaredError) bool {
+	return declared != nil && !declared.Retries()
+}
 
-// retryNoSoonerThanAsked holds a retry back by the Retry-After the target sent.
-// The delay is a floor under the policy's own time, and the policy's maximum
-// delay caps it so a target cannot park a run.
-func retryNoSoonerThanAsked(at time.Time, err error, now time.Time, maxDelaySecs int) time.Time {
-	var rejected *dispatch.TargetRejectedError
-	if !errors.As(err, &rejected) || rejected.RetryAfter <= 0 {
-		return at
+// askedRetryDelay is the delay before the next attempt that the target asked for, or zero.
+func askedRetryDelay(err error, declared *domain.DeclaredError) time.Duration {
+	if declared != nil && declared.RetryAfterMs > 0 {
+		return declared.RetryAfter()
 	}
-	limit := time.Duration(maxDelaySecs) * time.Second
-	if limit <= 0 {
-		limit = defaultRetryAfterCap
+	if rejected, ok := errors.AsType[*dispatch.TargetRejectedError](err); ok {
+		return rejected.RetryAfter
 	}
-	if floor := now.Add(min(rejected.RetryAfter, limit)); floor.After(at) {
-		return floor
-	}
-	return at
+	return 0
 }
 
 // recordErrorHash notes the hash of the error in the run's metadata, with how many

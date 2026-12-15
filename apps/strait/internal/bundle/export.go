@@ -11,13 +11,13 @@ import (
 // export, so the bundle could not name the job the step runs. Export fails
 // with it instead of writing a step with an empty job slug.
 type MissingJobSlugError struct {
-	WorkflowSlug string
+	PipelineSlug string
 	StepRef      string
 	JobID        string
 }
 
 func (e *MissingJobSlugError) Error() string {
-	return fmt.Sprintf("pipeline %q step %q points at job %q, which has no slug in this export", e.WorkflowSlug, e.StepRef, e.JobID)
+	return fmt.Sprintf("pipeline %q step %q points at job %q, which has no slug in this export", e.PipelineSlug, e.StepRef, e.JobID)
 }
 
 // ExportInput holds the project resources one export reads. Callers must load
@@ -25,8 +25,8 @@ func (e *MissingJobSlugError) Error() string {
 type ExportInput struct {
 	ProjectID     string
 	Jobs          []domain.Job
-	Workflows     []domain.Workflow
-	Steps         map[string][]domain.WorkflowStep
+	Pipelines     []domain.Pipeline
+	Steps         map[string][]domain.PipelineStep
 	Environments  []domain.Environment
 	Subscriptions []domain.WebhookSubscription
 	JobIDToSlug   map[string]string
@@ -38,8 +38,8 @@ type ExportInput struct {
 func ExportBundle(
 	projectID string,
 	jobs []domain.Job,
-	workflows []domain.Workflow,
-	steps map[string][]domain.WorkflowStep,
+	pipelines []domain.Pipeline,
+	steps map[string][]domain.PipelineStep,
 	environments []domain.Environment,
 	jobIDToSlug map[string]string,
 	envIDToSlug map[string]string,
@@ -47,7 +47,7 @@ func ExportBundle(
 	return Export(ExportInput{
 		ProjectID:    projectID,
 		Jobs:         jobs,
-		Workflows:    workflows,
+		Pipelines:    pipelines,
 		Steps:        steps,
 		Environments: environments,
 		JobIDToSlug:  jobIDToSlug,
@@ -65,12 +65,12 @@ func Export(in ExportInput) (*Bundle, error) {
 		SourceProjectID: in.ProjectID,
 	}
 
-	workflows, err := exportWorkflows(in.Workflows, in.Steps, in.JobIDToSlug)
+	pipelines, err := exportPipelines(in.Pipelines, in.Steps, in.JobIDToSlug)
 	if err != nil {
 		return nil, err
 	}
 	b.Resources.Jobs = exportJobs(in.Jobs, in.EnvIDToSlug)
-	b.Resources.Workflows = workflows
+	b.Resources.Pipelines = pipelines
 	b.Resources.Environments = exportEnvironments(in.Environments)
 	b.Resources.WebhookSubscriptions = exportSubscriptions(in.Subscriptions)
 
@@ -82,21 +82,20 @@ func exportJobs(jobs []domain.Job, envIDToSlug map[string]string) []JobSpec {
 	for i := range jobs {
 		j := &jobs[i]
 		spec := JobSpec{
-			Slug:                      j.Slug,
-			Name:                      j.Name,
-			Description:               j.Description,
-			EndpointURL:               j.EndpointURL,
-			FallbackEndpointURL:       j.FallbackEndpointURL,
-			MaxAttempts:               j.MaxAttempts,
-			TimeoutSecs:               j.TimeoutSecs,
-			MaxConcurrency:            j.MaxConcurrency,
-			Cron:                      j.Cron,
-			Timezone:                  j.Timezone,
-			PayloadSchema:             j.PayloadSchema,
-			Tags:                      j.Tags,
-			RetryStrategy:             j.RetryStrategy,
-			Enabled:                   j.Enabled,
-			OnCompleteTriggerWorkflow: j.OnCompleteTriggerWorkflow,
+			Slug:                j.Slug,
+			Name:                j.Name,
+			Description:         j.Description,
+			EndpointURL:         j.EndpointURL,
+			FallbackEndpointURL: j.FallbackEndpointURL,
+			MaxAttempts:         j.MaxAttempts,
+			TimeoutSecs:         j.TimeoutSecs,
+			MaxConcurrency:      j.MaxConcurrency,
+			Cron:                j.Cron,
+			Timezone:            j.Timezone,
+			PayloadSchema:       j.PayloadSchema,
+			Tags:                j.Tags,
+			RetryStrategy:       j.RetryStrategy,
+			Enabled:             j.Enabled,
 		}
 
 		// The webhook secret is never copied; a secret carried in the URL
@@ -115,11 +114,11 @@ func exportJobs(jobs []domain.Job, envIDToSlug map[string]string) []JobSpec {
 	return specs
 }
 
-func exportWorkflows(workflows []domain.Workflow, steps map[string][]domain.WorkflowStep, jobIDToSlug map[string]string) ([]WorkflowSpec, error) {
-	specs := make([]WorkflowSpec, 0, len(workflows))
-	for at := range workflows {
-		w := &workflows[at]
-		spec := WorkflowSpec{
+func exportPipelines(pipelines []domain.Pipeline, steps map[string][]domain.PipelineStep, jobIDToSlug map[string]string) ([]PipelineSpec, error) {
+	specs := make([]PipelineSpec, 0, len(pipelines))
+	for at := range pipelines {
+		w := &pipelines[at]
+		spec := PipelineSpec{
 			Slug:              w.Slug,
 			Name:              w.Name,
 			Description:       w.Description,
@@ -130,7 +129,7 @@ func exportWorkflows(workflows []domain.Workflow, steps map[string][]domain.Work
 		if wfSteps, ok := steps[w.ID]; ok {
 			for i := range wfSteps {
 				s := &wfSteps[i]
-				stepSpec := WorkflowStepSpec{
+				stepSpec := PipelineStepSpec{
 					StepRef:   s.StepRef,
 					DependsOn: s.DependsOn,
 					Condition: string(s.Condition),
@@ -139,7 +138,7 @@ func exportWorkflows(workflows []domain.Workflow, steps map[string][]domain.Work
 				if s.JobID != "" {
 					slug := jobIDToSlug[s.JobID]
 					if slug == "" {
-						return nil, &MissingJobSlugError{WorkflowSlug: w.Slug, StepRef: s.StepRef, JobID: s.JobID}
+						return nil, &MissingJobSlugError{PipelineSlug: w.Slug, StepRef: s.StepRef, JobID: s.JobID}
 					}
 					stepSpec.JobSlug = slug
 				}

@@ -49,7 +49,6 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"PollerInterval", cfg.PollerInterval, time.Second},
 		{"RunRetentionShort", cfg.RunRetentionShort, 720 * time.Hour},
 		{"RunRetentionLong", cfg.RunRetentionLong, 2160 * time.Hour},
-		{"WorkflowRunRetentionDays", cfg.WorkflowRunRetentionDays, 30},
 		{"DBMaxConns", cfg.DBMaxConns, int32(50)},
 		{"DBMinConns", cfg.DBMinConns, int32(10)},
 		{"DBMaxConnLifetime", cfg.DBMaxConnLifetime, 30 * time.Minute},
@@ -89,12 +88,12 @@ func TestLoad_Defaults_CFG001(t *testing.T) {
 		{"WebhookMaxAttempts", cfg.WebhookMaxAttempts, 3},
 		{"DefaultJobMaxAttempts", cfg.DefaultJobMaxAttempts, 3},
 		{"DefaultJobTimeoutSecs", cfg.DefaultJobTimeoutSecs, 300},
-		{"WorkflowRetention", cfg.WorkflowRetention, 720 * time.Hour},
+		{"PipelineRetention", cfg.PipelineRetention, 720 * time.Hour},
 		{"ReaperDeleteBatchSize", cfg.ReaperDeleteBatchSize, 5000},
-		{"StalledWorkflowThreshold", cfg.StalledWorkflowThreshold, 15 * time.Minute},
-		{"StalledWorkflowAction", cfg.StalledWorkflowAction, "reconcile"},
+		{"StalledPipelineThreshold", cfg.StalledPipelineThreshold, 15 * time.Minute},
+		{"StalledPipelineAction", cfg.StalledPipelineAction, "reconcile"},
 		{"DependencyStatusCacheTTL", cfg.DependencyStatusCacheTTL, 5 * time.Second},
-		{"MaxWorkflowNestingDepth", cfg.MaxWorkflowNestingDepth, 10},
+		{"MaxPipelineNestingDepth", cfg.MaxPipelineNestingDepth, 10},
 		{"SSEKeepaliveInterval", cfg.SSEKeepaliveInterval, 15 * time.Second},
 		{"WorkerDrainTimeout", cfg.WorkerDrainTimeout, 30 * time.Second},
 		{"WorkerCompletionWindow", cfg.WorkerCompletionWindow, 5 * time.Millisecond},
@@ -570,7 +569,7 @@ func TestLoad_DurationOverrides_CFG005(t *testing.T) {
 	t.Setenv("DB_MAX_CONN_IDLE_TIME", "10m")
 	t.Setenv("WEBHOOK_TIMEOUT", "30s")
 	t.Setenv("EXECUTOR_HTTP_TIMEOUT", "10m")
-	t.Setenv("WORKFLOW_RETENTION", "2160h")
+	t.Setenv("PIPELINE_RETENTION", "2160h")
 	t.Setenv("SSE_KEEPALIVE_INTERVAL", "30s")
 
 	cfg, err := LoadForMode("")
@@ -589,7 +588,7 @@ func TestLoad_DurationOverrides_CFG005(t *testing.T) {
 		{"DBMaxConnIdleTime", cfg.DBMaxConnIdleTime, 10 * time.Minute},
 		{"WebhookTimeout", cfg.WebhookTimeout, 30 * time.Second},
 		{"ExecutorHTTPTimeout", cfg.ExecutorHTTPTimeout, 10 * time.Minute},
-		{"WorkflowRetention", cfg.WorkflowRetention, 2160 * time.Hour},
+		{"PipelineRetention", cfg.PipelineRetention, 2160 * time.Hour},
 		{"SSEKeepaliveInterval", cfg.SSEKeepaliveInterval, 30 * time.Second},
 	}
 

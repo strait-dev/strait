@@ -15,8 +15,8 @@ type runStatusVersionStore interface {
 	GetRunWithCacheVersion(ctx context.Context, id string) (*domain.JobRun, int64, error)
 }
 
-type workflowRunStatusVersionStore interface {
-	GetWorkflowRunWithCacheVersion(ctx context.Context, id string) (*domain.WorkflowRun, int64, error)
+type pipelineRunStatusVersionStore interface {
+	GetPipelineRunWithCacheVersion(ctx context.Context, id string) (*domain.PipelineRun, int64, error)
 }
 
 func cloneJobRunForStatusCache(run *domain.JobRun) *domain.JobRun {
@@ -28,10 +28,19 @@ func cloneJobRunForStatusCache(run *domain.JobRun) *domain.JobRun {
 	cp.Metadata = cloneStringMap(run.Metadata)
 	cp.Payload = append([]byte(nil), run.Payload...)
 	cp.Result = append([]byte(nil), run.Result...)
+	cp.PayloadRef, cp.ResultRef = cloneValueRef(run.PayloadRef), cloneValueRef(run.ResultRef)
 	return &cp
 }
 
-func cloneWorkflowRunForStatusCache(run *domain.WorkflowRun) *domain.WorkflowRun {
+func cloneValueRef(ref *domain.ValueRef) *domain.ValueRef {
+	if ref == nil {
+		return nil
+	}
+	cp := *ref
+	return &cp
+}
+
+func clonePipelineRunForStatusCache(run *domain.PipelineRun) *domain.PipelineRun {
 	if run == nil {
 		return nil
 	}
@@ -57,10 +66,10 @@ func (s *Server) getRunWithStatusReadModel(ctx context.Context, id string) (*dom
 		s.loadRunForStatusReadModel)
 }
 
-func (s *Server) getWorkflowRunWithStatusReadModel(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-	return statusReadThrough(ctx, s.workflowRunStatusReadModel, id,
-		func(run *domain.WorkflowRun) bool { return run.Status.IsTerminal() },
-		s.loadWorkflowRunForStatusReadModel)
+func (s *Server) getPipelineRunWithStatusReadModel(ctx context.Context, id string) (*domain.PipelineRun, error) {
+	return statusReadThrough(ctx, s.pipelineRunStatusReadModel, id,
+		func(run *domain.PipelineRun) bool { return run.Status.IsTerminal() },
+		s.loadPipelineRunForStatusReadModel)
 }
 
 // statusReadThrough serves a run from the status read model, which may be nil. A
@@ -127,15 +136,15 @@ func (s *Server) loadRunForStatusReadModel(ctx context.Context, id string) (*dom
 	return run, statusReadModelVersion(run.CacheVersion), nil
 }
 
-func (s *Server) loadWorkflowRunForStatusReadModel(ctx context.Context, id string) (*domain.WorkflowRun, int64, error) {
-	if store, ok := s.store.(workflowRunStatusVersionStore); ok {
-		run, version, err := store.GetWorkflowRunWithCacheVersion(ctx, id)
+func (s *Server) loadPipelineRunForStatusReadModel(ctx context.Context, id string) (*domain.PipelineRun, int64, error) {
+	if store, ok := s.store.(pipelineRunStatusVersionStore); ok {
+		run, version, err := store.GetPipelineRunWithCacheVersion(ctx, id)
 		if err != nil {
 			return nil, 0, err
 		}
 		return run, statusReadModelVersion(version), nil
 	}
-	run, err := s.workflowRunStore().GetWorkflowRun(ctx, id)
+	run, err := s.pipelineRunStore().GetPipelineRun(ctx, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -154,7 +163,7 @@ func statusReadModelVersion(version int64) int64 {
 
 type statusReadModels struct {
 	run         *straitcache.ReadModel[*domain.JobRun]
-	workflowRun *straitcache.ReadModel[*domain.WorkflowRun]
+	pipelineRun *straitcache.ReadModel[*domain.PipelineRun]
 }
 
 func newStatusReadModels(client redis.Cmdable, ttl time.Duration) statusReadModels {
@@ -169,12 +178,12 @@ func newStatusReadModels(client redis.Cmdable, ttl time.Duration) statusReadMode
 			Clone:     cloneJobRunForStatusCache,
 			Sanitize:  cloneJobRunForStatusCache,
 		}),
-		workflowRun: straitcache.NewReadModel[*domain.WorkflowRun](straitcache.ReadModelConfig[*domain.WorkflowRun]{
+		pipelineRun: straitcache.NewReadModel[*domain.PipelineRun](straitcache.ReadModelConfig[*domain.PipelineRun]{
 			Client:    client,
-			Namespace: "status_workflow_run",
+			Namespace: "status_pipeline_run",
 			TTL:       ttl,
-			Clone:     cloneWorkflowRunForStatusCache,
-			Sanitize:  cloneWorkflowRunForStatusCache,
+			Clone:     clonePipelineRunForStatusCache,
+			Sanitize:  clonePipelineRunForStatusCache,
 		}),
 	}
 }

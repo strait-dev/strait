@@ -1,6 +1,6 @@
 ---
 title: "Real-Time Streaming"
-description: "Subscribe to live updates for runs, workflows, and project activity via Server-Sent Events."
+description: "Subscribe to live updates for runs, pipelines, and project activity via Server-Sent Events."
 icon: "signal"
 ---
 
@@ -110,7 +110,7 @@ Subscribe to all activity across a project in a single connection:
 GET /v1/projects/{projectID}/activity/stream
 ```
 
-This feed merges job runs, workflow runs, and event triggers into one stream. Each message is an SSE event named `activity` that describes one change:
+This feed merges job runs, pipeline runs, and event triggers into one stream. Each message is an SSE event named `activity` that describes one change:
 
 ```json
 {"id": "...", "seq": 48213, "topic": "run.state_changed", "table": "job_runs", "aggregate_id": "...", "action": "update", "record": {"run_id": "...", "state": "completed"}, "timestamp": "2026-06-01T12:01:00Z"}
@@ -121,7 +121,7 @@ This feed merges job runs, workflow runs, and event triggers into one stream. Ea
 | `id` | The event's id. The same event can arrive more than once with the same id. |
 | `seq` | A number that grows with each change of one object. |
 | `topic` | What happened, for example `run.created` or `run.state_changed`. |
-| `table` | The kind of object: `job_runs`, `workflow_runs`, or `event_triggers`. |
+| `table` | The kind of object: `job_runs`, `pipeline_runs`, or `event_triggers`. |
 | `aggregate_id` | The id of the object that changed. |
 | `action` | `insert`, `update`, or `delete`. |
 | `record` | The ids, state, and times of the object after the change. |
@@ -151,7 +151,7 @@ Track an event trigger from creation to resolution:
 GET /v1/events/{eventKey}/stream
 ```
 
-The stream closes automatically when the trigger reaches a terminal state (`received`, `timed_out`, or `cancelled`).
+The stream closes automatically when the trigger reaches a terminal state (`received`, `timed_out`, or `canceled`). When several runs wait on the key, it follows the newest open wait. Add `?trigger_id=` to follow another one.
 
 ## Browser Authentication
 

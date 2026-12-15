@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capitalize, formatMicroUsd } from "../format";
+import { capitalize, formatBytes, formatMicroUsd } from "../format";
 
 describe("formatMicroUsd", () => {
   it("formats zero", () => {
@@ -38,5 +38,17 @@ describe("capitalize", () => {
 
   it("handles single character", () => {
     expect(capitalize("a")).toBe("A");
+  });
+});
+
+describe("formatBytes", () => {
+  it.each([
+    [0, "0 B"],
+    [1023, "1023 B"],
+    [262_145, "256 KB"],
+    [1_048_575, "1.0 MB"],
+    [10_485_760, "10.0 MB"],
+  ])("formats %d", (bytes, text) => {
+    expect(formatBytes(bytes)).toBe(text);
   });
 });

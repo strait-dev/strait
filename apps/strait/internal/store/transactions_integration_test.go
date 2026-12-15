@@ -345,24 +345,24 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 		q := mustStore(t)
 
 		projectID := testutil.ID("project-db044")
-		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
+		wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: new(projectID)})
 		stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID), StepRef: new("only-step")})
+		step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(stepJob.ID), StepRef: new("only-step")})
 
-		run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
-		okRow := testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{StepRef: new("first")})
-		dupID := testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{StepRef: new("second")})
-		// The third row reuses the second row's primary key, so its insert fails after two rows were written.
-		clash := testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{ID: new(dupID.ID), StepRef: new("third")})
+		run := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
+		okRow := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("first")})
+		dupID := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("second")})
+		// The third row reuses the second row's primary key, so the statement fails with two rows written.
+		clash := testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{ID: new(dupID.ID), StepRef: new("third")})
 
-		err := q.CreateWorkflowRunBootstrap(ctx, run, []domain.WorkflowStepRun{*okRow, *dupID, *clash}, time.Now().UTC(), 0)
+		err := q.CreatePipelineRunBootstrap(ctx, run, []domain.PipelineStepRun{*okRow, *dupID, *clash}, time.Now().UTC(), 0)
 		require.Error(t, err)
-		require.ErrorContains(t, err, "create workflow step run bootstrap third")
+		require.ErrorContains(t, err, "pipeline_step_runs_pkey")
 
-		_, getErr := q.GetWorkflowRun(ctx, run.ID)
-		require.ErrorIs(t, getErr, store.ErrWorkflowRunNotFound, "the run row is rolled back with its step rows")
+		_, getErr := q.GetPipelineRun(ctx, run.ID)
+		require.ErrorIs(t, getErr, store.ErrPipelineRunNotFound, "the run row is rolled back with its step rows")
 		var steps int
-		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM workflow_step_runs WHERE workflow_run_id = $1`, run.ID).Scan(&steps))
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM pipeline_step_runs WHERE pipeline_run_id = $1`, run.ID).Scan(&steps))
 		assert.Zero(t, steps)
 	})
 
@@ -372,22 +372,22 @@ func TestDB044BootstrapIsOneUnit(t *testing.T) {
 		q := mustStore(t)
 
 		projectID := testutil.ID("project-db044-ok")
-		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
+		wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: new(projectID)})
 		stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID), StepRef: new("only-step")})
-		run := testutil.BuildWorkflowRun(wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
-		rows := []domain.WorkflowStepRun{
-			*testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{StepRef: new("a")}),
-			*testutil.BuildWorkflowStepRun(run.ID, step.ID, &testutil.WorkflowStepRunOpts{StepRef: new("b")}),
+		step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(stepJob.ID), StepRef: new("only-step")})
+		run := testutil.BuildPipelineRun(wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
+		rows := []domain.PipelineStepRun{
+			*testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("a")}),
+			*testutil.BuildPipelineStepRun(run.ID, step.ID, &testutil.PipelineStepRunOpts{StepRef: new("b")}),
 		}
 
-		require.NoError(t, q.CreateWorkflowRunBootstrap(ctx, run, rows, time.Now().UTC(), 0))
+		require.NoError(t, q.CreatePipelineRunBootstrap(ctx, run, rows, time.Now().UTC(), 0))
 
-		got, err := q.GetWorkflowRun(ctx, run.ID)
+		got, err := q.GetPipelineRun(ctx, run.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.WfStatusRunning, got.Status)
 		var steps int
-		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM workflow_step_runs WHERE workflow_run_id = $1`, run.ID).Scan(&steps))
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM pipeline_step_runs WHERE pipeline_run_id = $1`, run.ID).Scan(&steps))
 		assert.Equal(t, 2, steps)
 	})
 }

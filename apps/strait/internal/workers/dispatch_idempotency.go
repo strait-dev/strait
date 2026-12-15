@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
@@ -13,6 +14,20 @@ import (
 var errNoRunTokenKey = errors.New("no run token signing key")
 
 type idempotencyKeyContextKey struct{}
+
+type callDeadlineContextKey struct{}
+
+// WithCall carries the idempotency key and the deadline of a call to WorkerDispatch, which puts
+// them on the TaskAssignment. deadline is on the clock of the database; the zero time sends none.
+func WithCall(ctx context.Context, key string, deadline time.Time) context.Context {
+	return context.WithValue(WithIdempotencyKey(ctx, key), callDeadlineContextKey{}, deadline)
+}
+
+// CallDeadlineFromContext returns the deadline WithCall put on ctx, or the zero time.
+func CallDeadlineFromContext(ctx context.Context) time.Time {
+	deadline, _ := ctx.Value(callDeadlineContextKey{}).(time.Time)
+	return deadline
+}
 
 // WithIdempotencyKey carries the idempotency key of a call to WorkerDispatch,
 // which puts it on the TaskAssignment.

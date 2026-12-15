@@ -29,3 +29,18 @@ export function formatDuration(
   const secs = Math.round((ms % 60_000) / 1000);
   return `${mins}m ${secs}s`;
 }
+
+const KIB = 1024;
+
+/** Format a number of bytes, such as `300 KB` or `3.2 MB`. */
+export function formatBytes(bytes: number): string {
+  if (bytes < KIB) {
+    return `${bytes} B`;
+  }
+  // Rounded first, so that just under 1 MB never reads as 1024 KB.
+  const kilobytes = Math.round(bytes / KIB);
+  if (kilobytes < KIB) {
+    return `${kilobytes} KB`;
+  }
+  return `${(bytes / KIB / KIB).toFixed(1)} MB`;
+}

@@ -1,6 +1,6 @@
 ---
 title: "Scheduling"
-description: "Run jobs and workflows on a schedule, after a delay, or inside an execution window."
+description: "Run jobs and pipelines on a schedule, after a delay, or inside an execution window."
 icon: "calendar"
 ---
 
@@ -14,7 +14,7 @@ Scheduling lets Strait create runs without a manual API call. Use it for recurri
 
 ## Cron Schedules
 
-Add a `cron` expression to a job or workflow to run it automatically.
+Add a `cron` expression to a job or pipeline to run it automatically.
 
 ```json
 {
@@ -36,7 +36,7 @@ Strait uses standard five-field cron expressions:
 
 If no timezone is set, schedules run in UTC.
 
-Workflow schedules also accept descriptors such as `@daily` and `@every 15m`. An `@every` schedule counts from a fixed point on the clock, not from when you saved it, so `@every 15m` fires at :00, :15, :30, and :45.
+Pipeline schedules also accept descriptors such as `@daily` and `@every 15m`. An `@every` schedule counts from a fixed point on the clock, not from when you saved it, so `@every 15m` fires at :00, :15, :30, and :45.
 
 A schedule cannot fire more often than once a minute. The API refuses a shorter interval such as `@every 30s`.
 
@@ -62,20 +62,20 @@ A paused job does not fire. Resuming schedules the next matching time; times tha
 
 If Strait was not running when a schedule was due, it starts **one** run for the most recent missed time when it comes back, then goes on normally. Earlier missed times are not run.
 
-This catch-up run is treated like any other scheduled run: the overlap policy, the execution window, and your project limits apply to it. If one of them skips it, Strait does not try that time again. Times missed before you last changed the job or workflow, including pausing or resuming it, are not run.
+This catch-up run is treated like any other scheduled run: the overlap policy, the execution window, and your project limits apply to it. If one of them skips it, Strait does not try that time again. Times missed before you last changed the job or pipeline, including pausing or resuming it, are not run.
 
 Each scheduled time creates at most one run, even when several Strait processes run the scheduler or one of them restarts in the middle of a fire. One process fires schedules at a time. When it stops, another takes over within a few seconds; if its database connection is lost without closing, the takeover waits for the database to notice.
 
 While a project is suspended its schedules do not fire. When it is active again, the most recent missed time of each schedule is run once, as above.
 
-A fire that fails, or whose process stops before the run exists, is tried again for as long as it is the schedule's most recent time. A job fire is retried after two seconds, then at longer intervals up to a minute apart. A workflow fire is retried the same way, and one whose process stopped is retried once its two minute claim ends. A workflow fire that stalls for longer than that and finishes after another process retried it adds no second run: Strait stores one cron run per workflow and `tags.cron_fire_key`.
+A fire that fails, or whose process stops before the run exists, is tried again for as long as it is the schedule's most recent time. A job fire is retried after two seconds, then at longer intervals up to a minute apart. A pipeline fire is retried the same way, and one whose process stopped is retried once its two minute claim ends. A pipeline fire that stalls for longer than that and finishes after another process retried it adds no second run: Strait stores one cron run per pipeline and `tags.cron_fire_key`.
 
 To see which time a run stands for:
 
 | Run | Scheduled time | Set on a catch-up run |
 | :--- | :--- | :--- |
 | Job run | `metadata._scheduled_at` | `metadata._catch_up` is `"true"` |
-| Workflow run | `tags.cron_scheduled_at` | `tags.cron_catch_up` is `"true"` |
+| Pipeline run | `tags.cron_scheduled_at` | `tags.cron_catch_up` is `"true"` |
 
 ## Delayed Runs
 
@@ -137,30 +137,32 @@ Use `allow` when each tick represents separate work that must run.
 
 The default is `allow`. The API refuses any other value.
 
-## Workflow Schedules
+## Pipeline Schedules
 
-Workflows can also run on cron schedules. Use `skip_if_running` to avoid overlapping workflow runs.
+Pipelines can also run on cron schedules, with the same time zones, catch-up and overlap policies as jobs. Use `cron_overlap_policy` to choose what happens while an earlier run is active.
 
 ```json
 {
   "cron": "0 2 * * *",
   "cron_timezone": "UTC",
-  "skip_if_running": true
+  "cron_overlap_policy": "skip"
 }
 ```
 
-This is useful for long-running workflows where a second copy would produce duplicate work.
+`skip` is useful for long-running pipelines where a second copy would produce duplicate work. `cancel_running` starts the new run, also at `max_concurrent_runs`, and then cancels the older active runs of the pipeline with their step runs. The steps those runs completed are [undone](/concepts/compensating-transactions), as for every canceled run.
 
-`skip_if_running` applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again. A manual trigger or a retry of a workflow run at the limit is refused with `409`.
+The scheduled run carries the tags `cron_scheduled_at` with its scheduled time and `cron_catch_up` when it stands for times that were missed.
+
+The overlap policy applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again. A manual trigger or a retry of a pipeline run at the limit is refused with `409`.
 
 Only the scheduler starts scheduled runs. A trigger request with `triggered_by: "cron"`, or with a tag key that starts with `cron_`, is refused with `400`.
 
 ## Skipped Times
 
-A scheduled time that starts no run because the overlap policy, `skip_if_running`, `max_concurrent_runs` or a project or job limit refuses it is not tried again. Strait records it as a `trigger.rejected` event with the job or workflow and the reason.
+A scheduled time that starts no run because the overlap policy, `max_concurrent_runs`, an archived environment or a project or job limit refuses it is not tried again. Strait records it as a `trigger.rejected` event with the job or pipeline and the reason.
 
 ## Related
 
 - [Jobs](/concepts/jobs)
-- [Workflows](/concepts/workflows)
+- [Pipelines](/concepts/pipelines)
 - [Retry Strategies](/concepts/retry-strategies)

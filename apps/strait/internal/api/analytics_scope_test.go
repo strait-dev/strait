@@ -107,7 +107,7 @@ func TestINS021_UnknownTimeBucketIsATypedError(t *testing.T) {
 	t.Run("INS-021 an unknown bucket is refused with a 400 before any query", func(t *testing.T) {
 		t.Parallel()
 		srv := newTestServerWithAnalytics(t, &APIStoreMock{}, &AnalyticsStoreMock{}, &mockQueue{})
-		for _, path := range []string{"runs/timeline", "jobs/job-1/history", "workflows/completion-rates", "webhooks/endpoint-health", "events/volume"} {
+		for _, path := range []string{"runs/timeline", "jobs/job-1/history", "pipelines/completion-rates", "webhooks/endpoint-health", "events/volume"} {
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, apiKeyRequest(http.MethodGet, analyticsURL(path, validFrom(), validTo(), "bucket", "week"), "", "proj-1"))
 			assert.Equal(t, http.StatusBadRequest, w.Code, path)

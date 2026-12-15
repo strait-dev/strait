@@ -26,18 +26,18 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 		}, http.StatusCreated)
 	}
 	stays, moves := job("stays"), job("moves")
-	pipeline := p.send(t, http.MethodPost, "/v1/workflows", p.aa, map[string]any{
+	pipeline := p.send(t, http.MethodPost, "/v1/pipelines", p.aa, map[string]any{
 		"project_id": p.id, "name": "pinned", "slug": "pinned",
 		"steps": []map[string]any{{"step_ref": "stays", "job_id": stays}, {"step_ref": "moves", "job_id": moves}},
 	}, http.StatusCreated)
 	p.moveJob(t, moves, p.bbID)
 
-	pipelineRun := func() *domain.WorkflowRun {
-		run := &domain.WorkflowRun{
-			WorkflowID: pipeline, WorkflowVersion: 1, ProjectID: p.id,
-			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual,
+	pipelineRun := func() *domain.PipelineRun {
+		run := &domain.PipelineRun{
+			PipelineID: pipeline, PipelineVersion: 1, ProjectID: p.id,
+			Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual,
 		}
-		require.NoError(t, p.admin.CreateWorkflowRun(ctx, run))
+		require.NoError(t, p.admin.CreatePipelineRun(ctx, run))
 		return run
 	}
 	run, other := pipelineRun(), pipelineRun()
@@ -45,16 +45,18 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 	// step gives the pipeline run a finished step whose job run is the job's.
 	step := func(ref, jobID, output string) string {
 		var stepID string
-		require.NoError(t, p.db.Pool.QueryRow(ctx, `SELECT id FROM workflow_steps WHERE workflow_id = $1 AND step_ref = $2`, pipeline, ref).Scan(&stepID))
-		stepRun := &domain.WorkflowStepRun{
-			ID: testutil.ID("moved-step-" + ref), WorkflowRunID: run.ID, WorkflowStepID: stepID, StepRef: ref, Status: domain.StepPending,
+		require.NoError(t, p.db.Pool.QueryRow(ctx, `
+			SELECT s.step ->> 'id' FROM pipeline_versions v, jsonb_array_elements(v.definition -> 'steps') s(step)
+			WHERE v.pipeline_id = $1 AND s.step ->> 'step_ref' = $2`, pipeline, ref).Scan(&stepID))
+		stepRun := &domain.PipelineStepRun{
+			ID: testutil.ID("moved-step-" + ref), PipelineRunID: run.ID, PipelineStepID: stepID, StepRef: ref, Status: domain.StepPending,
 		}
-		require.NoError(t, p.admin.CreateWorkflowStepRun(ctx, stepRun))
+		require.NoError(t, p.admin.CreatePipelineStepRun(ctx, stepRun))
 		jobRun := testutil.BuildRun(&domain.Job{ID: jobID, ProjectID: p.id}, &testutil.RunOpts{Status: new(domain.RunStateQueued)})
 		jobRun.JobVersion = 1
-		jobRun.WorkflowStepRunID = stepRun.ID
+		jobRun.PipelineStepRunID = stepRun.ID
 		require.NoError(t, p.admin.CreateRun(ctx, jobRun))
-		_, err := p.db.Pool.Exec(ctx, `UPDATE workflow_step_runs SET job_run_id = $1, output = $2::jsonb, status = 'completed' WHERE id = $3`,
+		_, err := p.db.Pool.Exec(ctx, `UPDATE pipeline_step_runs SET job_run_id = $1, output = $2::jsonb, status = 'completed' WHERE id = $3`,
 			jobRun.ID, output, stepRun.ID)
 		require.NoError(t, err)
 		return jobRun.ID
@@ -62,10 +64,10 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 	aaJobRun := step("stays", stays, `{"of":"output-of-aa"}`)
 	bbJobRun := step("moves", moves, `{"of":"output-of-bb"}`)
 	require.Equal(t, 1, p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND environment_id = $2`, bbJobRun, p.bbID))
-	require.Equal(t, 1, p.count(t, `SELECT count(*) FROM workflow_runs WHERE id = $1 AND environment_id = $2`, run.ID, p.aaID))
+	require.Equal(t, 1, p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND environment_id = $2`, run.ID, p.aaID))
 
 	t.Run("PIPE-204 a pinned pipeline run does not show a step run that is in another environment", func(t *testing.T) {
-		base := "/v1/workflow-runs/" + run.ID
+		base := "/v1/pipeline-runs/" + run.ID
 		for _, path := range []string{"/steps", "/debug", "/timeline", "/graph", "/compare/" + other.ID} {
 			rec := p.bearer(http.MethodGet, base+path, p.aa, "")
 			require.Equal(t, http.StatusOK, rec.Code, "GET %s: %s", path, rec.Body.String())
@@ -100,10 +102,10 @@ func TestPinnedPipelineRunHidesStepRunsOfAnotherEnvironment(t *testing.T) {
 			{http.MethodPost, "/retry"},
 		}
 		for _, a := range actions {
-			p.send(t, a.method, "/v1/workflow-runs/"+other.ID+a.path, p.aa, nil, http.StatusForbidden)
-			p.send(t, a.method, "/v1/workflow-runs/"+other.ID+a.path, p.bb, nil, http.StatusNotFound)
+			p.send(t, a.method, "/v1/pipeline-runs/"+other.ID+a.path, p.aa, nil, http.StatusForbidden)
+			p.send(t, a.method, "/v1/pipeline-runs/"+other.ID+a.path, p.bb, nil, http.StatusNotFound)
 		}
-		assert.Equal(t, 1, p.count(t, `SELECT count(*) FROM workflow_runs WHERE id = $1 AND status = 'pending'`, other.ID))
-		p.send(t, http.MethodDelete, "/v1/workflow-runs/"+other.ID, p.project, nil, http.StatusOK)
+		assert.Equal(t, 1, p.count(t, `SELECT count(*) FROM runs WHERE id = $1 AND state = 'running'`, other.ID))
+		p.send(t, http.MethodDelete, "/v1/pipeline-runs/"+other.ID, p.project, nil, http.StatusOK)
 	})
 }

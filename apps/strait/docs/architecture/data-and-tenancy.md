@@ -30,9 +30,9 @@ time, so a new row lands at the end of its index.
 |---|---|
 | Someone else issues the value | `organizations.external_ref`, `org_id` outside `projects` and `org_members`, `user_id`, audit `actor_id`, `request_id` and `trace_id`, `workers.id`, `worker_tasks.worker_id`, `run_attempts.worker_id`, `known_actors.id`, idempotency and event keys |
 | A process names itself | `workers.gateway_id`, `worker_tasks.gateway_id` and `engine_id` |
-| The workflow engine builds the id from other values | `event_triggers.id`, `webhook_deliveries.event_trigger_id`, `workflow_step_approvals.id` |
-| A snapshot id is built from the workflow id, version and step | `workflow_versions.id`, `workflow_version_steps.id` and `workflow_version_id` |
-| Version ids are short random strings | `version_id`, `runs.version_id`, `workflow_runs.workflow_version_id` |
+| The pipeline engine builds the id from other values | `run_waits.id`, `webhook_deliveries.event_trigger_id` |
+| A version id is built from the pipeline id and version | `pipeline_versions.id` |
+| Version ids are short random strings | `version_id`, `runs.version_id`, `runs.pipeline_version_id` |
 | One column names rows of several kinds | `resource_id`, audit `shard_id` |
 
 ### Primary keys that are not a UUIDv7 `id`
@@ -54,8 +54,8 @@ the files and the rules for changing the schema.
 
 ## Project and environment
 
-Every tenant row has `project_id`, which is `NULL` only for an organization budget, a device code
-that is not approved yet, and a workflow snapshot. A table is either project-level, its rows
+Every tenant row has `project_id`, which is `NULL` only for an organization budget and a device code
+that is not approved yet. A table is either project-level, its rows
 belonging to the whole project, or environment-level.
 
 An environment-level table has `environment_id`. `NULL` means the whole project: a project-wide
@@ -90,7 +90,7 @@ fails until a new table with `project_id` is in both.
 
 A request's read, update or delete of these rows takes a `TenantScope`, and with a bound `Scope` the
 statement adds `environment_id = $env` (`inEnvironment` in `internal/store/scope.go`). That covers
-jobs, runs, workflows, workflow runs, batch operations, deployment versions, notification channels
+jobs, runs, pipelines, pipeline runs, batch operations, deployment versions, notification channels
 and deliveries, webhook deliveries, workers, worker tasks and the exports. A project scope adds
 nothing, so its statements read as before.
 
@@ -99,9 +99,9 @@ nothing, so its statements read as before.
 - An action that runs an old run again (replay, reschedule, resume, restart, an event that wakes
   its wait) uses the job as it is now, so it also checks the job's environment
   (`requireRunJobReach`). A key that does not see the run gets `404`; one that sees it but not the
-  job gets `403`. Pipeline run actions answer the same way (`workflowRunActionError`).
+  job gets `403`. Pipeline run actions answer the same way (`pipelineRunActionError`).
 - A step run follows its job run. A pipeline run pinned to one environment can hold a step run of
-  another once the step's job has moved, so `ListStepRunsByWorkflowRunScoped` leaves it out for a
+  another once the step's job has moved, so `ListStepRunsByPipelineRunScoped` leaves it out for a
   bound scope (`stepRunInEnvironment`).
 - A pipeline or pipeline run pinned to another environment is not found. One that is the project's
   is reached only when every step's job is in the key's environment (`internal/access`), and a
@@ -131,15 +131,17 @@ bound key.
 | Table | Level | `environment_id` | Why |
 |---|---|---|---|
 | `api_keys` | environment | caller's | A key may be bound to one environment; `NULL` is a project-wide key. |
+| `approval_routes` | environment | caller's | Who answers the approvals of one environment; `NULL` applies to all of them. |
 | `connections` | environment | required | A signed-in account belongs to one environment. |
 | `deployment_versions` | environment | caller's | A deploy made by a key of one environment. |
+| `events` | environment | caller's | The environment of a sender bound to one; `any_environment` says that it reaches all. |
 | `jobs` | environment | caller's | A job is in one environment, or in none and then belongs to the project. |
 | `log_drains` | environment | caller's | Log forwarding. A bound key is refused, so every drain is the project's today. |
 | `notification_channels` | environment | caller's | Alert settings of one environment. A pinned channel hears only its own. |
 | `secrets` | environment | caller's | A value of one environment; `NULL` applies to all of them. |
 | `webhook_subscriptions` | environment | caller's | A customer endpoint. A bound key is refused, so every one is the project's today. |
 | `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
-| `workflows` | environment | caller's | A pipeline pinned by the key that created it. |
+| `pipelines` | environment | caller's | A pipeline pinned by the key that created it. |
 | `batch_buffer` | environment | job's | Triggers waiting for one job. |
 | `batch_operations` | environment | job's | A bulk request on one job. |
 | `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
@@ -151,40 +153,41 @@ bound key.
 | `job_stats_hourly` | environment | job's | Totals of one job. |
 | `job_versions` | environment | job's | A copy of the job row. |
 | `run_stats` | environment | job's | Totals of one job. |
-| `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. |
+| `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. A pipeline run takes the pipeline's, else the caller's, else the parent pipeline run's. |
 | `schedules` | environment | job's | The cron of one job or pipeline. |
 | `trigger_keys` | environment | job's | A trigger is deduplicated within its environment. |
+| `approvals` | environment | run's | A request for a person to let one run go on. |
 | `billing_cost_events` | environment | run's | The cost of one run. |
 | `cost_holds` | environment | run's | A budget hold on one run. |
 | `cost_reservations` | environment | run's | Money reserved for one run. |
-| `event_triggers` | environment | run's | The environment of the run that waits. |
 | `log_drain_feed` | environment | run's | Entries waiting for the log drains. |
 | `run_attempts` | environment | run's | An attempt of one run. |
-| `run_chains` | environment | run's | A follow-up of one run. |
 | `run_cost_owed` | environment | run's | A cost debt of one run. |
 | `run_parked` | environment | run's | One run held back from the queue. |
 | `run_slots` | environment | run's | The environment of the running run. |
+| `run_waits` | environment | run's | The environment of the run that waits. |
 | `timers` | environment | run's | A deadline of one run, pipeline step, approval or event wait. |
 | `webhook_deliveries` | environment | run's | A delivery about one run, else its event wait, job or subscription. |
 | `worker_tasks` | environment | run's | One run handed to a worker. |
+| `approval_decisions` | environment | parent's | The approval it answers. |
 | `event_export_dead` | environment | parent's | The outbox event that could not be exported. |
 | `event_outbox` | environment | parent's | The environment of the change; `NULL` for a change to the project. |
 | `log_drain_cursors` | environment | parent's | The drain whose position it is. |
 | `notification_deliveries` | environment | parent's | The channel it was sent through. |
 | `record_entries` | environment | parent's | The environment the action touched; `NULL` for a project action. |
-| `workflow_dead_letters` | environment | parent's | The pipeline run of the failed step. |
-| `workflow_runs` | environment | parent's | The pipeline, else the caller, else the parent pipeline run. |
-| `workflow_simulations` | environment | parent's | The pipeline. |
-| `workflow_snapshots` | environment | parent's | The pipeline. |
-| `workflow_versions` | environment | parent's | The pipeline. |
+| `pipeline_dead_letters` | environment | parent's | The pipeline run of the failed step. |
+| `pipeline_simulations` | environment | parent's | The pipeline. |
+| `pipeline_versions` | environment | parent's | The pipeline. |
+| `approval_settings` | project | none | Approval rules of the project. |
 | `audit_events_deadletter` | project | none | Entries on their way into the project Record. |
 | `audit_signing_keys` | project | none | The Record is one chain per project. |
+| `big_value_refs` | project | none | One owner of a large value: a run, a step or an event, which has the environment. |
+| `big_values` | project | none | A large value, read and written only through an owner, which has the environment. |
 | `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
 | `cost_budgets` | project | none | A limit on an organization, a project or a job. |
 | `cost_stats_hourly` | project | none | Cost totals of the project. |
 | `environments` | project | none | The environments themselves. |
 | `event_sources` | project | none | An inbound event source is shared by the project. |
-| `events` | project | none | An event received from a source of the project. |
 | `idempotency_keys` | project | none | A replayed API request is matched across the project. |
 | `job_groups` | project | none | A folder that may hold jobs of several environments. |
 | `oidc_claim_mappings` | project | none | Roles are granted per project. |
@@ -200,7 +203,8 @@ bound key.
 | `tag_policies` | project | none | Access is granted per project. |
 | `usage_daily` | project | none | Usage totals of the project. |
 | `usage_leases` | project | none | Metered allowance of the project. |
-| `workflow_policies` | project | none | Pipeline policy of the project. |
+| `pipeline_policies` | project | none | Pipeline policy of the project. |
+| `pipeline_undo_waits` | project | none | The run whose undo a held pipeline run waits for; the run has the environment. |
 
 An index of a table with `project_id` leads with it, and an index of an environment-level table
 leads with `(project_id, environment_id)`. A list that a project-wide caller pages in time order
@@ -269,13 +273,13 @@ Where a statement that spans projects runs:
 
 | Path | Runs on |
 |---|---|
-| API requests, workflow progression they drive | The background pool |
+| API requests, pipeline progression they drive | The background pool |
 | API key and run token lookups | The request's own pool, so authentication never waits on background work |
 | Usage and backpressure, which every path calls | The request's own pool; the API pool outside a request |
 | Analytics reads and the anomaly monitor | The analytics pool |
 | Dispatch, timer and background work | Its own pool |
 
-A request that creates runs (a single, bulk or workflow trigger, or an event send) has the trigger pool
+A request that creates runs (a single, bulk or pipeline trigger, or an event send) has the trigger pool
 for its own, and every other request the API pool. `markTriggers` in `internal/api` puts a
 `store.TriggerContext` on the first kind, and everything the request does then goes there, so it never
 holds a connection of one of the two pools while it waits for the other
@@ -287,7 +291,7 @@ triggers the trigger pool accepts.
 - A request runs under the caller's project. The internal secret naming no project, and an
   organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A
   request with neither reaches no tenant row.
-- Background work spans projects: the executor, the scheduler's loops and sweeps, the workflow
+- Background work spans projects: the executor, the scheduler's loops and sweeps, the pipeline
   processor, the event relay, webhook, notification and log drain delivery, the audit writer,
   startup checks and health and metric samples. Work for one known project inside them names it
   where that is possible.
@@ -442,14 +446,14 @@ The scoped queries are the ones for projects, project settings, environments, se
 connections, job groups, job memory, idempotency keys, organization members, the organization lists of runs
 and jobs, and the event relay's outbox queries, which run under a
 `SystemScope` except where they write or look up rows of one project. A request's writes to
-jobs, runs, workflow runs, their step runs, event triggers and API keys are scoped too, and a run
+jobs, runs, pipeline runs, their step runs, event triggers and API keys are scoped too, and a run
 token's calls are held to the project of the token's run: the API's store has only the fenced forms of those calls, so a handler has no unfenced call to fall back to. A request that has a project reads a
-run, job, workflow, workflow run or webhook subscription by id inside that project, and a key
+run, job, pipeline, pipeline run or webhook subscription by id inside that project, and a key
 bound to one environment reads runs and jobs of that environment; an internal-secret request that
 named no project reads by id, and writes under the project of the row it has checked. The reads
-under a workflow or a workflow run (its steps, the steps of a version, its versions, the active
-versions and the step runs of a run) take the project of the parent row the handler has checked. A job's health, its dependencies and the cached dependency list read inside the job's project. Webhook deliveries and the audit entry read by id take the caller's project, and a request with no project is refused with `400` instead of reading by id. So do the lists of a project's workflows, workflow runs and dead letter queue, and the reads of its log drains, event sources, workers, API keys, notification channels and notification deliveries. The lists of a project's runs and event triggers, its roles, members, policies and audit entries, its deployment versions and workflow policy, and its analytics, cost and approval statistics read inside the caller's project too, and a deleted project reads none of them. A read the API serves for a project the engine, the scheduler, a worker or notification also reads keeps its plain-id form for that caller. The
-scheduler, the executor and the workflow engine reach those tables by id. The other tables take
+under a pipeline or a pipeline run (its steps, the steps of a version, its versions, the active
+versions and the step runs of a run) take the project of the parent row the handler has checked. A job's health, its dependencies and the cached dependency list read inside the job's project. Webhook deliveries and the audit entry read by id take the caller's project, and a request with no project is refused with `400` instead of reading by id. So do the lists of a project's pipelines, pipeline runs and dead letter queue, and the reads of its log drains, event sources, workers, API keys, notification channels and notification deliveries. The lists of a project's runs and event triggers, its roles, members, policies and audit entries, its deployment versions and pipeline policy, and its analytics, cost and approval statistics read inside the caller's project too, and a deleted project reads none of them. A read the API serves for a project the engine, the scheduler, a worker or notification also reads keeps its plain-id form for that caller. The
+scheduler, the executor and the pipeline engine reach those tables by id. The other tables take
 plain ids and rely on their `project_id` filters and the policies above. `internal/store/isolation_harness_test.go` reads
 the catalog, drives each scoped table from a second project, and names every table that is not
 scoped yet. A new table with `project_id` goes into one of its two lists.
@@ -468,13 +472,13 @@ function may run more than once, so it must have no effect outside the database.
 
 A process has one pool per path, so that a path that holds every connection cannot stall the
 others. `store.PlanPools` splits `DB_MAX_CONNS` between them, and `cmd/strait/pools.go` gives each
-path its own `store.Queries`, queue and workflow engine.
+path its own `store.Queries`, queue and pipeline engine.
 
 | Pool | What runs on it |
 |---|---|
 | `api` | HTTP requests other than the ones below, and the usage meter |
-| `trigger` | the requests that create runs: single, bulk and workflow triggers, and event sends |
-| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, workflow progression, the queue ticker of the engine that leads it |
+| `trigger` | the requests that create runs: single, bulk and pipeline triggers, and event sends |
+| `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, pipeline progression, the queue ticker of the engine that leads it |
 | `timer` | what is due at a time: step timers, the release of scheduled runs, the fires of schedules |
 | `background` | the scheduler's other loops, the event relay, webhook, notification and log drain delivery, samplers |
 | `analytics` | `/v1/analytics`, cost and anomaly queries |
@@ -512,7 +516,7 @@ database health check runs on one further connection, outside the budget (`conne
   level security applies there as it does on the `api` pool.
 - Only the dispatch queue claims. The other queues of the process tell it about a new route
   (`PgQueConfig.OnNewRoute`), so a run does not wait for its list of routes to expire.
-- The paths share one `workflow.DefinitionCache`, because a workflow version never changes. A path
+- The paths share one `pipelines.DefinitionCache`, because a pipeline version never changes. A path
   that misses while another is loading the same version waits for that load.
 - New code takes the store of the path it runs on. A request handler that must not wait behind
   other requests is not a reason to use the `dispatch` or `background` pool.
@@ -548,8 +552,8 @@ short wait instead of an error.
 
 `event_outbox` holds changes that other parts of Strait react to. A row is written in the
 transaction that made the change, so an event exists exactly when its change committed. The
-statements that create, move, or delete a run write its event themselves; capture triggers on
-the workflow, event trigger, project, environment, secret, connection, member, and cached tables
+statements that create, move, or delete a run, a pipeline run too, write its event themselves; capture
+triggers on the pipeline step, approval, event trigger, project, environment, secret, connection, member, and cached tables
 write the others. The relay in
 [`internal/events`](../../internal/events/README.md) delivers committed rows and marks them.
 
@@ -569,7 +573,7 @@ lists what is due before it takes one project at a time.
 
 | Job | Every | Does |
 |---|---|---|
-| `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction |
+| `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction, then finished pipeline runs with their steps, 100 in a transaction |
 | `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
 | `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, and PgQue dead letter events older than 7 days |
@@ -580,11 +584,16 @@ lists what is due before it takes one project at a time.
 
 A project keeps finished runs for `retention_runs_days` (30 by default), counted from
 `finished_at`. Dead-letter runs follow the same number unless `retention_dead_letter_days` is set.
-The deployment's `run_retention_days` limit caps both. Whatever those say, a run is kept while:
+The deployment's `run_retention_days` limit caps both. Pipeline runs follow `retention_runs_days` too;
+for a project with no settings row, `PIPELINE_RETENTION` (30 days) stands in. Whatever those say, a run
+is kept while:
 
 - it finished less than 24 hours ago, so its idempotency key may still answer with it,
 - its job's `dedup_window_secs` or rate limit window still counts it,
 - the pipeline run it belongs to is unfinished.
+
+A pipeline run is kept while it is being undone and while a run below it is left: a job run of one of
+its steps or of its undo, or a child pipeline run. So it goes after its members.
 
 A job objective (`job_slos`) is read from the runs table, so its window is capped by
 `retention_runs_days`: a longer window is refused when the objective is created, and shortening
@@ -629,7 +638,8 @@ platform chain with the seq and hash the chain ended at. A held chain stays unti
 released, and record retention leaves a purged chain alone.
 
 A new table with a `project_id` joins the purge in `internal/store/project_purge.go`;
-`TestPurgeCoversEveryProjectTable` fails until it does.
+`TestPurgeCoversEveryProjectTable` fails until it does. `big_values` is kept: the purge only releases its rows, and the
+sweep deletes each one after its object.
 
 ## The Record
 
@@ -651,24 +661,29 @@ a batch of one.
 
 ## Big values
 
-A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). Above that it
-lives in object storage and the row keeps a reference: the object key, the size and the SHA-256.
-Nothing above `domain.MaxValueSize` (10 MB) is accepted. `store.BigValues` is the only code that
-places and reads such values, over the `store.BlobStore` seam: `store.S3BlobStore` for S3 and
-compatible stores, run over `store/blobfake` in tests. No table has a reference column, and no
-server code builds a `BigValues`.
+A payload or result lives in its row up to `domain.InlineValueLimit` (256 KB). A larger one lives in object storage, and
+the run keeps a reference in `payload_ref` or `result_ref`: the object key, the size and the SHA-256, with the column of
+the value itself `NULL`. Nothing above `domain.MaxValueSize` (10 MB) is accepted. Without `BLOB_S3_BUCKET` there are no
+such values, an upload is refused, and everything inline stays in its row.
 
-- `Put` uploads before it returns the reference, so no row can point at an object that was never
-  written. Call it before the transaction that writes the row. A rollback leaves an object that
-  no row refers to.
-- `Put` tags each object `retention=<days>`, and the bucket's lifecycle rules delete by that tag.
-  Nothing else deletes objects. A rule counts from the upload and row retention counts from when
-  the record finishes, so a rule must expire later than its tag value.
-- No delete removes objects, because no row refers to one. The first table with a reference column
-  must have `store.DeleteRetainedRuns` or `store.PurgeProjectBatch`, whichever removes its rows,
-  delete the objects after the transaction commits, with the lifecycle rules as the backstop.
-- Keys are `values/<project id>/<uuidv7>`. `Get` refuses a key outside the caller's project as
-  not found, without calling object storage.
-- `Get` returns the whole value or an error. `*BigValueUnavailableError` means the object cannot
-  be read (it wraps `ErrBlobNotFound` when it is gone), and `*BigValueIntegrityError` means its
-  size or hash differs from the reference.
+- With a bucket, the server stores what arrives inline over the limit: the payload of a trigger, also in bulk, and of a
+  spawned or continued run, and the result of a run that is not a step of a pipeline. Triggers that a debounce or batch
+  window holds, events, rescheduled payloads and pipelines stay inline.
+- Who may read a run may download its payload and its result (`GET /v1/runs/{runID}/payload`, `/result`), as a file that
+  no browser renders.
+- Customer code uploads and reads a value with its run token (`internal/api/run_values.go`). The bytes pass through the
+  server, so nobody gets a link to the bucket, and the access ends with the token.
+- An answer over HTTP is a reference when it has the content type `dispatch.ValueRefContentType`, and over a worker
+  stream when it sets `output_ref`. The run takes the value, with its size and hash checked, before it ends. A step of a
+  pipeline cannot answer with one yet.
+- A run has the value of its payload and of its result, and what it uploaded. Any other key is not found, whoever owns it.
+- Each owner (a run, and later a step or an event) has a row in `big_value_refs`. The statement that deletes runs removes
+  theirs, for retention, a job delete and dead letters, and so does the project purge. The sweep (`big_value_sweep`)
+  deletes the object when no owner is left.
+- A run and its replay share the value. A spawned child or a continued run gets a copy.
+- A row of `big_values` outlives its run and its project until the sweep has deleted the object.
+
+The bucket must have no lifecycle rule for current objects. A rule counts from the upload, and nothing bounds how long a
+value stays in use: a run can be open for months and is then kept for its retention.
+
+[`internal/bigvalue`](../../internal/bigvalue/README.md) has the order of the writes and what a crash leaves behind.

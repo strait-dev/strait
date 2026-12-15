@@ -2,13 +2,23 @@
 
 A model of the row locks of the writers that can hold several runs at once: the set moves, the
 reaper's batch with its silence fence, the heartbeat batch, the heartbeat of one run and a single
-move, the end of a child that a parent awaits, and the spawn of a child.
+move, the end of a child that a parent awaits, and the spawn of a child. A second configuration puts
+the writers of pipeline runs beside them, for the time when both live in `runs`.
 
 ## Promise
 
 No two of them can wait for each other. Every writer takes the counters of the parents that await
 a child it ends, then `runs` rows in id order (the runs it moves and those parents together), and
 then `run_attempts` rows in run id order.
+
+With pipeline runs in the same table, the whole order is:
+
+1. Rows of `runs` of kind `pipeline`: a child before its parent, and runs of one depth by id.
+2. The counters of awaiting parents, then the other rows of `runs`, by id.
+3. `run_attempts` by run id, then waits, then `pipeline_step_runs` and their tables.
+
+A timer that is due is taken first, by the timer driver, so no other writer touches the timer of a
+run it ends.
 
 ## Run it
 
@@ -19,6 +29,7 @@ npx everystate specs/lockorder/LockOrder.tla                                    
 npx everystate -config specs/lockorder/LockOrderBrokenBeat.cfg specs/lockorder/LockOrder.tla      # must deadlock
 npx everystate -config specs/lockorder/LockOrderBrokenLone.cfg specs/lockorder/LockOrder.tla      # must deadlock
 npx everystate -config specs/lockorder/LockOrderBrokenChildEnd.cfg specs/lockorder/LockOrder.tla  # must deadlock
+npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/LockOrder.tla       # passes, 286,080 states
 ```
 
 ## What each actor stands for
@@ -43,6 +54,41 @@ npx everystate -config specs/lockorder/LockOrderBrokenChildEnd.cfg specs/lockord
 | `BeatOrdered` | the heartbeat batch takes attempts in plan order | `LockOrderBrokenBeat.cfg` |
 | `LoneBeatHoldsOne` | the statement that takes no explicit lock is used for two runs, whose update takes attempts in plan order | `LockOrderBrokenLone.cfg` |
 | `EndLocksParentFirst` | the end of a child holds the child and waits for its parent, which a bulk move of both holds while it waits for the child (RUNS-269) | `LockOrderBrokenChildEnd.cfg` |
+
+## The writers of pipeline runs
+
+`Pipe1` is a pipeline run and `Pipe2` the nested run one of its steps started, so a lock by id and a
+lock child first disagree: the parent has the lower id.
+
+| Actor | Code |
+|---|---|
+| `step` | the end of a job run and of its step in one transaction. Today these are two: `StepCallback.OnJobRunTerminal` (`internal/pipelines/callback.go`) locks the pipeline run (`Queries.LockPipelineStepByJobRunID`) after the job run is done, and takes no job row. |
+| `nested` | a step fails `Pipe2`, whose open job runs are canceled, and the step of `Pipe1` hears of it (`failPipelineAndCancel`, `propagateToParent`). |
+| `tree` | `StepCallback.EndRuns` (`internal/pipelines/end_run.go`) of a run with the runs below it, over `Queries.LockPipelineRunTreesScoped`. A bulk cancel of job runs takes the same rows in the same order (`LockPipelineRunsOfBulkCancelScoped`). |
+| `driver` | `TimerDriver.FireDue` (`internal/pipelines/timers.go`): `Queries.TakeDueTimers`, then `LockPipelineRunsOfTimers`, then the end of the tree. |
+| `delete` | retention and the delete of a project, over finished pipeline runs and their steps. Finished job runs are locked by nobody who waits. |
+| `event` | `TimerDriver.matchEvents` (`internal/pipelines/waits.go`), over `Queries.ReceiveEvents`: the pipeline run, then the wait, then the step. |
+
+| Constant | Without the guard | Configuration |
+|---|---|---|
+| `PipelineRowsFirst` | the end of a step holds its job run and waits for the pipeline run, which a cancel holds | `LockOrderBrokenPipelineLast.cfg` |
+| `ChildPipelineFirst` | a cancel takes the parent first, because its id is lower, and the end of the nested run holds the child | `LockOrderBrokenPipelinesById.cfg` |
+| `NestedLocksParentFirst` | the end of a nested run holds job runs while it waits for the run above it | `LockOrderBrokenNestedEnd.cfg` |
+| `TreeMovesOnce` | a cancel of a tree moves the job runs of one pipeline run after the other, so not by id, beside a set move of both | `LockOrderBrokenTreeInParts.cfg` |
+| `EventLocksRunFirst` | an event holds the wait and waits for the pipeline run | `LockOrderBrokenEventFirst.cfg` |
+| `EndLeavesTimer` | a cancel holds the run and deletes its timeout timer, which the driver holds | `LockOrderBrokenEndDeletesTimer.cfg` |
+
+Where the code has to follow the model:
+
+- `NestedLocksParentFirst`: today the failed end of a nested run takes its parent last, which is safe
+  only because it moves no job run. A transaction that does both takes the run above before the job runs.
+- `TreeMovesOnce`: `closeRun` (`internal/pipelines/end_run.go`) cancels the job runs of each pipeline
+  run in a statement of its own. Postgres breaks the deadlock this allows and `Queries.RunInTx` runs
+  the transaction again, so nothing is lost, but one set over the tree has no deadlock to break.
+- `EndLeavesTimer`: a run that ended leaves its `pipeline_timeout` timer, as today. It comes due
+  and finds nothing to do.
+
+## A parent and its child run
 
 The parent is older than its child, which is the case that deadlocked: a bulk move of both takes
 the parent first, the end of the child takes the child first. `runChildEndCounters`

@@ -435,9 +435,9 @@ func isKnownNotFound(err error) bool {
 		errors.Is(err, store.ErrRunNotFound) ||
 		errors.Is(err, store.ErrJobNotFound) ||
 		errors.Is(err, store.ErrProjectNotFound) ||
-		errors.Is(err, store.ErrWorkflowNotFound) ||
-		errors.Is(err, store.ErrWorkflowRunNotFound) ||
-		errors.Is(err, store.ErrWorkflowStepRunNotFound) ||
+		errors.Is(err, store.ErrPipelineNotFound) ||
+		errors.Is(err, store.ErrPipelineRunNotFound) ||
+		errors.Is(err, store.ErrPipelineStepRunNotFound) ||
 		errors.Is(err, store.ErrWorkerNotFound) ||
 		errors.Is(err, store.ErrWebhookSubscriptionNotFound)
 }

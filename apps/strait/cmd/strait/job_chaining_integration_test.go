@@ -14,18 +14,19 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/bigvalue"
+	"strait/internal/bigvalue/blobfake"
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/queue"
-	"strait/internal/runs"
-	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/worker"
-	"strait/internal/workflow"
 )
 
 var (
@@ -40,6 +41,7 @@ type chainingEnv struct {
 	queue   *queue.PgQueQueue
 	project string
 	url     string
+	s3      *blobfake.S3
 	deps    workerRuntimeDeps
 }
 
@@ -73,10 +75,15 @@ func newChainingEnv(t *testing.T) chainingEnv {
 		}),
 		project: testutil.ID("project-chaining-" + uuid.Must(uuid.NewV7()).String()),
 		url:     endpoint.URL,
+		s3:      blobfake.New(),
 	}
+	objects, err := bigvalue.NewS3Objects(env.s3, bigvalue.S3Options{Bucket: "values"})
+	require.NoError(t, err)
+	values, err := bigvalue.New(store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false), objects, bigvalue.Options{})
+	require.NoError(t, err)
 	require.NoError(t, env.queries.CreateProject(ctx, &domain.Project{ID: env.project, OrgID: "org-chaining", Name: "chaining"}))
-	engine := workflow.NewWorkflowEngine(env.queries, env.queue, slog.Default())
-	steps := workflow.NewStepCallback(env.queries, engine, slog.Default())
+	engine := pipelines.NewPipelineEngine(env.queries, env.queue, slog.Default())
+	steps := pipelines.NewStepCallback(env.queries, engine, slog.Default())
 	env.deps = workerRuntimeDeps{
 		config: &config.Config{
 			PollerInterval:        25 * time.Millisecond,
@@ -92,7 +99,8 @@ func newChainingEnv(t *testing.T) chainingEnv {
 		db:             store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false),
 		queue:          env.queue,
 		stepCallback:   steps,
-		workflowEngine: engine,
+		pipelineEngine: engine,
+		values:         bigValues{api: values, dispatch: values, timer: values, background: values},
 		dispatch: pathRuntime{
 			dataPath: dataPath{
 				pool: chainingDB.Pool, db: store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false),
@@ -143,37 +151,6 @@ func (e chainingEnv) job(t *testing.T, slug, path string, configure func(*domain
 	return job
 }
 
-// workflow creates a workflow with one step that runs job.
-func (e chainingEnv) workflow(t *testing.T, slug string, job *domain.Job) *domain.Workflow {
-	t.Helper()
-	ctx := context.Background()
-	wf := testutil.MustCreateWorkflow(t, ctx, e.queries, &testutil.WorkflowOpts{ProjectID: &e.project, Slug: &slug})
-	step := testutil.BuildWorkflowStep(wf.ID, &testutil.WorkflowStepOpts{JobID: &job.ID})
-	require.NoError(t, e.queries.CreateWorkflowStep(ctx, step))
-	require.NoError(t, e.queries.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
-	return wf
-}
-
-// endedRun stores a run that ended without an executor, as a run that its own
-// code reported or a sweep ended.
-func (e chainingEnv) endedRun(t *testing.T, job *domain.Job, status domain.RunStateName) *domain.JobRun {
-	t.Helper()
-	run := testutil.BuildRun(job, nil)
-	run.Status = status
-	if status == domain.RunStateFailed || status == domain.RunStateDeadLetter {
-		run.FailureReason = domain.FailureReasonJobError
-	}
-	require.NoError(t, e.queries.CreateRun(context.Background(), run))
-	return run
-}
-
-// report delivers the end of run the way the API and the scheduler do.
-func (e chainingEnv) report(t *testing.T, run *domain.JobRun) {
-	t.Helper()
-	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.workflowEngine, e.deps.stepCallback)
-	require.NoError(t, callback.OnJobRunTerminal(context.Background(), run))
-}
-
 func (e chainingEnv) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
@@ -199,393 +176,87 @@ func (e chainingEnv) waitFinished(t *testing.T, runID string) *domain.JobRun {
 	return run
 }
 
-func (e chainingEnv) chainedRuns(t *testing.T, sourceRunID string) []string {
+// chain creates the two-step pipeline that runs second after first.
+func (e chainingEnv) chain(t *testing.T, slug string, first, second *testutil.PipelineStepOpts) *domain.Pipeline {
 	t.Helper()
-	rows, err := chainingDB.Pool.Query(context.Background(),
-		`SELECT definition_id::text FROM runs WHERE parent_run_id = $1 ORDER BY id`, sourceRunID)
-	require.NoError(t, err)
-	defer rows.Close()
-	var jobs []string
-	for rows.Next() {
-		var id string
-		require.NoError(t, rows.Scan(&id))
-		jobs = append(jobs, id)
-	}
-	require.NoError(t, rows.Err())
-	return jobs
-}
-
-func TestJobCompletionTriggers(t *testing.T) {
-	env := newChainingEnv(t)
 	ctx := context.Background()
-	next := env.job(t, "next", "/ok", nil)
-	// A second version, so that a chained run shows which one it was pinned to.
-	next.Description = "second version"
-	require.NoError(t, env.queries.UpdateJob(ctx, testutil.AccessProjectScope(next.ProjectID), next))
-	next, err := env.queries.GetJob(ctx, next.ID)
-	require.NoError(t, err)
-
-	chained := func(t *testing.T, sourceRunID string) *domain.JobRun {
-		t.Helper()
-		require.Eventually(t, func() bool { return len(env.chainedRuns(t, sourceRunID)) > 0 },
-			10*time.Second, 50*time.Millisecond, "no run was chained")
-		var id string
-		require.NoError(t, chainingDB.Pool.QueryRow(ctx,
-			`SELECT id::text FROM runs WHERE parent_run_id = $1`, sourceRunID).Scan(&id))
-		run, err := env.queries.GetRun(ctx, id)
-		require.NoError(t, err)
-		return run
+	wf := testutil.MustCreatePipeline(t, ctx, e.queries, &testutil.PipelineOpts{ProjectID: &e.project, Slug: &slug})
+	firstRef, secondRef := "first", "second"
+	first.StepRef, second.StepRef, second.DependsOn = &firstRef, &secondRef, []string{firstRef}
+	for _, opts := range []*testutil.PipelineStepOpts{first, second} {
+		require.NoError(t, testutil.AddPipelineStep(ctx, e.queries, testutil.BuildPipelineStep(wf.ID, opts)))
 	}
-
-	t.Run("RUNS-236 a completed run starts the job its job chains to", func(t *testing.T) {
-		first := env.job(t, "first", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = next.Slug })
-
-		run := env.waitFinished(t, env.trigger(t, first).ID)
-
-		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
-		got := chained(t, run.ID)
-		assert.Equal(t, next.ID, got.JobID)
-		assert.Equal(t, next.Version, got.JobVersion)
-		assert.Equal(t, next.VersionID, got.JobVersionID)
-		assert.Equal(t, 1, got.LineageDepth)
-		assert.Equal(t, domain.TriggerJobChain, got.TriggeredBy)
-		assert.JSONEq(t, `{"order":"42"}`, string(got.Payload))
-		assert.NotNil(t, got.ExpiresAt)
-	})
-
-	t.Run("RUNS-237 a failed run starts the job its job chains to on failure", func(t *testing.T) {
-		failing := env.job(t, "failing", "/fail", func(j *domain.Job) { j.OnFailureTriggerJob = next.Slug })
-
-		run := env.waitFinished(t, env.trigger(t, failing).ID)
-
-		require.True(t, run.Status.IsFailure(), run.Status)
-		assert.Equal(t, domain.TriggerJobFailure, chained(t, run.ID).TriggeredBy)
-	})
-
-	t.Run("RUNS-147 a run that ends outside an executor chains on every failing final state", func(t *testing.T) {
-		source := env.job(t, "ended-elsewhere", "/ok", func(j *domain.Job) { j.OnFailureTriggerJob = next.Slug })
-		for _, status := range []domain.RunStateName{
-			domain.RunStateFailed, domain.RunStateTimedOut, domain.RunStateDeadLetter,
-		} {
-			run := env.endedRun(t, source, status)
-			env.report(t, run)
-			assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID), status)
-		}
-		for _, status := range []domain.RunStateName{domain.RunStateCompleted, domain.RunStateCanceled} {
-			run := env.endedRun(t, source, status)
-			env.report(t, run)
-			assert.Empty(t, env.chainedRuns(t, run.ID), status)
-		}
-	})
-
-	t.Run("RUNS-266 a second report of the same end starts nothing more", func(t *testing.T) {
-		target := env.job(t, "wf-step", "/ok", nil)
-		wf := env.workflow(t, "after-once", target)
-		source := env.job(t, "reported-twice", "/ok", func(j *domain.Job) {
-			j.OnCompleteTriggerJob = next.Slug
-			j.OnCompleteTriggerWorkflow = wf.Slug
-		})
-		run := env.endedRun(t, source, domain.RunStateCompleted)
-
-		env.report(t, run)
-		env.report(t, run)
-
-		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
-		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID))
-	})
-
-	t.Run("PIPE-021 a chain to a workflow the project policy forbids starts no run", func(t *testing.T) {
-		step := env.job(t, "policed-step", "/ok", nil)
-		wf := env.workflow(t, "policed", step)
-		source := env.job(t, "to-policed", "/ok", func(j *domain.Job) { j.OnCompleteTriggerWorkflow = wf.Slug })
-		require.NoError(t, env.queries.UpsertWorkflowPolicy(ctx, &domain.WorkflowPolicy{
-			ProjectID: env.project, ForbiddenStepTypes: []string{string(domain.WorkflowStepTypeJob)},
-		}))
-		t.Cleanup(func() {
-			assert.NoError(t, env.queries.UpsertWorkflowPolicy(ctx, &domain.WorkflowPolicy{ProjectID: env.project}))
-		})
-
-		env.report(t, env.endedRun(t, source, domain.RunStateCompleted))
-
-		assert.Zero(t, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID))
-	})
-
-	t.Run("RUNS-236 a chain to a job at its rate limit starts no run", func(t *testing.T) {
-		limited := env.job(t, "limited", "/ok", func(j *domain.Job) {
-			j.RateLimitMax, j.RateLimitWindowSecs = 1, 3600
-		})
-		source := env.job(t, "to-limited", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = limited.Slug })
-
-		first, second := env.endedRun(t, source, domain.RunStateCompleted), env.endedRun(t, source, domain.RunStateCompleted)
-		env.report(t, first)
-		env.report(t, second)
-
-		assert.Equal(t, []string{limited.ID}, env.chainedRuns(t, first.ID))
-		assert.Empty(t, env.chainedRuns(t, second.ID))
-	})
+	return wf
 }
 
-func TestJobCompletionTriggerDepth(t *testing.T) {
-	env := newChainingEnv(t)
-	ctx := context.Background()
-	scope, err := store.NewProjectScope(env.project)
-	require.NoError(t, err)
-	limit := 2
-	require.NoError(t, env.queries.UpdateProjectSettings(ctx, scope, domain.ProjectSettingsPatch{MaxLineageDepth: &limit}))
-
-	t.Run("RUNS-236 a job that chains to itself stops at the lineage depth limit", func(t *testing.T) {
-		loop := env.job(t, "loop", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = "loop" })
-		env.trigger(t, loop)
-		runs := func() int { return env.count(t, `SELECT count(*) FROM runs WHERE definition_id = $1`, loop.ID) }
-
-		require.Eventually(t, func() bool { return runs() == 3 }, 30*time.Second, 50*time.Millisecond)
-		assert.Never(t, func() bool { return runs() > 3 }, time.Second, 50*time.Millisecond)
-	})
-
-	t.Run("RUNS-236 a loop through a workflow stops at the lineage depth limit", func(t *testing.T) {
-		relayed := env.job(t, "relayed", "/ok", func(j *domain.Job) { j.OnCompleteTriggerWorkflow = "relay" })
-		wf := env.workflow(t, "relay", relayed)
-		env.trigger(t, relayed)
-		workflowRuns := func() int {
-			return env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID)
-		}
-
-		require.Eventually(t, func() bool { return workflowRuns() == 2 }, 30*time.Second, 50*time.Millisecond)
-		assert.Never(t, func() bool { return workflowRuns() > 2 }, time.Second, 50*time.Millisecond)
-	})
-}
-
-// runningRun stores a run that is executing, with no executor behind it.
-func (e chainingEnv) runningRun(t *testing.T, job *domain.Job) *domain.JobRun {
+// runChain starts the pipeline and returns its run once it has ended.
+func (e chainingEnv) runChain(t *testing.T, wf *domain.Pipeline, payload string) *domain.PipelineRun {
 	t.Helper()
-	run := testutil.BuildRun(job, nil)
-	run.Status = domain.RunStateRunning
-	require.NoError(t, e.queries.CreateRun(context.Background(), run))
+	ctx := context.Background()
+	run, err := e.deps.pipelineEngine.TriggerPipeline(ctx, wf.ID, e.project, json.RawMessage(payload), domain.TriggerManual, nil, nil)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var getErr error
+		run, getErr = e.queries.GetPipelineRun(ctx, run.ID)
+		return getErr == nil && run.Status.IsTerminal()
+	}, 30*time.Second, 50*time.Millisecond)
 	return run
 }
 
-// end moves a running run to the state the way a worker does, in one statement that also records
-// the chain the run owes, and stops there: the process that moved it died before it chained.
-func (e chainingEnv) end(t *testing.T, run *domain.JobRun, to domain.RunStateName) {
+// payloads are the payloads of the runs of job that the pipeline run started, oldest first.
+func (e chainingEnv) payloads(t *testing.T, run *domain.PipelineRun, job *domain.Job) []string {
 	t.Helper()
-	fields := map[string]any{"finished_at": time.Now()}
-	if to == domain.RunStateCompleted {
-		fields["result"] = []byte(`{"order":"42"}`)
-	} else {
-		fields["error"] = "boom"
-		fields["failure_reason"] = domain.FailureReasonJobError
-	}
-	require.NoError(t, e.queries.UpdateRunStatus(context.Background(), run.ID, domain.RunStateRunning, to, fields))
-}
-
-// relay builds the relay the scheduler runs.
-func (e chainingEnv) relay() *scheduler.ChainRelay {
-	callback := newChainingStepCallback(e.deps.config, e.queries, e.queue, e.deps.workflowEngine, e.deps.stepCallback)
-	return scheduler.NewChainRelay(e.queries, callback, scheduler.ChainRelayConfig{Locker: e.queries})
-}
-
-func (e chainingEnv) makeDue(t *testing.T, runID string) {
-	t.Helper()
-	_, err := chainingDB.Pool.Exec(context.Background(),
-		`UPDATE run_chains SET next_attempt_at = now() - interval '1 second' WHERE run_id = $1`, runID)
+	rows, err := chainingDB.Pool.Query(context.Background(), `SELECT r.payload::text FROM runs r
+		JOIN pipeline_step_runs sr ON sr.id = r.pipeline_step_run_id
+		WHERE sr.pipeline_run_id = $1 AND r.definition_id = $2 ORDER BY r.id`, run.ID, job.ID)
 	require.NoError(t, err)
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return payloads
 }
 
-func (e chainingEnv) records(t *testing.T, runID string) int {
-	t.Helper()
-	return e.count(t, `SELECT count(*) FROM run_chains WHERE run_id = $1`, runID)
-}
-
-// TestJobChainRelay holds RUNS-236 across a death between the commit that ends a run and the start
-// of what it chains to: the move recorded the chain, and the relay starts it once.
-func TestJobChainRelay(t *testing.T) {
+// TestJobChainAsPipeline holds one job after another to a pipeline of two steps: the version of the
+// pipeline says what follows, and no setting of a job does.
+func TestJobChainAsPipeline(t *testing.T) {
 	env := newChainingEnv(t)
-	ctx := context.Background()
-	next := env.job(t, "next", "/ok", nil)
+	first, failing, next := env.job(t, "first", "/ok", nil), env.job(t, "failing", "/fail", nil), env.job(t, "next", "/ok", nil)
+	mapped := json.RawMessage(`{"order_id":"{{parent_outputs.first.order}}","customer":"{{customer.id}}"}`)
+	keepGoing := domain.Continue
 
-	t.Run("RUNS-236 the relay starts the chain of a run whose process died after the commit", func(t *testing.T) {
-		source := env.job(t, "died-after-commit", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = next.Slug })
-		run := env.runningRun(t, source)
-		env.end(t, run, domain.RunStateCompleted)
-		require.Equal(t, 1, env.records(t, run.ID), "the move recorded the chain")
-		require.Empty(t, env.chainedRuns(t, run.ID))
+	t.Run("RUNS-236 the job after a completed one starts once with the mapped payload", func(t *testing.T) {
+		wf := env.chain(t, "after-success", &testutil.PipelineStepOpts{JobID: &first.ID}, &testutil.PipelineStepOpts{JobID: &next.ID, Payload: mapped})
 
-		require.NoError(t, env.relay().RunOnce(ctx))
-		assert.Empty(t, env.chainedRuns(t, run.ID), "the process that ended the run has its grace period to start the chain")
+		run := env.runChain(t, wf, `{"customer":{"id":7}}`)
 
-		env.makeDue(t, run.ID)
-		require.NoError(t, env.relay().RunOnce(ctx))
-		require.NoError(t, env.relay().RunOnce(ctx))
-
-		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
-		assert.Zero(t, env.records(t, run.ID))
-		var payload string
-		require.NoError(t, chainingDB.Pool.QueryRow(ctx,
-			`SELECT payload::text FROM runs WHERE parent_run_id = $1`, run.ID).Scan(&payload))
-		assert.JSONEq(t, `{"order":"42"}`, payload, "the chained run gets the result the run stored")
+		require.Equal(t, domain.WfStatusCompleted, run.Status, run.Error)
+		payloads := env.payloads(t, run, next)
+		require.Len(t, payloads, 1)
+		assert.JSONEq(t, `{"order_id":"42","customer":7,"parent_outputs":{"first":{"order":"42"}}}`, payloads[0])
 	})
 
-	t.Run("RUNS-236 a chain the process had started before it died is not started again", func(t *testing.T) {
-		source := env.job(t, "died-before-delete", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = next.Slug })
-		run := env.runningRun(t, source)
-		env.end(t, run, domain.RunStateCompleted)
-		stored, err := env.queries.GetRun(ctx, run.ID)
-		require.NoError(t, err)
-		env.report(t, stored)
-		require.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
+	t.Run("RUNS-236 a failed job does not start the one after it", func(t *testing.T) {
+		wf := env.chain(t, "stops-at-failure", &testutil.PipelineStepOpts{JobID: &failing.ID}, &testutil.PipelineStepOpts{JobID: &next.ID})
 
-		// The start deleted the record. A process that died between the start and the delete leaves it.
-		_, err = chainingDB.Pool.Exec(ctx, `INSERT INTO run_chains (run_id, project_id, next_attempt_at) VALUES ($1, $2, now() - interval '1 second')`,
-			run.ID, run.ProjectID)
-		require.NoError(t, err)
-		require.NoError(t, env.relay().RunOnce(ctx))
+		run := env.runChain(t, wf, `{}`)
 
-		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID), "the key of the end holds")
-		assert.Zero(t, env.records(t, run.ID))
+		assert.Equal(t, domain.WfStatusFailed, run.Status)
+		assert.Empty(t, env.payloads(t, run, next))
 	})
 
-	t.Run("RUNS-237 the relay starts the failure chain of a run that ended in failure", func(t *testing.T) {
-		source := env.job(t, "failed-then-died", "/ok", func(j *domain.Job) { j.OnFailureTriggerJob = next.Slug })
-		run := env.runningRun(t, source)
-		env.end(t, run, domain.RunStateFailed)
-		env.makeDue(t, run.ID)
+	t.Run("RUNS-237 the job for a failure starts when the first one fails and only then", func(t *testing.T) {
+		onFailure := json.RawMessage(`{"type":"step_status","step_ref":"first","status":"failed"}`)
+		for slug, tc := range map[string]struct {
+			job  *domain.Job
+			want int
+		}{"after-failure": {failing, 1}, "no-failure": {first, 0}} {
+			wf := env.chain(t, slug,
+				&testutil.PipelineStepOpts{JobID: &tc.job.ID, OnFailure: &keepGoing},
+				&testutil.PipelineStepOpts{JobID: &next.ID, Condition: onFailure})
 
-		require.NoError(t, env.relay().RunOnce(ctx))
+			run := env.runChain(t, wf, `{}`)
 
-		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID))
-		var triggeredBy string
-		require.NoError(t, chainingDB.Pool.QueryRow(ctx,
-			`SELECT triggered_by FROM runs WHERE parent_run_id = $1`, run.ID).Scan(&triggeredBy))
-		assert.Equal(t, domain.TriggerJobFailure, triggeredBy)
-		assert.Zero(t, env.records(t, run.ID))
-	})
-
-	t.Run("RUNS-236 the relay starts a chained workflow once", func(t *testing.T) {
-		target := env.job(t, "wf-target", "/ok", nil)
-		wf := env.workflow(t, "after-relay", target)
-		source := env.job(t, "workflow-source", "/ok", func(j *domain.Job) { j.OnCompleteTriggerWorkflow = wf.Slug })
-		run := env.runningRun(t, source)
-		env.end(t, run, domain.RunStateCompleted)
-		env.makeDue(t, run.ID)
-
-		require.NoError(t, env.relay().RunOnce(ctx))
-		stored, err := env.queries.GetRun(ctx, run.ID)
-		require.NoError(t, err)
-		env.report(t, stored)
-
-		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID))
-		assert.Zero(t, env.records(t, run.ID))
-	})
-
-	t.Run("RUNS-236 a chain a limit refuses is dropped and not retried", func(t *testing.T) {
-		limited := env.job(t, "relay-limited", "/ok", func(j *domain.Job) {
-			j.RateLimitMax, j.RateLimitWindowSecs = 1, 3600
-		})
-		source := env.job(t, "to-relay-limited", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = limited.Slug })
-		first, second := env.runningRun(t, source), env.runningRun(t, source)
-		env.end(t, first, domain.RunStateCompleted)
-		env.end(t, second, domain.RunStateCompleted)
-		env.makeDue(t, first.ID)
-		env.makeDue(t, second.ID)
-
-		require.NoError(t, env.relay().RunOnce(ctx))
-
-		assert.Equal(t, 1, len(env.chainedRuns(t, first.ID))+len(env.chainedRuns(t, second.ID)))
-		assert.Zero(t, env.records(t, first.ID)+env.records(t, second.ID), "a refusal for good ends the chain")
-	})
-
-	t.Run("RUNS-236 an executor that ends a run chains it and leaves no record", func(t *testing.T) {
-		source := env.job(t, "executor-source", "/ok", func(j *domain.Job) { j.OnCompleteTriggerJob = next.Slug })
-		run := env.waitFinished(t, env.trigger(t, source).ID)
-		require.Equal(t, domain.RunStateCompleted, run.Status, run.Error)
-		require.Eventually(t, func() bool { return len(env.chainedRuns(t, run.ID)) == 1 && env.records(t, run.ID) == 0 },
-			10*time.Second, 50*time.Millisecond, "the executor chains the run and deletes its record")
-	})
-}
-
-// stalledWorkflows holds the first start it is given until release is closed, as an engine that is
-// slow to create a run does, and lets every later start through.
-type stalledWorkflows struct {
-	inner   *workflow.WorkflowEngine
-	entered chan struct{}
-	release chan struct{}
-	once    sync.Once
-}
-
-func (s *stalledWorkflows) TriggerWorkflow(
-	ctx context.Context,
-	workflowID, projectID string,
-	payload json.RawMessage,
-	triggeredBy string,
-	stepOverrides []domain.StepOverride,
-	extraTags map[string]string,
-) (*domain.WorkflowRun, error) {
-	s.once.Do(func() {
-		close(s.entered)
-		<-s.release
-	})
-	return s.inner.TriggerWorkflow(ctx, workflowID, projectID, payload, triggeredBy, stepOverrides, extraTags)
-}
-
-// TestJobChainWorkflowStall holds RUNS-236 for a chained workflow whose inline start is slower than
-// the relay's grace: the relay starts the chain while the inline start still holds its claim, and
-// the workflow still gets one run.
-func TestJobChainWorkflowStall(t *testing.T) {
-	env := newChainingEnv(t)
-	ctx := context.Background()
-
-	t.Run("RUNS-236 a stalled inline start and the relay start one workflow run", func(t *testing.T) {
-		target := env.job(t, "stall-target", "/ok", nil)
-		wf := env.workflow(t, "stall-workflow", target)
-		source := env.job(t, "stall-source", "/ok", func(j *domain.Job) { j.OnCompleteTriggerWorkflow = wf.Slug })
-		run := env.runningRun(t, source)
-		env.end(t, run, domain.RunStateCompleted)
-		stored, err := env.queries.GetRun(ctx, run.ID)
-		require.NoError(t, err)
-
-		stalled := &stalledWorkflows{inner: env.deps.workflowEngine, entered: make(chan struct{}), release: make(chan struct{})}
-		chain := &chainStarter{Chain: runs.NewChain(env.queries, env.queue, stalled, runs.ChainConfig{})}
-		inline := worker.NewOnCompleteTrigger(env.queries, chain, env.queries, chain, slog.Default()).WithLedger(env.queries)
-		inlineDone := make(chan error, 1)
-		go func() { inlineDone <- inline.TriggerOnComplete(ctx, stored, source, stored.Result) }()
-		<-stalled.entered
-
-		env.makeDue(t, run.ID)
-		require.NoError(t, env.relay().RunOnce(ctx))
-		require.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID),
-			"the relay started the chain while the inline start was stalled")
-
-		close(stalled.release)
-		require.NoError(t, <-inlineDone)
-
-		assert.Equal(t, 1, env.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, wf.ID),
-			"the stalled start created a second workflow run")
-		assert.Zero(t, env.records(t, run.ID))
-	})
-}
-
-// TestReaperEndedRunsChain holds a run the reaper ends to the chain of any other end: the scheduler
-// takes the runs of a pass in one call, and that call chains each of them.
-func TestReaperEndedRunsChain(t *testing.T) {
-	env := newChainingEnv(t)
-	ctx := context.Background()
-	next := env.job(t, "next", "/ok", nil)
-
-	t.Run("DUR-371 a run the reaper ends starts its failure chain in the same pass", func(t *testing.T) {
-		source := env.job(t, "lost-its-heartbeat", "/ok", func(j *domain.Job) { j.OnFailureTriggerJob = next.Slug })
-		run := env.runningRun(t, source)
-		tag, err := chainingDB.Pool.Exec(ctx,
-			`UPDATE run_attempts SET heartbeat_at = now() - interval '2 hours' WHERE run_id = $1 AND outcome IS NULL`, run.ID)
-		require.NoError(t, err)
-		require.EqualValues(t, 1, tag.RowsAffected())
-		callback := newChainingStepCallback(env.deps.config, env.queries, env.queue, env.deps.workflowEngine, env.deps.stepCallback)
-
-		scheduler.NewReaper(env.queries, time.Second, time.Hour, 0, 0, false, callback).ReapOnce(ctx)
-
-		ended, err := env.queries.GetRun(ctx, run.ID)
-		require.NoError(t, err)
-		require.Equal(t, domain.RunStateDeadLetter, ended.Status)
-		assert.Equal(t, []string{next.ID}, env.chainedRuns(t, run.ID), "no relay ran: the pass chained the run")
-		assert.Zero(t, env.records(t, run.ID))
+			assert.Equal(t, domain.WfStatusCompleted, run.Status, "%s: %s", slug, run.Error)
+			assert.Len(t, env.payloads(t, run, next), tc.want, slug)
+		}
 	})
 }

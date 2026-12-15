@@ -29,9 +29,9 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	*mustBe[*time.Time](dest[32]) = now
 	*mustBe[*time.Time](dest[33]) = now.Add(time.Second)
 	*mustBe[*int](dest[36]) = 4
-	*mustBe[*bool](dest[54]) = false
-	*mustBe[*string](dest[57]) = "signing-secret"
-	*mustBe[*int64](dest[58]) = 12
+	*mustBe[*bool](dest[48]) = false
+	*mustBe[*string](dest[51]) = "signing-secret"
+	*mustBe[*int64](dest[52]) = 12
 
 	if !withOptionalFields {
 		return
@@ -63,10 +63,6 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	batchMaxSize := 25
 	executionMode := string(domain.ExecutionModeWorker)
 	queueName := "critical"
-	onCompleteWorkflow := "workflow-next"
-	onCompleteJob := "job-next"
-	onFailureJob := "job-failed"
-	onFailureWorkflow := "workflow-failed"
 	pausedAt := now.Add(2 * time.Second)
 	pauseReason := "maintenance"
 
@@ -108,15 +104,9 @@ func fillJobScanDest(dest []any, now time.Time, withOptionalFields bool) {
 	*mustBe[**string](dest[45]) = &executionMode
 	*mustBe[*[]string](dest[46]) = []string{"iad", "sfo"}
 	*mustBe[**string](dest[47]) = &queueName
-	*mustBe[**string](dest[48]) = &onCompleteWorkflow
-	*mustBe[**string](dest[49]) = &onCompleteJob
-	*mustBe[*[]byte](dest[50]) = []byte(`{"complete":true}`)
-	*mustBe[**string](dest[51]) = &onFailureJob
-	*mustBe[**string](dest[52]) = &onFailureWorkflow
-	*mustBe[*[]byte](dest[53]) = []byte(`{"failure":true}`)
-	*mustBe[*bool](dest[54]) = true
-	*mustBe[**time.Time](dest[55]) = &pausedAt
-	*mustBe[**string](dest[56]) = &pauseReason
+	*mustBe[*bool](dest[48]) = true
+	*mustBe[**time.Time](dest[49]) = &pausedAt
+	*mustBe[**string](dest[50]) = &pauseReason
 }
 
 func jobScanFn(now time.Time, withOptionalFields bool) func(dest ...any) error {
@@ -280,7 +270,7 @@ func TestJobCreateUpdateAndLookupUnit(t *testing.T) {
 		require.NoError(t, New(db).UpdateJob(context.Background(), scopedProject(unitScopeProjectID), job))
 		require.Equal(t, defaultJobQueueName, job.Queue)
 		require.Equal(t, defaultJobQueueName, args[43])
-		require.Equal(t, 1, args[50])
+		require.Equal(t, 1, args[44])
 		require.Equal(t, "version-2", job.VersionID)
 
 		// The update matches no row but the job is in scope: another writer got there first.
@@ -533,6 +523,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 			name       string
 			exists     bool
 			active     int
+			used       bool
 			failRuns   bool
 			failExecAt int
 			finalTag   pgconn.CommandTag
@@ -541,6 +532,7 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 		}{
 			{name: "missing", wantIs: ErrJobNotFound},
 			{name: "active runs", exists: true, active: 1, wantIs: ErrJobHasActiveRuns},
+			{name: "step of a pipeline", exists: true, used: true, wantIs: ErrJobUsedByPipeline},
 			{name: "job runs error", exists: true, failRuns: true, wantErr: "delete job runs"},
 			{name: "versions error", exists: true, failExecAt: 1, wantErr: "delete job versions"},
 			{name: "dependencies error", exists: true, failExecAt: 2, wantErr: "delete job dependencies"},
@@ -565,6 +557,10 @@ func TestJobDeleteBatchPauseAndEndpointUnit(t *testing.T) {
 							}
 							if queryRows == 2 {
 								*mustBe[*int](dest[0]) = tc.active
+								return nil
+							}
+							if queryRows == 3 {
+								*mustBe[*bool](dest[0]) = tc.used
 								return nil
 							}
 							if tc.failRuns {
@@ -921,7 +917,6 @@ func TestJobScannerAndJSONHelpersUnit(t *testing.T) {
 		require.Equal(t, "description", got.Description)
 		require.Equal(t, []int{1, 2, 3}, got.RetryDelaysSecs)
 		require.Equal(t, []string{"iad", "sfo"}, got.PreferredRegions)
-		require.JSONEq(t, `{"complete":true}`, string(got.OnCompletePayloadMapping))
 		require.True(t, got.Paused)
 		require.NotNil(t, got.PausedAt)
 

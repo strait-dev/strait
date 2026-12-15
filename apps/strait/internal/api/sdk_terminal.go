@@ -20,6 +20,8 @@ import (
 
 type SDKCompleteRequest struct {
 	Result json.RawMessage `json:"result,omitempty"`
+	// ResultRef is a value the run uploaded, in place of result.
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
 }
 type SDKCompleteInput struct {
 	RunID string `path:"runID"`
@@ -33,6 +35,9 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if s.config != nil && s.config.MaxResultSize > 0 && int64(len(req.Result)) > s.config.MaxResultSize {
 		return nil, huma.Error413RequestEntityTooLarge(fmt.Sprintf("result size %d exceeds maximum %d bytes", len(req.Result), s.config.MaxResultSize))
 	}
+	if err := checkValueRef("result_ref", req.ResultRef, req.Result); err != nil {
+		return nil, err
+	}
 	run, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
@@ -43,21 +48,34 @@ func (s *Server) handleSDKComplete(ctx context.Context, input *SDKCompleteInput)
 	if err := s.checkRunResultSchema(ctx, run.JobID, req.Result); err != nil {
 		return nil, err
 	}
-	now := time.Now()
-	fields := map[string]any{fieldFinishedAt: now}
-	if len(req.Result) > 0 {
-		fields["result"] = req.Result
+	if err := s.takeRunResult(ctx, run, req.ResultRef); err != nil {
+		return nil, err
 	}
+	if ref := s.storeRunResult(ctx, run, req.Result); ref != nil {
+		req.Result, req.ResultRef = nil, ref
+	}
+	fields := completionFields(req, time.Now())
 	err = s.sdkStore().UpdateRunStatusForActiveRunScoped(ctx, runTokenScope(ctx), runID, run.Status, domain.RunStateCompleted, fields, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		return nil, s.completeRunError(ctx, runID, err)
 	}
-	s.notifyWorkflowOfCompletion(ctx, runID, run)
+	s.notifyPipelineOfCompletion(ctx, run, req.Result)
 	updatedRun, err := s.tenantRun(ctx, runID)
 	if err != nil {
 		return nil, internalError("failed to get updated run", err)
 	}
 	return &SDKCompleteOutput{Body: updatedRun}, nil
+}
+
+func completionFields(req SDKCompleteRequest, now time.Time) map[string]any {
+	fields := map[string]any{fieldFinishedAt: now}
+	if len(req.Result) > 0 {
+		fields["result"] = req.Result
+	}
+	if req.ResultRef != nil {
+		fields["result_ref"] = req.ResultRef
+	}
+	return fields
 }
 
 // checkRunResultSchema holds a result to the job's schema, when it has one.
@@ -93,14 +111,17 @@ func (s *Server) completeRunError(ctx context.Context, runID string, err error) 
 	return internalError("failed to update run", err)
 }
 
-func (s *Server) notifyWorkflowOfCompletion(ctx context.Context, runID string, run *domain.JobRun) {
-	if s.workflowCallback == nil {
+// notifyPipelineOfCompletion moves the step of a run that ended with result. run is the row as it was
+// before, so the result is given to it: the next step reads it from here.
+func (s *Server) notifyPipelineOfCompletion(ctx context.Context, run *domain.JobRun, result json.RawMessage) {
+	if s.pipelineCallback == nil {
 		return
 	}
 	completedRun := *run
 	completedRun.Status = domain.RunStateCompleted
-	if err := s.workflowCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
-		slog.Error("workflow callback failed", fieldRunID, runID, fieldError, err)
+	completedRun.Result = result
+	if err := s.pipelineCallback.OnJobRunTerminal(ctx, &completedRun); err != nil {
+		slog.Error("pipeline callback failed", fieldRunID, run.ID, fieldError, err)
 	}
 }
 
@@ -140,13 +161,13 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 		}
 		return nil, internalError("failed to update run", err)
 	}
-	if s.workflowCallback != nil {
+	if s.pipelineCallback != nil {
 		failedRun := *run
 		failedRun.Status = domain.RunStateFailed
 		failedRun.Error = req.Error
 		failedRun.FailureReason = domain.FailureReasonJobError
-		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
-			slog.Error("workflow callback failed", fieldRunID, runID, fieldError, cbErr)
+		if cbErr := s.pipelineCallback.OnJobRunTerminal(ctx, &failedRun); cbErr != nil {
+			slog.Error("pipeline callback failed", fieldRunID, runID, fieldError, cbErr)
 		}
 	}
 	updatedRun, err := s.tenantRun(ctx, runID)
@@ -157,12 +178,14 @@ func (s *Server) handleSDKFail(ctx context.Context, input *SDKFailInput) (*SDKFa
 }
 
 type SDKSpawnRequest struct {
-	JobSlug          string          `json:"job_slug" validate:"required"`
-	ProjectID        string          `json:"project_id" validate:"required"`
-	Payload          json.RawMessage `json:"payload,omitempty"`
-	AwaitCompletion  bool            `json:"await_completion,omitempty"`
-	AwaitTimeoutSecs int             `json:"await_timeout_secs,omitempty"`
-	TargetAPIKey     string          `json:"target_api_key,omitempty"`
+	JobSlug   string          `json:"job_slug" validate:"required"`
+	ProjectID string          `json:"project_id" validate:"required"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+	// PayloadRef is a value the parent uploaded or refers to, in place of payload. The child gets a copy.
+	PayloadRef       *domain.ValueRef `json:"payload_ref,omitempty"`
+	AwaitCompletion  bool             `json:"await_completion,omitempty"`
+	AwaitTimeoutSecs int              `json:"await_timeout_secs,omitempty"`
+	TargetAPIKey     string           `json:"target_api_key,omitempty"`
 }
 type SDKSpawnInput struct {
 	RunID string `path:"runID"`
@@ -174,6 +197,9 @@ type SDKSpawnOutput struct{ Body any }
 func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDKSpawnOutput, error) {
 	parentRunID := input.RunID
 	req := input.Body
+	if err := checkValueRef("payload_ref", req.PayloadRef, req.Payload); err != nil {
+		return nil, err
+	}
 	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
@@ -267,6 +293,8 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		run:     run,
 		wait:    wait,
 		failure: "failed to enqueue child run",
+
+		payloadRef: req.PayloadRef,
 	})
 	if err != nil {
 		return nil, err
@@ -303,6 +331,8 @@ func requireAPIKeyEnvironmentMatch(apiKey *domain.APIKey, resourceEnvironmentID 
 
 type SDKContinueRequest struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
+	// PayloadRef is a value the run uploaded or refers to, in place of payload.
+	PayloadRef *domain.ValueRef `json:"payload_ref,omitempty"`
 }
 type SDKContinueInput struct {
 	RunID string `path:"runID"`
@@ -313,6 +343,9 @@ type SDKContinueOutput struct{ Body *domain.JobRun }
 func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput) (*SDKContinueOutput, error) {
 	parentRunID := input.RunID
 	req := input.Body
+	if err := checkValueRef("payload_ref", req.PayloadRef, req.Payload); err != nil {
+		return nil, err
+	}
 	parentRun, err := s.tenantRun(ctx, parentRunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {
@@ -330,9 +363,9 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	if err := validateRunCreationJobID(job.ID); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	payload := req.Payload
-	if len(payload) == 0 {
-		payload = parentRun.Payload
+	payload, payloadRef := req.Payload, req.PayloadRef
+	if len(payload) == 0 && payloadRef == nil {
+		payload, payloadRef = parentRun.Payload, parentRun.PayloadRef
 	}
 	continuationRun := runs.NewRun(job, runs.Spec{
 		Run: domain.JobRun{
@@ -347,6 +380,8 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 		job:     job,
 		run:     continuationRun,
 		failure: "failed to enqueue continuation run",
+
+		payloadRef: payloadRef,
 	})
 	if err != nil {
 		return nil, err

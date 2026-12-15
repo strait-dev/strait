@@ -232,8 +232,8 @@ func TestProductionSimulation(t *testing.T) {
 			switch jobType {
 			case "http":
 				jobSlug = "loadtest-fast-echo"
-			case "workflow":
-				jobSlug = "loadtest-workflow"
+			case "pipeline":
+				jobSlug = "loadtest-pipeline"
 			}
 			return h.TriggerJob(ctx, tenant.ID, resolveJobID(jobSlug), map[string]any{
 				"tenant":    tenant.ID,

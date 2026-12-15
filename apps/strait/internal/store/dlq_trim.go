@@ -15,6 +15,8 @@ import (
 
 // dlqTrimLockSQL takes the trim lock of every project of the runs, in key order. A trim that waits
 // for it counts after the one before it committed (specs/deadletter-trim).
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const dlqTrimLockSQL = `
 SELECT pg_advisory_xact_lock(key) FROM (
 	SELECT DISTINCT hashtextextended('dlq-trim:' || r.project_id::text, 0) AS key
@@ -27,6 +29,8 @@ SELECT pg_advisory_xact_lock(key) FROM (
 // project still needs after the job limits is taken from its jobs in id order. The choice is
 // materialized: a limited, locking subquery joined straight to the update can be rescanned, and
 // each rescan would pick further rows.
+//
+// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 const dlqTrimSQL = `
 WITH entrants AS (
 	SELECT r.project_id, r.definition_id, count(*) AS brought

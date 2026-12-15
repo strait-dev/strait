@@ -77,6 +77,8 @@ type batchSender interface {
 // granted after a competing claim committed, while the statement still counted
 // the slots from before that commit and admitted a run over the limit. The
 // locks are taken in job id order so two claims never wait on each other.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const pgQueLockLimitedJobsSQL = `
 	SELECT pg_advisory_xact_lock(hashtextextended(limited.definition_id::text, 0))
 	FROM (
@@ -98,6 +100,8 @@ const pgQueLockLimitedJobsSQL = `
 // condition it lets the planner read every unfinished run through idx_runs_live instead of looking
 // the ids up, which is as cheap while few are unfinished. Postgres keeps the plan of a prepared
 // statement, so a claim planned on an idle database read the whole backlog each time there was one.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 var pgQueClaimSQL = `
 WITH input AS (
 	SELECT * FROM unnest($1::uuid[], $2::bigint[]) WITH ORDINALITY AS u(id, generation, ord)
@@ -187,6 +191,8 @@ ORDER BY m.priority DESC, m.created_at, m.id`
 // and the lock is taken in its own statement so the park reads the slots and the
 // job as the last release left them. A job paused after the lock statement ran
 // is parked without the lock, which the reconciler's release makes good.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const pgQueLockParkingJobsSQL = `
 	SELECT pg_advisory_xact_lock(queue_park_lock_key(blocking.definition_id))
 	FROM (
@@ -199,6 +205,7 @@ const pgQueLockParkingJobsSQL = `
 		ORDER BY r.definition_id
 	) blocking`
 
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const pgQueParkSQL = `
 	WITH queued AS (
 		SELECT DISTINCT ON (r.id)
@@ -236,6 +243,7 @@ const pgQueParkSQL = `
 		queue_name = EXCLUDED.queue_name, payload = EXCLUDED.payload,
 		gate = NULL, attempt = NULL, parked_at = now(), released_at = NULL`
 
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const pgQueStillQueuedSQL = `
 	SELECT r.id, r.ready_generation, r.project_id::text,
 	       NOT j.enabled OR j.paused

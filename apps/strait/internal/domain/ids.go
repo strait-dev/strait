@@ -52,7 +52,6 @@ const (
 	IDPrefixSchedule             IDPrefix = "sched"
 	IDPrefixEventSource          IDPrefix = "esrc"
 	IDPrefixInboundEvent         IDPrefix = "inb"
-	IDPrefixEventTrigger         IDPrefix = "etrg"
 	IDPrefixRunWait              IDPrefix = "wait"
 	IDPrefixPipeline             IDPrefix = "pipe"
 	IDPrefixPipelineVersion      IDPrefix = "pipev"
@@ -121,7 +120,6 @@ var idPrefixTable = mustIDPrefixTable([]idTablePrefix{
 	{table: "schedules", prefix: IDPrefixSchedule},
 	{table: "event_sources", prefix: IDPrefixEventSource},
 	{table: "events", prefix: IDPrefixInboundEvent},
-	{table: "event_triggers", prefix: IDPrefixEventTrigger},
 	{table: "run_waits", prefix: IDPrefixRunWait},
 	{table: "pipelines", prefix: IDPrefixPipeline},
 	{table: "pipeline_versions", prefix: IDPrefixPipelineVersion},

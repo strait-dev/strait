@@ -232,10 +232,11 @@ func TestSecuritySweepAllowPrivate(t *testing.T) {
 }
 
 // operatorEndpoints are the only files that build an outbound client without the
-// guard. Each one calls a URL the operator configures, never a project's.
+// guard. Each one calls a URL the operator configures, never a project's, or opens no connection.
 var operatorEndpoints = map[string]string{
 	"cmd/strait/root.go":                    "the health command calls the URL given on its command line",
 	"internal/notification/email_resend.go": "the Resend API base URL is operator configuration",
+	"internal/pipelines/test_suites.go":     "a mocked endpoint: its transport answers from memory and opens no connection",
 	"internal/telemetry/sentry.go":          "the Sentry DSN is operator configuration",
 }
 

@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/access"
+	"strait/internal/approvals"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -171,7 +173,7 @@ func TestSecurityPayloadCaps(t *testing.T) {
 			Store:          st.APIStoreMock,
 			Queue:          &mockQueue{},
 			PubSub:         &mockPublisher{},
-			WorkflowEngine: secSweepEngine{t: t},
+			PipelineEngine: secSweepEngine{t: t},
 		})
 		closeOnCleanup(t, srv)
 		bodies := newSecSweepBodies(t, srv.cachedOpenAPISpec)
@@ -375,6 +377,30 @@ var secListLimitCaps = map[string]int64{
 	"GET /v1/runs/{runID}/resources": 1000,
 }
 
+// secLimitApprovals records the rows the approval lists ask their service for,
+// as the store does for the other lists.
+type secLimitApprovals struct {
+	ApprovalService
+
+	st *secSweepStore
+}
+
+func (a secLimitApprovals) List(_ context.Context, _ store.TenantScope, _ access.Actor, f approvals.Filter) ([]approvals.View, error) {
+	a.asked("approvals.List", f.Limit)
+	return nil, nil
+}
+
+func (a secLimitApprovals) Routes(_ context.Context, _ store.ProjectScope, limit int, _ string) ([]approvals.Route, error) {
+	a.asked("approvals.Routes", limit)
+	return nil, nil
+}
+
+func (a secLimitApprovals) asked(method string, limit int) {
+	a.st.mu.Lock()
+	defer a.st.mu.Unlock()
+	a.st.calls = append(a.st.calls, secSweepCall{Method: method, Ints: []int64{int64(limit)}})
+}
+
 // TestSecurityListLimits asks every list route for far more rows than the
 // cap allows.
 //
@@ -383,6 +409,7 @@ func TestSecurityListLimits(t *testing.T) {
 	t.Parallel()
 
 	srv, st := newSecSweepServer(t)
+	srv.approvals = secLimitApprovals{st: st}
 
 	//nolint:paralleltest // the cases read the calls of the store the server shares.
 	t.Run("SEC-079 limit=1e9 is clamped to the page cap on every list route", func(t *testing.T) {

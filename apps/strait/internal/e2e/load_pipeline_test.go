@@ -3,7 +3,6 @@
 package e2e_test
 
 import (
-	"context"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -11,110 +10,87 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/domain"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 )
 
-func TestLoadPipeline_TriggerDequeueComplete(t *testing.T) {
+func TestLoadPipeline_CreateThroughput(t *testing.T) {
 	mustClean(t)
-	ctx := context.Background()
-	projectID := testutil.ID("proj-lp-full-" + fmt.Sprintf("%d", time.Now().UnixNano()))
-	volume := loadVolume() / 5
-
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
-		`{"project_id":"%s","name":"pipe-full","slug":"pipe-full-%d","endpoint_url":"https://example.com/pipe","max_attempts":1,"timeout_secs":30}`,
-		projectID, time.Now().UnixNano(),
-	))
-	require.Equal(t, 201,
-
-		w.Code)
-
-	jobID := asString(t, mustDecodeObject(t, w), "id")
+	projectID := testutil.ID("proj-lwf-create-" + fmt.Sprintf("%d", time.Now().UnixNano()))
+	volume := loadVolume()
 
 	start := time.Now()
-
 	for i := range volume {
-		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
-			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
+		w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+			`{"project_id":"%s","name":"load-wf-%d","slug":"load-wf-%d-%d","enabled":true}`,
+			projectID, i, time.Now().UnixNano(), i,
+		))
 		require.Equal(t, 201,
 
-			resp.Code,
-		)
+			w.Code)
 	}
-	triggerElapsed := time.Since(start)
-
-	dequeueStart := time.Now()
-	dequeuedRuns := dequeueRunsEventually(t, testQueue, volume)
-	runIDs := make([]string, 0, len(dequeuedRuns))
-	for _, run := range dequeuedRuns {
-		runIDs = append(runIDs, run.ID)
-	}
-	dequeueElapsed := time.Since(dequeueStart)
-
-	completeStart := time.Now()
-	completed := 0
-	for _, id := range runIDs {
-		err := testStore.UpdateRunStatus(ctx, id, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
-			"finished_at": time.Now().UTC(),
-		})
-		if err == nil {
-			completed++
-		}
-	}
-	completeElapsed := time.Since(completeStart)
-	totalElapsed := time.Since(start)
-
-	t.Logf("Full pipeline (%d items):", volume)
-	t.Logf("  trigger:  %v (%.0f/sec)", triggerElapsed, float64(volume)/triggerElapsed.Seconds())
-	t.Logf("  dequeue:  %v (%.0f/sec), got %d", dequeueElapsed, float64(len(runIDs))/dequeueElapsed.Seconds(), len(runIDs))
-	t.Logf("  complete: %v (%.0f/sec), completed %d", completeElapsed, float64(completed)/completeElapsed.Seconds(), completed)
-	t.Logf("  total:    %v", totalElapsed)
+	elapsed := time.Since(start)
+	t.Logf("Created %d pipelines in %v (%.0f/sec)", volume, elapsed, float64(volume)/elapsed.Seconds())
 }
 
-func TestLoadPipeline_ConcurrentFullLifecycle(t *testing.T) {
+func TestLoadPipeline_TriggerThroughput(t *testing.T) {
 	mustClean(t)
-	ctx := context.Background()
-	projectID := testutil.ID("proj-lp-conc-" + fmt.Sprintf("%d", time.Now().UnixNano()))
+	projectID := testutil.ID("proj-lwf-trig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
+	volume := loadVolume() / 2
 
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
-		`{"project_id":"%s","name":"pipe-conc","slug":"pipe-conc-%d","endpoint_url":"https://example.com/pipe","max_attempts":1,"timeout_secs":30}`,
+	w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+		`{"project_id":"%s","name":"trig-wf","slug":"trig-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
 	require.Equal(t, 201,
 
 		w.Code)
 
-	jobID := asString(t, mustDecodeObject(t, w), "id")
+	wfID := asString(t, mustDecodeObject(t, w), "id")
+
+	start := time.Now()
+	triggered := 0
+	for i := range volume {
+		resp := doRequest(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
+			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
+		if resp.Code == 201 {
+			triggered++
+		}
+	}
+	elapsed := time.Since(start)
+	t.Logf("Triggered %d/%d pipeline runs in %v (%.0f/sec)",
+		triggered, volume, elapsed, float64(triggered)/elapsed.Seconds())
+}
+
+func TestLoadPipeline_ConcurrentTrigger(t *testing.T) {
+	mustClean(t)
+	projectID := testutil.ID("proj-lwf-ctrig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
+
+	w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+		`{"project_id":"%s","name":"ctrig-wf","slug":"ctrig-wf-%d","enabled":true}`,
+		projectID, time.Now().UnixNano(),
+	))
+	require.Equal(t, 201,
+
+		w.Code)
+
+	wfID := asString(t, mustDecodeObject(t, w), "id")
 
 	const workers = 10
-	perWorker := loadVolume() / (workers * 5)
+	perWorker := loadVolume() / (workers * 2)
 	wg := tasks.New(t)
-	var triggered, completed atomic.Int64
+	var successes, failures atomic.Int64
 	start := time.Now()
 
 	for range workers {
 		wg.Go(func() {
 			for i := range perWorker {
-				resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+				resp := doRequest(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
 					fmt.Sprintf(`{"payload":{"i":%d}}`, i))
-				if resp.Code != 201 {
-					continue
-				}
-				triggered.Add(1)
-				runID := asString(t, mustDecodeObject(t, resp), "id")
-
-				err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
-					"started_at": time.Now().UTC(),
-				})
-				if err != nil {
-					continue
-				}
-				err = testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
-					"finished_at": time.Now().UTC(),
-				})
-				if err == nil {
-					completed.Add(1)
+				if resp.Code == 201 {
+					successes.Add(1)
+				} else {
+					failures.Add(1)
 				}
 			}
 		})
@@ -123,122 +99,70 @@ func TestLoadPipeline_ConcurrentFullLifecycle(t *testing.T) {
 	elapsed := time.Since(start)
 	total := int64(workers * perWorker)
 
-	t.Logf("Concurrent pipeline: triggered=%d completed=%d/%d in %v (%.0f/sec)",
-		triggered.Load(), completed.Load(), total, elapsed, float64(total)/elapsed.Seconds())
+	t.Logf("Concurrent pipeline triggers: %d successes, %d failures in %v (%.0f/sec)",
+		successes.Load(), failures.Load(), elapsed, float64(total)/elapsed.Seconds())
 }
 
-func TestLoadPipeline_MultiJobParallel(t *testing.T) {
+func TestLoadPipeline_ListRunsPaginated(t *testing.T) {
 	mustClean(t)
-	ctx := context.Background()
-	projectID := testutil.ID("proj-lp-multi-" + fmt.Sprintf("%d", time.Now().UnixNano()))
+	projectID := testutil.ID("proj-lwf-lruns-" + fmt.Sprintf("%d", time.Now().UnixNano()))
+	volume := loadVolume() / 5
 
-	const jobCount = 5
-	const runsPerJob = 50
-	jobIDs := make([]string, jobCount)
-
-	for j := range jobCount {
-		w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
-			`{"project_id":"%s","name":"multi-%d","slug":"multi-%d-%d","endpoint_url":"https://example.com/multi","max_attempts":1,"timeout_secs":30}`,
-			projectID, j, time.Now().UnixNano(), j,
-		))
-		require.Equal(t, 201,
-
-			w.Code)
-
-		jobIDs[j] = asString(t, mustDecodeObject(t, w), "id")
-	}
-
-	wg := tasks.New(t)
-	var totalTriggered, totalCompleted atomic.Int64
-	start := time.Now()
-
-	for _, jid := range jobIDs {
-		jobID := jid
-		wg.Go(func() {
-			for i := range runsPerJob {
-				resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
-					fmt.Sprintf(`{"payload":{"i":%d}}`, i))
-				if resp.Code != 201 {
-					continue
-				}
-				totalTriggered.Add(1)
-				runID := asString(t, mustDecodeObject(t, resp), "id")
-
-				err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
-					"started_at": time.Now().UTC(),
-				})
-				if err != nil {
-					continue
-				}
-				err = testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
-					"finished_at": time.Now().UTC(),
-				})
-				if err == nil {
-					totalCompleted.Add(1)
-				}
-			}
-		})
-	}
-	wg.Wait()
-	elapsed := time.Since(start)
-	total := jobCount * runsPerJob
-
-	t.Logf("Multi-job pipeline: %d jobs x %d runs = %d total, triggered=%d completed=%d in %v (%.0f/sec)",
-		jobCount, runsPerJob, total, totalTriggered.Load(), totalCompleted.Load(),
-		elapsed, float64(total)/elapsed.Seconds())
-}
-
-func TestLoadPipeline_FailureRecovery(t *testing.T) {
-	mustClean(t)
-	ctx := context.Background()
-	projectID := testutil.ID("proj-lp-fail-" + fmt.Sprintf("%d", time.Now().UnixNano()))
-
-	w := doRequest(t, "POST", "/v1/jobs/", fmt.Sprintf(
-		`{"project_id":"%s","name":"pipe-fail","slug":"pipe-fail-%d","endpoint_url":"https://example.com/fail","max_attempts":3,"timeout_secs":30}`,
+	w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+		`{"project_id":"%s","name":"lruns-wf","slug":"lruns-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
 	require.Equal(t, 201,
 
 		w.Code)
 
-	jobID := asString(t, mustDecodeObject(t, w), "id")
-
-	volume := loadVolume() / 10
-	start := time.Now()
-	var failed, completed int
+	wfID := asString(t, mustDecodeObject(t, w), "id")
 
 	for i := range volume {
-		resp := doRequest(t, "POST", "/v1/jobs/"+jobID+"/trigger",
+		doRequest(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
-		if resp.Code != 201 {
-			continue
-		}
-		runID := asString(t, mustDecodeObject(t, resp), "id")
+	}
 
-		_ = testStore.UpdateRunStatus(ctx, runID, domain.RunStateQueued, domain.RunStateRunning, map[string]any{
-			"started_at": time.Now().UTC(),
-		})
+	start := time.Now()
+	const iterations = 50
+	for range iterations {
+		resp := doRequest(t, "GET", "/v1/pipelines/"+wfID+"/runs?limit=50", "")
+		require.Equal(t, 200,
 
-		if i%3 == 0 {
-			err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateFailed, map[string]any{
-				"failure_reason": domain.FailureReasonJobError,
-				"finished_at":    time.Now().UTC(),
-				"error":          "simulated failure",
-			})
-			if err == nil {
-				failed++
-			}
-		} else {
-			err := testStore.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateCompleted, map[string]any{
-				"finished_at": time.Now().UTC(),
-			})
-			if err == nil {
-				completed++
-			}
-		}
+			resp.Code,
+		)
 	}
 	elapsed := time.Since(start)
+	t.Logf("Listed pipeline runs %d times in %v (%.0f/sec)", iterations, elapsed, float64(iterations)/elapsed.Seconds())
+}
 
-	t.Logf("Failure recovery pipeline: %d completed, %d failed out of %d in %v (%.0f/sec)",
-		completed, failed, volume, elapsed, float64(volume)/elapsed.Seconds())
+func TestLoadPipeline_MultiPipelineCreation(t *testing.T) {
+	mustClean(t)
+	const projectCount = 5
+	const wfPerProject = 20
+
+	wg := tasks.New(t)
+	var total atomic.Int64
+	start := time.Now()
+
+	for p := range projectCount {
+		projIdx := p
+		wg.Go(func() {
+			projectID := testutil.ID(fmt.Sprintf("proj-lwf-multi-%d-%d", time.Now().UnixNano(), projIdx))
+			for i := range wfPerProject {
+				resp := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+					`{"project_id":"%s","name":"mwf-%d","slug":"mwf-%d-%d-%d","enabled":true}`,
+					projectID, i, time.Now().UnixNano(), projIdx, i,
+				))
+				if resp.Code == 201 {
+					total.Add(1)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	elapsed := time.Since(start)
+
+	t.Logf("Multi-project pipeline creation: %d pipelines across %d projects in %v (%.0f/sec)",
+		total.Load(), projectCount, elapsed, float64(total.Load())/elapsed.Seconds())
 }

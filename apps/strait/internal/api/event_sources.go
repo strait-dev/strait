@@ -42,7 +42,7 @@ type UpdateEventSourceRequest struct {
 }
 
 type SubscribeToEventSourceRequest struct {
-	TargetType string          `json:"target_type" validate:"required,oneof=job workflow"`
+	TargetType string          `json:"target_type" validate:"required,oneof=job pipeline"`
 	TargetID   string          `json:"target_id" validate:"required"`
 	FilterExpr json.RawMessage `json:"filter_expr,omitempty"`
 	Enabled    *bool           `json:"enabled,omitempty"`
@@ -347,10 +347,10 @@ func (s *Server) validateEventSubscriptionTarget(ctx context.Context, targetType
 		if job == nil || job.ProjectID != projectID {
 			return huma.Error404NotFound("event subscription target not found")
 		}
-	case fieldWorkflow:
-		wf, err := s.tenantWorkflow(ctx, targetID)
+	case fieldPipeline:
+		wf, err := s.tenantPipeline(ctx, targetID)
 		if err != nil {
-			if errors.Is(err, store.ErrWorkflowNotFound) {
+			if errors.Is(err, store.ErrPipelineNotFound) {
 				return huma.Error404NotFound("event subscription target not found")
 			}
 			return internalError("failed to get event subscription target", err)

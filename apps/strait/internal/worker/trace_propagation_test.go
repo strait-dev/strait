@@ -36,11 +36,11 @@ func TestTraceChain(t *testing.T) {
 		otel.SetTextMapPropagator(origProp)
 	})
 
-	t.Run("WorkflowToHTTPDispatch", func(t *testing.T) {
+	t.Run("PipelineToHTTPDispatch", func(t *testing.T) {
 		exporter.Reset()
 
 		// Create a span to get a known trace ID.
-		_, parentSpan := tp.Tracer("test").Start(context.Background(), "workflow.run")
+		_, parentSpan := tp.Tracer("test").Start(context.Background(), "pipeline.run")
 		sc := parentSpan.SpanContext()
 		traceID := sc.TraceID().String()
 		spanID := sc.SpanID().String()
@@ -202,11 +202,11 @@ func TestTraceChain(t *testing.T) {
 		// The span should share the same trace ID.
 	})
 
-	t.Run("MultipleWorkflowSteps", func(t *testing.T) {
+	t.Run("MultiplePipelineSteps", func(t *testing.T) {
 		exporter.Reset()
 
-		// Create a single traceparent (simulating one workflow run).
-		_, parentSpan := tp.Tracer("test").Start(context.Background(), "workflow.run.multi")
+		// Create a single traceparent (simulating one pipeline run).
+		_, parentSpan := tp.Tracer("test").Start(context.Background(), "pipeline.run.multi")
 		sc := parentSpan.SpanContext()
 		traceID := sc.TraceID().String()
 		spanID := sc.SpanID().String()

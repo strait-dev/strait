@@ -156,6 +156,10 @@ func isRetryableTerminalCompletionError(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
+	if _, ok := errors.AsType[*store.BigValueUnavailableError](err); ok {
+		// Object storage did not answer, or it has no such value.
+		return !errors.Is(err, store.ErrBlobNotFound)
+	}
 	return isRetryablePostgresError(err)
 }
 
@@ -169,12 +173,14 @@ type terminalRunCompletion struct {
 }
 
 func newTerminalRunCompletion(run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) terminalRunCompletion {
+	declared, _ := fields[fieldDeclaredError].(*domain.DeclaredError)
+	expectedEnd := to == domain.RunStateFailed && isExpectedEnd(declared)
 	return terminalRunCompletion{
 		from:                  domain.RunStateRunning,
 		to:                    to,
 		fields:                fields,
 		webhookRun:            runForTerminalWebhook(run, to, fields),
-		recordEndpointSuccess: to == domain.RunStateCompleted && job.EndpointURL != "",
+		recordEndpointSuccess: (to == domain.RunStateCompleted || expectedEnd) && job.EndpointURL != "",
 		enqueueWebhook:        job.WebhookURL != "",
 	}
 }

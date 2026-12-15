@@ -55,11 +55,11 @@ ORDER BY (project_id, job_id, created_at)
 TTL inserted_at + INTERVAL 365 DAY
 `
 
-// WorkflowApprovalEventsTable is the DDL for the workflow_approval_events ClickHouse table.
-const WorkflowApprovalEventsTable = `
-CREATE TABLE IF NOT EXISTS workflow_approval_events (
+// PipelineApprovalEventsTable is the DDL for the pipeline_approval_events ClickHouse table.
+const PipelineApprovalEventsTable = `
+CREATE TABLE IF NOT EXISTS pipeline_approval_events (
     approval_id String,
-    workflow_run_id String,
+    pipeline_run_id String,
     step_run_id String,
     project_id String,
     status LowCardinality(String),
@@ -102,11 +102,11 @@ ORDER BY (project_id, event_key, created_at)
 TTL inserted_at + INTERVAL 365 DAY
 `
 
-// WorkflowRunAnalyticsTable is the DDL for the workflow_run_analytics ClickHouse table.
-const WorkflowRunAnalyticsTable = `
-CREATE TABLE IF NOT EXISTS workflow_run_analytics (
-    workflow_run_id String,
-    workflow_id String,
+// PipelineRunAnalyticsTable is the DDL for the pipeline_run_analytics ClickHouse table.
+const PipelineRunAnalyticsTable = `
+CREATE TABLE IF NOT EXISTS pipeline_run_analytics (
+    pipeline_run_id String,
+    pipeline_id String,
     project_id String,
     status LowCardinality(String),
     triggered_by LowCardinality(String),
@@ -118,16 +118,16 @@ CREATE TABLE IF NOT EXISTS workflow_run_analytics (
     inserted_at DateTime64(3) DEFAULT now64(3)
 ) ENGINE = MergeTree()
 PARTITION BY toDate(inserted_at)
-ORDER BY (project_id, workflow_id, created_at)
+ORDER BY (project_id, pipeline_id, created_at)
 TTL inserted_at + INTERVAL 365 DAY
 `
 
-// WorkflowStepAnalyticsTable is the DDL for the workflow_step_analytics ClickHouse table.
-const WorkflowStepAnalyticsTable = `
-CREATE TABLE IF NOT EXISTS workflow_step_analytics (
+// PipelineStepAnalyticsTable is the DDL for the pipeline_step_analytics ClickHouse table.
+const PipelineStepAnalyticsTable = `
+CREATE TABLE IF NOT EXISTS pipeline_step_analytics (
     step_run_id String,
-    workflow_run_id String,
-    workflow_id String,
+    pipeline_run_id String,
+    pipeline_id String,
     project_id String,
     step_ref String,
     status LowCardinality(String),
@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS workflow_step_analytics (
     inserted_at DateTime64(3) DEFAULT now64(3)
 ) ENGINE = MergeTree()
 PARTITION BY toDate(inserted_at)
-ORDER BY (project_id, workflow_id, workflow_run_id, created_at)
+ORDER BY (project_id, pipeline_id, pipeline_run_id, created_at)
 TTL inserted_at + INTERVAL 365 DAY
 `
 
@@ -288,11 +288,11 @@ func CreateSchema(ctx context.Context, c *Client) error {
 	}{
 		{tableRunEvents, RunEventsTable},
 		{tableRunAnalytics, RunAnalyticsTable},
-		{"workflow_approval_events", WorkflowApprovalEventsTable},
+		{"pipeline_approval_events", PipelineApprovalEventsTable},
 		{"job_metadata", JobMetadataTable},
 		{"webhook_delivery_events", WebhookDeliveryEventsTable},
-		{"workflow_run_analytics", WorkflowRunAnalyticsTable},
-		{"workflow_step_analytics", WorkflowStepAnalyticsTable},
+		{"pipeline_run_analytics", PipelineRunAnalyticsTable},
+		{"pipeline_step_analytics", PipelineStepAnalyticsTable},
 		{"event_trigger_events", EventTriggerEventsTable},
 		{"run_stats_daily", RunStatsDailyTable},
 		{"cost_daily", CostDailyTable},

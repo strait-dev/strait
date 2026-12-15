@@ -109,7 +109,7 @@ const releaseKills = "200"
 // fast check runs. changedTests reports whether the changed files reach a
 // package that has unit tests.
 //
-//nolint:cyclop,gocyclo // the rules for what runs are read together
+//nolint:cyclop,gocyclo,maintidx // the rules for what runs are read together
 func choose(e Event, changed []string, known, changedTests bool) selection {
 	release := e.release()
 	full := release || e.asks("full")
@@ -149,6 +149,8 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		"load":             suite("load"),
 		"fuzz":             full,
 		"cache":            e.Name == "push",
+		// planCommand adds the changes of code that a model names.
+		specsJob: full || (pr && touchesSpecs(changed, known)),
 	}
 	s := selection{
 		Run:    run,

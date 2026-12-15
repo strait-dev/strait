@@ -18,7 +18,7 @@ const (
 	PoolShared PoolClass = "shared"
 	// PoolAPI serves HTTP requests other than the ones PoolTrigger serves.
 	PoolAPI PoolClass = "api"
-	// PoolTrigger serves the requests that create runs: single, bulk and workflow
+	// PoolTrigger serves the requests that create runs: single, bulk and pipeline
 	// triggers and event sends.
 	PoolTrigger PoolClass = "trigger"
 	// PoolDispatch serves claims, heartbeats and completions.

@@ -13,29 +13,38 @@ import (
 // runCallOptions returns what every call for run carries. The idempotency key
 // comes from the run alone, so retries, the fallback and a redelivery after a
 // crash all send the same one.
-func runCallOptions(run *domain.JobRun) (dispatch.Options, error) {
+// ctx ends with the attempt, and its end is the deadline the call carries.
+func runCallOptions(ctx context.Context, run *domain.JobRun) (dispatch.Options, error) {
 	key, err := straitcrypto.IdempotencyKey(straitcrypto.IdempotencySubject{ProjectID: run.ProjectID, RunID: run.ID})
 	if err != nil {
 		return dispatch.Options{}, newSetupError(true, "derive idempotency key: %w", err)
 	}
+	var deadline time.Time
+	if ends, ok := ctx.Deadline(); ok {
+		deadline = run.DatabaseTime(ends)
+	}
 	return dispatch.Options{
+		Deadline: deadline,
 		Key:      key,
 		RunID:    run.ID,
 		JobID:    run.JobID,
 		Attempt:  run.Attempt,
 		Claim:    run.ClaimGeneration,
 		Metadata: run.Metadata,
+
+		PayloadRef: run.PayloadRef,
 	}, nil
 }
 
 // httpCall returns the target and options of one call to endpointURL.
 func (e *Executor) httpCall(
+	ctx context.Context,
 	endpointURL string,
 	job *domain.Job,
 	run *domain.JobRun,
 	headers map[string]string,
 ) (dispatch.Target, dispatch.Options, error) {
-	opts, err := runCallOptions(run)
+	opts, err := runCallOptions(ctx, run)
 	if err != nil {
 		return nil, dispatch.Options{}, err
 	}

@@ -18,13 +18,13 @@ var schemaIndexesNotByProject = map[string][]string{
 		"cli_device_codes_device_code_key", "cli_device_codes_user_code_key", "idx_api_keys_key_hash",
 	},
 	"a queue, relay, timer or retention scan across projects": {
-		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_cli_device_codes_expires_at",
+		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_big_values_sweep_after", "idx_cli_device_codes_expires_at",
 		"idx_connections_revoked", "idx_debounce_pending_fire", "idx_enqueue_outbox_unconsumed",
 		"idx_event_outbox_failed", "idx_event_outbox_pending", "idx_event_outbox_unexported",
 		"idx_idempotency_keys_expires", "idx_job_memory_ttl", "idx_jobs_on_batch_window_secs_batch_max_size",
-		"idx_outbox_history_consumed_at", "idx_run_chains_due", "idx_run_cost_owed_owed_at",
+		"idx_outbox_history_consumed_at", "idx_run_cost_owed_owed_at",
 		"idx_run_parked_gated", "idx_runs_due", "idx_runs_expires", "idx_runs_held", "idx_runs_live",
-		"idx_runs_wake_due", "idx_schedules_next_fire_at", "idx_timers_fire_at", "idx_trigger_keys_expires",
+		"idx_runs_pipeline_definition_open", "idx_runs_wake_due", "idx_schedules_next_fire_at", "idx_timers_fire_at", "idx_trigger_keys_expires",
 	},
 	// The run engine holds a run, job or batch id when it reads these, in some
 	// paths before it has read the project.
@@ -38,7 +38,7 @@ var schemaIndexesNotByProject = map[string][]string{
 	// unique keys here are unique per parent, which belongs to one project.
 	"backs a foreign key, or is a key unique within its parent": {
 		"debounce_pending_job_id_debounce_key_key", "idx_batch_buffer_job_key",
-		"idx_canary_deployments_active_job", "idx_canary_deployments_active_workflow",
+		"idx_canary_deployments_active_job", "idx_canary_deployments_active_pipeline",
 		"idx_canary_deployments_job_latest", "idx_connections_environment_id", "idx_cost_budgets_job",
 		"idx_enqueue_outbox_retry_of_active", "idx_environments_parent_id", "idx_jobs_group_id",
 		"idx_oidc_claim_mappings_role_id", "idx_project_roles_parent_role_id", "idx_secrets_environment_id",
@@ -55,23 +55,18 @@ var schemaIndexesNotByProject = map[string][]string{
 	"a GIN index over a document column": {
 		"idx_jobs_default_run_metadata_gin", "idx_jobs_tags",
 	},
-	"event triggers, reshaped with pipelines in phase 5": {
-		"idx_event_triggers_event_key_prefix", "idx_event_triggers_job_run", "idx_event_triggers_job_run_waiting",
-		"idx_event_triggers_reconcile", "idx_event_triggers_status_expires", "idx_event_triggers_step_run",
-		"idx_event_triggers_workflow_run",
+	"the waits of one run or step, or of every project for the timer leader and the sweeps": {
+		"idx_run_waits_job_run", "idx_run_waits_job_run_waiting", "idx_run_waits_pipeline_run", "idx_run_waits_reconcile",
+		"idx_run_waits_run_event", "idx_run_waits_status_expires", "idx_run_waits_step_run",
 	},
 	"workers, reshaped in phase 4": {
 		"idx_worker_tasks_gateway", "idx_worker_tasks_open_run_owner", "idx_worker_tasks_run", "idx_worker_tasks_worker",
 		"idx_workers_last_seen", "idx_workers_stream_lease_expires_at",
 	},
 	"pipelines, reshaped in phase 5": {
-		"idx_workflow_runs_expected_completion", "idx_workflow_runs_parent_step_run_id",
-		"idx_workflow_runs_parent_workflow_run_id", "idx_workflow_runs_retry_of_run_id",
-		"idx_workflow_runs_status_expires", "idx_workflow_runs_status_finished", "idx_workflow_runs_tags",
-		"idx_workflow_runs_workflow_status_created", "idx_workflow_simulations_user",
-		"idx_workflow_snapshots_wf_version_definition", "idx_workflow_snapshots_workflow_id",
-		"idx_workflow_versions_workflow_id", "idx_workflows_enabled_cron", "idx_workflows_tags",
-		"idx_workflows_version_id", "workflow_dead_letters_subject_key", "workflow_versions_workflow_id_version_key",
+		"idx_pipeline_simulations_user",
+		"idx_pipeline_versions_pipeline_id", "idx_pipelines_enabled_cron", "idx_pipelines_tags",
+		"idx_pipelines_version_id", "pipeline_dead_letters_subject_key", "pipeline_versions_pipeline_id_version_key",
 	},
 	"sinks, notifications, SLOs and log drains, reshaped in phase 6": {
 		"idx_log_drain_cursors_behind", "idx_log_drain_feed_created", "idx_log_drains_enabled_created",
@@ -92,19 +87,21 @@ var schemaIndexesNotByProject = map[string][]string{
 // column the read below asks for.
 var schemaIndexesByProjectOnly = map[string][]string{
 	"a project-wide caller pages or ranges over the project's rows": {
-		"idx_batch_operations_project", "idx_billing_cost_events_project_created",
+		"idx_approval_routes_project", "idx_approvals_pending", "idx_approvals_project", "idx_batch_operations_project", "idx_billing_cost_events_project_created",
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
-		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_project_created", "idx_runs_project_state",
-		"idx_webhook_deliveries_project_created", "idx_workflow_dead_letters_project",
-		"idx_workflow_runs_project_created", "idx_workflow_runs_project_status",
+		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
+		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_pipeline_dead_letters_project",
 	},
-	"read by the id of a run, job, workflow or aggregate, which is in one environment": {
-		"idx_billing_cost_events_project_run", "idx_canary_deployments_workflow_latest",
+	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
+		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",
 		"idx_cost_reservations_project", "idx_event_outbox_backoff", "idx_run_parked_project",
 	},
+	"an event and its key, which a project-wide sender reaches in every environment": {
+		"idx_events_key", "idx_events_received", "idx_events_source", "idx_run_waits_open_key", "idx_run_waits_project_key",
+	},
 	"an environment table from before environment scoping, whose reads this order serves": {
-		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_event_triggers_project",
+		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_run_waits_project",
 		"idx_jobs_project_enabled_created", "record_entries_project_action_id", "record_entries_project_actor_created",
 		"record_entries_project_created", "record_entries_project_run_seq",
 		"record_entries_project_subject_created",

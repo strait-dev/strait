@@ -21,12 +21,12 @@ import (
 	"strait/internal/crypto"
 	"strait/internal/eventfilter"
 	"strait/internal/health"
+	"strait/internal/pipelines"
 	"strait/internal/queue"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 	"strait/internal/wake"
-	"strait/internal/workflow"
 )
 
 // serveCommand is the command that runs the server.
@@ -300,30 +300,30 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}
 
-	// Workflow progression runs on the path of whoever drives it.
-	definitions := workflow.NewDefinitionCache(workflow.WorkflowDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
-	newWorkflows := func(path dataPath) workflowRuntime {
-		engine := workflow.NewWorkflowEngine(path.queries, path.queue, slog.Default()).
-			WithMaxNestingDepth(cfg.MaxWorkflowNestingDepth).
+	// Pipeline progression runs on the path of whoever drives it.
+	definitions := pipelines.NewDefinitionCache(pipelines.PipelineDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
+	newPipelines := func(path dataPath) pipelineRuntime {
+		engine := pipelines.NewPipelineEngine(path.queries, path.queue, slog.Default()).
+			WithMaxNestingDepth(cfg.MaxPipelineNestingDepth).
 			WithMetrics(metrics).
 			WithDefinitionCache(definitions)
-		callback := workflow.NewStepCallback(path.queries, engine, slog.Default()).
+		callback := pipelines.NewStepCallback(path.queries, engine, slog.Default()).
 			WithMetrics(metrics).
 			WithDefinitionCache(definitions).
 			WithWaitFilter(eventfilter.Eval).
 			WithHandoffGroups()
-		return workflowRuntime{engine: engine, callback: callback}
+		return pipelineRuntime{engine: engine, callback: callback}
 	}
-	apiWorkflows := newWorkflows(paths.api)
-	dispatchWorkflows := newWorkflows(paths.dispatch)
-	timerWorkflows := newWorkflows(paths.timer)
-	backgroundWorkflows := newWorkflows(paths.background)
+	apiPipelines := newPipelines(paths.api)
+	dispatchPipelines := newPipelines(paths.dispatch)
+	timerPipelines := newPipelines(paths.timer)
+	backgroundPipelines := newPipelines(paths.background)
 
 	// All four paths end runs, so they share one job dependents cache and its listener.
-	dependents := dispatchWorkflows.callback.WithJobDependentsCache()
-	apiWorkflows.callback.ShareJobDependentsCache(dependents)
-	timerWorkflows.callback.ShareJobDependentsCache(dependents)
-	backgroundWorkflows.callback.ShareJobDependentsCache(dependents)
+	dependents := dispatchPipelines.callback.WithJobDependentsCache()
+	apiPipelines.callback.ShareJobDependentsCache(dependents)
+	timerPipelines.callback.ShareJobDependentsCache(dependents)
+	backgroundPipelines.callback.ShareJobDependentsCache(dependents)
 
 	probePool, err := connectProbeDatabase(ctx, cfg)
 	if err != nil {
@@ -359,6 +359,14 @@ func runServe(ctx context.Context, modeOverride string) error {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
 	cacheRegistry, cacheBus := newCacheBus(pub)
+	apiApprovals, err := newApprovals(paths.api.queries, apiPipelines.callback, true)
+	if err != nil {
+		return err
+	}
+	values, err := newBigValues(ctx, cfg, pools)
+	if err != nil {
+		return err
+	}
 	apiDeps := apiServerDeps{
 		config:             cfg,
 		queries:            paths.api.queries,
@@ -372,15 +380,17 @@ func runServe(ctx context.Context, modeOverride string) error {
 		metricsHandler:     metricsHandler,
 		metrics:            metrics,
 		taskHook:           taskHook,
-		stepCallback:       apiWorkflows.callback,
-		workflowEngine:     apiWorkflows.engine,
+		stepCallback:       apiPipelines.callback,
+		pipelineEngine:     apiPipelines.engine,
 		healthRegistry:     healthReg,
 		redisClient:        rdb,
 		encryptor:          apiEncryptor,
+		approvals:          apiApprovals,
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
 		usage:              usageRT,
 		logDrainAllow:      logDrainAllow,
+		values:             values.api,
 	}
 	workerDeps := workerRuntimeDeps{
 		config:      cfg,
@@ -389,10 +399,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 		db:          paths.background.db,
 		analyticsDB: pools.analyticsDB,
 		dispatch: pathRuntime{
-			dataPath: paths.dispatch, engine: dispatchWorkflows.engine, stepCallback: dispatchWorkflows.callback,
+			dataPath: paths.dispatch, engine: dispatchPipelines.engine, stepCallback: dispatchPipelines.callback,
 		},
 		timer: pathRuntime{
-			dataPath: paths.timer, engine: timerWorkflows.engine, stepCallback: timerWorkflows.callback,
+			dataPath: paths.timer, engine: timerPipelines.engine, stepCallback: timerPipelines.callback,
 		},
 		queue:              paths.background.queue,
 		backpressure:       bp,
@@ -401,12 +411,13 @@ func runServe(ctx context.Context, modeOverride string) error {
 		cacheBus:           cacheBus,
 		redisClient:        rdb,
 		metrics:            metrics,
-		stepCallback:       backgroundWorkflows.callback,
-		workflowEngine:     backgroundWorkflows.engine,
+		stepCallback:       backgroundPipelines.callback,
+		pipelineEngine:     backgroundPipelines.engine,
 		healthRegistry:     healthReg,
 		clickHouseExporter: chExporter,
 		encryptor:          apiEncryptor,
 		usage:              usageRT,
+		values:             values,
 	}
 	workerDeps.sloEvaluator = newSLOEvaluator(paths.background.queries)
 	workerDeps.lateResults = &lateResultFinalizer{}

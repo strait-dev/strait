@@ -333,10 +333,11 @@ func newGridServer(t *testing.T, issuers gridIssuers, credential gridCredential,
 		Store:          st.APIStoreMock,
 		Queue:          &mockQueue{},
 		PubSub:         &mockPublisher{},
-		WorkflowEngine: secSweepEngine{t: t},
+		PipelineEngine: secSweepEngine{t: t},
 		BudgetService:  gridServices{st: st, orgs: orgs},
 		CostService:    gridServices{st: st, orgs: orgs},
 		AnomalyService: gridServices{st: st, orgs: orgs},
+		Approvals:      gridApprovals{gridServices{st: st, orgs: orgs}},
 	})
 	closeOnCleanup(t, srv)
 	return srv, st

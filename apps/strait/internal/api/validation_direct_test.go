@@ -285,23 +285,23 @@ func TestRequestValidatorsAcceptValidRequests(t *testing.T) {
 		},
 		{
 			name: "subscribe to event source",
-			err:  validateSubscribeToEventSourceRequest(&SubscribeToEventSourceRequest{TargetType: "workflow", TargetID: "wf-1"}),
+			err:  validateSubscribeToEventSourceRequest(&SubscribeToEventSourceRequest{TargetType: "pipeline", TargetID: "wf-1"}),
 		},
 		{
-			name: "create workflow",
-			err:  validateCreateWorkflowRequest(&createWorkflowRequest{ProjectID: "proj-1", Name: "wf", Slug: "wf", VersionPolicy: "minor"}),
+			name: "create pipeline",
+			err:  validateCreatePipelineRequest(&createPipelineRequest{ProjectID: "proj-1", Name: "wf", Slug: "wf", VersionPolicy: "minor"}),
 		},
 		{
-			name: "update workflow",
-			err:  validateUpdateWorkflowRequest(&updateWorkflowRequest{VersionPolicy: new("latest")}),
+			name: "update pipeline",
+			err:  validateUpdatePipelineRequest(&updatePipelineRequest{VersionPolicy: new("latest")}),
 		},
 		{
-			name: "dry run workflow",
-			err:  validateDryRunWorkflowRequest(&dryRunWorkflowRequest{Steps: []workflowStepRequest{{StepRef: "a"}}}),
+			name: "dry run pipeline",
+			err:  validateDryRunPipelineRequest(&dryRunPipelineRequest{Steps: []pipelineStepRequest{{StepRef: "a"}}}),
 		},
 		{
 			name: "create canary deployment",
-			err:  validateCreateCanaryDeploymentRequest(&CreateCanaryDeploymentRequest{WorkflowID: "wf-1", SourceVersion: 1, TargetVersion: 2, TrafficPct: 100}),
+			err:  validateCreateCanaryDeploymentRequest(&CreateCanaryDeploymentRequest{PipelineID: "wf-1", SourceVersion: 1, TargetVersion: 2, TrafficPct: 100}),
 		},
 		{
 			name: "update canary",
@@ -419,14 +419,14 @@ func TestEventSourceRequestValidationPaths(t *testing.T) {
 	})
 }
 
-func TestWorkflowRequestValidationPaths(t *testing.T) {
+func TestPipelineRequestValidationPaths(t *testing.T) {
 	t.Parallel()
 
 	t.Run("create reports all invalid fields", func(t *testing.T) {
 		t.Parallel()
-		srv := newWorkflowTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows",
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines",
 			`{"version_policy":"edge"}`))
 		requireValidationEnvelope(t, w, []string{
 			"project_id: failed on 'required'",
@@ -439,23 +439,23 @@ func TestWorkflowRequestValidationPaths(t *testing.T) {
 	t.Run("create accepts a valid request", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			CreateWorkflowFunc: func(_ context.Context, wf *domain.Workflow) error {
+			CreatePipelineFunc: func(_ context.Context, wf *domain.Pipeline, _ ...domain.PipelineStep) error {
 				wf.ID = "wf-1"
 				return nil
 			},
 		}
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows",
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines",
 			`{"project_id":"proj-1","name":"wf","slug":"wf","version_policy":"minor","steps":[{"job_id":"job-1","step_ref":"s1"}]}`))
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	})
 
 	t.Run("update rejects invalid version policy before loading the workflow", func(t *testing.T) {
 		t.Parallel()
-		srv := newWorkflowTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/workflows/wf-1",
+		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/pipelines/wf-1",
 			`{"version_policy":"edge"}`))
 		requireValidationEnvelope(t, w, []string{"version_policy: failed on 'oneof'"})
 	})
@@ -463,61 +463,61 @@ func TestWorkflowRequestValidationPaths(t *testing.T) {
 	t.Run("update accepts a valid request", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ProjectID: "proj-1", ID: id, Name: "wf", Slug: "wf", Enabled: true}, nil
+			GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+				return &domain.Pipeline{ProjectID: "proj-1", ID: id, Name: "wf", Slug: "wf", Enabled: true}, nil
 			},
-			UpdateWorkflowFunc: func(_ context.Context, _ *domain.Workflow) error {
+			UpdatePipelineFunc: func(_ context.Context, _ *domain.Pipeline) error {
 				return nil
 			},
-			ListStepsByWorkflowFunc: func(_ context.Context, _ string) ([]domain.WorkflowStep, error) {
+			ListStepsByPipelineFunc: func(_ context.Context, _ string) ([]domain.PipelineStep, error) {
 				return nil, nil
 			},
 		}
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/workflows/wf-1",
+		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/pipelines/wf-1",
 			`{"version_policy":"minor"}`))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	})
 
 	t.Run("dry run requires steps before loading the workflow", func(t *testing.T) {
 		t.Parallel()
-		srv := newWorkflowTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, &APIStoreMock{}, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows/wf-1/dry-run", `{}`))
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines/wf-1/dry-run", `{}`))
 		requireValidationEnvelope(t, w, []string{"steps: failed on 'required'"})
 	})
 
 	t.Run("dry run accepts a valid request", func(t *testing.T) {
 		t.Parallel()
 		ms := &APIStoreMock{
-			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+			GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+				return &domain.Pipeline{ID: id, ProjectID: "proj-1"}, nil
 			},
 		}
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows/wf-1/dry-run",
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines/wf-1/dry-run",
 			`{"steps":[{"job_id":"job-1","step_ref":"a"}]}`))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	})
 
 	t.Run("trigger accepts a valid request", func(t *testing.T) {
 		t.Parallel()
-		trigger := &mockWorkflowTrigger{
-			triggerWorkflowFn: func(_ context.Context, workflowID, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride) (*domain.WorkflowRun, error) {
+		trigger := &mockPipelineTrigger{
+			triggerPipelineFn: func(_ context.Context, pipelineID, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
 				require.Equal(t, "manual", triggeredBy)
-				return &domain.WorkflowRun{ID: "wr-1", WorkflowID: workflowID, ProjectID: projectID, Status: domain.WfStatusRunning}, nil
+				return &domain.PipelineRun{ID: "wr-1", PipelineID: pipelineID, ProjectID: projectID, Status: domain.WfStatusRunning}, nil
 			},
 		}
 		ms := &APIStoreMock{
-			GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-				return &domain.Workflow{ProjectID: "proj-1", ID: id, Enabled: true}, nil
+			GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+				return &domain.Pipeline{ProjectID: "proj-1", ID: id, Enabled: true}, nil
 			},
 		}
-		srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, trigger)
+		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, trigger)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/workflows/wf-1/trigger",
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines/wf-1/trigger",
 			`{"project_id":"proj-1","labels":{"env":"prod"}}`))
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	})
@@ -532,7 +532,7 @@ func TestCanaryRequestValidationPaths(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/canary-deployments", `{}`))
 		requireValidationEnvelope(t, w, []string{
-			"workflow_id: failed on 'required'",
+			"pipeline_id: failed on 'required'",
 			"source_version: failed on 'required'",
 			"target_version: failed on 'required'",
 		})
@@ -543,7 +543,7 @@ func TestCanaryRequestValidationPaths(t *testing.T) {
 		srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/canary-deployments",
-			`{"workflow_id":"wf-1","source_version":-1,"target_version":-1,"traffic_pct":-1}`))
+			`{"pipeline_id":"wf-1","source_version":-1,"target_version":-1,"traffic_pct":-1}`))
 		requireValidationEnvelope(t, w, []string{
 			"source_version: failed on 'min'",
 			"target_version: failed on 'min'",
@@ -552,16 +552,16 @@ func TestCanaryRequestValidationPaths(t *testing.T) {
 
 		w = httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/canary-deployments",
-			`{"workflow_id":"wf-1","source_version":1,"target_version":2,"traffic_pct":101}`))
+			`{"pipeline_id":"wf-1","source_version":1,"target_version":2,"traffic_pct":101}`))
 		requireValidationEnvelope(t, w, []string{"traffic_pct: failed on 'max'"})
 	})
 
 	t.Run("create accepts a valid request", func(t *testing.T) {
 		t.Parallel()
-		srv := newTestServer(t, newWorkflowIsolationStore(), &mockQueue{}, nil)
+		srv := newTestServer(t, newPipelineIsolationStore(), &mockQueue{}, nil)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/canary-deployments",
-			`{"workflow_id":"wf-a","source_version":1,"target_version":2,"traffic_pct":10}`, projectA))
+			`{"pipeline_id":"wf-a","source_version":1,"target_version":2,"traffic_pct":10}`, projectA))
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	})
 
@@ -569,21 +569,21 @@ func TestCanaryRequestValidationPaths(t *testing.T) {
 		t.Parallel()
 		srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/workflows/wf-1/canary",
+		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/pipelines/wf-1/canary",
 			`{"traffic_pct":-1}`))
 		requireValidationEnvelope(t, w, []string{"traffic_pct: failed on 'min'"})
 
 		w = httptest.NewRecorder()
-		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/workflows/wf-1/canary",
+		srv.ServeHTTP(w, authedRequest(http.MethodPatch, "/v1/pipelines/wf-1/canary",
 			`{"traffic_pct":101}`))
 		requireValidationEnvelope(t, w, []string{"traffic_pct: failed on 'max'"})
 	})
 
 	t.Run("update accepts a valid request", func(t *testing.T) {
 		t.Parallel()
-		srv := newTestServer(t, newWorkflowIsolationStore(), &mockQueue{}, nil)
+		srv := newTestServer(t, newPipelineIsolationStore(), &mockQueue{}, nil)
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/workflows/wf-a/canary",
+		srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/pipelines/wf-a/canary",
 			`{"traffic_pct":50}`, projectA))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	})

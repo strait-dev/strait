@@ -283,7 +283,7 @@ func FuzzTryAcquireIdempotencyKey_KeyPassthrough(f *testing.F) {
 
 // 3. CreateEventTrigger: event_key is parameterized
 
-// FuzzCreateEventTrigger_EventKeyPassthrough is the event_triggers
+// FuzzCreateEventTrigger_EventKeyPassthrough is the run_waits
 // analog of the idempotency fuzz. event_key has a UNIQUE constraint and
 // is taken from user input (webhook sender); a null-byte or SQL meta
 // input should be stored literally and cannot smuggle through the SQL
@@ -292,7 +292,7 @@ func FuzzCreateEventTrigger_EventKeyPassthrough(f *testing.F) {
 	f.Add("order.created")
 	f.Add("")
 	f.Add("event\x00key")
-	f.Add("'; DROP TABLE event_triggers; --")
+	f.Add("'; DROP TABLE run_waits; --")
 	f.Add("event@>contains")
 	f.Add(strings.Repeat("e", 2048))
 	f.Add("event_with_unicode_café")
@@ -427,8 +427,8 @@ func FuzzDomainIsValid_StatusAndModes_NoPanic(f *testing.F) {
 		srs := domain.StepRunStatus(s)
 		_ = srs.IsTerminal()
 
-		// WorkflowRunStatus.
-		wrs := domain.WorkflowRunStatus(s)
+		// PipelineRunStatus.
+		wrs := domain.PipelineRunStatus(s)
 		_ = wrs.IsValid()
 
 		// ExecutionMode.

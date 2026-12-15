@@ -24,6 +24,8 @@ type childRun struct {
 	// leaves the parent as it was and a parent never waits on an event that was
 	// not written. A project with no room for another wait gets no child either.
 	wait *domain.EventTrigger
+	// payloadRef, when set, is a value of the parent that the child gets a copy of as its payload.
+	payloadRef *domain.ValueRef
 	// failure is the message of an error that has no response of its own.
 	failure string
 }
@@ -49,6 +51,10 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	}
 	maxChildren, quota, err := s.admitChildLineage(ctx, child)
 	if err != nil {
+		return err
+	}
+
+	if err := s.copyPayload(ctx, child); err != nil {
 		return err
 	}
 

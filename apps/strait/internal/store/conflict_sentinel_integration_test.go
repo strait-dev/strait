@@ -5,7 +5,6 @@ package store_test
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,40 +20,6 @@ import (
 // is, and the API answers it with a 409 (see the conflict tests of the API).
 // Each case writes the same key twice and checks that the second write fails
 // with the sentinel and leaves one row.
-
-func TestEventKeyConflictIsReportedAsSentinel(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("proj-evt-key-" + newID())
-	job := mustCreateJob(t, ctx, q, projectID)
-	run := mustCreateRun(t, ctx, q, job)
-	newTrigger := func(key string) *domain.EventTrigger {
-		now := time.Now()
-		return &domain.EventTrigger{
-			ID:          newID(),
-			EventKey:    key,
-			ProjectID:   projectID,
-			SourceType:  "job_run",
-			JobRunID:    run.ID,
-			Status:      "waiting",
-			TimeoutSecs: 60,
-			RequestedAt: now,
-			ExpiresAt:   now.Add(time.Minute),
-		}
-	}
-	require.NoError(t, q.CreateEventTrigger(ctx, newTrigger("order.created")))
-
-	t.Run("REST-200 a taken event key is reported as ErrEventKeyConflict", func(t *testing.T) {
-		require.ErrorIs(t, q.CreateEventTrigger(ctx, newTrigger("order.created")), store.ErrEventKeyConflict)
-
-		var n int
-		require.NoError(t, testDB.Pool.QueryRow(ctx,
-			`SELECT COUNT(*) FROM event_triggers WHERE project_id = $1`, projectID).Scan(&n))
-		assert.Equal(t, 1, n, "the refused trigger was not saved")
-	})
-}
 
 func TestProjectSlugConflictIsReportedAsSentinel(t *testing.T) {
 	ctx := context.Background()

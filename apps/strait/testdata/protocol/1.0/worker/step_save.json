@@ -1,0 +1,45 @@
+{
+  "stepSave": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "claimGeneration": "3",
+    "saveId": "1",
+    "met": 1,
+    "seen": 0,
+    "steps": [
+      {
+        "branch": "pages:0:3",
+        "name": "fetch",
+        "counter": 1,
+        "type": "run",
+        "state": "completed",
+        "attempt": 2,
+        "tookMs": "412",
+        "resultJson": "eyJvayI6dHJ1ZX0="
+      },
+      {
+        "name": "charge",
+        "type": "run",
+        "state": "failed",
+        "error": {
+          "type": "card_declined",
+          "message": "no funds",
+          "retry": false,
+          "dataJson": "eyJjb2RlIjo1MX0="
+        },
+        "retryJson": "eyJtYXhfYXR0ZW1wdHMiOjV9"
+      },
+      {
+        "name": "fastest",
+        "type": "race",
+        "state": "completed",
+        "decidedBy": "eu",
+        "resultRef": {
+          "uri": "example-key",
+          "sizeBytes": "5242880",
+          "sha256": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+        }
+      }
+    ]
+  }
+}

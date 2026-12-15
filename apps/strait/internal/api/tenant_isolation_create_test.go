@@ -176,16 +176,16 @@ func TestRollbackDeploymentVersion_CrossProjectBlocked(t *testing.T) {
 	)
 }
 
-// TestUpsertWorkflowPolicy_CrossProjectBlocked verifies that an API key
-// for project A cannot upsert a workflow policy for project B.
-func TestUpsertWorkflowPolicy_CrossProjectBlocked(t *testing.T) {
+// TestUpsertPipelinePolicy_CrossProjectBlocked verifies that an API key
+// for project A cannot upsert a pipeline policy for project B.
+func TestUpsertPipelinePolicy_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		UpsertWorkflowPolicyFunc: func(_ context.Context, _ *domain.WorkflowPolicy) error {
+		UpsertPipelinePolicyFunc: func(_ context.Context, _ *domain.PipelinePolicy) error {
 			require.Fail(t,
 
-				"store.UpsertWorkflowPolicy should not be called for cross-project request")
+				"store.UpsertPipelinePolicy should not be called for cross-project request")
 			return nil
 		},
 	}
@@ -193,29 +193,29 @@ func TestUpsertWorkflowPolicy_CrossProjectBlocked(t *testing.T) {
 
 	body := `{"max_fan_out":10,"max_depth":5}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPut, "/v1/workflow-policies/proj-OTHER", body, "proj-A"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPut, "/v1/pipeline-policies/proj-OTHER", body, "proj-A"))
 	require.Equal(t, http.StatusNotFound,
 		w.Code,
 	)
 }
 
-// TestGetWorkflowPolicy_CrossProjectBlocked verifies that an API key
-// for project A cannot read a workflow policy for project B.
-func TestGetWorkflowPolicy_CrossProjectBlocked(t *testing.T) {
+// TestGetPipelinePolicy_CrossProjectBlocked verifies that an API key
+// for project A cannot read a pipeline policy for project B.
+func TestGetPipelinePolicy_CrossProjectBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetWorkflowPolicyByProjectFunc: func(_ context.Context, _ string) (*domain.WorkflowPolicy, error) {
+		GetPipelinePolicyByProjectFunc: func(_ context.Context, _ string) (*domain.PipelinePolicy, error) {
 			require.Fail(t,
 
-				"store.GetWorkflowPolicyByProject should not be called for cross-project request")
+				"store.GetPipelinePolicyByProject should not be called for cross-project request")
 			return nil, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/workflow-policies/proj-OTHER", "", "proj-A"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/pipeline-policies/proj-OTHER", "", "proj-A"))
 	require.Equal(t, http.StatusNotFound,
 		w.Code,
 	)
@@ -364,28 +364,28 @@ func TestSubscribeToEventSource_CrossProjectJobTargetBlocked(t *testing.T) {
 	)
 }
 
-func TestSubscribeToEventSource_CrossProjectWorkflowTargetBlocked(t *testing.T) {
+func TestSubscribeToEventSource_CrossProjectPipelineTargetBlocked(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID, Name: "Source A", Enabled: true}, nil
 		},
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 			require.Equal(t, "wf-b", id)
 
-			return &domain.Workflow{ID: "wf-b", ProjectID: projectB, Enabled: true}, nil
+			return &domain.Pipeline{ID: "wf-b", ProjectID: projectB, Enabled: true}, nil
 		},
 		CreateEventSubscriptionFunc: func(_ context.Context, _ *domain.EventSubscription) error {
 			require.Fail(t,
 
-				"CreateEventSubscription must not be called for cross-project workflow target")
+				"CreateEventSubscription must not be called for cross-project pipeline target")
 			return nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"target_type":"workflow","target_id":"wf-b"}`
+	body := `{"target_type":"pipeline","target_id":"wf-b"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/event-sources/source-a/subscribe", body, projectA))
 	require.Equal(t, http.StatusNotFound,
@@ -393,7 +393,7 @@ func TestSubscribeToEventSource_CrossProjectWorkflowTargetBlocked(t *testing.T) 
 	)
 }
 
-func TestSubscribeToEventSource_OwnProjectWorkflowTargetAllowed(t *testing.T) {
+func TestSubscribeToEventSource_OwnProjectPipelineTargetAllowed(t *testing.T) {
 	t.Parallel()
 
 	created := false
@@ -401,8 +401,8 @@ func TestSubscribeToEventSource_OwnProjectWorkflowTargetAllowed(t *testing.T) {
 		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
 			return &domain.EventSource{ID: sourceID, ProjectID: projectID, Name: "Source A", Enabled: true}, nil
 		},
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: projectA, Enabled: true}, nil
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			return &domain.Pipeline{ID: id, ProjectID: projectA, Enabled: true}, nil
 		},
 		CreateEventSubscriptionFunc: func(_ context.Context, sub *domain.EventSubscription) error {
 			created = true
@@ -416,7 +416,7 @@ func TestSubscribeToEventSource_OwnProjectWorkflowTargetAllowed(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	body := `{"target_type":"workflow","target_id":"wf-a"}`
+	body := `{"target_type":"pipeline","target_id":"wf-a"}`
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/event-sources/source-a/subscribe", body, projectA))
 	require.Equal(t, http.StatusCreated,
@@ -827,13 +827,13 @@ func TestCreateDeploymentVersion_SameProjectAllowed(t *testing.T) {
 	)
 }
 
-// TestUpsertWorkflowPolicy_SameProjectAllowed verifies that upserting a
-// workflow policy with the matching project succeeds.
-func TestUpsertWorkflowPolicy_SameProjectAllowed(t *testing.T) {
+// TestUpsertPipelinePolicy_SameProjectAllowed verifies that upserting a
+// pipeline policy with the matching project succeeds.
+func TestUpsertPipelinePolicy_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		UpsertWorkflowPolicyFunc: func(_ context.Context, _ *domain.WorkflowPolicy) error {
+		UpsertPipelinePolicyFunc: func(_ context.Context, _ *domain.PipelinePolicy) error {
 			return nil
 		},
 	}
@@ -841,19 +841,19 @@ func TestUpsertWorkflowPolicy_SameProjectAllowed(t *testing.T) {
 
 	body := `{"max_fan_out":10,"max_depth":5}`
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPut, "/v1/workflow-policies/proj-A", body, "proj-A"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPut, "/v1/pipeline-policies/proj-A", body, "proj-A"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 }
 
-// TestGetWorkflowPolicy_SameProjectAllowed verifies that reading a workflow
+// TestGetPipelinePolicy_SameProjectAllowed verifies that reading a pipeline
 // policy with the matching project succeeds.
-func TestGetWorkflowPolicy_SameProjectAllowed(t *testing.T) {
+func TestGetPipelinePolicy_SameProjectAllowed(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{
-		GetWorkflowPolicyByProjectFunc: func(_ context.Context, projectID string) (*domain.WorkflowPolicy, error) {
-			return &domain.WorkflowPolicy{
+		GetPipelinePolicyByProjectFunc: func(_ context.Context, projectID string) (*domain.PipelinePolicy, error) {
+			return &domain.PipelinePolicy{
 				ID:        "pol-1",
 				ProjectID: projectID,
 				MaxFanOut: 10,
@@ -864,7 +864,7 @@ func TestGetWorkflowPolicy_SameProjectAllowed(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/workflow-policies/proj-A", "", "proj-A"))
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/pipeline-policies/proj-A", "", "proj-A"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 

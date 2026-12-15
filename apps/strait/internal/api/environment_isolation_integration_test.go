@@ -50,7 +50,7 @@ func TestBoundKeysStayInTheirEnvironment(t *testing.T) {
 			"project_id": projectID, "name": name, "environment_id": env.ID, "expires_in_days": 1,
 			"scopes": []string{
 				domain.ScopeJobsRead, domain.ScopeJobsWrite, domain.ScopeRunsRead, domain.ScopeRunsWrite,
-				domain.ScopeWorkflowsRead, domain.ScopeWorkflowsWrite,
+				domain.ScopePipelinesRead, domain.ScopePipelinesWrite,
 			},
 		})
 		require.NoError(t, err)
@@ -81,12 +81,12 @@ func TestBoundKeysStayInTheirEnvironment(t *testing.T) {
 	job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &projectID})
 	job.EnvironmentID = stagingID
 	require.NoError(t, api.admin.CreateJob(ctx, job))
-	workflow := created(t, "/v1/workflows", map[string]any{
+	pipeline := created(t, "/v1/pipelines", map[string]any{
 		"project_id": projectID, "name": "staged", "slug": "staged",
 		"steps": []map[string]any{{"step_ref": "one", "job_id": job.ID}},
 	})
-	run := &domain.WorkflowRun{ID: testutil.ID("bound-keys-run"), WorkflowID: workflow, ProjectID: projectID, Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual}
-	require.NoError(t, api.admin.CreateWorkflowRun(ctx, run))
+	run := &domain.PipelineRun{ID: testutil.ID("bound-keys-run"), PipelineID: pipeline, ProjectID: projectID, Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual}
+	require.NoError(t, api.admin.CreatePipelineRun(ctx, run))
 	channel := created(t, "/v1/notification-channels", map[string]any{
 		"name": "staged", "channel_type": "webhook", "config": map[string]any{"url": "https://example.com/hook"},
 	})
@@ -98,20 +98,20 @@ func TestBoundKeysStayInTheirEnvironment(t *testing.T) {
 	}))
 
 	t.Run("DB-050 what a bound key creates is pinned to its environment", func(t *testing.T) {
-		for table, id := range map[string]string{"workflows": workflow, "notification_channels": channel, "deployment_versions": deployment} {
+		for table, id := range map[string]string{"pipelines": pipeline, "notification_channels": channel, "deployment_versions": deployment} {
 			assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM `+table+` WHERE id = $1 AND environment_id = $2`, id, stagingID), table)
 		}
 	})
 
 	mutation := `{"project_id":"` + projectID + `","environment":"staging"}`
 	byID := []struct{ method, path, body string }{
-		{http.MethodGet, "/v1/workflows/" + workflow, ""},
-		{http.MethodGet, "/v1/workflows/" + workflow + "/runs", ""},
-		{http.MethodGet, "/v1/workflows/" + workflow + "/versions", ""},
-		{http.MethodDelete, "/v1/workflows/" + workflow, ""},
-		{http.MethodGet, "/v1/workflow-runs/" + run.ID, ""},
-		{http.MethodGet, "/v1/workflow-runs/" + run.ID + "/steps", ""},
-		{http.MethodDelete, "/v1/workflow-runs/" + run.ID, ""},
+		{http.MethodGet, "/v1/pipelines/" + pipeline, ""},
+		{http.MethodGet, "/v1/pipelines/" + pipeline + "/runs", ""},
+		{http.MethodGet, "/v1/pipelines/" + pipeline + "/versions", ""},
+		{http.MethodDelete, "/v1/pipelines/" + pipeline, ""},
+		{http.MethodGet, "/v1/pipeline-runs/" + run.ID, ""},
+		{http.MethodGet, "/v1/pipeline-runs/" + run.ID + "/steps", ""},
+		{http.MethodDelete, "/v1/pipeline-runs/" + run.ID, ""},
 		{http.MethodGet, "/v1/notification-channels/" + channel, ""},
 		{http.MethodPatch, "/v1/notification-channels/" + channel, `{"name":"taken"}`},
 		{http.MethodDelete, "/v1/notification-channels/" + channel, ""},
@@ -127,13 +127,13 @@ func TestBoundKeysStayInTheirEnvironment(t *testing.T) {
 		}
 		assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM notification_channels WHERE id = $1 AND name = 'staged'`, channel))
 		assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM deployment_versions WHERE id = $1 AND status = 'draft'`, deployment))
-		assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM workflows WHERE id = $1`, workflow))
+		assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM pipelines WHERE id = $1`, pipeline))
 	})
 
 	lists := map[string]string{
-		"/v1/workflows":             workflow,
-		"/v1/workflow-runs":         run.ID,
-		"/v1/export/workflows":      workflow,
+		"/v1/pipelines":             pipeline,
+		"/v1/pipeline-runs":         run.ID,
+		"/v1/export/pipelines":      pipeline,
 		"/v1/export/jobs":           job.ID,
 		"/v1/notification-channels": channel,
 		"/v1/deployments":           deployment,
@@ -164,7 +164,7 @@ func TestBoundKeysStayInTheirEnvironment(t *testing.T) {
 	// environment and not about the route or the body.
 	t.Run("DB-050 its own key writes them", func(t *testing.T) {
 		for _, req := range byID {
-			if req.method == http.MethodGet || req.path == "/v1/workflows/"+workflow {
+			if req.method == http.MethodGet || req.path == "/v1/pipelines/"+pipeline {
 				continue
 			}
 			rec := api.bearer(req.method, req.path, staging, req.body)

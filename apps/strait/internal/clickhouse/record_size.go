@@ -23,11 +23,11 @@ type sizedRecord interface {
 var (
 	_ sizedRecord = RunEventRecord{}
 	_ sizedRecord = RunAnalyticsRecord{}
-	_ sizedRecord = WorkflowApprovalEventRecord{}
+	_ sizedRecord = PipelineApprovalEventRecord{}
 	_ sizedRecord = JobMetadataRecord{}
 	_ sizedRecord = EventTriggerEventRecord{}
-	_ sizedRecord = WorkflowRunAnalyticsRecord{}
-	_ sizedRecord = WorkflowStepAnalyticsRecord{}
+	_ sizedRecord = PipelineRunAnalyticsRecord{}
+	_ sizedRecord = PipelineStepAnalyticsRecord{}
 	_ sizedRecord = WebhookDeliveryEventRecord{}
 	_ sizedRecord = BillingEventRecord{}
 )
@@ -57,8 +57,8 @@ func (r RunAnalyticsRecord) sizeBytes() int {
 		timeBytes + optionalTimeBytes(r.StartedAt) + optionalTimeBytes(r.FinishedAt)
 }
 
-func (r WorkflowApprovalEventRecord) sizeBytes() int {
-	return len(r.ApprovalID) + len(r.WorkflowRunID) + len(r.StepRunID) + len(r.ProjectID) + len(r.Status) +
+func (r PipelineApprovalEventRecord) sizeBytes() int {
+	return len(r.ApprovalID) + len(r.PipelineRunID) + len(r.StepRunID) + len(r.ProjectID) + len(r.Status) +
 		timeBytes + optionalTimeBytes(r.ApprovedAt)
 }
 
@@ -71,13 +71,13 @@ func (r EventTriggerEventRecord) sizeBytes() int {
 		2*numberBytes + timeBytes + optionalTimeBytes(r.ReceivedAt)
 }
 
-func (r WorkflowRunAnalyticsRecord) sizeBytes() int {
-	return len(r.WorkflowRunID) + len(r.WorkflowID) + len(r.ProjectID) + len(r.Status) + len(r.TriggeredBy) +
+func (r PipelineRunAnalyticsRecord) sizeBytes() int {
+	return len(r.PipelineRunID) + len(r.PipelineID) + len(r.ProjectID) + len(r.Status) + len(r.TriggeredBy) +
 		2*numberBytes + timeBytes + optionalTimeBytes(r.StartedAt) + optionalTimeBytes(r.FinishedAt)
 }
 
-func (r WorkflowStepAnalyticsRecord) sizeBytes() int {
-	return len(r.StepRunID) + len(r.WorkflowRunID) + len(r.WorkflowID) + len(r.ProjectID) + len(r.StepRef) +
+func (r PipelineStepAnalyticsRecord) sizeBytes() int {
+	return len(r.StepRunID) + len(r.PipelineRunID) + len(r.PipelineID) + len(r.ProjectID) + len(r.StepRef) +
 		len(r.Status) + len(r.Error) + 2*numberBytes +
 		timeBytes + optionalTimeBytes(r.StartedAt) + optionalTimeBytes(r.FinishedAt)
 }

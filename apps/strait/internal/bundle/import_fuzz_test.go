@@ -14,7 +14,7 @@ func FuzzTOOL112ImportBundle(f *testing.F) {
 		`version: "1"`,
 		"version: \"1\"\nresources:\n  jobs:\n    - slug: a\n      name: A\n",
 		"version: \"1\"\nresources:\n  environments:\n    - slug: prod\n      is_standard: true\n",
-		"version: \"1\"\nresources:\n  workflows:\n    - slug: w\n      steps:\n        - step_ref: a\n          depends_on: [a]\n",
+		"version: \"1\"\nresources:\n  pipelines:\n    - slug: w\n      steps:\n        - step_ref: a\n          depends_on: [a]\n",
 		"version: \"1\"\nresources:\n  webhook_subscriptions:\n    - webhook_url: https://example.com/h?token=x\n      event_types: [run.completed, run.completed]\n",
 		"version: \"1\"\nresources:\n  jobs: &j\n    - *j\n",
 		"version: \"1\"\nexported_at: 10000-01-01T00:00:00Z\n",

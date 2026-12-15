@@ -2,7 +2,7 @@
 
 Two-level caching for reads that would otherwise hit PostgreSQL on every request: a local L1 in
 each process, an optional shared L2 in Redis, and a bus that tells other nodes what changed.
-`api`, `workers`, `worker` and `workflow` build tiers on it, and `cmd/strait` runs the bus.
+`api`, `workers`, `worker` and `pipelines` build tiers on it, and `cmd/strait` runs the bus.
 
 ## Interface
 
@@ -42,7 +42,7 @@ bus connection.
 
 Imports `pubsub`, `redisadapter` and `store` (whether a context holds a connection, and when its
 transaction has committed). Imported by `api`, `workers`, `apikeycache`, `worker`,
-`workflow` and `cmd/strait`.
+`pipelines` and `cmd/strait`.
 
 ## Data
 

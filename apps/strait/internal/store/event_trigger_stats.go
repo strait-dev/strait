@@ -37,7 +37,7 @@ func (q *Queries) GetEventTriggerStatsScoped(ctx context.Context, scope TenantSc
 			COUNT(*) FILTER (WHERE status = 'received') AS received,
 			COUNT(*) FILTER (WHERE status = 'timed_out') AS timed_out,
 			COUNT(*) FILTER (WHERE status = 'canceled') AS canceled
-			FROM event_triggers
+			FROM run_waits
 			WHERE project_id = $1 AND ` + liveProject("$1") + `
 			  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)`
 
@@ -54,7 +54,7 @@ func (q *Queries) GetEventTriggerStatsScoped(ctx context.Context, scope TenantSc
 
 	avgQuery := `
 		SELECT COALESCE(AVG(EXTRACT(EPOCH FROM (received_at - requested_at))), 0)
-		FROM event_triggers
+		FROM run_waits
 		WHERE project_id = $1 AND ` + liveProject("$1") + `
 		  AND ($2::text = '' OR environment_id = NULLIF($2::text, '')::uuid)
 		  AND status = 'received'

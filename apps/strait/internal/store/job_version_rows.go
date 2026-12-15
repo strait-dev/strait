@@ -18,9 +18,7 @@ var jobVersionColumns = []string{
 	"default_run_metadata", "retry_priority_boost", "dlq_alert_threshold",
 	"queue_depth_alert_threshold", "poison_pill_threshold", "cron_overlap_policy", "result_schema",
 	"debounce_window_secs", "batch_window_secs", "batch_max_size", "dispatch_mode", "preferred_regions",
-	"queue_name", "on_complete_trigger_workflow", "on_complete_trigger_job", "on_complete_payload_mapping",
-	"on_failure_trigger_job", "on_failure_trigger_workflow", "on_failure_payload_mapping", "paused",
-	"paused_at", "pause_reason", "endpoint_signing_secret", "retry_policy", "run_timeout_secs",
+	"queue_name", "paused", "paused_at", "pause_reason", "endpoint_signing_secret", "retry_policy", "run_timeout_secs",
 }
 
 // jobVersionRow writes the job_versions row of the version each job row of source is at. id is

@@ -315,39 +315,39 @@ func TestRuns_GetRun_FailureReason(t *testing.T) {
 	require.Equal(t, domain.FailureReasonNonRetryable, after.FailureReason)
 }
 
-// CancelJobRunsByWorkflowRun.
+// CancelJobRunsByPipelineRun.
 
-func TestRuns_CancelJobRunsByWorkflowRun_HappyPath(t *testing.T) {
+func TestRuns_CancelJobRunsByPipelineRun_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-cancel-wf-runs")
 
-	// Create workflow, step, run, step run linked to a job run.
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	// Create pipeline, step, run, step run linked to a job run.
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
 		JobID: new(stepJob.ID),
 	})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
-	// Create a job run and link it via workflow_step_run.
+	// Create a job run and link it via pipeline_step_run.
 	jobRun := baseRun(stepJob, newID())
 	jobRun.Status = domain.RunStateRunning
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 
-	testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{
 		JobRunID: new(jobRun.ID),
 	})
 
 	now := time.Now().UTC()
-	count, err := q.CancelJobRunsByWorkflowRun(ctx, wfRun.ID, now, "workflow canceled")
+	count, err := q.CancelJobRunsByPipelineRun(ctx, wfRun.ID, now, "pipeline canceled")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 
@@ -358,23 +358,23 @@ func TestRuns_CancelJobRunsByWorkflowRun_HappyPath(t *testing.T) {
 		got.
 			Status)
 
-	assertRunCanceled(t, ctx, jobRun.ID, domain.RunStateRunning, "workflow canceled")
+	assertRunCanceled(t, ctx, jobRun.ID, domain.RunStateRunning, "pipeline canceled")
 }
 
-func TestRuns_CancelJobRunsByWorkflowRun_SkipsAlreadyTerminal(t *testing.T) {
+func TestRuns_CancelJobRunsByPipelineRun_SkipsAlreadyTerminal(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-cancel-wf-terminal")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
 		JobID: new(stepJob.ID),
 	})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
@@ -390,16 +390,16 @@ func TestRuns_CancelJobRunsByWorkflowRun_SkipsAlreadyTerminal(t *testing.T) {
 			RunStateCompleted, map[string]any{"finished_at": time.
 			Now().UTC()}))
 
-	testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{
 		JobRunID: new(jobRun.ID),
 	})
 
-	count, err := q.CancelJobRunsByWorkflowRun(ctx, wfRun.ID, time.Now().UTC(), "cancel")
+	count, err := q.CancelJobRunsByPipelineRun(ctx, wfRun.ID, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
 }
 
-func TestRuns_CancelJobRunsByWorkflowRun_UnrelatedUntouched(t *testing.T) {
+func TestRuns_CancelJobRunsByPipelineRun_UnrelatedUntouched(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -414,8 +414,8 @@ func TestRuns_CancelJobRunsByWorkflowRun_UnrelatedUntouched(t *testing.T) {
 		unrelated,
 	))
 
-	// Cancel by a nonexistent workflow run ID.
-	count, err := q.CancelJobRunsByWorkflowRun(ctx, newID(), time.Now().UTC(), "cancel")
+	// Cancel by a nonexistent pipeline run ID.
+	count, err := q.CancelJobRunsByPipelineRun(ctx, newID(), time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
 
@@ -427,22 +427,22 @@ func TestRuns_CancelJobRunsByWorkflowRun_UnrelatedUntouched(t *testing.T) {
 			Status)
 }
 
-// MarkJobRunsPausedByWorkflowRun.
+// MarkJobRunsPausedByPipelineRun.
 
-func TestRuns_MarkJobRunsPausedByWorkflowRun_HappyPath(t *testing.T) {
+func TestRuns_MarkJobRunsPausedByPipelineRun_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-pause-wf-runs")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
 		JobID: new(stepJob.ID),
 	})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
@@ -451,11 +451,11 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_HappyPath(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 
-	testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{
 		JobRunID: new(jobRun.ID),
 	})
 
-	count, err := q.MarkJobRunsPausedByWorkflowRun(ctx, wfRun.ID)
+	count, err := q.MarkJobRunsPausedByPipelineRun(ctx, wfRun.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 
@@ -471,20 +471,20 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_HappyPath(t *testing.T) {
 	require.Equal(t, 1, openAttempts, "the same attempt continues when the run runs again")
 }
 
-func TestRuns_MarkJobRunsPausedByWorkflowRun_SkipsNonExecuting(t *testing.T) {
+func TestRuns_MarkJobRunsPausedByPipelineRun_SkipsNonExecuting(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	projectID := testutil.ID("project-pause-wf-skip")
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 	})
 	stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-	step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{
+	step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{
 		JobID: new(stepJob.ID),
 	})
-	wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
@@ -494,21 +494,21 @@ func TestRuns_MarkJobRunsPausedByWorkflowRun_SkipsNonExecuting(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		jobRun))
 
-	testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{
 		JobRunID: new(jobRun.ID),
 	})
 
-	count, err := q.MarkJobRunsPausedByWorkflowRun(ctx, wfRun.ID)
+	count, err := q.MarkJobRunsPausedByPipelineRun(ctx, wfRun.ID)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
 }
 
-func TestRuns_MarkJobRunsPausedByWorkflowRun_Empty(t *testing.T) {
+func TestRuns_MarkJobRunsPausedByPipelineRun_Empty(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	count, err := q.MarkJobRunsPausedByWorkflowRun(ctx, newID())
+	count, err := q.MarkJobRunsPausedByPipelineRun(ctx, newID())
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
 }
@@ -544,17 +544,17 @@ func TestRuns_RequeuePausedJobRuns_HappyPath(t *testing.T) {
 	t.Run("R1 a requeued paused run is stored queued with a new generation", func(t *testing.T) {
 		mustClean(t, ctx)
 		projectID := testutil.ID("project-requeue-paused")
-		wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: new(projectID)})
+		wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: new(projectID)})
 		stepJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID)})
-		step := testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, &testutil.WorkflowStepOpts{JobID: new(stepJob.ID)})
-		wfRun := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{ProjectID: new(projectID)})
+		step := testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, &testutil.PipelineStepOpts{JobID: new(stepJob.ID)})
+		wfRun := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{ProjectID: new(projectID)})
 
 		jobRun := baseRun(stepJob, newID())
 		jobRun.Status = domain.RunStateRunning
 		require.NoError(t, q.CreateRun(ctx, jobRun))
-		testutil.MustCreateWorkflowStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: new(jobRun.ID)})
+		testutil.MustCreatePipelineStepRun(t, ctx, q, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{JobRunID: new(jobRun.ID)})
 
-		_, err := q.MarkJobRunsPausedByWorkflowRun(ctx, wfRun.ID)
+		_, err := q.MarkJobRunsPausedByPipelineRun(ctx, wfRun.ID)
 		require.NoError(t, err)
 
 		var beforeGeneration, afterGeneration int64
@@ -1124,7 +1124,7 @@ func TestRuns_CancelActiveRunsForJob_HappyPath(t *testing.T) {
 
 	r1 := baseRun(job, newID())
 	r1.Status = domain.RunStateQueued
-	r1.WorkflowStepRunID = testutil.ID("step-run-cancel-active")
+	r1.PipelineStepRunID = testutil.ID("step-run-cancel-active")
 	r1.ExecutionMode = domain.ExecutionModeWorker
 	require.NoError(t, q.CreateRun(ctx,
 		r1))
@@ -1144,7 +1144,7 @@ func TestRuns_CancelActiveRunsForJob_HappyPath(t *testing.T) {
 	for _, cr := range canceled {
 		byID[cr.ID] = cr
 	}
-	if got := byID[r1.ID]; got.WorkflowStepRunID != testutil.ID("step-run-cancel-active") || got.JobID != job.ID || got.ProjectID != job.ProjectID || got.ExecutionMode != domain.ExecutionModeWorker {
+	if got := byID[r1.ID]; got.PipelineStepRunID != testutil.ID("step-run-cancel-active") || got.JobID != job.ID || got.ProjectID != job.ProjectID || got.ExecutionMode != domain.ExecutionModeWorker {
 		require.Failf(t, "test failure",
 
 			"canceled run metadata = %+v", got)

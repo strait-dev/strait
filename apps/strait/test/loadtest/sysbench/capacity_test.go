@@ -265,13 +265,13 @@ func TestPrimaryLatency(t *testing.T) {
 	}
 }
 
-func TestWorkflowTimings(t *testing.T) {
+func TestPipelineTimings(t *testing.T) {
 	t.Parallel()
 
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }
 	steps := diamondShape("job")
-	run := workflowRun{Name: "w1", SentAt: t0}
+	run := pipelineRun{Name: "w1", SentAt: t0}
 
 	t.Run("LOAD-033 roots wait to start and the rest wait behind their dependencies", func(t *testing.T) {
 		t.Parallel()
@@ -283,7 +283,7 @@ func TestWorkflowTimings(t *testing.T) {
 			{Run: "w1", Step: "d"}: {Arrived: at(90), Answered: at(100)},
 		}
 
-		start, handoff, total, missing := workflowTimings(calls, []workflowRun{run}, steps)
+		start, handoff, total, missing := pipelineTimings(calls, []pipelineRun{run}, steps)
 
 		assert.Equal(t, []time.Duration{10 * time.Millisecond}, start)
 		assert.ElementsMatch(t, []time.Duration{10 * time.Millisecond, 5 * time.Millisecond, 30 * time.Millisecond}, handoff)
@@ -299,7 +299,7 @@ func TestWorkflowTimings(t *testing.T) {
 			{Run: "w1", Step: "b"}: {Arrived: at(30), Answered: at(60)},
 		}
 
-		start, _, total, missing := workflowTimings(calls, []workflowRun{run}, steps)
+		start, _, total, missing := pipelineTimings(calls, []pipelineRun{run}, steps)
 
 		assert.Len(t, start, 1)
 		assert.Empty(t, total)
@@ -307,17 +307,17 @@ func TestWorkflowTimings(t *testing.T) {
 	})
 }
 
-func TestWorkflowShapes(t *testing.T) {
+func TestPipelineShapes(t *testing.T) {
 	t.Parallel()
 
-	refs := func(steps []workflowStep) []string {
+	refs := func(steps []pipelineStep) []string {
 		out := make([]string, len(steps))
 		for i, s := range steps {
 			out[i] = s.Ref
 		}
 		return out
 	}
-	known := func(t *testing.T, steps []workflowStep) {
+	known := func(t *testing.T, steps []pipelineStep) {
 		t.Helper()
 		seen := map[string]bool{}
 		for _, s := range steps {

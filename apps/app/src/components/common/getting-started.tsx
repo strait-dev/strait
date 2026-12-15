@@ -130,7 +130,7 @@ export const GettingStarted = ({ user }: Props) => {
           </CardHeader>
           <CardContent className="pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">
-              Projects organize your jobs and workflows.
+              Projects organize your jobs and pipelines.
             </p>
             {organizationId && !hasProject ? (
               <div className="mt-3">

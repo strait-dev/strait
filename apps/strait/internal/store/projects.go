@@ -323,7 +323,7 @@ func (q *Queries) ListProjectsByOrg(ctx context.Context, org OrgScope) ([]domain
 // DeleteProject tombstones a project and removes its access records in one
 // transaction. It refuses while runs of the project are unfinished, holding the
 // project row so that no run starts between that check and the commit. Jobs and
-// workflows are disabled rather than deleted, and environments, secrets, and
+// pipelines are disabled rather than deleted, and environments, secrets, and
 // settings stay so the project can be revived until it is purged.
 func (q *Queries) DeleteProject(ctx context.Context, scope ProjectScope) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteProject")
@@ -351,14 +351,21 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 	}
 
 	var active bool
+	// run-kinds: all. It names the open states of a pipeline run beside those of the other kinds, and
+	// the undo only a pipeline run has.
 	err = q.db.QueryRow(ctx, `
 		SELECT EXISTS (
 			SELECT 1
 			FROM runs
 			WHERE project_id = $1 AND index_state IN `+runUnfinishedIndexStates+`
 		) OR EXISTS (
-			SELECT 1 FROM workflow_runs
-			WHERE project_id = $1 AND status IN ('pending', 'running', 'paused', 'compensating')
+			SELECT 1
+			FROM runs
+			WHERE project_id = $1 AND index_state IN `+pipelineRunOpenIndexStates+`
+		) OR EXISTS (
+			SELECT 1
+			FROM runs
+			WHERE project_id = $1 AND index_state IN `+pipelineRunFinalIndexStates+` AND undo_state = 'running'
 		)`, id,
 	).Scan(&active)
 	if err != nil {
@@ -376,7 +383,7 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 		`DELETE FROM usage_leases WHERE project_id = $1`,
 		`DELETE FROM usage_daily WHERE project_id = $1`,
 		`UPDATE jobs SET enabled = false WHERE project_id = $1`,
-		`UPDATE workflows SET enabled = false WHERE project_id = $1`,
+		`UPDATE pipelines SET enabled = false WHERE project_id = $1`,
 		`UPDATE projects SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1`,
 	}
 	for _, query := range cleanupQueries {
@@ -456,28 +463,4 @@ func (q *Queries) CountProjectsByOrg(ctx context.Context, org OrgScope) (int, er
 		return 0, fmt.Errorf("count projects by org: %w", err)
 	}
 	return count, nil
-}
-
-// IsProjectRunnable reports whether a project is active and allowed to execute
-// scheduled or workflow-triggered work.
-func (q *Queries) IsProjectRunnable(ctx context.Context, scope ProjectScope) (bool, error) {
-	projectID, _, err := bindScope(scope)
-	if err != nil {
-		return false, fmt.Errorf("check project runnable: %w", err)
-	}
-
-	var runnable bool
-	err = q.db.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1
-			FROM projects
-			WHERE id = $1
-			  AND deleted_at IS NULL
-			  AND suspended_at IS NULL
-		)
-	`, projectID).Scan(&runnable)
-	if err != nil {
-		return false, fmt.Errorf("check project runnable: %w", err)
-	}
-	return runnable, nil
 }

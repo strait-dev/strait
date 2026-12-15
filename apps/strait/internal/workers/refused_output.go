@@ -1,10 +1,13 @@
 package workers
 
 import (
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 
 	"strait/internal/dispatch/workertask"
+	"strait/internal/domain"
 	workerv1 "strait/internal/workers/proto/workerv1"
 	"strait/internal/workers/protocol"
 )
@@ -15,10 +18,18 @@ import (
 func refuseOutput(message string, r *workerv1.TaskResult) *workerv1.ErrorDetail {
 	refusal := &workerv1.ErrorDetail{RunId: publicRunID(r.GetRunId()), AssignmentId: r.GetAssignmentId()}
 	switch {
-	case r.GetOutputRef() != nil:
+	case r.GetOutputRef() != nil && len(r.GetOutputJson()) > 0:
 		refusal.Code = workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE
 		refusal.Field = message + ".output_ref"
-		refusal.Message = "the worker answered with output_ref, and output references are not supported yet"
+		refusal.Message = "the worker answered with both output_json and output_ref, and a result has at most one"
+	case r.GetOutputRef() != nil:
+		err := valueRefOf(r.GetOutputRef()).Check()
+		if err == nil {
+			return nil
+		}
+		refusal.Code = workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE
+		refusal.Field = message + ".output_ref"
+		refusal.Message = "the worker answered with an output_ref that cannot be used: " + err.Error()
 	case len(r.GetOutputJson()) > protocol.MaxInlineOutputBytes:
 		refusal.Code = workerv1.ErrorCode_ERROR_CODE_OUTPUT_TOO_LARGE
 		refusal.Field = message + ".output_json"
@@ -28,6 +39,39 @@ func refuseOutput(message string, r *workerv1.TaskResult) *workerv1.ErrorDetail 
 		return nil
 	}
 	return refusal
+}
+
+// valueRefOf is a reference as the protocol carries it. Only the engine that ends the run says whether the
+// value exists and is the run's own.
+func valueRefOf(ref *workerv1.ValueRef) domain.ValueRef {
+	return domain.ValueRef{Key: ref.GetUri(), Size: ref.GetSizeBytes(), SHA256: hex.EncodeToString(ref.GetSha256())}
+}
+
+// protocolRef is the inverse of valueRefOf.
+func protocolRef(ref *domain.ValueRef) (*workerv1.ValueRef, error) {
+	if ref == nil {
+		return nil, nil //nolint:nilnil // most payloads are sent inline
+	}
+	sum, err := hex.DecodeString(ref.SHA256)
+	if err != nil {
+		return nil, fmt.Errorf("payload reference: %w", err)
+	}
+	return &workerv1.ValueRef{Uri: ref.Key, SizeBytes: ref.Size, Sha256: sum}, nil
+}
+
+// referOutput gives a success that answers with a reference the status and the stored form of it. It runs
+// after refuseResultOutput, so the reference is well formed.
+func referOutput(tr *workerv1.TaskResult) {
+	ref := tr.GetOutputRef()
+	if ref == nil || !taskResultStatusRequiresJSONOutput(tr.GetStatus()) {
+		return
+	}
+	encoded, err := json.Marshal(valueRefOf(ref))
+	if err != nil {
+		tr.Status, tr.ErrorMessage, tr.OutputRef = wordFailed, invalidWorkerOutputError, nil
+		return
+	}
+	tr.Status, tr.OutputJson, tr.OutputRef = workertask.StatusReference, encoded, nil
 }
 
 // refuseResultOutput makes a result whose output is refused a permanent failure, and returns the

@@ -32,7 +32,7 @@ fakes in tests. Real.
 
 ## Edges
 
-Imports `domain` and `store`. Imported by `scheduler` and `workflow`.
+Imports `domain` and `store`. Imported by `scheduler` and `pipelines`.
 
 ## Data
 

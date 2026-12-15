@@ -138,19 +138,17 @@ func TestTimeoutRunTransition_Retry(t *testing.T) {
 		RetryPriorityBoost: 2,
 	}
 	policy := executionPolicy{
-		maxAttempts:      3,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 1,
-		retryMaxSecs:     30,
+		maxAttempts: 3,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 1, MaxDelaySecs: 30},
 	}
 
-	before := time.Now()
-	transition := newTimeoutRunTransition(run, job, policy, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	transition := newTimeoutRunTransition(run, job, policy, finishedAt)
 	require.True(t, transition.
 		retry)
 	require.False(t, transition.
 		retryAt.
-		Before(before))
+		Before(finishedAt))
 	require.EqualValues(t, 2, transition.
 		fields["attempt"])
 	require.Equal(t, executionTimedOutError,
@@ -230,13 +228,11 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 		PoisonPillThreshold: &threshold,
 	}
 	policy := executionPolicy{
-		maxAttempts:      3,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 1,
-		retryMaxSecs:     30,
+		maxAttempts: 3,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 1, MaxDelaySecs: 30},
 	}
 
-	before := time.Now()
+	finishedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	transition := newFailureRunTransition(
 		run,
 		job,
@@ -244,13 +240,13 @@ func TestFailureRunTransition_RetryTracksPoisonMetadata(t *testing.T) {
 		errInput,
 		errInput.Error(),
 		domain.FailureReasonJobError,
-		time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC),
+		finishedAt,
 	)
 	require.True(t, transition.
 		retry)
 	require.False(t, transition.
 		retryAt.
-		Before(before))
+		Before(finishedAt))
 	require.Nil(t, transition.
 		poisonPill)
 	require.Equal(t, errInput.

@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 
@@ -172,24 +171,18 @@ func TestHandleCloneJob_PreservesOrchestrationFields(t *testing.T) {
 	dlq := 7
 	depth := 9
 	sourceJob := &domain.Job{
-		ID:                        "job-source",
-		ProjectID:                 "proj-1",
-		EnvironmentID:             "env-1",
-		Name:                      "Source",
-		Slug:                      "source",
-		ExecutionMode:             domain.ExecutionModeWorker,
-		Queue:                     "priority",
-		EndpointURL:               "https://example.com/hook",
-		PoisonPillThreshold:       &poison,
-		DLQAlertThreshold:         &dlq,
-		QueueDepthAlertThreshold:  &depth,
-		OnCompleteTriggerWorkflow: "wf-1",
-		OnCompleteTriggerJob:      "job-next",
-		OnCompletePayloadMapping:  json.RawMessage(`{"ok":true}`),
-		OnFailureTriggerJob:       "job-fail",
-		OnFailureTriggerWorkflow:  "wf-fail",
-		OnFailurePayloadMapping:   json.RawMessage(`{"error":true}`),
-		EndpointSigningSecret:     "signing-secret",
+		ID:                       "job-source",
+		ProjectID:                "proj-1",
+		EnvironmentID:            "env-1",
+		Name:                     "Source",
+		Slug:                     "source",
+		ExecutionMode:            domain.ExecutionModeWorker,
+		Queue:                    "priority",
+		EndpointURL:              "https://example.com/hook",
+		PoisonPillThreshold:      &poison,
+		DLQAlertThreshold:        &dlq,
+		QueueDepthAlertThreshold: &depth,
+		EndpointSigningSecret:    "signing-secret",
 	}
 
 	var captured *domain.Job
@@ -224,19 +217,6 @@ func TestHandleCloneJob_PreservesOrchestrationFields(t *testing.T) {
 		sourceJob.DLQAlertThreshold || captured.
 		QueueDepthAlertThreshold !=
 		sourceJob.QueueDepthAlertThreshold)
-	require.False(t, string(captured.
-		OnCompletePayloadMapping,
-	) != string(sourceJob.OnCompletePayloadMapping) ||
-		string(captured.OnFailurePayloadMapping) != string(sourceJob.OnFailurePayloadMapping),
-	)
-	require.False(t, captured.OnCompleteTriggerWorkflow !=
-		sourceJob.OnCompleteTriggerWorkflow ||
-		captured.OnCompleteTriggerJob !=
-			sourceJob.OnCompleteTriggerJob)
-	require.False(t, captured.OnFailureTriggerWorkflow !=
-		sourceJob.OnFailureTriggerWorkflow ||
-		captured.OnFailureTriggerJob !=
-			sourceJob.OnFailureTriggerJob)
 	require.Equal(t, sourceJob.EndpointSigningSecret,
 
 		captured.EndpointSigningSecret)

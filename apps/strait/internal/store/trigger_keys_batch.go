@@ -162,11 +162,12 @@ func takeOverJobKeys(ctx context.Context, db DBTX, claims []JobKeyClaim, held []
 		rowIDs[i], runIDs[i] = key.rowID, claims[key.claim].RunID
 		byRow[key.rowID] = key
 	}
+	// run-kinds: all. A key of a job names the job's run.
 	rows, err := db.Query(ctx, `
 		UPDATE trigger_keys k
 		SET run_id = t.run_id, created_at = NOW(), expires_at = NOW() + $3::bigint * INTERVAL '1 microsecond'
 		FROM unnest($1::uuid[], $2::uuid[]) AS t(id, run_id)
-		WHERE k.id = t.id AND `+triggerKeyFree("runs", "state", triggerKeyHeldRunStates)+`
+		WHERE k.id = t.id AND `+triggerKeyFree+`
 		RETURNING k.id::text`, rowIDs, runIDs, TriggerKeyTTL.Microseconds())
 	if err != nil {
 		return fmt.Errorf("claim trigger keys: take over: %w", err)
@@ -206,6 +207,7 @@ func (q *Queries) ListRunsByIdempotencyKeys(ctx context.Context, scope ProjectSc
 	if err != nil {
 		return nil, fmt.Errorf("get runs by idempotency keys: %w", err)
 	}
+	// run-kinds: job. The statement names the job.
 	rows, err := q.db.Query(ctx, `
 		SELECT k.key, r.id::text, r.state
 		FROM jobs d
@@ -261,6 +263,7 @@ func (q *Queries) ListRecentRunsByPayloads(
 	for i, payload := range payloads {
 		documents[i] = payload
 	}
+	// run-kinds: job. The statement names the job.
 	rows, err := q.db.Query(ctx, `
 		WITH asked AS MATERIALIZED (
 			SELECT payload, ord::int AS ord FROM unnest($2::jsonb[]) WITH ORDINALITY AS a(payload, ord)

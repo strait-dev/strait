@@ -70,7 +70,7 @@ export const logColumns: ColumnDef<EventTrigger>[] = [
         <DropdownMenuItem
           onClick={() =>
             navigator.clipboard.writeText(
-              row.original.job_run_id ?? row.original.workflow_run_id ?? ""
+              row.original.job_run_id ?? row.original.pipeline_run_id ?? ""
             )
           }
         >

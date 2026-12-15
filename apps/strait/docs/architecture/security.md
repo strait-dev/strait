@@ -21,32 +21,29 @@ A credential with no scopes grants nothing, and a check that cannot be made refu
 request.
 
 For an API key scoped to one environment, `access.StartTargets` refuses a target outside the
-environment on job triggers, `POST /v1/events/dispatch`, event source subscriptions, workflow
+environment on job triggers, `POST /v1/events/dispatch`, event source subscriptions, pipeline
 trigger and retry, run progression (approve, skip, force-complete, resume, pause, cancel,
-compensate), workflow and canary changes (before the change and after it), and a job saved
-with chaining targets (`on_complete_trigger_*`, `on_failure_trigger_*`). Dispatch wakes only
+compensate), and pipeline and canary changes (before the change and after it). Dispatch wakes only
 the waits registered there, and its `results` leave out everything outside the environment,
-including what an earlier delivery of the same event did. A workflow counts as in the
+including what an earlier delivery of the same event did. A pipeline counts as in the
 environment when it runs at least one job and every job it can run is in it; one that runs no
 job needs a project-wide key.
 
-The limit is on what the caller asks for, not on what saved work does later. Two results of
-that are accepted:
+The limit is on what the caller asks for, not on what saved work does later. One result of
+that is accepted:
 
-- A chain saved by a project-wide key runs when an environment key triggers its source job,
-  and its target may be in another environment.
 - An environment key with `projects:read` reads the usage meters of its whole project.
 
 An `event_emit_key` step wakes a matching wait only in its own environment. Every wait records
 its environment when it is created, from jobs as `access.StartTargets` does it: a wait for an
 event or an awaited child records the environment of its run (`GetRunEnvironmentID`, since a run
-token carries none), and an approval, event or sleep step of a workflow records the environment
-of the jobs the workflow can run (`WorkflowEngine.waitEnvironment`,
-`Queries.ListWorkflowEnvironmentIDs`). The emitter is read the same way from its workflow. A
-workflow whose jobs span environments, that runs no job, or whose job is in no environment sits
+token carries none), and an approval, event or sleep step of a pipeline records the environment
+of the jobs the pipeline can run (`PipelineEngine.waitEnvironment`,
+`Queries.ListPipelineEnvironmentIDs`). The emitter is read the same way from its pipeline. A
+pipeline whose jobs span environments, that runs no job, or whose job is in no environment sits
 in none: a wait recorded in none is woken only by a step in none, and a step in none wakes no
-wait in an environment. A failed lookup of the emitter wakes nothing
-(`StepCallback.emitReachesWait`).
+wait in an environment. The event is stored with the environment of its
+emitter (`StepCallback.emitEvent`), and its delivery compares the two.
 
 `/v1/deployments` is not limited by environment: an environment key creates, lists,
 finalizes, promotes, and rolls back the versions of any environment of its project. Nothing
@@ -182,8 +179,8 @@ provider unwraps them in one operation, and KMS gets one decrypt per value, a fe
 | `aws-kms` | The key in `environments.kms_key_arn`, else `KMS_KEY_ID` | The id of the KMS key material | KMS key rotation; old material stays usable |
 
 The KMS provider sends the project and environment ids as the encryption context, so KMS
-logs which scope each decrypt was for. `KMS_REQUIRED=true` refuses the local provider: the
-server does not start. The local key must be at least 32 bytes of random data, because it is
+logs which scope each decrypt was for. `KMS_REQUIRED=true` refuses the local provider, and a
+bucket without `BLOB_S3_KMS_KEY_ID`: the server does not start. The local key must be at least 32 bytes of random data, because it is
 not stretched.
 
 ### Failures
@@ -237,13 +234,21 @@ generation, and for a worker task one assignment. It has no table: the API accep
 run is unfinished and still on that claim, answers `410` for a finished run and `409` for a run
 that has moved past the claim, and rejects a token with no expiry, claim or attempt. It
 expires 60 seconds after the run timeout. For a run without one it expires the job timeout plus
-60 seconds after its minting, or the attempt's timeout plus 60 seconds when a workflow step or
+60 seconds after its minting, or the attempt's timeout plus 60 seconds when a pipeline step or
 `ADAPTIVE_TIMEOUT_ENABLED` makes that longer (`domain.RunTokenExpiry`). Every `/sdk/v1` route sits behind the same
 middleware, which also puts the claim on the request context, so each store write checks it
 again in its own statement or transaction. A spawn with `await_completion` writes the parent's
 move to `waiting`, the child and the event the parent waits on in one transaction. Only a stream
 chunk, which is published and not stored, is checked before it goes out and not with it. See
 [run-lifecycle.md](run-lifecycle.md#the-claim).
+
+An API key or person that can read a run downloads its payload and result through the server too, with
+`Content-Disposition: attachment`, `application/octet-stream` and `nosniff`, because the bytes are a customer's.
+
+A run token also uploads and reads the large values of its run (`/sdk/v1/runs/{runID}/values`). A run reads what it
+uploaded, its payload and its result; any other key is not found, also one of the same project. The bytes pass through
+the server, so there is no link to the bucket that could outlive the token, and the key of a reference is never used as
+an address. A reference customer code sends counts only with the size and hash that were stored.
 
 ## Worker connection tokens
 

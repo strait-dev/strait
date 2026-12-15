@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/workflow"
 )
 
 // startsBeforeQueue lets the listed run be released, start and wait again before the release
@@ -50,7 +50,7 @@ func TestIntegration_DependencyRelease(t *testing.T) {
 			require.NoError(t, f.q.UpdateRunStatus(ctx, runID, domain.RunStateRunning, domain.RunStateWaiting, nil))
 		}}
 
-		require.NoError(t, workflow.NewStepCallback(releases, nil, nil).OnJobRunTerminal(ctx, done))
+		require.NoError(t, pipelines.NewStepCallback(releases, nil, nil).OnJobRunTerminal(ctx, done))
 
 		require.Equal(t, []string{run.ID}, started)
 		assert.Equal(t, domain.RunStateWaiting, f.read(t, run.ID).Parent)

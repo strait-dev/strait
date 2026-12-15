@@ -39,18 +39,13 @@ func (s *passRecordingStore) ListAPIKeysDueRotation(context.Context) ([]domain.A
 	return nil, nil
 }
 
-func (s *passRecordingStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.WorkflowStepApproval, error) {
-	s.note("approval reminders")
-	return nil, nil
-}
-
 func (s *passRecordingStore) ListReceivedEventTriggersWithStaleSteps(context.Context) ([]domain.EventTrigger, error) {
 	s.note("received events")
 	return nil, nil
 }
 
-func (s *passRecordingStore) ListStalledWorkflowRuns(context.Context, time.Duration) ([]domain.WorkflowRun, error) {
-	s.note("stalled workflows")
+func (s *passRecordingStore) ListStalledPipelineRuns(context.Context, time.Duration) ([]domain.PipelineRun, error) {
+	s.note("stalled pipelines")
 	return nil, nil
 }
 
@@ -85,7 +80,7 @@ func TestReaperJobs(t *testing.T) {
 	t.Parallel()
 
 	recovery := []string{"stale runs", "expired runs", "stuck deliveries", "key rotation"}
-	repair := []string{"approval reminders", "received events", "stalled workflows", "orphaned steps"}
+	repair := []string{"received events", "stalled pipelines", "orphaned steps"}
 	housekeeping := []string{"dead letter depth", "queue depth", "dead keys", "audit dead letter"}
 	newReaper := func() (*Reaper, *passRecordingStore) {
 		st := &passRecordingStore{mockReaperStore: &mockReaperStore{}}

@@ -75,8 +75,8 @@ func TestGetDebugBundle_DBG020(t *testing.T) {
 			}}
 		}
 		return &mockRow{scanFn: func(dest ...any) error {
-			require.Len(t,
-				dest, 38)
+			// The 42 columns of a run and the clock of the database.
+			require.Len(t, dest, 43)
 
 			*mustBe[*string](dest[0]) = "run-1"
 			*mustBe[*string](dest[1]) = "job-1"

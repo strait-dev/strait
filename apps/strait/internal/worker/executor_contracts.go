@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"math/rand/v2"
 	"time"
 
 	"strait/internal/dispatch"
@@ -15,9 +16,9 @@ import (
 type ExecutorStore interface {
 	GetJobScoped(ctx context.Context, scope store.TenantScope, id string) (*domain.Job, error)
 	GetJobAtVersionScoped(ctx context.Context, scope store.ProjectScope, jobID string, version int) (*domain.Job, error)
-	GetWorkflowStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowStepRun, error)
-	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
-	ListStepsByWorkflowVersionScoped(ctx context.Context, scope store.ProjectScope, workflowID string, version int) ([]domain.WorkflowStep, error)
+	GetPipelineStepRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineStepRun, error)
+	GetPipelineRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.PipelineRun, error)
+	ListStepsByPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
 	ListJobSecretsByJob(ctx context.Context, scope store.ProjectScope, jobID, environment string) ([]domain.JobSecret, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	SnoozeRunWithLock(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
@@ -60,37 +61,32 @@ type existingRunEnqueuer interface {
 }
 
 type executionPolicy struct {
-	maxAttempts      int
-	timeoutSecs      int
-	retryBackoff     domain.RetryBackoffPolicy
-	retryInitialSecs int
-	retryMaxSecs     int
-	retryDelaysSecs  []int
-	retryJitterPct   *int
-	retryOn          []domain.FailureReason
+	maxAttempts int
+	timeoutSecs int
+	retry       domain.RetryPolicy
 	// timeoutFromTrigger marks a timeout the run's trigger asked for, which nothing stretches.
 	timeoutFromTrigger bool
 }
 
-func (p executionPolicy) retryRules() domain.RetryPolicy {
-	return domain.RetryPolicy{
-		Backoff:          p.retryBackoff,
-		InitialDelaySecs: p.retryInitialSecs,
-		MaxDelaySecs:     p.retryMaxSecs,
-		DelaysSecs:       p.retryDelaysSecs,
-		JitterPct:        p.retryJitterPct,
-		RetryOn:          p.retryOn,
-	}
+// nextAttempt decides about the attempt after the one of run that failed for reason at now, a
+// time of this process. The policy judges it on the clock of the database, as far as the run
+// tells how far that is from this one.
+func (p executionPolicy) nextAttempt(run *domain.JobRun, reason domain.FailureReason, retryAfter time.Duration, now time.Time) domain.RetryDecision {
+	databaseNow := run.DatabaseTime(now)
+	return p.retry.Next(domain.FailedAttempt{
+		Attempt:        run.Attempt,
+		MaxAttempts:    p.maxAttempts,
+		Reason:         reason,
+		Now:            databaseNow,
+		FirstStartedAt: run.FirstFailureStart(databaseNow),
+		RetryAfter:     retryAfter,
+		Random:         rand.Float64(), //nolint:gosec // jitter does not need a secure source
+	})
 }
 
-// nextRetryAt returns when the retry after the given failed attempt is due.
-func (p executionPolicy) nextRetryAt(attempt int) time.Time {
-	return time.Now().Add(retryDelay(p.retryRules(), attempt))
-}
-
-// WorkflowCallback is called after a job run reaches a terminal state.
+// PipelineCallback is called after a job run reaches a terminal state.
 // Nil-safe: if nil, no callback is invoked.
-type WorkflowCallback interface {
+type PipelineCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 }
 

@@ -209,9 +209,9 @@ func TestStreamRuns_CallbackError_StopsIteration(t *testing.T) {
 	require.Equal(t, 2, visited)
 }
 
-// StreamWorkflows: callback iteration sanity
+// StreamPipelines: callback iteration sanity
 
-func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
+func TestStreamPipelines_CallbackPerRow(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -220,7 +220,7 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 	const want = 3
 	created := make(map[string]bool, want)
 	for i := range want {
-		wf := &domain.Workflow{
+		wf := &domain.Pipeline{
 			ID:        testutil.ID("wf-" + newID()),
 			ProjectID: projectID,
 			Name:      "wf-" + newID(),
@@ -228,15 +228,15 @@ func TestStreamWorkflows_CallbackPerRow(t *testing.T) {
 			Enabled:   true,
 			Version:   i + 1,
 		}
-		require.NoError(t, q.CreateWorkflow(ctx, wf))
+		require.NoError(t, q.CreatePipeline(ctx, wf))
 
 		created[wf.ID] = true
 	}
 
 	var visited []string
-	require.NoError(t, q.StreamWorkflowsScoped(ctx, scopedProject(projectID),
+	require.NoError(t, q.StreamPipelinesScoped(ctx, scopedProject(projectID),
 		func(w *domain.
-			Workflow,
+			Pipeline,
 		) error {
 			visited = append(visited, w.ID)
 			return nil

@@ -226,55 +226,6 @@ func TestCreateJob_InternalSecretAudit_UsesRequestProject(t *testing.T) {
 	assert.Equal(t, "job-created", created[0].ResourceID)
 }
 
-// TestSendEvent_InternalSecretBypass_EmitsAudit walks the same bypass
-// pattern for the event-trigger send path. The trigger.ID must end up
-// in the audit row's resource_id so a reviewer can pivot back to the
-// resource that was touched.
-func TestSendEvent_InternalSecretBypass_EmitsAudit(t *testing.T) {
-	t.Parallel()
-
-	trigger := &domain.EventTrigger{
-		ID:            "trig-1",
-		ProjectID:     "proj-1",
-		EventKey:      "evt.test",
-		Status:        domain.EventTriggerStatusWaiting,
-		SourceType:    "manual",
-		RequestedAt:   time.Now(),
-		EnvironmentID: "",
-	}
-	audit := &auditCapture{}
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
-			return trigger, nil
-		},
-		UpdateEventTriggerStatusFunc: func(_ context.Context, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
-			return nil
-		},
-		SetEventTriggerSentByFunc: func(_ context.Context, _ store.TenantScope, _, _ string) error { return nil },
-		AppendAuditEventsFunc:     perAuditEvent(audit.record),
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/events/evt.test/send", `{"payload":{}}`))
-
-	// The handler may return 200 or 500 depending on resume path, but the
-	// bypass audit must fire BEFORE the body of the handler runs the resume
-	// logic. So regardless of exit code, the bypass row must be present.
-	bypass := audit.eventuallyByAction(t, domain.AuditActionInternalSecretBypass, 1)
-	require.Len(t,
-		bypass, 1)
-	assert.Equal(
-		t, "trig-1", bypass[0].ResourceID,
-	)
-	assert.Equal(
-		t, "send_event.project_match",
-
-		detailString(t, bypass[0], "gate"))
-	assert.Equal(
-		t, trigger.ProjectID, bypass[0].ProjectID)
-}
-
 // TestGetEventTrigger_InternalSecretBypass_EmitsAudit covers the read path.
 func TestGetEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 	t.Parallel()
@@ -321,7 +272,7 @@ func TestCancelEventTrigger_InternalSecretBypass_EmitsAudit(t *testing.T) {
 		GetEventTriggerByEventKeyFunc: func(_ context.Context, _ string) (*domain.EventTrigger, error) {
 			return trigger, nil
 		},
-		UpdateEventTriggerStatusFunc: func(_ context.Context, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
+		UpdateEventTriggerStatusFromScopedFunc: func(_ context.Context, _ store.TenantScope, _, _, _ string, _ json.RawMessage, _ *time.Time, _ string) error {
 			return nil
 		},
 		AppendAuditEventsFunc: perAuditEvent(audit.record),

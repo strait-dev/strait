@@ -6,11 +6,17 @@ package workertask
 import (
 	"encoding/json"
 	"fmt"
+
+	"strait/internal/domain"
 )
 
-// StatusSuccess is the status of a task that succeeded. Every other status is a
+// StatusSuccess is the status of a task that succeeded. Every other status but StatusReference is a
 // failure.
 const StatusSuccess = "success"
+
+// StatusReference is the status of a task that succeeded with a reference to a value its run uploaded.
+// Output holds the reference, see OutputRef.
+const StatusReference = "reference"
 
 // StatusAbandoned is the status of a task its worker gave up without an answer,
 // as it reports on reconnect for work it lost. The attempt failed by a crash.
@@ -21,6 +27,10 @@ const StatusAbandoned = "abandoned"
 // The run fails without another attempt.
 const StatusRefused = "refused"
 
+// StatusDeclared is the status of a task that failed with an error its handler declared. Output holds
+// the error, see DeclaredError.
+const StatusDeclared = "declared"
+
 // Result is what a worker answered for one assignment.
 type Result struct {
 	// AssignmentID names the worker task the result closes. It is empty when
@@ -29,12 +39,37 @@ type Result struct {
 	Status       string
 	// Error is the worker's own message.
 	Error string
-	// Output is what customer code returned. It is read only on success.
+	// Output is what customer code returned, a reference to it, or the declared error. It means nothing with any other
+	// status.
 	Output json.RawMessage
 }
 
 // Succeeded reports that the task succeeded.
-func (r Result) Succeeded() bool { return r.Status == StatusSuccess }
+func (r Result) Succeeded() bool { return r.Status == StatusSuccess || r.Status == StatusReference }
+
+// OutputRef returns the reference of a task with StatusReference, and nil for any other.
+func (r Result) OutputRef() (*domain.ValueRef, error) {
+	if r.Status != StatusReference {
+		return nil, nil //nolint:nilnil // most tasks answer with the output itself
+	}
+	ref, err := domain.ParseValueRef(r.Output)
+	if err != nil {
+		return nil, err
+	}
+	return &ref, nil
+}
+
+// DeclaredError returns the typed error of a task with StatusDeclared, or nil.
+func (r Result) DeclaredError() *domain.DeclaredError {
+	if r.Status != StatusDeclared {
+		return nil
+	}
+	var declared domain.DeclaredError
+	if err := json.Unmarshal(r.Output, &declared); err != nil || declared.Type == "" {
+		return nil //nolint:nilerr // an error that cannot be read declares nothing
+	}
+	return &declared
+}
 
 // FailureMessage says why a task that did not succeed failed.
 func (r Result) FailureMessage() string {

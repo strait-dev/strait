@@ -758,88 +758,88 @@ func TestGetTagCost_InvertedRange(t *testing.T) {
 	require.Error(t, err)
 }
 
-// GetWorkflowStepDurations
+// GetPipelineStepDurations
 
-func TestGetWorkflowStepDurations_CanceledCtx(t *testing.T) {
+func TestGetPipelineStepDurations_CanceledCtx(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := longRange()
-	_, err := s.GetWorkflowStepDurations(canceledCtx(), "proj-1", "wf-1", from, to)
+	_, err := s.GetPipelineStepDurations(canceledCtx(), "proj-1", "wf-1", from, to)
 	require.Error(t, err)
 }
 
-func TestGetWorkflowStepDurations_EmptyProjectID(t *testing.T) {
+func TestGetPipelineStepDurations_EmptyProjectID(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := longRange()
-	_, err := s.GetWorkflowStepDurations(context.Background(), "", "wf-1", from, to)
+	_, err := s.GetPipelineStepDurations(context.Background(), "", "wf-1", from, to)
 	require.Error(t, err)
 }
 
-func TestGetWorkflowStepDurations_EmptyWorkflowID(t *testing.T) {
+func TestGetPipelineStepDurations_EmptyPipelineID(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := longRange()
-	_, err := s.GetWorkflowStepDurations(context.Background(), "proj-1", "", from, to)
+	_, err := s.GetPipelineStepDurations(context.Background(), "proj-1", "", from, to)
 	require.Error(t, err)
 }
 
-func TestGetWorkflowStepDurations_InvertedRange(t *testing.T) {
+func TestGetPipelineStepDurations_InvertedRange(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := invertedRange()
-	_, err := s.GetWorkflowStepDurations(context.Background(), "proj-1", "wf-1", from, to)
+	_, err := s.GetPipelineStepDurations(context.Background(), "proj-1", "wf-1", from, to)
 	require.Error(t, err)
 }
 
-// GetWorkflowCompletionRates
+// GetPipelineCompletionRates
 
-func TestGetWorkflowCompletionRates_CanceledCtx(t *testing.T) {
+func TestGetPipelineCompletionRates_CanceledCtx(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := longRange()
-	_, err := s.GetWorkflowCompletionRates(canceledCtx(), "proj-1", from, to, "day")
+	_, err := s.GetPipelineCompletionRates(canceledCtx(), "proj-1", from, to, "day")
 	require.Error(t, err)
 }
 
-func TestGetWorkflowCompletionRates_EmptyProjectID(t *testing.T) {
+func TestGetPipelineCompletionRates_EmptyProjectID(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := longRange()
-	_, err := s.GetWorkflowCompletionRates(context.Background(), "", from, to, "day")
+	_, err := s.GetPipelineCompletionRates(context.Background(), "", from, to, "day")
 	require.Error(t, err)
 }
 
-func TestGetWorkflowCompletionRates_HourBucket(t *testing.T) {
+func TestGetPipelineCompletionRates_HourBucket(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := shortRange()
-	_, err := s.GetWorkflowCompletionRates(context.Background(), "proj-1", from, to, "hour")
+	_, err := s.GetPipelineCompletionRates(context.Background(), "proj-1", from, to, "hour")
 	require.Error(t, err)
 }
 
-func TestGetWorkflowCompletionRates_DayBucket(t *testing.T) {
+func TestGetPipelineCompletionRates_DayBucket(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := longRange()
-	_, err := s.GetWorkflowCompletionRates(context.Background(), "proj-1", from, to, "day")
+	_, err := s.GetPipelineCompletionRates(context.Background(), "proj-1", from, to, "day")
 	require.Error(t, err)
 }
 
-func TestGetWorkflowCompletionRates_InvertedRange(t *testing.T) {
+func TestGetPipelineCompletionRates_InvertedRange(t *testing.T) {
 	t.Parallel()
 	client := newClosedDBClient(t)
 	s := NewAnalyticsStore(client, nil)
 	from, to := invertedRange()
-	_, err := s.GetWorkflowCompletionRates(context.Background(), "proj-1", from, to, "day")
+	_, err := s.GetPipelineCompletionRates(context.Background(), "proj-1", from, to, "day")
 	require.Error(t, err)
 }
 
@@ -1134,18 +1134,18 @@ func TestAnalyticsCoverage_ClosedDB_ErrorMessages(t *testing.T) {
 			_, err := s.GetTagCost(context.Background(), "p1", from, now, 10)
 			return err
 		}, "tag cost"},
-		{"GetWorkflowStepDurations", func() error {
-			_, err := s.GetWorkflowStepDurations(context.Background(), "p1", "wf1", from, now)
+		{"GetPipelineStepDurations", func() error {
+			_, err := s.GetPipelineStepDurations(context.Background(), "p1", "wf1", from, now)
 			return err
-		}, "workflow step durations"},
-		{"GetWorkflowCompletionRates_hour", func() error {
-			_, err := s.GetWorkflowCompletionRates(context.Background(), "p1", from, now, "hour")
+		}, "pipeline step durations"},
+		{"GetPipelineCompletionRates_hour", func() error {
+			_, err := s.GetPipelineCompletionRates(context.Background(), "p1", from, now, "hour")
 			return err
-		}, "workflow completion rates"},
-		{"GetWorkflowCompletionRates_day", func() error {
-			_, err := s.GetWorkflowCompletionRates(context.Background(), "p1", from, now, "day")
+		}, "pipeline completion rates"},
+		{"GetPipelineCompletionRates_day", func() error {
+			_, err := s.GetPipelineCompletionRates(context.Background(), "p1", from, now, "day")
 			return err
-		}, "workflow completion rates"},
+		}, "pipeline completion rates"},
 		{"GetWebhookDeliveryStats", func() error {
 			_, err := s.GetWebhookDeliveryStats(context.Background(), "p1", from, now)
 			return err
@@ -1269,12 +1269,12 @@ func TestAnalyticsCoverage_NilClient_AllQueryMethods(t *testing.T) {
 			_, err := s.GetTagCost(context.Background(), "p1", from, now, 10)
 			return err
 		}},
-		{"GetWorkflowStepDurations", func() error {
-			_, err := s.GetWorkflowStepDurations(context.Background(), "p1", "wf1", from, now)
+		{"GetPipelineStepDurations", func() error {
+			_, err := s.GetPipelineStepDurations(context.Background(), "p1", "wf1", from, now)
 			return err
 		}},
-		{"GetWorkflowCompletionRates", func() error {
-			_, err := s.GetWorkflowCompletionRates(context.Background(), "p1", from, now, "day")
+		{"GetPipelineCompletionRates", func() error {
+			_, err := s.GetPipelineCompletionRates(context.Background(), "p1", from, now, "day")
 			return err
 		}},
 		{"GetWebhookDeliveryStats", func() error {

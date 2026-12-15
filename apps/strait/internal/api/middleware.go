@@ -1004,12 +1004,12 @@ func resourceFromRequest(r *http.Request) (resourceType, resourceID string) {
 		switch key {
 		case "jobID":
 			return fieldJob, params.Values[i]
-		case "workflowID":
-			return fieldWorkflow, params.Values[i]
+		case "pipelineID":
+			return fieldPipeline, params.Values[i]
 		case "runID":
 			return "run", params.Values[i]
-		case "workflowRunID":
-			return "workflow_run", params.Values[i]
+		case "pipelineRunID":
+			return "pipeline_run", params.Values[i]
 		}
 	}
 	return "", ""
@@ -1029,8 +1029,8 @@ func (s *Server) resourceTags(ctx context.Context, resourceType, resourceID stri
 			return nil, false
 		}
 		return job.Tags, true
-	case fieldWorkflow:
-		wf, err := s.tenantWorkflow(ctx, resourceID)
+	case fieldPipeline:
+		wf, err := s.tenantPipeline(ctx, resourceID)
 		if err != nil {
 			return nil, false
 		}

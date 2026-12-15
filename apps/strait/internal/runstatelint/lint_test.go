@@ -9,7 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func checkTree(t *testing.T, files map[string]string) []Problem {
+// writeTree writes files under a new root that has every scanned directory.
+func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
 	for _, dir := range scannedDirs {
@@ -20,7 +21,12 @@ func checkTree(t *testing.T, files map[string]string) []Problem {
 		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o755))
 		require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
 	}
-	problems, err := Check(root)
+	return root
+}
+
+func checkTree(t *testing.T, files map[string]string) []Problem {
+	t.Helper()
+	problems, err := Check(writeTree(t, files))
 	require.NoError(t, err)
 	return problems
 }

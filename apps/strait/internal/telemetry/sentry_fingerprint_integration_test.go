@@ -15,19 +15,19 @@ func TestIntegrationSentryFingerprintAndRelease(t *testing.T) {
 
 	event := &sentry.Event{
 		Tags: map[string]string{
-			string(TagSubsystem):     SubsystemWorkflow,
+			string(TagSubsystem):     SubsystemPipeline,
 			string(TagFailureReason): "job_error",
 		},
 		Breadcrumbs: []*sentry.Breadcrumb{{
-			Category: "workflow.step",
+			Category: "pipeline.step",
 			Data: map[string]any{
 				"step_type": "job",
 			},
 		}},
 	}
-	got := BeforeSend(event, &sentry.EventHint{OriginalException: errors.New("workflow step failed")})
+	got := BeforeSend(event, &sentry.EventHint{OriginalException: errors.New("pipeline step failed")})
 	require.NotNil(t, got)
 
-	require.Equal(t, []string{"workflow", "job", "job_error"}, got.Fingerprint)
+	require.Equal(t, []string{"pipeline", "job", "job_error"}, got.Fingerprint)
 	require.Equal(t, "v1.2.3+abcdef123456", BuildSentryRelease("v1.2.3", "abcdef1234567890"))
 }

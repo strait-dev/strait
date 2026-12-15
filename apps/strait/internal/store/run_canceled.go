@@ -17,6 +17,7 @@ func (q *Queries) ListCanceledRunIDs(ctx context.Context, system SystemScope, ru
 	if err := bindSystemScope(system); err != nil {
 		return nil, fmt.Errorf("list canceled runs: %w", err)
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `SELECT id FROM runs WHERE id = ANY($1::uuid[]) AND state = 'canceled'`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list canceled runs: %w", err)

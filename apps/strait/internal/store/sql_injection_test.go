@@ -174,7 +174,7 @@ func TestUpdateEventSource_RejectsUnknownColumn(t *testing.T) {
 	assertEventSourceFieldError(t, map[string]any{"admin_access": true}, "admin_access")
 }
 
-// Verify existing allowlists still work (UpdateRunStatus, step runs, workflow runs)
+// Verify existing allowlists still work (UpdateRunStatus, step runs, pipeline runs)
 
 func TestUpdateRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 	t.Parallel()
@@ -201,7 +201,7 @@ func TestUpdateRunStatus_AllowlistAcceptsAllKnown(t *testing.T) {
 		"attempt", "payload", "result", "error", "failure_reason",
 		"triggered_by", "scheduled_at", "started_at", "finished_at",
 		"heartbeat_at", "next_retry_at", "expires_at", "dispatch_trace",
-		"workflow_step_run_id", "debug_mode", "continuation_of",
+		"pipeline_step_run_id", "debug_mode", "continuation_of",
 		"lineage_depth", "priority", "metadata",
 	}
 	for _, col := range knownCols {
@@ -241,10 +241,10 @@ func TestUpdateStepRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 		err, &fe)
 }
 
-func TestUpdateWorkflowRunStatus_AllowlistRejectsUnknown(t *testing.T) {
+func TestUpdatePipelineRunStatus_AllowlistRejectsUnknown(t *testing.T) {
 	t.Parallel()
 	q := &Queries{}
-	err := q.UpdateWorkflowRunStatus(t.Context(), "wf-1", domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
+	err := q.UpdatePipelineRunStatus(t.Context(), "wf-1", domain.WfStatusPaused, domain.WfStatusRunning, map[string]any{
 		"admin_column": "hack",
 	})
 	require.Error(

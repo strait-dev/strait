@@ -13,51 +13,45 @@ import (
 )
 
 type CreateJobRequest struct {
-	ProjectID                 string              `json:"project_id" validate:"required"`
-	GroupID                   string              `json:"group_id,omitempty"`
-	Name                      string              `json:"name" validate:"required,max=255"`
-	Slug                      string              `json:"slug" validate:"required,max=255"`
-	Description               string              `json:"description,omitempty" validate:"max=2000"`
-	Cron                      string              `json:"cron,omitempty"`
-	PayloadSchema             json.RawMessage     `json:"payload_schema,omitempty"`
-	Tags                      map[string]string   `json:"tags,omitempty"`
-	EndpointURL               string              `json:"endpoint_url,omitempty" validate:"omitempty,url"`
-	EndpointSigningSecret     string              `json:"endpoint_signing_secret,omitempty" validate:"omitempty,min=16,max=4096"`
-	WebhookSecret             string              `json:"webhook_secret,omitempty" validate:"omitempty,min=16,max=4096" doc:"Alias of endpoint_signing_secret used by the Go SDK. When both are set, webhook_secret wins and a warning is logged."`
-	FallbackEndpointURL       string              `json:"fallback_endpoint_url,omitempty" validate:"omitempty,url"`
-	MaxAttempts               int                 `json:"max_attempts,omitempty" validate:"omitempty,min=1,max=100"`
-	TimeoutSecs               int                 `json:"timeout_secs,omitempty" validate:"omitempty,min=1"`
-	MaxConcurrency            int                 `json:"max_concurrency,omitempty" validate:"omitempty,min=0"`
-	MaxConcurrencyPerKey      int                 `json:"max_concurrency_per_key,omitempty" validate:"omitempty,min=0"`
-	ExecutionWindowCron       string              `json:"execution_window_cron,omitempty"`
-	Timezone                  string              `json:"timezone,omitempty"`
-	RateLimitMax              int                 `json:"rate_limit_max,omitempty" validate:"omitempty,min=0"`
-	RateLimitWindowSecs       int                 `json:"rate_limit_window_secs,omitempty" validate:"omitempty,min=0"`
-	DedupWindowSecs           int                 `json:"dedup_window_secs,omitempty" validate:"omitempty,min=0"`
-	RunTTLSecs                int                 `json:"run_ttl_secs,omitempty" validate:"omitempty,min=0"`
-	RetryStrategy             string              `json:"retry_strategy,omitempty" validate:"omitempty,oneof=exponential linear fixed custom"`
-	RetryDelaysSecs           []int               `json:"retry_delays_secs,omitempty"`
-	RetryPolicy               *domain.RetryPolicy `json:"retry_policy,omitempty"`
-	RunTimeoutSecs            int                 `json:"run_timeout_secs,omitempty" validate:"omitempty,min=0,max=2592000"`
-	RetryPriorityBoost        int                 `json:"retry_priority_boost,omitempty" validate:"omitempty,min=0,max=10"`
-	EnvironmentID             string              `json:"environment_id,omitempty"`
-	VersionPolicy             string              `json:"version_policy,omitempty" validate:"omitempty,oneof=pin"`
-	DefaultRunMetadata        map[string]string   `json:"default_run_metadata,omitempty"`
-	ResultSchema              json.RawMessage     `json:"result_schema,omitempty"`
-	CronOverlapPolicy         string              `json:"cron_overlap_policy,omitempty" validate:"omitempty,oneof=allow skip cancel_running"`
-	DebounceWindowSecs        int                 `json:"debounce_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds a trigger waits for a newer one with the same debounce key. At most 86400."`
-	BatchWindowSecs           int                 `json:"batch_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds triggers are collected into one batch run. At most 86400."`
-	BatchMaxSize              int                 `json:"batch_max_size,omitempty" validate:"omitempty,min=0"`
-	ExecutionMode             string              `json:"execution_mode,omitempty" validate:"omitempty,oneof=http worker"`
-	Enabled                   *bool               `json:"enabled,omitempty"`
-	QueueName                 string              `json:"queue_name,omitempty"`
-	PoisonPillThreshold       *int                `json:"poison_pill_threshold,omitempty" validate:"omitempty,min=1" doc:"Consecutive identical errors before auto-quarantine to DLQ. NULL or 0 disables."`
-	OnCompleteTriggerWorkflow string              `json:"on_complete_trigger_workflow,omitempty"`
-	OnCompleteTriggerJob      string              `json:"on_complete_trigger_job,omitempty"`
-	OnCompletePayloadMapping  json.RawMessage     `json:"on_complete_payload_mapping,omitempty"`
-	OnFailureTriggerJob       string              `json:"on_failure_trigger_job,omitempty"`
-	OnFailureTriggerWorkflow  string              `json:"on_failure_trigger_workflow,omitempty"`
-	OnFailurePayloadMapping   json.RawMessage     `json:"on_failure_payload_mapping,omitempty"`
+	ProjectID             string              `json:"project_id" validate:"required"`
+	GroupID               string              `json:"group_id,omitempty"`
+	Name                  string              `json:"name" validate:"required,max=255"`
+	Slug                  string              `json:"slug" validate:"required,max=255"`
+	Description           string              `json:"description,omitempty" validate:"max=2000"`
+	Cron                  string              `json:"cron,omitempty"`
+	PayloadSchema         json.RawMessage     `json:"payload_schema,omitempty"`
+	Tags                  map[string]string   `json:"tags,omitempty"`
+	EndpointURL           string              `json:"endpoint_url,omitempty" validate:"omitempty,url"`
+	EndpointSigningSecret string              `json:"endpoint_signing_secret,omitempty" validate:"omitempty,min=16,max=4096"`
+	WebhookSecret         string              `json:"webhook_secret,omitempty" validate:"omitempty,min=16,max=4096" doc:"Alias of endpoint_signing_secret used by the Go SDK. When both are set, webhook_secret wins and a warning is logged."`
+	FallbackEndpointURL   string              `json:"fallback_endpoint_url,omitempty" validate:"omitempty,url"`
+	MaxAttempts           int                 `json:"max_attempts,omitempty" validate:"omitempty,min=1,max=100"`
+	TimeoutSecs           int                 `json:"timeout_secs,omitempty" validate:"omitempty,min=1"`
+	MaxConcurrency        int                 `json:"max_concurrency,omitempty" validate:"omitempty,min=0"`
+	MaxConcurrencyPerKey  int                 `json:"max_concurrency_per_key,omitempty" validate:"omitempty,min=0"`
+	ExecutionWindowCron   string              `json:"execution_window_cron,omitempty"`
+	Timezone              string              `json:"timezone,omitempty"`
+	RateLimitMax          int                 `json:"rate_limit_max,omitempty" validate:"omitempty,min=0"`
+	RateLimitWindowSecs   int                 `json:"rate_limit_window_secs,omitempty" validate:"omitempty,min=0"`
+	DedupWindowSecs       int                 `json:"dedup_window_secs,omitempty" validate:"omitempty,min=0"`
+	RunTTLSecs            int                 `json:"run_ttl_secs,omitempty" validate:"omitempty,min=0"`
+	RetryStrategy         string              `json:"retry_strategy,omitempty" validate:"omitempty,oneof=exponential linear fixed custom"`
+	RetryDelaysSecs       []int               `json:"retry_delays_secs,omitempty"`
+	RetryPolicy           *domain.RetryPolicy `json:"retry_policy,omitempty"`
+	RunTimeoutSecs        int                 `json:"run_timeout_secs,omitempty" validate:"omitempty,min=0,max=2592000"`
+	RetryPriorityBoost    int                 `json:"retry_priority_boost,omitempty" validate:"omitempty,min=0,max=10"`
+	EnvironmentID         string              `json:"environment_id,omitempty"`
+	VersionPolicy         string              `json:"version_policy,omitempty" validate:"omitempty,oneof=pin"`
+	DefaultRunMetadata    map[string]string   `json:"default_run_metadata,omitempty"`
+	ResultSchema          json.RawMessage     `json:"result_schema,omitempty"`
+	CronOverlapPolicy     string              `json:"cron_overlap_policy,omitempty" validate:"omitempty,oneof=allow skip cancel_running"`
+	DebounceWindowSecs    int                 `json:"debounce_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds a trigger waits for a newer one with the same debounce key. At most 86400."`
+	BatchWindowSecs       int                 `json:"batch_window_secs,omitempty" validate:"omitempty,min=0" doc:"Seconds triggers are collected into one batch run. At most 86400."`
+	BatchMaxSize          int                 `json:"batch_max_size,omitempty" validate:"omitempty,min=0"`
+	ExecutionMode         string              `json:"execution_mode,omitempty" validate:"omitempty,oneof=http worker"`
+	Enabled               *bool               `json:"enabled,omitempty"`
+	QueueName             string              `json:"queue_name,omitempty"`
+	PoisonPillThreshold   *int                `json:"poison_pill_threshold,omitempty" validate:"omitempty,min=1" doc:"Consecutive identical errors before auto-quarantine to DLQ. NULL or 0 disables."`
 }
 
 // CreateJobInput is the typed input for creating a job.
@@ -95,8 +89,8 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 // createJob validates, admits and stores one job. It is the one way a create
 // request becomes a job: the single route runs it, and a batch runs its two
 // halves. Each route writes its own audit event.
-func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) { //nolint:gocritic // prepareJob applies defaults to its own copy of the request.
-	job, err := s.prepareJob(ctx, req, nil)
+func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
+	job, err := s.prepareJob(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -107,10 +101,8 @@ func (s *Server) createJob(ctx context.Context, req CreateJobRequest) (*domain.J
 }
 
 // prepareJob validates a create request, endpoint addresses included, and
-// returns the job it asks for. It stores nothing and holds no lock. inBatch names
-// the jobs of the request, whose chains to each other are checked when they are
-// stored.
-func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch map[batchSlug]bool) (*domain.Job, error) { //nolint:gocritic // Defaults are applied to a copy, never to the caller's request.
+// returns the job it asks for. It stores nothing and holds no lock.
+func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest) (*domain.Job, error) {
 	if err := s.validateCreateJobFields(ctx, &req); err != nil {
 		return nil, err
 	}
@@ -128,10 +120,6 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest, inBatch m
 	job := newJobFromRequest(&req, actorFromContext(ctx))
 	job.ExecutionMode = execMode
 	job.EndpointSigningSecret = signingSecret
-
-	if err := s.requireChainEnvironment(ctx, withoutChainsInBatch(job, inBatch)); err != nil {
-		return nil, err
-	}
 	return job, nil
 }
 
@@ -168,7 +156,6 @@ func newJobFromRequest(req *CreateJobRequest, actor string) *domain.Job {
 	}
 	setNewJobLimits(job, req)
 	setNewJobRetries(job, req)
-	setNewJobChains(job, req)
 	return job
 }
 
@@ -194,15 +181,6 @@ func setNewJobRetries(job *domain.Job, req *CreateJobRequest) {
 	job.RetryPriorityBoost = req.RetryPriorityBoost
 	job.PoisonPillThreshold = req.PoisonPillThreshold
 	job.RunTTLSecs = req.RunTTLSecs
-}
-
-func setNewJobChains(job *domain.Job, req *CreateJobRequest) {
-	job.OnCompleteTriggerWorkflow = req.OnCompleteTriggerWorkflow
-	job.OnCompleteTriggerJob = req.OnCompleteTriggerJob
-	job.OnCompletePayloadMapping = req.OnCompletePayloadMapping
-	job.OnFailureTriggerJob = req.OnFailureTriggerJob
-	job.OnFailureTriggerWorkflow = req.OnFailureTriggerWorkflow
-	job.OnFailurePayloadMapping = req.OnFailurePayloadMapping
 }
 
 // storeJob admits and stores a new job and tells the analytics export about it.

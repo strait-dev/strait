@@ -52,6 +52,7 @@ import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
+import { RunValue } from "@/components/dashboard/run-value";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type {
   ExecutionTrace,
@@ -352,26 +353,20 @@ function RunDetailPage() {
         </TabsContent>
 
         <TabsContent className="mt-6" value="payload">
-          <CodeBlock
-            code={
-              run.payload ? JSON.stringify(run.payload, null, 2) : "No payload"
-            }
-            language="json"
+          <RunValue
+            empty="No payload"
             maxHeight={500}
-            wrap
+            name="payload"
+            run={run}
           />
         </TabsContent>
 
         <TabsContent className="mt-6" value="response">
-          <CodeBlock
-            code={
-              run.result
-                ? JSON.stringify(run.result, null, 2)
-                : "No response data"
-            }
-            language="json"
+          <RunValue
+            empty="No response data"
             maxHeight={500}
-            wrap
+            name="result"
+            run={run}
           />
         </TabsContent>
       </Tabs>

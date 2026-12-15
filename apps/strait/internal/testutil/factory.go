@@ -4,6 +4,7 @@
 package testutil
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -240,7 +241,7 @@ func MustEnqueueRun(tb testing.TB, ctx context.Context, q queue.Queue, job *doma
 	return run
 }
 
-type WorkflowOpts struct {
+type PipelineOpts struct {
 	ID          *string
 	ProjectID   *string
 	Name        *string
@@ -250,12 +251,12 @@ type WorkflowOpts struct {
 	Version     *int
 }
 
-func BuildWorkflow(opts *WorkflowOpts) *domain.Workflow {
+func BuildPipeline(opts *PipelineOpts) *domain.Pipeline {
 	n := nextSeq()
-	wf := &domain.Workflow{
+wf := &domain.Pipeline{
 		ID:        domain.NewIDString(),
 		ProjectID: ID(fmt.Sprintf("project-%d", n)),
-		Name:      fmt.Sprintf("workflow-%d", n),
+		Name:      fmt.Sprintf("pipeline-%d", n),
 		Slug:      fmt.Sprintf("wf-slug-%d", n),
 		Enabled:   true,
 		Version:   1,
@@ -290,20 +291,20 @@ func BuildWorkflow(opts *WorkflowOpts) *domain.Workflow {
 	return wf
 }
 
-func MustCreateWorkflow(tb testing.TB, ctx context.Context, s store.Store, opts *WorkflowOpts) *domain.Workflow {
+func MustCreatePipeline(tb testing.TB, ctx context.Context, s store.Store, opts *PipelineOpts) *domain.Pipeline {
 	tb.Helper()
 
-	wf := BuildWorkflow(opts)
-	if err := s.CreateWorkflow(ctx, wf); err != nil {
-		tb.Fatalf("CreateWorkflow() error = %v", err)
+	wf := BuildPipeline(opts)
+	if err := s.CreatePipeline(ctx, wf); err != nil {
+		tb.Fatalf("CreatePipeline() error = %v", err)
 	}
 
 	return wf
 }
 
-type WorkflowStepOpts struct {
+type PipelineStepOpts struct {
 	ID         *string
-	WorkflowID *string
+	PipelineID *string
 	JobID      *string
 	StepRef    *string
 	DependsOn  []string
@@ -312,11 +313,11 @@ type WorkflowStepOpts struct {
 	Payload    json.RawMessage
 }
 
-func BuildWorkflowStep(workflowID string, opts *WorkflowStepOpts) *domain.WorkflowStep {
+func BuildPipelineStep(pipelineID string, opts *PipelineStepOpts) *domain.PipelineStep {
 	n := nextSeq()
-	step := &domain.WorkflowStep{
+step := &domain.PipelineStep{
 		ID:         domain.NewIDString(),
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		JobID:      domain.NewIDString(),
 		StepRef:    fmt.Sprintf("step-%d", n),
 	}
@@ -328,8 +329,8 @@ func BuildWorkflowStep(workflowID string, opts *WorkflowStepOpts) *domain.Workfl
 	if opts.ID != nil {
 		step.ID = *opts.ID
 	}
-	if opts.WorkflowID != nil {
-		step.WorkflowID = *opts.WorkflowID
+	if opts.PipelineID != nil {
+		step.PipelineID = *opts.PipelineID
 	}
 	if opts.JobID != nil {
 		step.JobID = *opts.JobID
@@ -353,33 +354,101 @@ func BuildWorkflowStep(workflowID string, opts *WorkflowStepOpts) *domain.Workfl
 	return step
 }
 
-func MustCreateWorkflowStep(tb testing.TB, ctx context.Context, s store.Store, workflowID string, opts *WorkflowStepOpts) *domain.WorkflowStep {
+// AddPipelineStep adds a step to the current version of its pipeline, which nothing but a test may do: the
+// database keeps a version as it is. A product caller gives the steps to CreatePipeline or PublishPipeline.
+func AddPipelineStep(ctx context.Context, s store.Store, step *domain.PipelineStep) error {
+	db, ok := s.(interface {
+		WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error
+	})
+	if !ok {
+		return fmt.Errorf("add pipeline step: %T has no transactions", s)
+	}
+	step.ID = cmp.Or(step.ID, domain.NewIDString())
+	step.OnFailure = cmp.Or(step.OnFailure, domain.FailPipeline)
+	step.StepType = step.StepType.OrJob()
+	step.RetryBackoff = cmp.Or(step.RetryBackoff, domain.RetryBackoffExponential)
+	step.ResourceClass = cmp.Or(step.ResourceClass, "small")
+	if step.DependsOn == nil {
+		step.DependsOn = []string{}
+	}
+	if step.CreatedAt.IsZero() {
+		step.CreatedAt = time.Now().UTC()
+	}
+	doc, err := json.Marshal(step)
+	if err != nil {
+		return fmt.Errorf("add pipeline step: %w", err)
+	}
+	return db.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
+		return EditPipelineVersion(ctx, tx, step.PipelineID, 0,
+			`jsonb_set(definition, '{steps}', COALESCE(NULLIF(definition -> 'steps', 'null'), '[]') || $3::jsonb)`, string(doc))
+	})
+}
+
+// EditPipelineVersion sets the document of a version to the SQL of definition, which reads args from $3.
+// Version 0 is the current one. tx is a transaction of a test database.
+func EditPipelineVersion(ctx context.Context, tx store.DBTX, pipelineID string, version int, definition string, args ...any) error {
+	if _, err := tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		return fmt.Errorf("edit pipeline version: %w", err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE pipeline_versions v SET definition = `+definition+`
+		WHERE pipeline_id = $1
+		  AND version = COALESCE(NULLIF($2, 0), (SELECT w.version FROM pipelines w WHERE w.id = $1))`,
+		append([]any{pipelineID, version}, args...)...)
+	if err != nil {
+		return fmt.Errorf("edit pipeline version: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("edit pipeline version: pipeline %s has no version %d", pipelineID, version)
+	}
+	_, err = tx.Exec(ctx, `SET LOCAL session_replication_role = origin`)
+	return err
+}
+
+// MustEditPipelineVersion is EditPipelineVersion in a transaction of its own.
+func MustEditPipelineVersion(tb testing.TB, ctx context.Context, db store.TxBeginner, pipelineID string, version int, definition string, args ...any) {
 	tb.Helper()
 
-	step := BuildWorkflowStep(workflowID, opts)
-	if err := s.CreateWorkflowStep(ctx, step); err != nil {
-		tb.Fatalf("CreateWorkflowStep() error = %v", err)
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		tb.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := EditPipelineVersion(ctx, tx, pipelineID, version, definition, args...); err != nil {
+		tb.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		tb.Fatalf("commit: %v", err)
+	}
+}
+
+func MustCreatePipelineStep(tb testing.TB, ctx context.Context, s store.Store, pipelineID string, opts *PipelineStepOpts) *domain.PipelineStep {
+	tb.Helper()
+
+	step := BuildPipelineStep(pipelineID, opts)
+	if err := AddPipelineStep(ctx, s, step); err != nil {
+		tb.Fatalf("AddPipelineStep() error = %v", err)
 	}
 
 	return step
 }
 
-type WorkflowRunOpts struct {
+type PipelineRunOpts struct {
 	ID          *string
-	WorkflowID  *string
+	PipelineID  *string
 	ProjectID   *string
-	Status      *domain.WorkflowRunStatus
+	Status      *domain.PipelineRunStatus
 	TriggeredBy *string
 	Payload     json.RawMessage
 }
 
-func BuildWorkflowRun(workflowID string, opts *WorkflowRunOpts) *domain.WorkflowRun {
+func BuildPipelineRun(pipelineID string, opts *PipelineRunOpts) *domain.PipelineRun {
 	n := nextSeq()
-	wfRun := &domain.WorkflowRun{
+wfRun := &domain.PipelineRun{
 		ID:          domain.NewIDString(),
-		WorkflowID:  workflowID,
+		PipelineID:  pipelineID,
 		ProjectID:   ID(fmt.Sprintf("project-%d", n)),
-		Status:      domain.WfStatusPending,
+		Status:      domain.WfStatusRunning,
 		TriggeredBy: domain.TriggerManual,
 	}
 
@@ -390,14 +459,17 @@ func BuildWorkflowRun(workflowID string, opts *WorkflowRunOpts) *domain.Workflow
 	if opts.ID != nil {
 		wfRun.ID = *opts.ID
 	}
-	if opts.WorkflowID != nil {
-		wfRun.WorkflowID = *opts.WorkflowID
+	if opts.PipelineID != nil {
+		wfRun.PipelineID = *opts.PipelineID
 	}
 	if opts.ProjectID != nil {
 		wfRun.ProjectID = *opts.ProjectID
 	}
 	if opts.Status != nil {
 		wfRun.Status = *opts.Status
+		if wfRun.Status == domain.WfStatusFailed {
+			wfRun.FailureReason = domain.FailureReasonJobError
+		}
 	}
 	if opts.TriggeredBy != nil {
 		wfRun.TriggeredBy = *opts.TriggeredBy
@@ -409,21 +481,21 @@ func BuildWorkflowRun(workflowID string, opts *WorkflowRunOpts) *domain.Workflow
 	return wfRun
 }
 
-func MustCreateWorkflowRun(tb testing.TB, ctx context.Context, s store.Store, workflowID string, opts *WorkflowRunOpts) *domain.WorkflowRun {
+func MustCreatePipelineRun(tb testing.TB, ctx context.Context, s store.Store, pipelineID string, opts *PipelineRunOpts) *domain.PipelineRun {
 	tb.Helper()
 
-	wfRun := BuildWorkflowRun(workflowID, opts)
-	if err := s.CreateWorkflowRun(ctx, wfRun); err != nil {
-		tb.Fatalf("CreateWorkflowRun() error = %v", err)
+	wfRun := BuildPipelineRun(pipelineID, opts)
+	if err := s.CreatePipelineRun(ctx, wfRun); err != nil {
+		tb.Fatalf("CreatePipelineRun() error = %v", err)
 	}
 
 	return wfRun
 }
 
-type WorkflowStepRunOpts struct {
+type PipelineStepRunOpts struct {
 	ID             *string
-	WorkflowRunID  *string
-	WorkflowStepID *string
+	PipelineRunID  *string
+	PipelineStepID *string
 	StepRef        *string
 	JobRunID       *string
 	Status         *domain.StepRunStatus
@@ -433,12 +505,12 @@ type WorkflowStepRunOpts struct {
 	Error          *string
 }
 
-func BuildWorkflowStepRun(workflowRunID, workflowStepID string, opts *WorkflowStepRunOpts) *domain.WorkflowStepRun {
+func BuildPipelineStepRun(pipelineRunID, pipelineStepID string, opts *PipelineStepRunOpts) *domain.PipelineStepRun {
 	n := nextSeq()
-	sr := &domain.WorkflowStepRun{
+sr := &domain.PipelineStepRun{
 		ID:             domain.NewIDString(),
-		WorkflowRunID:  workflowRunID,
-		WorkflowStepID: workflowStepID,
+		PipelineRunID:  pipelineRunID,
+		PipelineStepID: pipelineStepID,
 		StepRef:        fmt.Sprintf("step-%d", n),
 		Status:         domain.StepPending,
 	}
@@ -450,11 +522,11 @@ func BuildWorkflowStepRun(workflowRunID, workflowStepID string, opts *WorkflowSt
 	if opts.ID != nil {
 		sr.ID = *opts.ID
 	}
-	if opts.WorkflowRunID != nil {
-		sr.WorkflowRunID = *opts.WorkflowRunID
+	if opts.PipelineRunID != nil {
+		sr.PipelineRunID = *opts.PipelineRunID
 	}
-	if opts.WorkflowStepID != nil {
-		sr.WorkflowStepID = *opts.WorkflowStepID
+	if opts.PipelineStepID != nil {
+		sr.PipelineStepID = *opts.PipelineStepID
 	}
 	if opts.StepRef != nil {
 		sr.StepRef = *opts.StepRef
@@ -481,12 +553,12 @@ func BuildWorkflowStepRun(workflowRunID, workflowStepID string, opts *WorkflowSt
 	return sr
 }
 
-func MustCreateWorkflowStepRun(tb testing.TB, ctx context.Context, s store.Store, workflowRunID, workflowStepID string, opts *WorkflowStepRunOpts) *domain.WorkflowStepRun {
+func MustCreatePipelineStepRun(tb testing.TB, ctx context.Context, s store.Store, pipelineRunID, pipelineStepID string, opts *PipelineStepRunOpts) *domain.PipelineStepRun {
 	tb.Helper()
 
-	sr := BuildWorkflowStepRun(workflowRunID, workflowStepID, opts)
-	if err := s.CreateWorkflowStepRun(ctx, sr); err != nil {
-		tb.Fatalf("CreateWorkflowStepRun() error = %v", err)
+	sr := BuildPipelineStepRun(pipelineRunID, pipelineStepID, opts)
+	if err := s.CreatePipelineStepRun(ctx, sr); err != nil {
+		tb.Fatalf("CreatePipelineStepRun() error = %v", err)
 	}
 
 	return sr

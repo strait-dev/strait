@@ -139,7 +139,7 @@ func TestDefaultPerformanceComplexityLedger(t *testing.T) {
 		{area: "trigger admission", current: ComplexityJobHistory, target: ComplexityConstant},
 		{area: "enqueue idempotency", current: ComplexityProjectActive, target: ComplexityConstant},
 		{area: "job health stats", current: ComplexityJobHistory, target: ComplexityConstant},
-		{area: "workflow progression", current: ComplexityWorkflowSteps, target: ComplexityBatch},
+		{area: "pipeline progression", current: ComplexityPipelineSteps, target: ComplexityBatch},
 		{area: "endpoint circuit check", current: ComplexityConstant, target: ComplexityConstant},
 		{area: "health percentiles", current: ComplexityJobHistory, target: ComplexityConstant},
 		{area: "rate limit checks", current: ComplexityConstant, target: ComplexityConstant},
@@ -371,7 +371,7 @@ func BenchmarkPerformanceBaselineReportMarkdown(b *testing.B) {
 		Duration: time.Minute,
 		Scenarios: []ScenarioMetric{
 			{Name: "core-api", RPS: 150, Latency: LatencySummary{Count: 1000, P50: 10 * time.Millisecond, P95: 50 * time.Millisecond, P99: 100 * time.Millisecond}},
-			{Name: "workflow", RPS: 15, Latency: LatencySummary{Count: 1000, P50: 20 * time.Millisecond, P95: 70 * time.Millisecond, P99: 120 * time.Millisecond}},
+			{Name: "pipeline", RPS: 15, Latency: LatencySummary{Count: 1000, P50: 20 * time.Millisecond, P95: 70 * time.Millisecond, P99: 120 * time.Millisecond}},
 		},
 		SQL: []SQLStatementMetric{
 			{Name: "trigger admission", Calls: 1000, TotalTime: time.Second, MeanTime: time.Millisecond, P95Time: 5 * time.Millisecond},

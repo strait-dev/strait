@@ -12,9 +12,9 @@ Strait ships with four roles that cover the most common access patterns.
 
 | Role | What they can do |
 | --- | --- |
-| `admin` | Full access. Create and delete jobs, manage workflows, configure settings, manage team members. |
-| `operator` | Run and monitor. Trigger jobs, view runs, approve workflow steps, replay `dead_letter` runs. Cannot delete jobs, manage settings, or manage roles and members. |
-| `viewer` | Read-only. View jobs, runs, and workflows. Cannot trigger, modify, or delete anything. |
+| `admin` | Full access. Create and delete jobs, manage pipelines, configure settings, manage team members. |
+| `operator` | Run and monitor. Trigger jobs, view runs, approve pipeline steps, replay `dead_letter` runs. Cannot delete jobs, manage settings, or manage roles and members. |
+| `viewer` | Read-only. View jobs, runs, and pipelines. Cannot trigger, modify, or delete anything. |
 | `triggerer` | Trigger only. Can trigger existing jobs and view their runs. Cannot create, modify, or delete jobs. |
 
 <Note>
@@ -75,7 +75,7 @@ curl -X POST https://your-strait-instance/v1/roles \
   -H "Content-Type: application/json" \
   -d '{
     "name": "deployer",
-    "permissions": ["jobs:read", "jobs:trigger", "runs:read", "workflows:read", "workflows:trigger"]
+    "permissions": ["jobs:read", "jobs:trigger", "runs:read", "pipelines:read", "pipelines:trigger"]
   }'
 ```
 
@@ -88,8 +88,8 @@ curl -X POST https://your-strait-instance/v1/roles \
     "jobs:read",
     "jobs:trigger",
     "runs:read",
-    "workflows:read",
-    "workflows:trigger"
+    "pipelines:read",
+    "pipelines:trigger"
   ],
   "created_at": "2026-03-15T10:05:00Z"
 }
@@ -121,11 +121,11 @@ curl -X POST https://your-strait-instance/v1/roles \
 }
 ```
 
-The `senior-operator` role inherits everything from `operator` (trigger jobs, view runs, approve workflow steps) and adds `secrets:read` and `secrets:write`. Check the full permission chain with `GET /v1/roles/{roleID}?include_lineage=true`.
+The `senior-operator` role inherits everything from `operator` (trigger jobs, view runs, approve pipeline steps) and adds `secrets:read` and `secrets:write`. Check the full permission chain with `GET /v1/roles/{roleID}?include_lineage=true`.
 
 ## Resource Policies
 
-Grant a specific user access to a specific resource, regardless of their role. Use this when one person needs elevated access to a single job or workflow.
+Grant a specific user access to a specific resource, regardless of their role. Use this when one person needs elevated access to a single job or pipeline.
 
 ```bash
 curl -X POST https://your-strait-instance/v1/resource-policies \

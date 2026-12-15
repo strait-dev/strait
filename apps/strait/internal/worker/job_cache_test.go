@@ -374,10 +374,10 @@ func TestWorkerJobVersionKeyString(t *testing.T) {
 	)
 }
 
-func TestWorkerWorkflowStepsKeyString(t *testing.T) {
+func TestWorkerPipelineStepsKeyString(t *testing.T) {
 	t.Parallel()
 
-	got := workerWorkflowStepsKeyString(workflowStepsVersionKey{WorkflowID: "wf-1", Version: 7})
+	got := workerPipelineStepsKeyString(pipelineStepsVersionKey{PipelineID: "wf-1", Version: 7})
 	require.Equal(t,
 		"wf-1\x007", got,
 	)
@@ -398,16 +398,16 @@ func BenchmarkWorkerVersionedCacheKeyString(b *testing.B) {
 		}
 	})
 
-	b.Run("workflow_steps", func(b *testing.B) {
-		key := workflowStepsVersionKey{WorkflowID: "workflow-steps-cache-key", Version: 1_234_567}
+	b.Run("pipeline_steps", func(b *testing.B) {
+		key := pipelineStepsVersionKey{PipelineID: "pipeline-steps-cache-key", Version: 1_234_567}
 
 		b.ReportAllocs()
 		b.ResetTimer()
 
 		for range b.N {
-			out := workerWorkflowStepsKeyString(key)
+			out := workerPipelineStepsKeyString(key)
 			if out == "" {
-				b.Fatal("workerWorkflowStepsKeyString() returned empty key")
+				b.Fatal("workerPipelineStepsKeyString() returned empty key")
 			}
 		}
 	})
@@ -620,21 +620,21 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 	t.Parallel()
 
 	var stepRunCalls atomic.Int64
-	var workflowRunCalls atomic.Int64
+	var pipelineRunCalls atomic.Int64
 	var listStepsCalls atomic.Int64
 	store := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, id string) (*domain.WorkflowStepRun, error) {
+		getPipelineStepRunFn: func(_ context.Context, id string) (*domain.PipelineStepRun, error) {
 			stepRunCalls.Add(1)
-			return &domain.WorkflowStepRun{ID: id, WorkflowRunID: "wfr-1", StepRef: "step-a"}, nil
+			return &domain.PipelineStepRun{ID: id, PipelineRunID: "wfr-1", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			workflowRunCalls.Add(1)
-			return &domain.WorkflowRun{ID: id, WorkflowID: "wf-1", WorkflowVersion: 4}, nil
+		getPipelineRunFn: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			pipelineRunCalls.Add(1)
+			return &domain.PipelineRun{ID: id, PipelineID: "wf-1", PipelineVersion: 4}, nil
 		},
-		listStepsByWorkflowVerFn: func(_ context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+		listStepsByPipelineVerFn: func(_ context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
 			listStepsCalls.Add(1)
-			return []domain.WorkflowStep{{
-				WorkflowID:            workflowID,
+			return []domain.PipelineStep{{
+				PipelineID:            pipelineID,
 				StepRef:               "step-a",
 				RetryMaxAttempts:      8,
 				TimeoutSecsOverride:   42,
@@ -650,7 +650,7 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 		VersionCacheTTL:    30 * time.Minute,
 		RunVersionCacheTTL: 10 * time.Minute,
 	})
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	for range 2 {
@@ -659,25 +659,25 @@ func TestResolveExecutionPolicy_WarmPathUsesCachedRunVersionAndSteps(t *testing.
 			t, err)
 		require.Equal(t, 8, got.maxAttempts)
 		require.Equal(t, 42, got.timeoutSecs)
-		require.Equal(t, 4, got.retryInitialSecs)
+		require.Equal(t, 4, got.retry.InitialDelaySecs)
 	}
 	require.EqualValues(t, 2, stepRunCalls.
 		Load())
-	require.EqualValues(t, 1, workflowRunCalls.
+	require.EqualValues(t, 1, pipelineRunCalls.
 		Load())
 	require.EqualValues(t, 1, listStepsCalls.
 		Load())
 }
 
-func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
+func TestPipelineStepsVersionCache_ReturnsClones(t *testing.T) {
 	t.Parallel()
 
 	var listStepsCalls atomic.Int64
 	store := &mockExecutorStore{
-		listStepsByWorkflowVerFn: func(_ context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+		listStepsByPipelineVerFn: func(_ context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
 			listStepsCalls.Add(1)
-			return []domain.WorkflowStep{{
-				WorkflowID:         workflowID,
+			return []domain.PipelineStep{{
+				PipelineID:         pipelineID,
 				StepRef:            "step-a",
 				DependsOn:          []string{"root"},
 				Condition:          json.RawMessage(`{"ok":true}`),
@@ -695,7 +695,7 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 		VersionCacheTTL: 30 * time.Minute,
 	})
 
-	first, err := exec.getWorkflowStepsForVersion(t.Context(), testScope(), "wf-1", 3)
+	first, err := exec.getPipelineStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 
@@ -705,7 +705,7 @@ func TestWorkflowStepsVersionCache_ReturnsClones(t *testing.T) {
 	first[0].ApprovalApprovers[0] = "mutated"
 	first[0].StageNotifications[0] = '{'
 
-	second, err := exec.getWorkflowStepsForVersion(t.Context(), testScope(), "wf-1", 3)
+	second, err := exec.getPipelineStepsForVersion(t.Context(), testScope(), "wf-1", 3)
 	require.NoError(
 		t, err)
 	require.EqualValues(t, 1, listStepsCalls.

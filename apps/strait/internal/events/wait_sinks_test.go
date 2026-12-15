@@ -80,7 +80,7 @@ func TestRelayEventWaitNotification(t *testing.T) {
 func TestRelayClosedEventWaitAnalytics(t *testing.T) {
 	t.Parallel()
 	project, other := testutil.ID("relay-closed-project"), testutil.ID("relay-closed-other")
-	requested := workflowEventTime.Add(-time.Minute)
+	requested := pipelineEventTime.Add(-time.Minute)
 	received := requested.Add(15 * time.Second)
 
 	export := func(t *testing.T, eventProject, state string, receivedAt *time.Time, wait *store.OutboxEventWait) []any {

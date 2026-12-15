@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -87,6 +88,7 @@ type relayMemory struct {
 	poisoned string
 
 	stepErrors map[string]store.OutboxStepError
+	stages     map[string]store.OutboxStepStage
 	// stepErrorReads are the step runs each read of step errors asked for.
 	stepErrorReads [][]string
 }
@@ -233,6 +235,13 @@ func (m *relayMemory) ListOutboxStepErrors(_ context.Context, _ store.SystemScop
 	return maps.Clone(m.stepErrors), nil
 }
 
+func (m *relayMemory) ListOutboxStepStages(_ context.Context, _ store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepStage, error) {
+	if err := m.fail["stages"]; err != nil {
+		return nil, err
+	}
+	return lo.PickByKeys(m.stages, stepRunIDs), nil
+}
+
 func (m *relayMemory) ListOutboxEventWaits(_ context.Context, _ store.SystemScope, triggerIDs []string) (map[string]store.OutboxEventWait, error) {
 	found := map[string]store.OutboxEventWait{}
 	for _, id := range triggerIDs {
@@ -262,7 +271,7 @@ func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemSco
 	for i := range m.channels {
 		channel := m.channels[i]
 		if channel.Enabled && slices.Contains(projectIDs, channel.ProjectID) {
-			targets.Channels = append(targets.Channels, store.OutboxChannelTarget{ID: channel.ID, ProjectID: channel.ProjectID})
+			targets.Channels = append(targets.Channels, store.OutboxChannelTarget{ID: channel.ID, ProjectID: channel.ProjectID, EnvironmentID: channel.EnvironmentID})
 		}
 	}
 	for _, project := range m.drainProjects {
@@ -1500,7 +1509,7 @@ func TestRelayWebhookEventType(t *testing.T) {
 		"expired by name":                   {types: []string{"run.expired"}, state: domain.RunStateExpired, want: "run.expired"},
 		"a wildcard follows the executor":   {types: []string{"*"}, state: domain.RunStateDeadLetter, want: "run.failed"},
 		"timed out is not sent as failed":   {types: []string{"run.failed"}, state: domain.RunStateTimedOut},
-		"workflow types match no run state": {types: []string{"workflow.failed"}, state: domain.RunStateFailed},
+		"pipeline types match no run state": {types: []string{"pipeline.failed"}, state: domain.RunStateFailed},
 	} {
 		t.Run("EVT-027 "+name, func(t *testing.T) {
 			t.Parallel()

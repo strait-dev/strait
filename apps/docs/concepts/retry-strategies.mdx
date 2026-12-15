@@ -37,6 +37,9 @@ A job describes its retries with `retry_policy`. Every field is optional.
 | `delays_secs` | The delay of each attempt, for `custom`. Later attempts reuse the last entry. | |
 | `jitter_pct` | How far each delay is spread either way, so runs that failed together do not retry together. | 20 |
 | `retry_on` | The failure reasons that are retried: `job_error`, `unreachable`, `crash`, `system_error`. | every reason a retry can fix |
+| `give_up_after_secs` | The time all attempts together may take, up to 30 days. See [below](#give-up-after). | no limit |
+| `window_cron` | The minutes in which a retry may start, as a five field cron expression. See [below](#retry-window). | any time |
+| `window_timezone` | The time zone of `window_cron`, such as `Europe/Paris`. | UTC |
 
 | `backoff` | Delay before the next attempt |
 | :--- | :--- |
@@ -49,6 +52,29 @@ A delay is never shorter than 1 second. A run that failed for `non_retryable` or
 
 `retry_strategy` and `retry_delays_secs` are the short form of `backoff` and `delays_secs`. A value in `retry_policy` wins.
 
+### Give Up After
+
+`give_up_after_secs` ends the retries by time. Strait counts from the start of the first attempt that failed. When the next attempt would start later than that, the run ends at once, also with attempts left. It moves to `dead_letter` with the reason of its last attempt, and its `error` starts with `gave up`.
+
+It is not a [run timeout](/concepts/runs#timeouts): it never interrupts an attempt, and the time before the first attempt does not count.
+
+### Retry Window
+
+`window_cron` names the minutes in which a retry may start. This policy retries only between 2:00 and 4:59 at night in Paris:
+
+```json
+{
+  "retry_policy": {
+    "window_cron": "* 2-4 * * *",
+    "window_timezone": "Europe/Paris"
+  }
+}
+```
+
+A retry that is due outside the window waits until it opens. The first attempt of a run is not held back; use the job's execution window for that. When the clocks change, the window follows the local time.
+
+Retries that waited for the window all become due when it opens. Limit them with `max_concurrency` or a rate limit if your service cannot take them together.
+
 ### Retry-After
 
 When your endpoint answers a retryable status with a `Retry-After` header, in seconds or as an HTTP date, the next attempt waits at least that long. The maximum delay caps it, or 1 hour when none is set.
@@ -57,17 +83,50 @@ When your endpoint answers a retryable status with a `Retry-After` header, in se
 
 Strait records the next retry time on the run and leaves it queued until that time passes. No worker waits for it, so a delay of days costs nothing and survives a restart.
 
+## Typed Errors
+
+Your code can say what an error means, so Strait does not have to read it from the status code. Answer with any status outside `2xx`, the content type `application/vnd.strait.error+json`, and this body:
+
+```json
+{
+  "type": "card_declined",
+  "message": "The card has no funds",
+  "retry": false,
+  "data": { "decline_code": "51" }
+}
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `type` | Required. Your name for this kind of error: letters, digits, and `_ . : -`, starting with a letter, at most 128 characters. |
+| `message` | Text for a person. |
+| `retry` | `false` ends the run at once. `true`, or leaving it out, follows the retry policy. |
+| `retry_after_ms` | The shortest time before the next attempt. The maximum delay caps it, as it does for `Retry-After`. |
+| `data` | Any JSON value. |
+
+The error decides, and the status does not:
+
+| Error | Result |
+| :--- | :--- |
+| `retry` is `false` | The run ends `failed` with the reason `non_retryable`. This is an expected end, so the run does not go to `dead_letter`, and the answer does not count against the endpoint. |
+| `retry` is `true` or left out | The run is retried as its policy says, and ends `dead_letter` when the attempts are spent. This holds for a `400` too. |
+| No typed error | The status decides, as before. |
+
+The run shows the error in `declared_error` until another attempt fails. The whole document is at most 64 KiB. Strait ignores one it cannot read, and the status decides. A typed error is an answer, so Strait does not call the fallback endpoint after it.
+
+A connected worker sends the same fields in [`declared_error`](/reference/worker-protocol#rules) of its result.
+
 ## Attempts
 
 Set `max_attempts` to control how many attempts a run may make. A trigger can set `max_attempts` for one run. A run keeps the attempt budget it was created with, so editing the job does not change runs that already exist.
 
 <Note>
-A workflow step that sets its own backoff (see below) overrides the job's delays for that step's runs.
+A pipeline step that sets its own backoff (see below) overrides the job's delays for that step's runs.
 </Note>
 
-### Workflow step level
+### Pipeline step level
 
-A workflow step can override retry behavior for that step's runs:
+A pipeline step can override retry behavior for that step's runs:
 
 | Field | Description |
 | :--- | :--- |

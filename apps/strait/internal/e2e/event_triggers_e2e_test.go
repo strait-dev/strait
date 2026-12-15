@@ -9,11 +9,12 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/testutil"
-	"strait/internal/workflow"
 )
 
 func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
@@ -24,8 +25,8 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 
 		projectID := testutil.ID("proj-evt-complete-" + newID())
 
-		// Create a workflow with a wait_for_event step.
-		wf := wfCreateWorkflow(t, srv, projectID, "Event Wait Workflow", "wf-evt-wait-"+newID(), []map[string]any{
+		// Create a pipeline with a wait_for_event step.
+		wf := wfCreatePipeline(t, srv, projectID, "Event Wait Pipeline", "wf-evt-wait-"+newID(), []map[string]any{
 			{
 				"step_ref":           "wait_step",
 				"step_type":          "wait_for_event",
@@ -34,14 +35,14 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 			},
 		})
 
-		// Trigger workflow with payload containing the template variable.
-		triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, map[string]any{
+		// Trigger pipeline with payload containing the template variable.
+		triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, map[string]any{
 			"app_id": "app-e2e-123",
 		}, nil)
 		runID := asString(t, triggered, "id")
 
 		// Verify step run is waiting.
-		stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
+		stepRuns, err := testStore.ListStepRunsByPipelineRun(ctx, runID, 100, nil)
 		require.NoError(t, err)
 
 		waitStep := findStepRunByRef(t, stepRuns, "wait_step")
@@ -51,7 +52,7 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 				Status)
 
 		// Verify event trigger exists via API.
-		getResp := wfDoReq(t, srv, http.MethodGet, "/v1/events/e2e-check:app-e2e-123", "")
+		getResp := wfProjectReq(t, srv, projectID, http.MethodGet, "/v1/events/e2e-check:app-e2e-123", "")
 		require.Equal(t, http.
 			StatusOK,
 			getResp.Code,
@@ -65,14 +66,15 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 			))
 
 		// Send event via API.
-		sendResp := wfDoReq(t, srv, http.MethodPost, "/v1/events/e2e-check:app-e2e-123/send", `{"payload":{"result":"clear"}}`)
+		sendResp := wfProjectReq(t, srv, projectID, http.MethodPost, "/v1/events/e2e-check:app-e2e-123/send", `{"payload":{"result":"clear"}}`)
 		require.Equal(t, http.
 			StatusOK,
 			sendResp.Code,
 		)
+		deliverEvents(t)
 
 		// Verify step completed with event payload.
-		stepRuns, err = testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
+		stepRuns, err = testStore.ListStepRunsByPipelineRun(ctx, runID, 100, nil)
 		require.NoError(t, err)
 
 		waitStep = findStepRunByRef(t, stepRuns, "wait_step")
@@ -92,8 +94,8 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 			output["result"],
 		)
 
-		// Verify workflow completed.
-		run, err := testStore.GetWorkflowRun(ctx, runID)
+		// Verify pipeline completed.
+		run, err := testStore.GetPipelineRun(ctx, runID)
 		require.NoError(t, err)
 		require.Equal(t, domain.
 			WfStatusCompleted,
@@ -101,7 +103,7 @@ func TestE2E_WaitForEventStep_CompletesViaAPI(t *testing.T) {
 			run.Status)
 
 		// Verify event trigger is now received.
-		getResp2 := wfDoReq(t, srv, http.MethodGet, "/v1/events/e2e-check:app-e2e-123", "")
+		getResp2 := wfProjectReq(t, srv, projectID, http.MethodGet, "/v1/events/e2e-check:app-e2e-123", "")
 		require.Equal(t, http.
 			StatusOK,
 			getResp2.Code,
@@ -124,7 +126,7 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 
 		projectID := testutil.ID("proj-evt-timeout-" + newID())
 
-		wf := wfCreateWorkflow(t, srv, projectID, "Event Timeout Workflow", "wf-evt-timeout-"+newID(), []map[string]any{
+		wf := wfCreatePipeline(t, srv, projectID, "Event Timeout Pipeline", "wf-evt-timeout-"+newID(), []map[string]any{
 			{
 				"step_ref":           "wait_step",
 				"step_type":          "wait_for_event",
@@ -133,11 +135,11 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 			},
 		})
 
-		triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, nil, nil)
+		triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
 		runID := asString(t, triggered, "id")
 
 		// Verify step is waiting.
-		stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
+		stepRuns, err := testStore.ListStepRunsByPipelineRun(ctx, runID, 100, nil)
 		require.NoError(t, err)
 
 		waitStep := findStepRunByRef(t, stepRuns, "wait_step")
@@ -155,8 +157,8 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 
 		expireWait(t, waitStep.ID)
 
-		engine := workflow.NewWorkflowEngine(testStore, testQueue, slog.Default())
-		fireDueTimers(t, workflow.NewStepCallback(testStore, engine, slog.Default()))
+		engine := pipelines.NewPipelineEngine(testStore, testQueue, slog.Default())
+		fireDueTimers(t, pipelines.NewStepCallback(testStore, engine, slog.Default()))
 
 		// Verify trigger timed out.
 		updatedTrigger, err := testStore.GetEventTriggerByStepRunID(ctx, waitStep.ID)
@@ -172,7 +174,7 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 		)
 
 		// Verify step failed.
-		stepRuns, err = testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
+		stepRuns, err = testStore.ListStepRunsByPipelineRun(ctx, runID, 100, nil)
 		require.NoError(t, err)
 
 		waitStep = findStepRunByRef(t, stepRuns, "wait_step")
@@ -181,8 +183,8 @@ func TestE2E_WaitForEventStep_TimeoutViaReaper(t *testing.T) {
 			waitStep.
 				Status)
 
-		// Verify workflow failed.
-		run, err := testStore.GetWorkflowRun(ctx, runID)
+		// Verify pipeline failed.
+		run, err := testStore.GetPipelineRun(ctx, runID)
 		require.NoError(t, err)
 		require.Equal(t, domain.
 			WfStatusFailed,
@@ -199,7 +201,7 @@ func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
 	projectID := testutil.ID("proj-evt-chain-" + newID())
 	job := wfCreateJob(t, srv, projectID, "Chain Job", "wf-chain-job-"+newID())
 
-	wf := wfCreateWorkflow(t, srv, projectID, "Chained Workflow", "wf-chain-"+newID(), []map[string]any{
+	wf := wfCreatePipeline(t, srv, projectID, "Chained Pipeline", "wf-chain-"+newID(), []map[string]any{
 		{
 			"step_ref":           "wait_step",
 			"step_type":          "wait_for_event",
@@ -213,11 +215,11 @@ func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
 		},
 	})
 
-	triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, nil, nil)
+	triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
 	runID := asString(t, triggered, "id")
 
 	// Verify wait_step is waiting and job_step is pending.
-	stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
+	stepRuns, err := testStore.ListStepRunsByPipelineRun(ctx, runID, 100, nil)
 	require.NoError(t, err)
 
 	waitStep := findStepRunByRef(t, stepRuns, "wait_step")
@@ -239,14 +241,15 @@ func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
 			nil)
 
 	// Send event.
-	sendResp := wfDoReq(t, srv, http.MethodPost, "/v1/events/"+trigger.EventKey+"/send", `{"payload":{"done":true}}`)
+	sendResp := wfProjectReq(t, srv, projectID, http.MethodPost, "/v1/events/"+trigger.EventKey+"/send", `{"payload":{"done":true}}`)
 	require.Equal(t, http.
 		StatusOK,
 		sendResp.Code,
 	)
+	deliverEvents(t)
 
 	// Verify wait_step completed and job_step was started (running or pending with job_run).
-	stepRuns, err = testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
+	stepRuns, err = testStore.ListStepRunsByPipelineRun(ctx, runID, 100, nil)
 	require.NoError(t, err)
 
 	waitStep = findStepRunByRef(t, stepRuns, "wait_step")
@@ -265,14 +268,14 @@ func TestE2E_WaitForEventStep_ChainedDependencies(t *testing.T) {
 	// job_step should be running (has job_run_id) since its dependency completed.
 }
 
-func TestE2E_SendEvent_AlreadyReceived_Returns409(t *testing.T) {
+func TestE2E_SendEvent_AfterTheWaitEndedChangesNothing(t *testing.T) {
 	mustCleanWf(t)
 	srv := wfSetup(t)
 
 	projectID := testutil.ID("proj-evt-conflict-" + newID())
 	eventKey := "conflict-check:" + newID()
 
-	wf := wfCreateWorkflow(t, srv, projectID, "Conflict Workflow", "wf-conflict-"+newID(), []map[string]any{
+	wf := wfCreatePipeline(t, srv, projectID, "Conflict Pipeline", "wf-conflict-"+newID(), []map[string]any{
 		{
 			"step_ref":           "wait_step",
 			"step_type":          "wait_for_event",
@@ -281,99 +284,22 @@ func TestE2E_SendEvent_AlreadyReceived_Returns409(t *testing.T) {
 		},
 	})
 
-	wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, nil, nil)
+	triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
 
-	// First send succeeds.
-	sendResp1 := wfDoReq(t, srv, http.MethodPost, "/v1/events/"+eventKey+"/send", `{"payload":{"first":true}}`)
-	require.Equal(t, http.
-		StatusOK,
-		sendResp1.
-			Code)
+	for _, payload := range []string{`{"payload":{"first":true}}`, `{"payload":{"second":true}}`} {
+		sent := wfProjectReq(t, srv, projectID, http.MethodPost, "/v1/events/"+eventKey+"/send", payload)
+		require.Equal(t, http.StatusOK, sent.Code, sent.Body.String())
+		deliverEvents(t)
+	}
 
-	// Second send returns 409.
-	sendResp2 := wfDoReq(t, srv, http.MethodPost, "/v1/events/"+eventKey+"/send", `{"payload":{"second":true}}`)
-	require.Equal(t, http.
-		StatusConflict,
-		sendResp2.
-			Code)
+	stepRuns, err := testStore.ListStepRunsByPipelineRun(context.Background(), asString(t, triggered, "id"), 100, nil)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"first":true}`, string(findStepRunByRef(t, stepRuns, "wait_step").Output))
 }
 
-func TestE2E_ApprovalStepWithParallelEventTrigger(t *testing.T) {
-	mustCleanWf(t)
-	srv := wfSetup(t)
-	ctx := context.Background()
-
-	projectID := testutil.ID("proj-evt-approval-" + newID())
-
-	wf := wfCreateWorkflow(t, srv, projectID, "Approval Workflow", "wf-approval-"+newID(), []map[string]any{
-		{
-			"step_ref":              "approve_step",
-			"step_type":             "approval",
-			"approval_approvers":    []string{"test:e2e-actor"},
-			"approval_timeout_secs": 3600,
-		},
-	})
-
-	triggered := wfTriggerWorkflow(t, srv, asString(t, wf, "id"), projectID, nil, nil)
-	runID := asString(t, triggered, "id")
-
-	// Verify step is waiting.
-	stepRuns, err := testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
-	require.NoError(t, err)
-
-	approvalStep := findStepRunByRef(t, stepRuns, "approve_step")
-	require.Equal(t, domain.
-		StepWaiting,
-		approvalStep.
-			Status)
-
-	// Check for parallel event trigger (non-fatal if not created, but should exist).
-	trigger, err := testStore.GetEventTriggerByStepRunID(ctx, approvalStep.ID)
-	require.NoError(t, err)
-
-	if trigger == nil {
-		t.Log("no parallel event trigger found for approval step (non-fatal creation)")
-	} else if trigger.Status != domain.EventTriggerStatusWaiting {
-		require.Failf(t, "test failure",
-
-			"expected trigger status waiting, got %s", trigger.Status)
-	}
-
-	// Approve the step.
-	approveResp := wfDoReq(t, srv, http.MethodPost, "/v1/workflow-runs/"+runID+"/steps/approve_step/approve", `{"approver":"admin@example.com"}`)
-	require.Equal(t, http.
-		StatusOK,
-		approveResp.
-			Code)
-
-	// Verify step completed.
-	stepRuns, err = testStore.ListStepRunsByWorkflowRun(ctx, runID, 100, nil)
-	require.NoError(t, err)
-
-	approvalStep = findStepRunByRef(t, stepRuns, "approve_step")
-	require.Equal(t, domain.
-		StepCompleted,
-		approvalStep.
-			Status)
-
-	// Verify workflow completed.
-	run, err := testStore.GetWorkflowRun(ctx, runID)
-	require.NoError(t, err)
-	require.Equal(t, domain.
-		WfStatusCompleted,
-
-		run.Status)
-
-	// If trigger existed, verify it's now received.
-	if trigger != nil {
-		updatedTrigger, getErr := testStore.GetEventTriggerByStepRunID(ctx, approvalStep.ID)
-		if getErr == nil && updatedTrigger != nil {
-			require.Equal(t, domain.
-				EventTriggerStatusReceived,
-
-				updatedTrigger.
-					Status,
-			)
-		}
-	}
+// deliverEvents fires the timers that are due, as the timer leader does after a send.
+func deliverEvents(t *testing.T) {
+	t.Helper()
+	engine := pipelines.NewPipelineEngine(testStore, testQueue, slog.Default())
+	fireDueTimers(t, pipelines.NewStepCallback(testStore, engine, slog.Default()))
 }

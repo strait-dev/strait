@@ -155,6 +155,19 @@ func (b *bulkTriggerState) loadExistingRuns() error {
 	if b.payloadMatches, err = b.server.recentRunsByPayloads(b.ctx, scope, b.job.ID, payloads, since); err != nil {
 		return internalError("failed to evaluate payload deduplication", err)
 	}
+	for i := range b.items {
+		large := largePayloadOf(b.ctx, i)
+		if large == nil {
+			continue
+		}
+		run, err := b.server.findRecentRunByPayloadHash(b.ctx, b.job, large.hash, since)
+		if err != nil {
+			return internalError("failed to evaluate payload deduplication", err)
+		}
+		if run != nil {
+			b.payloadMatches[i].Run = &store.RunRef{ID: run.ID, State: run.Status}
+		}
+	}
 	return nil
 }
 
@@ -183,6 +196,7 @@ func (b *bulkTriggerState) admitItem(itemIdx int, item *bulkItem) (bulkItemAnswe
 		payload:        item.payload,
 		idempotencyKey: item.idempotencyKey,
 		projectQuota:   b.projectQuota,
+		large:          largePayloadOf(b.ctx, itemIdx),
 	})
 	if err != nil {
 		return bulkItemAnswer{}, err

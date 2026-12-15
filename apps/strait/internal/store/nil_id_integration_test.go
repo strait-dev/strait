@@ -62,7 +62,7 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		{"GetJobVersionByVersionID", store.ErrJobVersionNotFound, func() (any, error) { return q.GetJobVersionByVersionID(ctx, p, job.ID, nilID) }},
 		{"GetKnownActor", store.ErrKnownActorNotFound, func() (any, error) { return q.GetKnownActor(ctx, nilID) }},
 		{"GetLatestJobCanary", store.ErrCanaryNotFound, func() (any, error) { return q.GetLatestJobCanary(ctx, p, nilID) }},
-		{"GetLatestWorkflowCanary", store.ErrCanaryNotFound, func() (any, error) { return q.GetLatestWorkflowCanary(ctx, p, nilID) }},
+		{"GetLatestPipelineCanary", store.ErrCanaryNotFound, func() (any, error) { return q.GetLatestPipelineCanary(ctx, p, nilID) }},
 		{"GetLogDrainScoped", store.ErrLogDrainNotFound, func() (any, error) { return q.GetLogDrainScoped(ctx, p, nilID) }},
 		{"GetNotificationChannel", store.ErrNotificationChannelNotFound, func() (any, error) { return q.GetNotificationChannel(ctx, nilID, project) }},
 		{"GetProjectRole", store.ErrRoleNotFound, func() (any, error) { return q.GetProjectRole(ctx, p, nilID) }},
@@ -74,8 +74,8 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		{"GetRunStatus", store.ErrRunNotFound, func() (any, error) { return q.GetRunStatus(ctx, nilID) }},
 		{"GetRunTokenState", store.ErrRunNotFound, func() (any, error) { return q.GetRunTokenState(ctx, nilID) }},
 		{"GetRunWithCacheVersion", store.ErrRunNotFound, func() (any, error) { run, _, err := q.GetRunWithCacheVersion(ctx, nilID); return run, err }},
-		{"GetStepRunByWorkflowRunAndRef", store.ErrWorkflowStepRunNotFound, func() (any, error) { return q.GetStepRunByWorkflowRunAndRef(ctx, nilID, "a") }},
-		{"GetStepRunByWorkflowRunAndRefScoped", store.ErrWorkflowStepRunNotFound, func() (any, error) { return q.GetStepRunByWorkflowRunAndRefScoped(ctx, p, nilID, "a") }},
+		{"GetStepRunByPipelineRunAndRef", store.ErrPipelineStepRunNotFound, func() (any, error) { return q.GetStepRunByPipelineRunAndRef(ctx, nilID, "a") }},
+		{"GetStepRunByPipelineRunAndRefScoped", store.ErrPipelineStepRunNotFound, func() (any, error) { return q.GetStepRunByPipelineRunAndRefScoped(ctx, p, nilID, "a") }},
 		{"GetWebhookDeliveryScoped", store.ErrWebhookDeliveryNotFound, func() (any, error) { return q.GetWebhookDeliveryScoped(ctx, p, nilID) }},
 		{"GetWebhookSubscription", store.ErrWebhookSubscriptionNotFound, func() (any, error) { return q.GetWebhookSubscription(ctx, nilID) }},
 		{"GetWebhookSubscriptionScoped", store.ErrWebhookSubscriptionNotFound, func() (any, error) { return q.GetWebhookSubscriptionScoped(ctx, p, nilID) }},
@@ -85,23 +85,20 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		}},
 		{"GetWorkerScoped", store.ErrWorkerNotFound, func() (any, error) { return q.GetWorkerScoped(ctx, p, nilID) }},
 		{"GetWorkerTask", store.ErrWorkerTaskNotFound, func() (any, error) { return q.GetWorkerTask(ctx, nilID) }},
-		{"GetWorkflow", store.ErrWorkflowNotFound, func() (any, error) { return q.GetWorkflow(ctx, nilID) }},
-		{"GetWorkflowRun", store.ErrWorkflowRunNotFound, func() (any, error) { return q.GetWorkflowRun(ctx, nilID) }},
-		{"GetWorkflowRunScoped", store.ErrWorkflowRunNotFound, func() (any, error) { return q.GetWorkflowRunScoped(ctx, p, nilID) }},
-		{"GetWorkflowRunWithCacheVersion", store.ErrWorkflowRunNotFound, func() (any, error) {
-			run, _, err := q.GetWorkflowRunWithCacheVersion(ctx, nilID)
+		{"GetPipeline", store.ErrPipelineNotFound, func() (any, error) { return q.GetPipeline(ctx, nilID) }},
+		{"GetPipelineRun", store.ErrPipelineRunNotFound, func() (any, error) { return q.GetPipelineRun(ctx, nilID) }},
+		{"GetPipelineRunScoped", store.ErrPipelineRunNotFound, func() (any, error) { return q.GetPipelineRunScoped(ctx, p, nilID) }},
+		{"GetPipelineRunWithCacheVersion", store.ErrPipelineRunNotFound, func() (any, error) {
+			run, _, err := q.GetPipelineRunWithCacheVersion(ctx, nilID)
 			return run, err
 		}},
-		{"GetWorkflowScoped", store.ErrWorkflowNotFound, func() (any, error) { return q.GetWorkflowScoped(ctx, p, nilID) }},
-		{"GetWorkflowSnapshot", store.ErrWorkflowSnapshotNotFound, func() (any, error) { return q.GetWorkflowSnapshot(ctx, project, nilID) }},
-		{"GetWorkflowSnapshotScoped", store.ErrWorkflowSnapshotNotFound, func() (any, error) { return q.GetWorkflowSnapshotScoped(ctx, p, nilID) }},
-		{"GetWorkflowStep", store.ErrWorkflowStepNotFound, func() (any, error) { return q.GetWorkflowStep(ctx, nilID) }},
-		{"GetWorkflowStepRun", store.ErrWorkflowStepRunNotFound, func() (any, error) { return q.GetWorkflowStepRun(ctx, nilID) }},
-		{"GetWorkflowStepRunScoped", store.ErrWorkflowStepRunNotFound, func() (any, error) { return q.GetWorkflowStepRunScoped(ctx, p, nilID) }},
-		{"GetWorkflowVersion", store.ErrWorkflowNotFound, func() (any, error) { return q.GetWorkflowVersion(ctx, nilID, 1) }},
-		{"GetWorkflowVersionByVersionID", store.ErrWorkflowVersionNotFound, func() (any, error) { return q.GetWorkflowVersionByVersionID(ctx, nilID, nilID) }},
-		{"GetWorkflowVersionByVersionIDScoped", store.ErrWorkflowVersionNotFound, func() (any, error) { return q.GetWorkflowVersionByVersionIDScoped(ctx, p, nilID, nilID) }},
-		{"GetWorkflowVersionScoped", store.ErrWorkflowNotFound, func() (any, error) { return q.GetWorkflowVersionScoped(ctx, p, nilID, 1) }},
+		{"GetPipelineScoped", store.ErrPipelineNotFound, func() (any, error) { return q.GetPipelineScoped(ctx, p, nilID) }},
+		{"GetPipelineStepRun", store.ErrPipelineStepRunNotFound, func() (any, error) { return q.GetPipelineStepRun(ctx, nilID) }},
+		{"GetPipelineStepRunScoped", store.ErrPipelineStepRunNotFound, func() (any, error) { return q.GetPipelineStepRunScoped(ctx, p, nilID) }},
+		{"GetPipelineVersion", store.ErrPipelineNotFound, func() (any, error) { return q.GetPipelineVersion(ctx, nilID, 1) }},
+		{"GetPipelineVersionByVersionID", store.ErrPipelineVersionNotFound, func() (any, error) { return q.GetPipelineVersionByVersionID(ctx, nilID, nilID) }},
+		{"GetPipelineVersionByVersionIDScoped", store.ErrPipelineVersionNotFound, func() (any, error) { return q.GetPipelineVersionByVersionIDScoped(ctx, p, nilID, nilID) }},
+		{"GetPipelineVersionScoped", store.ErrPipelineNotFound, func() (any, error) { return q.GetPipelineVersionScoped(ctx, p, nilID, 1) }},
 	}
 	for _, tc := range records {
 		t.Run("DOM-012 "+tc.name+" says not found", func(t *testing.T) {
@@ -119,8 +116,6 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		{"FindRecentRunByPayload", func() (any, error) {
 			return q.FindRecentRunByPayload(ctx, nilID, []byte(`{}`), time.Now().Add(-time.Hour))
 		}},
-		{"GetCostGateDefaultAction", func() (any, error) { return q.GetCostGateDefaultAction(ctx, nilID) }},
-		{"GetCostGateDefaultActionScoped", func() (any, error) { return q.GetCostGateDefaultActionScoped(ctx, p, nilID) }},
 		{"GetEventTriggerByJobRunID", func() (any, error) { return q.GetEventTriggerByJobRunID(ctx, nilID) }},
 		{"GetEventTriggerByStepRunID", func() (any, error) { return q.GetEventTriggerByStepRunID(ctx, nilID) }},
 		{"GetEventTriggerByStepRunIDScoped", func() (any, error) { return q.GetEventTriggerByStepRunIDScoped(ctx, p, nilID) }},
@@ -140,8 +135,6 @@ func TestNilIDIsNeverFound(t *testing.T) {
 			assert.False(t, found)
 			return owner, err
 		}},
-		{"GetWorkflowStepApprovalByStepRunID", func() (any, error) { return q.GetWorkflowStepApprovalByStepRunID(ctx, nilID) }},
-		{"GetWorkflowStepApprovalByStepRunIDScoped", func() (any, error) { return q.GetWorkflowStepApprovalByStepRunIDScoped(ctx, p, nilID) }},
 	}
 	for _, tc := range optional {
 		t.Run("DOM-012 "+tc.name+" has nothing", func(t *testing.T) {

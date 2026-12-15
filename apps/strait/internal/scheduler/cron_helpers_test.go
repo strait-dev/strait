@@ -52,9 +52,9 @@ func (cs *CronScheduler) fireJobSlot(ctx context.Context, job domain.Job, fire c
 	cs.reportJobFires(ctx, []*cronJobFire{f})
 }
 
-// triggerWorkflow decides the due time of one workflow.
-func (cs *CronScheduler) triggerWorkflow(ctx context.Context, workflow domain.Workflow) {
-	cs.startCronWorkflowRun(ctx, workflow, slotAt(workflow.Cron, workflow.CronTimezone, cs.now()), cs.now())
+// triggerPipeline decides the due time of one pipeline.
+func (cs *CronScheduler) triggerPipeline(ctx context.Context, pipeline domain.Pipeline) {
+	cs.startCronPipelineRun(ctx, pipeline, slotAt(pipeline.Cron, pipeline.CronTimezone, cs.now()), cs.now())
 }
 
 func fixedClock(at time.Time) func() time.Time {

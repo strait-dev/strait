@@ -476,19 +476,19 @@ func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 	require.Len(t, tagCosts, 1)
 	assert.Equal(t, int64(1000), tagCosts[0].TotalCost)
 
-	stepDurations, err := s.GetWorkflowStepDurations(context.Background(), "proj-1", "workflow-1", from, to)
+	stepDurations, err := s.GetPipelineStepDurations(context.Background(), "proj-1", "pipeline-1", from, to)
 	require.NoError(t, err)
 	require.Len(t, stepDurations, 1)
 	assert.Equal(t, "send-email", stepDurations[0].StepRef)
 
-	completions, err := s.GetWorkflowCompletionRates(context.Background(), "proj-1", from, to, "day")
+	completions, err := s.GetPipelineCompletionRates(context.Background(), "proj-1", from, to, "day")
 	require.NoError(t, err)
 	require.Len(t, completions, 1)
 	assert.Equal(t, 8, completions[0].Completed)
 
-	workflowSummary, err := s.GetWorkflowSummary(context.Background(), "proj-1", from, to)
+	pipelineSummary, err := s.GetPipelineSummary(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
-	assert.Equal(t, 10, workflowSummary.Total)
+	assert.Equal(t, 10, pipelineSummary.Total)
 
 	webhookStats, err := s.GetWebhookDeliveryStats(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)

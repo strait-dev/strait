@@ -343,7 +343,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	}
 
 	// The row says which claim of the run the worker answers, for whoever applies a late answer.
-	call := callOf(run, job, key, time.Now())
+	call := callOf(ctx, run, job, key, time.Now())
 	// Insert worker_tasks record so the reaper can pick it up if the
 	// worker disconnects without reporting a result.
 	attempt := run.Attempt
@@ -619,7 +619,7 @@ const (
 )
 
 // assignmentTimeoutSecs is how long the server waits for this attempt, in the whole seconds the
-// protocol carries: the workflow step's timeout or else the job's, cut short by what is left of
+// protocol carries: the pipeline step's timeout or else the job's, cut short by what is left of
 // the run timeout. It is rounded up and is never zero.
 func assignmentTimeoutSecs(run *domain.JobRun, job *domain.Job, now time.Time) int32 {
 	timeout := time.Duration(cmp.Or(run.TimeoutSecsOverride, job.TimeoutSecs)) * time.Second

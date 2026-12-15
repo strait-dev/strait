@@ -1,15 +1,15 @@
 # bundle
 
-The portable form of a project's configuration: jobs, workflows, environments and webhook
+The portable form of a project's configuration: jobs, pipelines, environments and webhook
 subscriptions as one versioned YAML document, with a diff against what a target project already has. It is
 a library for configuration as code. No route or loop calls it in the server today; it is built and
 tested so the export and import routes can wrap it.
 
 ## Interface
 
-- `Bundle`, `Resources`, `JobSpec`, `WorkflowSpec`, `WorkflowStepSpec`, `EnvironmentSpec`,
+- `Bundle`, `Resources`, `JobSpec`, `PipelineSpec`, `PipelineStepSpec`, `EnvironmentSpec`,
   `WebhookSubscriptionSpec`: the document, with `Version` (`"1"`).
-- `Export(ExportInput)` and `ExportBundle(...)`: build a bundle from stored rows. A workflow step whose
+- `Export(ExportInput)` and `ExportBundle(...)`: build a bundle from stored rows. A pipeline step whose
   job has no slug fails with `MissingJobSlugError`.
 - `MarshalYAML(*Bundle)` and `UnmarshalYAML([]byte)`.
 - `ComputeDiff` and `ComputeDiffWithSubscriptions`: one `DiffEntry` per resource with an action

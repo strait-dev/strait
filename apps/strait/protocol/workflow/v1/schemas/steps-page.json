@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/steps-page.json",
+  "title": "A page of a journal: GET /sdk/v1/runs/{run_id}/steps",
+  "type": "object",
+  "required": ["steps"],
+  "properties": {
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "definitions.json#/$defs/journalStep"
+      }
+    },
+    "next": {
+      "$ref": "definitions.json#/$defs/key"
+    },
+    "seen": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "more": {
+      "type": "boolean"
+    }
+  }
+}

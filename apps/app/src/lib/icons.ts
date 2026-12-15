@@ -32,6 +32,7 @@ import {
   Coins01Icon,
   Copy01Icon,
   Delete02Icon,
+  Download01Icon,
   File01Icon,
   GitBranchIcon,
   Globe02Icon,
@@ -60,7 +61,7 @@ import {
 // Navigation / layout
 export const DashboardIcon = Home07Icon;
 export const BriefcaseIcon = Briefcase01Icon;
-export const WorkflowIcon = GitBranchIcon;
+export const PipelineIcon = GitBranchIcon;
 
 // Actions
 export const PlayActionIcon = PlayIcon;
@@ -126,3 +127,4 @@ export const LinkSquareIcon = _LinkSquare01Icon;
 export const SparklesIcon = _SparklesIcon;
 export const UnfoldMoreIcon = _UnfoldMoreIcon;
 export const UsersAltIcon = UserMultipleIcon;
+export const DownloadIcon = Download01Icon;

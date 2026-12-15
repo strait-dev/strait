@@ -25,6 +25,7 @@ const selectRunEvents = `
 // $1 to $5 are the events as arrays; `held` binds from $6, the run. It returns the time the rows
 // carry and how many events were kept, and no row when `held` selects no run.
 func timelineEventsSQL(held string) string {
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	return `
 		WITH held AS (
 			SELECT r.id FROM runs r WHERE ` + held + ` FOR NO KEY UPDATE

@@ -11,24 +11,24 @@ import (
 	"strait/internal/store"
 )
 
-func TestReplayOrderSortsByWorkflowAndKeepsMissingSlots(t *testing.T) {
+func TestReplayOrderSortsByPipelineAndKeepsMissingSlots(t *testing.T) {
 	t.Parallel()
 
-	workflows := map[string]string{
-		"run-a":  "wf-2",
-		"run-b":  "wf-1",
-		"run-b2": "wf-1",
-		"run-c":  "wf-2",
+	pipelines := map[string]string{
+		"run-a":  "pip-2",
+		"run-b":  "pip-1",
+		"run-b2": "pip-1",
+		"run-c":  "pip-2",
 	}
 	ms := &APIStoreMock{
-		GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-			workflowID, ok := workflows[id]
+		GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			pipelineID, ok := pipelines[id]
 			if !ok {
-				return nil, store.ErrWorkflowRunNotFound
+				return nil, store.ErrPipelineRunNotFound
 			}
-			return &domain.WorkflowRun{
-				ID: id, ProjectID: "project-1", WorkflowID: workflowID,
-				WorkflowVersion: 1, Status: domain.WfStatusFailed,
+			return &domain.PipelineRun{
+				ID: id, ProjectID: "project-1", PipelineID: pipelineID,
+				PipelineVersion: 1, Status: domain.WfStatusFailed,
 			}, nil
 		},
 	}
@@ -46,13 +46,4 @@ func TestReplayOrderSortsByWorkflowAndKeepsMissingSlots(t *testing.T) {
 	assert.Equal(t, "run-b2", runs[4].ID)
 	assert.Equal(t, "run-c", runs[2].ID)
 	assert.Equal(t, "run-a", runs[3].ID)
-	assert.Same(t, runs[3], runs[5], "a duplicate id names the same loaded run")
-}
-
-func TestBulkReplayRetryErrorKeepsLimitAndDisabledConflicts(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, 409, answerOf(replayRetryError(domain.WorkflowRunLimitReached("wf-1", 2))).status)
-	assert.Equal(t, 409, answerOf(replayRetryError(domain.ErrWorkflowDisabled)).status)
-	assert.Equal(t, 500, answerOf(replayRetryError(assert.AnError)).status)
 }

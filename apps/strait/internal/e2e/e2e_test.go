@@ -1369,7 +1369,7 @@ func TestE2E_RolesLifecycle(t *testing.T) {
 			Code)
 }
 
-func TestE2E_TagFilteringWorkflows(t *testing.T) {
+func TestE2E_TagFilteringPipelines(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-wf-tags-e2e-" + newID())
@@ -1377,21 +1377,21 @@ func TestE2E_TagFilteringWorkflows(t *testing.T) {
 	slug2 := "wf-tagged-2-" + newID()
 
 	body1 := fmt.Sprintf(`{"project_id":"%s","name":"WF Tagged 1","slug":"%s","enabled":true,"tags":{"team":"core","env":"prod"}}`, projectID, slug1)
-	w1 := doRequest(t, http.MethodPost, "/v1/workflows/", body1)
+	w1 := doRequest(t, http.MethodPost, "/v1/pipelines/", body1)
 	require.Equal(t, http.
 		StatusCreated,
 		w1.Code,
 	)
 
 	body2 := fmt.Sprintf(`{"project_id":"%s","name":"WF Tagged 2","slug":"%s","enabled":true,"tags":{"team":"ops"}}`, projectID, slug2)
-	w2 := doRequest(t, http.MethodPost, "/v1/workflows/", body2)
+	w2 := doRequest(t, http.MethodPost, "/v1/pipelines/", body2)
 	require.Equal(t, http.
 		StatusCreated,
 		w2.Code,
 	)
 
 	// Filter by team=core.
-	fw := doRequest(t, http.MethodGet, "/v1/workflows/?tag_key=team&tag_value=core", "", projectID)
+	fw := doRequest(t, http.MethodGet, "/v1/pipelines/?tag_key=team&tag_value=core", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		fw.Code)

@@ -24,14 +24,14 @@ import (
 
 // Mock publisher for worker tests.
 
-// Mock workflow callback.
+// Mock pipeline callback.
 
-type mockWorkflowCallback struct {
+type mockPipelineCallback struct {
 	onTerminalFn func(ctx context.Context, run *domain.JobRun) error
 	calls        atomic.Int32
 }
 
-func (m *mockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
+func (m *mockPipelineCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
 	m.calls.Add(1)
 	if m.onTerminalFn != nil {
 		return m.onTerminalFn(ctx, run)
@@ -39,29 +39,29 @@ func (m *mockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain
 	return nil
 }
 
-// notifyWorkflowCallback tests.
+// notifyPipelineCallback tests.
 
-func TestNotifyWorkflowCallback_NilCallback(t *testing.T) {
+func TestNotifyPipelineCallback_NilCallback(t *testing.T) {
 	t.Parallel()
-	e := &Executor{workflowCallback: nil}
+	e := &Executor{pipelineCallback: nil}
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1"}
 	// Should not panic.
-	e.notifyWorkflowCallback(context.Background(), run)
+	e.notifyPipelineCallback(context.Background(), run)
 }
 
-func TestNotifyWorkflowCallback_Success(t *testing.T) {
+func TestNotifyPipelineCallback_Success(t *testing.T) {
 	t.Parallel()
 	var capturedRunID string
-	cb := &mockWorkflowCallback{
+	cb := &mockPipelineCallback{
 		onTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 			capturedRunID = run.ID
 			return nil
 		},
 	}
-	e := &Executor{workflowCallback: cb, logger: noopLogger()}
+	e := &Executor{pipelineCallback: cb, logger: noopLogger()}
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-99", JobID: "job-1"}
 
-	e.notifyWorkflowCallback(context.Background(), run)
+	e.notifyPipelineCallback(context.Background(), run)
 	require.NoError(t, e.callbackWG.Wait(context.Background()))
 	require.EqualValues(t, 1, cb.calls.Load())
 	require.Equal(t,
@@ -69,30 +69,30 @@ func TestNotifyWorkflowCallback_Success(t *testing.T) {
 	)
 }
 
-func TestNotifyWorkflowCallback_Error(t *testing.T) {
+func TestNotifyPipelineCallback_Error(t *testing.T) {
 	t.Parallel()
-	cb := &mockWorkflowCallback{
+	cb := &mockPipelineCallback{
 		onTerminalFn: func(_ context.Context, _ *domain.JobRun) error {
 			return errors.New("callback failed")
 		},
 	}
-	e := &Executor{workflowCallback: cb, logger: noopLogger()}
+	e := &Executor{pipelineCallback: cb, logger: noopLogger()}
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1"}
 
 	// Should not panic, should log error.
-	e.notifyWorkflowCallback(context.Background(), run)
+	e.notifyPipelineCallback(context.Background(), run)
 	require.NoError(t, e.callbackWG.Wait(context.Background()))
 	require.EqualValues(t, 1, cb.calls.Load())
 }
 
 // resolveExecutionPolicy tests.
 
-func TestResolveExecutionPolicy_NoWorkflowStep(t *testing.T) {
+func TestResolveExecutionPolicy_NoPipelineStep(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: ""}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: ""}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -109,31 +109,31 @@ func TestResolveExecutionPolicy_NoWorkflowStep(t *testing.T) {
 func TestResolveExecutionPolicy_StepRunNotFound(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
 			return nil, nil
 		},
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-missing"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-missing"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
 	require.ErrorIs(t,
 		err, orcstore.
-			ErrWorkflowStepRunNotFound)
+			ErrPipelineStepRunNotFound)
 }
 
 func TestResolveExecutionPolicy_StepRunError(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
 			return nil, errors.New("db error")
 		},
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -141,19 +141,19 @@ func TestResolveExecutionPolicy_StepRunError(t *testing.T) {
 		err)
 }
 
-func TestResolveExecutionPolicy_WorkflowRunNotFound(t *testing.T) {
+func TestResolveExecutionPolicy_PipelineRunNotFound(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "wsr-1", WorkflowRunID: "wr-missing", StepRef: "step-a"}, nil
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "wsr-1", PipelineRunID: "wr-missing", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
 			return nil, nil
 		},
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -162,19 +162,19 @@ func TestResolveExecutionPolicy_WorkflowRunNotFound(t *testing.T) {
 	require.Equal(t, 3, got.maxAttempts)
 }
 
-func TestResolveExecutionPolicy_WorkflowRunError(t *testing.T) {
+func TestResolveExecutionPolicy_PipelineRunError(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "wsr-1", WorkflowRunID: "wr-1", StepRef: "step-a"}, nil
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "wsr-1", PipelineRunID: "wr-1", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
 			return nil, errors.New("db error")
 		},
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -185,14 +185,14 @@ func TestResolveExecutionPolicy_WorkflowRunError(t *testing.T) {
 func TestResolveExecutionPolicy_OverridesFromStep(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "wsr-1", WorkflowRunID: "wr-1", StepRef: "step-a"}, nil
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "wsr-1", PipelineRunID: "wr-1", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 2}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", PipelineID: "wf-1", PipelineVersion: 2}, nil
 		},
-		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{
+		listStepsByPipelineVerFn: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
+			return []domain.PipelineStep{
 				{
 					StepRef:               "step-other",
 					RetryMaxAttempts:      10,
@@ -214,13 +214,11 @@ func TestResolveExecutionPolicy_OverridesFromStep(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{
-		maxAttempts:      3,
-		timeoutSecs:      30,
-		retryBackoff:     domain.RetryBackoffExponential,
-		retryInitialSecs: 1,
-		retryMaxSecs:     3600,
+		maxAttempts: 3,
+		timeoutSecs: 30,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 1, MaxDelaySecs: 3600},
 	}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -228,25 +226,23 @@ func TestResolveExecutionPolicy_OverridesFromStep(t *testing.T) {
 		t, err)
 
 	testutil.AssertEqual(t, got, executionPolicy{
-		maxAttempts:      7,
-		timeoutSecs:      90,
-		retryBackoff:     domain.RetryBackoffFixed,
-		retryInitialSecs: 10,
-		retryMaxSecs:     300,
+		maxAttempts: 7,
+		timeoutSecs: 90,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffFixed, InitialDelaySecs: 10, MaxDelaySecs: 300},
 	}, cmp.AllowUnexported(executionPolicy{}))
 }
 
 func TestResolveExecutionPolicy_StepNotFoundInList(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "wsr-1", WorkflowRunID: "wr-1", StepRef: "step-missing"}, nil
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "wsr-1", PipelineRunID: "wr-1", StepRef: "step-missing"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", PipelineID: "wf-1", PipelineVersion: 1}, nil
 		},
-		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{
+		listStepsByPipelineVerFn: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
+			return []domain.PipelineStep{
 				{StepRef: "step-a", RetryMaxAttempts: 10},
 				{StepRef: "step-b", RetryMaxAttempts: 5},
 			}, nil
@@ -254,7 +250,7 @@ func TestResolveExecutionPolicy_StepNotFoundInList(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -268,19 +264,19 @@ func TestResolveExecutionPolicy_StepNotFoundInList(t *testing.T) {
 func TestResolveExecutionPolicy_ListStepsError(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "wsr-1", WorkflowRunID: "wr-1", StepRef: "step-a"}, nil
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "wsr-1", PipelineRunID: "wr-1", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", PipelineID: "wf-1", PipelineVersion: 1}, nil
 		},
-		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
+		listStepsByPipelineVerFn: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
 			return nil, errors.New("db error")
 		},
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{maxAttempts: 3, timeoutSecs: 30}
 
 	_, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -291,14 +287,14 @@ func TestResolveExecutionPolicy_ListStepsError(t *testing.T) {
 func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 	t.Parallel()
 	ms := &mockExecutorStore{
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "wsr-1", WorkflowRunID: "wr-1", StepRef: "step-a"}, nil
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "wsr-1", PipelineRunID: "wr-1", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", PipelineID: "wf-1", PipelineVersion: 1}, nil
 		},
-		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{
+		listStepsByPipelineVerFn: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
+			return []domain.PipelineStep{
 				{
 					StepRef:          "step-a",
 					RetryMaxAttempts: 5,
@@ -309,13 +305,11 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 	}
 	e := &Executor{store: ms, logger: noopLogger()}
 
-	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", WorkflowStepRunID: "wsr-1"}
+	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", PipelineStepRunID: "wsr-1"}
 	fallback := executionPolicy{
-		maxAttempts:      3,
-		timeoutSecs:      60,
-		retryBackoff:     domain.RetryBackoffExponential,
-		retryInitialSecs: 2,
-		retryMaxSecs:     1800,
+		maxAttempts: 3,
+		timeoutSecs: 60,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 2, MaxDelaySecs: 1800},
 	}
 
 	got, err := e.resolveExecutionPolicy(context.Background(), run, fallback)
@@ -323,11 +317,9 @@ func TestResolveExecutionPolicy_PartialOverrides(t *testing.T) {
 		t, err)
 
 	testutil.AssertEqual(t, got, executionPolicy{
-		maxAttempts:      5,
-		timeoutSecs:      60,
-		retryBackoff:     domain.RetryBackoffExponential,
-		retryInitialSecs: 2,
-		retryMaxSecs:     1800,
+		maxAttempts: 5,
+		timeoutSecs: 60,
+		retry:       domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 2, MaxDelaySecs: 1800},
 	}, cmp.AllowUnexported(executionPolicy{}))
 }
 
@@ -449,7 +441,7 @@ func TestDispatchToEndpoint_InvalidURL(t *testing.T) {
 		err)
 }
 
-// handleSuccess through execute, with the workflow callback.
+// handleSuccess through execute, with the pipeline callback.
 
 func TestExecutor_HandleSuccess_CallsBack(t *testing.T) {
 	t.Parallel()
@@ -459,7 +451,7 @@ func TestExecutor_HandleSuccess_CallsBack(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cb := &mockWorkflowCallback{}
+	cb := &mockPipelineCallback{}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -478,7 +470,7 @@ func TestExecutor_HandleSuccess_CallsBack(t *testing.T) {
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        srv.Client(),
-		WorkflowCallback:  cb,
+		PipelineCallback:  cb,
 	})
 
 	run := testRun(1)
@@ -500,7 +492,7 @@ func TestExecutor_HandleSuccess_CallsBack(t *testing.T) {
 		found)
 }
 
-// handleFailure with the workflow callback.
+// handleFailure with the pipeline callback.
 
 func TestExecutor_HandleFailure_CallsBack(t *testing.T) {
 	t.Parallel()
@@ -510,7 +502,7 @@ func TestExecutor_HandleFailure_CallsBack(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cb := &mockWorkflowCallback{}
+	cb := &mockPipelineCallback{}
 
 	ms := &mockExecutorStore{
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
@@ -529,7 +521,7 @@ func TestExecutor_HandleFailure_CallsBack(t *testing.T) {
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        srv.Client(),
-		WorkflowCallback:  cb,
+		PipelineCallback:  cb,
 	})
 
 	run := testRun(1)
@@ -551,9 +543,9 @@ func TestExecutor_HandleFailure_CallsBack(t *testing.T) {
 		found)
 }
 
-// Workflow step run → execution policy override through execute.
+// Pipeline step run → execution policy override through execute.
 
-func TestExecutor_Execute_WithWorkflowPolicyOverride(t *testing.T) {
+func TestExecutor_Execute_WithPipelinePolicyOverride(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -565,14 +557,14 @@ func TestExecutor_Execute_WithWorkflowPolicyOverride(t *testing.T) {
 		getJobFn: func(_ context.Context, _ string) (*domain.Job, error) {
 			return testJob(srv.URL, 3, 30), nil
 		},
-		getWorkflowStepRunFn: func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-			return &domain.WorkflowStepRun{ID: "wsr-1", WorkflowRunID: "wr-1", StepRef: "step-a"}, nil
+		getPipelineStepRunFn: func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+			return &domain.PipelineStepRun{ID: "wsr-1", PipelineRunID: "wr-1", StepRef: "step-a"}, nil
 		},
-		getWorkflowRunFn: func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-			return &domain.WorkflowRun{ID: "wr-1", WorkflowID: "wf-1", WorkflowVersion: 1}, nil
+		getPipelineRunFn: func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ID: "wr-1", PipelineID: "wf-1", PipelineVersion: 1}, nil
 		},
-		listStepsByWorkflowVerFn: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{
+		listStepsByPipelineVerFn: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
+			return []domain.PipelineStep{
 				{
 					StepRef:             "step-a",
 					RetryMaxAttempts:    10,
@@ -596,7 +588,7 @@ func TestExecutor_Execute_WithWorkflowPolicyOverride(t *testing.T) {
 	})
 
 	run := testRun(1)
-	run.WorkflowStepRunID = "wsr-1"
+	run.PipelineStepRunID = "wsr-1"
 	exec.execute(context.Background(), run)
 
 	updates := ms.statusUpdates()

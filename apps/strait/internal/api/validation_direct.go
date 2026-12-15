@@ -64,10 +64,10 @@ const (
 // Allowed values of the request enums, matching their validate tags.
 var (
 	allowedEventSourceSignatureAlgorithms = []string{"hmac-sha256", "stripe-v1", "github-sha256"}
-	allowedEventSubscriptionTargetTypes   = []string{fieldJob, fieldWorkflow}
+	allowedEventSubscriptionTargetTypes   = []string{fieldJob, fieldPipeline}
 	allowedRetryStrategies                = []string{"exponential", "linear", "fixed", "custom"}
 	allowedJobVersionPolicies             = []string{"pin"}
-	allowedWorkflowVersionPolicies        = []string{"pin", "latest", "minor"}
+	allowedPipelineVersionPolicies        = []string{"pin", "latest", "minor"}
 	allowedCronOverlapPolicies            = []string{"allow", "skip", "cancel_running"}
 	allowedExecutionModes                 = []string{"http", "worker"}
 )
@@ -349,26 +349,28 @@ func validateSubscribeToEventSourceRequest(req *SubscribeToEventSourceRequest) e
 	return v.err()
 }
 
-// validateCreateWorkflowRequest checks the validate tags on createWorkflowRequest.
-func validateCreateWorkflowRequest(req *createWorkflowRequest) error {
+// validateCreatePipelineRequest checks the validate tags on createPipelineRequest.
+func validateCreatePipelineRequest(req *createPipelineRequest) error {
 	var v requestFieldValidator
 	v.requiredString(fieldProjectID, req.ProjectID)
 	v.requiredStringMax(fieldName, req.Name)
 	v.requiredStringMax(fieldSlug, req.Slug)
 	v.optionalStringMax(fieldDescription, req.Description, validationMaxDescriptionLength)
-	v.optionalStringOneOf(fieldVersionPolicy, req.VersionPolicy, allowedWorkflowVersionPolicies)
+	v.optionalStringOneOf(fieldVersionPolicy, req.VersionPolicy, allowedPipelineVersionPolicies)
+	v.optionalStringOneOf(fieldCronOverlapPolicy, req.CronOverlapPolicy, allowedCronOverlapPolicies)
 	return v.err()
 }
 
-// validateUpdateWorkflowRequest checks the validate tags on updateWorkflowRequest.
-func validateUpdateWorkflowRequest(req *updateWorkflowRequest) error {
+// validateUpdatePipelineRequest checks the validate tags on updatePipelineRequest.
+func validateUpdatePipelineRequest(req *updatePipelineRequest) error {
 	var v requestFieldValidator
-	v.optionalPointerStringOneOf(fieldVersionPolicy, req.VersionPolicy, allowedWorkflowVersionPolicies)
+	v.optionalPointerStringOneOf(fieldVersionPolicy, req.VersionPolicy, allowedPipelineVersionPolicies)
+	v.optionalPointerStringOneOf(fieldCronOverlapPolicy, req.CronOverlapPolicy, allowedCronOverlapPolicies)
 	return v.err()
 }
 
-// validateDryRunWorkflowRequest checks the validate tags on dryRunWorkflowRequest.
-func validateDryRunWorkflowRequest(req *dryRunWorkflowRequest) error {
+// validateDryRunPipelineRequest checks the validate tags on dryRunPipelineRequest.
+func validateDryRunPipelineRequest(req *dryRunPipelineRequest) error {
 	var v requestFieldValidator
 	v.requiredSlice(fieldSteps, req.Steps == nil)
 	return v.err()
@@ -377,7 +379,7 @@ func validateDryRunWorkflowRequest(req *dryRunWorkflowRequest) error {
 // validateCreateCanaryDeploymentRequest checks the validate tags on CreateCanaryDeploymentRequest.
 func validateCreateCanaryDeploymentRequest(req *CreateCanaryDeploymentRequest) error {
 	var v requestFieldValidator
-	v.requiredString(fieldWorkflowID, req.WorkflowID)
+	v.requiredString(fieldPipelineID, req.PipelineID)
 	v.requiredIntMin(fieldSourceVersion, req.SourceVersion, validationMinPositive)
 	v.requiredIntMin(fieldTargetVersion, req.TargetVersion, validationMinPositive)
 	v.intRange(fieldTrafficPct, req.TrafficPct, 0, validationMaxTrafficPct)

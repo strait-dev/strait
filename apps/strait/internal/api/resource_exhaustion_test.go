@@ -18,7 +18,6 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
-	"strait/internal/store"
 	"strait/internal/testutil/tasks"
 )
 
@@ -136,40 +135,6 @@ func TestDoS_MemoryBombPayload(t *testing.T) {
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, req)
 			// We don't care about the status; we only verify no panic.
-		})
-	}
-	wg.Wait()
-}
-
-// TestDoS_EventTriggerFanout sends many concurrent event trigger requests to
-// exercise the send-event path under load.
-func TestDoS_EventTriggerFanout(t *testing.T) {
-	t.Parallel()
-
-	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyFunc: func(_ context.Context, eventKey string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID:        "trigger-fanout",
-				ProjectID: "proj-1",
-				EventKey:  eventKey,
-				Status:    domain.EventTriggerStatusWaiting,
-			}, nil
-		},
-		ReceiveEventAndRequeueRunFunc: func(_ context.Context, _ store.TenantScope, _ string, _ json.RawMessage, _ time.Time, _ string) error {
-			return nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-
-	const concurrency = 50
-	wg := tasks.New(t)
-
-	for i := range concurrency {
-		wg.Go(func() {
-			body := fmt.Sprintf(`{"payload":{"idx":%d}}`, i)
-			req := authedRequest(http.MethodPost, fmt.Sprintf("/v1/events/user.signup.%d/send", i), body)
-			w := httptest.NewRecorder()
-			srv.ServeHTTP(w, req)
 		})
 	}
 	wg.Wait()

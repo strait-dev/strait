@@ -19,7 +19,7 @@ import (
 //
 // A run created while its job's dependencies are unmet waits, never started. The process that ends
 // the dependency's run lists the held runs and queues those whose dependencies are now met, after
-// its commit (workflow.StepCallback.OnJobRunTerminal). That pass is the fast path and is not
+// its commit (pipelines.StepCallback.OnJobRunTerminal). That pass is the fast path and is not
 // enough alone: the process may stop between the commit and the pass, a trigger may read the gate
 // before the dependency ends and insert after the pass has listed, and the pass lists only the
 // oldest 1000 held runs whatever dependency each waits on. This sweep is the repair: one leader

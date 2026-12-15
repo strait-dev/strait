@@ -72,14 +72,15 @@ held it is killed while another one runs, which is how often each process asks f
 | Bound | Singletons |
 |---|---|
 | 1 s | `outbox_relay`, `timers`, `due_runs`, `cron_leader`, `queue_ticker`, `debounce_poller`, `batch_flusher` |
-| 5 s | `reaper`, `chain_relay`, `dependency_release` |
+| 5 s | `reaper`, `dependency_release` |
 | 10 s | `late_worker_results` |
 | 30 s | `pipeline_repair`, `reaper_housekeeping`, `retention_records` |
-| 1 to 15 min | `priority_promoter`, `announce_project_deletes`, `retention_runs`, `sweep_keys`, `slo_evaluator`, `retention_events`, `sweep_engine`, `sweep_buffers`, `anomaly_monitor` |
+| 1 to 15 min | `priority_promoter`, `big_value_sweep`, `announce_project_deletes`, `retention_runs`, `sweep_keys`, `slo_evaluator`, `retention_events`, `sweep_engine`, `sweep_buffers`, `anomaly_monitor` |
 | 1 h | `purge_project`, `purge_connections`, `stats_aggregator` |
 | 24 h | `index_maintainer`, `partition_ensurer`, `partition_reclaimer`, `plan_drift_monitor`, `dlq_age_out` |
 
-`partition_reclaimer` runs only with `PARTITION_RECLAIM_ENABLED`. The ready-run reconciler, the
+`partition_reclaimer` runs only with `PARTITION_RECLAIM_ENABLED`, and `big_value_sweep` only with
+`BLOB_S3_BUCKET`. The ready-run reconciler, the
 canary evaluator and the backpressure sampler take no lock: they run on every engine, and two of
 them at once do no harm.
 

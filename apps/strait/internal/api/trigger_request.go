@@ -17,6 +17,8 @@ type triggerRequestState struct {
 	payloadHash    string
 	idempotencyKey string
 	projectQuota   *store.ProjectQuota
+	// large is set when payload is stored apart from the run.
+	large *largePayload
 }
 
 func (s *Server) prepareTriggerRequest(
@@ -25,13 +27,10 @@ func (s *Server) prepareTriggerRequest(
 	job *domain.Job,
 	req TriggerRequest,
 ) (*triggerRequestState, *rawStatusError, error) {
-	if err := validatePayloadAgainstSchema(req.Payload, job.PayloadSchema); err != nil {
-		return nil, nil, huma.Error400BadRequest("payload validation failed: " + err.Error())
-	}
-
-	payload, payloadHash, err := canonicalizePayload(req.Payload)
+	large := largePayloadOf(ctx, 0)
+	payload, payloadHash, err := readTriggerPayload(req.Payload, job, large)
 	if err != nil {
-		return nil, nil, huma.Error400BadRequest("invalid payload: " + err.Error())
+		return nil, nil, err
 	}
 
 	idempotencyKey, err := triggerIdempotencyKey(input)
@@ -66,5 +65,21 @@ func (s *Server) prepareTriggerRequest(
 		payloadHash:    payloadHash,
 		idempotencyKey: idempotencyKey,
 		projectQuota:   projectQuota,
+		large:          large,
 	}, idempotencyHit, nil
+}
+
+// readTriggerPayload holds a payload to the job's schema and returns it in canonical form with its hash.
+// Both were done for a large payload before it was stored.
+func readTriggerPayload(sent json.RawMessage, job *domain.Job, large *largePayload) (payload json.RawMessage, hash string, err error) {
+	if large != nil {
+		return large.document, large.hash, nil
+	}
+	if err := validatePayloadAgainstSchema(sent, job.PayloadSchema); err != nil {
+		return nil, "", huma.Error400BadRequest("payload validation failed: " + err.Error())
+	}
+	if payload, hash, err = canonicalizePayload(sent); err != nil {
+		return nil, "", huma.Error400BadRequest("invalid payload: " + err.Error())
+	}
+	return payload, hash, nil
 }
