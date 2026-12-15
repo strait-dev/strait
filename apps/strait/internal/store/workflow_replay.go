@@ -1,0 +1,173 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+)
+
+// The replay of a dead letter of a workflow run (specs/workflowversion, rules 8 and P5-D9): a new run of the same
+// workflow, from the start, with the same input, on the version that is current now, linked back by
+// replay_of_run_id. The old run is never written. One replay is made of a dead letter: a request that comes
+// again, because its answer was lost or because two people asked, gets the run the first one made.
+
+// ErrWorkflowNotReplayable refuses the replay of a dead letter whose workflow cannot start a run now: it is
+// disabled, archived, or has no current version.
+var ErrWorkflowNotReplayable = errors.New("the workflow of the run cannot start a run")
+
+// WorkflowReplaySource is what the replay of a dead letter copies into its new run.
+type WorkflowReplaySource struct {
+	RunID, ProjectID, EnvironmentID string
+	WorkflowID                      string
+	// VersionID is the current version of the workflow, which the new run is pinned to.
+	VersionID      string
+	Payload        json.RawMessage
+	PayloadRef     *domain.ValueRef
+	Priority       int
+	ConcurrencyKey string
+	Tags           json.RawMessage
+}
+
+// WorkflowReplay is the run that replays a dead letter.
+type WorkflowReplay struct {
+	RunID, WorkflowID string
+	// Created is false when an earlier request made the run.
+	Created bool
+}
+
+// WorkflowRunCreator creates, in the transaction tx of the replay, the queued run of a workflow that source
+// describes, with replay_of_run_id set to source.RunID, and returns its id. The trigger of workflow runs
+// provides it, so a replay is admitted, limited and queued as any other run of the workflow.
+type WorkflowRunCreator func(ctx context.Context, tx DBTX, source WorkflowReplaySource) (string, error)
+
+// workflowReplayLockSQL locks the project and then the dead letter, as every replay of a dead letter does
+// (lockDeadLetter), and reads what the replay copies, with the current version of its workflow.
+func workflowReplayLockSQL() string {
+	return `WITH ` + runProjectLock("$2::uuid") + `
+SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), w.id::text,
+	CASE WHEN w.enabled AND w.archived_at IS NULL THEN COALESCE(w.current_version_id::text, '') ELSE '' END,
+	r.payload, r.payload_ref::text, r.priority, COALESCE(r.concurrency_key, ''), r.tags
+FROM runs r
+JOIN workflows w ON w.id = r.definition_id AND w.project_id = r.project_id
+WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow' AND r.state = 'dead_letter'
+  AND ($3::text = '' OR r.environment_id = NULLIF($3::text, '')::uuid)
+  AND ` + runProjectLive + `
+FOR UPDATE OF r`
+}
+
+// workflowReplayOfSQL finds the run that already replays a dead letter. It is a statement of its own after the
+// lock, so it reads what a replay that held the lock before this one committed.
+const workflowReplayOfSQL = `
+SELECT id::text FROM runs WHERE replay_of_run_id = $1::uuid AND kind = 'workflow' ORDER BY id LIMIT 1`
+
+// ReplayWorkflowDeadLetter makes the run that replays the dead letter runID of the scope, in its environment when
+// the scope names one, with create, or returns
+// the one an earlier request made. A run that is not a dead letter of a workflow in the scope is ErrRunNotFound
+// or ErrRunConflict.
+func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string, create WorkflowRunCreator) (WorkflowReplay, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWorkflowDeadLetter")
+	defer span.End()
+
+	if create == nil {
+		return WorkflowReplay{}, errors.New("replay workflow dead letter: no run creator")
+	}
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return WorkflowReplay{}, fmt.Errorf("replay workflow dead letter: %w", err)
+	}
+	var replay WorkflowReplay
+	err = q.WithTx(ctx, func(ctx context.Context, tx DBTX) error {
+		replay = WorkflowReplay{}
+		txQ := q.withDB(tx)
+		source, err := txQ.lockWorkflowDeadLetter(ctx, scope, runID)
+		if err != nil {
+			return err
+		}
+		var existing string
+		err = tx.QueryRow(ctx, workflowReplayOfSQL, source.RunID).Scan(&existing)
+		switch {
+		case err == nil:
+			replay.RunID, replay.WorkflowID = existing, source.WorkflowID
+			return nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("look up the replay: %w", err)
+		}
+		if source.VersionID == "" {
+			return ErrWorkflowNotReplayable
+		}
+		id, err := create(ctx, tx, source)
+		if err != nil {
+			return err
+		}
+		replay = WorkflowReplay{RunID: id, WorkflowID: source.WorkflowID, Created: true}
+		return nil
+	})
+	if err != nil {
+		return WorkflowReplay{}, fmt.Errorf("replay workflow dead letter: %w", err)
+	}
+	return replay, nil
+}
+
+func (q *Queries) lockWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string) (WorkflowReplaySource, error) {
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return WorkflowReplaySource{}, err
+	}
+	var (
+		source   WorkflowReplaySource
+		ref      *string
+		priority int32
+		payload  []byte
+		tags     []byte
+	)
+	err = q.db.QueryRow(ctx, workflowReplayLockSQL(), runID, projectID, environmentID).Scan(&source.RunID, &source.ProjectID,
+		&source.EnvironmentID, &source.WorkflowID, &source.VersionID, &payload, &ref, &priority,
+		&source.ConcurrencyKey, &tags)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WorkflowReplaySource{}, q.whyNotWorkflowDeadLetter(ctx, scope, runID)
+	}
+	if err != nil {
+		return WorkflowReplaySource{}, fmt.Errorf("lock the dead letter: %w", err)
+	}
+	if ref != nil {
+		var value domain.ValueRef
+		if err := json.Unmarshal([]byte(*ref), &value); err != nil {
+			return WorkflowReplaySource{}, fmt.Errorf("lock the dead letter: payload reference: %w", err)
+		}
+		source.PayloadRef = &value
+	}
+	source.Payload, source.Tags, source.Priority = payload, tags, int(priority)
+	return source, nil
+}
+
+// workflowRunStateSQL reads the state of a workflow run of a project, in the environment when one is named.
+const workflowRunStateSQL = `
+SELECT state FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND kind = 'workflow'
+  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)`
+
+// whyNotWorkflowDeadLetter says why a run could not be locked as a dead letter of a workflow of the scope. A
+// run of another project, environment or kind is not found, so the answer does not tell them apart.
+func (q *Queries) whyNotWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string) error {
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return err
+	}
+	var state string
+	err = q.db.QueryRow(ctx, workflowRunStateSQL, runID, projectID, environmentID).Scan(&state)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrRunNotFound
+	case err != nil:
+		return fmt.Errorf("load run state: %w", err)
+	case domain.RunStateName(state) == domain.RunStateDeadLetter:
+		// The state matched, so the lock was refused for the project, or its workflow is gone.
+		return ErrRunNotFound
+	}
+	return fmt.Errorf("%w: run %s has state %s, expected dead_letter", ErrRunConflict, runID, state)
+}

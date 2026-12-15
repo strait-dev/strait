@@ -257,16 +257,14 @@ func (c CallEnd) steps() []uuid.UUID {
 	return keys
 }
 
-// versionGoneWait is how long a run waits after its endpoint said the code of its version is gone. The policy of
-// the workflow, move on or hold, is decided apart from this.
-const versionGoneWait = 5 * time.Second
-
 // decider decides the move of a call's end from the state of its run under the lock (specs/workflowcall).
 type decider struct {
 	end    CallEnd
 	policy stepPolicy
 	now    time.Time
 	random float64
+	// gone is the policy of the workflow when the code of the run's version is gone.
+	gone domain.VersionGonePolicy
 }
 
 // decide returns the move. A run the call no longer holds is left alone.
@@ -306,6 +304,9 @@ func (d decider) decideOutcome(state store.WorkflowCallState) store.WorkflowCall
 	o := d.end.Outcome
 	switch o.Outcome {
 	case OutcomeCompleted:
+		if move, changed := d.endCheck(state); changed {
+			return move
+		}
 		return store.WorkflowCallMove{To: domain.RunStateCompleted, Result: o.Output, ResultRef: o.OutputRef}
 	case OutcomeFailed:
 		return d.decideFailed(state, o)
@@ -317,12 +318,9 @@ func (d decider) decideOutcome(state store.WorkflowCallState) store.WorkflowCall
 		}
 		return store.WorkflowCallMove{To: domain.RunStateQueued}
 	case OutcomeCodeChanged:
-		return store.WorkflowCallMove{
-			To: domain.RunStateDeadLetter, Reason: domain.FailureReasonCodeChanged,
-			Error: "the code of the workflow no longer matches the saved steps",
-		}
+		return codeChangedMove("the code of the workflow no longer matches the saved steps")
 	case OutcomeVersionGone:
-		return store.WorkflowCallMove{To: domain.RunStateQueued, DueAt: new(d.now.Add(versionGoneWait))}
+		return d.versionGone(o.CodeVersion)
 	default:
 		// Stopped: the client gave up, and the claim is still current.
 		return d.failedCall(state, domain.FailureReasonJobError, "the call stopped: "+o.Message)
@@ -407,7 +405,7 @@ func (d decider) decideRefusal(state store.WorkflowCallState) store.WorkflowCall
 			Error: "the endpoint refused the call: " + r.Refusal,
 		}
 	case RefusalVersionGone:
-		return store.WorkflowCallMove{To: domain.RunStateQueued, DueAt: new(d.now.Add(versionGoneWait))}
+		return d.versionGone(r.CodeVersion)
 	default:
 		return d.failedCall(state, domain.FailureReasonUnreachable, "the endpoint refused the call: "+r.Refusal)
 	}

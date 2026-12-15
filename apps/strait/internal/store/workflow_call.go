@@ -108,6 +108,8 @@ type WorkflowCallState struct {
 	LastSavedAttempt int
 	// Steps holds the state of each row the end asked about, by key. A key with no row is missing.
 	Steps map[uuid.UUID]JournalStepState
+	// Rows is the number of rows of the journal, read only when the end asks for it.
+	Rows int
 }
 
 // JournalStepState is the state of one row, and when a running one may try again.
@@ -128,6 +130,8 @@ type WorkflowCallMove struct {
 	Error     string
 	Reason    domain.FailureReason
 	Declared  *domain.DeclaredError
+	// VersionGone is set when the endpoint answered that the code of the run's version is gone.
+	VersionGone *WorkflowVersionGone
 }
 
 // WorkflowCallEnd names the call that ends and the steps its end looks at.
@@ -136,6 +140,8 @@ type WorkflowCallEnd struct {
 	Attempt int
 	Claim   int64
 	Steps   []uuid.UUID
+	// CountRows asks for the number of rows of the journal, which a completed call is checked against.
+	CountRows bool
 }
 
 // workflowCallLockSQL locks the run of a call that ends and reads what decides its move. The run is locked before
@@ -171,10 +177,18 @@ func (q *Queries) EndWorkflowCall(ctx context.Context, scope ProjectScope, end W
 		if err != nil {
 			return err
 		}
+		if end.CountRows && state.Held {
+			if state.Rows, err = tx.countWorkflowJournal(ctx, end.RunID); err != nil {
+				return err
+			}
+		}
 		move = decide(state)
 		if move.To == "" || !state.Held {
 			move.To = ""
 			return nil
+		}
+		if err := tx.applyWorkflowVersionGone(ctx, end, &move); err != nil {
+			return err
 		}
 		return tx.moveWorkflowCall(ctx, scope, end, state, move)
 	})

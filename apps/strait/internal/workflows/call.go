@@ -238,9 +238,9 @@ func (e *Engine) End(ctx context.Context, scope store.ProjectScope, run *store.W
 		// A registered policy was checked when it was saved, so this is a run of an old version: use the default.
 		policy, _ = parseRetryPolicy(nil)
 	}
-	d := decider{end: end, policy: policy, now: e.now(), random: e.random()}
+	d := decider{end: end, policy: policy, now: e.now(), random: e.random(), gone: run.VersionGone}
 	move, err := e.db.EndWorkflowCall(ctx, scope, store.WorkflowCallEnd{
-		RunID: run.RunID, Attempt: run.Attempt, Claim: run.Claim, Steps: end.steps(),
+		RunID: run.RunID, Attempt: run.Attempt, Claim: run.Claim, Steps: end.steps(), CountRows: end.countsRows(),
 	}, d.decide)
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
