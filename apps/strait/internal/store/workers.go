@@ -58,9 +58,11 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	query := `
 		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version,
-		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, last_seen_at, registered_at)
+		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id,
+		                          code_version, workflow_slugs, last_seen_at, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
-		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid, NOW(), NOW())
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid,
+		        NULLIF($16::text, ''), COALESCE($17::text[], '{}'), NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
 		SET queue_name       = EXCLUDED.queue_name,
 		    hostname         = EXCLUDED.hostname,
@@ -74,6 +76,8 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    slots_carried    = EXCLUDED.slots_carried,
 		    gateway_id       = EXCLUDED.gateway_id,
 		    registration_id  = EXCLUDED.registration_id,
+		    code_version     = EXCLUDED.code_version,
+		    workflow_slugs   = EXCLUDED.workflow_slugs,
 		    stream_lease_expires_at = COALESCE(EXCLUDED.stream_lease_expires_at, w.stream_lease_expires_at),
 		    last_seen_at     = NOW()
 		WHERE EXCLUDED.environment_id IS NULL
@@ -88,6 +92,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
 		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried, w.RegistrationID,
+		w.CodeVersion, w.WorkflowSlugs,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)

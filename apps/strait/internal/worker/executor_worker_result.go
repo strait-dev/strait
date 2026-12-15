@@ -49,6 +49,14 @@ func (e *Executor) handleWorkerDispatchResult(
 // up, or that the sweep found. The task says which claim of the run the worker answered. The run may
 // have been taken from that claim since, on the same attempt too, so the move carries the claim.
 func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
+	if task.Call != nil && task.Call.Workflow != nil {
+		return e.finishWorkflowCall(ctx, task, result)
+	}
+	return e.finalizeJobResult(ctx, task, result)
+}
+
+// finalizeJobResult is FinalizeWorkerRunResult for the task of a job run.
+func (e *Executor) finalizeJobResult(ctx context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
 	closed := workerTaskStatusFor(result)
 	scope, err := store.NewProjectScope(task.ProjectID)
 	if err != nil {
@@ -167,4 +175,26 @@ func (e *Executor) completeWorkerTask(ctx context.Context, result workertask.Res
 			"error", err,
 		)
 	}
+}
+
+// finishWorkflowCall applies the answer to the call of a workflow run that nobody waited for. The workflow
+// engine ends the call under the lock of the run, as it ends a call it waited for, and only while the claim of
+// the task still holds the run: a later claim made its own call, and this answer moves nothing.
+func (e *Executor) finishWorkflowCall(ctx context.Context, task domain.WorkerTask, result workertask.Result) (domain.WorkerTaskStatus, error) {
+	closed := workerTaskStatusFor(result)
+	if e.workflowCalls == nil {
+		return "", errors.New("finalize worker result: a workflow call was answered to an executor without a workflow engine")
+	}
+	move, err := e.workflowCalls.FinishWorkerCall(ctx, task.RunID, task.Claim(), result)
+	if errors.Is(err, store.ErrRunNotFound) {
+		// Retention deletes a run and leaves its tasks.
+		return closed, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("finalize worker result: %w", err)
+	}
+	if move.To != "" {
+		e.logger.Debug("a late workflow call answer ended its call", "run_id", task.RunID, "state", string(move.To))
+	}
+	return closed, nil
 }

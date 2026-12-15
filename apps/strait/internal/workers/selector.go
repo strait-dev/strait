@@ -41,11 +41,31 @@ func runsJob(jobs []string, slug string) bool {
 	return len(jobs) == 0 || slices.Contains(jobs, slug)
 }
 
-// Route is what a worker must serve to take a call.
+// Route is what a worker must serve to take a call: the job, or the workflow in a code version.
 type Route struct {
 	store.WorkerRoute
 
 	JobSlug string
+	// Workflow and CodeVersion are set for the call of a workflow run, and JobSlug is then empty. A
+	// gateway sends such a call only to a worker that listed the workflow in that code version.
+	Workflow, CodeVersion string
+}
+
+// takesRow reports whether a worker, as its row describes it, takes a call of the route.
+func (r Route) takesRow(row *store.RoutableWorker) bool {
+	if r.Workflow != "" {
+		return row.CodeVersion == r.CodeVersion && slices.Contains(row.WorkflowSlugs, r.Workflow)
+	}
+	return runsJob(row.JobSlugs, r.JobSlug)
+}
+
+// takesStream reports whether a worker connected to this process takes a call of the route.
+func (r Route) takesStream(w *ConnectedWorker) bool {
+	if r.Workflow != "" {
+		_, serves := w.Workflows[r.Workflow]
+		return serves && w.CodeVersion == r.CodeVersion
+	}
+	return runsJob(w.JobSlugs, r.JobSlug)
 }
 
 // Selector picks the worker a task goes to. refused holds the ids of the workers that must not be
@@ -211,7 +231,7 @@ func (s *search) among(workers []*fleetWorker, route Route, refused map[string]b
 			continue
 		}
 		s.anyFree = true
-		if free < s.mostFree || !runsJob(w.row.JobSlugs, route.JobSlug) {
+		if free < s.mostFree || !route.takesRow(&w.row) {
 			continue
 		}
 		if free > s.mostFree {
@@ -304,7 +324,7 @@ func (l *LiveWorkers) confirm(ctx context.Context, route Route, p pickedWorker, 
 			w.row = *now
 		}
 	}
-	if now == nil || !runsJob(now.JobSlugs, route.JobSlug) {
+	if now == nil || !route.takesRow(now) {
 		return "", false, nil
 	}
 	// The slot of this task is in w.sent already.

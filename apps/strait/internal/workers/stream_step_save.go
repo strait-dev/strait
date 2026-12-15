@@ -3,6 +3,8 @@ package workers
 import (
 	"context"
 	"log/slog"
+	"sync"
+	"time"
 
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -60,4 +62,166 @@ func (r *ConnectionRegistry) environmentOf(projectID, workerID string) (string, 
 		return "", false
 	}
 	return w.EnvironmentID, true
+}
+
+const (
+	// maxStreamStepSaves is how many saves of one stream are written at once: the saves one call may have
+	// without an answer (protocol section 6, limits.json).
+	maxStreamStepSaves = 8
+	// maxNodeStepSaves bounds the saves of all the streams of this node being written at once. Each holds
+	// one connection of the pool while it runs.
+	maxNodeStepSaves = 32
+	// stepSaveBusyRetryMs is how long a worker waits before it sends a save again that found no room.
+	stepSaveBusyRetryMs = 100
+	// stepSaveCodeRateLimited is the code of a save that was not taken and has to be sent again, with the
+	// same save_id (apps/strait/protocol/workflow/v1/errors.json).
+	stepSaveCodeRateLimited = "rate_limited"
+	// stepSaveWaitLimit bounds how long the receive loop holds a result back for the saves of its run.
+	stepSaveWaitLimit = 10 * time.Second
+)
+
+// beside starts a StepSave beside the receive loop and reports true; the loop reads on, because a save waits
+// for row locks of its run. A result is held until the saves of its run end: a worker sends no outcome while
+// a save is in flight, and one that does must not overtake it.
+func (s *workerService) beside(
+	ctx context.Context, gate *streamHandlerGate, loops loopGroup, saves *streamSaves, streamErr chan<- error,
+	workerID, projectID string, msg *workerv1.WorkerMessage,
+) bool {
+	if save := msg.GetStepSave(); save != nil {
+		s.startStepSave(ctx, gate, loops, saves, streamErr, workerID, projectID, save)
+		return true
+	}
+	if msg.GetTaskResult() != nil {
+		saves.wait(runIDOf(msg))
+	}
+	return false
+}
+
+// startStepSave writes one StepSave beside the receive loop of its stream, so a save that waits for the
+// locks of its run never stops the stream from reading heartbeats, log lines and results. A save that finds
+// no room, on the stream or on the node, is answered rate_limited and nothing is written: the worker sends
+// the same save again after retry_after_ms, and the journal answers a save that was taken once with the rows
+// it saved. The disconnect cleanup of the stream waits for the saves that run, as for a result (gate).
+func (s *workerService) startStepSave(
+	ctx context.Context, gate *streamHandlerGate, loops loopGroup, saves *streamSaves, streamErr chan<- error,
+	workerID, projectID string, msg *workerv1.StepSave,
+) {
+	end, ok := saves.begin(internalRunID(msg.GetRunId()))
+	if !ok {
+		s.refuseBusyStepSave(projectID, workerID, msg)
+		return
+	}
+	if !s.takeStepSaveWrite() {
+		end()
+		s.refuseBusyStepSave(projectID, workerID, msg)
+		return
+	}
+	if !gate.enter() {
+		// The stream is ending; the worker sends the save again on its next stream.
+		s.endStepSaveWrite()
+		end()
+		return
+	}
+	goStreamLoop(loops, loopStepSave, reportStreamEnd(streamErr), func() {
+		defer end()
+		defer s.endStepSaveWrite()
+		defer gate.leave()
+		s.handleStepSave(ctx, workerID, projectID, msg)
+	})
+}
+
+// refuseBusyStepSave answers a save that was not taken.
+func (s *workerService) refuseBusyStepSave(projectID, workerID string, msg *workerv1.StepSave) {
+	s.registry.tell(projectID, workerID, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_StepSaveReply{
+		StepSaveReply: &workerv1.StepSaveReply{
+			RunId: msg.GetRunId(), AssignmentId: msg.GetAssignmentId(), SaveId: msg.GetSaveId(),
+			Error: &workerv1.WorkflowError{
+				Code: stepSaveCodeRateLimited, Message: "too many saves are being written: send this one again",
+				RetryAfterMs: stepSaveBusyRetryMs,
+			},
+		},
+	}})
+}
+
+// takeStepSaveWrite takes one of the node's step save writes if one is free.
+func (s *workerService) takeStepSaveWrite() bool {
+	if s.stepSaveWrites == nil {
+		return true
+	}
+	select {
+	case s.stepSaveWrites <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *workerService) endStepSaveWrite() {
+	if s.stepSaveWrites != nil {
+		<-s.stepSaveWrites
+	}
+}
+
+// streamSaves knows the saves of one stream that are being written, so that a result of the same run waits
+// for them and the stream never writes more than maxStreamStepSaves at once.
+type streamSaves struct {
+	slots chan struct{}
+
+	mu    sync.Mutex
+	byRun map[string]*savingRun
+}
+
+// savingRun counts the saves of one run being written. done closes when the last one ends.
+type savingRun struct {
+	saves int
+	done  chan struct{}
+}
+
+func newStreamSaves() *streamSaves {
+	return &streamSaves{slots: make(chan struct{}, maxStreamStepSaves), byRun: make(map[string]*savingRun)}
+}
+
+// begin takes a slot of the stream for a save of the run, until the returned function is called. It reports
+// false when every slot is taken.
+func (q *streamSaves) begin(runID string) (end func(), ok bool) {
+	select {
+	case q.slots <- struct{}{}:
+	default:
+		return nil, false
+	}
+	q.mu.Lock()
+	run := q.byRun[runID]
+	if run == nil {
+		run = &savingRun{done: make(chan struct{})}
+		q.byRun[runID] = run
+	}
+	run.saves++
+	q.mu.Unlock()
+	return sync.OnceFunc(func() {
+		q.mu.Lock()
+		run.saves--
+		if run.saves == 0 {
+			delete(q.byRun, runID)
+			close(run.done)
+		}
+		q.mu.Unlock()
+		<-q.slots
+	}), true
+}
+
+// wait returns once no save of the run is being written, or after stepSaveWaitLimit: the save statement
+// fences the claim, so a result that overtakes a save loses nothing.
+func (q *streamSaves) wait(runID string) {
+	q.mu.Lock()
+	run := q.byRun[runID]
+	q.mu.Unlock()
+	if run == nil {
+		return
+	}
+	timer := time.NewTimer(stepSaveWaitLimit)
+	defer timer.Stop()
+	select {
+	case <-run.done:
+	case <-timer.C:
+	}
 }

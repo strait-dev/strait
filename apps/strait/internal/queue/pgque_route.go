@@ -248,6 +248,13 @@ func trimWorkerRefArgs(args pgQueWorkerRefArgs, size int) pgQueWorkerRefArgs {
 	}
 }
 
+// workerRouteDefinitions are the definitions a worker-mode run names: a job, or a workflow. A workflow
+// has no queue of its own; each of its runs names the queue of its version, which wins over this one.
+const workerRouteDefinitions = `
+		SELECT id, queue_name, environment_id FROM jobs
+		UNION ALL
+		SELECT id, NULL::text, environment_id FROM workflows`
+
 func (q *PgQueQueue) routeKeyForRun(ctx context.Context, db store.DBTX, run *domain.JobRun) (string, error) {
 	if run == nil || run.ExecutionMode != domain.ExecutionModeWorker {
 		return pgQueHTTPRouteKey, nil
@@ -256,7 +263,7 @@ func (q *PgQueQueue) routeKeyForRun(ctx context.Context, db store.DBTX, run *dom
 	if err := db.QueryRow(ctx, `
 		SELECT COALESCE(NULLIF($2, ''), NULLIF(j.queue_name, ''), 'default'),
 		       COALESCE(j.environment_id::text, '')
-		FROM jobs j
+		FROM (`+workerRouteDefinitions+`) j
 		WHERE j.id = $1`, run.JobID, run.QueueName).Scan(&queueName, &environmentID); err != nil {
 		return "", fmt.Errorf("pgque worker route lookup: %w", err)
 	}
@@ -281,7 +288,7 @@ func (q *PgQueQueue) workerJobRoute(ctx context.Context, db store.DBTX, jobID st
 		SELECT id,
 		       COALESCE(NULLIF(queue_name, ''), 'default'),
 		       COALESCE(environment_id::text, '')
-		FROM jobs
+		FROM (`+workerRouteDefinitions+`) d
 		WHERE id = $1`, jobID)
 	if err != nil {
 		return pgQueWorkerJobRoute{}, false, fmt.Errorf("pgque worker route lookup: %w", err)
@@ -315,7 +322,7 @@ func (q *PgQueQueue) workerJobRoutes(ctx context.Context, db store.DBTX, jobIDs 
 		SELECT id,
 		       COALESCE(NULLIF(queue_name, ''), 'default'),
 		       COALESCE(environment_id::text, '')
-		FROM jobs
+		FROM (`+workerRouteDefinitions+`) d
 		WHERE id = ANY($1::uuid[])`, jobIDs)
 	if err != nil {
 		return nil, fmt.Errorf("pgque worker route lookup: %w", err)

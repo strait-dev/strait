@@ -163,6 +163,8 @@ type Engine struct {
 	runTokenKey string
 	now         func() time.Time
 	random      func() float64
+	// workers sends the calls of runs served by workers. Nil leaves them to their lease.
+	workers dispatch.WorkflowWorkers
 }
 
 // EngineConfig configures an Engine.
@@ -174,6 +176,8 @@ type EngineConfig struct {
 	Client *http.Client
 	Now    func() time.Time
 	Random func() float64
+	// Workers sends the calls of runs whose version runs on workers. Without it such a run keeps its claim.
+	Workers dispatch.WorkflowWorkers
 }
 
 // errNoTransport is a client that would send through net/http's default transport, which has no SSRF guard.
@@ -198,6 +202,7 @@ func NewEngine(db CallStore, cfg EngineConfig) (*Engine, error) {
 		runTokenKey: cfg.RunTokenKey,
 		now:         cfg.Now,
 		random:      cfg.Random,
+		workers:     cfg.Workers,
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -221,14 +226,19 @@ func (e *Engine) RunCall(ctx context.Context, runID string, claim int64) (store.
 	if run.Claim != claim || run.State != domain.RunStateRunning {
 		return store.WorkflowCallMove{}, nil
 	}
-	if run.Mode != domain.ExecutionModeHTTP {
+	if run.Mode != domain.ExecutionModeHTTP && (run.Mode != domain.ExecutionModeWorker || e.workers == nil) {
 		return store.WorkflowCallMove{}, ErrNotHTTPCall
 	}
 	scope, err := store.NewProjectScope(run.ProjectID)
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("run workflow call: %w", err)
 	}
-	end := e.call(ctx, scope, run)
+	var end CallEnd
+	if run.Mode == domain.ExecutionModeWorker {
+		end = e.workerCall(ctx, scope, run)
+	} else {
+		end = e.call(ctx, scope, run)
+	}
 	return e.End(ctx, scope, run, end)
 }
 
@@ -292,13 +302,26 @@ func Durations(run *store.WorkflowCallRun) (budget, timeout time.Duration) {
 
 // Body builds the call: the run, the first page of its journal and the limits.
 func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) ([]byte, error) {
+	call, err := e.callBody(ctx, scope, run, budget, timeout)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(call)
+	if err != nil {
+		return nil, fmt.Errorf("encode the call: %w", err)
+	}
+	return body, nil
+}
+
+// callBody is the call that Body encodes, which a worker gets as TaskAssignment.workflow_call.
+func (e *Engine) callBody(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) (CallBody, error) {
 	page, err := e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
 	if err != nil {
-		return nil, fmt.Errorf("read the journal: %w", err)
+		return CallBody{}, fmt.Errorf("read the journal: %w", err)
 	}
 	publicID, err := publicRunID(run.RunID)
 	if err != nil {
-		return nil, err
+		return CallBody{}, err
 	}
 	call := CallBody{
 		Protocol: ProtocolVersion, RunID: publicID, Workflow: run.Workflow, CodeVersion: run.CodeVersion,
@@ -315,19 +338,15 @@ func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.
 		call.Deadline = run.DeadlineAt.UTC().Format(deadlineFormat)
 	}
 	if call.Journal, err = journalStepsOf(page.Rows); err != nil {
-		return nil, err
+		return CallBody{}, err
 	}
 	if page.Next != nil {
 		call.Next = KeyText(*page.Next)
 	}
 	if err := e.addCleanup(ctx, scope, run, &call); err != nil {
-		return nil, err
+		return CallBody{}, err
 	}
-	body, err := json.Marshal(call)
-	if err != nil {
-		return nil, fmt.Errorf("encode the call: %w", err)
-	}
-	return body, nil
+	return call, nil
 }
 
 // call sends one call and reads its answer. Every way it can fail becomes a CallEnd: only the end of the call

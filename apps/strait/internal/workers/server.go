@@ -304,6 +304,7 @@ func (s *Server) newWorkerService() *workerService {
 		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
 		resultWrites:    make(chan struct{}, maxExtraResultWrites),
+		stepSaveWrites:  make(chan struct{}, maxNodeStepSaves),
 		delivery:        s.delivery,
 		notifyEngine:    s.notifyEngine,
 		streams:         s.streams,

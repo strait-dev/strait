@@ -303,12 +303,32 @@ const (
 //
 // Callers are responsible for marking the run terminal and recording cost
 // after WorkerDispatch returns.
-//
-//nolint:gocognit,gocyclo,maintidx,cyclop // Reservation, assignment and finalization of a run are one durability path.
 func (d *WorkerDispatcher) WorkerDispatch(
 	ctx context.Context,
 	run *domain.JobRun,
 	job *domain.Job,
+) (*workertask.Result, error) {
+	return d.dispatch(ctx, run, job, jobRoute(run, job), nil)
+}
+
+// CompleteWorkerTask closes the assignment of a result once the run holds it.
+func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
+	if d.queries == nil {
+		return nil
+	}
+	return completeWorkerTask(ctx, d.queries, result, status)
+}
+
+// dispatch is WorkerDispatch for a call of route: a job, or the workflow of workflow, which the task then
+// carries. A workflow call takes the same reservation, task row, wait and cancel as a job's.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // Reservation, assignment and finalization of a run are one durability path.
+func (d *WorkerDispatcher) dispatch(
+	ctx context.Context,
+	run *domain.JobRun,
+	job *domain.Job,
+	route Route,
+	workflow *domain.WorkerWorkflowCall,
 ) (out *workertask.Result, err error) {
 	started := time.Now()
 	trace := newDispatchTrace(run, job)
@@ -328,7 +348,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	// Atomic pick + slot reservation under the registry write lock. Without
 	// this, N concurrent dispatchers can all see SlotsAvailable=1 on the
 	// same worker, all decrement, and oversubscribe a single-slot worker.
-	reserved, err := d.registry.reserveStream(run.ProjectID, job.Queue, job.EnvironmentID, job.Slug)
+	reserved, err := d.registry.reserveRoute(route)
 	workerID, sendCh, handoff := reserved.workerID, reserved.sendCh, reserved.handoff
 	trace.WorkerID = workerID
 	if err != nil {
@@ -345,7 +365,7 @@ func (d *WorkerDispatcher) WorkerDispatch(
 	}
 
 	// The row says which claim of the run the worker answers, for whoever applies a late answer.
-	call := callOf(ctx, run, job, key, time.Now())
+	call := withWorkflow(callOf(ctx, run, job, key, time.Now()), workflow)
 	// Insert worker_tasks record so the reaper can pick it up if the
 	// worker disconnects without reporting a result.
 	attempt := run.Attempt
@@ -653,14 +673,6 @@ func taskResultStatusRequiresJSONOutput(status string) bool {
 	default:
 		return false
 	}
-}
-
-// CompleteWorkerTask closes the assignment of a result once the run holds it.
-func (d *WorkerDispatcher) CompleteWorkerTask(ctx context.Context, result *workertask.Result, status domain.WorkerTaskStatus) error {
-	if d.queries == nil {
-		return nil
-	}
-	return completeWorkerTask(ctx, d.queries, result, status)
 }
 
 type taskStatusStore interface {

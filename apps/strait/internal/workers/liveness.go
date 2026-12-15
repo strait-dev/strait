@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -408,5 +409,15 @@ func workerRow(w ConnectedWorker, gatewayID string) *domain.Worker {
 		Status:          domain.WorkerStatus(w.Status),
 		GatewayID:       gatewayID,
 		RegistrationID:  w.registration,
+		CodeVersion:     w.CodeVersion,
+		WorkflowSlugs:   servedWorkflows(w.Workflows),
 	}
+}
+
+// servedWorkflows lists the workflows a worker serves, in order, for its row.
+func servedWorkflows(served map[string]struct{}) []string {
+	if len(served) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(served))
 }

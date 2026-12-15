@@ -125,8 +125,11 @@ type RoutableWorker struct {
 	GatewayID     string
 	Queues        []string
 	// JobSlugs are the jobs the worker said it runs, empty for every job.
-	JobSlugs   []string
-	SlotsTotal int
+	JobSlugs []string
+	// CodeVersion is the build the worker runs and WorkflowSlugs the workflows of it that it serves.
+	CodeVersion   string
+	WorkflowSlugs []string
+	SlotsTotal    int
 	// SlotsCarried are the slots taken by calls of earlier streams that are no open task.
 	SlotsCarried int
 	// OpenTasks counts the tasks of other engines than the asking one that it has not answered.
@@ -149,14 +152,18 @@ const (
 	// an all process before, so while the worker still has it, its slot is one of slots_carried.
 	othersOpenTask = `t.status IN ('assigned', 'accepted') AND t.engine_id <> $1::text`
 	// routableWorkerColumns are the fields of RoutableWorker but the last.
-	routableWorkerColumns = `w.id, w.project_id::text, COALESCE(w.environment_id::text, ''), w.gateway_id, w.queues, w.job_slugs, w.slots_total, w.slots_carried`
+	routableWorkerColumns = `w.id, w.project_id::text, COALESCE(w.environment_id::text, ''), w.gateway_id, w.queues, w.job_slugs,
+		COALESCE(w.code_version, ''), w.workflow_slugs, w.slots_total, w.slots_carried`
 )
 
 // Taken is how many slots are taken as far as the database says, without those of the asking engine.
 func (w *RoutableWorker) Taken() int { return w.OpenTasks + w.SlotsCarried }
 
 func (w *RoutableWorker) scan() []any {
-	return []any{&w.WorkerID, &w.ProjectID, &w.EnvironmentID, &w.GatewayID, &w.Queues, &w.JobSlugs, &w.SlotsTotal, &w.SlotsCarried, &w.OpenTasks}
+	return []any{
+		&w.WorkerID, &w.ProjectID, &w.EnvironmentID, &w.GatewayID, &w.Queues, &w.JobSlugs, &w.CodeVersion, &w.WorkflowSlugs,
+		&w.SlotsTotal, &w.SlotsCarried, &w.OpenTasks,
+	}
 }
 
 // ListRoutableWorkers returns every worker an engine in another process can send a task to, of all
@@ -176,7 +183,7 @@ func (q *Queries) ListRoutableWorkers(ctx context.Context, system SystemScope, e
 	rows, err := q.db.Query(ctx, `
 		SELECT `+routableWorkerColumns+`, 0::bigint FROM workers w WHERE `+routableWorker+`
 		UNION ALL
-		SELECT t.worker_id, t.project_id::text, '', '', NULL, '{}', 0, 0, count(*)
+		SELECT t.worker_id, t.project_id::text, '', '', NULL, '{}', '', '{}', 0, 0, count(*)
 		FROM worker_tasks t WHERE `+othersOpenTask+` GROUP BY t.worker_id, t.project_id`, engineID)
 	if err != nil {
 		return nil, fmt.Errorf("list routable workers: %w", err)
@@ -192,7 +199,7 @@ func (q *Queries) ListRoutableWorkers(ctx context.Context, system SystemScope, e
 		} else {
 			found = append(found, w)
 		}
-		w.Queues, w.JobSlugs = nil, nil
+		w.Queues, w.JobSlugs, w.WorkflowSlugs = nil, nil, nil
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("list routable workers: %w", err)
@@ -243,7 +250,7 @@ func (q *Queries) ConfirmWorkerChoices(ctx context.Context, system SystemScope, 
 	var w RoutableWorker
 	if _, err := pgx.ForEachRow(rows, append([]any{&ord}, w.scan()...), func() error {
 		confirmed[ord-1] = new(w)
-		w.Queues, w.JobSlugs = nil, nil
+		w.Queues, w.JobSlugs, w.WorkflowSlugs = nil, nil, nil
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("confirm worker choices: %w", err)

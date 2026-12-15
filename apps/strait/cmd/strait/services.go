@@ -1095,7 +1095,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
-	setWorkflowEngine(exec, cfg, deps.dispatch.queries)
+	setWorkflowEngine(exec, cfg, deps.dispatch.queries, workflowWorkersOf(execCfg.WorkerDispatcher))
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}

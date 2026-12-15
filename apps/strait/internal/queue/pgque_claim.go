@@ -84,18 +84,24 @@ const pgQueLockLimitedJobsSQL = `
 	FROM (
 		SELECT DISTINCT r.definition_id
 		FROM runs r
-		JOIN jobs j ON j.id = r.definition_id
+		CROSS JOIN ` + runDefinition + `
 		WHERE r.id = ANY($1::uuid[])
 		  AND (COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0)
 		ORDER BY r.definition_id
 	) limited`
 
-// workflowClaimable says a run of the claim's row r is a workflow run the engine calls. A workflow
-// has no job row, no pause and no concurrency limit, so its run is never parked, and a disabled
-// workflow keeps the runs it pinned. Only a workflow that its endpoint serves over HTTP is
-// claimed: the worker stream does not carry a workflow call yet, so a worker-mode workflow run
-// gets no ready event (AnnounceQueuedInTx) and never reaches a claim.
-const workflowClaimable = `(r.kind = 'workflow' AND r.dispatch_mode = 'http')`
+// runDefinition joins to the claim's row r what decides whether its runs may start and how many at
+// once: the job, or the workflow of a workflow run. A workflow has no pause, and a disabled workflow
+// keeps the runs it pinned, so it always takes runs; its max_concurrency and max_concurrency_per_key
+// park and release its runs on the same path as a job's (pgQueParkSQL, queue_release_parked). A run of
+// either kind with no definition row finds none, as the join on jobs did.
+const runDefinition = `LATERAL (
+		SELECT j.id, j.enabled, j.paused, j.max_concurrency, j.max_concurrency_per_key
+		FROM jobs j WHERE j.id = r.definition_id AND r.kind <> 'workflow'
+		UNION ALL
+		SELECT w.id, true, false, w.max_concurrency, w.max_concurrency_per_key
+		FROM workflows w WHERE w.id = r.definition_id AND r.kind = 'workflow'
+	) j`
 
 // pgQueClaimSQL wins runs with a compare-and-set: a run is claimed only while it
 // is queued at the generation its ready event names. The rows are locked in id
@@ -120,8 +126,8 @@ eligible AS (
 	       COALESCE(j.max_concurrency_per_key, 0) AS key_limit
 	FROM input i
 	JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND (r.state = 'queued') IS TRUE
-	LEFT JOIN jobs j ON j.id = r.definition_id AND r.kind <> 'workflow'
-	WHERE (j.enabled AND NOT j.paused OR ` + workflowClaimable + `) IS TRUE
+	LEFT JOIN ` + runDefinition + ` ON true
+	WHERE (j.enabled AND NOT j.paused) IS TRUE
 	  AND (r.next_retry_at IS NULL OR r.next_retry_at <= now())
 	  AND (r.deadline_at IS NULL OR r.deadline_at > now())
 	  AND (r.expires_at IS NULL OR r.expires_at > now() OR NOT ` + store.RunNeverStarted("r") + `)
@@ -205,7 +211,7 @@ const pgQueLockParkingJobsSQL = `
 	FROM (
 		SELECT DISTINCT r.definition_id
 		FROM runs r
-		JOIN jobs j ON j.id = r.definition_id
+		CROSS JOIN ` + runDefinition + `
 		WHERE r.id = ANY($1::uuid[]) AND r.state = 'queued'
 		  AND (NOT j.enabled OR j.paused
 		       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0)
@@ -223,7 +229,7 @@ const pgQueParkSQL = `
 		       COALESCE(j.max_concurrency_per_key, 0) AS key_limit
 		FROM unnest($1::uuid[], $2::bigint[], $3::text[]) AS i(id, generation, payload)
 		JOIN runs r ON r.id = i.id AND r.ready_generation = i.generation AND r.state = 'queued'
-		JOIN jobs j ON j.id = r.definition_id
+		CROSS JOIN ` + runDefinition + `
 		WHERE r.next_retry_at IS NULL OR r.next_retry_at <= now()
 		ORDER BY r.id
 	),
@@ -253,18 +259,20 @@ const pgQueParkSQL = `
 // pgQueStillQueuedSQL reads which runs of a claim are still queued and may be parked. A run it leaves out
 // counts as won by another claim and its event is done with, so a workflow run, which has no job row, is
 // read too, and never parks.
+//
+// run-kinds: job, workflow. runDefinition reads the definition of a run of either kind; any other has none.
 var pgQueStillQueuedSQL = `
 	SELECT r.id, r.ready_generation, r.project_id::text,
 	       COALESCE(NOT j.enabled OR j.paused
 	       OR COALESCE(j.max_concurrency, 0) > 0 OR COALESCE(j.max_concurrency_per_key, 0) > 0, false)
 	FROM runs r
-	LEFT JOIN jobs j ON j.id = r.definition_id AND r.kind <> 'workflow'
+	LEFT JOIN ` + runDefinition + ` ON true
 	WHERE r.id = ANY($1::uuid[]) AND (r.state = 'queued') IS TRUE
 	  AND NOT EXISTS (
 	      SELECT 1 FROM run_parked p
 	      WHERE p.run_id = r.id AND p.ready_generation = r.ready_generation AND p.released_at IS NULL
 	  )
-	  AND (j.id IS NOT NULL OR ` + workflowClaimable + `) IS TRUE`
+	  AND j.id IS NOT NULL`
 
 // claimBatch claims up to limit of the runs the candidates name, and parks those
 // whose job has no room, in one round trip. queueName is the PgQue queue the
