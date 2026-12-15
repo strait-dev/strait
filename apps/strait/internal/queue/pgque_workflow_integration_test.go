@@ -100,7 +100,7 @@ func (w *workflowQueueDB) claimUntil(t *testing.T, wait time.Duration) []domain.
 // takes a job run: running, with an open attempt at the claim it names, and its kind, so the executor hands
 // it to the workflow engine and not to the job dispatch (WFL-001, the first call; WFL-007, a run is claimed
 // once). The recording is checked against specs/workflowcall: Claim is pgQueClaimSQL.
-func TestWorkflowRun_ReadyEventAndClaim_WFL001_WFL007(t *testing.T) {
+func TestConform_WorkflowRunReadyEventAndClaim_WFL001_WFL007(t *testing.T) {
 	t.Parallel()
 	w := newWorkflowQueueDB(t)
 	r := wftrace.New(wftrace.Vars{})
@@ -144,7 +144,7 @@ func TestWorkflowRun_ReadyEventAndClaim_WFL001_WFL007(t *testing.T) {
 // running with an open attempt at its claim, so the executor hands it to the workflow engine, which sends the
 // call to a worker (WFL-001 on a worker; WFL-007, a run is claimed once). Claim is pgQueClaimSQL of
 // specs/workflowcall.
-func TestWorkflowRun_WorkerModeReadyEventAndClaim_WFL001_WFL007(t *testing.T) {
+func TestConform_WorkflowRunWorkerModeReadyEventAndClaim_WFL001_WFL007(t *testing.T) {
 	t.Parallel()
 	w := newWorkflowQueueDB(t)
 	r := wftrace.New(wftrace.Vars{})
