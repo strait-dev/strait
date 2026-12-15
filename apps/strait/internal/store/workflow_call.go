@@ -217,6 +217,9 @@ func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, p
 		move.To = ""
 		return move, q.releaseCleanupAtCallEnd(ctx, end, state.State)
 	}
+	if err := takeWorkflowOutput(ctx, q.db, projectID, end, &move); err != nil {
+		return WorkflowCallMove{}, err
+	}
 	if err := q.applyWorkflowVersionGone(ctx, end, &move); err != nil {
 		return WorkflowCallMove{}, err
 	}
@@ -224,6 +227,36 @@ func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, p
 		return WorkflowCallMove{}, err
 	}
 	return move, q.releaseCleanupAtCallEnd(ctx, end, move.To)
+}
+
+// takeWorkflowOutput makes the run the owner of the large value its call gives as output, in the transaction of
+// the move that writes runs.result_ref (design.md section 8 item 6, specs/bigvalue TakeOnCopy). Only a value the
+// run uploaded or already owns, of its own project, is taken. A reference that names anything else ends the run
+// failed with no reference, so a run never points at an object a sweep may delete.
+func takeWorkflowOutput(ctx context.Context, tx DBTX, projectID string, end WorkflowCallEnd, move *WorkflowCallMove) error {
+	if move.ResultRef == nil {
+		return nil
+	}
+	run := RunValueOwner(projectID, end.RunID)
+	err := TakeBigValues(ctx, tx, run, []ValueOwner{run}, *move.ResultRef)
+	if err == nil {
+		return nil
+	}
+	if !bigValueRefused(err) {
+		return fmt.Errorf("take the output of the workflow run: %w", err)
+	}
+	*move = WorkflowCallMove{
+		To: domain.RunStateFailed, Reason: domain.FailureReasonJobError,
+		Error: "the output of the call names a value the run cannot use: " + err.Error(),
+	}
+	return nil
+}
+
+// bigValueRefused reports an error of TakeBigValues that is about the reference, not about the database.
+func bigValueRefused(err error) bool {
+	var unavailable *BigValueUnavailableError
+	var integrity *BigValueIntegrityError
+	return errors.As(err, &unavailable) || errors.As(err, &integrity) || errors.Is(err, ErrInvalidValueOwner)
 }
 
 func (q *Queries) lockWorkflowCall(ctx context.Context, projectID string, end WorkflowCallEnd) (WorkflowCallState, error) {

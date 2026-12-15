@@ -13,6 +13,8 @@ EXTENDS Naturals
 CONSTANTS
   Values,           \* uploads, each with a row of its own
   Owners,           \* the runs, steps and events that can take a value
+  CopyOwners,       \* owners that write a reference they got from another owner or from the uploader:
+                    \* the output of a workflow call and the result of a child in its parent's journal
   Sweepers,         \* the processes that sweep
   Crashes,          \* how many processes may die
   \* The rules. Each Broken configuration turns one off.
@@ -24,7 +26,8 @@ CONSTANTS
   CountUnderLock,   \* it looks after it has the lock of the row, in a statement of its own
   WaitForUpload,    \* no value is due while object storage can still take its upload
   NoTag,            \* object storage deletes nothing on its own
-  SweepsRun         \* a sweep runs again and again
+  SweepsRun,        \* a sweep runs again and again
+  TakeOnCopy        \* a copy of a reference takes the value as Take does; FALSE: it writes the key alone
 
 None == 0
 
@@ -37,13 +40,14 @@ VARIABLES
   landed,   \* values whose bytes reached storage, so the uploader can hear of it
   got,      \* values whose uploader holds the reference
   refs,     \* owner -> the value it refers to, or None
+  copies,   \* owner -> the value it refers to without a row of big_value_refs, or None
   owner,    \* owner -> "new", "here" or "deleted"
   sweep,    \* sweeper -> [at, value, free]; free: the value had no owner when it was read
   crashes
 
-vars == <<row, due, object, flight, put, landed, got, refs, owner, sweep, crashes>>
+vars == <<row, due, object, flight, put, landed, got, refs, owner, sweep, crashes, copies>>
 upload == <<flight, put, landed, got>>
-people == <<refs, owner>>
+people == <<refs, owner, copies>>
 
 Key(v) == IF OwnKey THEN v ELSE 1
 Free(v) == \A o \in Owners : refs[o] # v
@@ -58,6 +62,7 @@ Init ==
   /\ landed = {}
   /\ got = {}
   /\ refs = [o \in Owners |-> None]
+  /\ copies = [o \in Owners |-> None]
   /\ owner = [o \in Owners |-> "new"]
   /\ sweep = [s \in Sweepers |-> Idle]
   /\ crashes = 0
@@ -112,10 +117,17 @@ Take(o, v) ==
   /\ owner[o] = "new"
   /\ v \in got \/ ~Free(v)
   /\ row[v] \in {"stored", "used"} \/ ~TakeChecks
-  /\ refs' = [refs EXCEPT ![o] = v]
-  /\ owner' = [owner EXCEPT ![o] = "here"]
-  /\ row' = [row EXCEPT ![v] = IF @ \in {"stored", "used"} THEN "used" ELSE @]
-  /\ due' = [due EXCEPT ![v] = IF row[v] \in {"stored", "used"} THEN FALSE ELSE @]
+  /\ IF o \in CopyOwners /\ ~TakeOnCopy
+     \* The code before the fix: decider.decideOutcome wrote the output_ref of a workflow call into runs.result_ref,
+     \* and childResult the result_ref of a child into its parent's journal row, with no TakeBigValues.
+     THEN /\ copies' = [copies EXCEPT ![o] = v]
+          /\ owner' = [owner EXCEPT ![o] = "here"]
+          /\ UNCHANGED <<refs, row, due>>
+     ELSE /\ refs' = [refs EXCEPT ![o] = v]
+          /\ owner' = [owner EXCEPT ![o] = "here"]
+          /\ row' = [row EXCEPT ![v] = IF @ \in {"stored", "used"} THEN "used" ELSE @]
+          /\ due' = [due EXCEPT ![v] = IF row[v] \in {"stored", "used"} THEN FALSE ELSE @]
+          /\ UNCHANGED copies
   /\ UNCHANGED <<object, upload, sweep, crashes>>
 
 \* The statement that deletes the owner drops its reference and asks for a sweep.
@@ -124,7 +136,8 @@ DeleteOwner(o) ==
   /\ owner[o] = "here"
   /\ owner' = [owner EXCEPT ![o] = "deleted"]
   /\ refs' = [refs EXCEPT ![o] = None]
-  /\ row' = [row EXCEPT ![refs[o]] = IF @ = "used" THEN "stored" ELSE @]
+  /\ copies' = [copies EXCEPT ![o] = None]
+  /\ row' = IF refs[o] = None THEN row ELSE [row EXCEPT ![refs[o]] = IF @ = "used" THEN "stored" ELSE @]
   /\ UNCHANGED <<due, object, upload, sweep, crashes>>
 
 \* sweep_after passes: the grace of a value without an owner, or a sweep's lease.
@@ -210,13 +223,16 @@ TypeOK ==
   /\ put \in [Values -> {"idle", "sending", "done", "dead"}]
   /\ refs \in [Owners -> Values \cup {None}]
   /\ owner \in [Owners -> {"new", "here", "deleted"}]
+  /\ copies \in [Owners -> Values \cup {None}]
   /\ crashes \in 0..Crashes
 
 \* An owner refers to a value that is there, holds its bytes, and stays there.
 ReferenceHasItsObject ==
-  \A o \in Owners : refs[o] # None =>
-    /\ object[Key(refs[o])] = refs[o]
-    /\ row[refs[o]] \in {"stored", "used"}
+  \A o \in Owners :
+    /\ refs[o] # None =>
+         /\ object[Key(refs[o])] = refs[o]
+         /\ row[refs[o]] \in {"stored", "used"}
+    /\ copies[o] # None => object[Key(copies[o])] = copies[o]
 
 \* A value that can be read has its object.
 ReadableHasItsObject == \A v \in Values : row[v] \in {"stored", "used"} => object[Key(v)] = v
