@@ -83,10 +83,10 @@ func (e canaryEnv) finish(t *testing.T, w canaryPipeline, version, n int, status
 	ctx := context.Background()
 	for range n {
 		run := testutil.MustCreatePipelineRun(t, ctx, e.queries, w.id, &testutil.PipelineRunOpts{ProjectID: new(e.project)})
-		_, err := e.db.Pool.Exec(ctx, `UPDATE runs
+		// The end of the run is the setup of the test, not a move of the engine.
+		pipetrace.Fixture(t, e.db.Pool, `UPDATE runs
 			SET job_version = $2, state = $3, failure_reason = CASE $3 WHEN 'failed' THEN 'job_error' END, started_at = NOW() - make_interval(secs => $4), finished_at = NOW()
 			WHERE id = $1`, run.ID, version, string(status), took.Seconds())
-		require.NoError(t, err)
 	}
 }
 

@@ -92,7 +92,7 @@ func TestPipelineStepDurability(t *testing.T) {
 		assert.Zero(t, depsCompleted(t, ctx, q, join))
 	})
 
-	t.Run("DUR-031 a step waiting with no wait row is found and reopened", func(t *testing.T) {
+	t.Run("DUR-031 a step waiting with no wait row is found and waits for its start again", func(t *testing.T) {
 		mustClean(t, ctx)
 		_, _, lost := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-durable-lost-wait"), domain.StepWaiting)
 		_, err := testDB.Pool.Exec(ctx,
@@ -118,7 +118,12 @@ func TestPipelineStepDurability(t *testing.T) {
 		reopened, err := q.ReopenWaitingStepRun(ctx, lost.ID)
 		require.NoError(t, err)
 		assert.True(t, reopened)
-		assert.Equal(t, domain.StepPending, stepRunStatus(t, ctx, q, lost.ID))
+		// The step keeps its status, a move the step table has, and loses its start time, so the
+		// engine starts it again as a step that waits for its start.
+		repaired, err := q.GetPipelineStepRun(ctx, lost.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.StepWaiting, repaired.Status)
+		assert.Nil(t, repaired.StartedAt)
 
 		reopened, err = q.ReopenWaitingStepRun(ctx, kept.ID)
 		require.NoError(t, err)

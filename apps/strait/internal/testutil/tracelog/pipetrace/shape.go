@@ -20,12 +20,15 @@ type step struct {
 	DependsOn []string `json:"depends_on"`
 	OnFailure string   `json:"on_failure"`
 	StepType  string   `json:"step_type"`
+	CostGate  int64    `json:"cost_gate_threshold_microusd"`
 }
 
 // shape is the steps of one run, in the order of their refs.
 type shape struct {
 	refs  []string
 	steps map[string]step
+	// carried is the steps the run was inserted with completed: the ones a retry took over.
+	carried []string
 }
 
 // kind is the kind of a step in the model: a step that runs a job run or a
@@ -61,6 +64,9 @@ func shapeOf(moves []move) (shape, error) {
 		}
 		if m.step != nil {
 			sh.steps[*m.step] = step{Ref: *m.step}
+			if m.inserted && deref(m.state) == "completed" {
+				sh.carried = append(sh.carried, *m.step)
+			}
 		}
 	}
 	for _, d := range defined {
@@ -101,6 +107,15 @@ func (sh shape) module() string {
 		fmt.Fprintf(&b, "%s(s) == CASE %s\n", name, strings.Join(arms, "\n  [] "))
 	}
 	cases("KindShape", func(s step) string { return strconv.Quote(s.kind()) })
+	cases("GatedShape", func(s step) string {
+		return strings.ToUpper(strconv.FormatBool(s.kind() == "job" && s.CostGate > 0))
+	})
+	carried := make([]string, len(sh.carried))
+	for i, ref := range sh.carried {
+		carried[i] = strconv.Quote(ref)
+	}
+	slices.Sort(carried)
+	fmt.Fprintf(&b, "CarryShape == {{%s}}\n", strings.Join(carried, ", "))
 	cases("PolicyShape", func(s step) string { return strconv.Quote(s.policy()) })
 	cases("DepsShape", func(s step) string {
 		deps := make([]string, len(s.DependsOn))
@@ -109,20 +124,85 @@ func (sh shape) module() string {
 		}
 		return "{" + strings.Join(deps, ", ") + "}"
 	})
-	// startStep: a step starts when each dependency completed, or failed under continue.
-	b.WriteString("DepsMetShape(s) == \\A d \\in DepsShape(s) : sr[d] = \"completed\" \\/ (sr[d] = \"failed\" /\\ PolicyShape(d) = \"continue\")\n====\n")
+	b.WriteString("====\n")
 	return b.String()
 }
 
+// features are the moves of specs/pipelinerun a recorded run can need. A move the
+// recording never shows is turned off: that only takes behaviours away from the
+// model, so a run that conforms without it conforms with it too, and the checker
+// has fewer hidden steps to try.
+type features struct {
+	// holds: a step went from pending to waiting.
+	holds bool
+	// skips: a step was skipped in a transaction where no step failed, by its
+	// condition or by an operator.
+	skips bool
+	// operated: a step that had not started completed at once, which only an
+	// operator does.
+	operated bool
+	// repairs: a step can wait with a start time, which the reaper repairs.
+	repairs bool
+}
+
+// featuresOf reads from the moves of a run which moves of the model it needs.
+func featuresOf(sh shape, moves []move) features {
+	var f features
+	for _, ref := range sh.refs {
+		if st := sh.steps[ref]; st.kind() == "wait" || st.CostGate > 0 {
+			f.repairs = true
+		}
+	}
+	failing := map[string]bool{}
+	for _, m := range moves {
+		if m.step != nil && deref(m.state) == "failed" {
+			failing[m.tx] = true
+		}
+	}
+	status := map[string]string{}
+	for _, m := range moves {
+		if m.step == nil {
+			continue
+		}
+		from, to := status[*m.step], deref(m.state)
+		status[*m.step] = to
+		if m.inserted {
+			continue
+		}
+		switch {
+		case from == "pending" && to == "waiting":
+			f.holds = true
+		case to == "skipped" && !failing[m.tx]:
+			f.skips = true
+		case to == "completed" && (from == "pending" || from == "waiting" && sh.steps[*m.step].kind() == "job"):
+			f.operated = true
+		}
+	}
+	return f
+}
+
 // config is the configuration of specs/pipelinerun with the steps of the run,
-// every pause the run took, and the timeouts of its wait steps.
-func config(base string, pauses int) (string, error) {
+// every pause the run took, the timeouts of its wait steps, and the moves it needs.
+func config(base string, pauses int, f features) (string, error) {
+	flag := func(on bool) string { return strings.ToUpper(strconv.FormatBool(on)) }
+	repairs := 0
+	if f.repairs {
+		repairs = 1
+	}
 	replaced := strings.NewReplacer(
-		"CONSTANTS\n", "CONSTANTS\n  Steps <- StepsShape\n  Kind <- KindShape\n  PolicyOf <- PolicyShape\n  DepsMet <- DepsMetShape\n",
+		"CONSTANTS\n", "CONSTANTS\n  Steps <- StepsShape\n  Kind <- KindShape\n  PolicyOf <- PolicyShape\n  Deps <- DepsShape\n  Gated <- GatedShape\n  CarryCandidates <- CarryShape\n",
 		"Pauses = 1\n", "Pauses = "+strconv.Itoa(pauses)+"\n",
 		"WaitTimeouts = FALSE\n", "WaitTimeouts = TRUE\n",
+		"Holds = TRUE\n", "Holds = "+flag(f.holds)+"\n",
+		"Conditions = TRUE\n", "Conditions = "+flag(f.skips)+"\n",
+		"OperatorMoves = TRUE\n", "OperatorMoves = "+flag(f.skips || f.operated)+"\n",
+		"Repairs = 1\n", "Repairs = "+strconv.Itoa(repairs)+"\n",
 	).Replace(base)
-	for _, want := range []string{"Steps <- StepsShape", "Pauses = " + strconv.Itoa(pauses) + "\n", "WaitTimeouts = TRUE\n"} {
+	for _, want := range []string{
+		"Steps <- StepsShape", "Pauses = " + strconv.Itoa(pauses) + "\n", "WaitTimeouts = TRUE\n",
+		"Holds = " + flag(f.holds) + "\n", "Conditions = " + flag(f.skips) + "\n",
+		"OperatorMoves = " + flag(f.skips || f.operated) + "\n", "Repairs = " + strconv.Itoa(repairs) + "\n",
+	} {
 		if !strings.Contains(replaced, want) {
 			return "", fmt.Errorf("specs/pipelinerun/PipelineRun.cfg changed its shape: no %q", want)
 		}
@@ -160,14 +240,28 @@ type line struct {
 	kept          bool
 }
 
-// lines replays the moves of one run from the first state of specs/pipelinerun:
-// the run is inserted running with every step pending.
+// lines replays the moves of one run from the state it was inserted in, which
+// the first state of specs/pipelinerun must allow: the run is running, and each
+// step is pending, waiting for a dependency, or completed when a retry took it
+// over. The writes of the transaction that inserted the run follow as lines of
+// their own.
 func lines(sh shape, moves []move) (first line, out []line, pauses int) {
 	first = line{run: "running", undo: "none", sr: map[string]string{}, kept: true}
 	for _, ref := range sh.refs {
 		first.sr[ref] = "pending"
 	}
-	out, pauses = linesFrom(first, moves, true)
+	later := make([]move, 0, len(moves))
+	for _, m := range moves {
+		switch {
+		case m.inserted && m.step != nil:
+			first.sr[*m.step] = deref(m.state)
+		case m.inserted:
+			first.run, first.undo = deref(m.state), deref(m.undo)
+		default:
+			later = append(later, m)
+		}
+	}
+	out, pauses = linesFrom(first, later, true)
 	return first, out, pauses
 }
 
@@ -223,13 +317,17 @@ func applyAll(from line, writes []move) line {
 	if next.sr == nil {
 		next.sr = map[string]string{}
 	}
+	// A step that fails under skip_dependents skips the steps after it in its
+	// own step of the model. Any other skip is a step of its own: a condition
+	// that is false, or an operator.
+	failing := slices.ContainsFunc(writes, func(w move) bool { return w.step != nil && deref(w.state) == "failed" })
 	for _, w := range writes {
 		next.writes++
 		switch {
 		case w.step != nil:
-			// A cancel and a skip of a step are part of the step of the model
-			// that ends the run or fails another step.
-			if st := deref(w.state); st != "canceled" && st != "skipped" {
+			// A cancel of a step is part of the step of the model that ends the
+			// run or fails another step.
+			if st := deref(w.state); st != "canceled" && (st != "skipped" || !failing) {
 				next.moves++
 			}
 			next.sr[*w.step] = deref(w.state)
@@ -286,7 +384,7 @@ func startsOrEnds(writes []move) bool {
 			return false
 		}
 		switch deref(w.state) {
-		case "running", "waiting", "completed":
+		case "running", "waiting", "completed", "skipped":
 		default:
 			return false
 		}
@@ -343,7 +441,7 @@ func checkRun(dir string, moves []move) (*tracelog.Log, tracelog.Model, string, 
 	if err != nil {
 		return nil, tracelog.Model{}, "", fmt.Errorf("read the configuration: %w", err)
 	}
-	cfgBody, err := config(string(base), pauses)
+	cfgBody, err := config(string(base), pauses, featuresOf(sh, moves))
 	if err != nil {
 		return nil, tracelog.Model{}, "", err
 	}

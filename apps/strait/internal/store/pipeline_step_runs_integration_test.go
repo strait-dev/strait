@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -302,6 +303,30 @@ func TestSkipStepRunsByRefs(t *testing.T) {
 	zero, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{}, now)
 	require.NoError(t, err)
 	require.EqualValues(t, 0, zero)
+}
+
+// A dependent that started (an operator completed the step between it and the failed one) keeps
+// running: skip_dependents skips only the steps that have not started, as the step table allows.
+func TestSkipStepRunsByRefsLeavesStartedSteps(t *testing.T) {
+	watchPipelines(t)
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	t.Run("PIPE-085 skip_dependents leaves a running dependent and skips the waiting ones", func(t *testing.T) {
+		_, wfRun, running := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-skip-started"), domain.StepRunning)
+		waiting := mustAddDependent(t, ctx, running, "approve", 0)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_step_runs SET started_at = NOW() WHERE id = $1`, waiting)
+		require.NoError(t, err)
+		pending := mustAddDependent(t, ctx, running, "later", 1)
+
+		affected, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{running.StepRef, "approve", "later"}, time.Now().UTC())
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, affected)
+		assert.Equal(t, domain.StepRunning, stepRunStatus(t, ctx, q, running.ID))
+		assert.Equal(t, domain.StepSkipped, stepRunStatus(t, ctx, q, waiting))
+		assert.Equal(t, domain.StepSkipped, stepRunStatus(t, ctx, q, pending))
+	})
 }
 
 func TestGetStepOutputs(t *testing.T) {
