@@ -458,6 +458,10 @@ type Queries struct {
 	// recordClock stamps new Record entries; nil is time.Now.
 	recordClock func() time.Time
 
+	// workflowQueued sends the ready events of workflow runs a release of held runs queues; nil leaves them to
+	// the reconciler of the queue.
+	workflowQueued WorkflowQueuedAnnouncer
+
 	// lockSessions, when set, is where RunWithAdvisoryLock pins its session;
 	// nil pins one of db's own connections.
 	lockSessions connAcquirer
@@ -834,6 +838,7 @@ func (q *Queries) withDB(db DBTX) *Queries {
 		chDB:                     q.chDB,
 		auditEventPostInsertHook: q.auditEventPostInsertHook,
 		recordClock:              q.recordClock,
+		workflowQueued:           q.workflowQueued,
 	}
 }
 

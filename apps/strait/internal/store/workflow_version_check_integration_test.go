@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -525,5 +526,57 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrWorkflowNotReplayable)
 		require.NoError(t, dead.rec.See(dead.observe()...))
 		conformVersion(t, dead.rec, "WorkflowVersion.cfg")
+	})
+}
+
+// A run that a registration releases is queued with its ready event in the same transaction, so it never waits for
+// the reconciler of the queue; an announcement that fails leaves the run held.
+func TestReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
+	mustClean(t, context.Background())
+
+	hold := func(t *testing.T) (*versionFixture, *modelRun) {
+		t.Helper()
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		m := f.start("v1")
+		m.deploy()
+		require.Equal(t, domain.RunStatePaused, m.endCall(versionGoneEnd("v2")).To)
+		return f, m
+	}
+
+	t.Run("the released run is announced inside the release", func(t *testing.T) {
+		f, m := hold(t)
+		q := mustStore(t)
+		var announced []string
+		q.SetWorkflowQueuedAnnouncer(func(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+			for _, run := range runs {
+				// The transaction of the release sees the run queued: the event goes out with the move.
+				var state string
+				if err := tx.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1`, run.ID).Scan(&state); err != nil {
+					return err
+				}
+				announced = append(announced, run.ID+":"+state)
+			}
+			return nil
+		})
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.NoError(t, err)
+		assert.Equal(t, 1, released)
+		assert.Equal(t, []string{m.id + ":queued"}, announced)
+		row := m.read()
+		assert.Equal(t, "queued", row.state)
+		assert.False(t, row.versionHeld)
+	})
+
+	t.Run("an announcement that fails leaves the run held", func(t *testing.T) {
+		f, m := hold(t)
+		q := mustStore(t)
+		q.SetWorkflowQueuedAnnouncer(func(context.Context, store.DBTX, []*domain.JobRun) error {
+			return errors.New("the queue refused the events")
+		})
+		_, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.Error(t, err)
+		row := m.read()
+		assert.Equal(t, "paused", row.state)
+		assert.True(t, row.versionHeld, "the next registration releases it")
 	})
 }
