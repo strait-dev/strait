@@ -13,7 +13,7 @@ groups:
           description: "More than 10% of dispatches are failing. Check target endpoints and network."
 
       - alert: StraitDispatchLatencyHigh
-        expr: histogram_quantile(0.95, rate(strait_dispatch_duration_bucket[5m])) > 5
+        expr: histogram_quantile(0.95, sum(rate(strait_worker_dispatch_duration_seconds_bucket[5m])) by (le)) > 5
         for: 10m
         labels:
           severity: warning
@@ -42,7 +42,7 @@ groups:
 
       # Worker pool health
       - alert: StraitPoolTasksDropped
-        expr: rate(strait_pool_dropped_tasks_total[5m]) > 0
+        expr: rate(strait_worker_pool_dropped_total[5m]) > 0
         for: 5m
         labels:
           severity: critical
@@ -51,7 +51,7 @@ groups:
           description: "Pool is stopped or saturated. Check shutdown behavior and concurrency."
 
       - alert: StraitPoolSaturated
-        expr: strait_pool_waiting_tasks > 50
+        expr: strait_worker_pool_waiting > 50
         for: 10m
         labels:
           severity: warning
@@ -70,7 +70,7 @@ groups:
           description: "Webhook delivery failures are elevated. Check endpoint health and circuit breaker state."
 
       - alert: StraitWebhookCircuitOpen
-        expr: strait_webhook_circuit_breaker_state == 1
+        expr: strait_webhook_circuit_breaker_endpoints{state="open"} > 0
         for: 1m
         labels:
           severity: critical

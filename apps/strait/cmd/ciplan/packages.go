@@ -161,6 +161,7 @@ var readers = []struct {
 	{func(p string) bool { return oneOf(p, importsDoc) }, []string{"strait/internal/depguardcheck"}},
 	{func(p string) bool { return oneOf(p, ciDoc, testingDoc) }, []string{ciplanPkg}},
 	{under(moduleRoot + "/monitoring/"), []string{docscheckPkg, "strait/internal/telemetry"}},
+	{under("packages/monitoring/"), []string{"strait/internal/telemetry"}},
 	{under(moduleRoot + "/specs/"), []string{docscheckPkg, "strait/internal/domain"}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/testdata/signing-vectors.json") },

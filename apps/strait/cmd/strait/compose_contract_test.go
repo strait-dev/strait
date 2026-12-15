@@ -48,7 +48,7 @@ func TestComposeRuntimeContract(t *testing.T) {
 	dev := readRepoFile(t, "../../docker-compose.yml")
 	for _, want := range []string{
 		"redis:",
-		"- \"16379:6379\"",
+		"- \"127.0.0.1:16379:6379\"",
 		"STRAIT_ENV: development",
 	} {
 		requireContains(t, dev, want)

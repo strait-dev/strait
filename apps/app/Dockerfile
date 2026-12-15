@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 #
 # Strait App: Node.js runtime image for self-host.
 #
@@ -21,7 +20,7 @@
 # for the build so untracked local secret files in the repo root are not
 # copied into builder layers.
 
-FROM --platform=$BUILDPLATFORM oven/bun:1.3.14-alpine AS builder
+FROM --platform=$BUILDPLATFORM oven/bun:1.3.14-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0 AS builder
 WORKDIR /repo
 
 # Copy the lockfile and every workspace manifest first so `bun install`

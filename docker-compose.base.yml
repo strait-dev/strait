@@ -208,6 +208,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        umask 077
         printf '%s' "$${INTERNAL_SECRET}" > /tmp/strait_internal_secret
         exec /bin/prometheus \
           --config.file=/etc/prometheus/prometheus.yml \
@@ -220,6 +221,7 @@ services:
       - "9090:9090"
     volumes:
       - ./packages/configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./packages/monitoring:/etc/prometheus/rules:ro
       - prometheusdata:/prometheus
     depends_on:
       strait:

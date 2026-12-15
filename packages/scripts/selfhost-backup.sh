@@ -1,10 +1,12 @@
 #!/bin/sh
 set -e
+umask 077
 
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 CONTAINER="${CONTAINER:-strait-postgres}"
 
 mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_FILE="$BACKUP_DIR/strait_$TIMESTAMP.sql.gz"

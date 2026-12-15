@@ -5,11 +5,11 @@
 services:
   postgres:
     ports:
-      - "15432:5432"
+      - "127.0.0.1:15432:5432"
 
   redis:
     ports:
-      - "16379:6379"
+      - "127.0.0.1:16379:6379"
 
   strait-migrate:
     build:
@@ -45,12 +45,12 @@ services:
       context: ./apps/strait
     image: strait-dev-local:latest
     ports:
-      - "8080:8080"
-      - "50051:50051"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:50051:50051"
     environment:
       STRAIT_ENV: development
       ALLOW_PRIVATE_ENDPOINTS: "true"
-      # Local dev only: the published gRPC port is plaintext on 0.0.0.0.
+      # Local dev only: the published gRPC port is plaintext on loopback.
       GRPC_BIND_ADDR: 0.0.0.0
       GRPC_ALLOW_PLAINTEXT: "true"
       LOG_FORMAT: text
@@ -67,7 +67,7 @@ services:
     image: adminer:6.3.2
     restart: unless-stopped
     ports:
-      - "18080:8080"
+      - "127.0.0.1:18080:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,7 +78,7 @@ services:
     image: redis/redisinsight:3.10.2
     restart: unless-stopped
     ports:
-      - "15540:5540"
+      - "127.0.0.1:15540:5540"
     depends_on:
       redis:
         condition: service_healthy
