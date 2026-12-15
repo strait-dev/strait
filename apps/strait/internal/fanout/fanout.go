@@ -31,14 +31,28 @@ type NotificationStore interface {
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 }
 
+// NotificationBatchStore writes all notification delivery rows in one
+// statement. *store.Queries is one. Stores without it still work through
+// NotificationStore.
+type NotificationBatchStore interface {
+	CreateNotificationDeliveries(ctx context.Context, deliveries []*domain.NotificationDelivery) error
+}
+
+// notificationBatchStoreValues accepts the batch rows by value, which shares
+// the backing array so the store still fills each row in place.
+type notificationBatchStoreValues interface {
+	CreateNotificationDeliveries(ctx context.Context, deliveries []domain.NotificationDelivery) error
+}
+
 // WebhookStore writes webhook delivery rows. *store.Queries is one.
 type WebhookStore interface {
 	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 }
 
 var (
-	_ NotificationStore = (*store.Queries)(nil)
-	_ WebhookStore      = (*store.Queries)(nil)
+	_ NotificationStore      = (*store.Queries)(nil)
+	_ NotificationBatchStore = (*store.Queries)(nil)
+	_ WebhookStore           = (*store.Queries)(nil)
 )
 
 // Notifications queues each delivery. The caller names the channel, project,
@@ -46,11 +60,51 @@ var (
 // returns once every row was tried, and errs[i] is the failure of
 // deliveries[i]. A failed row is not tried again and stops no other.
 func Notifications(ctx context.Context, rows NotificationStore, deliveries []domain.NotificationDelivery) (errs []error) {
-	return each(ctx, len(deliveries), func(i int) error {
-		d := &deliveries[i]
-		d.Status, d.MaxAttempts = notificationPending, maxAttempts
-		return rows.CreateNotificationDelivery(ctx, d)
+	for i := range deliveries {
+		deliveries[i].Status, deliveries[i].MaxAttempts = notificationPending, maxAttempts
+	}
+	writeSingle := func(i int) error {
+		return rows.CreateNotificationDelivery(ctx, &deliveries[i])
+	}
+	if len(deliveries) > 0 {
+		ok, panicked := writeNotificationsBatch(ctx, rows, deliveries)
+		if ok {
+			return make([]error, len(deliveries))
+		}
+		if panicked != nil {
+			each(ctx, len(deliveries), writeSingle)
+			panic(panicked)
+		}
+	}
+	return each(ctx, len(deliveries), writeSingle)
+}
+
+// writeNotificationsBatch writes all rows in one statement when rows supports
+// it. A failed or panicking batch is not retried here: Notifications falls back
+// to writing the rows one at a time, which attributes failures to their rows,
+// tries every row after a panic and keeps the rows that succeed.
+func writeNotificationsBatch(ctx context.Context, rows NotificationStore, deliveries []domain.NotificationDelivery) (ok bool, panicked *tick.PanicError) {
+	var write func() error
+	switch batch := rows.(type) {
+	case NotificationBatchStore:
+		ptrs := make([]*domain.NotificationDelivery, len(deliveries))
+		for i := range deliveries {
+			ptrs[i] = &deliveries[i]
+		}
+		write = func() error { return batch.CreateNotificationDeliveries(ctx, ptrs) }
+	case notificationBatchStoreValues:
+		write = func() error { return batch.CreateNotificationDeliveries(ctx, deliveries) }
+	default:
+		return false, nil
+	}
+	var err error
+	_, err = tick.Try(context.WithoutCancel(ctx), "fanout batch", func(context.Context) (tick.None, error) {
+		return tick.None{}, write()
 	})
+	if p, isPanic := errors.AsType[*tick.PanicError](err); isPanic {
+		return false, p
+	}
+	return err == nil, nil
 }
 
 // Webhooks queues each delivery, due at once on the exponential retry policy.
