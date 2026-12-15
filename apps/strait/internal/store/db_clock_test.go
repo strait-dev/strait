@@ -37,6 +37,11 @@ func TestDueDelayIgnoresTheProcessClockOffset(t *testing.T) { //nolint:parallelt
 			past, err := dueDelayOf(now().Add(-delay))
 			require.NoError(t, err)
 			assert.Negative(t, past.Microseconds, "a time already past stays past")
+
+			interval, err = dueDelayOf(delay)
+			require.NoError(t, err)
+			assert.True(t, interval.Valid)
+			assert.Equal(t, delay.Microseconds(), interval.Microseconds, "a delay is kept as it is, whatever the process clock says")
 		})
 	}
 }

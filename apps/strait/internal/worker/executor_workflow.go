@@ -49,8 +49,9 @@ func (e *Executor) executeWorkflowCall(ctx context.Context, run *domain.JobRun) 
 type WorkflowAdmissionEnds interface {
 	// RefuseCall fails the run: a budget refuses it, now and on a retry.
 	RefuseCall(ctx context.Context, runID string, claim int64, reason string) (store.WorkflowCallMove, error)
-	// DeferCall queues the run again at dueAt without spending an attempt: its limits could not be read.
-	DeferCall(ctx context.Context, runID string, claim int64, dueAt time.Time) (store.WorkflowCallMove, error)
+	// DeferCall queues the run again delay after now, by the database clock, without spending an attempt: its
+	// limits could not be read.
+	DeferCall(ctx context.Context, runID string, claim int64, delay time.Duration) (store.WorkflowCallMove, error)
 }
 
 // admitWorkflowCall applies the RunAdmission to the claim of a workflow run, before its call, as admitRun does for
@@ -82,7 +83,7 @@ func (e *Executor) admitWorkflowCall(ctx context.Context, run *domain.JobRun) (f
 		if ends != nil {
 			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), admissionRequeueTimeout)
 			defer cancel()
-			if _, endErr := ends.DeferCall(writeCtx, run.ID, run.ClaimGeneration, time.Now().Add(admissionRetryDelay)); endErr != nil {
+			if _, endErr := ends.DeferCall(writeCtx, run.ID, run.ClaimGeneration, admissionRetryDelay); endErr != nil {
 				e.logger.Error("failed to requeue a workflow run whose admission could not be checked", "run_id", run.ID, "error", endErr)
 			}
 		}
