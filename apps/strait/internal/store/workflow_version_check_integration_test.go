@@ -8,10 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -651,4 +655,168 @@ func TestConform_ReleaseHeldWorkflowRunsAnnouncesThem(t *testing.T) {
 		assert.Equal(t, "paused", row.state)
 		assert.True(t, row.versionHeld, "the next registration releases it")
 	})
+}
+
+// holdRuns inserts n runs of version code that the hold policy paused, as the end of a call with version_gone
+// leaves them, and returns their ids.
+func (f *versionFixture) holdRuns(n int, code string) []string {
+	f.t.Helper()
+	rows, err := testDB.Pool.Query(f.ctx, `
+		INSERT INTO runs (id, project_id, kind, state, dispatch_mode, definition_id, version_id, attempt, max_attempts,
+			ready_generation)
+		SELECT uuidv7(), $1, 'workflow', 'paused', 'worker', $2, $3, 1, 3, 1 FROM generate_series(1, $4::int)
+		RETURNING id::text`, f.project, f.workflow, f.versions[code], n)
+	require.NoError(f.t, err)
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(f.t, err)
+	_, err = testDB.Pool.Exec(f.ctx, `
+		INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, version_held,
+			versions_gone)
+		SELECT id, project_id, 1, 1, interval '30 seconds', true, 1 FROM runs WHERE id = ANY($1::uuid[])`, ids)
+	require.NoError(f.t, err)
+	return ids
+}
+
+// One registration releases every held run of its version, in batches of their own transactions: it may be the
+// last registration, and a held run that it leaves stays paused until a person resumes it.
+func TestConform_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) {
+	mustClean(t, context.Background())
+
+	release := func(t *testing.T, f *versionFixture) (released int, batches []int) {
+		t.Helper()
+		q := mustStore(t)
+		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+			batches = append(batches, len(runs))
+			return nil
+		}))
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.NoError(t, err)
+		return released, batches
+	}
+	stillHeld := func(t *testing.T, f *versionFixture) (paused, held int) {
+		t.Helper()
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `
+			SELECT count(*) FILTER (WHERE r.state = 'paused'), count(*) FILTER (WHERE a.version_held)
+			FROM runs r JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+			WHERE r.definition_id = $1`, f.workflow).Scan(&paused, &held))
+		return paused, held
+	}
+
+	t.Run("more held runs than one batch moves are all released by one registration", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		f.holdRuns(1001, "v1")
+		released, batches := release(t, f)
+		assert.Equal(t, 1001, released)
+		assert.Equal(t, []int{500, 500, 1}, batches, "each batch is announced in its own transaction")
+		paused, held := stillHeld(t, f)
+		assert.Zero(t, paused, "no held run waits for another registration")
+		assert.Zero(t, held)
+	})
+
+	t.Run("a release whose last batch is full looks once more and finds none", func(t *testing.T) {
+		store.SetReleaseBatchSizeForTest(t, 3)
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		f.holdRuns(6, "v1")
+		released, batches := release(t, f)
+		assert.Equal(t, 6, released)
+		assert.Equal(t, []int{3, 3}, batches)
+		paused, held := stillHeld(t, f)
+		assert.Zero(t, paused)
+		assert.Zero(t, held)
+	})
+
+	// Recorded against specs/workflowrelease (WorkflowReleaseConform.cfg): three runs, batches of two, one
+	// registration. Each Batch is recorded inside the transaction of its batch, as the announcement sees it.
+	t.Run("the batches of one registration conform to the model of the release", func(t *testing.T) {
+		store.SetReleaseBatchSizeForTest(t, 2)
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		ids := f.holdRuns(3, "v1")
+		model := map[string]string{}
+		rec := wftrace.New(wftrace.Vars{},
+			wftrace.Set("state", map[string]any{"1": "queued", "2": "queued", "3": "queued"}),
+			wftrace.Set("held", map[string]any{"1": false, "2": false, "3": false}),
+			wftrace.Set("pausedBy", map[string]any{"1": "none", "2": "none", "3": "none"}),
+			wftrace.Set("pc", map[string]any{"1": "idle"}), wftrace.Set("kills", 0), wftrace.Set("pauses", 0))
+		for i, id := range ids {
+			n := strconv.Itoa(i + 1)
+			model[id] = n
+			record(t, rec, "Gone", []any{i + 1},
+				wftrace.SetKey("state", n, "paused"), wftrace.SetKey("held", n, true), wftrace.SetKey("pausedBy", n, "hold"))
+		}
+		record(t, rec, "Start", []any{1}, wftrace.SetKey("pc", "1", "loop"))
+
+		q := mustStore(t)
+		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+			changes := make([]wftrace.Change, 0, 1+3*len(runs))
+			changes = append(changes, wftrace.SetKey("pc", "1", lo.Ternary(len(runs) == 2, "loop", "done")))
+			for _, run := range runs {
+				n := model[run.ID]
+				changes = append(changes, wftrace.SetKey("state", n, "queued"), wftrace.SetKey("held", n, false),
+					wftrace.SetKey("pausedBy", n, "none"))
+			}
+			return rec.Record("Batch", []any{1}, changes...)
+		}))
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.NoError(t, err)
+		assert.Equal(t, 3, released)
+		paused, held := stillHeld(t, f)
+		assert.Zero(t, paused)
+		assert.Zero(t, held)
+		conformRelease(t, rec, "WorkflowReleaseConform.cfg")
+	})
+
+	t.Run("a batch that fails keeps the batches before it and leaves its own runs held", func(t *testing.T) {
+		store.SetReleaseBatchSizeForTest(t, 3)
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		f.holdRuns(7, "v1")
+		q := mustStore(t)
+		calls := 0
+		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(context.Context, store.DBTX, []*domain.JobRun) error {
+			calls++
+			if calls == 2 {
+				return errors.New("the queue refused the events")
+			}
+			return nil
+		}))
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.Error(t, err)
+		assert.Equal(t, 3, released, "the first batch committed")
+		paused, held := stillHeld(t, f)
+		assert.Equal(t, 4, paused)
+		assert.Equal(t, 4, held, "the next registration releases them")
+
+		q.SetWorkflowQueuedAnnouncer(nil)
+		released, err = q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
+		require.NoError(t, err)
+		assert.Equal(t, 4, released)
+	})
+}
+
+// Every registration looks for the held runs of each workflow it names, an unchanged registration too. The look
+// must find the paused runs of the workflow through idx_runs_live, not walk the history of the workflow through
+// idx_runs_definition_created.
+func TestWorkflowHeldRunsReadNoHistory(t *testing.T) {
+	mustClean(t, context.Background())
+	f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+	_, err := testDB.Pool.Exec(f.ctx, `
+		INSERT INTO runs (id, project_id, kind, state, dispatch_mode, definition_id, version_id, attempt, max_attempts,
+			created_at, finished_at)
+		SELECT uuidv7(), $1, 'workflow', 'completed', 'worker', $2, $3, 1, 3,
+			now() - n * interval '1 second', now() - n * interval '1 second'
+		FROM generate_series(1, 20000) n`, f.project, f.workflow, f.versions["v1"])
+	require.NoError(t, err)
+	f.holdRuns(3, "v1")
+	_, err = testDB.Pool.Exec(f.ctx, `VACUUM (ANALYZE) runs, run_attempts, workflow_versions`)
+	require.NoError(t, err)
+
+	rows, err := testDB.Pool.Query(f.ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) "+store.WorkflowHeldRunsSQLForTest,
+		f.project, f.versions["v1"], 500)
+	require.NoError(t, err)
+	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	plan := strings.Join(lines, "\n")
+	t.Log(plan)
+	assert.Contains(t, plan, "idx_runs_live", plan)
+	assert.NotContains(t, plan, "idx_runs_definition_created", plan)
+	assert.NotContains(t, plan, "Seq Scan on runs", plan)
 }

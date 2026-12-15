@@ -20,3 +20,13 @@ func conformVersion(t *testing.T, rec *wftrace.Recorder, cfg string) {
 		Config: filepath.Join(dir, cfg),
 	})
 }
+
+// conformRelease checks a recorded release against specs/workflowrelease with the configuration cfg.
+func conformRelease(t *testing.T, rec *wftrace.Recorder, cfg string) {
+	t.Helper()
+	dir := filepath.Join("..", "..", "specs", "workflowrelease")
+	tracelog.Conform(t, rec.Log(), tracelog.Model{
+		Spec:   filepath.Join(dir, "WorkflowRelease.tla"),
+		Config: filepath.Join(dir, cfg),
+	})
+}

@@ -90,17 +90,19 @@ func (q *Queries) applyWorkflowVersionGone(ctx context.Context, end WorkflowCall
 	return nil
 }
 
-// maxReleasedRuns is the most held runs one release moves. A registration releases the rest with its next call.
-const maxReleasedRuns = 500
+// releaseBatchSize is the most held runs one transaction of a release moves. A release takes batches until one
+// comes back short, so it releases every held run; the size bounds only the locks and the ready events of one
+// transaction. A variable, so a test can make it small.
+var releaseBatchSize = 500
 
 // workflowHeldRunsSQL locks, in id order, the runs of a version that the hold policy paused, and whose pause is
-// still that one.
-//
-// state-ok: idx_runs_definition_created finds the runs of the workflow, and a release is rare.
+// still that one. Every registration runs it once for each workflow it names, the unchanged ones too, so it must
+// not read the history of a workflow: idx_runs_live finds the paused runs of the workflow by index_state.
 const workflowHeldRunsSQL = `
 SELECT r.id::text, r.attempt FROM runs r
 JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
 WHERE r.definition_id = (SELECT v.workflow_id FROM workflow_versions v WHERE v.id = $2::uuid)
+  AND r.index_state = 'paused'
   AND r.project_id = $1::uuid AND r.version_id = $2::uuid AND r.kind = 'workflow' AND r.state = 'paused'
   AND a.version_held
 ORDER BY r.id
@@ -151,10 +153,12 @@ func (q *Queries) RunInTxAnnouncingWorkflows(ctx context.Context, fn func(contex
 	return q.runInTxAnnouncing(ctx, q.workflowQueued, fn)
 }
 
-// ReleaseHeldWorkflowRuns queues the runs of a code version that the hold policy paused, at most 500, because a
-// registration brought the version back, and sends their ready events in the same transaction, so no released run
-// waits for the reconciler. It returns how many it queued. A run that a person paused afterwards is no longer held,
-// so it stays paused.
+// ReleaseHeldWorkflowRuns queues every run of a code version that the hold policy paused, because a registration
+// brought the version back, and sends their ready events in the transaction that queues them, so no released run
+// waits for the reconciler. Each batch of releaseBatchSize runs is a transaction of its own, and the release goes
+// on until a batch comes back short: a registration may be the last one, and a held run that it leaves waits for
+// a person. It returns how many it queued, with an error too, for the batches that committed before the error. A
+// run that a person paused afterwards is no longer held, so it stays paused.
 func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScope, versionID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReleaseHeldWorkflowRuns")
 	defer span.End()
@@ -164,12 +168,32 @@ func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScop
 		return 0, fmt.Errorf("release held workflow runs: %w", err)
 	}
 	released := 0
-	err = bound.runInTxAnnouncing(ctx, q.workflowQueued, func(ctx context.Context, tx *Queries) error {
-		released = 0
+	for {
+		queued, full, err := bound.releaseHeldBatch(ctx, q.workflowQueued, scope, versionID)
+		released += queued
+		if err != nil {
+			return released, fmt.Errorf("release held workflow runs: %w", err)
+		}
+		if !full {
+			return released, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return released, fmt.Errorf("release held workflow runs: %w", err)
+		}
+	}
+}
+
+// releaseHeldBatch releases at most releaseBatchSize held runs of the version in one transaction. full reports
+// that it locked that many, so more may wait. It clears version_held on every run it locked, also on one it could
+// not queue, so no later batch finds the same run and the release ends.
+func (q *Queries) releaseHeldBatch(ctx context.Context, announce WorkflowQueuedAnnouncer, scope ProjectScope, versionID string) (released int, full bool, err error) {
+	err = q.runInTxAnnouncing(ctx, announce, func(ctx context.Context, tx *Queries) error {
+		released, full = 0, false
 		held, err := tx.lockHeldWorkflowRuns(ctx, scope, versionID)
 		if err != nil {
 			return err
 		}
+		full = len(held) >= releaseBatchSize
 		var queued []*domain.JobRun
 		for _, run := range held {
 			if _, err := tx.db.Exec(ctx, workflowReleaseAttemptSQL, run.id, run.attempt); err != nil {
@@ -182,15 +206,15 @@ func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScop
 			queued = append(queued, runs...)
 		}
 		released = len(queued)
-		if q.workflowQueued == nil || len(queued) == 0 {
+		if announce == nil || len(queued) == 0 {
 			return nil
 		}
-		return q.workflowQueued.AnnounceQueuedInTx(ctx, tx.db, queued)
+		return announce.AnnounceQueuedInTx(ctx, tx.db, queued)
 	})
 	if err != nil {
-		return 0, fmt.Errorf("release held workflow runs: %w", err)
+		return 0, false, err
 	}
-	return released, nil
+	return released, full, nil
 }
 
 type heldWorkflowRun struct {
@@ -203,7 +227,7 @@ func (q *Queries) lockHeldWorkflowRuns(ctx context.Context, scope ProjectScope, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.db.Query(ctx, workflowHeldRunsSQL, projectID, versionID, maxReleasedRuns)
+	rows, err := q.db.Query(ctx, workflowHeldRunsSQL, projectID, versionID, releaseBatchSize)
 	if err != nil {
 		return nil, err
 	}
