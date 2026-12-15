@@ -59,7 +59,6 @@ var schemaNaturalKeys = map[string]string{
 	"workflow_run_steps":        "run_id,step_key",
 	"pipeline_run_labels":       "pipeline_run_id,label_key",
 	"pipeline_undo_waits":       "run_id",
-	"workflow_event_totals":     "project_id",
 }
 
 // Tables whose id is not a uuid, with the type it has instead.

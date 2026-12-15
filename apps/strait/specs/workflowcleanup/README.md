@@ -4,7 +4,7 @@
 last call of the run is over.
 
 The model came before the code (P5-18). Checked against the code of P5-25 (branch `v2-p5-wf-lifecycle`, 4cc4c4f37) on
-2026-12-15: the trigger `workflow_run_cleanup` of migration `990500_workflow_lifecycle` creates the cleanup run in the move
+2026-12-15: the trigger `workflow_run_cleanup` of migration `000106_workflow_lifecycle` creates the cleanup run in the move
 that ends the parent, due when the lease of its closed attempt ends, and `workflows.cleanupFailed` ends a cleanup run
 `failed` when one of its cleanups used up its tries (WFL-Q21).
 

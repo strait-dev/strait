@@ -23,7 +23,7 @@ import (
 // a statement that began before an opening committed cannot see the opening's rows, so the resolver checks the
 // branch again rather than trusting the journal row alone.
 //
-// The rule matches workflow_branch_lost (migration 990300): a branch path is segments <name>:<counter>:<label>,
+// The rule matches workflow_branch_lost (migration 000103): a branch path is segments <name>:<counter>:<label>,
 // joined by "/", with %, / and : written %25, %2F and %3A, and the row that decides a group has the key of its
 // name and counter in the path of its parent.
 

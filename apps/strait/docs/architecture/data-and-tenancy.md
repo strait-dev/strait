@@ -144,7 +144,6 @@ bound key.
 | `pipelines` | environment | caller's | A pipeline pinned by the key that created it. |
 | `workflows` | environment | caller's | A code-first workflow, made by the registration of a key bound to the environment, or of none. |
 | `workflow_endpoints` | environment | caller's | The address that runs workflows, registered by the same key. |
-| `workflow_events` | environment | caller's | An event that a wait of a workflow run may still take. |
 | `batch_buffer` | environment | job's | Triggers waiting for one job. |
 | `batch_operations` | environment | job's | A bulk request on one job. |
 | `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
@@ -208,7 +207,6 @@ bound key.
 | `usage_daily` | project | none | Usage totals of the project. |
 | `usage_leases` | project | none | Metered allowance of the project. |
 | `pipeline_policies` | project | none | Pipeline policy of the project. |
-| `workflow_event_totals` | project | none | How many workflow events the project stores, for its limit. |
 | `pipeline_undo_waits` | project | none | The run whose undo a held pipeline run waits for; the run has the environment. |
 | `workflow_run_steps` | project | none | The saved steps of a workflow run; the run has the environment. |
 

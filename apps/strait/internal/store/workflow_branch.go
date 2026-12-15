@@ -17,7 +17,7 @@ import (
 // whose failure ended it under failFast, or a select row that Strait resolves with the wait that came first. The
 // row is saved before customer code sees the outcome, and the first save wins, so every later call sees the same
 // winner. Saving a race or a failed all closes the open waits under the branches that lost, in the statement that
-// saves it; a wait such a branch opens later is closed at once (workflow_branch_lost, migration 990300).
+// saves it; a wait such a branch opens later is closed at once (workflow_branch_lost, migration 000103).
 
 // WorkflowBranchCanceledError is the error a wait under a branch that lost is closed with.
 const WorkflowBranchCanceledError = `{"type":"strait.branch_canceled","message":"another branch decided","retry":false}`
