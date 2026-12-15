@@ -175,6 +175,8 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	if err != nil {
 		return nil, workflowAPIError(err)
 	}
+	s.emitAuditEventAsync(auditContextWithProject(ctx, run.ProjectID), domain.AuditActionWorkflowTriggered, "workflow",
+		run.WorkflowID, map[string]any{"run_id": run.ID, "workflow_id": run.WorkflowID, "created": fresh})
 	return &TriggerWorkflowOutput{Body: &WorkflowRunResponse{
 		ID: run.ID, WorkflowID: run.WorkflowID, VersionID: run.VersionID, CodeVersion: run.CodeVersion, State: string(run.State),
 		IdempotencyKey: run.IdempotencyKey, ExpiresAt: run.ExpiresAt, DeadlineAt: run.DeadlineAt, CreatedAt: run.CreatedAt,

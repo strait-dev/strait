@@ -163,13 +163,15 @@ func TestSecurityPayloadCaps(t *testing.T) {
 		t.Parallel()
 
 		st := newSecSweepStore()
+		cfg := &config.Config{
+			InternalSecret:      "test-secret-value",
+			JWTSigningKey:       testJWTSigningKey,
+			MaxBulkTriggerItems: 500,
+			MaxRequestBodySize:  16 * 1024 * 1024,
+		}
 		srv := NewServer(ServerDeps{
-			Config: &config.Config{
-				InternalSecret:      "test-secret-value",
-				JWTSigningKey:       testJWTSigningKey,
-				MaxBulkTriggerItems: 500,
-				MaxRequestBodySize:  16 * 1024 * 1024,
-			},
+			Config:         cfg,
+			Workflows:      newSweepWorkflows(t, cfg),
 			Store:          st.APIStoreMock,
 			Queue:          &mockQueue{},
 			PubSub:         &mockPublisher{},
