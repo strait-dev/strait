@@ -1,0 +1,26 @@
+name: Model checker
+description: >-
+  Install everystate, the TLA+ model checker, at the version scripts/check-specs.sh
+  names, and set EVERYSTATE for the steps after it. A test that records a run of
+  the code for everystate conform fails in CI without it, so every job that runs
+  those tests installs it.
+
+runs:
+  using: composite
+  steps:
+    # The checksum holds the package to the one that was reviewed.
+    - shell: bash
+      env:
+        VERSION: 0.4.11
+        SHA512: 957a1f7864ba6cf5f1d1c6029b9d5da9c468b789b1d9c125b36bfe093b3791fd72ac6dead942ee4dcfa5544d80e094df5371678d11117ad49703bf41ebb6381b
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/everystate"
+        mkdir -p "$dir"
+        package="$dir/everystate.tgz"
+        curl -fsSL --retry 3 -o "$package" "https://registry.npmjs.org/everystate/-/everystate-$VERSION.tgz"
+        echo "$SHA512  $package" | sha512sum -c -
+        tar -xzf "$package" -C "$dir" package/native/linux-x64/everystate
+        checker="$dir/package/native/linux-x64/everystate"
+        "$checker" -help >/dev/null
+        echo "EVERYSTATE=$checker" >>"$GITHUB_ENV"

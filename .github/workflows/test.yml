@@ -40,6 +40,8 @@ jobs:
 
       - uses: $/.github/actions/setup-go
 
+      - uses: $/.github/actions/everystate
+
       - name: Test the changed packages and their importers
         working-directory: apps/strait
         env:
@@ -62,6 +64,8 @@ jobs:
       - uses: $/.github/actions/setup-go
         with:
           cache: race
+
+      - uses: $/.github/actions/everystate
 
       - name: Run unit tests with the race detector and coverage
         working-directory: apps/strait
@@ -106,6 +110,9 @@ jobs:
           cache: ${{ inputs.race && 'race' || 'integration' }}
 
       - uses: $/.github/actions/service-images
+
+      # The integration tests of workflows and pipelines check what they record against the models.
+      - uses: $/.github/actions/everystate
 
       # Two packages at a time share one Postgres and one Redis, each in its own
       # databases.

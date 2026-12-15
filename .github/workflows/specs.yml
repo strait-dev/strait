@@ -3,7 +3,8 @@ name: Specs
 # Called by ci.yml: the TLA+ models of apps/strait/specs, and the tests that
 # check a recorded run of the real code against one of them. The plan starts it
 # on a full run and on a pull request that changes a model or code a model names
-# (apps/strait/cmd/ciplan/specs.go). Only this job has the model checker.
+# (apps/strait/cmd/ciplan/specs.go). The test jobs install the checker too
+# (.github/actions/everystate), for the runs their tests record.
 
 on:
   workflow_call:
@@ -16,9 +17,6 @@ jobs:
     name: specs
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      # Where the install step puts the program. The tests and the script read it.
-      EVERYSTATE: /tmp/everystate/package/native/linux-x64/everystate
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -30,31 +28,19 @@ jobs:
 
       - uses: $/.github/actions/service-images
 
-      # The version is the one scripts/check-specs.sh names. The checksum holds
-      # the package to the one that was reviewed.
-      - name: Install the model checker
-        env:
-          VERSION: 0.4.11
-          SHA512: 957a1f7864ba6cf5f1d1c6029b9d5da9c468b789b1d9c125b36bfe093b3791fd72ac6dead942ee4dcfa5544d80e094df5371678d11117ad49703bf41ebb6381b
-        run: |
-          set -euo pipefail
-          mkdir /tmp/everystate
-          package=/tmp/everystate/everystate.tgz
-          curl -fsSL --retry 3 -o "$package" "https://registry.npmjs.org/everystate/-/everystate-$VERSION.tgz"
-          echo "$SHA512  $package" | sha512sum -c -
-          tar -xzf "$package" -C /tmp/everystate package/native/linux-x64/everystate
-          "$EVERYSTATE" -help >/dev/null
+      - uses: $/.github/actions/everystate
 
       # First, because they take a minute and the models take many. They are
-      # found by name. Their longtest tag keeps them out of the integration
-      # shards, which have no model checker.
+      # found by name. The integration shards run them too, with every other
+      # recording of workflows and pipelines; here they run beside the models
+      # whose change may break them.
       - name: Check recorded runs of the code against the models
         working-directory: apps/strait
         run: |
           set -euo pipefail
           files="$(grep -rl --include='*_test.go' '^func TestConform_' internal)"
           mapfile -t packages < <(xargs -n 1 dirname <<<"$files" | sort -u | sed 's|^|./|')
-          go test -count=1 -tags=integration,longtest -run='^TestConform_' -timeout=10m "${packages[@]}"
+          go test -count=1 -tags=integration -run='^TestConform_' -timeout=10m "${packages[@]}"
 
       - name: Check every model
         if: ${{ !cancelled() }}

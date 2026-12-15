@@ -1,4 +1,4 @@
-//go:build integration && longtest
+//go:build integration
 
 package store_test
 
@@ -10,11 +10,9 @@ import (
 	"strait/internal/testutil/tracelog/wftrace"
 )
 
-// The specs job, which installs the checker, builds longtest and checks each recorded run against
-// specs/workflowversion with the configuration cfg.
-func init() { conformVersion = checkVersion }
-
-func checkVersion(t *testing.T, rec *wftrace.Recorder, cfg string) {
+// conformVersion checks a recorded run against specs/workflowversion with the configuration cfg. Every
+// integration shard installs the checker.
+func conformVersion(t *testing.T, rec *wftrace.Recorder, cfg string) {
 	t.Helper()
 	dir := filepath.Join("..", "..", "specs", "workflowversion")
 	tracelog.Conform(t, rec.Log(), tracelog.Model{
