@@ -30,7 +30,7 @@ and `internal/store/bigvalue.go`.
 | `SweepForget` | `Values.forget` |
 | `PutCrash`, `SweepCrash` | the process dies, or loses the answer |
 | `TagDeletes` | a lifecycle rule of the bucket; only in a Broken configuration |
-| `Take` of a `CopyOwners` owner | `decider.decideOutcome` writes the `output_ref` of a workflow call into `runs.result_ref`, and `childResult` copies the `result_ref` of a child into the journal row of its parent: with `TakeOnCopy` false, as the code is, the key is written into `copies` and no row of `big_value_refs` |
+| `Take` of a `CopyOwners` owner | `decider.decideOutcome` writes the `output_ref` of a workflow call into `runs.result_ref`, and `childResult` copies the `result_ref` of a child into the journal row of its parent: with TakeOnCopy false, as the code is, the key is written into `copies` and no row of `big_value_refs` |
 
 ## Configurations
 
