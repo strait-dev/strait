@@ -48,8 +48,12 @@ func TestGatewayReplicaFailover(t *testing.T) {
 	}
 	addTo(acknowledged, g.triggerRuns(ctx, t, "held", len(holding)))
 	workers := slices.Clone(holding)
-	for i, addr := range addrs {
+	// A run the API sends before its view of the fleet has a holding worker is queued again, and goes to
+	// whichever worker has room then: every holding worker has its run before any busy worker connects.
+	for i := range addrs {
 		waitNewTasks(ctx, t, holding[i], 0, 1)
+	}
+	for i, addr := range addrs {
 		workers = append(workers, g.worker(ctx, t, fmt.Sprintf("busy-%d", i), []string{addr}, func(c *WorkerClientConfig) { c.Slots = 16 }))
 	}
 
