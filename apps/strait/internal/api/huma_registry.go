@@ -497,13 +497,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-cancel-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-cancel",
-		Summary: "Bulk cancel runs", Description: "Cancels multiple runs matching the provided IDs.",
+		Summary: "Bulk cancel runs", Description: "Cancels multiple runs matching the provided IDs. A workflow run is not canceled here: its result is failed and names the workflow run route that cancels it.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleBulkCancelRuns)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-cancel-all-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-cancel-all",
-		Summary: "Bulk cancel all active runs", Description: "Cancels all active runs in the current project.",
+		Summary: "Bulk cancel all active runs", Description: "Cancels all active runs in the current project. Workflow runs are left out: the workflow run route cancels each.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleBulkCancelAll)
 
@@ -593,7 +593,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "reschedule-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/reschedule",
-		Summary: "Reschedule a run", Description: "Reschedules a queued run to execute at a different time.",
+		Summary: "Reschedule a run", Description: "Reschedules a queued run to execute at a different time. A workflow run answers 409.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRescheduleRun)
 
@@ -611,7 +611,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "restart-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/restart",
-		Summary: "Restart a run", Description: "Restarts a run from the beginning, discarding current progress.",
+		Summary: "Restart a run", Description: "Restarts a run from the beginning, discarding current progress. A workflow run answers 409.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRestartRun)
 

@@ -585,7 +585,7 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 		return nil, nil
 	}
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND kind <> 'pipeline' AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND kind <> 'pipeline' AND kind <> 'workflow' AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, from_state FROM moved`,
 	)
@@ -679,7 +679,9 @@ func (f BulkCancelFilter) where(args *sqlArgs, projectID, environmentID string) 
 	project = args.add(projectID)
 	where := []string{
 		"project_id = " + project,
+		// A workflow run is canceled by its own route, which ends the call that holds it.
 		"kind <> 'pipeline'",
+		"kind <> 'workflow'",
 		"state IN ('scheduled', 'queued')",
 		"index_state IN ('scheduled', 'active')",
 		"started_at IS NULL",
@@ -718,7 +720,7 @@ func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScop
 	where, _ := f.where(&args, projectID, environmentID)
 
 	query := moveRunsSQL(
-		// run-kinds: job, workflow, agent, external. BulkCancelFilter.where leaves out a pipeline run.
+		// run-kinds: job, agent, external. BulkCancelFilter.where leaves out pipeline and workflow runs.
 		`SELECT id FROM runs WHERE `+where+` ORDER BY id LIMIT 10000 FOR UPDATE`,
 		runCancelSet,
 		`SELECT id FROM moved ORDER BY id`,

@@ -175,6 +175,12 @@ func (s *Server) selectBulkCancelableRuns(ctx context.Context, runIDs []string, 
 			selection.appendSkipped(runID, run.Status)
 			continue
 		}
+		// A workflow run is canceled by its own route, which also cancels the call that holds it
+		// (specs/workflowcall, rule 4); the store leaves it out of a bulk cancel too.
+		if err := s.refuseWorkflowRun(ctx, run, runOperationCancel); err != nil {
+			selection.appendFailure(runID, wordFailed, err.Error())
+			continue
+		}
 		selection.cancelableIDs = append(selection.cancelableIDs, runID)
 	}
 	return selection

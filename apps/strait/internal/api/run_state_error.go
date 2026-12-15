@@ -15,6 +15,10 @@ const (
 	runOperationPause  = "pause"
 	runOperationResume = "resume"
 	runOperationReplay = "replay"
+	// runOperationRestart and runOperationReschedule have no workflow route: a workflow run is not restarted or
+	// rescheduled.
+	runOperationRestart    = "restart"
+	runOperationReschedule = "reschedule"
 )
 
 // invalidRunState refuses an operation that the run's state does not allow.
@@ -62,7 +66,13 @@ func (s *Server) refuseWorkflowRun(ctx context.Context, run *domain.JobRun, oper
 	if !workflow {
 		return nil
 	}
-	route := workflowRunRoutes[operation]
+	route, ok := workflowRunRoutes[operation]
+	if !ok {
+		return &typedAPIError{
+			status:   http.StatusConflict,
+			apiError: APIError{Code: ErrorCodeConflict, Message: fmt.Sprintf("cannot %s a workflow run", operation)},
+		}
+	}
 	return &typedAPIError{
 		status: http.StatusConflict,
 		apiError: APIError{

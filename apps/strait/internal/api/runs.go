@@ -608,6 +608,9 @@ func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*do
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refuseWorkflowRun(ctx, original, runOperationReplay); err != nil {
+		return nil, err
+	}
 	if !original.Status.IsDeadLetter() {
 		return nil, errRunNotReplayable
 	}
@@ -822,6 +825,9 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
 		return nil, err
 	}
+	if err := s.refuseWorkflowRun(ctx, run, runOperationReschedule); err != nil {
+		return nil, err
+	}
 
 	scope, err := requestScopeIn(ctx, run.ProjectID)
 	if err != nil {
@@ -914,6 +920,9 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 func (s *Server) bulkReplayRun(ctx context.Context, runID string) (*domain.JobRun, error) {
 	original, err := s.ownedRun(ctx, runID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseWorkflowRun(ctx, original, runOperationReplay); err != nil {
 		return nil, err
 	}
 	if !original.Status.IsTerminal() {
@@ -1038,6 +1047,9 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 		return nil, err
 	}
 	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
+		return nil, err
+	}
+	if err := s.refuseWorkflowRun(ctx, run, runOperationRestart); err != nil {
 		return nil, err
 	}
 
