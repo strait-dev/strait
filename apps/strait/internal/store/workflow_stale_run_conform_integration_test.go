@@ -43,7 +43,7 @@ func runsState(t *testing.T, ctx context.Context, runID string) tracelog.State {
 
 // A workflow run whose call stopped answering on its first attempt, with attempts left, is retried by its own
 // policy: queued with the next attempt and a retry time, never dead-lettered "heartbeat lost" because the job
-// reaper found no job for it (specs/runs, RunsFindingWorkflowRetry, DeadLetterOnlyWhenSpent; specs/workflowcall,
+// reaper found no job for it (specs/runs, RunsBrokenWorkflowRetry, DeadLetterOnlyWhenSpent; specs/workflowcall,
 // rule 5).
 func TestConform_StaleWorkflowRunRetries(t *testing.T) {
 	ctx := context.Background()

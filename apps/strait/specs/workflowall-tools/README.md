@@ -59,8 +59,7 @@ Each rule is a constant; the Broken configuration of a rule turns it off.
 | SweepKeeps | the sweep of events keeps one that an unfinished run created before it may take |
 
 Four fixes are constants too: MetFix, EndLocksAttempt, SweepPauses and EndClosesWaits (see Findings).
-The code has the first three, so they are TRUE in every configuration but the mutation that turns one off;
-EndClosesWaits is still FALSE in the configurations of the code as it is.
+The code has all four, so they are TRUE in every configuration but the mutation that turns one off.
 
 ## What each action stands for
 
@@ -86,8 +85,8 @@ EndClosesWaits is still FALSE in the configurations of the code as it is.
 
 ## Findings
 
-Each finding was the code as it was. The first three are fixed, and their Broken configuration keeps the old code
-as a mutation that fails on the promise it names. The fourth is still the code.
+Each finding was the code as it was. All four are fixed, and their Broken configuration keeps the old code
+as a mutation that fails on the promise it names.
 
 1. `WorkflowAllToolsBrokenMetResend.cfg`, `NoFalseCodeChange`. Call 1 saves `r` running. Call 2 walks
    the journal (met 1), and its first save holds `r` completed after its retry; the server updated the row
@@ -109,26 +108,26 @@ as a mutation that fails on the promise it names. The fourth is still the code.
    calls (`workflows.LeaseSweep`, `store.Queries.EndStaleWorkflowCall`) pauses a run that has a pause
    request. [workflowcall](../workflowcall/README.md) had the same finding.
 
-4. `WorkflowAllToolsFindingChildRuns.cfg`, `CancelReachesChild` (found by I2 on the join). Call 1 opens the
-   invoke and the child starts. Call 2 ends empty at max_attempts, so `EndWorkflowCall` moves the run to the
-   dead letter queue. Neither the end of a call nor the lease sweep cancels a child: the move writes a
+4. `WorkflowAllToolsBrokenChildRuns.cfg`, `CancelReachesChild` (found by I2 on the join). Call 1 opened the
+   invoke and the child started. Call 2 ended empty at max_attempts, so `EndWorkflowCall` moved the run to the
+   dead letter queue. Neither the end of a call nor the lease sweep canceled a child: the move wrote a
    `workflow_cancel_children` timer, but `ListWorkflowChildrenToCancel` reads only waits that are canceled or
-   expired, and the invoke wait of an ended run stays open until its child ends. The child runs to its own
-   end. The same holds after `code_changed` and a failed last call. Fix (EndClosesWaits): the cancel timer
-   closes the open waits of an ended run first (`closeWorkflowWaitsOfEndedRun`), or the move cancels the
-   runs below as a cancel does.
+   expired, and the invoke wait of an ended run stayed open until its child ended. The child ran to its own
+   end. The same held after `code_changed` and a failed last call. Fixed (EndClosesWaits): every move that
+   ends a workflow run closes its open waits in the same statement (`run_workflow_wait_close` in
+   `runWorkflowWaitEffect`), so the cancel timer finds the child. Test:
+   `store_test.TestIntegration_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits`.
 
 ## Bounds
 
 Every configuration: 2 calls, 1 fault (a kill, a lost reply, a repeated save, a lost lease, an engine
 timeout, or a timer batch whose commit answer is lost), 2 attempts before the dead letter queue, one event,
 one defer, one race of a run step with one retry against an event wait, one invoke with its child. The
-exhaustive checks are split so that each fits a sandbox of 8 GB: `WorkflowAllTools.cfg` and
-`WorkflowAllToolsFixed.cfg` have the cancel and the deadline, no pause and no deploy;
-`WorkflowAllToolsPause.cfg` and `WorkflowAllToolsFixedPause.cfg` have 1 pause request and one deploy, no
+exhaustive checks are split so that each fits a sandbox of 8 GB: `WorkflowAllTools.cfg` has the cancel and
+the deadline, no pause and no deploy; `WorkflowAllToolsPause.cfg` has 1 pause request and one deploy, no
 cancel and no deadline. All of them at once (2 calls, 1 fault, 1 pause, ends and a deploy) are over 23
 million states with 6.6 million still queued, past 6 GB: they run in the release check, with
-`WorkflowAllToolsFixed.cfg` with `Deploys = TRUE` and `Pauses = 1`, on a larger machine or as a walk.
+`WorkflowAllTools.cfg` with `Deploys = TRUE` and `Pauses = 1`, on a larger machine or as a walk.
 
 3 calls with 2 faults is too large to enumerate, so the release check runs it as two random walks of
 1,000,000 behaviours each, with 3 calls, 2 faults and 2 pause requests:
@@ -136,7 +135,7 @@ million states with 6.6 million still queued, past 6 GB: they run in the release
 ```sh
 cd apps/strait/specs/workflowall-tools
 sed -e 's/MaxClaims = 2/MaxClaims = 3/' -e 's/MaxFaults = 1/MaxFaults = 2/' -e 's/Pauses = 0/Pauses = 2/' \
-  -e 's/Deploys = FALSE/Deploys = TRUE/' WorkflowAllToolsFixed.cfg > /tmp/WorkflowAllToolsSimEnds.cfg
+  -e 's/Deploys = FALSE/Deploys = TRUE/' WorkflowAllTools.cfg > /tmp/WorkflowAllToolsSimEnds.cfg
 sed -e 's/Ends = TRUE/Ends = FALSE/' /tmp/WorkflowAllToolsSimEnds.cfg > /tmp/WorkflowAllToolsSim.cfg
 everystate -workers auto -simulate num=1000000 -depth 120 -config /tmp/WorkflowAllToolsSim.cfg WorkflowAllTools.tla
 everystate -workers auto -simulate num=1000000 -depth 120 -config /tmp/WorkflowAllToolsSimEnds.cfg WorkflowAllTools.tla
@@ -148,18 +147,15 @@ so with them a walk ends after 7 steps on average. The first walk leaves them ou
 (3.5 million states, 35 seconds). Both passed on the model before the join. On the joined model
 (child start, cancel timer, lost branches, event sweep) both pass again: 20.0 million states in
 6 minutes 6 seconds, and 4.0 million states in 1 minute 14 seconds, each in 48 MB.
-Both use the Fixed configuration, so that the open findings above do not stop the walk, and every
-promise is checked.
+Both use the configuration of the code, which has every fix and checks every promise.
 
 ## Configurations
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowAllTools.cfg` | the code as it is (MetFix, EndLocksAttempt and SweepPauses on), ends, no pause or deploy | holds, 8,666,458 states |
-| `WorkflowAllToolsPause.cfg` | the code as it is (MetFix, EndLocksAttempt and SweepPauses on), pause and deploy, no ends | holds, 13,258,207 states |
-| `WorkflowAllToolsFixed.cfg` | the four fixes on, every promise, ends | holds, 6,180,385 states |
-| `WorkflowAllToolsFixedPause.cfg` | the four fixes on, every promise, pause and deploy | holds, 7,385,455 states |
-| `WorkflowAllToolsFindingChildRuns.cfg` | the code as it is | breaks `CancelReachesChild` |
+| `WorkflowAllTools.cfg` | the code as it is (the four fixes on), every promise, ends, no pause or deploy | holds, 8,666,458 states |
+| `WorkflowAllToolsPause.cfg` | the code as it is (the four fixes on), every promise, pause and deploy, no ends | holds, 13,258,207 states |
+| `WorkflowAllToolsBrokenChildRuns.cfg` | an end other than a cancel leaves the invoke wait open | breaks `CancelReachesChild` |
 | `WorkflowAllToolsBrokenMetResend.cfg` | met counts by the claim that last saved a row | breaks `NoFalseCodeChange` |
 | `WorkflowAllToolsBrokenEndRace.cfg` | the end of a call locks only the run | breaks `ProgressSurvives` |
 | `WorkflowAllToolsBrokenSweepPause.cfg` | the sweep fails a call whose run has a pause request | breaks `PauseNotLost` |

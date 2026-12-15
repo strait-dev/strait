@@ -54,7 +54,7 @@ func waitForAdmissionWaiter(t *testing.T, pool *pgxpool.Pool) {
 // A workflow run counts once against the project's run quotas, as a job run does: its trigger takes the project's
 // admission lock that a schedule fire holds, waits for it, counts the run the fire inserted, and is refused at the
 // quota. Without the lock both would insert and the project would hold two runs over a quota of one
-// (specs/admission, AdmissionFindingWorkflow, NeverOverQuota).
+// (specs/admission, AdmissionBrokenWorkflow, NeverOverQuota).
 func TestConform_WorkflowTriggerTakesTheAdmissionLock(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

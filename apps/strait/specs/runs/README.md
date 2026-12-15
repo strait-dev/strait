@@ -48,8 +48,8 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 | `RunsLive.cfg` | the same, with the loops and wakes fair | `Terminates`, `TimersFire`, `QueuedMovesOn` | holds, 5,309 distinct states |
 | `RunsBroken*.cfg` | one guard removed | the property that guard keeps | must fail |
 | `RunsWorkflow.cfg` | a run of kind workflow (`"workflow"` in `Features`), with `beatWorkflow` and `workflowRules` | every property | holds, 3,564 distinct states |
-| `RunsFindingWorkflowBeat.cfg` | the code, a workflow run | `ReaperSparesHealthyExecutor` | fails |
-| `RunsFindingWorkflowRetry.cfg` | the code with `beatWorkflow`, a workflow run | `DeadLetterOnlyWhenSpent` | fails |
+| `RunsBrokenWorkflowBeat.cfg` | a workflow run without `beatWorkflow` | `ReaperSparesHealthyExecutor` | must fail |
+| `RunsBrokenWorkflowRetry.cfg` | a workflow run with `beatWorkflow`, without `workflowRules` | `DeadLetterOnlyWhenSpent` | must fail |
 
 ## What the guards are for
 
@@ -72,13 +72,16 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 
 ## Workflow runs
 
-A workflow run shares the claim, the attempt, the reaper and the move table of a job run, and two
-things differ. `executeInner` hands it to `executeWorkflowCall` before `RegisterClaim`, so its call
-beats only when a journal save renews the attempt: a call that saves nothing for `STALE_THRESHOLD`
-(20 s, under the 60 s default call timeout) is reaped while it runs (`RunsFindingWorkflowBeat.cfg`).
-And `reapStale` reads the attempts from the jobs, where the definition of a workflow run is not, so
-a stale workflow run is dead-lettered on its first attempt (`RunsFindingWorkflowRetry.cfg`). The
-two fixes are the guards `beatWorkflow` and `workflowRules`, which the code does not have yet.
+A workflow run shares the claim, the attempt and the move table of a job run, and two things
+differed. `executeInner` handed it to `executeWorkflowCall` before `RegisterClaim`, so its call
+beat only when a journal save renewed the attempt: a call that saved nothing for `STALE_THRESHOLD`
+(20 s, under the 60 s default call timeout) was reaped while it ran (`RunsBrokenWorkflowBeat.cfg`).
+And `reapStale` read the attempts from the jobs, where the definition of a workflow run is not, so
+a stale workflow run was dead-lettered on its first attempt (`RunsBrokenWorkflowRetry.cfg`). Both
+fixes are in the code: `executeWorkflowCall` registers the claim with the heartbeat (`beatWorkflow`),
+and the job reaper leaves workflow runs to the sweep of workflow calls, which judges an attempt by
+its lease alone and retries the run by its own `max_attempts` (`workflowRules`,
+`store.ListStaleWorkflowCalls`, `workflows.LeaseSweep`).
 
 ## Bounds
 

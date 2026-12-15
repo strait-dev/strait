@@ -12,7 +12,7 @@ import (
 	"strait/internal/testutil/tracelog/wftrace"
 )
 
-// RunsFindingWorkflowBeat and DrainFindingWorkflowBeat recorded: the beat a workflow call sends while it is open
+// RunsBrokenWorkflowBeat and DrainBrokenWorkflowBeat recorded: the beat a workflow call sends while it is open
 // is the Flush of specs/runs (RunsWorkflow.cfg) that its executor takes only with beatWorkflow, and the call is
 // a pooled run of specs/drain (DrainWorkflow.cfg) whose BusyRunsBeat holds only with it. Both models refuse the
 // run under the configurations without the guard.

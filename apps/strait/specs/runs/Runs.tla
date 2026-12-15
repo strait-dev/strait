@@ -28,7 +28,7 @@ CONSTANTS
 AllGuards == {"state", "claim", "silence", "attemptHeartbeat", "reapOrphan",
               "release", "sdkClaim", "newRun", "waitKind", "purgeFinal"}
 
-\* Guards of a workflow run the code does not have yet. "beatWorkflow": the executor registers
+\* Guards of a workflow run, both in the code; a Broken config drops one. "beatWorkflow": the executor registers
 \* the claim of a workflow call with the heartbeat sender. "workflowRules": reapStale reads the
 \* attempts of a workflow run from the run, not from the jobs, where it finds none.
 WorkflowFixes == {"beatWorkflow", "workflowRules"}
@@ -169,8 +169,8 @@ Claim ==
 (***************************************************************************)
 Registered(e) == ex[e].pc \in {"claimed", "calling"}  \* HeartbeatManager
 
-\* executeInner hands a workflow run to executeWorkflowCall before RegisterClaim, so its call
-\* beats only through a journal save, which a call need not make.
+\* executeWorkflowCall registers the claim of a workflow call with the heartbeat sender
+\* (beatWorkflow); without it the call beats only through a journal save, which it need not make.
 Beats(e) == Registered(e) /\ (Workflow => "beatWorkflow" \in Guards)
 
 \* WorkerDispatcher.WorkerDispatch -> CreateWorkerTask (worker mode only).

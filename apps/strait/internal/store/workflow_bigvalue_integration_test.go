@@ -92,7 +92,7 @@ func sweep(t *testing.T, j *journalDB, id string) {
 // The output of a workflow call that names a large value makes the run its owner in the transaction that ends the
 // run, so a sweep leaves the value alone while the run refers to it. Before the fix decideOutcome wrote output_ref
 // into runs.result_ref with no row of big_value_refs, and the sweep deleted the object after the grace
-// (specs/bigvalue, BigValueFindingCopy).
+// (specs/bigvalue, BigValueBrokenCopy).
 func TestEndWorkflowCall_OutputTakesItsValue(t *testing.T) {
 	t.Parallel()
 	j := newJournalDB(t)
@@ -154,7 +154,7 @@ func TestEndWorkflowCall_OutputOfAnotherProjectIsRefused(t *testing.T) {
 // The result of a child that names a large value makes the parent its owner in the transaction that writes the
 // parent's journal row. When the child lets the value go, the sweep still leaves it alone. Before the fix
 // childResult copied the reference with no row of big_value_refs, and the object went with the child's
-// (specs/bigvalue, BigValueFindingCopy). Owner 1 is the child, owner 2 the parent.
+// (specs/bigvalue, BigValueBrokenCopy). Owner 1 is the child, owner 2 the parent.
 func TestResolveWorkflowWaits_ChildResultTakesItsValue(t *testing.T) {
 	t.Parallel()
 	w := newWorkflowWaits(t)

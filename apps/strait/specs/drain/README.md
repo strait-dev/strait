@@ -25,7 +25,7 @@ everystate -config specs/drain/Drain.cfg specs/drain/Drain.tla
 | `Drain.cfg` | the code | every promise holds, 1,653 distinct states |
 | `DrainBroken*.cfg` | one guard removed | the promise that guard keeps fails |
 | `DrainFindingSendWindow.cfg` | the code, "no call starts after a cancel commits" | fails |
-| `DrainFindingWorkflowBeat.cfg` | the code with `r2` a workflow run | `BusyRunsBeat` fails |
+| `DrainBrokenWorkflowBeat.cfg` | `r2` a workflow run whose claim is not registered | `BusyRunsBeat` fails |
 | `DrainWorkflow.cfg` | `r2` a workflow run whose claim is registered (`beatWorkflow`) | every promise holds, 1,653 distinct states |
 
 | Configuration | Guard removed | What then happens |
@@ -42,7 +42,7 @@ everystate -config specs/drain/Drain.cfg specs/drain/Drain.tla
 beats only when its journal save renews the attempt (the save statement of `internal/store/workflow_journal.go`, at most once a third of the
 lease). A call that saves nothing for `STALE_THRESHOLD` (20 s by default, under the 60 s default
 call timeout) looks lost to the reaper, which finds no job for the run and moves it to `dead_letter`
-with "heartbeat lost". `DrainFindingWorkflowBeat.cfg` is that finding; `beatWorkflow` is the fix.
+with "heartbeat lost". `DrainBrokenWorkflowBeat.cfg` was that finding. The fix, `beatWorkflow`, is in the code: `executeWorkflowCall` registers the claim, and the sweep of workflow calls judges an attempt by its lease alone (`store.ListStaleWorkflowCalls`), which the heartbeat renews.
 
 The first finding is the window every check-then-send has: a cancel that commits after the look and before
 the request leaves is not seen. Closing it needs a lock held across the call to the customer.

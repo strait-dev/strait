@@ -80,7 +80,7 @@ func (b *beatingWorkflowCaller) RunCall(ctx context.Context, _ string, _ int64) 
 	return orcstore.WorkflowCallMove{}, nil
 }
 
-// RunsFindingWorkflowBeat and DrainFindingWorkflowBeat: a workflow call keeps the lease of its claim while it is
+// RunsBrokenWorkflowBeat and DrainBrokenWorkflowBeat: a workflow call keeps the lease of its claim while it is
 // open, over HTTP and on a worker, as a job attempt does (beatWorkflow in specs/runs and specs/drain). A call
 // that saves no step for STALE_THRESHOLD is then not reaped while it runs, and a drain keeps beating it until
 // it ends. The claim is given back when the call ends.

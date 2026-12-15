@@ -118,7 +118,7 @@ running. The save that decides a race closes the waits of the lost branches and 
 | `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 244,439 states |
 | `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 87,319 states |
 | `WorkflowWaitRace.cfg` | an event wait and an invoke, each in a branch another branch may win, with the fix that cancels the child | holds, 590,737 states |
-| `WorkflowWaitFindingLostChild.cfg` | the save of a race asks for no cancel | breaks `LostChildStopped` |
+| `WorkflowWaitBrokenLostChild.cfg` | the save of a race asks for no cancel | breaks `LostChildStopped` |
 | `WorkflowWaitEnd.cfg` | an event wait, a sleep and a child at once; the run may end by any move | holds, 625,041 states |
 | `WorkflowWaitBrokenOpenAtEnd.cfg` | an end leaves the waits open | breaks `EndClosesWaits` |
 | `WorkflowWaitBrokenMissedChild.cfg` | the same mutation: the cancel of the children misses the child of the open wait | breaks `CancelFindsChild` |
@@ -142,11 +142,11 @@ running. The save that decides a race closes the waits of the lost branches and 
 | `WorkflowWaitBrokenLostCancel.cfg` | nothing repeats the cancel of a child | breaks `CancelReachesChild` |
 | `WorkflowWaitBrokenChildFirst.cfg` | the child is created before the transaction of its wait commits | breaks `OneChild` |
 
-## Finding of I2
+## Finding of I2, fixed
 
-`WorkflowWaitFindingLostChild.cfg`: a run invokes a child inside a branch of a race, the child starts, and another branch
+`WorkflowWaitBrokenLostChild.cfg` was this finding: a run invokes a child inside a branch of a race, the child starts, and another branch
 wins. The save of the race fails the journal row of the invoke, but nothing cancels its child: the wait row is closed only
-by a later transaction of the run's waits, and none is due. The child runs to its own end. Agent M owns the fix: the save
+by a later transaction of the run's waits, and none is due. The child runs to its own end. The fix is in the code: the save
 that decides the group closes the wait and writes the timer that cancels the child in the same statement
 (`LostCancelsChild`, then `CancelFire`).
 
