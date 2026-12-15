@@ -412,7 +412,7 @@ func (q *Queries) registerWorkflowEndpoint(ctx context.Context, projectID, envir
 // registeredQueue is the queue a version of the registration takes calls on, when it has none yet.
 func (r *WorkflowRegistration) registeredQueue() string {
 	if r.URL != "" || len(r.Queues) == 0 {
-		return defaultQueueName
+		return defaultJobQueueName
 	}
 	return r.Queues[0]
 }

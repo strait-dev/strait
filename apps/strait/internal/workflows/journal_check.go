@@ -1,0 +1,269 @@
+package workflows
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"strait/internal/domain"
+)
+
+// Limits of protocol 1.0 that a save is checked against, as limits.json has them.
+const (
+	MaxSaveSteps       = 100
+	MaxSaveBytes       = 1 << 20
+	MaxNameRunes       = 255
+	MaxBranchBytes     = 2048
+	MaxCounter         = 99999
+	MaxStepAttempt     = 100
+	MaxTookMs          = 24 * 60 * 60 * 1000
+	MaxJSONDepth       = 100
+	MaxStepErrorBytes  = domain.MaxDeclaredErrorBytes
+	MaxInlineResult    = domain.InlineValueLimit
+	DefaultMaxSteps    = 1000
+	DefaultMaxBranches = 200
+	MaxInvokeDepth     = 10
+	maxErrorTypeLength = 128
+)
+
+var (
+	errorTypePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:-]*$`)
+	branchSegment    = regexp.MustCompile(`^[^/:]+:(0|[1-9][0-9]*):[^/:]+$`)
+)
+
+// The step types a save may carry today. The waits (sleep, sleep_until, wait_for_event, invoke, select) open a wait
+// that a timer, an event or a child must resolve, and are answered unsupported_step_type until that is built.
+var savableTypes = map[domain.StepType][]string{
+	domain.StepTypeRun:     {StepCompleted, StepFailed},
+	domain.StepTypeCleanup: {StepCompleted, StepFailed},
+	domain.StepTypeRace:    {StepCompleted, StepFailed},
+	domain.StepTypeAll:     {StepFailed},
+	domain.StepTypePatched: {StepCompleted},
+	domain.StepTypeDefer:   {StepCompleted},
+}
+
+// The states of a journal row.
+const (
+	StepRunning   = "running"
+	StepWaiting   = "waiting"
+	StepCompleted = "completed"
+	StepFailed    = "failed"
+)
+
+// checkSave refuses a save that breaks a rule of protocol 1.0, before it joins a group: anything that could fail
+// for one save in the statement would fail every save of the group (specs/groupcommit, rule 1).
+func checkSave(req *SaveRequest) *ProtocolError {
+	if len(req.Steps) == 0 || len(req.Steps) > MaxSaveSteps {
+		return refuse(CodeBadRequest, "steps", fmt.Sprintf("a save has 1 to %d steps", MaxSaveSteps))
+	}
+	if req.Met != nil && *req.Met < 0 {
+		return refuse(CodeBadRequest, "met", "must not be negative")
+	}
+	if req.Seen < 0 {
+		return refuse(CodeBadRequest, "seen", "must not be negative")
+	}
+	waits, ended := 0, 0
+	seen := make(map[stepIdentity]bool, len(req.Steps))
+	for i := range req.Steps {
+		step := &req.Steps[i]
+		if err := checkStep(step, fmt.Sprintf("steps[%d]", i)); err != nil {
+			return err
+		}
+		id := stepIdentity{step.Branch, step.Name, step.Counter}
+		if seen[id] {
+			return refuse(CodeBadRequest, fmt.Sprintf("steps[%d]", i), "the same step twice in one save")
+		}
+		seen[id] = true
+		if step.State == StepWaiting {
+			waits++
+		} else {
+			ended++
+		}
+	}
+	if waits > 0 && ended > 0 {
+		return refuse(CodeBadRequest, "steps", "a save opens waits or saves steps that ended, not both")
+	}
+	return nil
+}
+
+type stepIdentity struct {
+	branch, name string
+	counter      int
+}
+
+func checkStep(step *StepWrite, field string) *ProtocolError {
+	if err := checkName(step.Name); err != nil {
+		return refuse(CodeBadRequest, field+".name", err.Error())
+	}
+	if err := checkBranch(step.Branch); err != nil {
+		return refuse(CodeBadRequest, field+".branch", err.Error())
+	}
+	if step.Counter < 0 || step.Counter > MaxCounter {
+		return refuse(CodeBadRequest, field+".counter", fmt.Sprintf("is 0 to %d", MaxCounter))
+	}
+	if step.Attempt < 0 || step.Attempt > MaxStepAttempt {
+		return refuse(CodeBadRequest, field+".attempt", fmt.Sprintf("is 1 to %d", MaxStepAttempt))
+	}
+	if step.TookMs < 0 || step.TookMs > MaxTookMs {
+		return refuse(CodeBadRequest, field+".took_ms", "is out of range")
+	}
+	states, known := savableTypes[domain.StepType(step.Type)]
+	if !known {
+		return refuse(CodeUnsupportedStepType, field+".type", "this server does not take steps of this type")
+	}
+	if !containsString(states, step.State) {
+		return refuse(CodeBadRequest, field+".state", "is not a state a step of this type is saved in")
+	}
+	if step.ResultRef != nil {
+		// A value in object storage needs its reference row in the transaction that saves the step, which a
+		// group of saves does not have yet. The call says so with an inline limit of the most a row holds.
+		return refuse(CodeValueMissing, field+".result_ref", "this server takes step results inline only")
+	}
+	if step.Wait != nil || step.Branches != nil {
+		return refuse(CodeBadRequest, field, "only a wait opens with wait or branches")
+	}
+	return checkStepValues(step, field)
+}
+
+func checkStepValues(step *StepWrite, field string) *ProtocolError {
+	switch step.State {
+	case StepFailed:
+		if step.Error == nil {
+			return refuse(CodeBadRequest, field+".error", "a failed step has an error")
+		}
+		if step.Result != nil {
+			return refuse(CodeBadRequest, field+".result", "a failed step has no result")
+		}
+		if err := checkStepError(step.Error); err != nil {
+			return refuse(CodeBadRequest, field+".error", err.Error())
+		}
+	default:
+		if step.Error != nil || step.Retry != nil {
+			return refuse(CodeBadRequest, field+".error", "only a failed step has an error or a retry")
+		}
+	}
+	if step.Result != nil {
+		if len(step.Result) > MaxInlineResult {
+			return refuse(CodeTooLarge, field+".result", fmt.Sprintf("an inline result has at most %d bytes", MaxInlineResult))
+		}
+		if err := checkJSON(step.Result); err != nil {
+			return refuse(CodeBadRequest, field+".result", err.Error())
+		}
+	}
+	if step.Retry != nil {
+		if _, err := parseRetryPolicy(step.Retry); err != nil {
+			return refuse(CodeBadRequest, field+".retry", err.Error())
+		}
+	}
+	if step.DecidedBy != "" {
+		if err := checkName(step.DecidedBy); err != nil {
+			return refuse(CodeBadRequest, field+".decided_by", err.Error())
+		}
+	}
+	return nil
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// checkName holds a step name or a label to 1 to 255 code points without control characters. A name is not
+// normalized: two spellings of one letter are two names.
+func checkName(name string) error {
+	if !utf8.ValidString(name) {
+		return errNotUTF8
+	}
+	n := utf8.RuneCountInString(name)
+	if n < 1 || n > MaxNameRunes {
+		return fmt.Errorf("has 1 to %d characters", MaxNameRunes)
+	}
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("has a control character")
+	}
+	return nil
+}
+
+// checkBranch holds a branch path to the form group:counter:label, joined by "/", in at most 2,048 bytes.
+func checkBranch(branch string) error {
+	if branch == "" {
+		return nil
+	}
+	if len(branch) > MaxBranchBytes || !utf8.ValidString(branch) {
+		return fmt.Errorf("is at most %d bytes of UTF-8", MaxBranchBytes)
+	}
+	for _, segment := range strings.Split(branch, "/") {
+		if !branchSegment.MatchString(segment) || strings.ContainsFunc(segment, unicode.IsControl) {
+			return fmt.Errorf("is a list of group:counter:label")
+		}
+	}
+	return nil
+}
+
+func checkStepError(e *StepError) error {
+	if len(e.Type) > maxErrorTypeLength || (e.Type != "" && !errorTypePattern.MatchString(e.Type)) {
+		return fmt.Errorf("type is a letter, then letters, digits and _ . : -, at most %d", maxErrorTypeLength)
+	}
+	if !utf8.ValidString(e.Message) {
+		return errNotUTF8
+	}
+	if len(e.Type)+len(e.Message)+len(e.Data) > MaxStepErrorBytes {
+		return fmt.Errorf("type, message and data have at most %d bytes together", MaxStepErrorBytes)
+	}
+	if e.RetryAfterMs < 0 {
+		return fmt.Errorf("retry_after_ms must not be negative")
+	}
+	if e.Data != nil {
+		return checkJSON(e.Data)
+	}
+	return nil
+}
+
+var errNotUTF8 = fmt.Errorf("is not valid UTF-8")
+
+// checkJSON refuses a value the journal cannot keep as the client sent it: not JSON, not UTF-8, or nested deeper
+// than 100.
+func checkJSON(raw json.RawMessage) error {
+	if !utf8.Valid(raw) {
+		return errNotUTF8
+	}
+	if !json.Valid(raw) {
+		return fmt.Errorf("is not JSON")
+	}
+	if jsonDepth(raw) > MaxJSONDepth {
+		return fmt.Errorf("nests deeper than %d", MaxJSONDepth)
+	}
+	return nil
+}
+
+// jsonDepth returns how deep valid JSON nests. It skips the text of strings.
+func jsonDepth(raw []byte) int {
+	depth, deepest := 0, 0
+	inString, escaped := false, false
+	for _, c := range raw {
+		switch {
+		case inString && escaped:
+			escaped = false
+		case inString && c == '\\':
+			escaped = true
+		case inString && c == '"':
+			inString = false
+		case inString:
+		case c == '"':
+			inString = true
+		case c == '{' || c == '[':
+			depth++
+			deepest = max(deepest, depth)
+		case c == '}' || c == ']':
+			depth--
+		}
+	}
+	return deepest
+}

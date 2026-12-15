@@ -88,7 +88,9 @@ run_slot_release AS (
 )`
 
 // A run that leaves running ends its open attempt, except into waiting or paused, which suspend
-// the attempt: the same attempt continues when the run runs again. A run handed back to the queue
+// the attempt: the same attempt continues when the run runs again. A suspended attempt takes the
+// new claim number of its run, so a step save of the claim that held it is refused from then on:
+// the save locks this row and checks its claim number (specs/workflowcall, rule 1). A run handed back to the queue
 // on the same attempt, or snoozed (waiting with a wake time), made no call, so that attempt ends
 // canceled and does not count as a start.
 //
@@ -99,7 +101,7 @@ run_slot_release AS (
 // delete of rows that others rewrite must read the moved runs the same way, or from moved itself.
 const runAttemptCloseEffect = `
 run_closing AS MATERIALIZED (
-	SELECT m.id, m.error, m.attempt,
+	SELECT m.id, m.error, m.attempt, m.ready_generation,
 	       m.state = 'queued' AND m.from_state = 'running' AS requeued,
 	       CASE
 	           WHEN m.state = 'completed' THEN 'succeeded'
@@ -118,7 +120,8 @@ run_attempt_close AS (
 		finished_at = CASE WHEN o.outcome IS NOT NULL THEN clock_timestamp() END,
 		duration_ms = CASE WHEN o.outcome IS NOT NULL
 		                   THEN (extract(epoch FROM clock_timestamp() - a.started_at) * 1000)::bigint END,
-		error = CASE WHEN o.outcome IN ('failed', 'timed_out') THEN o.error END
+		error = CASE WHEN o.outcome IN ('failed', 'timed_out') THEN o.error END,
+		claim_generation = CASE WHEN o.outcome IS NULL THEN o.ready_generation ELSE a.claim_generation END
 	FROM run_closing o
 	WHERE a.run_id = o.id AND a.outcome IS NULL
 	RETURNING a.run_id, a.target
@@ -151,7 +154,8 @@ run_attempt_open AS (
 		heartbeat_at = EXCLUDED.heartbeat_at,
 		started_at = CASE WHEN run_attempts.outcome IS NULL THEN run_attempts.started_at
 		                  ELSE EXCLUDED.started_at END,
-		outcome = NULL, finished_at = NULL, duration_ms = NULL, error = NULL, http_status = NULL
+		outcome = NULL, finished_at = NULL, duration_ms = NULL, error = NULL, http_status = NULL,
+		pause_requested = false
 )`
 }
 

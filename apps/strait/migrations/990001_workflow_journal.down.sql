@@ -23,3 +23,4 @@ $$;
 DROP TABLE workflow_run_steps;
 DROP FUNCTION workflow_run_steps_add_partition(date, uuid, uuid);
 DROP FUNCTION workflow_run_steps_drop_partition(text);
+ALTER TABLE run_attempts DROP COLUMN pause_requested, DROP COLUMN waits_resolved, DROP COLUMN saved_steps;

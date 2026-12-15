@@ -1,0 +1,366 @@
+package workflows
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/google/uuid"
+	"math/rand/v2"
+	"sync"
+	"time"
+
+	"strait/internal/domain"
+	"strait/internal/groupcommit"
+	"strait/internal/store"
+)
+
+// SaveStore is what a Saver needs of the database.
+type SaveStore interface {
+	SaveWorkflowSteps(ctx context.Context, saves []store.WorkflowSave) ([]store.WorkflowSaveAnswer, error)
+	ReadResolvedWorkflowSteps(ctx context.Context, scope store.ProjectScope, runID string, seen, maxBytes int) ([]store.JournalRow, bool, error)
+	GetWorkflowRetryPolicy(ctx context.Context, runID string) (json.RawMessage, error)
+	ReadWorkflowJournal(ctx context.Context, scope store.ProjectScope, runID string, after uuid.UUID, maxBytes int) (store.JournalPage, error)
+}
+
+var _ SaveStore = (*store.Queries)(nil)
+
+// Caller is who sends a save: the claim of one call of one run, inside its project and environment.
+type Caller struct {
+	RunID, ProjectID string
+	// EnvironmentID is empty for a caller of every environment of the project.
+	EnvironmentID string
+	Attempt       int
+	Claim         int64
+	// WorkerID and AssignmentID name the task of a worker on its stream, and are empty over HTTP.
+	WorkerID, AssignmentID string
+	// MaxSteps is the most rows the journal may hold, or 0 for the default.
+	MaxSteps int
+}
+
+// Saver saves the steps of calls. Saves that arrive together share one statement (internal/groupcommit), and a
+// lone save goes at once.
+type Saver struct {
+	db       SaveStore
+	group    *groupcommit.Group[store.WorkflowSave, store.WorkflowSaveAnswer]
+	policies *policyCache
+	now      func() time.Time
+	random   func() float64
+}
+
+// NewSaver returns a Saver that writes through db.
+func NewSaver(db SaveStore) *Saver {
+	return &Saver{
+		db:       db,
+		group:    groupcommit.New(db.SaveWorkflowSteps),
+		policies: newPolicyCache(policyCacheSize),
+		now:      time.Now,
+		random:   rand.Float64, //nolint:gosec // Jitter of a retry delay, not a secret.
+	}
+}
+
+// Save checks a save, writes it, and answers with the rows as they are now. A *ProtocolError is a refusal and
+// saved nothing; any other error says nothing about the rows, and the client sends the same save again.
+func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
+	if err := checkSave(req); err != nil {
+		return nil, err
+	}
+	save, err := s.prepare(ctx, caller, req)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := s.group.Add(ctx, save)
+	if err != nil {
+		// The statement of a group failed: one save of it may be at fault. This one goes again alone, and is
+		// safe to repeat (specs/groupcommit, rule 5).
+		answers, aloneErr := s.db.SaveWorkflowSteps(ctx, []store.WorkflowSave{save})
+		if aloneErr != nil {
+			return nil, fmt.Errorf("save workflow steps: %w", errors.Join(err, aloneErr))
+		}
+		answer = answers[0]
+	}
+	if refusal := refusalOf(answer.Verdict); refusal != nil {
+		return nil, refusal
+	}
+	return s.reply(ctx, caller, req, save, answer)
+}
+
+func refusalOf(verdict store.WorkflowSaveVerdict) *ProtocolError {
+	switch verdict {
+	case store.WorkflowSaved:
+		return nil
+	case store.WorkflowClaimLost:
+		return refuse(CodeClaimLost, "", "another call holds the run")
+	case store.WorkflowRunEnded:
+		return refuse(CodeRunEnded, "", "the run has ended")
+	case store.WorkflowCodeChanged:
+		return refuse(CodeCodeChanged, "met", "the journal has rows the code did not meet")
+	case store.WorkflowTooManySteps:
+		return refuse(CodeTooManySteps, "steps", "the journal of the run is full")
+	default:
+		return refuse(CodeInternal, "", "the save has no answer")
+	}
+}
+
+// prepare turns a checked save into the rows the statement writes. A failed try with tries left is saved as
+// running, with the time its next try may start.
+func (s *Saver) prepare(ctx context.Context, caller Caller, req *SaveRequest) (store.WorkflowSave, error) {
+	save := store.WorkflowSave{
+		RunID: caller.RunID, ProjectID: caller.ProjectID, EnvironmentID: caller.EnvironmentID,
+		Attempt: caller.Attempt, Claim: caller.Claim, WorkerID: caller.WorkerID, AssignmentID: caller.AssignmentID,
+		Met: -1, MaxSteps: caller.MaxSteps, Steps: make([]store.WorkflowStepWrite, len(req.Steps)),
+	}
+	if save.MaxSteps <= 0 {
+		save.MaxSteps = DefaultMaxSteps
+	}
+	if req.Met != nil {
+		save.Met = *req.Met
+	}
+	for i := range req.Steps {
+		step := &req.Steps[i]
+		row := store.WorkflowStepWrite{
+			Key: domain.StepKey(step.Branch, step.Name, step.Counter), Branch: step.Branch, Name: step.Name,
+			Counter: step.Counter, Type: step.Type, State: step.State, Attempt: max(step.Attempt, 1),
+			Took: time.Duration(step.TookMs) * time.Millisecond, Result: step.Result, DecidedBy: step.DecidedBy,
+		}
+		if step.Error != nil {
+			stored := *step.Error
+			// The reason belongs to Strait.
+			stored.Reason = ""
+			encoded, err := json.Marshal(stored)
+			if err != nil {
+				return store.WorkflowSave{}, fmt.Errorf("encode step error: %w", err)
+			}
+			row.Error = encoded
+			if err := s.decideTry(ctx, caller.RunID, step, &row); err != nil {
+				return store.WorkflowSave{}, err
+			}
+		}
+		save.Steps[i] = row
+	}
+	return save, nil
+}
+
+// decideTry makes a failed try of a run step running when its retry policy gives it another try (WFL-014). The
+// policy is the step's own, or the workflow's, and the delay is computed from it as data (WFL-235).
+func (s *Saver) decideTry(ctx context.Context, runID string, step *StepWrite, row *store.WorkflowStepWrite) error {
+	if step.Type != string(domain.StepTypeRun) || (step.Error.Retry != nil && !*step.Error.Retry) || neverRetried(step.Error.Type) {
+		return nil
+	}
+	raw := step.Retry
+	if raw == nil {
+		var err error
+		if raw, err = s.workflowPolicy(ctx, runID); err != nil {
+			return err
+		}
+	}
+	policy, err := parseRetryPolicy(raw)
+	if err != nil {
+		// A stored policy that no longer reads gives the step no more tries rather than losing the save.
+		return nil //nolint:nilerr // The failed try is saved as failed.
+	}
+	decision := policy.Next(s.now(), row.Attempt, time.Duration(step.Error.RetryAfterMs)*time.Millisecond, s.random())
+	if decision.Retry() {
+		row.State, row.NextTry = StepRunning, decision.Wait
+	}
+	return nil
+}
+
+// neverRetried reports the error types of Strait that another try cannot help.
+func neverRetried(errorType string) bool {
+	switch errorType {
+	case "strait.value_too_large", "strait.value_limit", "strait.not_json", "strait.invalid_step":
+		return true
+	}
+	return false
+}
+
+func (s *Saver) workflowPolicy(ctx context.Context, runID string) (json.RawMessage, error) {
+	if raw, ok := s.policies.get(runID); ok {
+		return raw, nil
+	}
+	raw, err := s.db.GetWorkflowRetryPolicy(ctx, runID)
+	if err != nil {
+		return nil, fmt.Errorf("read the retry policy of the workflow: %w", err)
+	}
+	s.policies.put(runID, raw)
+	return raw, nil
+}
+
+// reply builds the answer of a save that was taken, with the waits that resolved since the client's seen.
+func (s *Saver) reply(ctx context.Context, caller Caller, req *SaveRequest, save store.WorkflowSave, answer store.WorkflowSaveAnswer) (*SaveReply, error) {
+	out := &SaveReply{Saved: make([]SavedStep, len(answer.Steps)), Pause: answer.Pause}
+	for i, row := range answer.Steps {
+		saved, err := savedStepOf(row)
+		if err != nil {
+			return nil, err
+		}
+		out.Saved[i] = saved
+	}
+	if answer.WaitsResolved > req.Seen {
+		scope, err := store.NewProjectScope(save.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		rows, more, err := s.db.ReadResolvedWorkflowSteps(ctx, scope, caller.RunID, req.Seen, MaxSaveBytes)
+		if err != nil {
+			return nil, err
+		}
+		out.More = more
+		out.Seen = req.Seen
+		for _, row := range rows {
+			step, err := journalStepOf(row)
+			if err != nil {
+				return nil, err
+			}
+			out.Resolved = append(out.Resolved, step)
+			out.Seen = max(out.Seen, row.ResolvedSeq)
+		}
+	}
+	return out, nil
+}
+
+func savedStepOf(row store.WorkflowSavedStep) (SavedStep, error) {
+	saved := SavedStep{
+		Fresh: row.Fresh, State: row.State, Attempt: row.Attempt, Result: row.Result, DecidedBy: row.DecidedBy,
+		TimedOut: row.TimedOut,
+	}
+	if row.State == StepRunning {
+		saved.RetryInMs = msPointer(row.RetryIn)
+	}
+	if row.ChildRunID != "" {
+		saved.Child = &ChildRun{RunID: row.ChildRunID}
+	}
+	var err error
+	if saved.ResultRef, err = valueRefOf(row.ResultRef); err != nil {
+		return SavedStep{}, err
+	}
+	if saved.Error, err = stepErrorOf(row.Error); err != nil {
+		return SavedStep{}, err
+	}
+	return saved, nil
+}
+
+func journalStepOf(row store.JournalRow) (JournalStep, error) {
+	step := JournalStep{
+		Branch: row.Branch, Name: row.Name, Counter: row.Counter, Type: row.Type, State: row.State, Attempt: row.Attempt,
+		Result: row.Result, Order: row.Order, DecidedBy: row.DecidedBy, TimedOut: row.TimedOut,
+	}
+	if row.State == StepRunning {
+		step.RetryInMs = msPointer(row.RetryIn)
+	}
+	if row.ChildRunID != "" {
+		step.Child = &ChildRun{RunID: row.ChildRunID}
+	}
+	var err error
+	if step.ResultRef, err = valueRefOf(row.ResultRef); err != nil {
+		return JournalStep{}, err
+	}
+	if step.Error, err = stepErrorOf(row.Error); err != nil {
+		return JournalStep{}, err
+	}
+	return step, nil
+}
+
+func valueRefOf(raw json.RawMessage) (*domain.ValueRef, error) {
+	if raw == nil {
+		return nil, nil //nolint:nilnil // No reference.
+	}
+	var ref domain.ValueRef
+	if err := json.Unmarshal(raw, &ref); err != nil {
+		return nil, fmt.Errorf("read a step reference: %w", err)
+	}
+	return &ref, nil
+}
+
+func stepErrorOf(raw json.RawMessage) (*StepError, error) {
+	if raw == nil {
+		return nil, nil //nolint:nilnil // No error.
+	}
+	var e StepError
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return nil, fmt.Errorf("read a step error: %w", err)
+	}
+	return &e, nil
+}
+
+// policyCacheSize bounds the retry policies kept in memory. A policy is read only for a failed try.
+const policyCacheSize = 4096
+
+// policyCache keeps the retry policy of the workflow of a run. A version never changes, so neither does the
+// policy of a run. A full cache starts over: it holds no more than its size.
+type policyCache struct {
+	mu   sync.Mutex
+	size int
+	byID map[string]json.RawMessage
+}
+
+func newPolicyCache(size int) *policyCache {
+	return &policyCache{size: size, byID: make(map[string]json.RawMessage)}
+}
+
+func (c *policyCache) get(runID string) (json.RawMessage, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	raw, ok := c.byID[runID]
+	return raw, ok
+}
+
+func (c *policyCache) put(runID string, raw json.RawMessage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.byID) >= c.size {
+		clear(c.byID)
+	}
+	c.byID[runID] = raw
+}
+
+// ReadSteps answers GET steps: with seen, the waits that resolved after it; otherwise the page of the journal after
+// the key after, or the first page when after is empty. A cursor that is no key is a bad request.
+func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen *int) (*StepsPage, error) {
+	scope, err := store.NewProjectScope(caller.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	out := &StepsPage{Steps: []JournalStep{}}
+	if seen != nil {
+		if *seen < 0 {
+			return nil, refuse(CodeBadRequest, "seen", "seen must not be negative")
+		}
+		rows, more, err := s.db.ReadResolvedWorkflowSteps(ctx, scope, caller.RunID, *seen, MaxSaveBytes)
+		if err != nil {
+			return nil, err
+		}
+		out.More, out.Seen = more, *seen
+		for _, row := range rows {
+			step, err := journalStepOf(row)
+			if err != nil {
+				return nil, err
+			}
+			out.Steps = append(out.Steps, step)
+			out.Seen = max(out.Seen, row.ResolvedSeq)
+		}
+		return out, nil
+	}
+	cursor := uuid.Nil
+	if after != "" {
+		if cursor, err = parseStepKey(after); err != nil {
+			return nil, refuse(CodeBadRequest, "after", "after is not the key of a step")
+		}
+	}
+	page, err := s.db.ReadWorkflowJournal(ctx, scope, caller.RunID, cursor, MaxSaveBytes)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range page.Rows {
+		step, err := journalStepOf(row)
+		if err != nil {
+			return nil, err
+		}
+		out.Steps = append(out.Steps, step)
+	}
+	if page.Next != nil {
+		out.Next = KeyText(*page.Next)
+	}
+	return out, nil
+}

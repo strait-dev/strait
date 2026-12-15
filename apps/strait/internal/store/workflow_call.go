@@ -1,0 +1,287 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+)
+
+// One call of a code-first workflow run: what the engine reads to make it, and the move that ends it. A call has
+// no table. It is one claim of the run: ready_generation is its number, the open run_attempts row its lease.
+
+// WorkflowCallRun is what a call of a workflow run is made from.
+type WorkflowCallRun struct {
+	RunID, ProjectID, EnvironmentID string
+	WorkflowID, VersionID           string
+	Workflow, CodeVersion           string
+	State                           domain.RunStateName
+	Attempt, MaxAttempts            int
+	Claim                           int64
+	IdempotencyKey                  string
+	Payload                         json.RawMessage
+	PayloadRef                      *domain.ValueRef
+	DeadlineAt                      *time.Time
+	LineageDepth                    int
+	Mode                            domain.ExecutionMode
+	EndpointID, Queue, Protocol     string
+	// Budget and Timeout are 0 where the version leaves them to the server.
+	Budget, Timeout time.Duration
+	Retry           json.RawMessage
+	VersionGone     domain.VersionGonePolicy
+	// WaitsResolved is the number of the last wait of the run that resolved when the call was read. The journal
+	// read after it holds all of them.
+	WaitsResolved int
+}
+
+// workflowCallRunSQL reads a run that a claim took, with its version and workflow.
+//
+// run-kinds: workflow. The id comes from a claim, and the condition names the kind.
+const workflowCallRunSQL = `
+SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), w.id::text, v.id::text, w.slug, v.code_version,
+	r.state, r.attempt, r.max_attempts, r.ready_generation, COALESCE(r.idempotency_key, ''), r.payload, r.payload_ref,
+	r.deadline_at, r.lineage_depth, v.dispatch_mode, COALESCE(v.endpoint_id::text, ''), v.queue_name, v.protocol_version,
+	COALESCE(v.budget_ms, 0), COALESCE(v.timeout_ms, 0), v.retry::text, w.version_gone_policy,
+	COALESCE(a.waits_resolved, 0)
+FROM runs r
+JOIN workflows w ON w.id = r.definition_id AND w.project_id = r.project_id
+JOIN workflow_versions v ON v.id = r.version_id AND v.workflow_id = w.id
+LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
+WHERE r.id = $1::uuid AND r.kind = 'workflow'`
+
+// GetWorkflowCallRun returns what a call of the workflow run needs. It is read by the engine, which works for
+// every project.
+func (q *Queries) GetWorkflowCallRun(ctx context.Context, runID string) (*WorkflowCallRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowCallRun")
+	defer span.End()
+	ctx = PlatformContext(ctx, PlatformExecutor)
+
+	var (
+		run                  WorkflowCallRun
+		state, mode, gone    string
+		attempt, maxAttempts int32
+		depth, waits         int32
+		budgetMs, timeoutMs  int64
+		payloadRef, retry    *string
+	)
+	err := q.db.QueryRow(ctx, workflowCallRunSQL, runID).Scan(&run.RunID, &run.ProjectID, &run.EnvironmentID,
+		&run.WorkflowID, &run.VersionID, &run.Workflow, &run.CodeVersion, &state, &attempt, &maxAttempts, &run.Claim,
+		&run.IdempotencyKey, &run.Payload, &payloadRef, &run.DeadlineAt, &depth, &mode, &run.EndpointID, &run.Queue,
+		&run.Protocol, &budgetMs, &timeoutMs, &retry, &gone, &waits)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get workflow call run: %w", err)
+	}
+	if payloadRef != nil {
+		var ref domain.ValueRef
+		if err := json.Unmarshal([]byte(*payloadRef), &ref); err != nil {
+			return nil, fmt.Errorf("get workflow call run: payload reference: %w", err)
+		}
+		run.PayloadRef = &ref
+	}
+	if retry != nil {
+		run.Retry = json.RawMessage(*retry)
+	}
+	run.State, run.Mode, run.VersionGone = domain.RunStateName(state), domain.ExecutionMode(mode), domain.VersionGonePolicy(gone)
+	run.Attempt, run.MaxAttempts, run.LineageDepth, run.WaitsResolved = int(attempt), int(maxAttempts), int(depth), int(waits)
+	run.Budget, run.Timeout = time.Duration(budgetMs)*time.Millisecond, time.Duration(timeoutMs)*time.Millisecond
+	return &run, nil
+}
+
+// WorkflowCallState is a workflow run as the end of a call finds it, under the lock of the run.
+type WorkflowCallState struct {
+	State domain.RunStateName
+	// Held says the claim of the call still holds the run: it is running on that claim.
+	Held                 bool
+	Attempt, MaxAttempts int
+	PauseRequested       bool
+	// Saved says the claim of the call saved a step.
+	Saved bool
+	// LastSavedAttempt is the highest attempt number on which some claim saved a step, or 0.
+	LastSavedAttempt int
+	// Steps holds the state of each row the end asked about, by key. A key with no row is missing.
+	Steps map[uuid.UUID]JournalStepState
+}
+
+// JournalStepState is the state of one row, and when a running one may try again.
+type JournalStepState struct {
+	State   string
+	NextTry *time.Time
+}
+
+// WorkflowCallMove is how the end of a call moves its run. To empty moves nothing.
+type WorkflowCallMove struct {
+	To domain.RunStateName
+	// NextAttempt counts the call against the run: the run goes on with the next attempt.
+	NextAttempt bool
+	// DueAt makes a queued run due later.
+	DueAt     *time.Time
+	Result    json.RawMessage
+	ResultRef *domain.ValueRef
+	Error     string
+	Reason    domain.FailureReason
+	Declared  *domain.DeclaredError
+}
+
+// WorkflowCallEnd names the call that ends and the steps its end looks at.
+type WorkflowCallEnd struct {
+	RunID   string
+	Attempt int
+	Claim   int64
+	Steps   []uuid.UUID
+}
+
+// workflowCallLockSQL locks the run of a call that ends and reads what decides its move. The run is locked before
+// its attempt, as every move locks them.
+//
+// run-kinds: workflow. The id comes from the claim of the call, and the condition names the kind.
+const workflowCallLockSQL = `
+SELECT r.state, r.ready_generation, r.attempt, r.max_attempts, COALESCE(a.pause_requested, false),
+	EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = r.id AND s.saved_claim = $3::bigint),
+	COALESCE((SELECT max(p.attempt_number) FROM run_attempts p WHERE p.run_id = r.id AND p.saved_steps), 0)
+FROM runs r
+LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
+WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow'
+FOR NO KEY UPDATE OF r`
+
+// workflowCallStepsSQL reads rows of the journal in a statement of their own, after the run is locked, so it sees
+// a wait that resolved while the end waited for the lock (specs/workflowcall, rule 3).
+const workflowCallStepsSQL = `
+SELECT step_key, state, next_try_at FROM workflow_run_steps WHERE run_id = $1::uuid AND step_key = ANY($2::uuid[])`
+
+// EndWorkflowCall ends one call of a run of the scope: it locks the run, reads its state, and makes the move
+// decide returns, all in one transaction. decide may run more than once, and must have no other effect.
+func (q *Queries) EndWorkflowCall(ctx context.Context, scope ProjectScope, end WorkflowCallEnd, decide func(WorkflowCallState) WorkflowCallMove) (WorkflowCallMove, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.EndWorkflowCall")
+	defer span.End()
+
+	bound, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
+	}
+	ctx = WithRunClaim(ctx, end.RunID, end.Claim)
+	var move WorkflowCallMove
+	err = bound.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
+		state, err := tx.lockWorkflowCall(ctx, projectID, end)
+		if err != nil {
+			return err
+		}
+		move = decide(state)
+		if move.To == "" || !state.Held {
+			move.To = ""
+			return nil
+		}
+		return tx.moveWorkflowCall(ctx, scope, end, state, move)
+	})
+	if err != nil {
+		return WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
+	}
+	return move, nil
+}
+
+func (q *Queries) lockWorkflowCall(ctx context.Context, projectID string, end WorkflowCallEnd) (WorkflowCallState, error) {
+	var (
+		state                           WorkflowCallState
+		name                            string
+		generation                      int64
+		attempt, maxAttempts, lastSaved int32
+	)
+	err := q.db.QueryRow(ctx, workflowCallLockSQL, end.RunID, projectID, end.Claim).Scan(&name, &generation, &attempt,
+		&maxAttempts, &state.PauseRequested, &state.Saved, &lastSaved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WorkflowCallState{}, ErrRunNotFound
+	}
+	if err != nil {
+		return WorkflowCallState{}, err
+	}
+	state.State = domain.RunStateName(name)
+	state.Attempt, state.MaxAttempts, state.LastSavedAttempt = int(attempt), int(maxAttempts), int(lastSaved)
+	state.Held = state.State == domain.RunStateRunning && generation == end.Claim && state.Attempt == end.Attempt
+	state.Steps = make(map[uuid.UUID]JournalStepState, len(end.Steps))
+	if len(end.Steps) == 0 {
+		return state, nil
+	}
+	rows, err := q.db.Query(ctx, workflowCallStepsSQL, end.RunID, end.Steps)
+	if err != nil {
+		return WorkflowCallState{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			key  uuid.UUID
+			step JournalStepState
+		)
+		if err := rows.Scan(&key, &step.State, &step.NextTry); err != nil {
+			return WorkflowCallState{}, err
+		}
+		state.Steps[key] = step
+	}
+	return state, rows.Err()
+}
+
+func (q *Queries) moveWorkflowCall(ctx context.Context, scope ProjectScope, end WorkflowCallEnd, state WorkflowCallState, move WorkflowCallMove) error {
+	fields := map[string]any{}
+	if move.NextAttempt {
+		fields[fieldAttempt] = state.Attempt + 1
+	}
+	if move.DueAt != nil {
+		fields[fieldNextRetryAt] = *move.DueAt
+	}
+	if move.Result != nil {
+		fields[fieldResult] = move.Result
+	}
+	if move.ResultRef != nil {
+		fields[fieldResultRef] = move.ResultRef
+	}
+	if move.Error != "" {
+		fields[fieldError] = move.Error
+	}
+	if move.Reason != domain.FailureReasonNone {
+		fields[fieldFailureReason] = move.Reason
+	}
+	if move.Declared != nil {
+		fields[fieldDeclaredError] = move.Declared
+	}
+	within, err := bindRunTenant(ctx, scope)
+	if err != nil {
+		return err
+	}
+	return q.updateRunStatusForAttempt(ctx, end.RunID, state.State, move.To, fields, end.Attempt, within)
+}
+
+// workflowRetryPolicySQL reads the retry policy of the version a workflow run runs on.
+//
+// run-kinds: workflow. A save names the run, and the condition names the kind.
+const workflowRetryPolicySQL = `
+SELECT v.retry::text FROM runs r JOIN workflow_versions v ON v.id = r.version_id
+WHERE r.id = $1::uuid AND r.kind = 'workflow'`
+
+// GetWorkflowRetryPolicy returns the retry policy of the workflow version of a run, or nil for the default. It is
+// read by the save of a failed try, for the run its claim names.
+func (q *Queries) GetWorkflowRetryPolicy(ctx context.Context, runID string) (json.RawMessage, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRetryPolicy")
+	defer span.End()
+	ctx = PlatformContext(ctx, PlatformExecutor)
+
+	var retry *string
+	err := q.db.QueryRow(ctx, workflowRetryPolicySQL, runID).Scan(&retry)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get workflow retry policy: %w", err)
+	}
+	if retry == nil {
+		return nil, nil
+	}
+	return json.RawMessage(*retry), nil
+}
