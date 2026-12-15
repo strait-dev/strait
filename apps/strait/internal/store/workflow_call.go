@@ -144,6 +144,53 @@ type WorkflowCallEnd struct {
 	Steps   []uuid.UUID
 	// CountRows asks for the number of rows of the journal, which a completed call is checked against.
 	CountRows bool
+	// Charge is the cost of a call that was made. The end writes it while the claim still holds the run, and
+	// settles the reservation the claim took (specs/budgets, WfCallEnd). Nil charges nothing.
+	Charge *WorkflowCallCharge
+}
+
+// WorkflowCallCharge is what one call of a workflow run cost.
+type WorkflowCallCharge struct {
+	AmountMicroUSD int64
+	// Mode is the dispatch mode of the call: http or worker.
+	Mode string
+}
+
+// settleWorkflowCallSQL records the cost of one call of a workflow run in the ledger, keyed by the run and the
+// claim that made it, adds it to the day's compute_cost meter, and deletes the reservation of that claim, in the
+// transaction that ends the call. The triggers of the ledger and of the reservations count both into the budgets.
+// A repeat of the end writes no second row.
+const settleWorkflowCallSQL = `
+WITH charged AS (
+	INSERT INTO billing_cost_events (
+		idempotency_key, org_id, project_id, period_date, dispatch_mode,
+		compute_cost_microusd, created_at, run_id, job_id, environment_id)
+	SELECT 'strait:cost_recorded:' || r.id::text || ':' || $3::bigint, COALESCE(org_ref_of(p.org_id), ''),
+	       r.project_id, (now() AT TIME ZONE 'UTC')::date, $4::text, $5::bigint, now(), r.id, NULL, r.environment_id
+	FROM runs r
+	LEFT JOIN projects p ON p.id = r.project_id
+	WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow'
+	ON CONFLICT (idempotency_key) DO NOTHING
+	RETURNING project_id, period_date, compute_cost_microusd
+),
+metered AS (
+	INSERT INTO usage_daily (project_id, day, meter, shard, amount)
+	SELECT k.project_id, k.period_date, 'compute_cost', ` + usageDailyShard + `, k.compute_cost_microusd
+	FROM charged k` + addToUsageDay + `
+)
+DELETE FROM cost_reservations WHERE run_id = $1::uuid AND project_id = $2::uuid AND claim_generation = $3::bigint`
+
+// settleWorkflowCall charges the call that ends, while its claim holds the run. A call with no charge, or whose
+// claim no longer holds the run, writes nothing.
+func (q *Queries) settleWorkflowCall(ctx context.Context, projectID string, end WorkflowCallEnd, held bool) error {
+	if end.Charge == nil || !held {
+		return nil
+	}
+	if _, err := q.db.Exec(ctx, settleWorkflowCallSQL, end.RunID, projectID, end.Claim, end.Charge.Mode,
+		end.Charge.AmountMicroUSD); err != nil {
+		return fmt.Errorf("settle workflow call: %w", err)
+	}
+	return nil
 }
 
 // workflowCallLockSQL locks the run of a call that ends, then, while the claim of the call holds it, its open
@@ -211,6 +258,11 @@ func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, p
 		if state.Rows, err = q.countWorkflowJournal(ctx, end.RunID); err != nil {
 			return WorkflowCallMove{}, err
 		}
+	}
+	// A call whose claim is gone settles nothing: its reservation stops counting and expires (specs/budgets,
+	// WfCallLate).
+	if err := q.settleWorkflowCall(ctx, projectID, end, state.Held); err != nil {
+		return WorkflowCallMove{}, err
 	}
 	move := decide(state)
 	if move.To == "" || !state.Held {

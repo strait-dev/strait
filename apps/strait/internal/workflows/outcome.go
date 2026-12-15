@@ -251,6 +251,12 @@ type Unserved struct {
 	Other string
 }
 
+// sent reports that the call went out, so it costs what a call costs: not a move decided before it, not a call
+// that reached no worker, and not one that failed before its request was sent (specs/budgets, WfCallEnd).
+func (c CallEnd) sent() bool {
+	return c.Final == nil && c.Unserved == nil && (c.Failure == nil || c.FailureReason != domain.FailureReasonSystemError)
+}
+
 // steps returns the keys of the rows the end of the call looks at.
 func (c CallEnd) steps() []uuid.UUID {
 	if c.Outcome == nil {

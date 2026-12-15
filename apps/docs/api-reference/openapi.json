@@ -2074,6 +2074,9 @@
           },
           "run_state": {
             "type": "string"
+          },
+          "workflow_id": {
+            "type": "string"
           }
         },
         "required": [

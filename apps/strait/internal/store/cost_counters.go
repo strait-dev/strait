@@ -169,10 +169,10 @@ func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, ad
 			`+costCounterShards+`
 			WHERE a.on_breach = 'block' OR a.budget_id NOT IN (SELECT budget_id FROM approved)
 		), written AS (
-			INSERT INTO cost_reservations AS r (run_id, project_id, environment_id, job_id, claim_generation, amount_microusd)
+			INSERT INTO cost_reservations AS r (run_id, project_id, environment_id, job_id, workflow_id, claim_generation, amount_microusd)
 			SELECT $2::uuid, $1::uuid,
 			       (SELECT u.environment_id FROM runs u WHERE u.id = $2::uuid AND u.project_id = $1::uuid),
-			       $11::uuid, $12::bigint,
+			       NULLIF($11, '')::uuid, NULLIF($15, '')::uuid, $12::bigint,
 			       CASE WHEN EXISTS (SELECT 1 FROM billing_cost_events e WHERE e.idempotency_key = $14)
 			            THEN 0 ELSE $13::bigint END
 			WHERE NOT EXISTS (
@@ -190,7 +190,7 @@ func (q *Queries) ReserveCostBudgets(ctx context.Context, scope ProjectScope, ad
 		ORDER BY u.budget_id`,
 		projectID, res.RunID, columns.ids, columns.limits, columns.actions, columns.perRun,
 		columns.froms, columns.tos, columns.timezones, admission.EstimateMicroUSD,
-		res.JobID, res.ClaimGeneration, res.AmountMicroUSD, admission.ChargeKey)
+		res.JobID, res.ClaimGeneration, res.AmountMicroUSD, admission.ChargeKey, res.WorkflowID)
 
 	var check domain.CostAdmissionCheck
 	err = q.sendBatch(ctx, batch, func(results pgx.BatchResults) error {

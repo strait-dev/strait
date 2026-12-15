@@ -32,7 +32,11 @@ CONSTANTS
   LostOpensClosed, \* a wait opened under a branch that lost is closed as it opens (workflow_branch_lost)
   LostCancelsChild, \* fix: the save that decides a group asks for the cancel of the child of an invoke of a lost branch
   EndCloses,     \* a run that ends by any move closes its open waits in the statement of the move
-  AnyEnd         \* TRUE: the run may also end by a move other than the end of its call or a cancel
+  AnyEnd,        \* TRUE: the run may also end by a move other than the end of its call or a cancel
+  Quota,         \* TRUE: the project of the run may be at its run quota when a child is to start
+  QuotaAdmits,   \* the start of a child takes the project's admission and counts its quota, as a trigger does
+  QuotaWaits,    \* at the quota the start arms its timer again; the step fails only at its timeout
+  ChildTimeout   \* the time at which the invoke's own timeout passes
 
 Waits == 1..Len(Kind)
 Never == 99
@@ -61,11 +65,12 @@ VARIABLES
   lost,     \* waits whose branch a saved race or failed all decided against
   child,    \* wait -> "none", "running", "done", "canceled"
   asked,    \* a workflow_cancel_children timer of the run was written
+  full,     \* the project holds as many runs as its quota allows
   faults,
   bad       \* names of promises a step broke
 
-vars == <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, swept, lost, asked>>
-newVars == <<toStart, early, swept, lost, asked>>
+vars == <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, swept, lost, asked, full>>
+newVars == <<toStart, early, swept, lost, asked, full>>
 NoTx == [w |-> None, at |-> "none", take |-> None]
 
 Init ==
@@ -73,7 +78,7 @@ Init ==
   /\ wait = [w \in Waits |-> "none"] /\ due = [w \in Waits |-> Never] /\ got = [w \in Waits |-> None]
   /\ opened = <<>> /\ log = <<>> /\ ev = [e \in Events |-> "none"] /\ marked = {} /\ picked = {}
   /\ kids = [w \in Waits |-> 0] /\ child = [w \in Waits |-> "none"] /\ faults = 0 /\ bad = {}
-  /\ toStart = {} /\ early = {} /\ swept = {} /\ lost = {} /\ asked = FALSE
+  /\ toStart = {} /\ early = {} /\ swept = {} /\ lost = {} /\ asked = FALSE /\ full = FALSE
 
 Final == {"completed", "canceled", "failed", "timed_out", "dead_letter"}
 Settled == {w \in Waits : wait[w] \notin {"none", "open"}}
@@ -161,7 +166,7 @@ OpenCommit ==
         /\ toStart' = IF Kind[w] = "child" /\ ChildWithWait /\ ~won THEN toStart \cup {w} ELSE toStart
         /\ bad' = IF w \in lost /\ tx.take # None /\ ~won THEN bad \cup {"LostTook"} ELSE bad
   /\ tx' = NoTx
-  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, log, ev, marked, picked, faults, kids, child, early, swept, lost, asked>>
+  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, log, ev, marked, picked, faults, kids, child, early, swept, lost, asked, full>>
 
 \* A live call hears of results with the reply to a save or a heartbeat.
 Hear ==
@@ -203,7 +208,7 @@ EventLock(e) ==
   /\ ev[e] = "none" /\ \A f \in Events : f < e => ev[f] # "none"
   /\ ev' = [ev EXCEPT ![e] = "holds"]
   /\ early' = IF created THEN early ELSE early \cup {e}
-  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, marked, picked, kids, child, faults, bad, toStart, swept, lost, asked>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, marked, picked, kids, child, faults, bad, toStart, swept, lost, asked, full>>
 
 EventCommit(e) ==
   /\ ev[e] = "holds"
@@ -239,7 +244,9 @@ Match(e) ==
 
 \* Time matters only while a wait has a due time ahead.
 Tick ==
-  /\ now < MaxTime /\ \E w \in Waits : wait[w] = "open" /\ due[w] # Never /\ now < due[w]
+  /\ now < MaxTime
+  /\ \/ \E w \in Waits : wait[w] = "open" /\ due[w] # Never /\ now < due[w]
+     \/ Quota /\ full /\ toStart # {} /\ now < ChildTimeout
   /\ now' = now + 1
   /\ UNCHANGED <<run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad>>
   /\ UNCHANGED newVars
@@ -264,14 +271,35 @@ Fire(w) ==
   /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, tx, due, opened, log, ev, marked, kids, child, faults>>
   /\ UNCHANGED newVars
 
-\* The workflow_invoke timer: StartWorkflowChild locks the run, and starts the child with the fixed id if the wait
-\* is open, the run has not ended and no child was started. A second fire finds the child and starts nothing.
+\* The workflow_invoke timer: the batch takes the project's admission lock (store.LockProjectsAdmission), then
+\* StartWorkflowChild locks the run, and starts the child with the fixed id if the wait is open, the run has not ended,
+\* no child was started and the project has room under its run quota (runs.Admission.AdmitChild). A second fire
+\* finds the child and starts nothing. At the quota no child starts: the timer is armed again, 1 s doubling to 60 s
+\* (workflowChildRetryAt), and the step fails with strait.quota_exceeded only once the invoke's own timeout passed;
+\* the run's deadline ends the run itself.
 StartKid(w) ==
-  /\ w \in toStart /\ RowFree /\ toStart' = toStart \ {w}
-  /\ IF wait[w] = "open" /\ run \notin Final /\ kids[w] = 0
-       THEN kids' = [kids EXCEPT ![w] = @ + 1] /\ child' = [child EXCEPT ![w] = "running"]
-       ELSE UNCHANGED <<kids, child>>
-  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, faults, bad, early, swept, lost, asked>>
+  /\ w \in toStart /\ RowFree
+  /\ LET go == wait[w] = "open" /\ run \notin Final /\ kids[w] = 0
+         limited == go /\ full /\ QuotaAdmits
+     IN IF limited /\ QuotaWaits /\ now < ChildTimeout
+          THEN UNCHANGED <<toStart, kids, child, wait, got, run, bad>>
+        ELSE IF limited
+          THEN /\ toStart' = toStart \ {w}
+               /\ Resolve(w, "done", None)
+               /\ bad' = bad \cup (IF now < ChildTimeout THEN {"EarlyQuota"} ELSE {})
+               /\ UNCHANGED <<kids, child>>
+        ELSE /\ toStart' = toStart \ {w}
+             /\ IF go
+                  THEN /\ kids' = [kids EXCEPT ![w] = @ + 1] /\ child' = [child EXCEPT ![w] = "running"]
+                       /\ bad' = bad \cup (IF full THEN {"PastQuota"} ELSE {})
+                  ELSE UNCHANGED <<kids, child, bad>>
+             /\ UNCHANGED <<wait, got, run>>
+  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, tx, due, opened, log, ev, marked, picked, faults, early, swept, lost, asked, full>>
+
+\* Runs of the project start and end on their own: the project reaches its run quota and has room again.
+QuotaTurn ==
+  /\ Quota /\ full' = ~full
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, swept, lost, asked>>
 
 \* The call saves a race (or a failed all) that another branch decided: workflowBranchCloseCTE fails the waiting
 \* rows of the branches that lost, in the statement of the save, which locks the attempt. Their wait rows are
@@ -284,14 +312,14 @@ Lose(w) ==
   /\ lost' = lost \cup {w}
   /\ wait' = [wait EXCEPT ![w] = IF @ = "open" THEN "closed" ELSE @]
   /\ asked' = IF LostCancelsChild /\ Kind[w] = "child" THEN TRUE ELSE asked
-  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, swept>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, swept, full>>
 
 \* SweepRetainedEvents deletes an event past its retention. It keeps an event with a key while a run created before
 \* it has not ended.
 Sweep(e) ==
   /\ ev[e] = "stored" /\ e \notin Used /\ e \notin swept /\ (SweepKeeps => run \in Final \/ e \in early)
   /\ swept' = swept \cup {e}
-  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, lost, asked>>
+  /\ UNCHANGED <<now, run, created, claimed, born, started, live, heard, died, tx, wait, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, lost, asked, full>>
 
 ChildEnds(w) ==
   /\ child[w] = "running" /\ child' = [child EXCEPT ![w] = "done"]
@@ -326,7 +354,7 @@ EndMove(to) ==
   /\ to \in {"completed", "failed", "timed_out", "dead_letter"} /\ RunStep(run, to)
   /\ run' = to /\ live' = FALSE /\ tx' = NoTx /\ asked' = TRUE
   /\ wait' = IF EndCloses THEN [w \in Waits |-> IF wait[w] = "open" THEN "closed" ELSE wait[w]] ELSE wait
-  /\ UNCHANGED <<now, created, claimed, born, started, heard, died, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, swept, lost>>
+  /\ UNCHANGED <<now, created, claimed, born, started, heard, died, due, got, opened, log, ev, marked, picked, kids, child, faults, bad, toStart, early, swept, lost, full>>
 
 \* The workflow_cancel_children timer (ListWorkflowChildrenToCancel): it reads the children of the closed waits of
 \* the run and cancels each in a transaction of its own. A child of a wait that is still open is not read: in a run
@@ -342,7 +370,7 @@ CancelFire(w) ==
 CallStep == Create \/ Claim \/ OpenLock \/ OpenCommit \/ Hear \/ Suspend \/ Complete \/ \E w \in Waits : OpenAsk(w)
 Other ==
   \/ \E e \in Events : EventCommit(e) \/ Match(e)
-  \/ Tick \/ \E w \in Waits : Pick(w) \/ Fire(w) \/ StartKid(w) \/ ChildEnds(w) \/ Tell(w) \/ CancelChild(w) \/ CancelFire(w)
+  \/ Tick \/ QuotaTurn \/ \E w \in Waits : Pick(w) \/ Fire(w) \/ StartKid(w) \/ ChildEnds(w) \/ Tell(w) \/ CancelChild(w) \/ CancelFire(w)
 Next == CallStep \/ Other \/ Crash \/ Cancel \/ (\E to \in RunStates : EndMove(to)) \/ (\E w \in Waits : Lose(w)) \/ \E e \in Events : EventLock(e) \/ MatchLost(e) \/ Sweep(e)
 
 Spec ==
@@ -360,6 +388,7 @@ TypeOK ==
   /\ ev \in [Events -> {"none", "holds", "stored"}] /\ marked \subseteq Events /\ heard \subseteq Waits
   /\ live => run = "running"
   /\ toStart \subseteq Waits /\ early \subseteq Events /\ swept \subseteq Events /\ lost \subseteq Waits /\ asked \in BOOLEAN
+  /\ full \in BOOLEAN
 
 \* An event stored after the run was created is never missed: for each pair of an open wait and an
 \* unused event there is a mark, so a match that makes the pair is still to come.
@@ -390,6 +419,10 @@ LostChildStopped == \A w \in lost : child[w] = "running" => asked
 EndClosesWaits == run \in Final => \A w \in Waits : wait[w] # "open"
 \* The cancel of the children of an ended run finds the child of each of its waits.
 CancelFindsChild == "MissedChild" \notin bad
+\* The child of an invoke never starts while the project is at its run quota.
+NeverPastQuota == "PastQuota" \notin bad
+\* At the quota the step of an invoke fails only once its own timeout passed.
+QuotaFailsAtTimeout == "EarlyQuota" \notin bad
 \* One child for each step, also after a kill.
 OneChild == \A w \in Waits : kids[w] <= 1
 \* A result never changes.
@@ -412,4 +445,6 @@ AfterPair == <<{}, {}>>
 DurLive == <<3, 2, 1>>
 KindRace == <<"event", "child">>                DurRace == <<Never, Never>>
 AfterRace == <<{}, {}>>
+KindChild == <<"child">>                         DurChild == <<Never>>
+AfterOne == <<{}>>
 =============================================================================

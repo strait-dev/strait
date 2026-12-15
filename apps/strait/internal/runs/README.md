@@ -34,6 +34,10 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
   `CountRunsSince` are the same counts for a caller that checks many items at once.
   `GuardProject(ctx, tx, projectID, quota)` is `Guard` for a run with no job, a workflow run: it takes the
   same lock and counts the run quotas inside the caller's transaction.
+  `AdmitChild(quotas)` is the `store.WorkflowChildAdmit` the timer of an invoke asks before it starts a child:
+  the daily cost budget and the run quotas, counted in the batch's transaction after the batch took the
+  admission lock before any run. At a limit it reports false; there is no job rate limit and no priority.
+  `TxProjectQuotas` reads the quotas in that transaction.
 - `PublishRejections(ctx, tx, rejections...)` records triggers dropped for good as
   `trigger.rejected` events, in the transaction that drops them. `RejectionReason(err)` names a
   refusal for such an event; event dispatch and the scheduler share the names.

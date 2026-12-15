@@ -172,16 +172,16 @@ func (q *Queries) ReserveRunCost(ctx context.Context, scope ProjectScope, res do
 	}
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	_, err = q.db.Exec(ctx, `
-		INSERT INTO cost_reservations AS r (run_id, project_id, environment_id, job_id, claim_generation, amount_microusd)
+		INSERT INTO cost_reservations AS r (run_id, project_id, environment_id, job_id, workflow_id, claim_generation, amount_microusd)
 		SELECT $2::uuid, $1::uuid,
 		       (SELECT u.environment_id FROM runs u WHERE u.id = $2::uuid AND u.project_id = $1::uuid),
-		       $3::uuid, $4::bigint,
+		       NULLIF($3, '')::uuid, NULLIF($7, '')::uuid, $4::bigint,
 		       CASE WHEN EXISTS (SELECT 1 FROM billing_cost_events e WHERE e.idempotency_key = $6)
 		            THEN 0 ELSE $5::bigint END
 		ON CONFLICT (run_id) DO UPDATE
 		SET claim_generation = EXCLUDED.claim_generation, amount_microusd = EXCLUDED.amount_microusd, created_at = now()
 		WHERE r.project_id = EXCLUDED.project_id`,
-		projectID, res.RunID, res.JobID, res.ClaimGeneration, res.AmountMicroUSD, chargeKey)
+		projectID, res.RunID, res.JobID, res.ClaimGeneration, res.AmountMicroUSD, chargeKey, res.WorkflowID)
 	if err != nil {
 		return fmt.Errorf("reserve run cost: %w", err)
 	}

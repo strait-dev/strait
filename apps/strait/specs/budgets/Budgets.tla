@@ -26,13 +26,20 @@ CONSTANTS
   DeleteDecrements, \* deleting a reservation takes it off the counter
   CountFinishing,   \* a finished run's reservation counts until its cost lands
   ReleaseCas,       \* a release first closes the open hold, once
-  SeedLock          \* seeding the counter row excludes every writer
+  SeedLock,         \* seeding the counter row excludes every writer
+  WorkflowRuns,     \* the runs of Runs that are workflow runs: each claim is one call
+  MaxCalls,         \* calls a workflow run makes before it ends
+  WorkflowAdmits,   \* a call of a workflow run takes usage.Budgets.Admit at its claim, as a job run does
+  CallSettles,      \* the end of a call charges it and deletes its reservation in one transaction
+  HoldKeepsRow      \* a workflow run held at its claim gets its open cost_holds row, as a job run does
 
 VARIABLES
   state, gen,       \* runs.state, runs.ready_generation
   lapsed,           \* a finished run's cost grace has passed
   resv, resvAmt,    \* cost_reservations: claim generation (0 = no row), amount
   charged, spend,   \* the ledger: runs with a row, and the sum
+  wfCharged,        \* the ledger rows of workflow calls: <<run, claim>>, one per call
+  calls,            \* calls a workflow run made
   approvedCharged, strayCharged,
   cSpent, cReserved, \* cost_budget_counters
   seeded,           \* the counter row exists for the current window
@@ -49,7 +56,7 @@ VARIABLES
 
 runVars == <<state, gen, lapsed>>
 resvVars == <<resv, resvAmt>>
-ledgerVars == <<charged, spend, approvedCharged, strayCharged>>
+ledgerVars == <<charged, spend, approvedCharged, strayCharged, wfCharged, calls>>
 rowVars == <<cSpent, cReserved, seeded>>
 seedVars == <<seedPc, seedSpent, seedReserved>>
 holdVars == <<hold, held, released, approved, falseHold>>
@@ -71,6 +78,8 @@ Rows(S) == Price * Cardinality({r \in S : resv[r] # 0 /\ resvAmt[r] > 0})
 
 Own(r) == IF resv[r] # 0 THEN resvAmt[r] ELSE 0
 
+Jobs == Runs \ WorkflowRuns
+
 (* Rows that no longer count. The counter still carries them until they go. *)
 Stale == {r \in Runs : resv[r] # 0 /\ ~Counted(r)}
 
@@ -90,6 +99,8 @@ Init ==
   /\ resvAmt = [r \in Runs |-> 0]
   /\ charged = [r \in Runs |-> FALSE]
   /\ spend = 0
+  /\ wfCharged = {}
+  /\ calls = [r \in Runs |-> 0]
   /\ approvedCharged = 0
   /\ strayCharged = 0
   /\ cSpent = 0
@@ -124,7 +135,7 @@ Off(S) == IF seeded /\ DeleteDecrements THEN Rows(S) ELSE 0
 
 (* Insert or replace r's row, after deleting the rows of S, and add it to the
    counter. A run whose price is already recorded reserves nothing. *)
-Amount(r) == IF charged[r] THEN 0 ELSE Price
+Amount(r) == IF charged[r] \/ <<r, gen[r]>> \in wfCharged THEN 0 ELSE Price
 
 ReserveAfter(r, g, S) ==
   /\ resv' = [x \in Runs |-> IF x = r THEN g ELSE IF x \in S THEN 0 ELSE resv[x]]
@@ -168,7 +179,8 @@ AdmitDecide(r) ==
               /\ UNCHANGED <<state, resvVars, cReserved, hold, held, falseHold>>
          ELSE IF fresh >= limit /\ ~approved[r]
                 THEN /\ state' = [state EXCEPT ![r] = "paused"]
-                     /\ hold' = [hold EXCEPT ![r] = "open"]
+                     /\ hold' = [hold EXCEPT ![r] =
+                                    IF r \in WorkflowRuns /\ ~HoldKeepsRow THEN @ ELSE "open"]
                      /\ held' = [held EXCEPT ![r] = IF hold[r] = "open" THEN @ ELSE @ + 1]
                      /\ DropRows(stale \cup {r})
                      /\ cReserved' = cReserved - Off(stale \cup {r})
@@ -214,8 +226,10 @@ Charge(r) ==
   /\ approvedCharged' = IF ~charged[r] /\ approved[r]
                           THEN approvedCharged + Price ELSE approvedCharged
   /\ charged' = [charged EXCEPT ![r] = TRUE]
+  /\ UNCHANGED <<wfCharged, calls>>
 
 Settle(r) ==
+  /\ r \in Jobs
   /\ pc[r] = "exec" /\ Writable
   /\ Charge(r)
   /\ IF AtomicSettle
@@ -237,6 +251,7 @@ SettleDrop(r) ==
 
 (* The run's final move and its cost write happen in either order. *)
 Finish(r) ==
+  /\ r \in Jobs
   /\ state[r] = "running"
   /\ pc[r] = "exec" \/ (pc[r] = "idle" /\ charged[r])
   /\ state' = [state EXCEPT ![r] = "done"]
@@ -267,7 +282,7 @@ Die(r) ==
 Lose(r, stalled) ==
   /\ n.lost < MaxLost
   /\ state[r] = "running" /\ pc[r] \in {"exec", "stranded"}
-  /\ stalled => pc[r] = "exec"
+  /\ stalled => pc[r] = "exec" /\ r \in Jobs
   /\ state' = [state EXCEPT ![r] = "queued"]
   /\ gen' = [gen EXCEPT ![r] = @ + 1]
   /\ pc' = [pc EXCEPT ![r] = "idle"]
@@ -400,11 +415,61 @@ Resume(r) ==
   /\ UNCHANGED <<lapsed, resvVars, ledgerVars, rowVars, seedVars, limit, holdVars,
                  claimVars, sweepVars>>
 
+-----------------------------------------------------------------------------
+(* Workflow runs. Each claim is one call: the executor admits it (admitRun,
+   usage.Budgets.Admit), and the end of the call (store.EndWorkflowCall with
+   store.SettleWorkflowCallCost) writes the ledger row of that call, keyed by
+   run and claim, and deletes the reservation of that claim in the transaction
+   that moves the run: to queued for its next call, or to its end. *)
+
+(* The code before: the executor handed a claimed workflow run to the engine
+   before any budget check, so the call reserved nothing. *)
+WfSkipAdmit(r) ==
+  /\ r \in WorkflowRuns /\ ~WorkflowAdmits
+  /\ pc[r] = "check"
+  /\ pc' = [pc EXCEPT ![r] = "exec"]
+  /\ UNCHANGED <<runVars, resvVars, ledgerVars, rowVars, seedVars, limit, holdVars,
+                 seen, stray, sweepVars, n>>
+
+WfCallEnd(r) ==
+  /\ r \in WorkflowRuns
+  /\ pc[r] = "exec" /\ state[r] = "running" /\ Writable
+  /\ LET key == <<r, gen[r]>>
+         new == key \notin wfCharged
+     IN /\ wfCharged' = wfCharged \cup {key}
+        /\ spend' = IF new THEN spend + Price ELSE spend
+        /\ cSpent' = IF seeded /\ new THEN cSpent + Price ELSE cSpent
+        /\ approvedCharged' = IF new /\ approved[r] THEN approvedCharged + Price ELSE approvedCharged
+  /\ IF CallSettles /\ resv[r] = gen[r]
+       THEN /\ DropRows({r})
+            /\ cReserved' = cReserved - Off({r})
+       ELSE UNCHANGED <<resvVars, cReserved>>
+  /\ calls' = [calls EXCEPT ![r] = @ + 1]
+  /\ IF calls[r] + 1 < MaxCalls
+       THEN /\ state' = [state EXCEPT ![r] = "queued"]
+            /\ gen' = [gen EXCEPT ![r] = @ + 1]
+       ELSE /\ state' = [state EXCEPT ![r] = "done"]
+            /\ UNCHANGED gen
+  /\ pc' = [pc EXCEPT ![r] = "idle"]
+  /\ UNCHANGED <<lapsed, charged, strayCharged, seeded, seedVars, limit, holdVars,
+                 seen, stray, sweepVars, n>>
+
+(* The end of a call whose claim is gone (the run was canceled or ended by its
+   deadline) moves nothing and settles nothing: its reservation counts while the
+   run is finishing and then expires. *)
+WfCallLate(r) ==
+  /\ r \in WorkflowRuns
+  /\ pc[r] = "exec" /\ state[r] # "running"
+  /\ pc' = [pc EXCEPT ![r] = "idle"]
+  /\ UNCHANGED <<runVars, resvVars, ledgerVars, rowVars, seedVars, limit, holdVars,
+                 seen, stray, sweepVars, n>>
+
 Next ==
   \/ \E r \in Runs :
        \/ Claim(r) \/ AdmitRead(r) \/ AdmitDecide(r)
        \/ \E requeued \in BOOLEAN : AdmitFail(r, requeued)
        \/ Settle(r) \/ SettleDrop(r) \/ Finish(r) \/ Cancel(r) \/ Die(r)
+       \/ WfSkipAdmit(r) \/ WfCallEnd(r) \/ WfCallLate(r)
        \/ \E stalled \in BOOLEAN : Lose(r, stalled)
        \/ StraySettle(r) \/ Lapse(r) \/ Expire(r) \/ Approve(r) \/ Resume(r)
   \/ \E s \in Sweepers :
@@ -414,7 +479,7 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-Symmetry == Permutations(Runs) \cup Permutations(Sweepers)
+Symmetry == Permutations(Jobs) \cup Permutations(WorkflowRuns) \cup Permutations(Sweepers)
 
 -----------------------------------------------------------------------------
 
@@ -438,9 +503,18 @@ NoOverspend == spend <= limit + (Price - 1) + approvedCharged + strayCharged
    most once in spend, and the counter row says what the ledger and the
    reservation rows say. *)
 CountedOnce ==
-  /\ spend = Price * Cardinality({r \in Runs : charged[r]})
+  /\ spend = Price * (Cardinality({r \in Runs : charged[r]}) + Cardinality(wfCharged))
   /\ \A r \in Runs : ~(charged[r] /\ resv[r] # 0 /\ resvAmt[r] > 0)
   /\ seeded => cSpent = spend /\ cReserved = Rows(Runs)
+
+(* The reservation of a workflow call is settled with its call: no call is
+   both in the ledger and still reserved. *)
+CallSettledOnce ==
+  \A r \in WorkflowRuns : ~(resv[r] # 0 /\ resvAmt[r] > 0 /\ <<r, resv[r]>> \in wfCharged)
+
+(* A run the budget held is never lost: while it is paused its hold is open, so
+   usage.Budgets.ReleaseHeld and an approval can find it. *)
+HeldRunKept == \A r \in Runs : state[r] = "paused" => hold[r] = "open"
 
 (* Every hold is released at most once. *)
 ReleasedOnce == \A r \in Runs : released[r] <= held[r]

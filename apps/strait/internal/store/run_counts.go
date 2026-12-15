@@ -23,20 +23,22 @@ const runIsRunning = " JOIN runs r ON r.id = s.run_id AND (r.state = 'running') 
 // run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const RunningRunsSQL = "run_slots s" + runIsRunning
 
-// projectSlots is the FROM list of the slots s of the projects that slotsIn selects. It goes through
-// their jobs, because the index of run_slots leads with the job: the cost then follows the project,
-// not what every other project runs. The job of a running run always exists: a claim joins it, and a
-// job with unfinished runs is not deleted.
-const projectSlots = "jobs j JOIN run_slots s ON s.definition_id = j.id"
-
-func slotsIn(project string) string {
-	return " WHERE j.project_id " + project + " AND s.project_id " + project
+// projectSlots is the FROM list of the slots s of the projects that project selects, such as "= $1". A slot names
+// the definition of its run, so it is found through the definitions of the projects, as the index of run_slots
+// leads with the definition: the jobs for job runs, and the workflows for workflow runs, whose slot names their
+// workflow. The cost then follows the project, not what every other project runs. The definition of a running run
+// always exists: a claim joins it, and a definition with unfinished runs is not deleted.
+func projectSlots(project string) string {
+	return "(SELECT s.run_id, s.project_id, s.environment_id FROM jobs j JOIN run_slots s ON s.definition_id = j.id" +
+		" WHERE j.project_id " + project + " AND s.project_id " + project +
+		" UNION ALL SELECT s.run_id, s.project_id, s.environment_id FROM workflows w" +
+		" JOIN run_slots s ON s.definition_id = w.id WHERE w.project_id " + project + " AND s.project_id " + project + ") s"
 }
 
 // runningRunsOf is the FROM list and WHERE clause of the running runs r of the projects the condition
 // project selects, such as "= $1".
 func runningRunsOf(project string) string {
-	return projectSlots + runIsRunning + slotsIn(project)
+	return projectSlots(project) + runIsRunning + " WHERE r.project_id " + project
 }
 
 // CountQueuedRunsSQL is a scalar expression that counts the queued runs of the project bound to the

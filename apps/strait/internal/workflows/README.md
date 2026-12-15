@@ -101,6 +101,11 @@ the store directly, with the same definition checks from `internal/domain`.
 
 ## Invariants and gotchas
 
+- The timer of an invoke starts a child only under the run limits of a trigger (`WaitTimers.AdmitChildren`): the
+  batch takes the admission lock of the invokes' projects before it locks any run. At a limit the timer fires again
+  1 s doubling to 60 s, and the step fails with `strait.quota_exceeded` only once the invoke's timeout passed.
+- A call that went out is charged once, in the transaction that ends it (`callCharge`); `RefuseCall` and
+  `DeferCall` end a claim its admission stopped, with no call and no charge.
 - A run keeps its version: a new code version changes only the runs triggered after it.
 - A refused registration or trigger writes nothing: no run, no outbox row, no key.
 - A project the scope does not reach answers not found, never forbidden.

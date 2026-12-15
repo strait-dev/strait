@@ -187,6 +187,8 @@ func (q *Queries) WithdrawCall(ctx context.Context, scope ProjectScope, runID st
 // are none of unless one was created since the check; creating one seeds its counter under a lock
 // this statement's trigger holds shared until it commits.
 //
+// A workflow run owes nothing here: each of its calls is charged at its own end (settleWorkflowCallSQL).
+//
 // Every other run that owes a cost, and a cost row already in the ledger, leaves the debt row,
 // which the recorder settles after the commit. The meters of one statement are written in key
 // order so that concurrent batches cannot deadlock on them.
@@ -197,7 +199,7 @@ func runChargeEffect(source string) string {
 	       CASE WHEN ` + worker + ` THEN ` + strconv.FormatInt(domain.WorkerRunCostMicroUSD, 10) +
 		` ELSE ` + strconv.FormatInt(domain.HTTPRunCostMicroUSD, 10) + ` END::bigint AS amount
 	FROM ` + source + `
-	WHERE m.state NOT IN ` + runUnfinishedStates + `
+	WHERE m.state NOT IN ` + runUnfinishedStates + ` AND m.kind <> 'workflow'
 	  AND (m.id IN (SELECT c.run_id FROM run_attempt_close c WHERE c.target IS NOT NULL)
 	       OR EXISTS (SELECT 1 FROM run_attempts a WHERE a.run_id = m.id AND a.target IS NOT NULL))
 ),

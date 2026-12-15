@@ -122,6 +122,19 @@ Every budget that applies is checked. The strictest action among the breached on
 
 Concurrent runs against one budget are decided one at a time, and each running run's expected cost counts against it, so spend passes a limit by less than the cost of one run. A run you approve past a `hold` budget spends on top of it.
 
+## Workflow runs
+
+A workflow run is checked against the budgets of its project and organization each time Strait calls its code, the
+way a job run is checked before its call. A workflow has no budget of its own: a job budget applies to that job's
+runs only, including runs a workflow step starts.
+
+- Each call holds back what a call costs until it ends, so calls that run at once never spend past a budget.
+- When the call ends, its cost is written once, under that call. A workflow run that makes several calls is
+  charged for each one. A call that never went out, for example one that reached no worker, costs nothing.
+- At a `block` budget the workflow run fails with `failure_reason` `non_retryable` and is not retried.
+- At a `hold` budget the workflow run is `paused` and listed with the held runs below, with its `workflow_id` in
+  place of a `job_id`. It is approved and released like a held job run.
+
 ## Held runs
 
 ```bash

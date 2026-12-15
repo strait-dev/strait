@@ -256,11 +256,38 @@ func (e *Engine) End(ctx context.Context, scope store.ProjectScope, run *store.W
 	d := decider{end: end, policy: policy, now: e.now(), random: e.random(), gone: run.VersionGone}
 	move, err := e.db.EndWorkflowCall(ctx, scope, store.WorkflowCallEnd{
 		RunID: run.RunID, Attempt: run.Attempt, Claim: run.Claim, Steps: end.steps(), CountRows: end.countsRows(),
+		Charge: callCharge(run, end),
 	}, d.decide)
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
 	}
 	return move, nil
+}
+
+// callCharge is the cost of a call that went out: the flat cost of a call of its dispatch mode, which is also
+// what its claim reserved when the workflow has no estimate. A call reports no spend of its own in protocol 1.0.
+func callCharge(run *store.WorkflowCallRun, end CallEnd) *store.WorkflowCallCharge {
+	if !end.sent() {
+		return nil
+	}
+	if run.Mode == domain.ExecutionModeWorker {
+		return &store.WorkflowCallCharge{AmountMicroUSD: domain.WorkerRunCostMicroUSD, Mode: string(domain.ExecutionModeWorker)}
+	}
+	return &store.WorkflowCallCharge{AmountMicroUSD: domain.HTTPRunCostMicroUSD, Mode: string(domain.ExecutionModeHTTP)}
+}
+
+// RefuseCall ends the claim of a run that its cost budgets refused before any call: the run fails, as a job run
+// a budget blocks does. A run that moved on since the claim is left alone.
+func (e *Engine) RefuseCall(ctx context.Context, runID string, claim int64, reason string) (store.WorkflowCallMove, error) {
+	return e.endUncalled(ctx, runID, claim, store.WorkflowCallMove{
+		To: domain.RunStateFailed, Reason: domain.FailureReasonNonRetryable, Error: reason,
+	})
+}
+
+// DeferCall gives back the claim of a run whose admission could not be decided: the run is queued again, due at
+// dueAt, and spends no attempt.
+func (e *Engine) DeferCall(ctx context.Context, runID string, claim int64, dueAt time.Time) (store.WorkflowCallMove, error) {
+	return e.endUncalled(ctx, runID, claim, store.WorkflowCallMove{To: domain.RunStateQueued, DueAt: &dueAt})
 }
 
 // CheckLimits returns the move that ends a run no call can run: a chain of invokes deeper than MaxInvokeDepth, or
@@ -476,4 +503,25 @@ func clip(body []byte) string {
 		body = body[:errTextLimitBytes]
 	}
 	return string(bytes.ToValidUTF8(body, []byte("?")))
+}
+
+// endUncalled ends a claim that made no call with move, under the lock of the run, while the claim holds it.
+func (e *Engine) endUncalled(ctx context.Context, runID string, claim int64, move store.WorkflowCallMove) (store.WorkflowCallMove, error) {
+	run, err := e.db.GetWorkflowCallRun(ctx, runID)
+	if err != nil {
+		return store.WorkflowCallMove{}, fmt.Errorf("end uncalled workflow claim: %w", err)
+	}
+	if run.Claim != claim || run.State != domain.RunStateRunning {
+		return store.WorkflowCallMove{}, nil
+	}
+	scope, err := store.NewProjectScope(run.ProjectID)
+	if err != nil {
+		return store.WorkflowCallMove{}, fmt.Errorf("end uncalled workflow claim: %w", err)
+	}
+	moved, err := e.db.EndWorkflowCall(ctx, scope, store.WorkflowCallEnd{RunID: run.RunID, Attempt: run.Attempt, Claim: run.Claim},
+		func(store.WorkflowCallState) store.WorkflowCallMove { return move })
+	if err != nil {
+		return store.WorkflowCallMove{}, fmt.Errorf("end uncalled workflow claim: %w", err)
+	}
+	return moved, nil
 }
