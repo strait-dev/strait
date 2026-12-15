@@ -182,8 +182,8 @@ written AS (
 		CASE WHEN k.kind = 'defer' THEN (
 			SELECT count(*) FROM workflow_run_steps d WHERE d.run_id = q.run_id AND d.kind = 'defer'
 		) + row_number() OVER (PARTITION BY q.run_id, k.kind = 'defer' ORDER BY k.save, k.ord) END,
-		COALESCE(octet_length(k.result), 0), k.branch, k.name, k.kind, k.state, NULLIF(k.decided_by, ''),
-		k.error::json, k.result_ref::json, k.result::json
+		COALESCE(octet_length(k.result), 0), k.branch, k.name, k.kind, ` + workflowWaitStateSQL + `, NULLIF(k.decided_by, ''),
+		` + workflowWaitErrorSQL + `, k.result_ref::json, k.result::json
 	FROM asked k
 	JOIN saves q ON q.save = k.save
 	JOIN judged j ON j.save = k.save AND j.verdict = 'saved'
@@ -204,7 +204,7 @@ written AS (
 		CASE WHEN old.attempt IS NOT DISTINCT FROM new.attempt THEN s.error::text END AS error,
 		CASE WHEN old.attempt IS NOT DISTINCT FROM new.attempt THEN s.result_ref::text END AS result_ref,
 		CASE WHEN old.attempt IS NOT DISTINCT FROM new.attempt THEN s.result::text END AS result
-)
+),` + workflowBranchCloseCTE + `
 SELECT q.save, j.verdict, h.pause_requested, h.waits_resolved, k.ord,
 	w.fresh, w.state, w.attempt, w.retry_in_ms, w.decided_by, w.timed_out, w.child_run_id::text, w.error, w.result_ref, w.result
 FROM saves q
@@ -254,11 +254,16 @@ func workflowSaveRounds(saves []WorkflowSave) [][]int {
 	var seen []map[stepOf]bool
 	for i := range saves {
 		placed := false
+		blockedBy, marks := workflowRoundMarks(&saves[i])
 		for r := range rounds {
-			if !workflowStepsClash(seen[r], saves[i], func(s WorkflowStepWrite) stepOf { return stepOf{saves[i].RunID, s.Key} }) {
+			if !workflowStepsClash(seen[r], saves[i], func(s WorkflowStepWrite) stepOf { return stepOf{saves[i].RunID, s.Key} }) &&
+				!seen[r][stepOf{saves[i].RunID, blockedBy}] {
 				rounds[r] = append(rounds[r], i)
 				for _, s := range saves[i].Steps {
 					seen[r][stepOf{saves[i].RunID, s.Key}] = true
+				}
+				for _, m := range marks {
+					seen[r][stepOf{saves[i].RunID, m}] = true
 				}
 				placed = true
 				break
@@ -268,6 +273,9 @@ func workflowSaveRounds(saves []WorkflowSave) [][]int {
 			taken := make(map[stepOf]bool, len(saves[i].Steps))
 			for _, s := range saves[i].Steps {
 				taken[stepOf{saves[i].RunID, s.Key}] = true
+			}
+			for _, m := range marks {
+				taken[stepOf{saves[i].RunID, m}] = true
 			}
 			rounds = append(rounds, []int{i})
 			seen = append(seen, taken)

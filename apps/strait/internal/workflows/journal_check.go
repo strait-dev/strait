@@ -125,6 +125,9 @@ func checkStep(step *StepWrite, field string) *ProtocolError {
 	if step.Wait != nil || step.Branches != nil {
 		return refuse(CodeBadRequest, field, "only a wait opens with wait or branches")
 	}
+	if err := checkBranchStep(step, field); err != nil {
+		return err
+	}
 	return checkStepValues(step, field)
 }
 
