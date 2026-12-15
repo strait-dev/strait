@@ -63,6 +63,8 @@ type Service struct {
 	checkURL      func(ctx context.Context, rawURL string) error
 	checkProtocol func(stated string) (string, error)
 	runCreated    store.WorkflowRunCreated
+	// schemas keeps the input schemas of code versions compiled for the check of a trigger.
+	schemas *domain.WorkflowInputSchemas
 }
 
 // New returns the service.
@@ -77,7 +79,10 @@ func New(cfg Config) (*Service, error) {
 	if checkProtocol == nil {
 		checkProtocol = onlyCurrentProtocol
 	}
-	return &Service{store: cfg.Store, checkURL: cfg.CheckURL, checkProtocol: checkProtocol, runCreated: cfg.RunCreated}, nil
+	return &Service{
+		store: cfg.Store, checkURL: cfg.CheckURL, checkProtocol: checkProtocol, runCreated: cfg.RunCreated,
+		schemas: domain.NewWorkflowInputSchemas(0),
+	}, nil
 }
 
 func onlyCurrentProtocol(stated string) (string, error) {

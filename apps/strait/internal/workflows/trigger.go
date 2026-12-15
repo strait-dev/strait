@@ -61,8 +61,8 @@ func (s *Service) Trigger(ctx context.Context, scope store.TenantScope, req *Tri
 		WorkflowID: req.WorkflowID, Slug: req.Slug, Payload: req.Payload, IdempotencyKey: req.IdempotencyKey,
 		Priority: req.Priority, ConcurrencyKey: req.ConcurrencyKey, TriggeredBy: triggeredBy, CreatedBy: req.CreatedBy,
 		StartWithin: req.StartWithin, Admit: req.Admit,
-		CheckInput: func(schema json.RawMessage) error {
-			return domain.CheckWorkflowInput(schema, req.Payload)
+		CheckInput: func(versionID string, schema json.RawMessage) error {
+			return s.schemas.Check(versionID, schema, req.Payload)
 		},
 	}
 	run, fresh, err = s.store.TriggerWorkflow(ctx, scope, trigger, s.runCreated)

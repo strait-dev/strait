@@ -294,6 +294,11 @@ func CheckWorkflowInput(schema, input json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("check workflow input: %w", err)
 	}
+	return validateWorkflowInput(compiled, input)
+}
+
+// validateWorkflowInput checks input against a compiled input schema. Absent input is checked as null.
+func validateWorkflowInput(compiled *jsonschema.Schema, input json.RawMessage) error {
 	if len(bytes.TrimSpace(input)) == 0 {
 		input = json.RawMessage("null")
 	}
