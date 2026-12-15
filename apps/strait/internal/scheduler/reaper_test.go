@@ -1303,3 +1303,62 @@ func TestReaper_ApprovalReminderRunsFallsBackToSingleReads(t *testing.T) {
 	assert.Equal(t, "wr-1", runs["wr-1"].ID)
 	assert.Equal(t, []string{"proj-1"}, projects)
 }
+
+type reopenBatchReaperStore struct {
+	mockReaperStore
+
+	waiting     []store.ApprovalStepMissingApproval
+	batchErr    error
+	batchIDs    []string
+	singleCalls int
+}
+
+func (s *reopenBatchReaperStore) ListWaitingStepRunsWithoutWait(
+	context.Context, time.Duration, int,
+) ([]store.ApprovalStepMissingApproval, error) {
+	return s.waiting, nil
+}
+
+func (s *reopenBatchReaperStore) ReopenWaitingStepRuns(_ context.Context, ids []string) ([]string, error) {
+	s.batchIDs = append([]string(nil), ids...)
+	if s.batchErr != nil {
+		return nil, s.batchErr
+	}
+	return ids[:1:1], nil
+}
+
+func (s *reopenBatchReaperStore) ReopenWaitingStepRun(context.Context, string) (bool, error) {
+	s.singleCalls++
+	return true, nil
+}
+
+func TestReaper_RepairsWaitingStepsInOneBatch(t *testing.T) {
+	t.Parallel()
+	st := &reopenBatchReaperStore{waiting: []store.ApprovalStepMissingApproval{
+		{StepRunID: "step-1", WorkflowRunID: "wf-run-1"},
+		{StepRunID: "step-2", WorkflowRunID: "wf-run-2"},
+	}}
+	r := NewReaper(st, time.Second, 30*time.Second, 0, 0, false, nil)
+
+	r.repairWaitingStepsWithoutWait(context.Background())
+
+	assert.Equal(t, []string{"step-1", "step-2"}, st.batchIDs)
+	assert.Zero(t, st.singleCalls)
+}
+
+func TestReaper_RepairsWaitingStepsFallsBackToSingleReopens(t *testing.T) {
+	t.Parallel()
+	st := &reopenBatchReaperStore{
+		waiting: []store.ApprovalStepMissingApproval{
+			{StepRunID: "step-1", WorkflowRunID: "wf-run-1"},
+			{StepRunID: "step-2", WorkflowRunID: "wf-run-2"},
+		},
+		batchErr: assert.AnError,
+	}
+	r := NewReaper(st, time.Second, 30*time.Second, 0, 0, false, nil)
+
+	r.repairWaitingStepsWithoutWait(context.Background())
+
+	assert.Equal(t, []string{"step-1", "step-2"}, st.batchIDs)
+	assert.Equal(t, 2, st.singleCalls)
+}

@@ -1148,12 +1148,10 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 		if r.workflowCallback == nil {
 			continue
 		}
-		var jobRun *domain.JobRun
+		jobRun := jobRuns[o.JobRunID]
 		runErr := loadErr
-		if runErr != nil {
+		if runErr != nil || jobRun == nil {
 			jobRun, runErr = r.store.GetRun(ctx, o.JobRunID)
-		} else {
-			jobRun = jobRuns[o.JobRunID]
 		}
 		if runErr != nil || jobRun == nil {
 			r.logger.Error("failed to load job run for orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", runErr)
@@ -1185,19 +1183,44 @@ func (r *Reaper) repairStalledRuns(ctx context.Context) {
 // repairWaitingStepsWithoutWait restarts a step that waits with neither an
 // approval row nor an event trigger. Nothing can settle such a step, so it goes
 // back to `pending` and the run starts it again, which writes the wait row.
+//
+//nolint:gocognit // batch and fallback paths stay together
 func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
 	waiting, err := r.store.ListWaitingStepRunsWithoutWait(ctx, stepRepairGrace, 100)
 	if err != nil {
 		r.logger.Error("failed to list waiting step runs without a wait row", "error", err)
 		return
 	}
-	for _, w := range waiting {
-		reopened, err := r.store.ReopenWaitingStepRun(ctx, w.StepRunID)
+	type stepReopenBatch interface {
+		ReopenWaitingStepRuns(ctx context.Context, ids []string) ([]string, error)
+	}
+	var reopened map[string]bool
+	if batch, ok := r.store.(stepReopenBatch); ok {
+		ids := lo.Map(waiting, func(w store.ApprovalStepMissingApproval, _ int) string { return w.StepRunID })
+		reopenedIDs, err := batch.ReopenWaitingStepRuns(ctx, ids)
 		if err != nil {
-			r.logger.Error("failed to reopen waiting step run", "step_run_id", w.StepRunID, "error", err)
-			continue
+			r.logger.Error("failed to reopen waiting step runs in a batch; trying one at a time", "steps", len(waiting), "error", err)
+			reopened = nil
+		} else {
+			reopened = make(map[string]bool, len(reopenedIDs))
+			for _, id := range reopenedIDs {
+				reopened[id] = true
+			}
 		}
-		if !reopened {
+	}
+	for _, w := range waiting {
+		var reopenedStep bool
+		if reopened != nil {
+			reopenedStep = reopened[w.StepRunID]
+		} else {
+			var err error
+			reopenedStep, err = r.store.ReopenWaitingStepRun(ctx, w.StepRunID)
+			if err != nil {
+				r.logger.Error("failed to reopen waiting step run", "step_run_id", w.StepRunID, "error", err)
+				continue
+			}
+		}
+		if !reopenedStep {
 			continue
 		}
 		r.logger.Warn("restarting step that waited with no wait row",

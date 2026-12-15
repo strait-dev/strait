@@ -248,6 +248,23 @@ func TestTRIG045_DeferredScheduleKeepsItsWatermark(t *testing.T) {
 	})
 }
 
+func planBatchBenchmarkDue(now time.Time, expr func(int) (string, string)) store.DueSchedules {
+	due := store.DueSchedules{Now: now}
+	for i := range cronBatchSize {
+		exprValue, zone := expr(i)
+		due.Schedules = append(due.Schedules, store.Schedule{
+			Key:        store.ScheduleKey{Kind: store.ScheduleKindJob, TargetID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i)},
+			ProjectID:  "00000000-0000-0000-0000-000000000001",
+			NextFireAt: now.Add(-3 * time.Second).Truncate(time.Minute),
+			Job: &domain.Job{
+				ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i), ProjectID: "00000000-0000-0000-0000-000000000001",
+				Cron: exprValue, Timezone: zone, Enabled: true,
+			},
+		})
+	}
+	return due
+}
+
 // BenchmarkPlanBatch is the planning of one batch of due schedules: parsing each
 // expression and finding its latest due time and its next one.
 func BenchmarkPlanBatch(b *testing.B) {
@@ -258,19 +275,7 @@ func BenchmarkPlanBatch(b *testing.B) {
 		"hourly-utc":       func(i int) (string, string) { return fmt.Sprintf("%d * * * *", i%60), "UTC" },
 		"daily-zone":       func(i int) (string, string) { return fmt.Sprintf("%d 9 * * *", i%60), "America/New_York" },
 	} {
-		due := store.DueSchedules{Now: now}
-		for i := range cronBatchSize {
-			exprValue, zone := expr(i)
-			due.Schedules = append(due.Schedules, store.Schedule{
-				Key:        store.ScheduleKey{Kind: store.ScheduleKindJob, TargetID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i)},
-				ProjectID:  "00000000-0000-0000-0000-000000000001",
-				NextFireAt: now.Add(-3 * time.Second).Truncate(time.Minute),
-				Job: &domain.Job{
-					ID: fmt.Sprintf("00000000-0000-0000-0000-%012d", i), ProjectID: "00000000-0000-0000-0000-000000000001",
-					Cron: exprValue, Timezone: zone, Enabled: true,
-				},
-			})
-		}
+		due := planBatchBenchmarkDue(now, expr)
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
@@ -278,4 +283,53 @@ func BenchmarkPlanBatch(b *testing.B) {
 			}
 		})
 	}
+}
+
+func TestCronJobFireIdentityKeepsMinuteKeyAndScheduledTime(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, time.June, 1, 9, 0, 5, 0, time.UTC)
+
+	runID, key, scheduledAtText := cronJobFireIdentity("job-1", at)
+
+	assert.Len(t, runID, 36)
+	assert.Equal(t, "schedule:job-1:2026-06-01T09:00:00Z", key)
+	assert.Equal(t, "2026-06-01T09:00:05Z", scheduledAtText)
+	metadata := cronRunMetadataAt(cronFire{scheduledAt: at, catchUp: true}, scheduledAtText)
+	assert.Equal(t, map[string]string{
+		cronMetaScheduledAt: "2026-06-01T09:00:05Z",
+		cronMetaCatchUp:     "true",
+	}, metadata)
+}
+
+//nolint:paralleltest // allocation measurement must run alone
+func TestPlanBatchAllocationsAndOwnership(t *testing.T) {
+	cs := &CronScheduler{}
+	now := time.Date(2026, time.June, 1, 9, 0, 3, 0, time.UTC)
+	due := planBatchBenchmarkDue(now, func(int) (string, string) { return "* * * * *", "UTC" })
+
+	allocs := testing.AllocsPerRun(10, func() { cs.planBatch(due) })
+	if allocs > 800 {
+		t.Fatalf("every-minute batch allocated %.0f objects, want at most 800", allocs)
+	}
+	daily := planBatchBenchmarkDue(now, func(int) (string, string) { return "0 9 * * *", "America/New_York" })
+	if allocs := testing.AllocsPerRun(10, func() { cs.planBatch(daily) }); allocs > 5 {
+		t.Fatalf("daily batch with only moves allocated %.0f objects, want at most 5", allocs)
+	}
+
+	first := cs.planBatch(due)
+	second := cs.planBatch(due)
+	require.Len(t, first.jobs, cronBatchSize)
+	require.Len(t, second.jobs, cronBatchSize)
+	seenKeys := make(map[string]bool, len(first.jobs))
+	for i := range first.jobs {
+		fire := &first.jobs[i].fire
+		assert.Len(t, fire.run.ID, 36)
+		assert.Equal(t, fire.key, fire.run.IdempotencyKey)
+		assert.NotEmpty(t, fire.run.Metadata[cronMetaScheduledAt])
+		assert.False(t, seenKeys[fire.key], "fire %d reuses a fire key", i)
+		seenKeys[fire.key] = true
+	}
+	first.jobs[0].fire.run.Metadata["owned_by_first"] = "1"
+	assert.NotContains(t, first.jobs[1].fire.run.Metadata, "owned_by_first")
+	assert.NotContains(t, second.jobs[0].fire.run.Metadata, "owned_by_first")
 }
