@@ -686,3 +686,11 @@ func (*mockSchedulerStore) CreateNotificationDelivery(context.Context, *domain.N
 func (*mockSchedulerStore) GetWorkflowRun(context.Context, string) (*domain.WorkflowRun, error) {
 	return nil, nil
 }
+
+func (*mockSchedulerStore) GetWorkflowRunsByIDs(context.Context, []string) (map[string]*domain.WorkflowRun, error) {
+	return map[string]*domain.WorkflowRun{}, nil
+}
+
+func (*mockSchedulerStore) GetRunsByIDs(context.Context, []string) (map[string]*domain.JobRun, error) {
+	return map[string]*domain.JobRun{}, nil
+}

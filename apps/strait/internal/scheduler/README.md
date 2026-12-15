@@ -95,7 +95,9 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    deliveries are reset; API keys due are rotated (`api_key_rotation.go`): the mark and its audit event are one transaction, and a rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). Stale detection runs on shorter scan ticks than
    the rest so a lost run is found within a quarter of the stale threshold. `pipeline_repair`
    handles approval reminders, stalled pipelines, orphaned step runs and received events a step
-   missed. `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
+   missed; approval reminder workflow runs and orphaned step job runs are read in one batch per
+   pass, with single reads as the fallback when a batch read fails.
+   `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
    reports job queue depth.
 4. **Ready-run reconciler** (`ready_run_reconciler.go`). Every 10 s it re-emits ready events for
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint

@@ -162,6 +162,46 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, id string) (*domain.Workfl
 	return run, nil
 }
 
+// GetWorkflowRunsByIDs returns the workflow runs that exist among ids, keyed by
+// ID, across every project. Duplicate, empty and unknown IDs have no entry.
+func (q *Queries) GetWorkflowRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error) {
+	return q.getWorkflowRunsByIDs(ctx, "store.GetWorkflowRunsByIDs", "", ids)
+}
+
+func (q *Queries) getWorkflowRunsByIDs(ctx context.Context, spanName, projectID string, ids []string) (map[string]*domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, spanName)
+	defer span.End()
+
+	ids = lo.Compact(lo.Uniq(ids))
+	runs := make(map[string]*domain.WorkflowRun, len(ids))
+	if len(ids) == 0 {
+		return runs, nil
+	}
+	query := workflowRunSelect + `
+		WHERE id = ANY($1::uuid[])`
+	args := []any{ids}
+	if projectID != "" {
+		query += ` AND project_id = $2 AND ` + liveProject("$2")
+		args = append(args, projectID)
+	}
+	rows, err := q.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow runs by ids: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		run, err := scanWorkflowRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("get workflow runs by ids: %w", err)
+		}
+		runs[run.ID] = run
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("get workflow runs by ids: %w", err)
+	}
+	return runs, nil
+}
+
 func (q *Queries) GetWorkflowRunWithCacheVersion(ctx context.Context, id string) (*domain.WorkflowRun, int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRunWithCacheVersion")
 	defer span.End()

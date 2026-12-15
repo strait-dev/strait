@@ -732,6 +732,7 @@ type mockNotifierReaperStore struct {
 	listEnabledNotificationChannelsByProjectIDsFn func(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
 	createNotificationDeliveryFn                  func(ctx context.Context, d *domain.NotificationDelivery) error
 	getWorkflowRunFn                              func(ctx context.Context, id string) (*domain.WorkflowRun, error)
+	getWorkflowRunsByIDsFn                        func(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error)
 	listApprovalsPastReminderPointFn              func(ctx context.Context) ([]domain.WorkflowStepApproval, error)
 }
 
@@ -771,6 +772,26 @@ func (m *mockNotifierReaperStore) GetWorkflowRun(ctx context.Context, id string)
 		return m.getWorkflowRunFn(ctx, id)
 	}
 	return nil, nil
+}
+
+func (m *mockNotifierReaperStore) GetWorkflowRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error) {
+	if m.getWorkflowRunsByIDsFn != nil {
+		return m.getWorkflowRunsByIDsFn(ctx, ids)
+	}
+	result := make(map[string]*domain.WorkflowRun, len(ids))
+	for _, id := range ids {
+		if m.getWorkflowRunFn == nil {
+			continue
+		}
+		run, err := m.getWorkflowRunFn(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if run != nil {
+			result[id] = run
+		}
+	}
+	return result, nil
 }
 
 func (m *mockNotifierReaperStore) ListApprovalsPastReminderPoint(ctx context.Context) ([]domain.WorkflowStepApproval, error) {
@@ -1171,6 +1192,9 @@ func BenchmarkReaper_ReapApprovalReminders_ManyProjects(b *testing.B) {
 		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
 			return workflowRuns[id], nil
 		},
+		getWorkflowRunsByIDsFn: func(_ context.Context, _ []string) (map[string]*domain.WorkflowRun, error) {
+			return workflowRuns, nil
+		},
 		listEnabledNotificationChannelsFn: func(_ context.Context, projectID string) ([]domain.NotificationChannel, error) {
 			return []domain.NotificationChannel{{ID: "ch-" + projectID, ProjectID: projectID}}, nil
 		},
@@ -1225,4 +1249,57 @@ func TestReaper_RetentionDatabaseClock(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, passes(&mockReaperStore{dbErr: errors.New("connection refused")}))
 	})
+}
+
+func TestReaper_ApprovalReminderRunsBatchesLookups(t *testing.T) {
+	t.Parallel()
+	approvals := []domain.WorkflowStepApproval{
+		{ID: "appr-1", WorkflowRunID: "wr-1"},
+		{ID: "appr-2", WorkflowRunID: "wr-1"},
+		{ID: "appr-3", WorkflowRunID: "wr-2"},
+		{ID: "sent", WorkflowRunID: "wr-gone"},
+	}
+	var requested []string
+	singleCalls := 0
+	ms := &mockNotifierReaperStore{
+		getWorkflowRunsByIDsFn: func(_ context.Context, ids []string) (map[string]*domain.WorkflowRun, error) {
+			requested = append([]string(nil), ids...)
+			return map[string]*domain.WorkflowRun{
+				"wr-1": {ID: "wr-1", ProjectID: "proj-1", WorkflowID: "wf-1"},
+				"wr-2": {ID: "wr-2", ProjectID: "proj-2", WorkflowID: "wf-2"},
+			}, nil
+		},
+		getWorkflowRunFn: func(context.Context, string) (*domain.WorkflowRun, error) {
+			singleCalls++
+			return nil, assert.AnError
+		},
+	}
+	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
+	r.reminderSent["sent"] = time.Now().Add(time.Hour)
+
+	runs, projects := r.approvalReminderRuns(context.Background(), approvals)
+
+	assert.Equal(t, []string{"wr-1", "wr-2"}, requested)
+	assert.Zero(t, singleCalls)
+	assert.Len(t, runs, 2)
+	assert.Equal(t, []string{"proj-1", "proj-2"}, projects)
+}
+
+func TestReaper_ApprovalReminderRunsFallsBackToSingleReads(t *testing.T) {
+	t.Parallel()
+	approvals := []domain.WorkflowStepApproval{{ID: "appr-1", WorkflowRunID: "wr-1"}}
+	ms := &mockNotifierReaperStore{
+		getWorkflowRunsByIDsFn: func(context.Context, []string) (map[string]*domain.WorkflowRun, error) {
+			return nil, assert.AnError
+		},
+		getWorkflowRunFn: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
+			return &domain.WorkflowRun{ID: id, ProjectID: "proj-1", WorkflowID: "wf-1"}, nil
+		},
+	}
+	r := NewReaper(ms, time.Second, 30*time.Second, 0, 0, false, nil)
+
+	runs, projects := r.approvalReminderRuns(context.Background(), approvals)
+	require.Len(t, runs, 1)
+	assert.Equal(t, "wr-1", runs["wr-1"].ID)
+	assert.Equal(t, []string{"proj-1"}, projects)
 }

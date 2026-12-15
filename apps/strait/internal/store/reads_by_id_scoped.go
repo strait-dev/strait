@@ -76,6 +76,16 @@ func (q *Queries) GetWorkflowRunScoped(ctx context.Context, scope ProjectScope, 
 	return run, nil
 }
 
+// GetWorkflowRunsByIDsScoped is GetWorkflowRunsByIDs for workflow runs of the
+// project. Duplicate, empty and unknown IDs have no entry.
+func (q *Queries) GetWorkflowRunsByIDsScoped(ctx context.Context, scope ProjectScope, ids []string) (map[string]*domain.WorkflowRun, error) {
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow runs by ids: %w", err)
+	}
+	return q.getWorkflowRunsByIDs(ctx, "store.GetWorkflowRunsByIDsScoped", projectID, ids)
+}
+
 // GetWebhookSubscriptionScoped is GetWebhookSubscription for a subscription of
 // the project. The row carries the signing secret.
 func (q *Queries) GetWebhookSubscriptionScoped(ctx context.Context, scope ProjectScope, id string) (*domain.WebhookSubscription, error) {

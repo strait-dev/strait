@@ -143,3 +143,48 @@ func TestScopedReadsByIDHoldTheProject(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrRunNotFound)
 	})
 }
+
+func TestGetWorkflowRunsByIDsBatch(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	owner := scopedProject(newID())
+	other := scopedProject(newID())
+	ownerProjectID := owner.ProjectID()
+	otherProjectID := other.ProjectID()
+	ownerWorkflow := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &ownerProjectID})
+	otherWorkflow := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{ProjectID: &otherProjectID})
+	ownerRun := testutil.MustCreateWorkflowRun(t, ctx, q, ownerWorkflow.ID, &testutil.WorkflowRunOpts{ProjectID: &ownerProjectID})
+	otherRun := testutil.MustCreateWorkflowRun(t, ctx, q, otherWorkflow.ID, &testutil.WorkflowRunOpts{ProjectID: &otherProjectID})
+
+	t.Run("DB-001 unscoped batch read matches single reads and drops unknown ids", func(t *testing.T) {
+		runs, err := q.GetWorkflowRunsByIDs(ctx, []string{ownerRun.ID, otherRun.ID, ownerRun.ID, "", newID()})
+		require.NoError(t, err)
+		require.Len(t, runs, 2)
+		for _, run := range []*domain.WorkflowRun{ownerRun, otherRun} {
+			want, err := q.GetWorkflowRun(ctx, run.ID)
+			require.NoError(t, err)
+			assert.Equal(t, want, runs[run.ID])
+		}
+		empty, err := q.GetWorkflowRunsByIDs(ctx, nil)
+		require.NoError(t, err)
+		assert.Empty(t, empty)
+	})
+
+	t.Run("DB-002 scoped batch read returns only the project's runs and matches single reads", func(t *testing.T) {
+		runs, err := q.GetWorkflowRunsByIDsScoped(ctx, owner, []string{ownerRun.ID, otherRun.ID, ownerRun.ID, newID()})
+		require.NoError(t, err)
+		require.Len(t, runs, 1)
+		want, err := q.GetWorkflowRunScoped(ctx, owner, ownerRun.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, runs[ownerRun.ID])
+
+		empty, err := q.GetWorkflowRunsByIDsScoped(ctx, owner, nil)
+		require.NoError(t, err)
+		assert.Empty(t, empty)
+
+		_, err = q.GetWorkflowRunsByIDsScoped(ctx, store.ProjectScope{}, []string{ownerRun.ID})
+		assert.ErrorIs(t, err, store.ErrMissingScope)
+	})
+}

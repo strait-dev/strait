@@ -712,3 +712,24 @@ func (*mockReaperStore) CreateNotificationDelivery(context.Context, *domain.Noti
 func (*mockReaperStore) GetWorkflowRun(context.Context, string) (*domain.WorkflowRun, error) {
 	return nil, nil
 }
+
+func (*mockReaperStore) GetWorkflowRunsByIDs(context.Context, []string) (map[string]*domain.WorkflowRun, error) {
+	return map[string]*domain.WorkflowRun{}, nil
+}
+
+func (m *mockReaperStore) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
+	runs := make(map[string]*domain.JobRun, len(ids))
+	for _, id := range ids {
+		if m.getRunFn == nil {
+			continue
+		}
+		run, err := m.GetRun(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if run != nil {
+			runs[id] = run
+		}
+	}
+	return runs, nil
+}

@@ -40,6 +40,8 @@ type WorkflowStore interface {
 type WorkflowRunStore interface {
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
 	GetWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WorkflowRun, error)
+	GetWorkflowRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error)
+	GetWorkflowRunsByIDsScoped(ctx context.Context, scope store.ProjectScope, ids []string) (map[string]*domain.WorkflowRun, error)
 	ListWorkflowRunsScoped(ctx context.Context, scope store.TenantScope, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	ListWorkflowRunsByProjectScoped(ctx context.Context, scope store.TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
 	ListWorkflowRunsByTagScoped(ctx context.Context, scope store.TenantScope, tagKey, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)

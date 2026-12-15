@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -283,6 +284,40 @@ func (mock *APIStoreMock) GetWorkflowRunScoped(ctx context.Context, scope store.
 		return nil, store.ErrWorkflowRunNotFound
 	}
 	return run, err
+}
+
+func (mock *APIStoreMock) GetWorkflowRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error) {
+	runs := make(map[string]*domain.WorkflowRun, len(ids))
+	for _, id := range ids {
+		run, err := mock.GetWorkflowRun(ctx, id)
+		if err != nil {
+			if errors.Is(err, store.ErrWorkflowRunNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if run != nil {
+			runs[id] = run
+		}
+	}
+	return runs, nil
+}
+
+func (mock *APIStoreMock) GetWorkflowRunsByIDsScoped(ctx context.Context, scope store.ProjectScope, ids []string) (map[string]*domain.WorkflowRun, error) {
+	runs := make(map[string]*domain.WorkflowRun, len(ids))
+	for _, id := range ids {
+		run, err := mock.GetWorkflowRunScoped(ctx, scope, id)
+		if err != nil {
+			if errors.Is(err, store.ErrWorkflowRunNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if run != nil {
+			runs[id] = run
+		}
+	}
+	return runs, nil
 }
 
 func (mock *APIStoreMock) GetWebhookSubscriptionScoped(ctx context.Context, scope store.ProjectScope, id string) (*domain.WebhookSubscription, error) {

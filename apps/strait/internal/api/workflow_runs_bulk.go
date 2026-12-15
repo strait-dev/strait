@@ -10,14 +10,15 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
-	"strait/internal/store"
 )
 
 type BulkCancelWorkflowRunsRequest struct {
 	WorkflowRunIDs []string `json:"workflow_run_ids" validate:"required,min=1,max=100"`
 }
 type BulkCancelWorkflowRunsInput struct {
-	Body BulkCancelWorkflowRunsRequest
+	// The handler validates the request fields in the handler itself, so the
+	// generic validator skips the nested struct.
+	Body BulkCancelWorkflowRunsRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type BulkCancelWorkflowRunsOutput struct{ Body any }
 
@@ -68,32 +69,61 @@ func (s *Server) runsInEnvironment(ctx context.Context, ids []string) ([]string,
 	if environmentIDFromContext(ctx) == "" {
 		return ids, nil
 	}
+	runs, err := s.workflowRunsByIDs(ctx, ids)
+	if err != nil {
+		return nil, internalError("failed to get workflow run", err)
+	}
+	actor := accessActor(ctx)
+	type environmentCheckKey struct {
+		workflowID     string
+		version        int
+		runEnvironment string
+	}
+	checks := make(map[environmentCheckKey]error, len(runs))
 	kept := make([]string, 0, len(ids))
 	for _, id := range ids {
-		run, err := s.findWorkflowRun(ctx, id)
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
+		run, ok := runs[id]
+		if !ok || run == nil || requireProjectMatch(ctx, run.ProjectID) != nil {
 			continue
 		}
-		if err != nil {
-			return nil, internalError("failed to get workflow run", err)
+		key := environmentCheckKey{workflowID: run.WorkflowID, version: run.WorkflowVersion, runEnvironment: run.EnvironmentID}
+		checkErr, seen := checks[key]
+		if !seen {
+			checkErr = s.startTargets().CheckWorkflowRun(ctx, actor, run)
+			checks[key] = checkErr
 		}
-		err = s.startTargets().CheckWorkflowRun(ctx, accessActor(ctx), run)
-		if errors.Is(err, access.ErrForbidden) {
+		if errors.Is(checkErr, access.ErrForbidden) {
 			continue
 		}
-		if err != nil {
-			return nil, accessError(err)
+		if checkErr != nil {
+			return nil, accessError(checkErr)
 		}
 		kept = append(kept, id)
 	}
 	return kept, nil
 }
 
+// workflowRunsByIDs reads the workflow runs of the caller's project, or across
+// projects for an internal caller, in one query.
+func (s *Server) workflowRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error) {
+	projectID := projectIDFromContext(ctx)
+	if projectID == "" {
+		return s.workflowRunStore().GetWorkflowRunsByIDs(ctx, ids)
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.workflowRunStore().GetWorkflowRunsByIDsScoped(ctx, scope, ids)
+}
+
 type BulkReplayWorkflowRunsRequest struct {
 	WorkflowRunIDs []string `json:"workflow_run_ids" validate:"required,min=1,max=100"`
 }
 type BulkReplayWorkflowRunsInput struct {
-	Body BulkReplayWorkflowRunsRequest
+	// The handler validates the request fields in the handler itself, so the
+	// generic validator skips the nested struct.
+	Body BulkReplayWorkflowRunsRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type BulkReplayWorkflowRunsOutput struct{ Body any }
 
@@ -102,7 +132,6 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 	if err := s.validate.Struct(&req); err != nil {
 		return nil, newValidationError(err)
 	}
-
 	if s.workflowEngine == nil {
 		return nil, huma.Error503ServiceUnavailable("workflow engine not available")
 	}
@@ -157,21 +186,21 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 // by workflow. It returns the runs of the ids too, nil for one that names no run:
 // its item says so.
 func (s *Server) replayOrder(ctx context.Context, ids []string) ([]int, []*domain.WorkflowRun, error) {
+	runsByID, err := s.workflowRunsByIDs(ctx, ids)
+	if err != nil {
+		return nil, nil, internalError("failed to get workflow run", err)
+	}
 	runs := make([]*domain.WorkflowRun, len(ids))
 	workflowIDs := make([]string, len(ids))
 	order := make([]int, len(ids))
+	scoped := projectIDFromContext(ctx) != ""
 	for i, id := range ids {
 		order[i] = i
-		run, err := s.tenantWorkflowRun(ctx, id)
-		if errors.Is(err, store.ErrWorkflowRunNotFound) {
+		run := runsByID[id]
+		if run == nil || (scoped && requireProjectMatch(ctx, run.ProjectID) != nil) {
 			continue
 		}
-		if err != nil {
-			return nil, nil, internalError("failed to get workflow run", err)
-		}
-		if run != nil {
-			runs[i], workflowIDs[i] = run, run.WorkflowID
-		}
+		runs[i], workflowIDs[i] = run, run.WorkflowID
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(workflowIDs[a], workflowIDs[b]) })
 	return order, runs, nil

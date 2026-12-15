@@ -55,7 +55,7 @@ var unscopedReads = map[string][]string{
 		"GetRunState", "GetRunStatus", "GetRunTokenState",
 		"GetRunWithCacheVersion", "GetRunsByIDs", "GetStepOutputs", "GetStepRunByJobRunID",
 		"GetStepRunByWorkflowRunAndRef", "GetWebhookSubscriptionSecrets",
-		"GetWorkerProjectByID", "GetWorkerTask", "GetWorkflowRunWithCacheVersion", "GetWorkflowRunsByParent", "GetWorkflowStep",
+		"GetWorkerProjectByID", "GetWorkerTask", "GetWorkflowRunWithCacheVersion", "GetWorkflowRunsByIDs", "GetWorkflowRunsByParent", "GetWorkflowStep",
 		"GetWorkflowStepApprovalByStepRunID", "GetWorkflowStepCompletionSummary", "GetWorkflowStepRun",
 		"GetWorkflowVersion", "GetWorkflowVersionByVersionID", "ListActiveWorkflowVersions",
 		"ListBatchBufferItems", "ListDependentsByDependencyJob", "ListEvents", "ListEventsAsc", "ListEventsByRunFiltered",

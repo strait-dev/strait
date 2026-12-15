@@ -240,6 +240,14 @@ func (baseReaperStore) GetWorkflowRun(context.Context, string) (*domain.Workflow
 	return nil, nil
 }
 
+func (baseReaperStore) GetRunsByIDs(context.Context, []string) (map[string]*domain.JobRun, error) {
+	return map[string]*domain.JobRun{}, nil
+}
+
+func (baseReaperStore) GetWorkflowRunsByIDs(context.Context, []string) (map[string]*domain.WorkflowRun, error) {
+	return nil, nil
+}
+
 // 1. monitorQueueDepth
 
 // qdStore answers the queue depth query.

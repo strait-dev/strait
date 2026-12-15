@@ -37,6 +37,7 @@ type ReaperStore interface {
 	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
 	UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
+	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
 	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
@@ -121,6 +122,7 @@ type ApprovalNotifierStore interface {
 	ListEnabledNotificationChannels(ctx context.Context, projectID string) ([]domain.NotificationChannel, error)
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
+	GetWorkflowRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.WorkflowRun, error)
 	ListEnabledNotificationChannelsByProjectIDs(ctx context.Context, projectIDs []string) (map[string][]domain.NotificationChannel, error)
 }
 
@@ -534,34 +536,62 @@ func (r *Reaper) reapApprovalReminders(ctx context.Context) {
 // approvalReminderRuns reads the workflow runs of the approvals still to be
 // reminded, and the projects of those runs. A run that cannot be read is left
 // out.
+//
+//nolint:gocognit,gocyclo,cyclop,maintidx // batch load, fallback and project collection stay on one path
 func (r *Reaper) approvalReminderRuns(
 	ctx context.Context,
 	approvals []domain.WorkflowStepApproval,
 ) (workflowRuns map[string]*domain.WorkflowRun, projectIDs []string) {
-	workflowRuns = make(map[string]*domain.WorkflowRun)
 	projectIDs = make([]string, 0, len(approvals))
 	seenProjectIDs := make(map[string]struct{})
+	ids := make([]string, 0, len(approvals))
+	seenRunIDs := make(map[string]struct{}, len(approvals))
 	for i := range approvals {
 		approval := &approvals[i]
 		if _, sent := r.reminderSent[approval.ID]; sent {
 			continue
 		}
+		if _, seen := seenRunIDs[approval.WorkflowRunID]; !seen {
+			seenRunIDs[approval.WorkflowRunID] = struct{}{}
+			ids = append(ids, approval.WorkflowRunID)
+		}
+	}
+	if len(ids) == 0 {
+		return map[string]*domain.WorkflowRun{}, projectIDs
+	}
 
-		wfRun, ok := workflowRuns[approval.WorkflowRunID]
-		if !ok {
-			var wfErr error
-			wfRun, wfErr = r.store.GetWorkflowRun(ctx, approval.WorkflowRunID)
+	loaded, err := r.store.GetWorkflowRunsByIDs(ctx, ids)
+	if err != nil {
+		slog.Warn("failed to bulk-get workflow runs for approval reminders; falling back to single reads", "error", err)
+		loaded = make(map[string]*domain.WorkflowRun, len(ids))
+		for _, id := range ids {
+			wfRun, wfErr := r.store.GetWorkflowRun(ctx, id)
 			if wfErr != nil {
-				slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", approval.WorkflowRunID, "error", wfErr)
+				slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", id, "error", wfErr)
 				continue
 			}
 			if wfRun == nil {
-				slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", approval.WorkflowRunID)
+				slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", id)
 				continue
 			}
-			workflowRuns[approval.WorkflowRunID] = wfRun
+			loaded[id] = wfRun
 		}
+	}
 
+	if loaded == nil {
+		loaded = make(map[string]*domain.WorkflowRun)
+	}
+	workflowRuns = loaded
+	for i := range approvals {
+		approval := &approvals[i]
+		if _, sent := r.reminderSent[approval.ID]; sent {
+			continue
+		}
+		wfRun := loaded[approval.WorkflowRunID]
+		if wfRun == nil {
+			slog.Warn("failed to get workflow run for approval reminder", "workflow_run_id", approval.WorkflowRunID)
+			continue
+		}
 		if _, seen := seenProjectIDs[wfRun.ProjectID]; !seen {
 			seenProjectIDs[wfRun.ProjectID] = struct{}{}
 			projectIDs = append(projectIDs, wfRun.ProjectID)
@@ -1102,6 +1132,12 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 		return
 	}
 
+	var jobRuns map[string]*domain.JobRun
+	var loadErr error
+	if len(orphans) > 0 && r.workflowCallback != nil {
+		ids := lo.Uniq(lo.Map(orphans, func(o store.OrphanedStepRun, _ int) string { return o.JobRunID }))
+		jobRuns, loadErr = r.store.GetRunsByIDs(ctx, ids)
+	}
 	for _, o := range orphans {
 		r.logger.Warn("reconciling orphaned step run",
 			"step_run_id", o.StepRunID,
@@ -1112,9 +1148,15 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 		if r.workflowCallback == nil {
 			continue
 		}
-		jobRun, getErr := r.store.GetRun(ctx, o.JobRunID)
-		if getErr != nil || jobRun == nil {
-			r.logger.Error("failed to load job run for orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", getErr)
+		var jobRun *domain.JobRun
+		runErr := loadErr
+		if runErr != nil {
+			jobRun, runErr = r.store.GetRun(ctx, o.JobRunID)
+		} else {
+			jobRun = jobRuns[o.JobRunID]
+		}
+		if runErr != nil || jobRun == nil {
+			r.logger.Error("failed to load job run for orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", runErr)
 			continue
 		}
 		if err := r.workflowCallback.OnJobRunTerminal(ctx, jobRun); err != nil {
