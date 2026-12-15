@@ -329,14 +329,22 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   was paused and resumed is on the same attempt under a new claim. A worker that sends `claim_generation` back
   is checked when the result is stored, and every move checks the claim of the row
   ([specs/workerresult](../../specs/workerresult/README.md)).
-- An output over 1 MiB and an `output_ref` are refused in `refused_output.go`: the result is stored with the
+- An output over 1 MiB, a malformed `output_ref`, and an `output_ref` next to an output are refused in `refused_output.go`: the result is stored with the
   status `workertask.StatusRefused`, which ends the run without a retry, and the worker gets an `error` message.
   The receive limit is twice the output limit, so that such a result arrives instead of closing the stream.
   Every message without an output keeps its own limit of 1 MiB.
+- A well formed `output_ref` gets the status `workertask.StatusReference`, and the row keeps the reference as its output
+  (`referOutput`). Only the server gives that status. The plane does not know whether the value exists: the engine takes
+  it before it ends the run. A run with a large payload is sent with `payload_ref` in place of `payload_json`, and the
+  signature covers the JSON of the reference.
 - A worker that gives `FAILURE_REASON_NON_RETRYABLE` with a failed call gets the same status
   (`failure_reason.go`), in a result and in its registration. The row keeps the status, so an engine and the
   sweep end the run as `non_retryable` without reading the protocol. An unknown reason is none, and a reason on a
   success has no effect.
+- A failed call with a `declared_error` gets the status `workertask.StatusDeclared`, and the row keeps the error as
+  its output (`declareError`). Only the server gives that status: a worker that sends it has failed. An error that
+  cannot be read is dropped and the failure reason decides.
+- An assignment carries the deadline of its call and the trace context of its run. No other run metadata is sent.
 - An assignment over the send limit is refused the same way before it is queued, because sending it would end
   the stream on every attempt. The send limit fits the largest payload a trigger accepts, as `jsonb` writes it.
 - A worker that closes its side gets the status `OK` once its results are stored, and `Unavailable` when the

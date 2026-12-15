@@ -27,7 +27,7 @@ func enqueueAPIError(err error) error {
 
 // admissionAPIError answers the refusal of a run by what admits it: a limit of the project, its
 // enqueue rate, or a route still being set up. answerOfCause reads it too, so a run refused deep
-// in a workflow answers like one refused at its own trigger. It returns nil for any other error.
+// in a pipeline answers like one refused at its own trigger. It returns nil for any other error.
 func admissionAPIError(err error) error {
 	if usageErr := usageAPIError(err); usageErr != nil {
 		return usageErr

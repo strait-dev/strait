@@ -36,7 +36,7 @@ func TestCFG057_DogfoodHarnessCleanupRunsOnTheCurrentSchema(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Cleanup(context.Background()) })
 
-	// One dogfood job and workflow with their runs, and a job the harness does
+	// One dogfood job and pipeline with their runs, and a job the harness does
 	// not own.
 	queries := store.New(db.Pool)
 	project := testutil.ID("project-dogfood")
@@ -45,14 +45,14 @@ func TestCFG057_DogfoodHarnessCleanupRunsOnTheCurrentSchema(t *testing.T) {
 	})
 	run := testutil.MustCreateRun(t, ctx, queries, owned, nil)
 	testutil.MustCreateEvent(t, ctx, queries, run.ID, nil)
-	workflow := testutil.MustCreateWorkflow(t, ctx, queries, &testutil.WorkflowOpts{
-		ProjectID: &project, Name: testutil.Ptr("dogfood-workflow"),
+	pipeline := testutil.MustCreatePipeline(t, ctx, queries, &testutil.PipelineOpts{
+		ProjectID: &project, Name: testutil.Ptr("dogfood-pipeline"),
 	})
-	step := testutil.MustCreateWorkflowStep(t, ctx, queries, workflow.ID,
-		&testutil.WorkflowStepOpts{JobID: &owned.ID})
-	workflowRun := testutil.MustCreateWorkflowRun(t, ctx, queries, workflow.ID,
-		&testutil.WorkflowRunOpts{ProjectID: &project})
-	testutil.MustCreateWorkflowStepRun(t, ctx, queries, workflowRun.ID, step.ID, nil)
+	step := testutil.MustCreatePipelineStep(t, ctx, queries, pipeline.ID,
+		&testutil.PipelineStepOpts{JobID: &owned.ID})
+	pipelineRun := testutil.MustCreatePipelineRun(t, ctx, queries, pipeline.ID,
+		&testutil.PipelineRunOpts{ProjectID: &project})
+	testutil.MustCreatePipelineStepRun(t, ctx, queries, pipelineRun.ID, step.ID, nil)
 	kept := testutil.MustCreateJob(t, ctx, queries, &testutil.JobOpts{ProjectID: &project})
 
 	tx, err := db.Pool.Begin(ctx)
@@ -68,7 +68,7 @@ func TestCFG057_DogfoodHarnessCleanupRunsOnTheCurrentSchema(t *testing.T) {
 	var jobs []string
 	require.NoError(t, db.Pool.QueryRow(ctx, "SELECT array_agg(id::text) FROM jobs").Scan(&jobs))
 	assert.Equal(t, []string{kept.ID}, jobs)
-	for _, table := range []string{"runs", "run_events", "workflows", "workflow_runs", "workflow_step_runs"} {
+	for _, table := range []string{"runs", "run_events", "pipelines", "pipeline_step_runs"} {
 		var rows int
 		require.NoError(t, db.Pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&rows))
 		assert.Zero(t, rows, table)

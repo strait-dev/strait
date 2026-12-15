@@ -31,27 +31,27 @@ func readEventFanoutRows(ctx context.Context, t *testing.T, s *Stack) eventFanou
 		SELECT count(*) FILTER (WHERE e.status = 'waiting'),
 		       count(*) FILTER (WHERE e.status = 'received'),
 		       count(*) FILTER (WHERE w.status = 'waiting'),
-		       (SELECT count(*) FROM runs r JOIN workflow_step_runs a ON a.id = r.workflow_step_run_id WHERE a.step_ref = 'after')
-		FROM event_triggers e JOIN workflow_step_runs w ON w.id = e.workflow_step_run_id
+		       (SELECT count(*) FROM runs r JOIN pipeline_step_runs a ON a.id = r.pipeline_step_run_id WHERE a.step_ref = 'after')
+		FROM run_waits e JOIN pipeline_step_runs w ON w.id = e.pipeline_step_run_id
 		WHERE e.event_key LIKE 'fanout-k-%'`).Scan(&rows.Waiting, &rows.Received, &rows.WaitingSteps, &rows.AfterStarts))
 	return rows
 }
 
-// TestEventPrefixSendKilledMidBatch kills the API after a prefix send marked its waits received and
-// completed their steps and before the steps advanced. The waits and the workflows they release
-// move in one transaction, so the kill leaves every wait waiting and no run started, and the sender,
-// who got no answer, sends again: each wait is then resumed once, none twice and none lost.
+// TestEventPrefixSendKilledMidBatch kills the engine that leads the timers after it marked the waits
+// of a prefix send received and completed their steps, and before the steps advanced. The waits and
+// the pipelines they release move in one transaction, so the kill leaves every wait waiting and no
+// run started. The events are stored, so the next leader resumes each wait once without a new send.
 func TestEventPrefixSendKilledMidBatch(t *testing.T) {
 	const waits = 40
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
 	defer cancel()
 	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
-	api := s.Process("api")
-	point := crashpoint.WorkflowAfterEventsReceived
+	engine := s.Process("engine-1")
+	point := crashpoint.PipelineAfterEventsReceived
 
 	pipelineID := shapePipeline(ctx, t, s, "fanout", []map[string]any{
 		{
-			"step_ref": "wait", "step_type": string(domain.WorkflowStepTypeWaitForEvent),
+			"step_ref": "wait", "step_type": string(domain.PipelineStepTypeWaitForEvent),
 			"event_key": "fanout-{{" + pipelineKeyField + "}}", "event_timeout_secs": 900,
 		},
 		{"step_ref": "after", "depends_on": []string{"wait"}},
@@ -65,39 +65,37 @@ func TestEventPrefixSendKilledMidBatch(t *testing.T) {
 	require.Equal(t, eventFanoutRows{Waiting: waits, WaitingSteps: waits}, readEventFanoutRows(ctx, t, s),
 		"every pipeline run is parked on its own event")
 
-	send := func(ctx context.Context) (resolved int, err error) {
+	send := func(ctx context.Context) (sent int, err error) {
 		var answer struct {
-			Resolved int `json:"resolved"`
+			Sent int `json:"sent"`
 		}
 		_, err = s.post(ctx, "/v1/events/prefix/fanout-k-/send", "", map[string]any{"payload": map[string]any{"go": true}}, &answer)
-		return answer.Resolved, err
+		return answer.Sent, err
 	}
 
-	t.Run("TRIG-090 a send killed after its waits were received and before their steps advanced leaves every wait waiting", func(t *testing.T) {
-		require.NoError(t, api.Kill())
-		require.NoError(t, waitExit(ctx, api))
-		startArmed(ctx, t, api, point)
+	t.Run("TRIG-090 a delivery killed after its waits were received and before their steps advanced leaves every wait waiting", func(t *testing.T) {
+		require.NoError(t, engine.Kill())
+		require.NoError(t, waitExit(ctx, engine))
+		sent, err := send(ctx)
+		require.NoError(t, err)
+		require.Equal(t, waits, sent)
 
-		_, err := send(ctx)
-		require.Error(t, err, "the killed API answered")
-		require.NoError(t, waitExit(ctx, api))
-		assert.Equal(t, 1, api.CrashpointHits()[point], "the API never reached the kill point")
+		startArmed(ctx, t, engine, point)
+		require.NoError(t, waitExit(ctx, engine))
+		assert.Equal(t, 1, engine.CrashpointHits()[point], "the engine never reached the kill point")
 
 		assert.Equal(t, eventFanoutRows{Waiting: waits, WaitingSteps: waits}, readEventFanoutRows(ctx, t, s),
-			"the kill left a wait received without its workflow moving, or a run started without its wait")
+			"the kill left a wait received without its pipeline moving, or a run started without its wait")
 	})
 
-	t.Run("TRIG-090 the send repeated resumes each wait once", func(t *testing.T) {
-		require.NoError(t, api.Start(ctx))
-
-		resolved, err := send(ctx)
-		require.NoError(t, err)
-		assert.Equal(t, waits, resolved)
-		assert.Equal(t, eventFanoutRows{Received: waits, AfterStarts: waits}, readEventFanoutRows(ctx, t, s))
+	t.Run("TRIG-090 the next leader resumes each wait once with the stored events", func(t *testing.T) {
+		require.NoError(t, engine.Start(ctx))
+		require.Eventually(t, func() bool { return readEventFanoutRows(ctx, t, s).Received == waits },
+			time.Minute, 100*time.Millisecond)
 
 		again, err := send(ctx)
 		require.NoError(t, err)
-		assert.Zero(t, again, "a wait that was received is not resumed by a second send")
+		assert.Zero(t, again, "no open wait has the prefix any more")
 
 		accepted := make(map[string]string, len(runIDs))
 		for i, id := range runIDs {

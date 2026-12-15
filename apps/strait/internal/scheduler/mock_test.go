@@ -38,35 +38,36 @@ func (m *mockPollerStore) ActivateDueRuns(ctx context.Context, limit int) (int64
 
 // mockReaperStore implements ReaperStore for testing.
 type mockReaperStore struct {
-	dbNow time.Time
-	dbErr error
+	stepRetrySettings    map[string]*domain.PipelineStep
+	stepRetrySettingsErr error
+	dbNow                time.Time
+	dbErr                error
 
 	listStaleRunsFn                           func(ctx context.Context, threshold time.Duration) ([]domain.JobRun, error)
 	listExpiredRunsFn                         func(ctx context.Context) ([]domain.JobRun, error)
-	listStalledWorkflowRunsFn                 func(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error)
-	listStepRunsByWfRunFn                     func(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
-	updateWorkflowRunStatusFn                 func(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
+	listStalledPipelineRunsFn                 func(ctx context.Context, threshold time.Duration) ([]domain.PipelineRun, error)
+	listStepRunsByWfRunFn                     func(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error)
+	updatePipelineRunStatusFn                 func(ctx context.Context, id string, from, to domain.PipelineRunStatus, fields map[string]any) error
 	updateStepRunStatusFn                     func(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
 	getRunFn                                  func(ctx context.Context, id string) (*domain.JobRun, error)
-	getStepRunByRunAndRefFn                   func(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
-	updateWorkflowApprovalFn                  func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
+	getStepRunByRunAndRefFn                   func(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error)
 	updateRunStatusFn                         func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	getJobFn                                  func(ctx context.Context, id string) (*domain.Job, error)
 	resumeFromReceivedWaitFn                  func(ctx context.Context, triggerID, runID string) (bool, error)
-	deleteOldWorkflowRunsFn                   func(ctx context.Context, before time.Time, limit int) (int64, error)
 	updateEventTriggerStatusFn                func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	listReceivedEventTriggersWithStaleStepsFn func(ctx context.Context) ([]domain.EventTrigger, error)
 	deleteOutboxHistoryFn                     func(context.Context, time.Time, int) (int64, error)
 	purgeQuarantinedOutboxFn                  func(context.Context, time.Time, int) (int64, error)
 	deleteEventTriggersFinishedBeforeFn       func(ctx context.Context, before time.Time, limit int) (int64, error)
-	cancelNonTerminalStepRunsFn               func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
-	cancelJobRunsByWorkflowRunFn              func(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
+	cancelNonTerminalStepRunsFn               func(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
+	cancelJobRunsByPipelineRunFn              func(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 }
 
 type mockCronStore struct {
 	listCronJobsFn           func(ctx context.Context) ([]domain.Job, error)
-	listCronWorkflowsFn      func(ctx context.Context) ([]domain.Workflow, error)
-	countRunningWfRunsFn     func(ctx context.Context, workflowID string) (int, error)
+	listCronPipelinesFn      func(ctx context.Context) ([]domain.Pipeline, error)
+	countRunningWfRunsFn     func(ctx context.Context, pipelineID string) (int, error)
+	replacedPipelineRunsFn   func(ctx context.Context, pipelineID, key string) ([]string, error)
 	countActiveRunsForJobFn  func(ctx context.Context, jobID string) (int, error)
 	cancelReplacedFn         func(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
 	getProjectQuotaFn        func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
@@ -90,16 +91,23 @@ func (m *mockCronStore) ListCronJobs(ctx context.Context, _ store.SystemScope) (
 	return nil, nil
 }
 
-func (m *mockCronStore) ListCronWorkflows(ctx context.Context) ([]domain.Workflow, error) {
-	if m.listCronWorkflowsFn != nil {
-		return m.listCronWorkflowsFn(ctx)
+func (m *mockCronStore) ListCronPipelines(ctx context.Context) ([]domain.Pipeline, error) {
+	if m.listCronPipelinesFn != nil {
+		return m.listCronPipelinesFn(ctx)
 	}
 	return nil, nil
 }
 
-func (m *mockCronStore) CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error) {
+func (m *mockCronStore) ListPipelineRunsReplacedByCronFire(ctx context.Context, _ store.ProjectScope, pipelineID, key string) ([]string, error) {
+	if m.replacedPipelineRunsFn != nil {
+		return m.replacedPipelineRunsFn(ctx, pipelineID, key)
+	}
+	return nil, nil
+}
+
+func (m *mockCronStore) CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error) {
 	if m.countRunningWfRunsFn != nil {
-		return m.countRunningWfRunsFn(ctx, workflowID)
+		return m.countRunningWfRunsFn(ctx, pipelineID)
 	}
 	return 0, nil
 }
@@ -207,7 +215,7 @@ func (m *mockCronStore) KeepCronFire(context.Context, string, string, time.Durat
 	return nil
 }
 
-func (m *mockCronStore) CronWorkflowRunExists(context.Context, string, string, string) (bool, error) {
+func (m *mockCronStore) CronPipelineRunExists(context.Context, string, string, string) (bool, error) {
 	return false, nil
 }
 
@@ -378,6 +386,11 @@ func (m *mockReaperStore) GetJobsByIDs(ctx context.Context, _ store.SystemScope,
 	return jobs, nil
 }
 
+// ListRetrySettingsOfSteps answers with stepRetrySettings, so a step with none keeps the rules of its job.
+func (m *mockReaperStore) ListRetrySettingsOfSteps(context.Context, store.SystemScope, []string) (map[string]*domain.PipelineStep, error) {
+	return m.stepRetrySettings, m.stepRetrySettingsErr
+}
+
 func (m *mockReaperStore) ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error) {
 	if m.resumeFromReceivedWaitFn != nil {
 		return m.resumeFromReceivedWaitFn(ctx, triggerID, runID)
@@ -392,23 +405,23 @@ func (m *mockReaperStore) GetJob(ctx context.Context, id string) (*domain.Job, e
 	return nil, nil
 }
 
-func (m *mockReaperStore) ListStalledWorkflowRuns(ctx context.Context, threshold time.Duration) ([]domain.WorkflowRun, error) {
-	if m.listStalledWorkflowRunsFn != nil {
-		return m.listStalledWorkflowRunsFn(ctx, threshold)
+func (m *mockReaperStore) ListStalledPipelineRuns(ctx context.Context, threshold time.Duration) ([]domain.PipelineRun, error) {
+	if m.listStalledPipelineRunsFn != nil {
+		return m.listStalledPipelineRunsFn(ctx, threshold)
 	}
 	return nil, nil
 }
 
-func (m *mockReaperStore) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+func (m *mockReaperStore) ListStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error) {
 	if m.listStepRunsByWfRunFn != nil {
-		return m.listStepRunsByWfRunFn(ctx, workflowRunID, limit, cursor)
+		return m.listStepRunsByWfRunFn(ctx, pipelineRunID, limit, cursor)
 	}
 	return nil, nil
 }
 
-func (m *mockReaperStore) UpdateWorkflowRunStatusScoped(ctx context.Context, _ store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
-	if m.updateWorkflowRunStatusFn != nil {
-		return m.updateWorkflowRunStatusFn(ctx, id, from, to, fields)
+func (m *mockReaperStore) UpdatePipelineRunStatusScoped(ctx context.Context, _ store.ProjectScope, id string, from, to domain.PipelineRunStatus, fields map[string]any) error {
+	if m.updatePipelineRunStatusFn != nil {
+		return m.updatePipelineRunStatusFn(ctx, id, from, to, fields)
 	}
 	return nil
 }
@@ -427,25 +440,11 @@ func (m *mockReaperStore) GetRun(ctx context.Context, id string) (*domain.JobRun
 	return nil, nil
 }
 
-func (m *mockReaperStore) GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
+func (m *mockReaperStore) GetStepRunByPipelineRunAndRef(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
 	if m.getStepRunByRunAndRefFn != nil {
-		return m.getStepRunByRunAndRefFn(ctx, workflowRunID, stepRef)
+		return m.getStepRunByRunAndRefFn(ctx, pipelineRunID, stepRef)
 	}
 	return nil, nil
-}
-
-func (m *mockReaperStore) UpdateWorkflowStepApproval(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
-	if m.updateWorkflowApprovalFn != nil {
-		return m.updateWorkflowApprovalFn(ctx, id, status, approvedBy, approvedAt, errMsg)
-	}
-	return nil
-}
-
-func (m *mockReaperStore) DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
-	if m.deleteOldWorkflowRunsFn != nil {
-		return m.deleteOldWorkflowRunsFn(ctx, before, limit)
-	}
-	return 0, nil
 }
 
 func (m *mockReaperStore) UpdateEventTriggerStatus(ctx context.Context, id, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
@@ -473,16 +472,16 @@ func (m *mockReaperStore) DeleteEventTriggersFinishedBefore(ctx context.Context,
 	return 0, nil
 }
 
-func (m *mockReaperStore) CancelNonTerminalStepRuns(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+func (m *mockReaperStore) CancelNonTerminalStepRuns(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
 	if m.cancelNonTerminalStepRunsFn != nil {
-		return m.cancelNonTerminalStepRunsFn(ctx, workflowRunID, finishedAt, reason)
+		return m.cancelNonTerminalStepRunsFn(ctx, pipelineRunID, finishedAt, reason)
 	}
 	return 0, nil
 }
 
-func (m *mockReaperStore) CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-	if m.cancelJobRunsByWorkflowRunFn != nil {
-		return m.cancelJobRunsByWorkflowRunFn(ctx, workflowRunID, finishedAt, reason)
+func (m *mockReaperStore) CancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+	if m.cancelJobRunsByPipelineRunFn != nil {
+		return m.cancelJobRunsByPipelineRunFn(ctx, pipelineRunID, finishedAt, reason)
 	}
 	return 0, nil
 }
@@ -546,19 +545,18 @@ func (m *mockReaperStore) PurgeQuarantinedOutboxOlderThan(ctx context.Context, b
 	return 0, nil
 }
 
-// mockWorkflowCallback implements WorkflowCallback for testing.
-type mockWorkflowCallback struct {
+// mockPipelineCallback implements PipelineCallback for testing.
+type mockPipelineCallback struct {
 	onJobRunTerminalFn func(ctx context.Context, run *domain.JobRun) error
 	onEventReceivedFn  func(ctx context.Context, trigger *domain.EventTrigger) error
-	onStepCompletedFn  func(ctx context.Context, workflowRunID string, stepRunID string)
-	onStepFailedFn     func(ctx context.Context, workflowRunID string, stepRunID string)
-	resumeWorkflowFn   func(ctx context.Context, workflowRunID string) error
-	approveStepFn      func(ctx context.Context, workflowRunID, stepRef, approver string) error
-	endRunsFn          func(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
-	reconcileFn        func(ctx context.Context, workflowRunID string) error
+	onStepCompletedFn  func(ctx context.Context, pipelineRunID string, stepRunID string)
+	onStepFailedFn     func(ctx context.Context, pipelineRunID string, stepRunID string)
+	resumePipelineFn   func(ctx context.Context, pipelineRunID string) error
+	endRunsFn          func(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
+	reconcileFn        func(ctx context.Context, pipelineRunID string) error
 }
 
-func (m *mockWorkflowCallback) EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error) {
+func (m *mockPipelineCallback) EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error) {
 	if m.endRunsFn != nil {
 		return m.endRunsFn(ctx, scope, ids, end)
 	}
@@ -566,7 +564,7 @@ func (m *mockWorkflowCallback) EndRuns(ctx context.Context, scope store.ProjectS
 }
 
 // OnJobRunsTerminal hands each run to OnJobRunTerminal, as the engine does.
-func (m *mockWorkflowCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+func (m *mockPipelineCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
 	errs := make([]error, 0, len(runs))
 	for _, run := range runs {
 		errs = append(errs, m.OnJobRunTerminal(ctx, run))
@@ -574,49 +572,42 @@ func (m *mockWorkflowCallback) OnJobRunsTerminal(ctx context.Context, runs []*do
 	return errors.Join(errs...)
 }
 
-func (m *mockWorkflowCallback) ReconcileWorkflowRun(ctx context.Context, workflowRunID string) error {
+func (m *mockPipelineCallback) ReconcilePipelineRun(ctx context.Context, pipelineRunID string) error {
 	if m.reconcileFn != nil {
-		return m.reconcileFn(ctx, workflowRunID)
+		return m.reconcileFn(ctx, pipelineRunID)
 	}
 	return nil
 }
 
-func (m *mockWorkflowCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
+func (m *mockPipelineCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
 	if m.onJobRunTerminalFn != nil {
 		return m.onJobRunTerminalFn(ctx, run)
 	}
 	return nil
 }
 
-func (m *mockWorkflowCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
+func (m *mockPipelineCallback) OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error {
 	if m.onEventReceivedFn != nil {
 		return m.onEventReceivedFn(ctx, trigger)
 	}
 	return nil
 }
 
-func (m *mockWorkflowCallback) OnStepCompleted(ctx context.Context, workflowRunID, stepRunID string) {
+func (m *mockPipelineCallback) OnStepCompleted(ctx context.Context, pipelineRunID, stepRunID string) {
 	if m.onStepCompletedFn != nil {
-		m.onStepCompletedFn(ctx, workflowRunID, stepRunID)
+		m.onStepCompletedFn(ctx, pipelineRunID, stepRunID)
 	}
 }
 
-func (m *mockWorkflowCallback) OnStepFailed(ctx context.Context, workflowRunID, stepRunID string) {
+func (m *mockPipelineCallback) OnStepFailed(ctx context.Context, pipelineRunID, stepRunID string) {
 	if m.onStepFailedFn != nil {
-		m.onStepFailedFn(ctx, workflowRunID, stepRunID)
+		m.onStepFailedFn(ctx, pipelineRunID, stepRunID)
 	}
 }
 
-func (m *mockWorkflowCallback) ResumeWorkflowRun(ctx context.Context, workflowRunID string) error {
-	if m.resumeWorkflowFn != nil {
-		return m.resumeWorkflowFn(ctx, workflowRunID)
-	}
-	return nil
-}
-
-func (m *mockWorkflowCallback) ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error {
-	if m.approveStepFn != nil {
-		return m.approveStepFn(ctx, workflowRunID, stepRef, approver)
+func (m *mockPipelineCallback) ResumePipelineRun(ctx context.Context, pipelineRunID string) error {
+	if m.resumePipelineFn != nil {
+		return m.resumePipelineFn(ctx, pipelineRunID)
 	}
 	return nil
 }
@@ -691,10 +682,6 @@ func (*mockReaperStore) DisableAPIKeyAutoRotation(context.Context, string) error
 	return nil
 }
 
-func (*mockReaperStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.WorkflowStepApproval, error) {
-	return nil, nil
-}
-
 func (*mockReaperStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {
 	return nil, nil
 }
@@ -709,6 +696,6 @@ func (*mockReaperStore) CreateNotificationDelivery(context.Context, *domain.Noti
 	return nil
 }
 
-func (*mockReaperStore) GetWorkflowRun(context.Context, string) (*domain.WorkflowRun, error) {
+func (*mockReaperStore) GetPipelineRun(context.Context, string) (*domain.PipelineRun, error) {
 	return nil, nil
 }

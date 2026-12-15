@@ -42,6 +42,7 @@ func (q *Queries) SettleIgnoredWorkerAnswer(ctx context.Context, scope ProjectSc
 	if answer.Succeeded {
 		outcome = "succeeded"
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err = q.db.QueryRow(ctx, `
 WITH answered AS MATERIALIZED (
 	SELECT r.id, r.state, r.attempt = $3 AND ($4::bigint = 0 OR `+runHeldClaim("r", 4)+`) AS current

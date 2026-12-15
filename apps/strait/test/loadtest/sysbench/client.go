@@ -150,8 +150,6 @@ type jobSpec struct {
 	// Queue is the queue that worker serves.
 	ExecutionMode string
 	Queue         string
-	// OnComplete is the slug of the job to trigger when this one completes.
-	OnComplete string
 }
 
 func (j jobSpec) body() map[string]any {
@@ -172,9 +170,6 @@ func (j jobSpec) body() map[string]any {
 		body["execution_mode"] = "worker"
 		body["queue_name"] = j.Queue
 		delete(body, "endpoint_url")
-	}
-	if j.OnComplete != "" {
-		body["on_complete_trigger_job"] = j.OnComplete
 	}
 	if j.MaxConcurrency > 0 {
 		body["max_concurrency"] = j.MaxConcurrency
@@ -235,8 +230,8 @@ func (c *client) triggerJob(ctx context.Context, project, jobID string) (runID s
 	return run.ID, status, err
 }
 
-// workflowStep is one step of a workflow a scenario builds.
-type workflowStep struct {
+// pipelineStep is one step of a pipeline a scenario builds.
+type pipelineStep struct {
 	Ref       string   `json:"step_ref"`
 	JobID     string   `json:"job_id,omitempty"`
 	DependsOn []string `json:"depends_on,omitempty"`
@@ -247,7 +242,7 @@ type workflowStep struct {
 	EventTimeoutSecs int    `json:"event_timeout_secs,omitempty"`
 }
 
-func (c *client) createWorkflow(ctx context.Context, project, name string, parallel int, steps []workflowStep) (string, error) {
+func (c *client) createPipeline(ctx context.Context, project, name string, parallel int, steps []pipelineStep) (string, error) {
 	body := map[string]any{
 		"project_id": project,
 		"name":       name,
@@ -259,18 +254,18 @@ func (c *client) createWorkflow(ctx context.Context, project, name string, paral
 		body["max_parallel_steps"] = parallel
 	}
 	var wf idResponse
-	if _, err := c.doSetup(ctx, http.MethodPost, "/v1/workflows", project, body, &wf); err != nil {
+	if _, err := c.doSetup(ctx, http.MethodPost, "/v1/pipelines", project, body, &wf); err != nil {
 		return "", err
 	}
 	if wf.ID == "" {
-		return "", fmt.Errorf("create workflow %s: no id in the answer", name)
+		return "", fmt.Errorf("create pipeline %s: no id in the answer", name)
 	}
 	return wf.ID, nil
 }
 
-func (c *client) triggerWorkflow(ctx context.Context, project, workflowID string, payload any) (string, error) {
+func (c *client) triggerPipeline(ctx context.Context, project, pipelineID string, payload any) (string, error) {
 	var run idResponse
-	if _, err := c.do(ctx, http.MethodPost, "/v1/workflows/"+workflowID+"/trigger", project,
+	if _, err := c.do(ctx, http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", project,
 		map[string]any{"payload": payload}, &run); err != nil {
 		return "", err
 	}

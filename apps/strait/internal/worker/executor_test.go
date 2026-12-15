@@ -29,9 +29,9 @@ type mockExecutorStore struct {
 	getJobFn                 func(ctx context.Context, id string) (*domain.Job, error)
 	getJobAtVersionFn        func(ctx context.Context, jobID string, version int) (*domain.Job, error)
 	listSecretsFn            func(ctx context.Context, jobID, environment string) ([]domain.JobSecret, error)
-	getWorkflowStepRunFn     func(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	getWorkflowRunFn         func(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	listStepsByWorkflowVerFn func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
+	getPipelineStepRunFn     func(ctx context.Context, id string) (*domain.PipelineStepRun, error)
+	getPipelineRunFn         func(ctx context.Context, id string) (*domain.PipelineRun, error)
+	listStepsByPipelineVerFn func(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
 	updateRunStatusFn        func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	snoozeRunWithLockFn      func(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	updateHeartbeatFn        func(ctx context.Context, id string) error
@@ -189,23 +189,23 @@ func retryTimeField(fields map[string]any) (*time.Time, bool) {
 	}
 }
 
-func (m *mockExecutorStore) GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error) {
-	if m.getWorkflowStepRunFn != nil {
-		return m.getWorkflowStepRunFn(ctx, id)
+func (m *mockExecutorStore) GetPipelineStepRun(ctx context.Context, id string) (*domain.PipelineStepRun, error) {
+	if m.getPipelineStepRunFn != nil {
+		return m.getPipelineStepRunFn(ctx, id)
 	}
 	return nil, nil
 }
 
-func (m *mockExecutorStore) GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-	if m.getWorkflowRunFn != nil {
-		return m.getWorkflowRunFn(ctx, id)
+func (m *mockExecutorStore) GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
+	if m.getPipelineRunFn != nil {
+		return m.getPipelineRunFn(ctx, id)
 	}
 	return nil, nil
 }
 
-func (m *mockExecutorStore) ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
-	if m.listStepsByWorkflowVerFn != nil {
-		return m.listStepsByWorkflowVerFn(ctx, workflowID, version)
+func (m *mockExecutorStore) ListStepsByPipelineVersion(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
+	if m.listStepsByPipelineVerFn != nil {
+		return m.listStepsByPipelineVerFn(ctx, pipelineID, version)
 	}
 	return nil, nil
 }

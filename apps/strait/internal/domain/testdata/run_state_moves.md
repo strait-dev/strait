@@ -1,4 +1,4 @@
-The 11 run states and the allowed moves between them. `run_state_test.go` reads
+The 11 run states and the moves a job run may make. `run_state_test.go` reads
 this table and compares it with the move table in `run_state.go`, so a change to
 either one alone fails the test.
 

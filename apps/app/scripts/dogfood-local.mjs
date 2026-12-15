@@ -63,7 +63,7 @@ const batchMap = {
     "tests/core-dashboard/jobs-runs-lifecycle.spec.ts",
   ],
   schedules: ["tests/dogfood/resource-management.spec.ts", "tests/schedules"],
-  workflows: ["tests/dogfood/resource-management.spec.ts", "tests/workflows"],
+  pipelines: ["tests/dogfood/resource-management.spec.ts", "tests/pipelines"],
   operations: ["tests/dogfood/operations-journey.spec.ts"],
   navigation: ["tests/dogfood/navigation-journey.spec.ts"],
   webhooks: [
@@ -71,6 +71,7 @@ const batchMap = {
     "tests/webhooks",
     "tests/core-dashboard/webhook-deliveries.spec.ts",
   ],
+  approvals: ["tests/approvals"],
   dlq: ["tests/dogfood/operations-journey.spec.ts", "tests/dlq"],
   events: ["tests/dogfood/operations-journey.spec.ts", "tests/events-logs"],
   settings: [
@@ -98,10 +99,11 @@ batchMap.all = [
   ...batchMap.jobs,
   ...batchMap.runs,
   ...batchMap.schedules,
-  ...batchMap.workflows,
+  ...batchMap.pipelines,
   ...batchMap.operations,
   ...batchMap.navigation,
   ...batchMap.webhooks,
+  ...batchMap.approvals,
   ...batchMap.dlq,
   ...batchMap.events,
   ...batchMap.settings,
@@ -493,18 +495,18 @@ async function cleanupDogfoodDatabase() {
       FROM runs
       WHERE definition_id IN (SELECT id FROM dogfood_target_jobs);
 
-      CREATE TEMP TABLE dogfood_target_workflows ON COMMIT DROP AS
+      CREATE TEMP TABLE dogfood_target_pipelines ON COMMIT DROP AS
       SELECT id
-      FROM workflows
+      FROM pipelines
       WHERE name LIKE 'e2e-dogfood-%'
          OR name LIKE 'dogfood-%'
          OR slug LIKE 'e2e-dogfood-%'
          OR slug LIKE 'dogfood-%';
 
-      CREATE TEMP TABLE dogfood_target_workflow_runs ON COMMIT DROP AS
+      CREATE TEMP TABLE dogfood_target_pipeline_runs ON COMMIT DROP AS
       SELECT id
-      FROM workflow_runs
-      WHERE workflow_id IN (SELECT id FROM dogfood_target_workflows);
+      FROM runs
+      WHERE kind = 'pipeline' AND definition_id IN (SELECT id FROM dogfood_target_pipelines);
 
       CREATE TEMP TABLE dogfood_target_webhooks ON COMMIT DROP AS
       SELECT id
@@ -514,12 +516,12 @@ async function cleanupDogfoodDatabase() {
       SELECT
         (SELECT COUNT(*)::INT FROM dogfood_target_jobs) AS jobs,
         (SELECT COUNT(*)::INT FROM dogfood_target_runs) AS runs,
-        (SELECT COUNT(*)::INT FROM dogfood_target_workflows) AS workflows,
-        (SELECT COUNT(*)::INT FROM dogfood_target_workflow_runs) AS workflow_runs,
+        (SELECT COUNT(*)::INT FROM dogfood_target_pipelines) AS pipelines,
+        (SELECT COUNT(*)::INT FROM dogfood_target_pipeline_runs) AS pipeline_runs,
         (SELECT COUNT(*)::INT FROM dogfood_target_webhooks) AS webhooks;
     `);
     // Runs of other tables point at a run by id without a foreign key, so they
-    // are removed by hand. Rows that cascade from a job or a workflow (versions,
+    // are removed by hand. Rows that cascade from a job or a pipeline (versions,
     // dependencies, steps, SLOs) go with it.
     await client.query(`
       DELETE FROM webhook_deliveries
@@ -528,8 +530,8 @@ async function cleanupDogfoodDatabase() {
          OR job_id IN (SELECT id FROM dogfood_target_jobs)
          OR webhook_url LIKE '%dogfood%';
 
-      DELETE FROM event_triggers
-      WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
+      DELETE FROM run_waits
+      WHERE pipeline_run_id IN (SELECT id FROM dogfood_target_pipeline_runs)
          OR job_run_id IN (SELECT id FROM dogfood_target_runs)
          OR event_key LIKE 'e2e-dogfood-%'
          OR event_key LIKE 'dogfood-%';
@@ -556,15 +558,13 @@ async function cleanupDogfoodDatabase() {
       WHERE run_id IN (SELECT id FROM dogfood_target_runs);
 
       DELETE FROM compensation_runs
-      WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs)
+      WHERE pipeline_run_id IN (SELECT id FROM dogfood_target_pipeline_runs)
          OR compensation_job_id IN (SELECT id FROM dogfood_target_jobs);
-      DELETE FROM workflow_step_runs
-      WHERE workflow_run_id IN (SELECT id FROM dogfood_target_workflow_runs);
-      DELETE FROM workflow_runs
-      WHERE id IN (SELECT id FROM dogfood_target_workflow_runs);
-
+      DELETE FROM pipeline_step_runs
+      WHERE pipeline_run_id IN (SELECT id FROM dogfood_target_pipeline_runs);
       DELETE FROM runs
-      WHERE id IN (SELECT id FROM dogfood_target_runs);
+      WHERE id IN (SELECT id FROM dogfood_target_pipeline_runs)
+         OR id IN (SELECT id FROM dogfood_target_runs);
       DELETE FROM enqueue_outbox
       WHERE job_id IN (SELECT id FROM dogfood_target_jobs);
       DELETE FROM enqueue_outbox_history
@@ -576,8 +576,8 @@ async function cleanupDogfoodDatabase() {
 
       DELETE FROM webhook_subscriptions
       WHERE id IN (SELECT id FROM dogfood_target_webhooks);
-      DELETE FROM workflows
-      WHERE id IN (SELECT id FROM dogfood_target_workflows);
+      DELETE FROM pipelines
+      WHERE id IN (SELECT id FROM dogfood_target_pipelines);
       DELETE FROM jobs
       WHERE id IN (SELECT id FROM dogfood_target_jobs);
     `);
@@ -590,8 +590,8 @@ async function cleanupDogfoodDatabase() {
           "Removed stale dogfood rows:",
           `${summary.jobs} jobs`,
           `${summary.runs} runs`,
-          `${summary.workflows} workflows`,
-          `${summary.workflow_runs} workflow runs`,
+          `${summary.pipelines} pipelines`,
+          `${summary.pipeline_runs} pipeline runs`,
           `${summary.webhooks} webhooks`,
         ].join(" ")
       );

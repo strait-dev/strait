@@ -85,7 +85,7 @@ func TestProtocolMessages(t *testing.T) {
 		kinds := []workerMessageKind{
 			workerMessageRegistration, workerMessageHeartbeat, workerMessageTaskResult,
 			workerMessageLogLine, workerMessageAck, workerMessageCredits, workerMessageTokenRefresh,
-			workerMessageDrain, workerMessageToolCatalog, workerMessageUnknown,
+			workerMessageDrain, workerMessageToolCatalog, workerMessageStepSave, workerMessageUnknown,
 		}
 		want := map[workerMessageKind]workerMessageRule{
 			workerMessageRegistration: workerMessageIgnore,
@@ -97,6 +97,7 @@ func TestProtocolMessages(t *testing.T) {
 			workerMessageTokenRefresh: workerMessageHandle,
 			workerMessageDrain:        workerMessageHandle,
 			workerMessageToolCatalog:  workerMessageIgnore,
+			workerMessageStepSave:     workerMessageIgnore,
 			workerMessageUnknown:      workerMessageRefuse,
 		}
 		require.Len(t, workerMessageRules, len(kinds), "every kind has a rule")
@@ -333,8 +334,9 @@ func (g *protoGen) fill(m protoreflect.Message) {
 		}
 		switch {
 		case field.IsMap():
+			values := m.Mutable(field).Map()
 			for range g.r.IntN(3) {
-				m.Mutable(field).Map().Set(protoreflect.ValueOfString(g.str()).MapKey(), protoreflect.ValueOfString(g.str()))
+				values.Set(protoreflect.ValueOfString(g.str()).MapKey(), g.value(field.MapValue(), values.NewValue))
 			}
 		case field.IsList():
 			list := m.Mutable(field).List()
@@ -359,6 +361,8 @@ func (g *protoGen) value(field protoreflect.FieldDescriptor, fresh func() protor
 		return protoreflect.ValueOfString(g.str())
 	case protoreflect.BytesKind:
 		return protoreflect.ValueOfBytes(g.bytes())
+	case protoreflect.BoolKind:
+		return protoreflect.ValueOfBool(g.r.Uint32()&1 == 1)
 	case protoreflect.Int32Kind:
 		return protoreflect.ValueOfInt32(int32(g.r.Uint32()))
 	case protoreflect.Int64Kind:

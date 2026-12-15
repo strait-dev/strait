@@ -73,7 +73,7 @@ _In code today_: `Job.EndpointURL`, execution mode `http`.
 **Schedule**:
 A repeating time rule that starts runs, such as every weekday at 9.
 _Avoid_: Cron (in product text), timer
-_In code today_: the `cron` fields on a job or workflow and its `schedules` row (the next time
+_In code today_: the `cron` fields on a job or pipeline and its `schedules` row (the next time
 to look at it), fired by the schedule leader (`internal/scheduler/cron_leader.go`).
 
 **Job**:
@@ -86,20 +86,20 @@ _In code today_: `domain.Job`, table `jobs`.
 A fixed graph of steps, built in the console or as config, that Strait runs in order, with
 branches, waits, and approvals.
 _Avoid_: Workflow (that is code-first), DAG, flow
-_In code today_: named workflow everywhere: package `internal/workflow`, `domain.Workflow`,
-tables `workflows` and `workflow_*`, routes under `/v1/workflows`. A "workflow" in today's code
-is a pipeline.
+_In code today_: package `internal/pipelines`, `domain.Pipeline`, tables `pipelines` and
+`pipeline_*`, routes under `/v1/pipelines`.
 
 **Step**:
 One node in a pipeline. Strait saves each step's result.
 _Avoid_: Using "step" for anything inside an agent run
-_In code today_: pipeline steps only (`domain.WorkflowStep`, `domain.WorkflowStepRun`).
+_In code today_: pipeline steps only (`domain.PipelineStep`, `domain.PipelineStepRun`).
 
 **Run**:
 One execution of a job or a pipeline, from start to finish.
 _Avoid_: Execution, job run, workflow run, agent run (as separate words)
 _In code today_: job runs (`domain.JobRun`, table `runs`) and pipeline runs
-(`domain.WorkflowRun`, table `workflow_runs`) are separate types with separate status sets.
+(`domain.PipelineRun`, rows of `runs` with kind `pipeline`) are separate types with
+separate status sets.
 
 **Attempt**:
 One try at running a run or an action. A retry makes a new attempt.
@@ -108,28 +108,34 @@ _In code today_: the `attempt` counter on a job run, with one `run_attempts` row
 
 **Dead letter**:
 A run that failed every attempt, or ended for a cause retries cannot fix, kept aside for a
-person to review and replay. A workflow event that failed every retry is one too.
+person to review and replay. A pipeline event that failed every retry is one too.
 _Avoid_: DLQ, poison message
 _In code today_: run status `dead_letter`, whose replay creates a new linked run; and the
-`workflow_dead_letters` table, whose replay tries the event again.
+`pipeline_dead_letters` table, whose replay tries the event again.
 
 **Undo**:
-The steps a pipeline runs to reverse steps that already finished, after a later step fails.
+The jobs a pipeline run starts after it failed, timed out or was canceled, to reverse the work of its
+steps. The run keeps its status.
 _Avoid_: Compensation, saga, rollback
-_In code today_: named compensation (`domain.CompensationRun`, `internal/workflow`
-compensation files).
+_In code today_: `undo_state` on the pipeline run and `internal/pipelines/undo.go`. One undo step is
+still a `domain.CompensationRun`, and the API fields and routes still say compensation.
 
 **Approval**:
-A person's yes or no on one pipeline step that waits for it. The step stays open until an
-approver answers or the approval expires.
+A person's yes or no on one pipeline step or held action that waits for it. The run waits until
+an approver answers, the approval expires, or the run ends.
 _Avoid_: Review, sign-off
-_In code today_: `domain.WorkflowStepApproval`, table `workflow_step_approvals`, answered
-through `POST /v1/workflow-runs/{id}/steps/{ref}/approve`.
+_In code today_: `internal/approvals`, table `approvals`, answered through
+`POST /v1/approvals/{id}/decide` or, for a step, `POST /v1/pipeline-runs/{id}/steps/{ref}/approve`.
+
+**Approval route**:
+Who decides the approvals of one tool, one risk tier or one tag, and how long they have.
+_Avoid_: Approval policy, approval rule
+_In code today_: `approvals.Route`, table `approval_routes`, `/v1/approval-routes`.
 
 **Approver**:
 A person allowed to answer an approval, named on the step.
 _Avoid_: Reviewer, signer
-_In code today_: the step's `approval_approvers` list; the actor comes from `X-Actor-Id`.
+_In code today_: the `approvers` of the approval, from the step's `approval_approvers` or from a route.
 
 **Audit event**:
 One entry in the Record: who did what to which thing, and when.
@@ -170,6 +176,18 @@ non_retryable, unreachable, or code_changed.
 _Avoid_: Extra states for kinds of failure, error class
 _In code today_: `domain.FailureReason`, on `failed` and `dead_letter` job runs.
 
+**Declared error**:
+A failure that customer code gave a type, and said whether to retry. One that is not retried ends its
+run failed; one that is follows the retry policy. The user docs call it a typed error.
+_Avoid_: Expected error, business error
+_In code today_: `domain.DeclaredError`, in `runs.declared_error`.
+
+**Run deadline**:
+The time a run must be over, retries and waits included. A spawned child never has a later one than
+its parent.
+_Avoid_: Run timeout (the setting it is computed from), start deadline (when a run must have started)
+_In code today_: `runs.deadline_at`.
+
 **Run kind**:
 What a run executes: job, workflow, pipeline, agent, or external (an agent that runs outside
 Strait).
@@ -203,6 +221,12 @@ _In code today_: `domain.RiskTier`.
 A secret wrapped so that printing, logging, or encoding it shows `[sealed]`.
 _Avoid_: Masked value, redacted string
 _In code today_: `domain.SealedValue`.
+
+**Large value**:
+A payload or a result kept in object storage, with a reference (key, size and SHA-256) in its place.
+Each event, step and run that refers to it is an **owner**, and it is deleted after its last owner.
+_Avoid_: Blob, attachment, artifact
+_In code today_: `domain.ValueRef` and [bigvalue](apps/strait/internal/bigvalue/README.md), where it is a big value.
 
 ## Engine
 
@@ -257,7 +281,7 @@ _In code today_: scheduled runs and due retries are released by the delayed poll
 (`scheduler.DelayedPoller`, one leader among the engine processes) against the database's `NOW()`; a retry is
 `runs.next_retry_at`, the database's `NOW()` plus the delay. Waits and
 timeouts (sleep, event wait, approval, run timeout, pipeline timeout) are rows of the `timers`
-table, fired by one leader (`workflow.TimerDriver`).
+table, fired by one leader (`pipelines.TimerDriver`).
 
 **Claim lease**:
 How long a claimed run may go without a heartbeat before another engine process takes it
@@ -435,5 +459,5 @@ _In code today_: `domain.CostBudget`, the `cost_budgets` table, and `usage.Budge
 **Budget hold**:
 A run that a `hold` budget moved to `paused` until a person approves it or the budget has room
 again.
-_Avoid_: Suspension (that is a project state), approval (that is a workflow step)
+_Avoid_: Suspension (that is a project state), approval (that is a pipeline step)
 _In code today_: `domain.CostHold` and the `cost_holds` table.

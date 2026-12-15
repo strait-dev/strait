@@ -58,18 +58,18 @@ func TestCountCronJobsByOrg(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		noCron))
 
-	// Create a cron workflow in our org. Scheduled workflow runs consume the
+	// Create a cron pipeline in our org. Scheduled pipeline runs consume the
 	// same plan quota as scheduled jobs.
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ID:        newID(),
 		ProjectID: projectID,
-		Name:      "scheduled workflow",
-		Slug:      "scheduled-workflow",
+		Name:      "scheduled pipeline",
+		Slug:      "scheduled-pipeline",
 		Enabled:   true,
 		Cron:      "15 * * * *",
 		Version:   1,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
 	// Create a cron job in the other org.
 	otherJob := baseJob(newID(), otherProjectID)
@@ -309,13 +309,13 @@ func TestDeactivateExcessCronJobs(t *testing.T) {
 	require.Equal(t, 2, count)
 }
 
-func TestDeactivateExcessCronJobs_IncludesWorkflows(t *testing.T) {
+func TestDeactivateExcessCronJobs_IncludesPipelines(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	orgID := "org-deactivate-cron-workflows-" + newID()
-	projectID := testutil.ID("proj-deactivate-cron-workflows-" + newID())
+	orgID := "org-deactivate-cron-pipelines-" + newID()
+	projectID := testutil.ID("proj-deactivate-cron-pipelines-" + newID())
 	require.NoError(t, q.CreateProject(ctx, &domain.
 		Project{
 		ID: projectID,
@@ -334,27 +334,27 @@ func TestDeactivateExcessCronJobs_IncludesWorkflows(t *testing.T) {
 	require.NoError(t, q.CreateJob(ctx,
 		newJob))
 
-	oldWorkflow := &domain.Workflow{
+	oldPipeline := &domain.Pipeline{
 		ID:        newID(),
 		ProjectID: projectID,
-		Name:      "old scheduled workflow",
-		Slug:      "old-scheduled-workflow",
+		Name:      "old scheduled pipeline",
+		Slug:      "old-scheduled-pipeline",
 		Enabled:   true,
 		Cron:      "0 * * * *",
 		Version:   1,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, oldWorkflow))
+	require.NoError(t, q.CreatePipeline(ctx, oldPipeline))
 
-	newWorkflow := &domain.Workflow{
+	newPipeline := &domain.Pipeline{
 		ID:        newID(),
 		ProjectID: projectID,
-		Name:      "new scheduled workflow",
-		Slug:      "new-scheduled-workflow",
+		Name:      "new scheduled pipeline",
+		Slug:      "new-scheduled-pipeline",
 		Enabled:   true,
 		Cron:      "15 * * * *",
 		Version:   1,
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, newWorkflow))
+	require.NoError(t, q.CreatePipeline(ctx, newPipeline))
 
 	updates := []struct {
 		table string
@@ -362,9 +362,9 @@ func TestDeactivateExcessCronJobs_IncludesWorkflows(t *testing.T) {
 		at    time.Time
 	}{
 		{table: "jobs", id: oldJob.ID, at: base},
-		{table: "workflows", id: oldWorkflow.ID, at: base.Add(time.Hour)},
+		{table: "pipelines", id: oldPipeline.ID, at: base.Add(time.Hour)},
 		{table: "jobs", id: newJob.ID, at: base.Add(2 * time.Hour)},
-		{table: "workflows", id: newWorkflow.ID, at: base.Add(3 * time.Hour)},
+		{table: "pipelines", id: newPipeline.ID, at: base.Add(3 * time.Hour)},
 	}
 	for _, update := range updates {
 		if _, err := testDB.Pool.Exec(ctx, "UPDATE "+update.table+" SET updated_at = $2 WHERE id = $1", update.id, update.at); err != nil {
@@ -395,9 +395,9 @@ func TestDeactivateExcessCronJobs_IncludesWorkflows(t *testing.T) {
 				"")
 	}
 	assertCronCleared("jobs", oldJob.ID, true)
-	assertCronCleared("workflows", oldWorkflow.ID, true)
+	assertCronCleared("pipelines", oldPipeline.ID, true)
 	assertCronCleared("jobs", newJob.ID, false)
-	assertCronCleared("workflows", newWorkflow.ID, false)
+	assertCronCleared("pipelines", newPipeline.ID, false)
 }
 
 func TestDeactivateExcessWebhookSubscriptions(t *testing.T) {

@@ -61,8 +61,6 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 	// Every item is checked before the first is stored, so no slug is held while
 	// the endpoints of another item are looked up.
 	batch := jobBatch{
-		items:    req.Jobs,
-		inBatch:  slugsOfBatch(ctx, req.Jobs),
 		jobs:     make([]*domain.Job, len(req.Jobs)),
 		failures: make([]*itemFailure, len(req.Jobs)),
 	}
@@ -70,7 +68,7 @@ func (s *Server) handleBatchCreateJobs(ctx context.Context, input *BatchCreateJo
 	for i := range req.Jobs {
 		failures[i] = s.runItem(ctx, "batch job create", func(itemCtx context.Context) error {
 			var err error
-			jobs[i], err = s.prepareJob(itemCtx, req.Jobs[i], batch.inBatch)
+			jobs[i], err = s.prepareJob(itemCtx, req.Jobs[i])
 			return err
 		}, "index", i)
 	}

@@ -137,7 +137,7 @@ func sendTriggerState(response sseResponse, trigger *domain.EventTrigger) error 
 // readableEventTrigger loads the trigger the caller may see under eventKey. It
 // answers the request itself when there is none.
 func (s *Server) readableEventTrigger(w http.ResponseWriter, r *http.Request, eventKey, projectID string) (*domain.EventTrigger, bool) {
-	trigger, err := s.resolveEventTriggerByKey(r.Context(), eventKey, projectID)
+	trigger, err := s.resolveEventTriggerByKey(r.Context(), eventKey, projectID, r.URL.Query().Get("trigger_id"))
 	if err != nil {
 		respondServerError(w, r, "failed to get event trigger", err)
 		return nil, false
@@ -256,7 +256,13 @@ func eventTriggerStreamStatusCloses(status string) bool {
 // publishTriggerStatusChange publishes a status change to the trigger-specific
 // Redis pubsub channel for real-time SSE delivery. Non-fatal on error.
 func (s *Server) publishTriggerStatusChange(ctx context.Context, trigger *domain.EventTrigger) {
-	if s.pubsub == nil {
+	PublishTriggerStatusChange(ctx, s.pubsub, trigger)
+}
+
+// PublishTriggerStatusChange tells the streams of a wait what became of it. The process that fires
+// timers calls it for the waits an event or a timeout ended.
+func PublishTriggerStatusChange(ctx context.Context, publisher pubsub.Publisher, trigger *domain.EventTrigger) {
+	if publisher == nil {
 		return
 	}
 
@@ -267,7 +273,7 @@ func (s *Server) publishTriggerStatusChange(ctx context.Context, trigger *domain
 	}
 
 	channel := eventTriggerChannel(trigger.ID)
-	if err := s.pubsub.Publish(ctx, channel, payload); err != nil {
+	if err := publisher.Publish(ctx, channel, payload); err != nil {
 		slog.Warn("failed to publish trigger status change", "trigger_id", trigger.ID, "channel", channel, fieldError, err)
 	}
 }

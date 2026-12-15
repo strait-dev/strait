@@ -127,8 +127,8 @@ export class TestDataFactory {
     return { job, run };
   }
 
-  async workflow(prefix: string, jobIds: string[]) {
-    const workflow = await this.api.createWorkflow({
+  async pipeline(prefix: string, jobIds: string[]) {
+    const pipeline = await this.api.createPipeline({
       name: this.name(prefix),
       steps: jobIds.map((jobId, index) => ({
         job_id: jobId,
@@ -136,8 +136,22 @@ export class TestDataFactory {
         depends_on: index === 0 ? [] : [`step-${index}`],
       })),
     });
-    this.cleanup.add(() => this.api.deleteWorkflow(workflow.id));
-    return workflow;
+    this.cleanup.add(() => this.api.deletePipeline(pipeline.id));
+    return pipeline;
+  }
+
+  async approval(
+    prefix: string,
+    overrides: Partial<Parameters<ApiHelper["insertApproval"]>[0]> = {}
+  ) {
+    const approval = {
+      approvers: [],
+      summary: this.name(prefix),
+      ...overrides,
+    };
+    const id = await this.api.insertApproval(approval);
+    this.cleanup.add(() => this.api.deleteApproval(id));
+    return { id, summary: approval.summary };
   }
 
   async webhook(prefix: string, eventTypes = ["run.completed"]) {

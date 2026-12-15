@@ -232,7 +232,7 @@ export async function ensureProjectRbacExists(
       [
         "jobs:read",
         "runs:read",
-        "workflows:read",
+        "pipelines:read",
         "webhooks:read",
         "stats:read",
         "projects:read",

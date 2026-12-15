@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
@@ -23,10 +24,17 @@ type Options struct {
 	Attempt int
 	// Claim is the claim generation of the run, written into the run token.
 	Claim int64
+	// Deadline is when the attempt ends, on the clock of the database that also holds the run
+	// timeout. It is never after the run timeout. The zero time sends none.
+	Deadline time.Time
 	// Metadata is the run metadata; targets forward its trace context only.
 	Metadata map[string]string
-	// ResultSchema, when set, rejects an output that does not match it.
+	// ResultSchema, when set, rejects an output that does not match it. The caller checks an
+	// OutputRef, whose value Call never reads.
 	ResultSchema json.RawMessage
+	// PayloadRef, when set, is sent in place of the payload. The customer reads the value with the
+	// run token.
+	PayloadRef *domain.ValueRef
 }
 
 // Result is what a target answered. It is meaningful next to an error too: the
@@ -34,6 +42,9 @@ type Options struct {
 type Result struct {
 	// Output is the value customer code returned. It is empty on any error.
 	Output json.RawMessage
+	// OutputRef is set in place of Output when customer code answered with a reference to a value it
+	// uploaded. Nothing about it is checked but its shape.
+	OutputRef *domain.ValueRef
 	// StatusCode is the HTTP status of the answer, zero when there was none or
 	// the target is not HTTP.
 	StatusCode int
@@ -55,18 +66,22 @@ type Target interface {
 }
 
 // Call makes one attempt at target. It refuses a call without an idempotency
-// key and rejects an output the result schema does not accept. The caller bounds
+// key and one whose time is already up, both before anything is sent, and rejects an output the result schema does not accept. The caller bounds
 // the attempt with ctx: Call adds no timeout of its own.
 func Call(ctx context.Context, target Target, payload []byte, opts Options) (Result, error) {
 	if opts.Key == "" {
 		return Result{NotSent: true}, &SetupError{Permanent: true, Err: ErrMissingKey}
 	}
 
+	if err := ctx.Err(); errors.Is(err, context.DeadlineExceeded) {
+		return Result{NotSent: true, AttemptExpired: true}, &SetupError{Err: fmt.Errorf("%w: %w", ErrCallTimedOut, err)}
+	}
+
 	result, err := target.Send(ctx, payload, opts)
 	result.AttemptExpired = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	result.NotSent = refusedBeforeSend(err)
 	if err != nil {
-		result.Output = nil
+		result.Output, result.OutputRef = nil, nil
 		if result.AttemptExpired && !errors.Is(err, ErrCallTimedOut) {
 			err = fmt.Errorf("%w: %w", ErrCallTimedOut, err)
 		}

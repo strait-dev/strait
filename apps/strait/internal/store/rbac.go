@@ -394,6 +394,20 @@ func (q *Queries) GetUserPermissionsScoped(ctx context.Context, scope ProjectSco
 	return permissions, err
 }
 
+// memberRoleTreeCTE is the role of the member $2 of the project $1 and the roles
+// it inherits from, for a WITH RECURSIVE.
+var memberRoleTreeCTE = `role_tree AS (
+			SELECT pr.id, pr.project_id, pr.parent_role_id, pr.permissions, pr.cache_version, 1 AS depth
+			FROM project_member_roles pmr
+			JOIN project_roles pr ON pr.id = pmr.role_id AND pr.project_id = pmr.project_id
+			WHERE pmr.project_id = $1 AND ` + liveProject("$1") + ` AND pmr.user_id = $2
+			UNION ALL
+			SELECT parent.id, parent.project_id, parent.parent_role_id, parent.permissions, parent.cache_version, rt.depth + 1
+			FROM project_roles parent
+			JOIN role_tree rt ON rt.parent_role_id = parent.id
+			WHERE parent.project_id = rt.project_id AND rt.depth < ` + strconv.Itoa(maxRoleInheritanceDepth) + `
+		)`
+
 // GetUserPermissionsWithVersion returns role-based permissions with a
 // monotonic version derived from the member-role row and inherited roles read
 // by the same SQL statement.
@@ -407,17 +421,7 @@ func (q *Queries) GetUserPermissionsWithVersionScoped(ctx context.Context, scope
 	}
 
 	query := `
-		WITH RECURSIVE role_tree AS (
-			SELECT pr.id, pr.project_id, pr.parent_role_id, pr.permissions, pr.cache_version, 1 AS depth
-			FROM project_member_roles pmr
-			JOIN project_roles pr ON pr.id = pmr.role_id AND pr.project_id = pmr.project_id
-			WHERE pmr.project_id = $1 AND ` + liveProject("$1") + ` AND pmr.user_id = $2
-			UNION ALL
-			SELECT parent.id, parent.project_id, parent.parent_role_id, parent.permissions, parent.cache_version, rt.depth + 1
-			FROM project_roles parent
-			JOIN role_tree rt ON rt.parent_role_id = parent.id
-			WHERE parent.project_id = rt.project_id AND rt.depth < ` + strconv.Itoa(maxRoleInheritanceDepth) + `
-		),
+		WITH RECURSIVE ` + memberRoleTreeCTE + `,
 		version_source AS (
 			SELECT pmr.cache_version
 			FROM project_member_roles pmr

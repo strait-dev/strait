@@ -35,13 +35,14 @@ func (c *costReportService) ReportRunCost(_ context.Context, scope store.Project
 }
 
 type terminalRunRecorder struct {
-	WorkflowCallback
+	PipelineCallback
 
-	ended []domain.RunStateName
+	ended   []domain.RunStateName
+	results []json.RawMessage
 }
 
 func (r *terminalRunRecorder) OnJobRunTerminal(_ context.Context, run *domain.JobRun) error {
-	r.ended = append(r.ended, run.Status)
+	r.ended, r.results = append(r.ended, run.Status), append(r.results, run.Result)
 	return nil
 }
 
@@ -69,7 +70,7 @@ func TestSDKCost(t *testing.T) {
 		})
 		srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 		callbacks := &terminalRunRecorder{}
-		srv.budgetService, srv.workflowCallback = service, callbacks
+		srv.budgetService, srv.pipelineCallback = service, callbacks
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, request(t))
 		return w, callbacks
@@ -100,7 +101,7 @@ func TestSDKCost(t *testing.T) {
 		assert.Empty(t, callbacks.ended)
 	})
 
-	t.Run("USE-061 a run that passed a block budget is told to stop and settles its workflow step", func(t *testing.T) {
+	t.Run("USE-061 a run that passed a block budget is told to stop and settles its pipeline step", func(t *testing.T) {
 		t.Parallel()
 		service := &costReportService{
 			result: usage.CostReportResult{

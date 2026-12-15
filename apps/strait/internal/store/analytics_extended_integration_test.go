@@ -157,32 +157,32 @@ func TestGetTagCost(t *testing.T) {
 	require.Empty(t, result)
 }
 
-func TestGetWorkflowStepDurations(t *testing.T) {
+func TestGetPipelineStepDurations(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
 	now := time.Now().UTC()
-	result, err := q.GetWorkflowStepDurations(ctx, testutil.ID("project-analytics"), testutil.ID("wf-1"), now.Add(-1*time.Hour), now)
+	result, err := q.GetPipelineStepDurations(ctx, testutil.ID("project-analytics"), testutil.ID("wf-1"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.Empty(t, result)
 }
 
-func TestGetWorkflowCompletionRates(t *testing.T) {
+func TestGetPipelineCompletionRates(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
 	now := time.Now().UTC()
-	result, err := q.GetWorkflowCompletionRates(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, "1h")
+	result, err := q.GetPipelineCompletionRates(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now, "1h")
 	require.NoError(t, err)
 	require.Empty(t, result)
 }
 
-func TestGetWorkflowSummary(t *testing.T) {
+func TestGetPipelineSummary(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 
 	now := time.Now().UTC()
-	result, err := q.GetWorkflowSummary(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
+	result, err := q.GetPipelineSummary(ctx, testutil.ID("project-analytics"), now.Add(-1*time.Hour), now)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 }

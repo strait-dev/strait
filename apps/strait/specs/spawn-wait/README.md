@@ -52,7 +52,7 @@ The broken configurations remove one guard each:
 ## Bounds and limits
 
 Two runs, one wait each, a limit of one. Pause is not modelled: the timer leader also times out a paused
-run, which keeps what it did before. Waits of workflow steps are not modelled: the limit neither
+run, which keeps what it did before. Waits of pipeline steps are not modelled: the limit neither
 counts nor refuses them.
 
 ## Run moves

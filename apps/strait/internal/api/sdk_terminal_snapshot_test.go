@@ -15,7 +15,7 @@ import (
 )
 
 type snapshotCallback struct {
-	WorkflowCallback
+	PipelineCallback
 
 	got *domain.JobRun
 }
@@ -31,7 +31,7 @@ func (c *snapshotCallback) OnJobRunTerminal(_ context.Context, run *domain.JobRu
 	return nil
 }
 
-func TestSDKTerminal_WorkflowCallbackSeesCompletedOutcome(t *testing.T) {
+func TestSDKTerminal_PipelineCallbackSeesCompletedOutcome(t *testing.T) {
 	t.Parallel()
 	var updated atomic.Bool
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}
@@ -53,7 +53,7 @@ func TestSDKTerminal_WorkflowCallbackSeesCompletedOutcome(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 	cb := &snapshotCallback{}
-	srv.workflowCallback = cb
+	srv.pipelineCallback = cb
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-1/complete", "run-1", `{"result":{"ok":true}}`))
@@ -65,7 +65,7 @@ func TestSDKTerminal_WorkflowCallbackSeesCompletedOutcome(t *testing.T) {
 	assert.Empty(t, cb.got.FailureReason)
 }
 
-func TestSDKTerminal_WorkflowCallbackSeesFailedOutcome(t *testing.T) {
+func TestSDKTerminal_PipelineCallbackSeesFailedOutcome(t *testing.T) {
 	t.Parallel()
 	var updated atomic.Bool
 	run := &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "proj-1", Status: domain.RunStateRunning}
@@ -88,7 +88,7 @@ func TestSDKTerminal_WorkflowCallbackSeesFailedOutcome(t *testing.T) {
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
 	cb := &snapshotCallback{}
-	srv.workflowCallback = cb
+	srv.pipelineCallback = cb
 
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, sdkRequest(t, http.MethodPost, "/sdk/v1/runs/run-1/fail", "run-1", `{"error":"sdk failed"}`))

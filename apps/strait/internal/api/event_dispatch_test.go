@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -259,14 +258,8 @@ func TestEventDispatch_WakesAWaitAndStartsARun(t *testing.T) {
 		es := newTrigEventStore("job-a")
 		es.setSubs(trigJobSub("sub-a", "job-a", true, ""))
 		ms := es.mock()
-		ms.GetEventTriggerByEventKeyForProjectFunc = func(_ context.Context, eventKey, projectID string) (*domain.EventTrigger, error) {
-			return &domain.EventTrigger{
-				ID: "wait-1", ProjectID: projectID, EventKey: eventKey,
-				Status: domain.EventTriggerStatusWaiting, RequestedAt: time.Now(),
-			}, nil
-		}
 		woken := &atomic.Int32{}
-		ms.UpdateEventTriggerStatusFromScopedFunc = func(context.Context, store.TenantScope, string, string, string, json.RawMessage, *time.Time, string) error {
+		ms.AddressEventFunc = func(context.Context, store.ProjectScope, *domain.KeyEvent) error {
 			if wakeErr != nil {
 				return wakeErr
 			}

@@ -15,6 +15,7 @@ const (
 	EventTimedOut     RunEventType = "timed_out"
 	EventSnoozed      RunEventType = "snoozed"
 	EventRetried      RunEventType = "retried"
+	EventFailed       RunEventType = "failed"
 	EventDeadLettered RunEventType = "dead_lettered"
 	EventSystemFailed RunEventType = "system_failed"
 )

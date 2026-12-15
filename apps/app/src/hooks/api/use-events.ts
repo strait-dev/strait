@@ -16,7 +16,7 @@ const fetchEvents = createServerFn({ method: "GET" })
     (
       data: ListParams & {
         status?: string;
-        workflow_run_id?: string;
+        pipeline_run_id?: string;
         source_type?: string;
       }
     ) => data
@@ -32,7 +32,7 @@ const fetchEvents = createServerFn({ method: "GET" })
             limit: data.limit,
             cursor: data.cursor,
             status: data.status,
-            workflow_run_id: data.workflow_run_id,
+            pipeline_run_id: data.pipeline_run_id,
             source_type: data.source_type,
           },
         })
@@ -43,7 +43,7 @@ const fetchEvents = createServerFn({ method: "GET" })
 export const eventsQueryOptions = (
   search?: ListParams & {
     status?: string;
-    workflow_run_id?: string;
+    pipeline_run_id?: string;
     source_type?: string;
   }
 ) =>

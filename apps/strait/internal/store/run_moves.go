@@ -33,8 +33,11 @@ func (a *sqlArgs) add(value any) string {
 // The heartbeat belongs to the attempt, not to the run, so a status change ignores it.
 var runStatusColumns = map[string]string{
 	fieldAttempt:               fieldAttempt,
+	fieldRetryingSince:         fieldRetryingSince,
+	fieldDeclaredError:         fieldDeclaredError,
 	fieldPayload:               fieldPayload,
 	fieldResult:                fieldResult,
+	fieldResultRef:             fieldResultRef,
 	fieldError:                 fieldError,
 	fieldFailureReason:         fieldFailureReason,
 	fieldTriggeredBy:           fieldTriggeredBy,
@@ -46,7 +49,7 @@ var runStatusColumns = map[string]string{
 	"next_retry_before_expiry": "",
 	fieldExpiresAt:             fieldExpiresAt,
 	fieldDispatchTrace:         fieldDispatchTrace,
-	fieldWorkflowStepRunID:     fieldWorkflowStepRunID,
+	fieldPipelineStepRunID:     fieldPipelineStepRunID,
 	fieldDebugMode:             fieldDebugMode,
 	"continuation_of":          "continued_from_run_id",
 	fieldLineageDepth:          fieldLineageDepth,
@@ -87,7 +90,7 @@ func runStatusValue(key string, value any) (any, error) {
 	case json.RawMessage:
 		return dbscan.NilIfEmptyRawMessage(typed), nil
 	case string:
-		if key == fieldError || key == "continuation_of" || key == fieldWorkflowStepRunID {
+		if key == fieldError || key == "continuation_of" || key == fieldPipelineStepRunID {
 			return dbscan.NilIfEmptyString(typed), nil
 		}
 		return typed, nil
@@ -98,9 +101,25 @@ func runStatusValue(key string, value any) (any, error) {
 		return marshalRunField(key, typed)
 	case domain.ExecutionTrace:
 		return marshalRunField(key, typed)
+	case *domain.DeclaredError:
+		if typed == nil {
+			return nil, nil //nolint:nilnil // A nil value is SQL NULL.
+		}
+		return marshalRunField(key, typed)
 	default:
+		return runRefValue(key, value)
+	}
+}
+
+func runRefValue(key string, value any) (any, error) {
+	ref, ok := value.(*domain.ValueRef)
+	if !ok {
 		return value, nil
 	}
+	if ref == nil {
+		return nil, nil //nolint:nilnil // A nil value is SQL NULL.
+	}
+	return marshalRunField(key, ref)
 }
 
 func marshalRunField(key string, value any) (any, error) {
@@ -139,6 +158,11 @@ func runStatusSets(args *sqlArgs, to domain.RunStateName, fields map[string]any)
 			return nil, err
 		}
 		sets = append(sets, set)
+	}
+	// The declared error belongs to the error text, so a text that comes without one clears it.
+	_, writesError := fields[fieldError]
+	if _, declares := fields[fieldDeclaredError]; writesError && !declares {
+		sets = append(sets, "declared_error = NULL")
 	}
 	return append(sets, runStateSets(args, to, fields)...), nil
 }
@@ -210,7 +234,9 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	var args sqlArgs
 	idArg := args.add(id)
 	// state-ok: the first condition names the run by id.
-	where := []string{"r.id = " + idArg, "r.state = " + args.add(from)}
+	//
+	// A pipeline run is moved by its own writer: it has no slot, no attempt and other events.
+	where := []string{"r.id = " + idArg, "r.state = " + args.add(from), "r.kind <> 'pipeline'"}
 	if attempt != nil {
 		where = append(where, "r.attempt = "+args.add(*attempt))
 	}
@@ -237,6 +263,7 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 	// longer matches the one the caller saw. The run is locked first, as every move locks it.
 	lastBeat, onSilence := runSilentSince(ctx, id)
 	if onSilence {
+		// run-kinds: job, workflow, agent, external. The conditions leave out a pipeline run.
 		with = append(with,
 			"held AS (\n\tSELECT r.id FROM runs r WHERE "+strings.Join(where, " AND ")+"\n\tFOR UPDATE\n)",
 			"silent AS (\n\tSELECT a.run_id FROM run_attempts a WHERE a.run_id IN (SELECT id FROM held)"+
@@ -249,6 +276,7 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 		return false, err
 	}
 	sets = append(sets, runReleaseSets(ctx, id, to)...)
+	// run-kinds: job, workflow, agent, external. The conditions leave out a pipeline run.
 	with = append(with, "moved AS (\n\tUPDATE runs r SET "+strings.Join(sets, ", ")+
 		"\n\tWHERE "+strings.Join(where, " AND ")+
 		"\n\tRETURNING old.state AS from_state, r.*\n)")
@@ -269,6 +297,7 @@ func (q *Queries) moveRun(ctx context.Context, id string, from, to domain.RunSta
 }
 
 func (q *Queries) currentRunMutableState(ctx context.Context, id string) (state domain.RunStateName, attempt int, generation int64, err error) {
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err = q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation FROM runs WHERE id = $1`, id).
 		Scan(&state, &attempt, &generation)
 	if err != nil {
@@ -425,6 +454,7 @@ func (q *Queries) SnoozeRunWithLock(ctx context.Context, id string, from, to dom
 
 	return q.withTx(ctx, func(txQ *Queries) error {
 		var actual domain.RunStateName
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		err := txQ.db.QueryRow(ctx, `SELECT state FROM runs WHERE id = $1 FOR UPDATE NOWAIT`, id).Scan(&actual)
 		var pgErr *pgconn.PgError
 		switch {
@@ -479,6 +509,8 @@ func buildMoveRunsSQL(endsChildren bool, candidates, fence, set, result, late st
 }
 
 // buildMoveRunsSQLWith is buildMoveRunsSQL with the effects that follow moved named by the caller.
+// It moves no pipeline run, whatever candidates selects. candidates leaves them out too, so that the
+// statement does not lock one after it locked the run of a job.
 func buildMoveRunsSQLWith(effects string, endsChildren bool, candidates, fence, set, result, late string, before ...string) string {
 	var leading strings.Builder
 	for _, cte := range before {
@@ -494,7 +526,7 @@ func buildMoveRunsSQLWith(effects string, endsChildren bool, candidates, fence, 
 	// The count makes Postgres take every attempt lock before it writes the first run.
 	return "WITH " + leading.String() + "candidates AS (\n\t" + candidates + "\n),\n" + runAttemptLocks +
 		",\nmoved AS (\n\tUPDATE runs r SET " + set +
-		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
+		"\n\tFROM candidates c\n\tWHERE r.id = c.id AND r.kind <> 'pipeline' AND (SELECT count(*) FROM attempt_locks) >= 0 AND " + fence +
 		"\n\tRETURNING old.state AS from_state, r.*\n)" +
 		effects + late + "\n" + result
 }
@@ -553,7 +585,7 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 		return nil, nil
 	}
 	query := moveRunsSQL(
-		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE id = ANY($3::uuid[]) AND kind <> 'pipeline' AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT id, from_state FROM moved`,
 	)
@@ -620,7 +652,7 @@ func (q *Queries) cancelChildRuns(ctx context.Context, parentIDs []string, finis
 	}
 	query := moveRunsSQL(
 		// state-ok: idx_runs_parent finds the children.
-		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND state IN `+runUnfinishedStates+within+` ORDER BY id FOR UPDATE`,
+		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND kind <> 'pipeline' AND state IN `+runUnfinishedStates+within+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
 	)
@@ -641,11 +673,13 @@ type BulkCancelFilter struct {
 
 // where is the runs f selects among those of the project that have not started, and
 // the placeholder of the project. An environment id takes only runs of that
-// environment, whatever the filter names.
+// environment, whatever the filter names. No pipeline run is among them: its own writer cancels it,
+// with its steps.
 func (f BulkCancelFilter) where(args *sqlArgs, projectID, environmentID string) (clause, project string) {
 	project = args.add(projectID)
 	where := []string{
 		"project_id = " + project,
+		"kind <> 'pipeline'",
 		"state IN ('scheduled', 'queued')",
 		"index_state IN ('scheduled', 'active')",
 		"started_at IS NULL",
@@ -684,6 +718,7 @@ func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScop
 	where, _ := f.where(&args, projectID, environmentID)
 
 	query := moveRunsSQL(
+		// run-kinds: job, workflow, agent, external. BulkCancelFilter.where leaves out a pipeline run.
 		`SELECT id FROM runs WHERE `+where+` ORDER BY id LIMIT 10000 FOR UPDATE`,
 		runCancelSet,
 		`SELECT id FROM moved ORDER BY id`,
@@ -710,7 +745,7 @@ type CanceledRun struct {
 	ID                string
 	JobID             string
 	ProjectID         string
-	WorkflowStepRunID string
+	PipelineStepRunID string
 	ExecutionMode     domain.ExecutionMode
 }
 
@@ -731,10 +766,11 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunI
 	defer span.End()
 
 	query := moveRunsSQL(
+		// run-kinds: job. The statement names the job.
 		`SELECT id FROM runs WHERE definition_id = $3::uuid AND index_state IN `+runUnfinishedIndexStates+`
 		 AND ($4::text = '' OR id <> NULLIF($4::text, '')::uuid) ORDER BY id FOR UPDATE`,
 		runCancelSet,
-		`SELECT id, definition_id, project_id, COALESCE(workflow_step_run_id::text, ''), dispatch_mode
+		`SELECT id, definition_id, project_id, COALESCE(pipeline_step_run_id::text, ''), dispatch_mode
 		 FROM moved ORDER BY id`,
 	)
 	rows, err := q.db.Query(ctx, query, time.Now().UTC(), reason, jobID, excludeRunID)
@@ -747,7 +783,7 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunI
 	for rows.Next() {
 		var cr CanceledRun
 		var execMode string
-		if err := rows.Scan(&cr.ID, &cr.JobID, &cr.ProjectID, &cr.WorkflowStepRunID, &execMode); err != nil {
+		if err := rows.Scan(&cr.ID, &cr.JobID, &cr.ProjectID, &cr.PipelineStepRunID, &execMode); err != nil {
 			return nil, fmt.Errorf("scan canceled run: %w", err)
 		}
 		cr.ExecutionMode = domain.ExecutionMode(execMode)
@@ -759,35 +795,36 @@ func (q *Queries) cancelActiveRunsForJob(ctx context.Context, jobID, excludeRunI
 	return result, nil
 }
 
-const workflowRunMembers = `SELECT r.id FROM runs r
-	JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
-	WHERE wsr.workflow_run_id = $1::uuid`
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+const pipelineRunMembers = `SELECT r.id FROM runs r
+	JOIN pipeline_step_runs wsr ON wsr.job_run_id = r.id
+	WHERE wsr.pipeline_run_id = $1::uuid`
 
-// CancelJobRunsByWorkflowRun bulk-cancels all non-terminal job runs linked
-// to step runs of the given workflow run.
-func (q *Queries) CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRun")
+// CancelJobRunsByPipelineRun bulk-cancels all non-terminal job runs linked
+// to step runs of the given pipeline run.
+func (q *Queries) CancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByPipelineRun")
 	defer span.End()
 
-	return q.cancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason, "")
+	return q.cancelJobRunsByPipelineRun(ctx, pipelineRunID, finishedAt, reason, "")
 }
 
-// CancelJobRunsByWorkflowRunScoped is CancelJobRunsByWorkflowRun for a workflow run of the project,
+// CancelJobRunsByPipelineRunScoped is CancelJobRunsByPipelineRun for a pipeline run of the project,
 // and only for the job runs of that project.
-func (q *Queries) CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByWorkflowRunScoped")
+func (q *Queries) CancelJobRunsByPipelineRunScoped(ctx context.Context, scope ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelJobRunsByPipelineRunScoped")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
+		return 0, fmt.Errorf("cancel job runs by pipeline run: %w", err)
 	}
-	return q.cancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason, projectID)
+	return q.cancelJobRunsByPipelineRun(ctx, pipelineRunID, finishedAt, reason, projectID)
 }
 
 // ListCanceledStepJobIDsScoped returns the jobs that have a canceled job run among
-// those of the steps of the project's workflow run.
-func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope ProjectScope, workflowRunID string) ([]string, error) {
+// those of the steps of the project's pipeline run.
+func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope ProjectScope, pipelineRunID string) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListCanceledStepJobIDsScoped")
 	defer span.End()
 
@@ -795,11 +832,12 @@ func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope Projec
 	if err != nil {
 		return nil, fmt.Errorf("list canceled step jobs: %w", err)
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `
-		SELECT DISTINCT r.definition_id::text FROM workflow_step_runs wsr
+		SELECT DISTINCT r.definition_id::text FROM pipeline_step_runs wsr
 		JOIN runs r ON r.id = wsr.job_run_id
-		WHERE wsr.workflow_run_id = $1::uuid AND r.project_id = $2::uuid AND r.state = 'canceled'`,
-		workflowRunID, projectID)
+		WHERE wsr.pipeline_run_id = $1::uuid AND r.project_id = $2::uuid AND r.state = 'canceled'`,
+		pipelineRunID, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list canceled step jobs: %w", err)
 	}
@@ -810,53 +848,57 @@ func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope Projec
 	return ids, nil
 }
 
-func (q *Queries) cancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
+func (q *Queries) cancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
 	within := ""
-	args := []any{finishedAt, reason, workflowRunID}
+	args := []any{finishedAt, reason, pipelineRunID}
 	if projectID != "" {
-		within = ` AND r.project_id = $4::uuid AND ` + liveProject("$4") + ` AND ` + stepRunOfProject("wsr.", "$4")
+		within = ` AND r.project_id = $4::uuid AND ` + liveProject("$4") + ` AND ` + stepRunOfProject("$3::uuid", "$4")
 		args = append(args, projectID)
 	}
 	query := moveRunsSQL(
-		// state-ok: the steps of the workflow run name their runs by id.
+		// state-ok: the steps of the pipeline run name their runs by id.
+		//
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`SELECT r.id FROM runs r
-		 JOIN workflow_step_runs wsr ON wsr.job_run_id = r.id
-		 WHERE wsr.workflow_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+within+`
+		 JOIN pipeline_step_runs wsr ON wsr.job_run_id = r.id
+		 WHERE wsr.pipeline_run_id = $3::uuid AND r.state IN `+runUnfinishedStates+within+`
 		 ORDER BY r.id FOR UPDATE OF r`,
 		runCancelSet,
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64
 	if err := q.db.QueryRow(ctx, query, args...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("cancel job runs by workflow run: %w", err)
+		return 0, fmt.Errorf("cancel job runs by pipeline run: %w", err)
 	}
 	return count, nil
 }
 
-// MarkJobRunsPausedByWorkflowRun pauses the running job runs of a workflow run.
-func (q *Queries) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkJobRunsPausedByWorkflowRun")
+// MarkJobRunsPausedByPipelineRun pauses the running job runs of a pipeline run.
+func (q *Queries) MarkJobRunsPausedByPipelineRun(ctx context.Context, pipelineRunID string) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkJobRunsPausedByPipelineRun")
 	defer span.End()
 
 	query := quietMoveRunsSQL(
-		// state-ok: the steps of the workflow run name their runs by id.
-		workflowRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
+		// state-ok: the steps of the pipeline run name their runs by id.
+		//
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+		pipelineRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'paused', `+runReleaseClaimSet,
 		`SELECT count(*) FROM moved`,
 	)
 	var count int64
-	if err := q.db.QueryRow(ctx, query, workflowRunID).Scan(&count); err != nil {
-		return 0, fmt.Errorf("pause job runs by workflow run: %w", err)
+	if err := q.db.QueryRow(ctx, query, pipelineRunID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("pause job runs by pipeline run: %w", err)
 	}
 	return count, nil
 }
 
-// RequeuePausedJobRuns queues the paused job runs of a workflow run again.
-func (q *Queries) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
+// RequeuePausedJobRuns queues the paused job runs of a pipeline run again.
+func (q *Queries) RequeuePausedJobRuns(ctx context.Context, pipelineRunID string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RequeuePausedJobRuns")
 	defer span.End()
 
-	runs, err := RequeuePausedRuns(ctx, q.db, workflowRunID)
+	runs, err := RequeuePausedRuns(ctx, q.db, pipelineRunID)
 	return int64(len(runs)), err
 }
 
@@ -877,6 +919,7 @@ func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error)
 // reads the first entry of the index that ActivateDueRuns and the queue's release read.
 func (q *Queries) NextRunDelay(ctx context.Context) (time.Duration, bool, error) {
 	var seconds *float64
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	if err := q.db.QueryRow(ctx, `
 		SELECT extract(epoch FROM min(due) - clock_timestamp())::float8 FROM (
 			(SELECT scheduled_at AS due FROM runs WHERE state = 'scheduled' AND index_state = 'scheduled' ORDER BY scheduled_at LIMIT 1)
@@ -896,7 +939,9 @@ func (q *Queries) NextRunDelay(ctx context.Context) (time.Duration, bool, error)
 }
 
 // RescheduleRun changes the start time, and optionally the payload, of a run that has not
-// started. It returns ErrRunNotFound when there is no such run.
+// started. It returns ErrRunNotFound when there is no such run. The run timeout moves with the start,
+// and a spawned child never gets past its parent's. A new payload takes the place of a stored one, whose
+// value stays until the run is deleted.
 func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RescheduleRun")
 	defer span.End()
@@ -910,11 +955,16 @@ func (q *Queries) RescheduleRun(ctx context.Context, scope TenantScope, runID st
 		return fmt.Errorf("reschedule run: %w", err)
 	}
 
+	// A pipeline run is never queued, so it has no start time to change.
+	//
+	// run-kinds: job, workflow, agent, external. The candidates leave out a pipeline run.
 	query := `
 WITH candidates AS (
-	SELECT id, CASE WHEN $2::timestamptz <= now() THEN 'queued' ELSE 'scheduled' END AS target
+	SELECT id, CASE WHEN $2::timestamptz <= now() THEN 'queued' ELSE 'scheduled' END AS target,
+		CASE WHEN triggered_by = '` + string(domain.TriggerSpawn) + `'
+			THEN (SELECT p.deadline_at FROM runs p WHERE p.id = runs.parent_run_id) END AS parent_deadline
 	FROM runs
-	WHERE id = $1::uuid AND state IN ('scheduled', 'queued') AND started_at IS NULL
+	WHERE id = $1::uuid AND kind <> 'pipeline' AND state IN ('scheduled', 'queued') AND started_at IS NULL
 	FOR UPDATE
 ),
 moved AS (
@@ -922,8 +972,10 @@ moved AS (
 		state = c.target,
 		scheduled_at = $2::timestamptz,
 		expires_at = ` + runWindowFrom("GREATEST($2::timestamptz, now())") + `,
-		deadline_at = GREATEST($2::timestamptz, now()) + (r.deadline_at - GREATEST(r.scheduled_at, r.created_at)),
+		deadline_at = CASE WHEN r.deadline_at = c.parent_deadline THEN r.deadline_at
+			ELSE LEAST(GREATEST($2::timestamptz, now()) + (r.deadline_at - GREATEST(r.scheduled_at, r.created_at)), c.parent_deadline) END,
 		payload = COALESCE($3::jsonb, r.payload),
+		payload_ref = CASE WHEN $3::jsonb IS NULL THEN r.payload_ref END,
 		ready_generation = r.ready_generation + (c.target = 'queued' AND r.state <> 'queued')::int,
 		queued_at = CASE WHEN c.target = 'queued' AND r.state <> 'queued' THEN now() ELSE r.queued_at END
 	FROM candidates c
@@ -946,6 +998,8 @@ SELECT count(*) FROM moved`
 // covers it, so the update can be HOT and no other table is written. $2 holds, for each run of
 // $1, the claim the caller has on it, or 0. The attempts are locked in run id order, the order
 // every writer of several takes them in (specs/lockorder).
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const runHeartbeatSQL = `
 WITH beating AS MATERIALIZED (
 	SELECT a.id
@@ -961,6 +1015,8 @@ UPDATE run_attempts a SET heartbeat_at = now() FROM beating b WHERE a.id = b.id`
 // runHeartbeatOneSQL is runHeartbeatSQL for one run. Its update locks the one open attempt it
 // writes and waits for no other row, so it cannot be part of a cycle of waits and needs no
 // ordered lock of its own. That lock is a write-ahead log record of its own (specs/lockorder).
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const runHeartbeatOneSQL = `
 UPDATE run_attempts a SET heartbeat_at = now()
 FROM runs r
@@ -1038,6 +1094,7 @@ func (q *Queries) UpdateHeartbeat(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: run %s left claim %d", ErrRunConflict, id, claim)
 	}
 	var exists bool
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1)`, id).Scan(&exists); err != nil {
 		return fmt.Errorf("update heartbeat: %w", err)
 	}
@@ -1104,7 +1161,7 @@ func (q *Queries) UpdateRunMetadata(ctx context.Context, id string, annotations 
 		return fmt.Errorf("marshal annotations: %w", err)
 	}
 
-	tag, err := q.db.Exec(ctx, `UPDATE runs SET metadata = metadata || $1::jsonb WHERE id = $2`, encoded, id)
+	tag, err := q.db.Exec(ctx, `UPDATE runs SET metadata = metadata || $1::jsonb WHERE id = $2 AND kind <> 'pipeline'`, encoded, id)
 	if err != nil {
 		return fmt.Errorf("update run metadata: %w", err)
 	}
@@ -1130,6 +1187,7 @@ func (q *Queries) UpdateRunMetadataForActiveRun(ctx context.Context, scope Proje
 		return fmt.Errorf("marshal annotations: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	tag, err := q.db.Exec(ctx, `
 		UPDATE runs SET metadata = metadata || $1::jsonb
 		WHERE id = $2 AND attempt = $3 AND state IN ('running', 'waiting') AND `+runHeldClaim("runs", 4)+` AND `+runOfProject("runs", 5),
@@ -1157,7 +1215,7 @@ func (q *Queries) UpdateRunDebugMode(ctx context.Context, scope TenantScope, run
 		return fmt.Errorf("update run debug mode: %w", err)
 	}
 
-	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1 WHERE id = $2`, debugMode, runID)
+	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1 WHERE id = $2 AND kind <> 'pipeline'`, debugMode, runID)
 	if err != nil {
 		return fmt.Errorf("update run debug mode: %w", err)
 	}
@@ -1190,7 +1248,7 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, scope TenantScope,
 		err := txQ.db.QueryRow(ctx, `
 			SELECT idempotency_key, definition_id, project_id
 			FROM runs
-			WHERE id = $1 AND state NOT IN ('running', 'waiting')
+			WHERE id = $1 AND kind <> 'pipeline' AND state NOT IN ('running', 'waiting')
 			FOR UPDATE`,
 			runID,
 		).Scan(&idempotencyKey, &jobID, &projectID)
@@ -1205,6 +1263,7 @@ func (q *Queries) ResetRunIdempotencyKey(ctx context.Context, scope TenantScope,
 			return nil
 		}
 
+		// run-kinds: job, workflow, agent, external. The statement above locked the run and leaves out a pipeline run.
 		if _, err := txQ.db.Exec(ctx, `UPDATE runs SET idempotency_key = NULL WHERE id = $1`, runID); err != nil {
 			return fmt.Errorf("reset idempotency key update: %w", err)
 		}

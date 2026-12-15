@@ -22,6 +22,7 @@ func (q *Queries) ScheduleRetry(ctx context.Context, runID string, at time.Time,
 	if generation, ok := runClaimGeneration(ctx, runID); ok {
 		claim = &generation
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	if _, err := q.db.Exec(ctx, `
 		UPDATE runs SET next_retry_at = $2::timestamptz
 		WHERE id = $1::uuid
@@ -41,6 +42,7 @@ func (q *Queries) ClearRetry(ctx context.Context, runID string) error {
 	defer span.End()
 
 	if _, err := q.db.Exec(ctx,
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 		`UPDATE runs SET next_retry_at = NULL WHERE id = $1 AND next_retry_at IS NOT NULL`, runID); err != nil {
 		return fmt.Errorf("clear retry: %w", err)
 	}
@@ -55,6 +57,7 @@ func (q *Queries) ReadyRetries(ctx context.Context, limit int) ([]string, error)
 	if limit <= 0 {
 		limit = 500
 	}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	rows, err := q.db.Query(ctx, `
 		SELECT id FROM runs
 		WHERE state = 'queued' AND index_state = 'active' AND next_retry_at <= now()
@@ -82,6 +85,7 @@ func (q *Queries) CountPendingRetries(ctx context.Context) (int, error) {
 	defer span.End()
 
 	var count int
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs
 		WHERE next_retry_at IS NOT NULL

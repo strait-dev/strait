@@ -29,7 +29,7 @@ as the behavior they cover, never in a later one.
 
 1. Implement the phase as planned.
 2. Run the validation commands in `AGENTS.md` section 7, adding the integration tests when the
-   phase touches the database, queue, workflow, scheduler, or pub/sub.
+   phase touches the database, queue, pipeline, scheduler, or pub/sub.
 3. When a check fails, fix small local causes and run again. When the fix needs far more work
    than the phase planned (an architectural change, schema rework, a cross-cutting refactor, or
    a requirement that turned ambiguous), stop, report it to the user, and wait.

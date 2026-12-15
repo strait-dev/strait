@@ -18,38 +18,37 @@ import (
 )
 
 // oneStepPipeline triggers a pipeline whose one step "work" has a queued job run.
-func (f *reopenFixture) oneStepPipeline(t *testing.T) (pipelineRunID string, work *domain.WorkflowStepRun) {
+func (f *pipelineRouteFixture) oneStepPipeline(t *testing.T) (pipelineRunID string, work *domain.PipelineStepRun) {
 	t.Helper()
 	ctx := context.Background()
-	wf := testutil.MustCreateWorkflow(t, ctx, f.q, &testutil.WorkflowOpts{ProjectID: &f.project})
-	require.NoError(t, f.q.CreateWorkflowStep(ctx, &domain.WorkflowStep{
-		WorkflowID: wf.ID, StepRef: "work", StepType: domain.WorkflowStepTypeJob, JobID: f.job.ID,
+	wf := testutil.MustCreatePipeline(t, ctx, f.q, &testutil.PipelineOpts{ProjectID: &f.project})
+	require.NoError(t, testutil.AddPipelineStep(ctx, f.q, &domain.PipelineStep{
+		PipelineID: wf.ID, StepRef: "work", StepType: domain.PipelineStepTypeJob, JobID: f.job.ID,
 	}))
-	require.NoError(t, f.q.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
-	run, err := f.srv.workflowEngine.TriggerWorkflow(ctx, wf.ID, f.project, nil, domain.TriggerManual, nil, nil)
+	run, err := f.srv.pipelineEngine.TriggerPipeline(ctx, wf.ID, f.project, nil, domain.TriggerManual, nil, nil)
 	require.NoError(t, err)
-	work, err = f.q.GetStepRunByWorkflowRunAndRef(ctx, run.ID, "work")
+	work, err = f.q.GetStepRunByPipelineRunAndRef(ctx, run.ID, "work")
 	require.NoError(t, err)
 	return run.ID, work
 }
 
 type bulkCancelRoute struct {
 	name    string
-	request func(f *reopenFixture, jobRunID string) *http.Request
+	request func(f *pipelineRouteFixture, jobRunID string) *http.Request
 }
 
 func bulkCancelRoutes() []bulkCancelRoute {
 	return []bulkCancelRoute{
-		{name: "by ids", request: func(f *reopenFixture, jobRunID string) *http.Request {
+		{name: "by ids", request: func(f *pipelineRouteFixture, jobRunID string) *http.Request {
 			return authedProjectRequest(http.MethodPost, "/v1/runs/bulk-cancel", `{"run_ids":["`+jobRunID+`"]}`, f.project)
 		}},
-		{name: "by filter", request: func(f *reopenFixture, _ string) *http.Request {
+		{name: "by filter", request: func(f *pipelineRouteFixture, _ string) *http.Request {
 			return authedProjectRequest(http.MethodPost, "/v1/runs/bulk-cancel-all", `{"job_id":"`+f.job.ID+`"}`, f.project)
 		}},
 	}
 }
 
-func (f *reopenFixture) stepAdvanceTimers(t *testing.T, stepRunID string) int {
+func (f *pipelineRouteFixture) stepAdvanceTimers(t *testing.T, stepRunID string) int {
 	t.Helper()
 	var n int
 	require.NoError(t, f.db.Pool.QueryRow(context.Background(),
@@ -62,7 +61,7 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 
 	for _, route := range bulkCancelRoutes() {
 		t.Run("PIPE-235 a bulk cancel "+route.name+" moves the step in the same request", func(t *testing.T) {
-			f := newReopenFixture(t)
+			f := newPipelineRouteFixture(t)
 			pipeline, work := f.oneStepPipeline(t)
 
 			w := httptest.NewRecorder()
@@ -76,7 +75,7 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 		})
 
 		t.Run("PIPE-236 a bulk cancel "+route.name+" stands when the step cannot move, and a timer moves it", func(t *testing.T) {
-			f := newReopenFixture(t)
+			f := newPipelineRouteFixture(t)
 			pipeline, work := f.oneStepPipeline(t)
 			_, err := f.db.Pool.Exec(ctx, `
 				CREATE FUNCTION test_refuse_step() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -86,7 +85,7 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 				_, err := f.db.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_refuse_step() CASCADE`)
 				assert.NoError(t, err)
 			})
-			_, err = f.db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_step BEFORE UPDATE ON workflow_step_runs
+			_, err = f.db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_step BEFORE UPDATE ON pipeline_step_runs
 				FOR EACH ROW EXECUTE FUNCTION test_refuse_step()`)
 			require.NoError(t, err)
 
@@ -103,12 +102,12 @@ func TestIntegration_BulkCancelOfPipelineJobRuns(t *testing.T) {
 		})
 
 		t.Run("PIPE-237 a bulk cancel "+route.name+" takes the pipeline run before its job run", func(t *testing.T) {
-			f := newReopenFixture(t)
+			f := newPipelineRouteFixture(t)
 			pipeline, work := f.oneStepPipeline(t)
 			holder, err := f.db.Pool.Begin(ctx)
 			require.NoError(t, err)
 			defer func() { _ = holder.Rollback(ctx) }()
-			_, err = holder.Exec(ctx, `SELECT 1 FROM workflow_runs WHERE id = $1 FOR NO KEY UPDATE`, pipeline)
+			_, err = holder.Exec(ctx, `SELECT 1 FROM runs WHERE id = $1 FOR NO KEY UPDATE`, pipeline)
 			require.NoError(t, err)
 
 			wg := tasks.New(t)

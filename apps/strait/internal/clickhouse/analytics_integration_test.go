@@ -34,9 +34,9 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 	const project = "project-counts"
 	at := time.Date(2026, 6, 7, 12, 0, 0, 0, time.UTC)
 
-	approval := func(id, status string, decidedAfter time.Duration) clickhouse.WorkflowApprovalEventRecord {
-		record := clickhouse.WorkflowApprovalEventRecord{
-			ApprovalID: id, WorkflowRunID: "run", StepRunID: "step-" + id, ProjectID: project,
+	approval := func(id, status string, decidedAfter time.Duration) clickhouse.PipelineApprovalEventRecord {
+		record := clickhouse.PipelineApprovalEventRecord{
+			ApprovalID: id, PipelineRunID: "run", StepRunID: "step-" + id, ProjectID: project,
 			Status: status, RequestedAt: at,
 		}
 		if decidedAfter > 0 {
@@ -47,7 +47,7 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 	}
 	wait := func(id, status string) clickhouse.EventTriggerEventRecord {
 		return clickhouse.EventTriggerEventRecord{
-			TriggerID: id, EventKey: "key-" + id, ProjectID: project, SourceType: "workflow_step",
+			TriggerID: id, EventKey: "key-" + id, ProjectID: project, SourceType: "pipeline_step",
 			Status: status, CreatedAt: at,
 		}
 	}
@@ -101,7 +101,7 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 	t.Run("INS-012 INS-090 a received wait written twice counts once toward latency", func(t *testing.T) {
 		received := func(id string, waited time.Duration) clickhouse.EventTriggerEventRecord {
 			return clickhouse.EventTriggerEventRecord{
-				TriggerID: id, EventKey: "key-" + id, ProjectID: "project-latency", SourceType: "workflow_step",
+				TriggerID: id, EventKey: "key-" + id, ProjectID: "project-latency", SourceType: "pipeline_step",
 				Status: "received", WaitDurationMs: uint64(waited.Milliseconds()), CreatedAt: at,
 			}
 		}
@@ -150,10 +150,10 @@ func TestAnalyticsOfNothingOnClickHouse(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, &store.RunSummary{}, got)
 	})
-	t.Run("INS-026 the workflow summary is zero", func(t *testing.T) {
-		got, err := a.GetWorkflowSummary(ctx, project, from, to)
+	t.Run("INS-026 the pipeline summary is zero", func(t *testing.T) {
+		got, err := a.GetPipelineSummary(ctx, project, from, to)
 		require.NoError(t, err)
-		assert.Equal(t, &store.WorkflowSummary{}, got)
+		assert.Equal(t, &store.PipelineSummary{}, got)
 	})
 	t.Run("INS-013 INS-026 the cost forecast of no history is zero", func(t *testing.T) {
 		got, err := a.GetCostForecast(ctx, project, from, to)
@@ -185,9 +185,9 @@ func TestAnalyticsOfNothingOnClickHouse(t *testing.T) {
 		"tag summary":      func() (any, error) { return a.GetTagSummary(ctx, project, from, to, limit) },
 		"top failing tags": func() (any, error) { return a.GetTopFailingTags(ctx, project, from, to, limit) },
 		"tag cost":         func() (any, error) { return a.GetTagCost(ctx, project, from, to, limit) },
-		"step durations":   func() (any, error) { return a.GetWorkflowStepDurations(ctx, project, id, from, to) },
-		"completion rates": func() (any, error) { return a.GetWorkflowCompletionRates(ctx, project, from, to, bucket) },
-		"workflow summary": func() (any, error) { return a.GetWorkflowSummary(ctx, project, from, to) },
+		"step durations":   func() (any, error) { return a.GetPipelineStepDurations(ctx, project, id, from, to) },
+		"completion rates": func() (any, error) { return a.GetPipelineCompletionRates(ctx, project, from, to, bucket) },
+		"pipeline summary": func() (any, error) { return a.GetPipelineSummary(ctx, project, from, to) },
 		"webhook stats":    func() (any, error) { return a.GetWebhookDeliveryStats(ctx, project, from, to) },
 		"webhook health":   func() (any, error) { return a.GetWebhookEndpointHealth(ctx, project, from, to, bucket) },
 		"failing webhooks": func() (any, error) { return a.GetTopFailingWebhooks(ctx, project, from, to, limit) },

@@ -38,10 +38,10 @@ type WorkerTarget struct {
 // Result.WorkerTask.
 func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (Result, error) {
 	run := *t.Run
-	run.Payload = payload
+	run.Payload, run.PayloadRef = payload, opts.PayloadRef
 	run.Attempt = opts.Attempt
 
-	task, err := t.Workers.WorkerDispatch(workers.WithIdempotencyKey(ctx, opts.Key), &run, t.Job)
+	task, err := t.Workers.WorkerDispatch(workers.WithCall(ctx, opts.Key, opts.Deadline), &run, t.Job)
 	if err != nil {
 		return Result{}, workerError(err)
 	}
@@ -52,10 +52,27 @@ func (t *WorkerTarget) Send(ctx context.Context, payload []byte, opts Options) (
 
 	result := Result{WorkerTask: task}
 	if !task.Succeeded() {
-		return result, &TargetRejectedError{Message: task.FailureMessage()}
+		return result, TaskFailure(*task)
+	}
+	ref, err := task.OutputRef()
+	if err != nil {
+		return result, fmt.Errorf("%w: %w", ErrBadReference, err)
+	}
+	if ref != nil {
+		result.OutputRef = ref
+		return result, nil
 	}
 	result.Output = task.Output
 	return result, nil
+}
+
+// TaskFailure is the error of a task that did not succeed.
+func TaskFailure(task workertask.Result) *TargetRejectedError {
+	rejected := &TargetRejectedError{Message: task.FailureMessage(), Declared: task.DeclaredError()}
+	if rejected.Declared != nil {
+		rejected.RetryAfter = rejected.Declared.RetryAfter()
+	}
+	return rejected
 }
 
 func workerError(err error) error {

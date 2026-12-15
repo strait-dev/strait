@@ -251,7 +251,7 @@ func TestIntegration_DUR336_ARequestCanSpendTheWholeBucket(t *testing.T) {
 	assert.Equal(t, bucket, runs)
 }
 
-// DUR-320: a caller that creates runs on its own transaction with EnqueueInTx, as a workflow
+// DUR-320: a caller that creates runs on its own transaction with EnqueueInTx, as a pipeline
 // transition does, takes a lease once its transaction commits. A token per run would lock the
 // bucket row of the project until each commit, and every transition of the project would queue
 // behind it.

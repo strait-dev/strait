@@ -17,7 +17,7 @@ func newSnapshotExecutor(t *testing.T) (exec *Executor, captured <-chan *domain.
 	t.Helper()
 	ch := make(chan *domain.JobRun, 1)
 	exec = newLimitedExecutor(t, &mockExecutorStore{}, http.DefaultClient, func(c *ExecutorConfig) {
-		c.WorkflowCallback = &mockWorkflowCallback{
+		c.PipelineCallback = &mockPipelineCallback{
 			onTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 				cp := *run
 				cp.Result = append(json.RawMessage(nil), run.Result...)
@@ -104,7 +104,7 @@ func TestRUNS_TerminalCallbackSeesPersistedOutcome(t *testing.T) {
 				exec.handleSystemFailure(context.Background(), run, "job could not be loaded")
 			},
 			"refused": func(exec *Executor, run *domain.JobRun, job *domain.Job) {
-				exec.refuseRun(context.Background(), run, job, "endpoint is not allowed")
+				exec.refuseRun(context.Background(), run, "endpoint is not allowed")
 			},
 		} {
 			t.Run(name, func(t *testing.T) {

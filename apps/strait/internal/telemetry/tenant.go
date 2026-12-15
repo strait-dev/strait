@@ -9,7 +9,7 @@ import (
 )
 
 // Tenant, job, run and pipeline identifiers are unbounded: one value per
-// project, environment, job, run, workflow, step or customer host. They belong
+// project, environment, job, run, pipeline, step or customer host. They belong
 // on spans and logs, where each value costs one record, and never on metric
 // labels, where each value costs one time series per instrument.
 const (
@@ -26,8 +26,8 @@ var metricDeniedAttributeKeys = []attribute.Key{
 	"environment_id",
 	"org_id",
 	"run_id",
-	"workflow_run_id",
-	"workflow_id",
+	"pipeline_run_id",
+	"pipeline_id",
 	"step_ref",
 	"url_host",
 	TenantAttrProjectID,

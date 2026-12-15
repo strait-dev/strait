@@ -21,7 +21,7 @@
     "e2e:core": "playwright test --config e2e/playwright.config.ts tests/harness tests/core-dashboard",
     "dogfood": "node scripts/dogfood-local.mjs",
     "e2e:smoke": "playwright test --config e2e/playwright.config.ts tests/harness tests/dashboard/smoke.spec.ts tests/navigation",
-    "e2e:regression": "playwright test --config e2e/playwright.config.ts tests/core-dashboard tests/jobs tests/runs tests/workflows tests/webhooks tests/dlq tests/schedules tests/events-logs",
+    "e2e:regression": "playwright test --config e2e/playwright.config.ts tests/core-dashboard tests/jobs tests/runs tests/pipelines tests/webhooks tests/dlq tests/schedules tests/events-logs",
     "e2e:settings": "playwright test --config e2e/playwright.config.ts tests/settings tests/org tests/projects tests/security",
     "e2e:visual": "playwright test --config e2e/playwright.config.ts tests/dashboard/charts.spec.ts tests/interaction/responsive.spec.ts tests/interaction/theme.spec.ts tests/interaction/a11y-keyboard.spec.ts",
     "e2e:ui": "playwright test --config e2e/playwright.config.ts --ui",

@@ -5,14 +5,14 @@ icon: "sitemap"
 og:image: "/images/og.png"
 ---
 
-Strait coordinates background jobs and workflows. Your application still owns the business logic. Strait handles when work runs, how it is retried, and how each run is tracked.
+Strait coordinates background jobs and pipelines. Your application still owns the business logic. Strait handles when work runs, how it is retried, and how each run is tracked.
 
 ## The Model
 
 ```text
 Your app or service
         |
-        | trigger a job or workflow
+        | trigger a job or pipeline
         v
 Strait API
         |
@@ -35,7 +35,7 @@ Strait ships as one Go binary with four modes:
 |---|---|
 | `all` | Local development and smaller deployments. Runs the three modes below together. |
 | `api` | Serving API traffic behind a load balancer. |
-| `engine` | Running queued jobs and workflow steps, schedules, and webhook delivery. |
+| `engine` | Running queued jobs and pipeline steps, schedules, and webhook delivery. |
 | `gateway` | Holding the connections of [your workers](/concepts/execution-modes). Needed only when you use them. |
 
 You can start with `all` and [split the processes](/guides/deployment#process-modes) later as traffic grows.
@@ -44,7 +44,7 @@ You can start with `all` and [split the processes](/guides/deployment#process-mo
 
 | Service | Purpose |
 |---|---|
-| PostgreSQL | Stores projects, jobs, runs, workflows, and queued work. |
+| PostgreSQL | Stores projects, jobs, runs, pipelines, and queued work. |
 | Redis | Powers the worker transport plane, rate limiting, and pub/sub notifications. |
 
 Strait refuses to boot when either service is missing or unreachable. Live updates, webhooks, and notifications are driven by an event outbox in PostgreSQL, so no change data capture service is needed. Self-hosted Docker Compose includes the full stack Strait needs. For setup instructions, see [Quick Start](/quickstart) and [Deployment](/guides/deployment).
@@ -58,20 +58,20 @@ Strait supports two ways to run customer code:
 
 Use HTTP jobs when your code is already exposed as an endpoint. Use worker jobs when the code should stay inside your private network.
 
-## Runs and Workflows
+## Runs and Pipelines
 
 A job trigger creates a run. Most runs move from `queued` to `running` to `completed`. Failed runs retry according to the job's retry policy. If retries are exhausted, the run moves to `dead_letter` so it can be inspected and replayed.
 
-Workflows connect jobs into ordered steps. Steps can run in parallel, wait for approvals or external events, pass data between steps, and recover failed branches.
+Pipelines connect jobs into ordered steps. Steps can run in parallel, wait for approvals or external events, pass data between steps, and recover failed branches.
 
 ## Monitoring
 
-Strait records run status, attempts, timing, logs, and workflow progress. You can watch runs in real time, subscribe to webhooks, export metrics, and inspect failures through the dashboard or API.
+Strait records run status, attempts, timing, logs, and pipeline progress. You can watch runs in real time, subscribe to webhooks, export metrics, and inspect failures through the dashboard or API.
 
 ## Read Next
 
 - [Jobs](/concepts/jobs): define work Strait can trigger.
 - [Runs](/concepts/runs): track execution and retries.
-- [Workflows](/concepts/workflows): coordinate multi-step processes.
+- [Pipelines](/concepts/pipelines): coordinate multi-step processes.
 - [Execution Modes](/concepts/execution-modes): choose HTTP or connected workers.
 - [Deployment](/guides/deployment): run Strait in production.

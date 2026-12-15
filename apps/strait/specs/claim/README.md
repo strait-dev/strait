@@ -40,7 +40,7 @@ everystate -workers auto -config specs/claim/ClaimBrokenLateSlot.cfg specs/claim
 | `Ack` | `PgQueQueue.finishBatchReservation` (`internal/queue/pgque_batch.go`): `finish_batch` in its own transaction, after the claim of every slice committed. |
 | `Heartbeat` | `Queries.UpdateHeartbeat` and `BatchUpdateHeartbeat` (`internal/store/run_moves.go`): `SET heartbeat_at = now()` on the open attempt of the caller's claim. |
 | `Complete`, `Fail` | the holder's completion writes (`internal/worker`, `Queries.UpdateRunStatus`): `WHERE state = 'running' AND ready_generation = <claim generation>`. The same statement deletes the slot. |
-| `PauseResume` | workflow pause and resume: running to paused to queued with a new generation. |
+| `PauseResume` | pipeline pause and resume: running to paused to queued with a new generation. |
 | `ReapScan` | `Queries.ListStaleRuns` (`internal/store/runs.go`): open attempts of running runs whose `heartbeat_at` is older than the reaper's threshold or than the attempt's `lease_duration`. |
 | `ReapWrite` | the lost-worker reaper's move (`internal/scheduler/reaper.go`): checks the claim generation again, and that `heartbeat_at` is the one the scan read (`store.WithRunSilentSince`). |
 | `ReleaseRetry` | `PgQueQueue.ActivateDueRuns` (`internal/queue/pgque_ready.go`): clears `next_retry_at` and sends the ready event in one transaction. |

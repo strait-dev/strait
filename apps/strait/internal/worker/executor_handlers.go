@@ -43,7 +43,7 @@ func (e *Executor) handleSuccessWithStats(
 			"job_id", run.JobID,
 			"error", err,
 		)
-		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result})
+		e.recordLateResult(ctx, run, err, lateResult{Status: string(domain.RunStateCompleted), Result: result, ResultRef: run.ResultRef})
 		return false
 	}
 	applyTerminalRunFields(run, transition.to, transition.fields)
@@ -57,12 +57,7 @@ func (e *Executor) handleSuccessWithStats(
 		"attempt", run.Attempt,
 	)
 	e.emit(ctx, newCompletedRunEvent(run, job, execTrace, transition))
-	e.notifyWorkflowCallback(ctx, run)
-
-	// Trigger on_complete workflow if configured.
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTrigger(ctx, run, job, result)
-	}
+	e.notifyStepEnd(ctx, run, transition.fields)
 
 	e.recordSuccessfulLatencyAnomaly(ctx, run, job, transition, stats)
 	return true

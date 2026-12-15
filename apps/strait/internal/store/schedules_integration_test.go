@@ -83,26 +83,26 @@ func TestTRIG010_ScheduleFollowsItsJob(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestTRIG014_WorkflowScheduleFollowsItsWorkflow(t *testing.T) {
+func TestTRIG014_PipelineScheduleFollowsItsPipeline(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	workflow := &domain.Workflow{
+	pipeline := &domain.Pipeline{
 		ID: newID(), ProjectID: newID(), Name: "scheduled", Slug: "scheduled-" + newID(),
 		Enabled: true, Version: 1, Cron: "@daily", CronTimezone: "Europe/Lisbon",
 	}
-	require.NoError(t, q.CreateWorkflow(ctx, workflow))
+	require.NoError(t, q.CreatePipeline(ctx, pipeline))
 
-	armed, ok := dueSchedule(t, ctx, q, workflow.ID)
+	armed, ok := dueSchedule(t, ctx, q, pipeline.ID)
 	require.True(t, ok)
-	assert.Equal(t, store.ScheduleKindWorkflow, armed.Key.Kind)
-	require.NotNil(t, armed.Workflow)
-	assert.Equal(t, "Europe/Lisbon", armed.Workflow.CronTimezone)
+	assert.Equal(t, store.ScheduleKindPipeline, armed.Key.Kind)
+	require.NotNil(t, armed.Pipeline)
+	assert.Equal(t, "Europe/Lisbon", armed.Pipeline.CronTimezone)
 
-	workflow.Enabled = false
-	require.NoError(t, q.UpdateWorkflow(ctx, workflow))
-	_, ok = dueSchedule(t, ctx, q, workflow.ID)
+	pipeline.Enabled = false
+	require.NoError(t, q.UpdatePipeline(ctx, pipeline))
+	_, ok = dueSchedule(t, ctx, q, pipeline.ID)
 	assert.False(t, ok)
 }
 

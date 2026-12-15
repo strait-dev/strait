@@ -5,13 +5,13 @@ import (
 	"strait/internal/httputil"
 )
 
-// redactedWorkflowSteps returns a shallow copy with outbound callback URLs
+// redactedPipelineSteps returns a shallow copy with outbound callback URLs
 // reduced to scheme and host, matching webhook delivery responses.
-func redactedWorkflowSteps(steps []domain.WorkflowStep) []domain.WorkflowStep {
+func redactedPipelineSteps(steps []domain.PipelineStep) []domain.PipelineStep {
 	if len(steps) == 0 {
 		return steps
 	}
-	out := make([]domain.WorkflowStep, len(steps))
+	out := make([]domain.PipelineStep, len(steps))
 	copy(out, steps)
 	for i := range out {
 		out[i].EventNotifyURL = httputil.RedactURLForLog(out[i].EventNotifyURL)

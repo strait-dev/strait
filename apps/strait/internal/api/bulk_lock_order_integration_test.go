@@ -20,14 +20,14 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
-	"strait/internal/workflow"
 )
 
-// newLockOrderAPI is an API under the application role with a workflow engine and
+// newLockOrderAPI is an API under the application role with a pipeline engine and
 // the limits of limitsJSON.
 func newLockOrderAPI(t *testing.T, limitsJSON string) appRoleAPI {
 	t.Helper()
@@ -53,14 +53,14 @@ func newLockOrderAPI(t *testing.T, limitsJSON string) appRoleAPI {
 	scoped := store.NewScopedPool(pool, pool, false)
 	st := store.NewWithContextRouting(scoped)
 	runQueue := newTriggerLimitPgQueQueue(t, db)
-	engine := workflow.NewWorkflowEngine(st, runQueue, slog.Default())
+	engine := pipelines.NewPipelineEngine(st, runQueue, slog.Default())
 	srv := NewServer(ServerDeps{
 		Config:           &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:            st,
 		Queue:            runQueue,
 		TxPool:           scoped,
-		WorkflowEngine:   engine,
-		WorkflowCallback: workflow.NewStepCallback(st, engine, slog.Default()),
+		PipelineEngine:   engine,
+		PipelineCallback: pipelines.NewStepCallback(st, engine, slog.Default()),
 		ResourceLimit:    svc,
 	})
 	closeOnCleanup(t, srv)
@@ -262,7 +262,7 @@ func TestBatchCreateTakesItsLimitLocksBeforeItsFirstJob(t *testing.T) {
 	})
 }
 
-func TestBulkWorkflowReplaysTakeEveryRunLimitInOneOrder(t *testing.T) {
+func TestBulkPipelineReplaysTakeEveryRunLimitInOneOrder(t *testing.T) {
 	ctx := context.Background()
 	api := newLockOrderAPI(t, `{}`)
 	projectID := testutil.ID("wf-replay-order")
@@ -272,28 +272,28 @@ func TestBulkWorkflowReplaysTakeEveryRunLimitInOneOrder(t *testing.T) {
 
 	create := func(t *testing.T, slug, step string) string {
 		t.Helper()
-		rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 			`","name":"`+slug+`","slug":"`+slug+`","max_concurrent_runs":50,"steps":[`+step+`]}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		return jsonField(t, rec.Body.String(), "id")
 	}
-	trigger := func(workflowID string) func() *httptest.ResponseRecorder {
+	trigger := func(pipelineID string) func() *httptest.ResponseRecorder {
 		return func() *httptest.ResponseRecorder {
-			return api.internal(http.MethodPost, "/v1/workflows/"+workflowID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+			return api.internal(http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
 		}
 	}
-	canceledRun := func(t *testing.T, workflowID string) string {
+	canceledRun := func(t *testing.T, pipelineID string) string {
 		t.Helper()
-		rec := trigger(workflowID)()
+		rec := trigger(pipelineID)()
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 		runID := jsonField(t, rec.Body.String(), "id")
-		rec = api.internal(http.MethodDelete, "/v1/workflow-runs/"+runID, projectID, "")
+		rec = api.internal(http.MethodDelete, "/v1/pipeline-runs/"+runID, projectID, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		return runID
 	}
 	replay := func(t *testing.T, ids ...string) func() *httptest.ResponseRecorder {
 		t.Helper()
-		return api.sendJSON(t, "/v1/workflow-runs/bulk-replay", projectID, map[string][]string{"workflow_run_ids": ids})
+		return api.sendJSON(t, "/v1/pipeline-runs/bulk-replay", projectID, map[string][]string{"pipeline_run_ids": ids})
 	}
 	replayed := func(t *testing.T, rec *httptest.ResponseRecorder, n int) {
 		t.Helper()
@@ -307,11 +307,11 @@ func TestBulkWorkflowReplaysTakeEveryRunLimitInOneOrder(t *testing.T) {
 	// older than the parent that names it.
 	child := create(t, "order-child", jobStep)
 	other := create(t, "order-other", jobStep)
-	parent := create(t, "order-parent", `{"step_ref":"sub","step_type":"sub_workflow","sub_workflow_id":"`+child+`"}`)
+	parent := create(t, "order-parent", `{"step_ref":"sub","step_type":"sub_pipeline","sub_pipeline_id":"`+child+`"}`)
 	childRun, otherRun, parentRun := canceledRun(t, child), canceledRun(t, other), canceledRun(t, parent)
 
-	t.Run("DUR-348 replays do not deadlock on the run limit of a sub-workflow", func(t *testing.T) {
-		api.slowWrite(t, "AFTER INSERT", "workflow_runs", "NEW.workflow_id = '"+other+"'", holdFor)
+	t.Run("DUR-348 replays do not deadlock on the run limit of a sub-pipeline", func(t *testing.T) {
+		api.slowWrite(t, "AFTER INSERT", "runs", "NEW.kind = 'pipeline' AND NEW.definition_id = '"+other+"'", holdFor)
 
 		one, two := api.overlap(t, replay(t, otherRun, parentRun), replay(t, childRun, otherRun))
 
@@ -320,7 +320,7 @@ func TestBulkWorkflowReplaysTakeEveryRunLimitInOneOrder(t *testing.T) {
 	})
 
 	t.Run("DUR-349 a replay and a start of the parent take parent and child in one order", func(t *testing.T) {
-		api.slowWrite(t, "AFTER INSERT", "workflow_runs", "NEW.workflow_id = '"+parent+"'", holdFor)
+		api.slowWrite(t, "AFTER INSERT", "runs", "NEW.kind = 'pipeline' AND NEW.definition_id = '"+parent+"'", holdFor)
 
 		one, two := api.overlap(t, trigger(parent), replay(t, childRun, parentRun))
 

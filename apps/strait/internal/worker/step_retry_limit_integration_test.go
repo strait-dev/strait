@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
-	"strait/internal/workflow"
 )
 
 // The job allows three attempts. A step's retry_max_attempts replaces that for
@@ -38,7 +38,7 @@ func TestPIPE097_StepRetryMaxAttempts(t *testing.T) {
 		ID: projectID, OrgID: testutil.ID("org-step-retries"), Name: "step retries",
 	}))
 	exec, q := newExecutor(t, env, srv.URL, 4, srv.Client())
-	engine := workflow.NewWorkflowEngine(st, q, slog.New(slog.DiscardHandler))
+	engine := pipelines.NewPipelineEngine(st, q, slog.New(slog.DiscardHandler))
 
 	// startAt triggers a one step pipeline and puts its run at attempt. Each has
 	// a job and endpoint of its own, so no circuit breaker holds one back.
@@ -46,18 +46,17 @@ func TestPIPE097_StepRetryMaxAttempts(t *testing.T) {
 		t.Helper()
 		job := mustCreateJob(t, ctx, st, projectID, srv.URL+"/"+newID())
 		require.Equal(t, 3, job.MaxAttempts)
-		wf := testutil.MustCreateWorkflow(t, ctx, st, &testutil.WorkflowOpts{ProjectID: &projectID})
-		require.NoError(t, st.CreateWorkflowStep(ctx, &domain.WorkflowStep{
-			WorkflowID: wf.ID, JobID: job.ID, StepRef: "only", StepType: domain.WorkflowStepTypeJob,
+		wf := testutil.MustCreatePipeline(t, ctx, st, &testutil.PipelineOpts{ProjectID: &projectID})
+		require.NoError(t, testutil.AddPipelineStep(ctx, st, &domain.PipelineStep{
+			PipelineID: wf.ID, JobID: job.ID, StepRef: "only", StepType: domain.PipelineStepTypeJob,
 			RetryMaxAttempts: retryMaxAttempts, RetryBackoff: domain.RetryBackoffFixed, RetryInitialDelaySecs: 3600,
 		}))
-		require.NoError(t, st.CreateWorkflowVersionSnapshot(ctx, wf.ID, wf.Version))
-		wfRun, err := engine.TriggerWorkflow(ctx, wf.ID, projectID, nil, domain.TriggerManual, nil, nil)
+		wfRun, err := engine.TriggerPipeline(ctx, wf.ID, projectID, nil, domain.TriggerManual, nil, nil)
 		require.NoError(t, err)
 		var runID string
 		require.NoError(t, env.DB.Pool.QueryRow(ctx, `
-			UPDATE runs r SET attempt = $2 FROM workflow_step_runs s
-			WHERE s.workflow_run_id = $1 AND r.workflow_step_run_id = s.id
+			UPDATE runs r SET attempt = $2 FROM pipeline_step_runs s
+			WHERE s.pipeline_run_id = $1 AND r.pipeline_step_run_id = s.id
 			RETURNING r.id::text`, wfRun.ID, attempt).Scan(&runID))
 		return runID
 	}

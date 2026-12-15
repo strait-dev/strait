@@ -27,16 +27,28 @@ type InvalidReason string
 const (
 	ReasonJobDisabled InvalidReason = "job_disabled"
 	ReasonJobPaused   InvalidReason = "job_paused"
+	// ReasonPayloadTooLarge means the payload is over domain.MaxValueSize.
+	ReasonPayloadTooLarge InvalidReason = "payload_too_large"
 )
 
 // InvalidTriggerError is an ErrInvalidTrigger with its reason.
 type InvalidTriggerError struct {
 	Reason InvalidReason
+	// Err says more, when there is more to say.
+	Err error
 }
 
 func (e *InvalidTriggerError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("%s: %s: %v", ErrInvalidTrigger, e.Reason, e.Err)
+	}
 	return fmt.Sprintf("%s: %s", ErrInvalidTrigger, e.Reason)
 }
 
-// Unwrap lets errors.Is find ErrInvalidTrigger.
-func (e *InvalidTriggerError) Unwrap() error { return ErrInvalidTrigger }
+// Unwrap lets errors.Is find ErrInvalidTrigger, and the cause when there is one.
+func (e *InvalidTriggerError) Unwrap() []error {
+	if e.Err != nil {
+		return []error{ErrInvalidTrigger, e.Err}
+	}
+	return []error{ErrInvalidTrigger}
+}

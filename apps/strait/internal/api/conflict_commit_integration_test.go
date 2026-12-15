@@ -176,14 +176,14 @@ func TestUniqueViolationKeepsRequestTransactionUsable(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, code, resp)
 	})
 
-	t.Run("REST-199 a second workflow canary conflicts", func(t *testing.T) {
-		code, resp := post("/v1/workflows", `{"project_id":"`+projectID+`","name":"canary wf","slug":"canary-wf"}`)
+	t.Run("REST-199 a second pipeline canary conflicts", func(t *testing.T) {
+		code, resp := post("/v1/pipelines", `{"project_id":"`+projectID+`","name":"canary wf","slug":"canary-wf"}`)
 		require.Equal(t, http.StatusCreated, code, resp)
-		workflowID := jsonField(t, resp, "id")
-		rec := api.internal(http.MethodPatch, "/v1/workflows/"+workflowID, projectID, `{"name":"canary wf v2"}`)
+		pipelineID := jsonField(t, resp, "id")
+		rec := api.internal(http.MethodPatch, "/v1/pipelines/"+pipelineID, projectID, `{"name":"canary wf v2"}`)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-		body := `{"workflow_id":"` + workflowID + `","source_version":1,"target_version":2,"traffic_pct":10}`
+		body := `{"pipeline_id":"` + pipelineID + `","source_version":1,"target_version":2,"traffic_pct":10}`
 		code, resp = post("/v1/canary-deployments", body)
 		require.Equal(t, http.StatusCreated, code, resp)
 

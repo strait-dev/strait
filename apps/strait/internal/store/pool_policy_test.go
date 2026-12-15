@@ -135,7 +135,7 @@ var databaseOpenerAllowed = map[string]string{
 	"internal/queue/notify.go":                    "dedicated LISTEN connection: no transactions and no long statements",
 	"internal/store/event_outbox_listener.go":     "dedicated LISTEN and leader-lock session: one-row statements, and its fence wait ends with the relay pass, which runs under the pool timeouts",
 	"internal/store/timers.go":                    "dedicated LISTEN and leader-lock session of the timer leader: one-row statements only",
-	"internal/store/workflow_job_dependencies.go": "dedicated LISTEN session for new job dependencies: no statements but LISTEN and ping",
+	"internal/store/pipeline_job_dependencies.go": "dedicated LISTEN session for new job dependencies: no statements but LISTEN and ping",
 	"internal/crash/":                             "crash harness",
 	"internal/loadtest/":                          "load test harness",
 	"internal/testutil/":                          "test database setup",

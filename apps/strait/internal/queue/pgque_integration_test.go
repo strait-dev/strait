@@ -544,17 +544,17 @@ func TestPgQue_RequeuePausedJobRuns(t *testing.T) {
 		q := mustPgQueQueue(t)
 
 		projectID := testutil.ID("project-pgque-paused-requeue")
-		wf := testutil.MustCreateWorkflow(t, ctx, st, &testutil.WorkflowOpts{ProjectID: &projectID})
+		wf := testutil.MustCreatePipeline(t, ctx, st, &testutil.PipelineOpts{ProjectID: &projectID})
 		stepJob := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
-		step := testutil.MustCreateWorkflowStep(t, ctx, st, wf.ID, &testutil.WorkflowStepOpts{JobID: &stepJob.ID})
-		wfRun := testutil.MustCreateWorkflowRun(t, ctx, st, wf.ID, &testutil.WorkflowRunOpts{ProjectID: &projectID})
+		step := testutil.MustCreatePipelineStep(t, ctx, st, wf.ID, &testutil.PipelineStepOpts{JobID: &stepJob.ID})
+		wfRun := testutil.MustCreatePipelineRun(t, ctx, st, wf.ID, &testutil.PipelineRunOpts{ProjectID: &projectID})
 
 		run := &domain.JobRun{
 			ID: newID(), JobID: stepJob.ID, ProjectID: projectID, Status: domain.RunStatePaused,
-			Attempt: 1, Priority: 5, TriggeredBy: domain.TriggerWorkflow,
+			Attempt: 1, Priority: 5, TriggeredBy: domain.TriggerPipeline,
 		}
 		require.NoError(t, st.CreateRun(ctx, run))
-		testutil.MustCreateWorkflowStepRun(t, ctx, st, wfRun.ID, step.ID, &testutil.WorkflowStepRunOpts{JobRunID: &run.ID})
+		testutil.MustCreatePipelineStepRun(t, ctx, st, wfRun.ID, step.ID, &testutil.PipelineStepRunOpts{JobRunID: &run.ID})
 		_, before := pgQueRunState(t, ctx, run.ID)
 
 		requeued, err := q.RequeuePausedJobRuns(ctx, wfRun.ID)

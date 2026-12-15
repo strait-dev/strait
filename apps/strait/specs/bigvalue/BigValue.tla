@@ -1,0 +1,229 @@
+------------------------------ MODULE BigValue ------------------------------
+\* Values in object storage, from the reservation to the delete: the upload, the
+\* transaction of each owner that takes a value, the delete of an owner, and
+\* sweeps that overlap.
+\*
+\* "row" is the state column of the big_values row. "due" says sweep_after has
+\* passed. "flight" says that object storage can still take the upload, which ends
+\* at upload_ends_at. "refs" are the rows of big_value_refs. A kill, a pause or a
+\* lost answer can come between any two steps.
+
+EXTENDS Naturals
+
+CONSTANTS
+  Values,           \* uploads, each with a row of its own
+  Owners,           \* the runs, steps and events that can take a value
+  Sweepers,         \* the processes that sweep
+  Crashes,          \* how many processes may die
+  \* The rules. Each Broken configuration turns one off.
+  ReserveFirst,     \* a row exists before the first byte is sent
+  ObjectFirst,      \* the row says stored only after the object is stored
+  OwnKey,           \* each upload has a key of its own; FALSE: the key is the one of the step
+  TakeChecks,       \* an owner takes only a value in state stored or used
+  CountOwners,      \* a sweep looks for owners of the value
+  CountUnderLock,   \* it looks after it has the lock of the row, in a statement of its own
+  WaitForUpload,    \* no value is due while object storage can still take its upload
+  NoTag,            \* object storage deletes nothing on its own
+  SweepsRun         \* a sweep runs again and again
+
+None == 0
+
+VARIABLES
+  row,      \* value -> "none", "uploading", "stored", "used", "deleting" or "gone"
+  due,      \* value -> sweep_after has passed
+  object,   \* key -> None, or the value whose bytes it holds
+  flight,   \* value -> its upload can still reach storage, for the first time or again
+  put,      \* value -> "idle", "sending", "done" or "dead"
+  landed,   \* values whose bytes reached storage, so the uploader can hear of it
+  got,      \* values whose uploader holds the reference
+  refs,     \* owner -> the value it refers to, or None
+  owner,    \* owner -> "new", "here" or "deleted"
+  sweep,    \* sweeper -> [at, value, free]; free: the value had no owner when it was read
+  crashes
+
+vars == <<row, due, object, flight, put, landed, got, refs, owner, sweep, crashes>>
+upload == <<flight, put, landed, got>>
+people == <<refs, owner>>
+
+Key(v) == IF OwnKey THEN v ELSE 1
+Free(v) == \A o \in Owners : refs[o] # v
+Idle == [at |-> "idle", value |-> None, free |-> FALSE]
+
+Init ==
+  /\ row = [v \in Values |-> "none"]
+  /\ due = [v \in Values |-> FALSE]
+  /\ object = [k \in Values |-> None]
+  /\ flight = [v \in Values |-> FALSE]
+  /\ put = [v \in Values |-> "idle"]
+  /\ landed = {}
+  /\ got = {}
+  /\ refs = [o \in Owners |-> None]
+  /\ owner = [o \in Owners |-> "new"]
+  /\ sweep = [s \in Sweepers |-> Idle]
+  /\ crashes = 0
+
+\* Values.reserve: the row is committed before the first byte is sent.
+Reserve(v) ==
+  /\ put[v] = "idle"
+  /\ row' = [row EXCEPT ![v] = IF ReserveFirst THEN "uploading" ELSE "none"]
+  /\ flight' = [flight EXCEPT ![v] = TRUE]
+  /\ put' = [put EXCEPT ![v] = "sending"]
+  /\ UNCHANGED <<due, object, landed, got, people, sweep, crashes>>
+
+\* Object storage stores the bytes, also when the process that sent them is dead,
+\* and perhaps once more later.
+Land(v) ==
+  /\ flight[v]
+  /\ object' = [object EXCEPT ![Key(v)] = v]
+  /\ landed' = landed \cup {v}
+  /\ UNCHANGED <<row, due, flight, put, got, people, sweep, crashes>>
+
+\* upload_ends_at passes.
+UploadEnds(v) ==
+  /\ flight[v]
+  /\ flight' = [flight EXCEPT ![v] = FALSE]
+  /\ UNCHANGED <<row, due, object, put, landed, got, people, sweep, crashes>>
+
+\* The process dies, or loses the answer. Its bytes may still arrive.
+PutCrash(v) ==
+  /\ put[v] = "sending"
+  /\ crashes < Crashes
+  /\ crashes' = crashes + 1
+  /\ put' = [put EXCEPT ![v] = "dead"]
+  /\ UNCHANGED <<row, due, object, flight, landed, got, people, sweep>>
+
+\* Values.markStored. It changes nothing when a sweep took the reservation of a
+\* process that stood still for longer than the grace.
+MarkStored(v) ==
+  /\ put[v] = "sending"
+  /\ ObjectFirst => v \in landed
+  /\ put' = [put EXCEPT ![v] = "done"]
+  /\ IF row[v] = "uploading" \/ ~ReserveFirst
+     THEN /\ row' = [row EXCEPT ![v] = "stored"]
+          /\ due' = [due EXCEPT ![v] = FALSE]
+          /\ got' = got \cup {v}
+     ELSE UNCHANGED <<row, due, got>>
+  /\ UNCHANGED <<object, flight, landed, people, sweep, crashes>>
+
+\* store.TakeBigValues in the transaction that writes the owner. The lock of the
+\* row is held until that transaction commits, so it is one step here. The
+\* reference comes from the uploader or from another owner.
+Take(o, v) ==
+  /\ owner[o] = "new"
+  /\ v \in got \/ ~Free(v)
+  /\ row[v] \in {"stored", "used"} \/ ~TakeChecks
+  /\ refs' = [refs EXCEPT ![o] = v]
+  /\ owner' = [owner EXCEPT ![o] = "here"]
+  /\ row' = [row EXCEPT ![v] = IF @ \in {"stored", "used"} THEN "used" ELSE @]
+  /\ due' = [due EXCEPT ![v] = IF row[v] \in {"stored", "used"} THEN FALSE ELSE @]
+  /\ UNCHANGED <<object, upload, sweep, crashes>>
+
+\* The statement that deletes the owner drops its reference and asks for a sweep.
+\* sweep_after is now, or upload_ends_at when that is later: Lapse is either.
+DeleteOwner(o) ==
+  /\ owner[o] = "here"
+  /\ owner' = [owner EXCEPT ![o] = "deleted"]
+  /\ refs' = [refs EXCEPT ![o] = None]
+  /\ row' = [row EXCEPT ![refs[o]] = IF @ = "used" THEN "stored" ELSE @]
+  /\ UNCHANGED <<due, object, upload, sweep, crashes>>
+
+\* sweep_after passes: the grace of a value without an owner, or a sweep's lease.
+Lapse(v) ==
+  /\ row[v] \in {"uploading", "stored", "deleting"}
+  /\ ~due[v]
+  /\ WaitForUpload => ~flight[v]
+  /\ due' = [due EXCEPT ![v] = TRUE]
+  /\ UNCHANGED <<row, object, upload, people, sweep, crashes>>
+
+\* Values.claim reads due rows without a lock.
+SweepRead(s, v) ==
+  /\ sweep[s].at = "idle"
+  /\ due[v]
+  /\ row[v] \notin {"none", "gone"}
+  /\ sweep' = [sweep EXCEPT ![s] = [at |-> "read", value |-> v, free |-> Free(v)]]
+  /\ UNCHANGED <<row, due, object, upload, people, crashes>>
+
+\* It locks them, checks again that they are due, looks for owners, and commits.
+SweepClaim(s) ==
+  /\ sweep[s].at = "read"
+  /\ LET v == sweep[s].value
+         free == ~CountOwners \/ (IF CountUnderLock THEN Free(v) ELSE sweep[s].free)
+     IN IF (due[v] \/ ~CountUnderLock) /\ row[v] # "gone"
+        THEN /\ row' = [row EXCEPT ![v] = IF free THEN "deleting" ELSE "used"]
+             /\ due' = [due EXCEPT ![v] = FALSE]
+             /\ sweep' = [sweep EXCEPT ![s] = IF free THEN [@ EXCEPT !.at = "claimed"] ELSE Idle]
+        ELSE /\ sweep' = [sweep EXCEPT ![s] = Idle]
+             /\ UNCHANGED <<row, due>>
+  /\ UNCHANGED <<object, upload, people, crashes>>
+
+\* Objects.Delete, which succeeds when there is no object.
+SweepRemove(s) ==
+  /\ sweep[s].at = "claimed"
+  /\ object' = [object EXCEPT ![Key(sweep[s].value)] = None]
+  /\ sweep' = [sweep EXCEPT ![s] = [@ EXCEPT !.at = "removed"]]
+  /\ UNCHANGED <<row, due, upload, people, crashes>>
+
+\* Values.forget deletes the row. A sweep that stood still past its lease finds
+\* the row gone, or removes what another sweep would remove.
+SweepForget(s) ==
+  /\ sweep[s].at = "removed"
+  /\ LET v == sweep[s].value
+     IN /\ row' = [row EXCEPT ![v] = IF @ = "deleting" THEN "gone" ELSE @]
+        /\ due' = [due EXCEPT ![v] = IF row'[v] = "gone" THEN FALSE ELSE @]
+  /\ sweep' = [sweep EXCEPT ![s] = Idle]
+  /\ UNCHANGED <<object, upload, people, crashes>>
+
+\* The sweep dies, or object storage refuses the delete.
+SweepCrash(s) ==
+  /\ sweep[s].at # "idle"
+  /\ crashes < Crashes
+  /\ crashes' = crashes + 1
+  /\ sweep' = [sweep EXCEPT ![s] = Idle]
+  /\ UNCHANGED <<row, due, object, upload, people>>
+
+\* A lifecycle rule of the bucket deletes the object some time after its upload.
+TagDeletes(v) ==
+  /\ ~NoTag
+  /\ object[v] # None
+  /\ object' = [object EXCEPT ![v] = None]
+  /\ UNCHANGED <<row, due, upload, people, sweep, crashes>>
+
+SweepStep(s) ==
+  (\E v \in Values : SweepRead(s, v)) \/ SweepClaim(s) \/ SweepRemove(s) \/ SweepForget(s)
+
+Next ==
+  \/ \E v \in Values :
+       \/ Reserve(v) \/ Land(v) \/ UploadEnds(v) \/ PutCrash(v) \/ MarkStored(v) \/ Lapse(v) \/ TagDeletes(v)
+       \/ \E o \in Owners : Take(o, v)
+  \/ \E o \in Owners : DeleteOwner(o)
+  \/ \E s \in Sweepers : SweepStep(s) \/ SweepCrash(s)
+
+Spec ==
+  /\ Init
+  /\ [][Next]_vars
+  /\ \A v \in Values : WF_vars(UploadEnds(v)) /\ WF_vars(Lapse(v))
+  /\ SweepsRun => \A s \in Sweepers : WF_vars(SweepStep(s))
+
+TypeOK ==
+  /\ row \in [Values -> {"none", "uploading", "stored", "used", "deleting", "gone"}]
+  /\ object \in [Values -> Values \cup {None}]
+  /\ put \in [Values -> {"idle", "sending", "done", "dead"}]
+  /\ refs \in [Owners -> Values \cup {None}]
+  /\ owner \in [Owners -> {"new", "here", "deleted"}]
+  /\ crashes \in 0..Crashes
+
+\* An owner refers to a value that is there, holds its bytes, and stays there.
+ReferenceHasItsObject ==
+  \A o \in Owners : refs[o] # None =>
+    /\ object[Key(refs[o])] = refs[o]
+    /\ row[refs[o]] \in {"stored", "used"}
+
+\* A value that can be read has its object.
+ReadableHasItsObject == \A v \in Values : row[v] \in {"stored", "used"} => object[Key(v)] = v
+
+\* Every object that exists has a row, so a sweep can find it without a listing.
+EveryObjectIsKnown == \A k \in Values : object[k] # None => row[object[k]] \notin {"none", "gone"}
+
+\* In the end an object exists only while an owner refers to it.
+NoOrphanForEver == <>[](\A k \in Values : object[k] # None => \E o \in Owners : refs[o] = object[k])
+=============================================================================

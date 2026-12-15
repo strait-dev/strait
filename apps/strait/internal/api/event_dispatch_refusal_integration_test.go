@@ -19,14 +19,14 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/workflow"
 )
 
 // newDispatchAPI is the API as a deployment runs event dispatch: the application
 // role under row level security, one request transaction per mutating request
-// and a workflow engine.
+// and a pipeline engine.
 func newDispatchAPI(t *testing.T) appRoleAPI {
 	t.Helper()
 	ctx := context.Background()
@@ -46,14 +46,14 @@ func newDispatchAPI(t *testing.T) appRoleAPI {
 	scoped := store.NewScopedPool(pool, pool, false)
 	st := store.NewWithContextRouting(scoped)
 	runQueue := newTriggerLimitPgQueQueue(t, db)
-	engine := workflow.NewWorkflowEngine(st, runQueue, slog.Default())
+	engine := pipelines.NewPipelineEngine(st, runQueue, slog.Default())
 	srv := NewServer(ServerDeps{
 		Config:           &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
 		Store:            st,
 		Queue:            runQueue,
 		TxPool:           scoped,
-		WorkflowEngine:   engine,
-		WorkflowCallback: workflow.NewStepCallback(st, engine, slog.Default()),
+		PipelineEngine:   engine,
+		PipelineCallback: pipelines.NewStepCallback(st, engine, slog.Default()),
 	})
 	closeOnCleanup(t, srv)
 
@@ -145,29 +145,20 @@ func TestEventDispatchKeepsTheEventWhenTheDatabaseRefusesATarget(t *testing.T) {
 		})
 	}
 
-	t.Run("TRIG-096 a second run waiting on a taken event key", func(t *testing.T) {
-		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
-		rec := api.internal(http.MethodPost, "/v1/workflows", projectID, `{"project_id":"`+projectID+
+	t.Run("TRIG-096 a second run waiting on a taken event key starts like the first", func(t *testing.T) {
+		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
 			`","name":"waiter","slug":"waiter","steps":[{"step_ref":"wait","step_type":"wait_for_event","event_key":"order-paid"}]}`)
 		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-		workflowID := jsonField(t, rec.Body.String(), "id")
-		api.subscribedSource(t, projectID, "orders",
-			domain.EventSubscription{TargetType: "workflow", TargetID: workflowID}, jobTarget(job.ID))
-		workflowRuns := func() int {
-			return api.count(t, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, workflowID)
+		pipelineID := jsonField(t, rec.Body.String(), "id")
+		api.subscribedSource(t, projectID, "orders", domain.EventSubscription{TargetType: "pipeline", TargetID: pipelineID})
+
+		for _, order := range []string{"order-1", "order-2"} {
+			status, response := api.dispatch(t, projectID, delivery("orders", order))
+			require.Equal(t, http.StatusOK, status)
+			require.Equal(t, 1, response.Dispatched)
 		}
 
-		status, response := api.dispatch(t, projectID, delivery("orders", "order-1"))
-		require.Equal(t, http.StatusOK, status)
-		require.Equal(t, 2, response.Dispatched)
-
-		status, response = api.dispatch(t, projectID, delivery("orders", "order-2"))
-
-		require.Equal(t, http.StatusServiceUnavailable, status)
-		assert.Equal(t, 1, response.Dispatched)
-		assert.Equal(t, 2, runsOf(t, job.ID))
-		assert.Equal(t, 1, workflowRuns(), "the refused workflow run leaves nothing")
-		assert.Equal(t, 1, events(t, "order-2"))
+		assert.Equal(t, 2, api.count(t, `SELECT count(*) FROM run_waits WHERE project_id = $1 AND event_key = 'order-paid' AND status = 'waiting'`, projectID))
 	})
 
 	t.Run("TRIG-097 an event whose every target the database refused", func(t *testing.T) {

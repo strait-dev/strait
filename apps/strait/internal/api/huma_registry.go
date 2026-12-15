@@ -11,8 +11,11 @@ import (
 
 // The OpenAPI tags that group the operations.
 const (
+	pathPipelineDraft = "/v1/pipelines/{pipelineID}/draft"
+
 	tagAnalytics         = "Analytics"
 	tagAPIKeys           = "API Keys"
+	tagApprovals         = "Approvals"
 	tagCanaryDeployments = "Canary Deployments"
 	tagDeployments       = "Deployments"
 	tagEnvironments      = "Environments"
@@ -23,9 +26,9 @@ const (
 	tagOrganizations     = "Organizations"
 	tagProjects          = "Projects"
 	tagWebhooks          = "Webhooks"
-	tagWorkflowRuns      = "Workflow Runs"
-	tagWorkflows         = "Workflows"
-	tagWorkflowSteps     = "Workflow Steps"
+	tagPipelineRuns      = "Pipeline Runs"
+	tagPipelines         = "Pipelines"
+	tagPipelineSteps     = "Pipeline Steps"
 )
 
 // registerAllTypedOps registers Huma OpenAPI operations for all TypedHandler
@@ -267,14 +270,14 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "trigger-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/trigger",
-		Summary: "Trigger a job", Description: "Triggers immediate execution of a job.",
-		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Summary: "Trigger a job", Description: "Triggers immediate execution of a job. With object storage, a payload over 256 KB and up to 10 MB is stored as a large value and the run holds payload_ref; a larger one answers 413.",
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 413, 429, 500, 503},
 	}, s.handleTriggerJob)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-trigger-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/trigger/bulk",
-		Summary: "Bulk trigger a job", Description: "Triggers multiple executions of a job with different payloads.",
-		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Summary: "Bulk trigger a job", Description: "Triggers multiple executions of a job with different payloads. With object storage, each payload over 256 KB is stored as a large value. The whole request keeps the size limit of every request, 1 MB by default.",
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 413, 429, 500, 503},
 	}, s.handleBulkTriggerJob)
 
 	RegisterTypedOp(api, OpMeta{
@@ -902,7 +905,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-approval-stats", Method: http.MethodGet, Path: "/v1/analytics/approvals",
-		Summary: "Get approval statistics", Description: "Returns statistics about workflow approval steps including wait times.",
+		Summary: "Get approval statistics", Description: "Returns statistics about pipeline approval steps including wait times.",
 		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleGetApprovalStats)
 
@@ -998,22 +1001,22 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleTagCost)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-completion-rates", Method: http.MethodGet, Path: "/v1/analytics/workflows/completion-rates",
-		Summary: "Get workflow completion rates", Description: "Returns completion and success rates for workflows.",
+		ID: "get-pipeline-completion-rates", Method: http.MethodGet, Path: "/v1/analytics/pipelines/completion-rates",
+		Summary: "Get pipeline completion rates", Description: "Returns completion and success rates for pipelines.",
 		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleWorkflowCompletionRates)
+	}, s.handlePipelineCompletionRates)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-analytics-summary", Method: http.MethodGet, Path: "/v1/analytics/workflows/summary",
-		Summary: "Get workflow analytics summary", Description: "Returns aggregate analytics across all workflows.",
+		ID: "get-pipeline-analytics-summary", Method: http.MethodGet, Path: "/v1/analytics/pipelines/summary",
+		Summary: "Get pipeline analytics summary", Description: "Returns aggregate analytics across all pipelines.",
 		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleWorkflowAnalyticsSummary)
+	}, s.handlePipelineAnalyticsSummary)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-step-durations", Method: http.MethodGet, Path: "/v1/analytics/workflows/{workflowID}/step-durations",
-		Summary: "Get workflow step durations", Description: "Returns average and percentile duration metrics for each step in a workflow.",
+		ID: "get-pipeline-step-durations", Method: http.MethodGet, Path: "/v1/analytics/pipelines/{pipelineID}/step-durations",
+		Summary: "Get pipeline step durations", Description: "Returns average and percentile duration metrics for each step in a pipeline.",
 		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleWorkflowStepDurations)
+	}, s.handlePipelineStepDurations)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-webhook-delivery-stats", Method: http.MethodGet, Path: "/v1/analytics/webhooks/delivery-stats",
@@ -1184,10 +1187,10 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	}, s.handleExportRuns)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "export-workflows", Method: http.MethodGet, Path: "/v1/export/workflows",
-		Summary: "Export workflows", Description: "Streams all workflow definitions for the current project as JSON or NDJSON.",
+		ID: "export-pipelines", Method: http.MethodGet, Path: "/v1/export/pipelines",
+		Summary: "Export pipelines", Description: "Streams all pipeline definitions for the current project as JSON or NDJSON.",
 		Tags: []string{tagExport}, Security: bearerSecurity, Errors: []int{400, 401, 500},
-	}, s.handleExportWorkflows)
+	}, s.handleExportPipelines)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "verify-audit-chain", Method: http.MethodGet, Path: "/v1/audit-events/verify",
@@ -1280,132 +1283,198 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteTagPolicy)
 
-	// -- Workflow Policies --
+	// -- Pipeline Policies --
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-policy", Method: http.MethodGet, Path: "/v1/workflow-policies/{projectID}",
-		Summary: "Get workflow policy", Description: "Returns the workflow execution policy for a project.",
-		Tags: []string{"Workflow Policies"}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
-	}, s.handleGetWorkflowPolicy)
+		ID: "get-pipeline-policy", Method: http.MethodGet, Path: "/v1/pipeline-policies/{projectID}",
+		Summary: "Get pipeline policy", Description: "Returns the pipeline execution policy for a project.",
+		Tags: []string{"Pipeline Policies"}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleGetPipelinePolicy)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "upsert-workflow-policy", Method: http.MethodPut, Path: "/v1/workflow-policies/{projectID}",
-		Summary: "Create or update workflow policy", Description: "Creates or updates the workflow execution policy for a project.",
-		Tags: []string{"Workflow Policies"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
-	}, s.handleUpsertWorkflowPolicy)
+		ID: "upsert-pipeline-policy", Method: http.MethodPut, Path: "/v1/pipeline-policies/{projectID}",
+		Summary: "Create or update pipeline policy", Description: "Creates or updates the pipeline execution policy for a project.",
+		Tags: []string{"Pipeline Policies"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleUpsertPipelinePolicy)
 
-	// -- Workflows --
+	// -- Pipelines --
 	RegisterTypedOp(api, OpMeta{
-		ID: "create-workflow", Method: http.MethodPost, Path: "/v1/workflows",
-		Summary: "Create a workflow", Description: "Creates a new workflow with step definitions and trigger configuration.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
-	}, s.handleCreateWorkflow)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "list-workflows", Method: http.MethodGet, Path: "/v1/workflows",
-		Summary: "List workflows", Description: "Returns a paginated list of workflows in the current project.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleListWorkflows)
+		ID: "create-pipeline", Method: http.MethodPost, Path: "/v1/pipelines",
+		Summary: "Create a pipeline", Description: "Creates a new pipeline with step definitions and trigger configuration.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+	}, s.handleCreatePipeline)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow", Method: http.MethodGet, Path: routeWorkflowsWorkflowID,
-		Summary: "Get a workflow", Description: "Returns details of a specific workflow including its step definitions.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleGetWorkflow)
+		ID: "list-pipelines", Method: http.MethodGet, Path: "/v1/pipelines",
+		Summary: "List pipelines", Description: "Returns a paginated list of pipelines in the current project.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleListPipelines)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-workflow", Method: http.MethodPatch, Path: routeWorkflowsWorkflowID,
-		Summary: "Update a workflow", Description: "Updates an existing workflow's configuration and step definitions. Set breaking_change to true to acknowledge a breaking update; an audit event is emitted when active runs exist on the previous version.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleUpdateWorkflow)
+		ID: "get-pipeline", Method: http.MethodGet, Path: routePipelinesPipelineID,
+		Summary: "Get a pipeline", Description: "Returns details of a specific pipeline including its step definitions.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleGetPipeline)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "delete-workflow", Method: http.MethodDelete, Path: routeWorkflowsWorkflowID,
-		Summary: "Delete a workflow", Description: "Permanently deletes a workflow and all its associated runs.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handleDeleteWorkflow)
+		ID: "update-pipeline", Method: http.MethodPatch, Path: routePipelinesPipelineID,
+		Summary: "Update a pipeline", Description: "Updates an existing pipeline's configuration and step definitions. Set breaking_change to true to acknowledge a breaking update; an audit event is emitted when active runs exist on the previous version.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleUpdatePipeline)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "dry-run-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/dry-run",
-		Summary: "Dry-run a workflow", Description: "Validates a workflow execution without creating actual runs.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handleDryRunWorkflow)
+		ID: "delete-pipeline", Method: http.MethodDelete, Path: routePipelinesPipelineID,
+		Summary: "Delete a pipeline", Description: "Permanently deletes a pipeline and all its associated runs.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+	}, s.handleDeletePipeline)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "plan-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/plan",
-		Summary: "Plan a workflow execution", Description: "Generates an execution plan showing which steps will run and in what order.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handleWorkflowPlan)
+		ID: "dry-run-pipeline", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/dry-run",
+		Summary: "Dry-run a pipeline", Description: "Validates a pipeline execution without creating actual runs.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+	}, s.handleDryRunPipeline)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "simulate-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/simulate",
-		Summary: "Simulate a workflow execution", Description: "Simulates a workflow run with mock data to preview step outcomes.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handleSimulateWorkflow)
+		ID: "plan-pipeline", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/plan",
+		Summary: "Plan a pipeline execution", Description: "Generates an execution plan showing which steps will run and in what order.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+	}, s.handlePipelinePlan)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-graph", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/graph",
-		Summary: "Get workflow graph", Description: "Returns the DAG representation of the workflow's step dependencies.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleWorkflowGraph)
+		ID: "simulate-pipeline", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/simulate",
+		Summary: "Simulate a pipeline execution", Description: "Plays a run of the pipeline in memory, with the rules of the engine: limits, conditions, failure policies and the undo. Nothing is stored or called. The mode failure_injection makes the named steps fail.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+	}, s.handleSimulatePipeline)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "trigger-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/trigger",
-		Summary: "Trigger a workflow", Description: "Triggers a new execution of the workflow. An API key scoped to one environment gets 404 unless every job the workflow can run is in that environment.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
-	}, s.handleTriggerWorkflow)
+		ID: "save-pipeline-simulation", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/simulations",
+		Summary: "Save a pipeline simulation", Description: "Simulates the pipeline and keeps the result for 30 days. The payload is not kept.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
+	}, s.handleSavePipelineSimulation)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "clone-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/clone",
-		Summary: "Clone a workflow", Description: "Creates a copy of an existing workflow with a new name.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handleCloneWorkflow)
+		ID: "get-pipeline-simulation", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/simulations/{simulationID}",
+		Summary: "Get a saved pipeline simulation", Description: "Returns a simulation saved in the last 30 days.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleGetPipelineSimulation)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "list-workflow-runs-by-workflow", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/runs",
-		Summary: "List runs for a workflow", Description: "Returns a paginated list of runs for a specific workflow.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleListWorkflowRuns)
+		ID: "share-pipeline-simulation", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/simulations/{simulationID}/share",
+		Summary: "Share a pipeline simulation", Description: "Returns a token that shows the simulation to signed-in callers of the project who may read pipelines. The token is shown once and replaces the one before it.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
+	}, s.handleSharePipelineSimulation)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "list-workflow-versions", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/versions",
-		Summary: "List workflow versions", Description: "Returns all versions of a workflow definition.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleListWorkflowVersions)
+		ID: "revoke-pipeline-simulation-share", Method: http.MethodDelete, Path: "/v1/pipelines/{pipelineID}/simulations/{simulationID}/share",
+		Summary: "Stop sharing a pipeline simulation", Description: "Ends the share at once. The saved simulation stays.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
+	}, s.handleRevokePipelineSimulationShare)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-version", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/versions/{versionID}",
-		Summary: "Get a workflow version", Description: "Returns details of a specific workflow version.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleGetWorkflowVersion)
+		ID: "get-shared-pipeline-simulation", Method: http.MethodPost, Path: "/v1/pipeline-simulations/shared",
+		Summary: "Get a shared pipeline simulation", Description: "Returns the steps and the order of a shared simulation, without injected errors, costs or job ids. A caller of another project gets 404. The token goes in the body, so that no log of paths holds it.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
+	}, s.handleGetSharedPipelineSimulation)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "list-workflow-version-steps", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/versions/{versionID}/steps",
-		Summary: "List workflow version steps", Description: "Returns the step definitions for a specific workflow version.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleListWorkflowVersionSteps)
+		ID: "run-pipeline-test-suite", Method: http.MethodPost, Path: "/v1/pipeline-test-suites/run",
+		Summary: "Run pipeline tests", Description: "Plays each test in memory, with the mocks as the answers of its steps, and checks how the run ends. Nothing is stored or called. At most 100 tests and 10 seconds. The answer is 200 when tests fail too: read passed.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 413, 429, 500},
+	}, s.handleRunPipelineTestSuite)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "diff-workflow-versions", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/versions/{fromVersionID}/diff/{toVersionID}",
-		Summary: "Diff workflow versions", Description: "Returns the differences between two workflow versions.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleWorkflowVersionDiff)
+		ID: "get-pipeline-graph", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/graph",
+		Summary: "Get pipeline graph", Description: "Returns the DAG representation of the pipeline's step dependencies.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+	}, s.handlePipelineGraph)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-version-impact", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/versions/{versionID}/impact",
-		Summary: "Get workflow version impact", Description: "Returns the impact analysis for a specific workflow version.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleWorkflowVersionImpact)
+		ID: "trigger-pipeline", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/trigger",
+		Summary: "Trigger a pipeline", Description: "Triggers a new execution of the pipeline. An API key scoped to one environment gets 404 unless every job the pipeline can run is in that environment.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
+	}, s.handleTriggerPipeline)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-active-versions", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/active-versions",
-		Summary: "Get active workflow versions", Description: "Returns the currently active versions for a workflow, including traffic splits.",
-		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		ID: "clone-pipeline", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/clone",
+		Summary: "Clone a pipeline", Description: "Creates a copy of an existing pipeline with a new name.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+	}, s.handleClonePipeline)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-pipeline-runs-by-pipeline", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/runs",
+		Summary: "List runs for a pipeline", Description: "Returns a paginated list of runs for a specific pipeline.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleListPipelineRuns)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-draft", Method: http.MethodGet, Path: pathPipelineDraft,
+		Summary: "Get the draft of a pipeline", Description: "Returns the edit of a pipeline that is not yet a version. Runs never read it.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleGetPipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "save-pipeline-draft", Method: http.MethodPut, Path: pathPipelineDraft,
+		Summary: "Save the draft of a pipeline", Description: "Replaces the draft. It may be incomplete: the checks of a definition come when it is published, and no version is made before that.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleSavePipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "delete-pipeline-draft", Method: http.MethodDelete, Path: pathPipelineDraft,
+		Summary: "Discard the draft of a pipeline", Description: "Removes the draft. The current version stays as it is.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleDeletePipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "validate-pipeline-draft", Method: http.MethodPost, Path: pathPipelineDraft + "/validate",
+		Summary: "Validate the draft of a pipeline", Description: "Runs the checks of a publish and answers what it would refuse. Nothing is changed.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleValidatePipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "publish-pipeline-draft", Method: http.MethodPost, Path: pathPipelineDraft + "/publish",
+		Summary: "Publish the draft of a pipeline", Description: "Makes the draft the next version of the pipeline and removes it, in one step. Answers 409 when the pipeline has a newer version than the one the draft was made from, or when the draft was changed or published meanwhile.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
+	}, s.handlePublishPipelineDraft)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-pipeline-versions", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/versions",
+		Summary: "List pipeline versions", Description: "Returns all versions of a pipeline definition.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleListPipelineVersions)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-version", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/versions/{versionID}",
+		Summary: "Get a pipeline version", Description: "Returns details of a specific pipeline version.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleGetPipelineVersion)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-pipeline-version-steps", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/versions/{versionID}/steps",
+		Summary: "List pipeline version steps", Description: "Returns the step definitions for a specific pipeline version.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+	}, s.handleListPipelineVersionSteps)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "diff-pipeline-versions", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID}",
+		Summary: "Diff pipeline versions", Description: "Returns the differences between two pipeline versions.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+	}, s.handlePipelineVersionDiff)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-version-impact", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/versions/{versionID}/impact",
+		Summary: "Get pipeline version impact", Description: "Returns the impact analysis for a specific pipeline version.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+	}, s.handlePipelineVersionImpact)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-active-versions", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/active-versions",
+		Summary: "Get active pipeline versions", Description: "Returns the currently active versions for a pipeline, including traffic splits.",
+		Tags: []string{tagPipelines}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleGetActiveVersions)
 
 	// -- Deployments --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-deployment", Method: http.MethodPost, Path: "/v1/deployments",
-		Summary: "Create a deployment version", Description: "Creates a new deployment version for a workflow.",
+		Summary: "Create a deployment version", Description: "Creates a new deployment version for a pipeline.",
 		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateDeploymentVersion)
 
@@ -1472,7 +1541,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "subscribe-to-event-source", Method: http.MethodPost, Path: "/v1/event-sources/{sourceID}/subscribe",
-		Summary: "Subscribe to an event source", Description: "Creates a subscription linking a job or workflow to an event source. An API key scoped to one environment gets 404 for a target that is not in that environment.",
+		Summary: "Subscribe to an event source", Description: "Creates a subscription linking a job or pipeline to an event source. An API key scoped to one environment gets 404 for a target that is not in that environment.",
 		Tags: []string{tagEventSources}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
 	}, s.handleSubscribeToEventSource)
 
@@ -1498,7 +1567,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Events --
 	RegisterTypedOp(api, OpMeta{
 		ID: "dispatch-event", Method: http.MethodPost, Path: "/v1/events/dispatch",
-		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and to the wait named by event_key. results says what each target did. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and workflows of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
+		Summary: "Dispatch an event", Description: "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500, 503},
 	}, s.handleDispatchEvent)
 	// A 503 for a failed target has the body of a 200, not of an error.
@@ -1531,200 +1600,271 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event-by-prefix", Method: http.MethodPost, Path: "/v1/events/prefix/{prefix}/send",
-		Summary: "Send event by prefix", Description: "Sends an event to all triggers matching the given key prefix.",
-		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 429, 500},
+		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached.",
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 429, 500},
 	}, s.handleSendEventByPrefix)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-event-trigger", Method: http.MethodGet, Path: "/v1/events/{eventKey}",
-		Summary: "Get an event trigger", Description: "Returns details of a specific event trigger by its key.",
+		Summary: "Get an event trigger", Description: "Returns the newest open wait on the key, or the newest that ended when none is open. trigger_id names one of the waits on the key.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetEventTrigger)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "cancel-event-trigger", Method: http.MethodDelete, Path: "/v1/events/{eventKey}",
-		Summary: "Cancel an event trigger", Description: "Cancels a waiting event trigger.",
+		Summary: "Cancel an event trigger", Description: "Cancels the open wait on the key and ends the run that holds it. When more than one wait is open on the key, the answer is 409 and trigger_id has to name one.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleCancelEventTrigger)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event", Method: http.MethodPost, Path: "/v1/events/{eventKey}/send",
-		Summary: "Send an event", Description: "Sends a payload to an event trigger, resolving it.",
-		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500},
+		Summary: "Send an event", Description: "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits.",
+		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
 	}, s.handleSendEvent)
 
-	// -- Workflow Dead Letters --
+	// -- Pipeline Dead Letters --
 	RegisterTypedOp(api, OpMeta{
-		ID: "list-workflow-dead-letters", Method: http.MethodGet, Path: "/v1/workflow-dead-letters",
-		Summary:     "List workflow dead letters",
-		Description: "Returns the workflow events of the project that failed on the first try and on ten retries, newest first. Requires the workflows:read scope and a key that is not bound to an environment.",
-		Tags:        []string{"Workflow Dead Letters"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
-	}, s.handleListWorkflowDeadLetters)
+		ID: "list-pipeline-dead-letters", Method: http.MethodGet, Path: "/v1/pipeline-dead-letters",
+		Summary:     "List pipeline dead letters",
+		Description: "Returns the pipeline events of the project that failed on the first try and on ten retries, newest first. Requires the pipelines:read scope and a key that is not bound to an environment.",
+		Tags:        []string{"Pipeline Dead Letters"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleListPipelineDeadLetters)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "replay-workflow-dead-letter", Method: http.MethodPost, Path: "/v1/workflow-dead-letters/{deadLetterID}/replay",
-		Summary:     "Replay a workflow dead letter",
-		Description: "Removes the dead letter and tries its event again at once, with a fresh set of retries. Requires the workflows:write scope and a key that is not bound to an environment.",
-		Tags:        []string{"Workflow Dead Letters"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
-	}, s.handleReplayWorkflowDeadLetter)
+		ID: "replay-pipeline-dead-letter", Method: http.MethodPost, Path: "/v1/pipeline-dead-letters/{deadLetterID}/replay",
+		Summary:     "Replay a pipeline dead letter",
+		Description: "Removes the dead letter and tries its event again at once, with a fresh set of retries. Requires the pipelines:write scope and a key that is not bound to an environment.",
+		Tags:        []string{"Pipeline Dead Letters"}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleReplayPipelineDeadLetter)
 
-	// -- Workflow Runs --
+	// -- Approvals --
 	RegisterTypedOp(api, OpMeta{
-		ID: "list-workflow-runs", Method: http.MethodGet, Path: "/v1/workflow-runs",
-		Summary: "List workflow runs", Description: "Returns a paginated list of workflow runs in the current project.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleListWorkflowRunsByProject)
-
-	RegisterTypedOp(api, OpMeta{
-		ID: "bulk-cancel-workflow-runs", Method: http.MethodPost, Path: "/v1/workflow-runs/bulk-cancel",
-		Summary: "Bulk cancel workflow runs", Description: "Cancels multiple workflow runs matching the provided filters.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handleBulkCancelWorkflowRuns)
+		ID: "list-approvals", Method: http.MethodGet, Path: "/v1/approvals",
+		Summary:     "List approvals",
+		Description: "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 503},
+	}, s.handleListApprovals)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "bulk-replay-workflow-runs", Method: http.MethodPost, Path: "/v1/workflow-runs/bulk-replay",
-		Summary: "Bulk replay workflow runs", Description: "Replays multiple workflow runs matching the provided filters. An API key scoped to one environment gets a failed result for each run whose workflow version can run a job outside that environment.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleBulkReplayWorkflowRuns)
+		ID: "get-approval", Method: http.MethodGet, Path: "/v1/approvals/{approvalID}",
+		Summary:     "Get approval",
+		Description: "Returns one approval with its decision. An approval the caller may not see is not found. Requires the pipelines:read scope.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
+	}, s.handleGetApproval)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-run", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}",
-		Summary: "Get a workflow run", Description: "Returns details of a specific workflow run including step statuses.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleGetWorkflowRun)
+		ID: "decide-approval", Method: http.MethodPost, Path: "/v1/approvals/{approvalID}/decide",
+		Summary:     "Decide approval",
+		Description: "Approves or rejects an approval that waits. The caller must be one of its approvers and hold the pipelines:write scope; a held action takes the answer of a person, never of a key. Who asked for the approval can reject it and not approve it, unless the project allows that. The same answer again returns the first one with repeated set, and so does any request with the same Idempotency-Key. It returns 409 when somebody else has decided, the time has passed or the run has ended.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500, 503},
+	}, s.handleDecideApproval)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "cancel-workflow-run", Method: http.MethodDelete, Path: "/v1/workflow-runs/{workflowRunID}",
-		Summary: "Cancel a workflow run", Description: "Cancels an active workflow run and all its pending steps.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handleCancelWorkflowRun)
+		ID: "list-approval-routes", Method: http.MethodGet, Path: "/v1/approval-routes",
+		Summary:     "List approval routes",
+		Description: "Returns the approval routes of the project, oldest first. Requires the pipelines:read scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 503},
+	}, s.handleListApprovalRoutes)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "pause-workflow-run", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/pause",
-		Summary: "Pause a workflow run", Description: "Pauses an active workflow run, preventing further steps from executing.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
-	}, s.handlePauseWorkflowRun)
+		ID: "create-approval-route", Method: http.MethodPost, Path: "/v1/approval-routes",
+		Summary:     "Create approval route",
+		Description: "Creates a route that says who decides the approvals of a tool, a risk tier or a tag, and how long they have. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500, 503},
+	}, s.handleCreateApprovalRoute)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "resume-workflow-run", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/resume",
-		Summary: "Resume a workflow run", Description: "Resumes a paused workflow run.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleResumeWorkflowRun)
+		ID: "get-approval-route", Method: http.MethodGet, Path: routeApprovalRoutesRouteID,
+		Summary:     "Get approval route",
+		Description: "Returns one approval route. Requires the pipelines:read scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503},
+	}, s.handleGetApprovalRoute)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-run-labels", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/labels",
-		Summary: "Get workflow run labels", Description: "Returns the labels attached to a workflow run.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleGetWorkflowRunLabels)
+		ID: "replace-approval-route", Method: http.MethodPut, Path: routeApprovalRoutesRouteID,
+		Summary:     "Replace approval route",
+		Description: "Replaces an approval route. Approvals that already wait keep their approvers and times, but somebody the route no longer names cannot answer them any more. When that leaves nobody, the admins of the project can. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
+	}, s.handleReplaceApprovalRoute)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "list-workflow-step-runs", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/steps",
-		Summary: "List workflow step runs", Description: "Returns all step runs for a specific workflow run.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleListWorkflowStepRuns)
+		ID: "archive-approval-route", Method: http.MethodDelete, Path: routeApprovalRoutesRouteID,
+		Summary:     "Archive approval route",
+		Description: "Stops a route from matching new approvals. Those that already wait on it go on as they are. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500, 503},
+	}, s.handleArchiveApprovalRoute)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-run-graph", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/graph",
-		Summary: "Get workflow run graph", Description: "Returns the execution graph for a workflow run with step statuses.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleGetWorkflowRunGraph)
+		ID: "get-approval-settings", Method: http.MethodGet, Path: "/v1/approval-settings",
+		Summary:     "Get approval settings",
+		Description: "Returns the approval settings of the project. Requires the pipelines:read scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500, 503},
+	}, s.handleGetApprovalSettings)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-run-explain", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/explain",
-		Summary: "Explain workflow run execution", Description: "Returns a human-readable explanation of workflow run execution decisions.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleGetWorkflowRunExplain)
+		ID: "replace-approval-settings", Method: http.MethodPut, Path: "/v1/approval-settings",
+		Summary:     "Replace approval settings",
+		Description: "Replaces the approval settings of the project: whether a person may approve what they asked for, and the reason codes of the project. Requires the rbac:manage scope and a key that is not bound to an environment.",
+		Tags:        []string{tagApprovals}, Security: bearerSecurity, Errors: []int{400, 401, 403, 429, 500, 503},
+	}, s.handleReplaceApprovalSettings)
+
+	// -- Pipeline Runs --
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-pipeline-runs", Method: http.MethodGet, Path: "/v1/pipeline-runs",
+		Summary: "List pipeline runs", Description: "Returns a paginated list of pipeline runs in the current project.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleListPipelineRunsByProject)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-run-timeline", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/timeline",
-		Summary: "Get workflow run timeline", Description: "Returns a chronological timeline of events for a workflow run.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleGetWorkflowRunTimeline)
-
-	// -- Workflow Steps --
-	RegisterTypedOp(api, OpMeta{
-		ID: "approve-workflow-step", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/steps/{stepRef}/approve",
-		Summary: "Approve a workflow step", Description: "Approves a workflow step that is waiting for manual approval.",
-		Tags: []string{tagWorkflowSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleApproveWorkflowStep)
+		ID: "bulk-cancel-pipeline-runs", Method: http.MethodPost, Path: "/v1/pipeline-runs/bulk-cancel",
+		Summary: "Bulk cancel pipeline runs", Description: "Cancels multiple pipeline runs matching the provided filters.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+	}, s.handleBulkCancelPipelineRuns)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "skip-workflow-step", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/steps/{stepRef}/skip",
-		Summary: "Skip a workflow step", Description: "Skips a pending workflow step and continues execution.",
-		Tags: []string{tagWorkflowSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleSkipWorkflowStep)
+		ID: "bulk-replay-pipeline-runs", Method: http.MethodPost, Path: "/v1/pipeline-runs/bulk-replay",
+		Summary: "Bulk replay pipeline runs", Description: "Replays multiple pipeline runs matching the provided filters. An API key scoped to one environment gets a failed result for each run whose pipeline version can run a job outside that environment.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleBulkReplayPipelineRuns)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "force-complete-workflow-step", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/steps/{stepRef}/force-complete",
-		Summary: "Force-complete a workflow step", Description: "Forces a workflow step to complete regardless of its current state.",
-		Tags: []string{tagWorkflowSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleForceCompleteWorkflowStep)
+		ID: "get-pipeline-run", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}",
+		Summary: "Get a pipeline run", Description: "Returns a pipeline run. undo_state says how far the undo of an ended run is, and failure_reason why a run failed: job_error for a step that failed, system_error for a run that Strait ended.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+	}, s.handleGetPipelineRun)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "retry-workflow-step", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/steps/{stepRef}/retry",
-		Summary: "Retry a workflow step", Description: "Retries a failed workflow step. An API key scoped to one environment gets 404 unless every job the run's workflow version can run is in that environment.",
-		Tags: []string{tagWorkflowSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleRetryWorkflowStep)
+		ID: "cancel-pipeline-run", Method: http.MethodDelete, Path: "/v1/pipeline-runs/{pipelineRunID}",
+		Summary: "Cancel a pipeline run", Description: "Cancels an active pipeline run and its open steps. The run is canceled at once, and its undo starts if a step has a compensation_job_id. A run that ended is not changed.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+	}, s.handleCancelPipelineRun)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "replay-workflow-subtree", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/steps/{stepRef}/replay-subtree",
-		Summary: "Replay a workflow subtree", Description: "Replays a workflow step and all of its downstream dependent steps. An API key scoped to one environment gets 404 unless every job the run's workflow version can run is in that environment.",
-		Tags: []string{tagWorkflowSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleReplayWorkflowSubtree)
+		ID: "pause-pipeline-run", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/pause",
+		Summary: "Pause a pipeline run", Description: "Pauses an active pipeline run, preventing further steps from executing.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+	}, s.handlePausePipelineRun)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "retry-workflow-run", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/retry",
-		Summary: "Retry a workflow run", Description: "Retries a failed workflow run from the beginning. An API key scoped to one environment gets 404 unless every job the run's workflow version can run is in that environment.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
-	}, s.handleRetryWorkflowRun)
+		ID: "resume-pipeline-run", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/resume",
+		Summary: "Resume a pipeline run", Description: "Resumes a paused pipeline run.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleResumePipelineRun)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-run-labels", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/labels",
+		Summary: "Get pipeline run labels", Description: "Returns the labels attached to a pipeline run.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleGetPipelineRunLabels)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-pipeline-step-runs", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/steps",
+		Summary: "List pipeline step runs", Description: "Returns all step runs for a specific pipeline run.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleListPipelineStepRuns)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-run-graph", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/graph",
+		Summary: "Get pipeline run graph", Description: "Returns the execution graph for a pipeline run with step statuses.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleGetPipelineRunGraph)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-run-explain", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/explain",
+		Summary: "Explain pipeline run execution", Description: "Returns a human-readable explanation of pipeline run execution decisions.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleGetPipelineRunExplain)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-pipeline-run-timeline", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/timeline",
+		Summary: "Get pipeline run timeline", Description: "Returns a chronological timeline of events for a pipeline run.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+	}, s.handleGetPipelineRunTimeline)
+
+	// -- Pipeline Steps --
+	RegisterTypedOp(api, OpMeta{
+		ID: "approve-pipeline-step", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/approve",
+		Summary: "Approve a pipeline step", Description: "Approves a pipeline step that is waiting for manual approval.",
+		Tags: []string{tagPipelineSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleApprovePipelineStep)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "skip-pipeline-step", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/skip",
+		Summary: "Skip a pipeline step", Description: "Skips a pending pipeline step and continues execution.",
+		Tags: []string{tagPipelineSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleSkipPipelineStep)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "force-complete-pipeline-step", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/force-complete",
+		Summary: "Force-complete a pipeline step", Description: "Forces a pipeline step to complete regardless of its current state.",
+		Tags: []string{tagPipelineSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleForceCompletePipelineStep)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "retry-pipeline-step", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry",
+		Summary: "Retry a pipeline step", Description: "Creates a pipeline run linked to one that ended. It takes over the steps that completed, and runs this step and every unfinished step again. The run that ended does not change. While that run is being undone, the new one waits. 409 when a step that completed already used the result of this one: replay the subtree instead. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
+		Tags: []string{tagPipelineSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleRetryPipelineStep)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "replay-pipeline-subtree", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree",
+		Summary: "Replay a pipeline subtree", Description: "Creates a pipeline run linked to one that ended. It runs this step, every step after it, and every unfinished step again, and takes over the other steps that completed. The run that ended does not change. While that run is being undone, the new one waits. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
+		Tags: []string{tagPipelineSteps}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleReplayPipelineSubtree)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "retry-pipeline-run", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/retry",
+		Summary: "Retry a pipeline run", Description: "Creates a pipeline run linked to one that ended. It takes over the steps that completed and runs the others again. The run that ended does not change. While that run is being undone, the new one waits, and the steps that were undone run again. An API key scoped to one environment gets 404 unless every job the run's pipeline version can run is in that environment.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500, 503},
+	}, s.handleRetryPipelineRun)
 
 	// -- Compensation --
 	RegisterTypedOp(api, OpMeta{
-		ID: "compensate-workflow-run", Method: http.MethodPost, Path: "/v1/workflow-runs/{workflowRunID}/compensate",
-		Summary: "Compensate a failed workflow run", Description: "Triggers compensation for previously completed steps in reverse topological order. Only valid for failed or timed_out runs.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
-	}, s.handleCompensateWorkflowRun)
+		ID: "compensate-pipeline-run", Method: http.MethodPost, Path: "/v1/pipeline-runs/{pipelineRunID}/compensate",
+		Summary: "Undo a pipeline run", Description: "Starts the undo of a failed, timed out or canceled pipeline run and returns the run with undo_state running. The undo waits until no step is under way, then runs the compensation job of every step that completed, or that started and never answered, in reverse dependency order. The run keeps its status. 409 when no step has a compensation job or when the run was retried.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500, 503},
+	}, s.handleCompensatePipelineRun)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-compensation-plan", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/compensation-plan",
-		Summary: "Get compensation plan", Description: "Returns the compensation plan for a workflow run without executing it. Shows which steps would be compensated and in what order.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		ID: "get-compensation-plan", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/compensation-plan",
+		Summary: "Get compensation plan", Description: "Returns the undo of a pipeline run: the steps in the order they are undone, with the status of each once the undo made its plan. Before that it is a preview.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleGetCompensationPlan)
 
 	// -- Debug --
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-workflow-run-debug", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/debug",
-		Summary: "Get workflow run debug view", Description: "Returns a full debug timeline with per-step status, timing, cost, input/output, and data flow between steps.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleGetWorkflowRunDebug)
+		ID: "get-pipeline-run-debug", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/debug",
+		Summary: "Get pipeline run debug view", Description: "Returns a full debug timeline with per-step status, timing, cost, input/output, and data flow between steps.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+	}, s.handleGetPipelineRunDebug)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "compare-workflow-runs", Method: http.MethodGet, Path: "/v1/workflow-runs/{workflowRunID}/compare/{otherRunID}",
-		Summary: "Compare two workflow runs", Description: "Returns a diff between two workflow runs highlighting status changes, duration differences, and steps present in only one run.",
-		Tags: []string{tagWorkflowRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
-	}, s.handleCompareWorkflowRuns)
+		ID: "compare-pipeline-runs", Method: http.MethodGet, Path: "/v1/pipeline-runs/{pipelineRunID}/compare/{otherRunID}",
+		Summary: "Compare two pipeline runs", Description: "Returns a diff between two pipeline runs highlighting status changes, duration differences, and steps present in only one run.",
+		Tags: []string{tagPipelineRuns}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+	}, s.handleComparePipelineRuns)
 
 	// -- Canary Deployments --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-canary-deployment", Method: http.MethodPost, Path: "/v1/canary-deployments",
-		Summary: "Create canary deployment", Description: "Creates a canary deployment to gradually shift traffic from one workflow version to another.",
+		Summary: "Create canary deployment", Description: "Creates a canary deployment to gradually shift traffic from one pipeline version to another.",
 		Tags: []string{tagCanaryDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleCreateCanaryDeployment)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "update-canary-deployment", Method: http.MethodPatch, Path: "/v1/workflows/{workflowID}/canary",
+		ID: "update-canary-deployment", Method: http.MethodPatch, Path: "/v1/pipelines/{pipelineID}/canary",
 		Summary: "Update canary traffic", Description: "Adjusts the traffic percentage for an active canary deployment.",
 		Tags: []string{tagCanaryDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleUpdateCanaryDeployment)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "rollback-canary-deployment", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/canary/rollback",
+		ID: "rollback-canary-deployment", Method: http.MethodPost, Path: "/v1/pipelines/{pipelineID}/canary/rollback",
 		Summary: "Rollback canary deployment", Description: "Immediately rolls back a canary deployment to 0% target traffic.",
 		Tags: []string{tagCanaryDeployments}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
 	}, s.handleRollbackCanaryDeployment)
 
 	RegisterTypedOp(api, OpMeta{
-		ID: "get-canary-status", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}/canary",
+		ID: "get-canary-status", Method: http.MethodGet, Path: "/v1/pipelines/{pipelineID}/canary",
 		Summary: "Get canary deployment status", Description: "Returns the current canary deployment status with version comparison metrics.",
 		Tags: []string{tagCanaryDeployments}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500},
 	}, s.handleGetCanaryStatus)

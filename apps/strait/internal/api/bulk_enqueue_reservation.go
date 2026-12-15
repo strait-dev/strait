@@ -100,11 +100,16 @@ func (s *Server) bulkItemCount(body []byte) int {
 // reads the same bytes, and the same error after them. whole is false when there
 // is an error or more than a request may send.
 func (s *Server) peekRequestBody(r *http.Request) (body []byte, whole bool) {
+	return peekBody(r, s.maxRequestBodySize)
+}
+
+// peekBody is peekRequestBody with another size limit.
+func peekBody(r *http.Request, limit int64) (body []byte, whole bool) {
 	if r.Body == nil {
 		return nil, false
 	}
 	sent := r.Body
-	body, err := io.ReadAll(io.LimitReader(sent, s.maxRequestBodySize+1))
+	body, err := io.ReadAll(io.LimitReader(sent, limit+1))
 	var rest io.Reader = sent
 	if err != nil {
 		rest = failedReader{err: err}
@@ -113,7 +118,7 @@ func (s *Server) peekRequestBody(r *http.Request) (body []byte, whole bool) {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(body), rest), sent}
-	return body, err == nil && int64(len(body)) <= s.maxRequestBodySize
+	return body, err == nil && int64(len(body)) <= limit
 }
 
 type failedReader struct{ err error }

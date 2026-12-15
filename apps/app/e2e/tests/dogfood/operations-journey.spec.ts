@@ -18,9 +18,9 @@ test.describe("Dogfood operations journeys", () => {
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Create webhook" }).click();
       await page.getByLabel("URL").fill(webhookUrl);
-      await page.getByText("Run completed").click();
+      await page.getByText("Run completed", { exact: true }).click();
       await expect(
-        page.getByRole("checkbox", { name: "Run completed" })
+        page.getByRole("checkbox", { name: /^Run completed/ })
       ).toBeChecked();
       await page.getByRole("button", { name: "Create webhook" }).last().click();
 
@@ -170,8 +170,8 @@ test.describe("Dogfood operations journeys", () => {
   }) => {
     const data = new TestDataFactory(api);
     const eventKey = data.name("dogfood-event");
-    const workflow = await api.createWorkflow({
-      name: data.name("dogfood-event-workflow"),
+    const pipeline = await api.createPipeline({
+      name: data.name("dogfood-event-pipeline"),
       steps: [
         {
           step_ref: "await-dogfood-event",
@@ -181,10 +181,10 @@ test.describe("Dogfood operations journeys", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(workflow.id));
+    data.cleanup.add(() => api.deletePipeline(pipeline.id));
 
     try {
-      const workflowRun = await api.triggerWorkflow(workflow.id, {
+      const pipelineRun = await api.triggerPipeline(pipeline.id, {
         source: "dogfood-operations",
         event_key: eventKey,
       });
@@ -194,7 +194,7 @@ test.describe("Dogfood operations journeys", () => {
       await api.waitForEventTrigger(
         (event) =>
           event.event_key === eventKey &&
-          event.workflow_run_id === workflowRun.id &&
+          event.pipeline_run_id === pipelineRun.id &&
           event.status === "waiting",
         60_000
       );
@@ -218,7 +218,7 @@ test.describe("Dogfood operations journeys", () => {
       await api.waitForEventTrigger(
         (event) =>
           event.event_key === eventKey &&
-          event.workflow_run_id === workflowRun.id &&
+          event.pipeline_run_id === pipelineRun.id &&
           event.status === "received",
         60_000
       );
@@ -231,7 +231,7 @@ test.describe("Dogfood operations journeys", () => {
       await page.getByLabel("Search").fill(eventKey);
       const logRow = page.getByRole("row", { name: new RegExp(eventKey) });
       await expect(logRow).toBeVisible({ timeout: 15_000 });
-      await expect(logRow).toContainText("workflow_step");
+      await expect(logRow).toContainText("pipeline_step");
       await expect(logRow).toContainText("event");
     } finally {
       await data.cleanup.run();

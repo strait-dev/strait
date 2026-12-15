@@ -34,7 +34,7 @@ lives next to the Go that calls it.
   writes by a bare id is on a list (below) with the reason.
 - **Context scopes** (`platform.go`): `ProjectScopedContext(ctx, id)` and `PlatformContext(ctx, reason)` name
   the row level security scope of what runs under `ctx`; `PlatformReason` is a closed list (`executor`,
-  `scheduler`, `workflow`, `relay`, `delivery`, `audit`, `worker_stream`, `monitoring`, `credential`,
+  `scheduler`, `pipeline`, `relay`, `delivery`, `audit`, `worker_stream`, `monitoring`, `credential`,
   `operator`, `organization`). `ScopedPool` applies them to a pool. `ContextWithReadScope` and `ReadScope`
   serve a request that only reads, one statement at a time. `ContextAcrossProjects` widens one read after
   access was checked. [Data and tenancy](../../docs/architecture/data-and-tenancy.md) is the full account.
@@ -60,7 +60,6 @@ session lock is kept alive, and the cost shard layout. Callers see typed errors 
 ## Seams
 
 - `DBTX`: `pgxpool.Pool`, `pgx.Tx`, `ScopedPool`, and mocks in unit tests. Real.
-- `BlobStore` (values too large for a row; S3 and a fake). Real.
 - `ValueSealer`: seals secrets (`projects` provides it). Real.
 
 ## Edges
@@ -70,8 +69,8 @@ else; the import rules are enforced by `internal/depguardcheck`.
 
 ## Data
 
-Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, `run_parked`, the chain and
-child tables), jobs and versions, workflows and their step runs, `timers` and dead letters, the event outbox
+Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, `run_parked`, the child
+tables), jobs and versions, pipelines and their step runs, `timers` and dead letters, the event outbox
 and the Record, webhook and notification deliveries, API keys, RBAC, projects, environments and secrets,
 usage and cost (`usage_daily`, `usage_leases`, `billing_cost_events`, `cost_*`), idempotency keys, workers,
 and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`); a database
@@ -164,11 +163,25 @@ created by Strait v1 is refused.
   and skips the update without an error. `run_attempt_close` joins the materialized `run_closing`; a new
   update or delete of that kind does the same, or reads `moved`.
 - **A query that finds runs by state names `index_state` too.** It reads `active` for queued and for running
-  runs and the state itself for every other, and the state indexes of `runs` name it instead of `state`, so a
+  runs, `pipeline_` and the state for a pipeline run and the state itself for every other, and the state indexes of `runs` name it instead of `state`, so a
   claim is a HOT update that writes no index. `state` stays in the query and decides. `internal/runstatelint`
   fails the test run for a query with `state` alone; one that another index serves says which in a
   `// state-ok: <reason>` comment above it. An index that names `state`, also in its predicate, makes every claim
   write all the indexes again.
+- **`runs` has one `CHECK`.** Each one is planned again by every statement that writes a run, so a new rule
+  goes into the function `run_rules_hold` and not into a check of its own.
+- **A pipeline run is a row of `runs` that the run calls do not find.** Reads, lists, exports, counts, moves,
+  the retention and the dead letter calls leave out kind `pipeline`, and `GetRun` answers `ErrRunNotFound` for
+  one. A count that must stay inside an index names `RunCalledIndexStates` instead of `kind`. Three things take
+  every kind: the sweep of idempotency keys, the check for open runs of `DeleteProject`, and the project purge.
+  `run_kinds_integration_test.go` calls each group with pipeline runs beside the job runs.
+- **A pipeline run writes its own events.** The calls that create, move, undo and delete one name `runs` with
+  kind `pipeline` and write one `pipeline_run.*` event in the same statement, with `pipelineRunEvents`. No
+  trigger does: a new writer that leaves it out loses the event.
+- **`domain.PipelineRun` keeps the names the API uses.** `pipelineRunColumns` and `scanPipelineRun` read it from
+  `runs`: the pipeline is `definition_id`, the status is `state`. `undo_on_failure` is read from the pipeline version and `waits_for_undo_of` from
+  `pipeline_undo_waits`. `runs` has no foreign key to `pipelines`, so
+  `CreatePipelineRun` locks the pipeline and answers `ErrPipelineNotFound` when it is gone.
 - **A move that names no claim looks for a later one.** It can wait for the run while the run is requeued and
   claimed again, and its snapshot does not show the slot and the attempt of that claim. `runLateClaimEffect`
   frees them. A move fenced on its claim or on the holder's silence is refused then, and does without

@@ -92,7 +92,7 @@ Every new project has the `development`, `staging`, and `production` environment
 
 ## Archiving
 
-`POST /v1/environments/{envID}/archive` pauses an environment's jobs. Triggers, schedules, replays, inbound events, and runs started by another run are refused for them, and the environment's variables and secrets are kept. Runs that already exist are not touched. A workflow step that names one of these jobs still starts a run, as it does for any paused job. `POST /v1/environments/{envID}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
+`POST /v1/environments/{envID}/archive` pauses an environment's jobs. Triggers, schedules, replays, inbound events, and runs started by another run are refused for them, and the environment's variables and secrets are kept. Runs that already exist are not touched. A pipeline with one of these jobs in its steps, or in those of a sub-pipeline, starts no new run and no retry: a request is refused with `409`, and a scheduled time passes without a run. A pipeline run that was already active goes on to its end, with the runs of its later steps. `POST /v1/environments/{envID}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
 
 ## Reading Variables
 
@@ -116,34 +116,33 @@ An API key scoped to one environment is held to that environment when it starts,
 | :--- | :--- |
 | Trigger a job | The job |
 | [Dispatch events or subscribe to an event source](/concepts/event-sources#environment-scoped-api-keys) | Every target |
-| Trigger or retry a workflow, including single steps, subtrees, and bulk replay | The workflow |
-| Approve, skip, or force-complete a step; resume, pause, cancel, or compensate a run, including bulk cancel | The workflow, as the run started it |
-| Create, edit, delete, or clone a workflow, or create, change, or roll back its canary | The workflow before the change and after it |
-| Create, edit, or clone a job that [chains](/concepts/job-chaining) to another job or workflow | Every chain target of the saved job |
+| Trigger or retry a pipeline, including single steps, subtrees, and bulk replay | The pipeline |
+| Approve, skip, or force-complete a step; resume, pause, cancel, or compensate a run, including bulk cancel | The pipeline, as the run started it |
+| Create, edit, delete, or clone a pipeline, or create, change, or roll back its canary | The pipeline before the change and after it |
 
-A workflow created by an environment-scoped key is pinned to that environment, and so are its runs. A key of another environment cannot see or change a pinned workflow or run.
+A pipeline created by an environment-scoped key is pinned to that environment, and so are its runs. A key of another environment cannot see or change a pinned pipeline or run.
 
-An environment-scoped key cannot be created with project-wide administrative scopes (`api-keys:manage`, `rbac:manage`, `projects:manage`, or `*`). Routes that manage project-wide roles, members, OIDC mappings, resource, tag, and workflow policies, organization API key listings, job groups, analytics, log drains, event sources, audit logs, and audit exports require a project-wide key.
+An environment-scoped key cannot be created with project-wide administrative scopes (`api-keys:manage`, `rbac:manage`, `projects:manage`, or `*`). Routes that manage project-wide roles, members, OIDC mappings, resource, tag, and pipeline policies, organization API key listings, job groups, analytics, log drains, event sources, audit logs, and audit exports require a project-wide key.
 
-Whether a key may start or change a workflow also depends on the jobs it can run, pinned or not. A workflow is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-workflows, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
+Whether a key may start or change a pipeline also depends on the jobs it can run, pinned or not. A pipeline is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-pipelines, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
 
-Starting or changing a workflow that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key. A key can still read such a workflow when it is pinned to the key's environment.
+Starting or changing a pipeline that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key. A key can still read such a pipeline when it is pinned to the key's environment.
 
-A key outside the environment gets `404`, the same answer as for something that does not exist. A key that reads a workflow run pinned to its environment, but may not act on it because the workflow runs jobs elsewhere or runs none, gets `403`. A bulk cancel leaves out the runs a key may not act on.
+A key outside the environment gets `404`, the same answer as for something that does not exist. A key that reads a pipeline run pinned to its environment, but may not act on it because the pipeline runs jobs elsewhere or runs none, gets `403`. A bulk cancel leaves out the runs a key may not act on.
 
-An `event_emit_key` step wakes only a matching wait in its own environment. A wait is in the environment of its job run, or of the jobs of the workflow it holds up. An emitting workflow is in the environment of the jobs it can run. A workflow of project-wide jobs, or of none, wakes only waits of that kind. A workflow whose jobs span environments, or that runs no job, is in none too. Each wait records its environment when it is created, and a step wakes only a wait recorded in its own environment, so a wait in another environment ends by its own timeout.
+An `event_emit_key` step wakes only a matching wait in its own environment. A wait is in the environment of its job run, or of the jobs of the pipeline it holds up. An emitting pipeline is in the environment of the jobs it can run. A pipeline of project-wide jobs, or of none, wakes only waits of that kind. A pipeline whose jobs span environments, or that runs no job, is in none too. Each wait records its environment when it is created, and a step wakes only a wait recorded in its own environment, so a wait in another environment ends by its own timeout.
 
 ## What a key reads
 
-What an environment-scoped key creates is pinned to its environment, and the key reads only what is in that environment: jobs, job versions, runs, workflows, workflow runs, [batch operations](/concepts/batch-operations), deployment versions, [notification channels](/concepts/notifications) and their deliveries, webhook deliveries, workers and their tasks, and the exports. A row of the whole project, such as a notification channel created by a project-wide key, is not listed for it. A page of a list is full whenever its environment has enough rows to fill it.
+What an environment-scoped key creates is pinned to its environment, and the key reads only what is in that environment: jobs, job versions, runs, pipelines, pipeline runs, [batch operations](/concepts/batch-operations), deployment versions, [notification channels](/concepts/notifications) and their deliveries, webhook deliveries, workers and their tasks, and the exports. A row of the whole project, such as a notification channel created by a project-wide key, is not listed for it. A page of a list is full whenever its environment has enough rows to fill it.
 
-A run keeps the environment it was created in. When its job moves to another environment, a key of the run's environment still lists, reads, exports and cancels the run, with its events, debug bundle and webhook deliveries, and a key of the job's new environment answers `404` for it. This covers every run, including a pipeline step's: when a step's job has moved since the workflow was pinned, a key of the pinned environment reads the workflow run without that step run in its steps, graph, timeline, debug view, comparison and compensation plan. The lists of child runs, lineage and dead letters show a key only the runs of its environment. Payload deduplication counts only runs of the environment the job is in.
+A run keeps the environment it was created in. When its job moves to another environment, a key of the run's environment still lists, reads, exports and cancels the run, with its events, debug bundle and webhook deliveries, and a key of the job's new environment answers `404` for it. This covers every run, including a pipeline step's: when a step's job has moved since the pipeline was pinned, a key of the pinned environment reads the pipeline run without that step run in its steps, graph, timeline, debug view, comparison and compensation plan. The lists of child runs, lineage and dead letters show a key only the runs of its environment. Payload deduplication counts only runs of the environment the job is in.
 
 `GET /v1/stats` counts only the runs of an environment-scoped key's environment. [Log drains](/concepts/log-drains) refuse such a key, and creating, updating, or deleting an [event source](/concepts/event-sources#environment-scoped-api-keys) needs a project-wide key. Its subscriptions are listed and deleted by the environment of what they start.
 
 An action that runs an old run again uses the job as it is now, so the key must reach both the run and the job's current environment. That covers [replay](/concepts/runs#replay) and dead letter replay, single or bulk, rescheduling, resuming and restarting a run, and sending the event a run waits for. After a job has moved, only a project-wide key can do these to a run created before the move: a key of the run's environment gets `403`, and a key of the job's new environment gets `404`. A bulk replay reports such a run as failed, and an event sent by prefix leaves its wait out.
 
-A workflow of the whole project can still be read by its id when every job it can run is in the key's environment, but it is not listed.
+A pipeline of the whole project can still be read by its id when every job it can run is in the key's environment, but it is not listed.
 
 Each environment has its own promoted deployment for each environment label. A promotion by a project-wide key demotes every other deployment of that label, and a promotion by an environment-scoped key demotes only its own.
 
@@ -157,7 +156,6 @@ The limit applies to what the key asks for, not to what saved work does later.
 
 | Behavior | What it means |
 | :--- | :--- |
-| A [chain](/concepts/job-chaining) saved by a project-wide key | It runs when an environment-scoped key triggers its source job, and its target may be in another environment. |
 | [Usage meters](/api-reference/usage) | A key with `projects:read` reads the meters of its whole project, not only of its environment. |
 
 ## Runs and their run tokens

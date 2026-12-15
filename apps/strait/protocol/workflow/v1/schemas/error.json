@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/error.json",
+  "title": "A refusal of Strait: every answer that is not 2xx",
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z][a-z_]*$"
+        },
+        "message": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "retry_after_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "minimum_version": {
+          "$ref": "definitions.json#/$defs/protocol"
+        },
+        "maximum_version": {
+          "$ref": "definitions.json#/$defs/protocol"
+        },
+        "details": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  }
+}

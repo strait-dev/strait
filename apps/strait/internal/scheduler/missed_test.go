@@ -78,18 +78,18 @@ func TestTRIG029_OneRunForSeveralMissedTimes(t *testing.T) {
 		assert.Equal(t, cronFireKey("job-missed", missedNine.Add(40*time.Minute)), runs[1].IdempotencyKey)
 	})
 
-	t.Run("TRIG-029 a missed workflow schedule is triggered once", func(t *testing.T) {
+	t.Run("TRIG-029 a missed pipeline schedule is triggered once", func(t *testing.T) {
 		t.Parallel()
-		st := &mockCronStore{listCronWorkflowsFn: func(context.Context) ([]domain.Workflow, error) {
-			return []domain.Workflow{{
+		st := &mockCronStore{listCronPipelinesFn: func(context.Context) ([]domain.Pipeline, error) {
+			return []domain.Pipeline{{
 				ID: "wf-missed", ProjectID: "proj-1", Cron: "*/10 * * * *", CronTimezone: "UTC",
 				Enabled: true, UpdatedAt: missedNine.Add(-time.Hour),
 			}}, nil
 		}}
 		triggered := 0
-		trigger := &mockWorkflowTrigger{triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
+		trigger := &mockPipelineTrigger{triggerPipelineFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.PipelineRun, error) {
 			triggered++
-			return &domain.WorkflowRun{}, nil
+			return &domain.PipelineRun{}, nil
 		}}
 		cs := NewCronScheduler(st, &mockQueue{}, trigger)
 		setClock(cs, missedNine.Add(35*time.Minute))
@@ -284,20 +284,20 @@ func TestTRIG033_CatchUpIsAnOrdinaryFire(t *testing.T) {
 		assert.Zero(t, sink.count())
 	})
 
-	t.Run("TRIG-033 a failed workflow trigger count leaves the fire for a later pass", func(t *testing.T) {
+	t.Run("TRIG-033 a failed pipeline trigger count leaves the fire for a later pass", func(t *testing.T) {
 		t.Parallel()
-		st := &replayWorkflowStore{mockCronStore: &mockCronStore{}}
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{}}
 		countErr := errors.New("count failed")
 		st.countRunningWfRunsFn = func(context.Context, string) (int, error) { return 0, countErr }
 		triggered := 0
-		cs := NewCronScheduler(st, &mockQueue{}, &mockWorkflowTrigger{
-			triggerWorkflowFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.WorkflowRun, error) {
+		cs := NewCronScheduler(st, &mockQueue{}, &mockPipelineTrigger{
+			triggerPipelineFn: func(context.Context, string, string, json.RawMessage, string, []domain.StepOverride) (*domain.PipelineRun, error) {
 				triggered++
-				return &domain.WorkflowRun{}, nil
+				return &domain.PipelineRun{}, nil
 			},
 		})
 		cs.now = fixedClock(missedNine)
-		cs.triggerWorkflow(context.Background(), domain.Workflow{ID: "wf-1", ProjectID: "proj-1", SkipIfRunning: true})
+		cs.triggerPipeline(context.Background(), domain.Pipeline{ID: "wf-1", ProjectID: "proj-1", CronOverlapPolicy: domain.OverlapPolicySkip})
 
 		assert.Zero(t, triggered)
 		assert.Empty(t, st.kept, "an undecided fire keeps only its short lease")

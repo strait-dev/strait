@@ -99,12 +99,12 @@ func TestEnvironmentBoundKeyCannotReachProjectWideRBACOrPolicies(t *testing.T) {
 			_, err := srv.handleDeleteTagPolicy(ctx, &DeleteTagPolicyInput{PolicyID: "policy-1"})
 			return err
 		},
-		"get workflow policy": func() error {
-			_, err := srv.handleGetWorkflowPolicy(ctx, &GetWorkflowPolicyInput{ProjectID: "proj-1"})
+		"get pipeline policy": func() error {
+			_, err := srv.handleGetPipelinePolicy(ctx, &GetPipelinePolicyInput{ProjectID: "proj-1"})
 			return err
 		},
-		"upsert workflow policy": func() error {
-			_, err := srv.handleUpsertWorkflowPolicy(ctx, &UpsertWorkflowPolicyInput{ProjectID: "proj-1"})
+		"upsert pipeline policy": func() error {
+			_, err := srv.handleUpsertPipelinePolicy(ctx, &UpsertPipelinePolicyInput{ProjectID: "proj-1"})
 			return err
 		},
 	}

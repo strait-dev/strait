@@ -412,8 +412,8 @@ func TestEndToEndJobExecution(t *testing.T) {
 	assert.Equal(t, numRuns, completed)
 }
 
-// TestEndToEndWorkflowExecution tests a 2-step workflow with real execution.
-func TestEndToEndWorkflowExecution(t *testing.T) {
+// TestEndToEndPipelineExecution tests a 2-step pipeline with real execution.
+func TestEndToEndPipelineExecution(t *testing.T) {
 	t.Parallel()
 
 	if os.Getenv("STRAIT_E2E") == "" {
@@ -431,7 +431,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	status, body, err := client.do("POST", "/v1/jobs", map[string]any{
 		"project_id":   projectID,
 		"slug":         slug,
-		"name":         "E2E Workflow Job",
+		"name":         "E2E Pipeline Job",
 		"endpoint_url": endpointURL,
 		"timeout_secs": 30,
 		"max_attempts": 1,
@@ -444,10 +444,10 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	_ = json.Unmarshal(body, &job)
 
 	wfSlug := fmt.Sprintf("e2e-wf-%d", time.Now().UnixNano())
-	status, body, err = client.do("POST", "/v1/workflows", map[string]any{
+	status, body, err = client.do("POST", "/v1/pipelines", map[string]any{
 		"project_id": projectID,
 		"slug":       wfSlug,
-		"name":       "E2E Workflow",
+		"name":       "E2E Pipeline",
 		"steps": []map[string]any{
 			{"step_ref": "step1", "step_type": "job", "job_id": job.ID, "depends_on": []string{}},
 			{"step_ref": "step2", "step_type": "job", "job_id": job.ID, "depends_on": []string{"step1"}},
@@ -459,10 +459,10 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(body, &wf)
-	t.Logf("Created workflow %s with 2 steps", wf.ID)
+	t.Logf("Created pipeline %s with 2 steps", wf.ID)
 
-	status, body, err = client.do("POST", fmt.Sprintf("/v1/workflows/%s/trigger", wf.ID), map[string]any{
-		"payload": map[string]any{"workflow_test": true},
+	status, body, err = client.do("POST", fmt.Sprintf("/v1/pipelines/%s/trigger", wf.ID), map[string]any{
+		"payload": map[string]any{"pipeline_test": true},
 	})
 	require.False(t, err != nil || status != http.StatusCreated)
 
@@ -470,15 +470,15 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 		ID string `json:"id"`
 	}
 	_ = json.Unmarshal(body, &wfRun)
-	t.Logf("Triggered workflow run %s", wfRun.ID)
+	t.Logf("Triggered pipeline run %s", wfRun.ID)
 
-	// Poll workflow run until terminal.
+	// Poll pipeline run until terminal.
 	deadline := time.Now().Add(60 * time.Second)
 	var finalStatus string
 	for {
 		require.False(t, time.Now().After(deadline))
 
-		_, body, _ := client.do("GET", "/v1/workflow-runs/"+wfRun.ID, nil)
+		_, body, _ := client.do("GET", "/v1/pipeline-runs/"+wfRun.ID, nil)
 		var run struct {
 			Status string `json:"status"`
 		}
@@ -496,7 +496,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	}
 
 	// Check step statuses.
-	_, stepsBody, _ := client.do("GET", "/v1/workflow-runs/"+wfRun.ID+"/steps", nil)
+	_, stepsBody, _ := client.do("GET", "/v1/pipeline-runs/"+wfRun.ID+"/steps", nil)
 	var steps struct {
 		Data []struct {
 			StepRef string `json:"step_ref"`
@@ -510,7 +510,7 @@ func TestEndToEndWorkflowExecution(t *testing.T) {
 	}
 
 	dispatched := int(ep.received.Load())
-	t.Logf("Workflow run %s: %s (endpoint dispatches: %d)", wfRun.ID, finalStatus, dispatched)
+	t.Logf("Pipeline run %s: %s (endpoint dispatches: %d)", wfRun.ID, finalStatus, dispatched)
 	assert.Equal(t, "completed", finalStatus)
 	assert.GreaterOrEqual(t, dispatched, 2)
 

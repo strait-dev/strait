@@ -70,8 +70,8 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
   on a name that differs from its declaration or that a rule or panel queries and nothing exports. It
   also fails on a label a rule or panel filters, groups or prints by that no call site puts on the
   metric.
-- Never put `project_id`, `environment_id`, `org_id`, `job_id`, `run_id`, `workflow_run_id`,
-  `workflow_id`, `step_ref` or `url_host` on a metric label. The view strips them, but the call-site
+- Never put `project_id`, `environment_id`, `org_id`, `job_id`, `run_id`, `pipeline_run_id`,
+  `pipeline_id`, `step_ref` or `url_host` on a metric label. The view strips them, but the call-site
   rule is the first defence: one value per tenant is one series per instrument. Those values belong on
   spans and logs.
 - The span queue is bounded and drops under pressure rather than blocking a request; drops are
@@ -84,7 +84,7 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
 - Never log or report a secret, token, endpoint with credentials or database URL. OTLP endpoint
   parse errors are rewritten so the URL is not repeated.
 - Monitoring is load-bearing: a change that removes a trace, metric or log from the worker, queue,
-  workflow or scheduler path needs the dashboard and alert rules updated in the same change.
+  pipeline or scheduler path needs the dashboard and alert rules updated in the same change.
 
 ## Testing
 

@@ -43,6 +43,8 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 	}
 	// Cursor rows are locked in key order. FOR KEY SHARE passes over a drain
 	// deleted while the statement ran, where the foreign key would fail it.
+	//
+	// run-kinds: all. It reads the environment of a run; the relay chooses the runs, from run events.
 	const query = `
 		WITH fed AS (
 			INSERT INTO log_drain_feed (project_id, run_id, environment_id)
@@ -200,6 +202,7 @@ func (q *Queries) ListLogDrainBatch(
 		return nil, fmt.Errorf("list log drain batch: %w", err)
 	}
 
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	const query = `
 		SELECT f.seq, f.created_at, e.id::text, e.run_id::text, e.type, COALESCE(e.level, ''),
 		       COALESCE(e.message, ''), e.data, e.created_at

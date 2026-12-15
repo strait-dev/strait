@@ -4,7 +4,7 @@ import { TestDataFactory } from "../../support/test-data";
 let api: ApiHelper;
 let data: TestDataFactory;
 let scheduleName: string;
-let workflowName: string;
+let pipelineName: string;
 
 test.describe("Operational dashboard surfaces", () => {
   test.describe.configure({ timeout: 90_000 });
@@ -23,10 +23,10 @@ test.describe("Operational dashboard surfaces", () => {
     data.cleanup.add(() => api.deleteSchedule(schedule.id));
     scheduleName = schedule.name;
 
-    const rootJob = await data.job("workflow-root");
-    const childJob = await data.job("workflow-child");
-    const workflow = await data.workflow("workflow", [rootJob.id, childJob.id]);
-    workflowName = workflow.name;
+    const rootJob = await data.job("pipeline-root");
+    const childJob = await data.job("pipeline-child");
+    const pipeline = await data.pipeline("pipeline", [rootJob.id, childJob.id]);
+    pipelineName = pipeline.name;
 
     await data.webhook(data.name("ops"), ["run.completed", "run.failed"]);
   });
@@ -50,13 +50,13 @@ test.describe("Operational dashboard surfaces", () => {
     ).toBeVisible();
   });
 
-  test("renders workflows created through the Go API", async ({ page }) => {
-    await page.goto("/app/workflows", { waitUntil: "domcontentloaded" });
+  test("renders pipelines created through the Go API", async ({ page }) => {
+    await page.goto("/app/pipelines", { waitUntil: "domcontentloaded" });
 
-    const workflowsRegion = page.getByRole("region", { name: "Workflows" });
-    await expect(workflowsRegion).toBeVisible();
-    await page.getByRole("textbox", { name: "Search" }).fill(workflowName);
-    await expect(page.getByText(workflowName)).toBeVisible();
+    const pipelinesRegion = page.getByRole("region", { name: "Pipelines" });
+    await expect(pipelinesRegion).toBeVisible();
+    await page.getByRole("textbox", { name: "Search" }).fill(pipelineName);
+    await expect(page.getByText(pipelineName)).toBeVisible();
   });
 
   test("renders webhook subscriptions, events, and dead letter queue surfaces", async ({

@@ -17,12 +17,12 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 	"strait/internal/usage"
-	"strait/internal/workflow"
 )
 
 // spawnFixture is a server on the real store with one project and the job its runs spawn.
@@ -136,8 +136,8 @@ func (f *spawnFixture) read(t *testing.T, parentID string) awaitedWrites {
 	require.NoError(t, f.db.Pool.QueryRow(context.Background(), `
 		SELECT r.state,
 		       (SELECT count(*) FROM runs c WHERE c.parent_run_id = r.id),
-		       (SELECT count(*) FROM event_triggers e WHERE e.job_run_id = r.id AND e.status = 'waiting'),
-		       (SELECT count(*) FROM event_triggers e WHERE e.job_run_id = r.id)
+		       (SELECT count(*) FROM run_waits e WHERE e.job_run_id = r.id AND e.status = 'waiting'),
+		       (SELECT count(*) FROM run_waits e WHERE e.job_run_id = r.id)
 		FROM runs r WHERE r.id = $1`, parentID).Scan(&got.Parent, &got.Children, &got.Waiting, &got.Total))
 	return got
 }
@@ -145,7 +145,7 @@ func (f *spawnFixture) read(t *testing.T, parentID string) awaitedWrites {
 func (f *spawnFixture) triggerStatuses(t *testing.T, parentID string) []string {
 	t.Helper()
 	rows, err := f.db.Pool.Query(context.Background(),
-		`SELECT status FROM event_triggers WHERE job_run_id = $1 ORDER BY id`, parentID)
+		`SELECT status FROM run_waits WHERE job_run_id = $1 ORDER BY id`, parentID)
 	require.NoError(t, err)
 	defer rows.Close()
 	var statuses []string
@@ -162,7 +162,7 @@ func (f *spawnFixture) expireWaits(t *testing.T, parentID string) {
 	t.Helper()
 	_, err := f.db.Pool.Exec(context.Background(),
 		`WITH expired AS (
-			UPDATE event_triggers SET expires_at = now() - interval '1 minute' WHERE job_run_id = $1 RETURNING id
+			UPDATE run_waits SET expires_at = now() - interval '1 minute' WHERE job_run_id = $1 RETURNING id
 		)
 		UPDATE timers SET fire_at = now() - interval '1 minute'
 		 WHERE kind = 'event_timeout' AND subject_id IN (SELECT id FROM expired)`, parentID)
@@ -173,10 +173,36 @@ func (f *spawnFixture) expireWaits(t *testing.T, parentID string) {
 func (f *spawnFixture) fireTimers(t *testing.T) error {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	engine := workflow.NewWorkflowEngine(f.q, newTriggerLimitPgQueQueue(t, f.db), logger)
-	driver := workflow.NewTimerDriver(f.q, workflow.NewStepCallback(f.q, engine, logger), "", logger)
+	engine := pipelines.NewPipelineEngine(f.q, newTriggerLimitPgQueQueue(t, f.db), logger)
+	driver := pipelines.NewTimerDriver(f.q, pipelines.NewStepCallback(f.q, engine, logger), "", logger)
 	_, err := driver.FireDue(context.Background())
 	return err
+}
+
+// deliver fires the timers that are due until the events sent so far have reached their waits.
+func (f *spawnFixture) deliver(t *testing.T) {
+	t.Helper()
+	for range 10 {
+		var due int
+		require.NoError(t, f.db.Pool.QueryRow(context.Background(),
+			`SELECT count(*) FROM timers WHERE kind IN ('event_delivery', 'event_match') AND fire_at <= now()`).Scan(&due))
+		if due == 0 {
+			return
+		}
+		require.NoError(t, f.fireTimers(t))
+	}
+	t.Fatal("the events are still not delivered")
+}
+
+// openWait opens a wait of the run on a key, beside the ones it has.
+func (f *spawnFixture) openWait(t *testing.T, runID, eventKey string) {
+	t.Helper()
+	require.NoError(t, f.q.CreateEventTrigger(context.Background(), &domain.EventTrigger{
+		ID: uuid.Must(uuid.NewV7()).String(), EventKey: eventKey, ProjectID: f.job.ProjectID,
+		SourceType: domain.EventSourceJobRun, JobRunID: runID, Status: domain.EventTriggerStatusWaiting,
+		TimeoutSecs: 300, RequestedAt: time.Now(), ExpiresAt: time.Now().Add(5 * time.Minute),
+		TriggerType: domain.TriggerTypeEvent,
+	}))
 }
 
 func reapOnce(s scheduler.ReaperStore) {
@@ -198,7 +224,7 @@ func TestIntegration_SDKSpawnAwaited(t *testing.T) {
 		assert.Equal(t, awaitedWrites{Parent: domain.RunStateWaiting, Children: 1, Waiting: 1, Total: 1}, f.read(t, parent.ID))
 		assert.Equal(t, "spawn-await:"+childID, eventKey)
 		var key string
-		require.NoError(t, f.db.Pool.QueryRow(ctx, `SELECT event_key FROM event_triggers WHERE job_run_id = $1`, parent.ID).Scan(&key))
+		require.NoError(t, f.db.Pool.QueryRow(ctx, `SELECT event_key FROM run_waits WHERE job_run_id = $1`, parent.ID).Scan(&key))
 		assert.Equal(t, eventKey, key)
 	})
 
@@ -222,12 +248,12 @@ func TestIntegration_SDKSpawnAwaited(t *testing.T) {
 		_, err := f.db.Pool.Exec(ctx, `
 			CREATE FUNCTION refuse_event_trigger() RETURNS trigger LANGUAGE plpgsql AS
 			$$ BEGIN RAISE EXCEPTION 'event trigger refused'; END $$;
-			CREATE TRIGGER refuse_event_trigger BEFORE INSERT ON event_triggers
+			CREATE TRIGGER refuse_event_trigger BEFORE INSERT ON run_waits
 			FOR EACH ROW EXECUTE FUNCTION refuse_event_trigger()`)
 		require.NoError(t, err)
 		t.Cleanup(func() {
 			_, err := f.db.Pool.Exec(ctx, `
-				DROP TRIGGER refuse_event_trigger ON event_triggers;
+				DROP TRIGGER refuse_event_trigger ON run_waits;
 				DROP FUNCTION refuse_event_trigger()`)
 			require.NoError(t, err)
 		})
@@ -258,18 +284,16 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		assert.Equal(t, []string{domain.EventTriggerStatusCanceled}, f.triggerStatuses(t, parent.ID))
 	})
 
-	t.Run("SDK-092 an event for one child closes the waits on the others", func(t *testing.T) {
+	t.Run("SDK-092 an event for one wait of a run closes its other waits", func(t *testing.T) {
 		parent := f.newParent(t)
-		_, first := f.mustSpawn(t, parent.ID)
-		f.mustSpawn(t, parent.ID)
-		trigger, err := f.q.GetEventTriggerByEventKeyForProject(ctx, first, f.job.ProjectID)
-		require.NoError(t, err)
+		f.mustWaitForEvent(t, parent.ID)
+		f.openWait(t, parent.ID, "other:"+parent.ID)
 
-		require.NoError(t, f.q.ReceiveEventAndRequeueRun(ctx, testutil.AccessProjectScope(f.job.ProjectID), trigger.ID, json.RawMessage(`{}`), time.Now(), parent.ID))
+		require.Equal(t, http.StatusOK, f.send(t, "order:"+parent.ID, `{"payload":{}}`).Code)
+		f.deliver(t)
 
 		assert.Equal(t, []string{domain.EventTriggerStatusReceived, domain.EventTriggerStatusCanceled}, f.triggerStatuses(t, parent.ID))
 	})
-
 	t.Run("SDK-092 a wait whose event never comes still times the parent out", func(t *testing.T) {
 		parent := f.newParent(t)
 		f.mustSpawn(t, parent.ID)
@@ -315,9 +339,9 @@ func TestIntegration_SDKSpawnAwaitedResume(t *testing.T) {
 		}, 10*time.Second, 10*time.Millisecond)
 
 		// The expiry waits for the run and has not taken the wait.
-		_, err = resume.Exec(ctx, `SELECT 1 FROM event_triggers WHERE job_run_id = $1 FOR UPDATE NOWAIT`, parent.ID)
+		_, err = resume.Exec(ctx, `SELECT 1 FROM run_waits WHERE job_run_id = $1 FOR UPDATE NOWAIT`, parent.ID)
 		require.NoError(t, err)
-		_, err = resume.Exec(ctx, `UPDATE event_triggers SET status = 'canceled' WHERE job_run_id = $1`, parent.ID)
+		_, err = resume.Exec(ctx, `UPDATE run_waits SET status = 'canceled' WHERE job_run_id = $1`, parent.ID)
 		require.NoError(t, err)
 		require.NoError(t, resume.Commit(ctx))
 		wg.Wait()

@@ -67,7 +67,7 @@ func pathIDRouter(s *Server, call *pathIDCall) http.Handler {
 		r.With(permission).Route("/grouped", func(r chi.Router) { r.Post("/{runID}", endpoint) })
 	})
 	r.Get("/keys/{key}", endpoint)
-	r.Get("/workflows/{runID}/versions/{versionID}", endpoint)
+	r.Get("/pipelines/{runID}/versions/{versionID}", endpoint)
 	return mux
 }
 
@@ -147,7 +147,7 @@ func TestRequireUUIDPath(t *testing.T) {
 		for method, paths := range map[string][]string{
 			http.MethodGet: {
 				"/runs/" + id + "/deps/nope", "/runs/nope/deps/" + id,
-				"/jobs/" + id + "/versions/nope", "/workflows/nope/versions/v2",
+				"/jobs/" + id + "/versions/nope", "/pipelines/nope/versions/v2",
 			},
 			http.MethodPost: {"/grouped/nope"},
 		} {
@@ -169,7 +169,7 @@ func TestRequireUUIDPath(t *testing.T) {
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, "order.created", call.params["key"])
 
-		rec, call = servePathID(database, http.MethodGet, "/workflows/"+id+"/versions/v2")
+		rec, call = servePathID(database, http.MethodGet, "/pipelines/"+id+"/versions/v2")
 		assert.Equal(t, http.StatusOK, rec.Code)
 		assert.Equal(t, "v2", call.params["versionID"])
 	})
@@ -223,7 +223,7 @@ func TestIdempotencyPath(t *testing.T) {
 		mux.Route("/v1", func(r chi.Router) {
 			r.Route("/jobs/{jobID}", func(r chi.Router) { r.Post("/clone", record) })
 			r.Post("/events/{eventKey}/send", record)
-			r.Post("/workflows/{workflowID}/versions/{versionID}", record)
+			r.Post("/pipelines/{pipelineID}/versions/{versionID}", record)
 		})
 		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
 		return seen
@@ -237,7 +237,7 @@ func TestIdempotencyPath(t *testing.T) {
 		t.Parallel()
 		upper := strings.ToUpper(id)
 		assert.Equal(t, "/v1/events/"+upper+"/send", pathOf("/v1/events/"+upper+"/send"))
-		assert.Equal(t, "/v1/workflows/"+id+"/versions/"+upper, pathOf("/v1/workflows/"+upper+"/versions/"+upper))
+		assert.Equal(t, "/v1/pipelines/"+id+"/versions/"+upper, pathOf("/v1/pipelines/"+upper+"/versions/"+upper))
 	})
 }
 

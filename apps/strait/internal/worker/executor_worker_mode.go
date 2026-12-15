@@ -82,7 +82,7 @@ func (e *Executor) executeWorkerMode(ctx context.Context, run *domain.JobRun, jo
 // callWorker makes one call to a connected worker. A task the worker reported as
 // failed comes back answered, next to its error.
 func (e *Executor) callWorker(ctx context.Context, run *domain.JobRun, job *domain.Job) (dispatch.Result, error) {
-	opts, err := runCallOptions(run)
+	opts, err := runCallOptions(ctx, run)
 	if err != nil {
 		return dispatch.Result{}, err
 	}

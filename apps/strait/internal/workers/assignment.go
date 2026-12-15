@@ -1,13 +1,17 @@
 package workers
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"time"
 
+	"github.com/getsentry/sentry-go"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
@@ -29,7 +33,7 @@ const maxAssignmentBytes = protocol.MaxServerMessageBytes - 16
 
 // callOf is what the process that holds the worker's stream needs from the one that claimed the
 // run, whether they are the same or not.
-func callOf(run *domain.JobRun, job *domain.Job, key string, now time.Time) domain.WorkerCall {
+func callOf(ctx context.Context, run *domain.JobRun, job *domain.Job, key string, now time.Time) domain.WorkerCall {
 	return domain.WorkerCall{
 		JobSlug:        job.Slug,
 		Queue:          job.Queue,
@@ -39,7 +43,34 @@ func callOf(run *domain.JobRun, job *domain.Job, key string, now time.Time) doma
 		Deadline:       now.Add(time.Duration(assignmentTimeoutSecs(run, job, now)) * time.Second),
 		TokenExpiresAt: domain.RunTokenExpiry(run, job.TimeoutSecs, now),
 		IdempotencyKey: key,
+		EndsAt:         CallDeadlineFromContext(ctx),
+		Trace:          traceContext(run.Metadata),
+		PayloadRef:     run.PayloadRef,
 	}
+}
+
+// traceHeaders names the trace context of a run the way an HTTP call does, by the metadata key
+// that holds it.
+var traceHeaders = map[string]string{
+	domain.RunMetadataTraceParent:   "traceparent",
+	domain.RunMetadataTraceState:    "tracestate",
+	domain.RunMetadataSentryTrace:   sentry.SentryTraceHeader,
+	domain.RunMetadataSentryBaggage: sentry.SentryBaggageHeader,
+}
+
+// traceContext is the trace context in the metadata of a run. No other metadata leaves with a
+// call.
+func traceContext(metadata map[string]string) map[string]string {
+	var trace map[string]string
+	for key, header := range traceHeaders {
+		if value := metadata[key]; value != "" {
+			if trace == nil {
+				trace = make(map[string]string, len(traceHeaders))
+			}
+			trace[header] = value
+		}
+	}
+	return trace
 }
 
 // assignmentSigner builds the message that gives a task to a worker. The process that holds the
@@ -51,11 +82,20 @@ type assignmentSigner struct {
 
 func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*workerv1.TaskAssignment, error) {
 	call := &task.Call
+	payloadRef, err := protocolRef(call.PayloadRef)
+	if err != nil {
+		return nil, err
+	}
+	payload := []byte(task.Payload)
+	if payloadRef != nil {
+		payload = nil
+	}
 	a := &workerv1.TaskAssignment{
 		RunId:          publicRunID(task.RunID),
 		JobSlug:        call.JobSlug,
 		Queue:          call.Queue,
-		PayloadJson:    task.Payload,
+		PayloadJson:    payload,
+		PayloadRef:     payloadRef,
 		TimeoutSecs:    wholeSeconds(call.Deadline.Sub(now)),
 		TimeoutMs:      wholeMillis(call.Deadline.Sub(now)),
 		AssignmentId:   task.ID,
@@ -63,6 +103,10 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 		IdempotencyKey: call.IdempotencyKey,
 
 		ClaimGeneration: call.Claim,
+		Metadata:        call.Trace,
+	}
+	if !call.EndsAt.IsZero() {
+		a.Deadline = timestamppb.New(call.EndsAt)
 	}
 
 	// The worker's SDK authenticates its calls about the run with this token. A task is never
@@ -81,22 +125,38 @@ func (s assignmentSigner) assignment(task store.GatewayTask, now time.Time) (*wo
 	}
 	a.RunTokenJwt = signed
 
-	// The assignment is signed like an HTTP call: over the timestamp, the run ID as it
-	// is sent, and the payload.
+	if err := s.sign(a, &task, now); err != nil {
+		return nil, err
+	}
+	return sendable(a)
+}
+
+// sign signs the assignment like an HTTP call: over the timestamp, the run ID as it is
+// sent, and the payload. A payload reference is signed as the JSON document an HTTP call
+// sends: key, size and sha256 in this order, without spaces.
+func (s assignmentSigner) sign(a *workerv1.TaskAssignment, task *store.GatewayTask, now time.Time) error {
 	if task.SigningSecret == "" {
-		if call.Signed {
-			return nil, errNoAssignmentSecret
+		if task.Call.Signed {
+			return errNoAssignmentSecret
 		}
-		return sendable(a)
+		return nil
+	}
+	payload := a.GetPayloadJson()
+	if task.Call.PayloadRef != nil {
+		encoded, err := json.Marshal(task.Call.PayloadRef)
+		if err != nil {
+			return fmt.Errorf("encode payload reference: %w", err)
+		}
+		payload = encoded
 	}
 	secret, err := straitcrypto.DecryptField(s.decryptor, task.SigningSecret)
 	if err != nil {
-		return nil, fmt.Errorf("decrypt endpoint signing secret: %w", err)
+		return fmt.Errorf("decrypt endpoint signing secret: %w", err)
 	}
 	ts := strconv.FormatInt(now.UTC().Unix(), 10)
 	a.HmacTimestamp = ts
-	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, a.GetRunId(), task.Payload)
-	return sendable(a)
+	a.HmacSignature = straitcrypto.SignRequest([]byte(secret), ts, a.GetRunId(), payload)
+	return nil
 }
 
 func sendable(a *workerv1.TaskAssignment) (*workerv1.TaskAssignment, error) {

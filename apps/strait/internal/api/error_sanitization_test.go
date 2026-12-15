@@ -124,14 +124,14 @@ func TestWriteTypedError_Huma5xxDoesNotLeakMessage(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
-	writeTypedError(w, r, huma.Error500InternalServerError("failed to retry workflow run: pq: relation workflow_runs missing"))
+	writeTypedError(w, r, huma.Error500InternalServerError("failed to retry pipeline run: pq: relation pipeline_runs missing"))
 	require.Equal(t, http.StatusInternalServerError,
 
 		w.Code)
 
 	body := w.Body.String()
 	require.False(t, strings.Contains(body,
-		"workflow_runs",
+		"pipeline_runs",
 	) ||
 		strings.Contains(body,
 			"pq:") ||

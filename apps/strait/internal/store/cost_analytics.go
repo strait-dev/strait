@@ -91,10 +91,12 @@ func (q *Queries) getCostAnalyticsLive(ctx context.Context, projectID string, fr
 		return nil, fmt.Errorf("cost analytics launch totals: %w", err)
 	}
 	if result.RunCount == 0 {
+		// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 		runCountQuery := `
 			SELECT COUNT(*)::bigint
 			FROM runs
-			WHERE project_id = $1 AND created_at >= $2 AND created_at < $3`
+			WHERE project_id = $1 AND index_state IN ` + RunCalledIndexStates + `
+			  AND created_at >= $2 AND created_at < $3`
 		var runCount int64
 		if err := q.db.QueryRow(ctx, runCountQuery, projectID, from, to).Scan(&runCount); err != nil {
 			return nil, fmt.Errorf("cost analytics launch run count: %w", err)
@@ -110,7 +112,7 @@ func (q *Queries) getCostAnalyticsLive(ctx context.Context, projectID string, fr
 		       COUNT(DISTINCT jr.id)
 		FROM runs jr
 		LEFT JOIN jobs j ON j.id = jr.definition_id
-		WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
+		WHERE jr.project_id = $1 AND jr.kind <> 'pipeline' AND jr.created_at >= $2 AND jr.created_at < $3
 		GROUP BY jr.definition_id, j.slug
 		ORDER BY COUNT(DISTINCT jr.id) DESC`
 	jobRows, err := q.db.Query(ctx, jobQuery, projectID, from, to)
@@ -152,7 +154,7 @@ func (q *Queries) getCostAnalyticsMaterialized(ctx context.Context, projectID st
 		       COUNT(DISTINCT jr.id)
 		FROM runs jr
 		LEFT JOIN jobs j ON j.id = jr.definition_id
-		WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
+		WHERE jr.project_id = $1 AND jr.kind <> 'pipeline' AND jr.created_at >= $2 AND jr.created_at < $3
 		GROUP BY jr.definition_id, j.slug
 		ORDER BY COUNT(DISTINCT jr.id) DESC`
 	jobRows, err := q.db.Query(ctx, jobQuery, projectID, from, to)
@@ -253,7 +255,7 @@ func (q *Queries) getCostTrendsLive(ctx context.Context, projectID string, from,
 		WITH created AS (
 			SELECT date_trunc('hour', jr.created_at) AS period, COUNT(DISTINCT jr.id) AS run_count
 			FROM runs jr
-			WHERE jr.project_id = $1 AND jr.created_at >= $2 AND jr.created_at < $3
+			WHERE jr.project_id = $1 AND jr.kind <> 'pipeline' AND jr.created_at >= $2 AND jr.created_at < $3
 			GROUP BY date_trunc('hour', jr.created_at)
 		), reported AS (
 			SELECT hour AS period, reported_cost_microusd AS amount

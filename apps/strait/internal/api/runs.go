@@ -199,12 +199,12 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		run = current
 	}
 
-	if s.workflowCallback != nil {
+	if s.pipelineCallback != nil {
 		canceledRun := *run
 		canceledRun.Status = domain.RunStateCanceled
 		canceledRun.Error = reason
-		if cbErr := s.workflowCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
-			slog.Error("workflow callback failed", fieldError, cbErr)
+		if cbErr := s.pipelineCallback.OnJobRunTerminal(ctx, &canceledRun); cbErr != nil {
+			slog.Error("pipeline callback failed", fieldError, cbErr)
 		}
 	}
 
@@ -292,7 +292,6 @@ type ReplayRunOutput struct {
 	Body *domain.JobRun
 }
 
-//nolint:gocognit,gocyclo,cyclop // Access, admission and idempotency of a replay stay in one place.
 func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*ReplayRunOutput, error) {
 	originalRun, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
@@ -313,25 +312,11 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 
 	// Checkpoint-based replay: restore from a specific checkpoint sequence
 	if input.FromCheckpoint != "" {
-		seq, parseErr := strconv.Atoi(input.FromCheckpoint)
-		if parseErr != nil || seq <= 0 {
-			return nil, huma.Error400BadRequest("from_checkpoint must be a positive integer")
+		state, err := s.checkpointState(ctx, input.RunID, input.FromCheckpoint)
+		if err != nil {
+			return nil, err
 		}
-		checkpoints, listErr := s.runDataStore().ListRunCheckpoints(ctx, input.RunID, 1000, nil)
-		if listErr != nil {
-			return nil, internalError("failed to list checkpoints", listErr)
-		}
-		var found bool
-		for _, cp := range checkpoints {
-			if cp.Sequence == seq {
-				replayRun.Payload = cp.State
-				found = true
-				break
-			}
-		}
-		if !found {
-			return nil, huma.Error404NotFound("checkpoint not found")
-		}
+		replayRun.Payload, replayRun.PayloadRef = state, nil
 		replayRun.DebugMode = true
 	}
 
@@ -347,6 +332,24 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 	})
 
 	return &ReplayRunOutput{Body: replayRun}, nil
+}
+
+// checkpointState returns what the run saved at the checkpoint with this sequence number.
+func (s *Server) checkpointState(ctx context.Context, runID, sequence string) (json.RawMessage, error) {
+	seq, err := strconv.Atoi(sequence)
+	if err != nil || seq <= 0 {
+		return nil, huma.Error400BadRequest("from_checkpoint must be a positive integer")
+	}
+	checkpoints, err := s.runDataStore().ListRunCheckpoints(ctx, runID, 1000, nil)
+	if err != nil {
+		return nil, internalError("failed to list checkpoints", err)
+	}
+	for i := range checkpoints {
+		if checkpoints[i].Sequence == seq {
+			return checkpoints[i].State, nil
+		}
+	}
+	return nil, huma.Error404NotFound("checkpoint not found")
 }
 
 // ListDeadLetterRunsInput is the typed input for listing dead letter runs.

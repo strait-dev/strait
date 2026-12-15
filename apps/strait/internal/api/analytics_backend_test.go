@@ -24,8 +24,8 @@ import (
 func TestAnalyticsRoutesWithoutABackend_REST372(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			return &domain.Pipeline{ID: id, ProjectID: "proj-1"}, nil
 		},
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1"}, nil

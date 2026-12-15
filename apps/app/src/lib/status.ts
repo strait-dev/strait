@@ -32,7 +32,7 @@ export const RUN_STATUS_OPTIONS = [
 ] as const satisfies readonly RunStatus[];
 listsEveryValue<Exclude<RunStatus, (typeof RUN_STATUS_OPTIONS)[number]>>();
 
-// Job/Schedule/Workflow enabled/disabled options
+// Job/Schedule/Pipeline enabled/disabled options
 export const ENABLED_STATUS_OPTIONS = ["Enabled", "Disabled"] as const;
 
 // Webhook status options

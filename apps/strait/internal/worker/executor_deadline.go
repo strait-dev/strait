@@ -34,6 +34,28 @@ func attemptContext(ctx context.Context, run *domain.JobRun, timeout time.Durati
 	return context.WithDeadline(ctx, run.AttemptDeadline(time.Now(), timeout))
 }
 
+// endPastDeadline ends a run whose run timeout passed before its call was sent, and reports whether
+// it had. Nothing was sent, so nothing counts against the endpoint.
+func (e *Executor) endPastDeadline(ctx context.Context, run *domain.JobRun, job *domain.Job) bool {
+	if !run.PastDeadline(time.Now()) {
+		return false
+	}
+	e.handleRunTimeout(ctx, run, job, nil)
+	return true
+}
+
+// runContext bounds what one run reads for itself by its run timeout. A read that other runs wait
+// for too takes the context of the dispatch instead: the deadline of one run must not fail it for
+// the others.
+func runContext(ctx context.Context, run *domain.JobRun) (context.Context, context.CancelFunc) {
+	now := time.Now()
+	left, bounded := run.TimeLeft(now)
+	if !bounded {
+		return ctx, func() {}
+	}
+	return context.WithDeadline(ctx, now.Add(left))
+}
+
 // handleRunTimeout ends a run whose run timeout passed during its call. No
 // attempt is left to spend, whatever the budget says.
 func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job *domain.Job, execTrace *domain.ExecutionTrace) {
@@ -53,15 +75,11 @@ func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job
 		return
 	}
 
-	// Children go first, so the job chained on this failure below is not one of them.
 	e.cancelDescendants(ctx, run)
 	applyTerminalRunFields(run, domain.RunStateTimedOut, fields)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, domain.RunStateTimedOut, execTrace))
-	e.notifyWorkflowCallback(ctx, run)
-	if e.onCompleteTrigger != nil {
-		e.onCompleteTrigger.MaybeTriggerOnFailure(ctx, run, job, runTimedOutError)
-	}
+	e.notifyStepEnd(ctx, run, fields)
 }
 
 func (e *Executor) cancelDescendants(ctx context.Context, run *domain.JobRun) {
@@ -79,7 +97,9 @@ func (e *Executor) cancelDescendants(ctx context.Context, run *domain.JobRun) {
 type lateResult struct {
 	Status string          `json:"status"`
 	Result json.RawMessage `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	// ResultRef is set in place of Result when the run answered with a reference.
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
+	Error     string           `json:"error,omitempty"`
 }
 
 // recordLateResult keeps an answer whose run refused the write. writeErr other

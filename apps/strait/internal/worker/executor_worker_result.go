@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -19,7 +18,11 @@ func (e *Executor) handleWorkerDispatchResult(
 	policy executionPolicy,
 	result workertask.Result,
 ) workerDispatchOutcome {
-	checked := checkedAgainst(result, job.ResultSchema)
+	checked, err := e.checkedAnswer(ctx, run, job, result)
+	if err != nil {
+		e.logger.Warn("executeWorkerMode: a result is left for the sweep", "run_id", run.ID, "error", err)
+		return workerDispatchOutcomeError
+	}
 	task := domain.WorkerTask{
 		ID: result.AssignmentID, RunID: run.ID, ProjectID: run.ProjectID, Attempt: run.Attempt,
 		Call: &domain.WorkerCall{Claim: run.ClaimGeneration},
@@ -63,7 +66,10 @@ func (e *Executor) FinalizeWorkerRunResult(ctx context.Context, task domain.Work
 	if err != nil {
 		return "", fmt.Errorf("load job for worker finalization: %w", err)
 	}
-	result = checkedAgainst(result, job.ResultSchema)
+	result, err = e.checkedAnswer(ctx, run, job, result)
+	if err != nil {
+		return "", err
+	}
 	closed = workerTaskStatusFor(result)
 
 	// Before the move as well as after it: applying an answer also counts for the job's health.
@@ -98,7 +104,8 @@ func (e *Executor) settleUnappliedResult(ctx context.Context, task domain.Worker
 			"run_id", run.ID, "run_state", run.Status, "attempt", task.Attempt)
 	}
 	if run.Status == domain.RunStateCanceled || run.Status == domain.RunStateTimedOut {
-		late := lateResult{Status: string(domain.RunStateCompleted), Result: result.Output}
+		late := lateResult{Status: string(domain.RunStateCompleted), Result: inlineOutput(result)}
+		late.ResultRef, _ = result.OutputRef()
 		if !result.Succeeded() {
 			late = lateResult{Status: string(domain.RunStateFailed), Error: result.FailureMessage()}
 		}
@@ -144,11 +151,13 @@ func (e *Executor) applyWorkerRunResult(
 			failure = &abandonedTaskError{message: result.FailureMessage()}
 		case workertask.StatusRefused:
 			failure = &refusedTaskError{message: result.FailureMessage()}
+		case workertask.StatusDeclared:
+			failure = dispatch.TaskFailure(result)
 		}
 		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, failure, nil)
 	}
 
-	return domain.WorkerTaskStatusCompleted, e.handleSuccess(ctx, run, job, result.Output)
+	return domain.WorkerTaskStatusCompleted, e.handleSuccess(ctx, run, job, inlineOutput(result))
 }
 
 func (e *Executor) completeWorkerTask(ctx context.Context, result workertask.Result, status domain.WorkerTaskStatus) {
@@ -158,16 +167,4 @@ func (e *Executor) completeWorkerTask(ctx context.Context, result workertask.Res
 			"error", err,
 		)
 	}
-}
-
-// checkedAgainst turns a success whose output the job's result schema rejects
-// into a failure, as dispatch.Call does for an HTTP answer.
-func checkedAgainst(r workertask.Result, schema json.RawMessage) workertask.Result {
-	if !r.Succeeded() {
-		return r
-	}
-	if err := dispatch.CheckResult(r.Output, schema); err != nil {
-		return workertask.Result{AssignmentID: r.AssignmentID, Status: string(domain.RunStateFailed), Error: err.Error()}
-	}
-	return r
 }

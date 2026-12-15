@@ -138,9 +138,9 @@ type TagCost struct {
 	RunCount  int    `json:"run_count"`
 }
 
-// Workflow Analytics types.
+// Pipeline Analytics types.
 
-// StepDuration shows duration stats per workflow step.
+// StepDuration shows duration stats per pipeline step.
 type StepDuration struct {
 	StepRef     string  `json:"step_ref"`
 	AvgMs       float64 `json:"avg_ms"`
@@ -149,16 +149,16 @@ type StepDuration struct {
 	FailureRate float64 `json:"failure_rate"`
 }
 
-// WorkflowCompletionBucket is a time-series bucket for workflow completion rates.
-type WorkflowCompletionBucket struct {
+// PipelineCompletionBucket is a time-series bucket for pipeline completion rates.
+type PipelineCompletionBucket struct {
 	Period    string `json:"period"`
 	Completed int    `json:"completed"`
 	Failed    int    `json:"failed"`
 	TimedOut  int    `json:"timed_out"`
 }
 
-// WorkflowSummary is an aggregate summary of workflow analytics.
-type WorkflowSummary struct {
+// PipelineSummary is an aggregate summary of pipeline analytics.
+type PipelineSummary struct {
 	Total         int     `json:"total"`
 	Completed     int     `json:"completed"`
 	Failed        int     `json:"failed"`
@@ -291,16 +291,16 @@ func (q *Queries) GetTagCost(_ context.Context, _ string, _, _ time.Time, _ int)
 	return []TagCost{}, nil
 }
 
-func (q *Queries) GetWorkflowStepDurations(_ context.Context, _, _ string, _, _ time.Time) ([]StepDuration, error) {
+func (q *Queries) GetPipelineStepDurations(_ context.Context, _, _ string, _, _ time.Time) ([]StepDuration, error) {
 	return []StepDuration{}, nil
 }
 
-func (q *Queries) GetWorkflowCompletionRates(_ context.Context, _ string, _, _ time.Time, _ string) ([]WorkflowCompletionBucket, error) {
-	return []WorkflowCompletionBucket{}, nil
+func (q *Queries) GetPipelineCompletionRates(_ context.Context, _ string, _, _ time.Time, _ string) ([]PipelineCompletionBucket, error) {
+	return []PipelineCompletionBucket{}, nil
 }
 
-func (q *Queries) GetWorkflowSummary(_ context.Context, _ string, _, _ time.Time) (*WorkflowSummary, error) {
-	return &WorkflowSummary{}, nil
+func (q *Queries) GetPipelineSummary(_ context.Context, _ string, _, _ time.Time) (*PipelineSummary, error) {
+	return &PipelineSummary{}, nil
 }
 
 func (q *Queries) GetWebhookDeliveryStats(_ context.Context, _ string, _, _ time.Time) ([]WebhookEndpointStats, error) {

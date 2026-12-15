@@ -29,8 +29,8 @@ func TestDeadLetterMovesCarryTheTrim(t *testing.T) {
 		{name: "a system failure", end: func(ctx context.Context, exec *Executor, run *domain.JobRun, _ *domain.Job) {
 			exec.handleSystemFailure(ctx, run, "job not found")
 		}},
-		{name: "a refused run", end: func(ctx context.Context, exec *Executor, run *domain.JobRun, job *domain.Job) {
-			exec.refuseRun(ctx, run, job, "endpoint is not allowed")
+		{name: "a refused run", end: func(ctx context.Context, exec *Executor, run *domain.JobRun, _ *domain.Job) {
+			exec.refuseRun(ctx, run, "endpoint is not allowed")
 		}},
 	}
 

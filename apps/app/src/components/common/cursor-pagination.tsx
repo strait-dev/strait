@@ -27,18 +27,20 @@ export type CursorPaginationProps = {
   onPageSizeChange: (n: number) => void;
 };
 
-type CursorPaginationPropsWithTable<TData> = {
+/** The rows on the page: of a table, or counted by a list that has none. */
+type CursorPaginationPropsWithRows<TData> = {
   cursor: CursorPaginationProps;
-  table: Table<TData>;
-};
+} & ({ table: Table<TData> } | { rowCount: number });
 
 export const CursorPagination = <TData,>({
   cursor,
-  table,
-}: CursorPaginationPropsWithTable<TData>) => {
+  ...rows
+}: CursorPaginationPropsWithRows<TData>) => {
   const isHydrated = useIsHydrated();
-  const selectedCount = table.getFilteredSelectedRowModel().rows.length;
-  const visibleCount = table.getRowModel().rows.length;
+  const selectedCount =
+    "table" in rows ? rows.table.getFilteredSelectedRowModel().rows.length : 0;
+  const visibleCount =
+    "table" in rows ? rows.table.getRowModel().rows.length : rows.rowCount;
   const pageSize = String(cursor.pageSize);
 
   return (

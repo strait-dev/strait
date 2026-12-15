@@ -17,6 +17,7 @@ import (
 )
 
 const (
+	envBlobS3KMSKeyID       = "BLOB_S3_KMS_KEY_ID"
 	envBlobS3Endpoint       = "BLOB_S3_ENDPOINT"
 	envAuditRetentionDays   = "AUDIT_RETENTION_DEFAULT_DAYS"
 	envWorkerDBSyncInterval = "WORKER_DB_SYNC_INTERVAL"

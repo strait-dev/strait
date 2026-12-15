@@ -74,6 +74,7 @@ func (q *PgQueQueue) ParkBehindGate(ctx context.Context, run *domain.JobRun, gat
 	return nil
 }
 
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const pgQueParkBehindGateSQL = `
 	INSERT INTO run_parked (run_id, project_id, definition_id, concurrency_key, ready_generation,
 	                        priority, run_created_at, queue_name, payload, gate, attempt, environment_id)
@@ -130,6 +131,8 @@ const gateVerdictsSQL = `
 // unless a probe released less than $2 seconds ago is still unclaimed. Only the
 // leader of the gate release runs it, and no claim touches a gated row, so the
 // row lock waits for nobody for long.
+//
+// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 var gateProbeSQL = `
 	WITH probe AS (
 		SELECT p.run_id

@@ -30,6 +30,11 @@ func TestRunsInvalidRetryPolicyIsRejected(t *testing.T) {
 		{"an unknown strategy name", `{` + base + `,"retry_strategy":"banana"}`},
 		{"a string where a number belongs", `{` + base + `,"max_attempts":"many"}`},
 		{"a huge retry priority boost", `{` + base + `,"retry_priority_boost":1000000}`},
+		{"a negative time to give up after", `{` + base + `,"retry_policy":{"give_up_after_secs":-1}}`},
+		{"a window that is not cron", `{` + base + `,"retry_policy":{"window_cron":"at night"}}`},
+		{"a window that never opens", `{` + base + `,"retry_policy":{"window_cron":"* * 30 2 *"}}`},
+		{"a window in an unknown zone", `{` + base + `,"retry_policy":{"window_cron":"* 2 * * *","window_timezone":"Mars/Base"}}`},
+		{"a zone without a window", `{` + base + `,"retry_policy":{"window_timezone":"Europe/Paris"}}`},
 	}
 
 	for _, tc := range cases {
@@ -92,5 +97,25 @@ func TestRunsInvalidRetryPolicyIsRejected(t *testing.T) {
 		assert.Equal(t, 5, stored.MaxAttempts)
 		assert.Equal(t, "custom", stored.RetryStrategy)
 		assert.Equal(t, []int{5, 10, 30}, stored.RetryDelaysSecs)
+	})
+	t.Run("RUNS-105 every rule of a policy is stored as data", func(t *testing.T) {
+		t.Parallel()
+		var stored *domain.Job
+		ms := &APIStoreMock{CreateJobFunc: func(_ context.Context, j *domain.Job) error {
+			stored = j
+			return nil
+		}}
+		srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs", `{`+base+`,"retry_policy":{"backoff":"linear",`+
+			`"initial_delay_secs":5,"max_delay_secs":60,"jitter_pct":0,"give_up_after_secs":3600,`+
+			`"window_cron":"* 2-4 * * *","window_timezone":"Europe/Paris"}}`))
+		require.Equal(t, http.StatusCreated, w.Code, "body: %s", w.Body.String())
+		require.NotNil(t, stored)
+		assert.Equal(t, &domain.RetryPolicy{
+			Backoff: domain.RetryBackoffLinear, InitialDelaySecs: 5, MaxDelaySecs: 60, JitterPct: new(0),
+			GiveUpAfterSecs: 3600, WindowCron: "* 2-4 * * *", WindowTimezone: "Europe/Paris",
+		}, stored.RetryPolicy)
 	})
 }

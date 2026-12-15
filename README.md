@@ -10,13 +10,13 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-blue.svg" alt="License: Apache 2.0" /></a>
 </p>
 
-Strait runs background jobs and multi-step workflows. It is one Go binary backed by PostgreSQL 19
+Strait runs background jobs and multi-step pipelines. It is one Go binary backed by PostgreSQL 19
 and Redis, and you run it yourself. Your job code stays in your own infrastructure: Strait calls
 an HTTP endpoint you expose, or streams the run to a worker you connect over gRPC.
 
 - **Runs you can follow.** Each run moves from `queued` to `completed`, or to `dead_letter` when
   its retries run out, with a timeline, live streaming, and replay.
-- **Workflows.** Multi-step graphs with branching, parallel steps, sub-workflows, human approvals,
+- **Pipelines.** Multi-step graphs with branching, parallel steps, sub-pipelines, human approvals,
   and steps that undo finished work after a failure.
 - **Starts.** API triggers, cron schedules with timezones, and events from other systems.
 - **Resilience.** Retry backoff, per-endpoint circuit breakers, concurrency limits, usage limits,
@@ -99,7 +99,7 @@ the [CLI](https://github.com/strait-dev/cli), and the [MCP server](https://githu
   [handle failed runs](apps/docs/guides/handle-failed-runs.mdx),
   [idempotency](apps/docs/guides/idempotency.mdx),
   [private workers](apps/docs/guides/private-workers.mdx),
-  [workflow approvals](apps/docs/guides/workflow-approvals.mdx)
+  [pipeline approvals](apps/docs/guides/pipeline-approvals.mdx)
 - Events: [webhooks and event sources](apps/docs/guides/webhooks-and-events.mdx),
   [event triggers](apps/docs/guides/event-triggers.mdx)
 - Security: [authentication](apps/docs/guides/authentication.mdx),

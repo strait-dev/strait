@@ -15,8 +15,8 @@ package loadtest
 //
 // Settings: WRITES_RATE (triggers per second, default 100) and WRITES_SECONDS (default 15).
 // WRITES_PATH picks what is run: "http" (default, an HTTP job), "worker" (a worker-mode job
-// answered by a gRPC worker stream in this process) or "workflow" (a workflow of WRITES_STEPS
-// linear HTTP steps, default 3; a unit is then one workflow run, with all its steps).
+// answered by a gRPC worker stream in this process) or "pipeline" (a pipeline of WRITES_STEPS
+// linear HTTP steps, default 3; a unit is then one pipeline run, with all its steps).
 // Transactions per run exclude what an idle server does: the rate measured for five seconds
 // before the load starts is subtracted over the whole run. With pg_stat_statements loaded
 // (STRAIT_TEST_POSTGRES_ARGS="shared_preload_libraries=pg_stat_statements") the test also lists the
@@ -322,7 +322,7 @@ func TestP3WritesPerRun(t *testing.T) {
 // writesScenario is what one path of TestP3WritesPerRun triggers and how it knows a unit is done.
 type writesScenario struct {
 	triggerPath string
-	// ownerID is the job or workflow whose units are counted.
+	// ownerID is the job or pipeline whose units are counted.
 	ownerID string
 	// doneSQL counts completed units of ownerID; latencySQL gives the p50 and p99 of a unit in ms.
 	doneSQL, latencySQL string
@@ -346,10 +346,10 @@ const runLatencySQL = `
 	       COALESCE(percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - created_at) * 1000), 0)
 	FROM runs WHERE definition_id = $1 AND state = 'completed'`
 
-const workflowLatencySQL = `
+const pipelineLatencySQL = `
 	SELECT COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - created_at) * 1000), 0),
 	       COALESCE(percentile_cont(0.99) WITHIN GROUP (ORDER BY extract(epoch FROM finished_at - created_at) * 1000), 0)
-	FROM workflow_runs WHERE workflow_id = $1 AND status = 'completed'`
+	FROM runs WHERE kind = 'pipeline' AND definition_id = $1 AND state = 'completed'`
 
 func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string]string) writesScenario {
 	t.Helper()
@@ -384,7 +384,7 @@ func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string
 			doneSQL:    `SELECT count(*) FROM runs WHERE definition_id = $1 AND state = 'completed'`,
 			latencySQL: runLatencySQL,
 		}
-	case "workflow":
+	case "pipeline":
 		ensureWritesProject(t, stack)
 		jobID := stack.createHTTPJob(t, "p3-writes-step")
 		steps := make([]map[string]any, p3EnvInt("WRITES_STEPS", 3))
@@ -399,17 +399,17 @@ func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string
 		var wf struct {
 			ID string `json:"id"`
 		}
-		stack.do(t, http.MethodPost, "/v1/workflows", map[string]any{
+		stack.do(t, http.MethodPost, "/v1/pipelines", map[string]any{
 			"project_id": stack.ProjectID, "slug": slug, "name": slug, "steps": steps,
 		}, &wf)
 		require.NotEmpty(t, wf.ID)
 		return writesScenario{
-			triggerPath: "/v1/workflows/" + wf.ID + "/trigger", ownerID: wf.ID,
-			doneSQL:    `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1 AND status = 'completed'`,
-			latencySQL: workflowLatencySQL,
+			triggerPath: "/v1/pipelines/" + wf.ID + "/trigger", ownerID: wf.ID,
+			doneSQL:    `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1 AND state = 'completed'`,
+			latencySQL: pipelineLatencySQL,
 		}
 	}
-	require.FailNow(t, "WRITES_PATH must be http, worker or workflow", path)
+	require.FailNow(t, "WRITES_PATH must be http, worker or pipeline", path)
 	return writesScenario{}
 }
 
@@ -482,7 +482,7 @@ func startWritesWorker(t *testing.T, addr, apiKey, queue string) {
 	})
 }
 
-// ensureWritesProject adds the project row the stack's project id names: a workflow run and a worker
+// ensureWritesProject adds the project row the stack's project id names: a pipeline run and a worker
 // key need a project that exists, which an HTTP job does not.
 func ensureWritesProject(t *testing.T, stack *p0Stack) {
 	t.Helper()

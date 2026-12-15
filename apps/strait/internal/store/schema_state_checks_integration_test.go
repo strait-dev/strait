@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/testutil"
 )
@@ -18,6 +19,13 @@ import (
 // schemaStateColumns is every state column with a CHECK, with the domain values
 // the CHECK must list. Adding a value on one side only fails the test.
 var schemaStateColumns = map[string][]string{
+	"approval_routes.timeout_outcome": stateNames([]approvals.TimeoutOutcome{approvals.TimeoutReject, approvals.TimeoutEscalate}),
+	"approvals.state": stateNames([]string{
+		approvals.StatePending, approvals.StateApproved, approvals.StateRejected, approvals.StateExpired, approvals.StateCanceled,
+	}),
+	"approvals.timeout_outcome": stateNames([]approvals.TimeoutOutcome{approvals.TimeoutReject, approvals.TimeoutApprove}),
+	// Only the statements of internal/store/bigvalue.go and internal/bigvalue name these.
+	"big_values.state":             {"deleting", "stored", "uploading", "used"},
 	"canary_deployments.status":    stateNames(domain.CanaryStatuses()),
 	"cli_device_codes.status":      stateNames(domain.DeviceCodeStatuses()),
 	"connections.state":            stateNames(domain.ConnectionStates()),
@@ -27,8 +35,7 @@ var schemaStateColumns = map[string][]string{
 	"outbox_claims.status":         stateNames(domain.OutboxClaimStatuses()),
 	"run_attempts.outcome":         stateNames(domain.AttemptOutcomes()),
 	"run_stats.outcome":            stateNames(domain.RunStatsOutcomes()),
-	"runs.failure_reason":          stateNames(domain.FailureReasons()),
-	"runs.state":                   stateNames(domain.RunStates()),
+	"run_waits.status":             stateNames(domain.EventTriggerStatuses()),
 	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
 	"workers.status":               stateNames(domain.WorkerStatuses()),
 }
@@ -37,15 +44,16 @@ var schemaStateColumns = map[string][]string{
 // rebuilds, which keep today's shape until then.
 var schemaUncheckedStateColumns = map[string]string{
 	"compensation_runs.status":       "P5",
-	"event_triggers.notify_status":   "P5",
-	"event_triggers.status":          "P5",
+	"run_waits.notify_status":        "P5",
 	"notification_deliveries.status": "P6",
 	"webhook_deliveries.status":      "P6",
 	"worker_tasks.result_status":     "P4",
-	"workflow_runs.status":           "P5",
-	"workflow_step_approvals.status": "P5",
-	"workflow_step_runs.status":      "P5",
+	"pipeline_step_runs.status":      "P5",
 }
+
+// schemaRuleFunctionStateColumns are the state columns whose values a function in a CHECK holds.
+// TestRunRules_MatchTheDomain tries the values of the runs columns.
+var schemaRuleFunctionStateColumns = []string{"runs.failure_reason", "runs.state", "runs.undo_state"}
 
 func stateNames[S ~string](values []S) []string {
 	names := make([]string, 0, len(values))
@@ -99,9 +107,9 @@ func TestSchemaStateChecks(t *testing.T) {
 		testutil.AssertEqual(t, checked, schemaStateColumns)
 	})
 
-	t.Run("DB-053 a state column without a CHECK belongs to a later phase", func(t *testing.T) {
+	t.Run("DB-053 a state column without a list in a CHECK has a rule function or belongs to a later phase", func(t *testing.T) {
 		slices.Sort(unchecked)
-		want := make([]string, 0, len(schemaUncheckedStateColumns))
+		want := slices.Clone(schemaRuleFunctionStateColumns)
 		for column := range schemaUncheckedStateColumns {
 			want = append(want, column)
 		}

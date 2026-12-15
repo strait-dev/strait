@@ -69,6 +69,7 @@ type OutboxRunDetail struct {
 	EnvironmentID string
 	CreatedAt     time.Time
 	Result        json.RawMessage
+	ResultRef     *domain.ValueRef
 	Error         string
 	Tags          json.RawMessage
 	// ComputeCostMicroUSD is what the run was charged for and ReportedCostMicroUSD
@@ -132,6 +133,12 @@ func insertOutboxEvents(ctx context.Context, tx outboxExecutor, events []OutboxE
 	if len(events) == 0 {
 		return nil
 	}
+	insert := outboxInsert(events)
+	return insert.check(tx.Exec(ctx, insert.SQL, insert.Args...))
+}
+
+// outboxInsert is the statement that writes events, at least one.
+func outboxInsert(events []OutboxEvent) Deferred {
 	var (
 		ids            = make([]string, len(events))
 		projects       = make([]string, len(events))
@@ -161,10 +168,11 @@ func insertOutboxEvents(ctx context.Context, tx outboxExecutor, events []OutboxE
 		     WITH ORDINALITY AS e(id, project_id, environment_id, topic, aggregate_type, aggregate_id, payload, trace_context, position)
 		ORDER BY e.position
 		ON CONFLICT DO NOTHING`
-	if _, err := tx.Exec(ctx, query, ids, projects, environments, topics, aggregateTypes, aggregateIDs, payloads, traces); err != nil {
-		return fmt.Errorf("insert outbox events: %w", err)
+	return Deferred{
+		SQL:    query,
+		Args:   []any{ids, projects, environments, topics, aggregateTypes, aggregateIDs, payloads, traces},
+		Failed: func(err error) error { return fmt.Errorf("insert outbox events: %w", err) },
 	}
-	return nil
 }
 
 // AcquireOutboxFence raises the relay fence and returns the new value. It waits
@@ -370,14 +378,17 @@ func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (Ou
 
 const outboxRunDetailColumns = `r.id::text, r.project_id::text, r.triggered_by, COALESCE(r.version_id::text, ''), r.created_at,
 	       CASE WHEN r.id = ANY($2::uuid[]) THEN r.result END, COALESCE(r.error, ''), r.tags,
-	       COALESCE(r.environment_id::text, '')`
+	       COALESCE(r.environment_id::text, ''), r.result_ref`
 
+// run-kinds: all. The events name the runs, and the columns mean the same for each kind.
 const outboxRunDetailsSQL = `SELECT ` + outboxRunDetailColumns + `
 	FROM runs r WHERE r.id = ANY($1::uuid[])`
 
 // The costs are joined only when they are asked for: planning the join costs the
 // publish pass, which wants none, more than it costs the export. A run's costs
 // are those its own project recorded for it.
+//
+// run-kinds: all. The events name the runs, and the columns mean the same for each kind.
 const outboxRunCostDetailsSQL = `SELECT ` + outboxRunDetailColumns + `,
 	       COALESCE(c.compute, 0), COALESCE(c.reported, 0)
 	FROM runs r
@@ -422,7 +433,7 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 			result []byte
 			tags   []byte
 		)
-		dest := []any{&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags, &d.EnvironmentID}
+		dest := []any{&id, &d.ProjectID, &d.TriggeredBy, &d.JobVersionID, &d.CreatedAt, &result, &d.Error, &tags, &d.EnvironmentID, &d.ResultRef}
 		if withCosts {
 			dest = append(dest, &d.ComputeCostMicroUSD, &d.ReportedCostMicroUSD)
 		}
@@ -439,14 +450,14 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 	return details, nil
 }
 
-// OutboxStepError is what a workflow step run failed with, and the project of
-// its workflow run.
+// OutboxStepError is what a pipeline step run failed with, and the project of
+// its pipeline run.
 type OutboxStepError struct {
 	ProjectID string
 	Error     string
 }
 
-// ListOutboxStepErrors returns the error of each workflow step run that has one.
+// ListOutboxStepErrors returns the error of each pipeline step run that has one.
 // A step run that is gone, or an id that is not a uuid, has no entry.
 func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]OutboxStepError, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxStepErrors")
@@ -462,8 +473,8 @@ func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, 
 	}
 	const query = `
 		SELECT s.id::text, w.project_id::text, s.error
-		FROM workflow_step_runs s
-		JOIN workflow_runs w ON w.id = s.workflow_run_id
+		FROM pipeline_step_runs s
+		JOIN runs w ON w.id = s.pipeline_run_id AND w.kind = 'pipeline'
 		WHERE s.id = ANY($1::uuid[]) AND s.error <> ''`
 	rows, err := q.db.Query(ctx, query, stepRunIDs)
 	if err != nil {

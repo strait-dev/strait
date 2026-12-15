@@ -46,7 +46,7 @@ func leaderPool(t *testing.T, ctx context.Context, connStr, host string, port ui
 // runWithOptionalAdvisoryLock with the store as their locker, which is what this
 // runs for each singleton. The outbox relay and the timer leader hold their locks in
 // sessions of their own, which TestTRIG034_OutboxRelayOnASilentSessionStopsAndIsReplaced
-// and the timer tests of internal/workflow cut.
+// and the timer tests of internal/pipelines cut.
 func TestTRIG034_EveryLeaderOnASilentSessionIsReplaced(t *testing.T) {
 	ctx := context.Background()
 	tdb := cleanSchedulerIntegrationDB(t, ctx)

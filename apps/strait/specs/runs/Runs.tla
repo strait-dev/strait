@@ -484,7 +484,7 @@ Purge ==
 (***************************************************************************)
 (* Pause and resume                                                        *)
 (***************************************************************************)
-\* handlePauseRun and MarkJobRunsPausedByWorkflowRun: running -> paused, which
+\* handlePauseRun and MarkJobRunsPausedByPipelineRun: running -> paused, which
 \* releases the claim. The open attempt stays.
 Pause ==
     /\ "pause" \in Features /\ pauses = 0 /\ st = "running"

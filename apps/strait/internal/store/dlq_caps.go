@@ -22,6 +22,7 @@ func (q *Queries) DLQDepth(ctx context.Context, projectID, jobID string) (int, e
 	defer span.End()
 
 	var count int
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs r
 		WHERE r.project_id = $1 AND r.definition_id = $2 AND `+DeadLetterQueuedSQL,
@@ -39,6 +40,7 @@ func (q *Queries) DLQDepthByProject(ctx context.Context, projectID string) (int,
 	defer span.End()
 
 	var count int
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	err := q.db.QueryRow(ctx, `
 		SELECT count(*) FROM runs r
 		WHERE r.project_id = $1 AND `+DeadLetterQueuedSQL,
@@ -60,6 +62,7 @@ func (q *Queries) MaskOldDLQRows(ctx context.Context, retention time.Duration, l
 	if limit <= 0 {
 		limit = 1000
 	}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	tag, err := q.db.Exec(ctx, `
 		UPDATE runs SET visible_until = now()
 		WHERE id IN (
@@ -87,6 +90,7 @@ func (q *Queries) OldestUnmaskedDLQAge(ctx context.Context) (float64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.OldestUnmaskedDLQAge")
 	defer span.End()
 	var age float64
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	err := q.db.QueryRow(ctx, `
 		SELECT COALESCE(extract(epoch FROM now() - min(finished_at)), 0)
 		FROM runs r
@@ -107,6 +111,7 @@ func (q *Queries) MaskOldestDLQRow(ctx context.Context, projectID, jobID string)
 	defer span.End()
 
 	var id string
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	err := q.db.QueryRow(ctx, `
 		UPDATE runs SET visible_until = now()
 		WHERE id = (
@@ -149,6 +154,7 @@ func (q *Queries) DLQDepths(ctx context.Context, scopes []DLQScope) (DLQCounts, 
 	for i, scope := range distinct {
 		projects[i], jobs[i] = scope.ProjectID, scope.JobID
 	}
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	rows, err := q.db.Query(ctx, `
 		WITH scopes AS (
 			SELECT s.project, s.job, NULLIF(s.project, '')::uuid AS project_id, NULLIF(s.job, '')::uuid AS job_id

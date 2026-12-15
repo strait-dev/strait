@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/call.json",
+  "title": "A call of a workflow run: Strait to serve()",
+  "type": "object",
+  "required": [
+    "protocol",
+    "run_id",
+    "workflow",
+    "code_version",
+    "claim",
+    "attempt",
+    "idempotency_key",
+    "budget_ms",
+    "timeout_ms",
+    "journal",
+    "steps",
+    "limits"
+  ],
+  "properties": {
+    "protocol": {
+      "$ref": "definitions.json#/$defs/protocol"
+    },
+    "run_id": {
+      "$ref": "definitions.json#/$defs/id"
+    },
+    "workflow": {
+      "$ref": "definitions.json#/$defs/slug"
+    },
+    "code_version": {
+      "$ref": "definitions.json#/$defs/codeVersion"
+    },
+    "claim": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "The same in every call of the run."
+    },
+    "budget_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400000
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400000
+    },
+    "deadline": {
+      "$ref": "definitions.json#/$defs/time",
+      "description": "When the run ends. Absent for a run without a deadline."
+    },
+    "input": {
+      "description": "Any JSON value. Absent together with input_ref means a run without input."
+    },
+    "input_ref": {
+      "$ref": "definitions.json#/$defs/valueRef"
+    },
+    "journal": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "$ref": "definitions.json#/$defs/journalStep"
+      }
+    },
+    "steps": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The rows of the whole journal."
+    },
+    "next": {
+      "$ref": "definitions.json#/$defs/key",
+      "description": "Set when the journal has more pages."
+    },
+    "seen": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Absent means 0."
+    },
+    "limits": {
+      "type": "object",
+      "required": ["inline_bytes", "steps", "branches"],
+      "properties": {
+        "inline_bytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 262144
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "branches": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "description": "The run whose cleanups this call runs. journal is then that of the cleanup run.",
+      "required": ["run_id", "journal", "steps"],
+      "properties": {
+        "run_id": {
+          "$ref": "definitions.json#/$defs/id"
+        },
+        "journal": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "definitions.json#/$defs/journalStep"
+          }
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "next": {
+          "$ref": "definitions.json#/$defs/key"
+        }
+      }
+    }
+  },
+  "not": {
+    "required": ["input", "input_ref"]
+  }
+}

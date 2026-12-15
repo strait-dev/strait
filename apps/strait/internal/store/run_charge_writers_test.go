@@ -27,16 +27,17 @@ var runWriters = map[string]string{
 	"internal/store/run_moves.go:buildMoveRunsSQLWith": "charges: its callers add runChargeEffect (buildMoveRunsSQL, the batch)",
 
 	// Set cancels, built by moveRunsSQL, which charges.
-	"internal/store/run_deadline.go:cancelDescendantsOf":     "charges: moveRunsSQL",
-	"internal/store/run_moves.go:BulkCancelRuns":             "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelChildRuns":            "charges: moveRunsSQL",
-	"internal/store/run_moves.go:BulkCancelByFilterScoped":   "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelActiveRunsForJob":     "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelJobRunsByWorkflowRun": "charges: moveRunsSQL",
+	"internal/store/run_deadline.go:cancelDescendantsOf":             "charges: moveRunsSQL",
+	"internal/store/run_moves.go:BulkCancelRuns":                     "charges: moveRunsSQL",
+	"internal/store/run_moves.go:cancelChildRuns":                    "charges: moveRunsSQL",
+	"internal/store/run_moves.go:BulkCancelByFilterScoped":           "charges: moveRunsSQL",
+	"internal/store/run_moves.go:cancelActiveRunsForJob":             "charges: moveRunsSQL",
+	"internal/store/run_moves.go:cancelJobRunsByPipelineRun":         "charges: moveRunsSQL",
+	"internal/store/pipeline_undo.go:CancelIdleJobRunsByPipelineRun": "charges: moveRunsSQL",
 
 	// Moves between unfinished states, and writes that leave the state alone.
 	"internal/store/run_moves.go:RescheduleRun":                  "ends none: to queued or scheduled",
-	"internal/store/run_moves.go:MarkJobRunsPausedByWorkflowRun": "ends none: quietMoveRunsSQL",
+	"internal/store/run_moves.go:MarkJobRunsPausedByPipelineRun": "ends none: quietMoveRunsSQL",
 	"internal/store/run_promotion.go:ActivateScheduledRuns":      "ends none: quietMoveRunsSQL",
 	"internal/store/run_promotion.go:WakeSnoozedRuns":            "ends none: quietMoveRunsSQL",
 	"internal/store/run_promotion.go:RequeuePausedRuns":          "ends none: quietMoveRunsSQL",
@@ -55,6 +56,13 @@ var runWriters = map[string]string{
 	"internal/store/run_moves.go:UpdateRunDebugMode":             "ends none: debug_mode",
 	"internal/store/run_moves.go:ResetRunIdempotencyKey":         "ends none: idempotency_key",
 	"internal/store/run_charge.go:RecordUncalledClaim":           "ends none: expires_at",
+	"internal/store/bigvalue.go:attachRunPayload":                "ends none: payload_ref of a run just created",
+
+	"internal/store/pipeline_runs.go:updatePipelineRunStatus":      "ends none that is charged: a pipeline run has no calls of its own",
+	"internal/store/pipeline_runs.go:CompleteFinishedPipelineRuns": "ends none that is charged: a pipeline run has no calls of its own",
+	"internal/store/pipeline_undo.go:beginPipelineUndo":            "ends none: undo_state",
+	"internal/store/pipeline_undo.go:EndPipelineUndo":              "ends none: undo_state",
+	"internal/store/pipeline_undo.go:StartRunsHeldByUndo":          "ends none: started_at and deadline_at",
 }
 
 var writesRuns = regexp.MustCompile(`(?i)\bupdate\s+(public\.)?runs\b`)

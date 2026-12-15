@@ -172,20 +172,20 @@ func TestExport_InvalidFormat_Returns400_BUN020(t *testing.T) {
 	)
 }
 
-func TestExportWorkflows_EmptyProject_ReturnsEmptyArray(t *testing.T) {
+func TestExportPipelines_EmptyProject_ReturnsEmptyArray(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		StreamWorkflowsFunc: func(_ context.Context, _ string, _ func(*domain.Workflow) error) error {
+		StreamPipelinesFunc: func(_ context.Context, _ string, _ func(*domain.Pipeline) error) error {
 			return nil // no rows
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/pipelines", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
-	TypedHandler(srv, http.StatusOK, srv.handleExportWorkflows)(w, r)
+	TypedHandler(srv, http.StatusOK, srv.handleExportPipelines)(w, r)
 
 	body := w.Body.String()
 	require.Equal(t, "[]", body)
@@ -282,25 +282,25 @@ func TestExport_NoProjectID_Returns400(t *testing.T) {
 	)
 }
 
-func TestHandleExportWorkflows_JSON_ReturnsArray(t *testing.T) {
+func TestHandleExportPipelines_JSON_ReturnsArray(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		StreamWorkflowsFunc: func(_ context.Context, _ string, fn func(*domain.Workflow) error) error {
-			_ = fn(&domain.Workflow{ID: "wf-1", Name: "Deploy Pipeline", Slug: "deploy"})
-			_ = fn(&domain.Workflow{ID: "wf-2", Name: "Cleanup", Slug: "cleanup"})
+		StreamPipelinesFunc: func(_ context.Context, _ string, fn func(*domain.Pipeline) error) error {
+			_ = fn(&domain.Pipeline{ID: "wf-1", Name: "Deploy Pipeline", Slug: "deploy"})
+			_ = fn(&domain.Pipeline{ID: "wf-2", Name: "Cleanup", Slug: "cleanup"})
 			return nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows?format=json", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/pipelines?format=json", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
-	TypedHandler(srv, http.StatusOK, srv.handleExportWorkflows)(w, r)
+	TypedHandler(srv, http.StatusOK, srv.handleExportPipelines)(w, r)
 	require.Equal(t, "application/json",
 		w.Header().Get("Content-Type"))
-	require.Equal(t, "attachment; filename=workflows.json",
+	require.Equal(t, "attachment; filename=pipelines.json",
 
 		w.
 			Header().Get("Content-Disposition"))
@@ -311,23 +311,23 @@ func TestHandleExportWorkflows_JSON_ReturnsArray(t *testing.T) {
 		arr, 2)
 }
 
-func TestHandleExportWorkflows_NDJSON_ReturnsLineDelimited(t *testing.T) {
+func TestHandleExportPipelines_NDJSON_ReturnsLineDelimited(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		StreamWorkflowsFunc: func(_ context.Context, _ string, fn func(*domain.Workflow) error) error {
-			_ = fn(&domain.Workflow{ID: "wf-1", Name: "A"})
-			_ = fn(&domain.Workflow{ID: "wf-2", Name: "B"})
-			_ = fn(&domain.Workflow{ID: "wf-3", Name: "C"})
+		StreamPipelinesFunc: func(_ context.Context, _ string, fn func(*domain.Pipeline) error) error {
+			_ = fn(&domain.Pipeline{ID: "wf-1", Name: "A"})
+			_ = fn(&domain.Pipeline{ID: "wf-2", Name: "B"})
+			_ = fn(&domain.Pipeline{ID: "wf-3", Name: "C"})
 			return nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows?format=ndjson", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/pipelines?format=ndjson", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
-	TypedHandler(srv, http.StatusOK, srv.handleExportWorkflows)(w, r)
+	TypedHandler(srv, http.StatusOK, srv.handleExportPipelines)(w, r)
 	require.Equal(t, "application/x-ndjson",
 		w.Header().Get("Content-Type"))
 
@@ -342,28 +342,28 @@ func TestHandleExportWorkflows_NDJSON_ReturnsLineDelimited(t *testing.T) {
 	}
 }
 
-func TestHandleExportWorkflows_InvalidFormat_Returns400(t *testing.T) {
+func TestHandleExportPipelines_InvalidFormat_Returns400(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows?format=csv", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/pipelines?format=csv", nil)
 	r = r.WithContext(context.WithValue(r.Context(), ctxProjectIDKey, "proj-1"))
 	w := httptest.NewRecorder()
 
-	TypedHandler(srv, http.StatusOK, srv.handleExportWorkflows)(w, r)
+	TypedHandler(srv, http.StatusOK, srv.handleExportPipelines)(w, r)
 	require.Equal(t, http.StatusBadRequest,
 		w.Code,
 	)
 }
 
-func TestHandleExportWorkflows_NoProjectID_Returns400(t *testing.T) {
+func TestHandleExportPipelines_NoProjectID_Returns400(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
 
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/workflows", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/export/pipelines", nil)
 	w := httptest.NewRecorder()
 
-	TypedHandler(srv, http.StatusOK, srv.handleExportWorkflows)(w, r)
+	TypedHandler(srv, http.StatusOK, srv.handleExportPipelines)(w, r)
 	require.Equal(t, http.StatusBadRequest,
 		w.Code,
 	)

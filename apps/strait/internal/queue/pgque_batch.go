@@ -420,6 +420,7 @@ func (q *PgQueQueue) readBatchOrder(ctx context.Context, events []pgQueCandidate
 		order.positions[events[i].Message.ID] = i
 		runIDs[i] = events[i].Event.RunID
 	}
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `
 		SELECT input.ord, r.priority, r.created_at, r.project_id::text
 		FROM unnest($1::uuid[]) WITH ORDINALITY AS input(id, ord)

@@ -40,6 +40,7 @@ const fetchRuns = createServerFn({ method: "GET" })
   )
   .middleware([authMiddleware])
   .handler(
+    // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
       await requireActiveProjectScope(context, "runs:read");
       return await runWithSentryReport(
@@ -88,6 +89,41 @@ const fetchRunEvents = createServerFn({ method: "GET" })
       );
     }
   );
+
+/** The two values of a run that can be downloaded. */
+export type RunValueName = "payload" | "result";
+
+const RUN_VALUE_HEADERS = [
+  "Content-Type",
+  "Content-Length",
+  "Content-Disposition",
+  "X-Content-Type-Options",
+  "Cache-Control",
+];
+
+// Passes the bytes through, without holding them in memory here.
+const fetchRunValue = createServerFn({ method: "GET" })
+  .inputValidator((data: { runId: string; name: RunValueName }) => ({
+    runId: data.runId,
+    name: data.name === "result" ? ("result" as const) : ("payload" as const),
+  }))
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }): Promise<Response> => {
+    await requireActiveProjectScope(context, "runs:read");
+    const value = await runWithSentryReport(
+      apiEffect<Response>(apiPath`/v1/runs/${data.runId}/${data.name}`, {
+        responseType: "stream",
+      })
+    );
+    const headers = new Headers();
+    for (const name of RUN_VALUE_HEADERS) {
+      const sent = value.headers.get(name);
+      if (sent) {
+        headers.set(name, sent);
+      }
+    }
+    return new Response(value.body, { headers });
+  });
 
 const replayRunFn = createServerFn({ method: "POST" })
   .inputValidator((data: { runId: string }) => data)
@@ -147,6 +183,27 @@ export const runEventsQueryOptions = (runId: string) =>
     gcTime: DEFAULT_GC_TIME,
     retry: RUN_DETAIL_RETRY_COUNT,
     retryDelay: runDetailRetryDelay,
+  });
+
+/** Saves the payload or the result of a run as a file. */
+export const useDownloadRunValue = () =>
+  useMutation({
+    mutationKey: ["runs", "download"],
+    mutationFn: async (data: { runId: string; name: RunValueName }) => {
+      const response = await fetchRunValue({ data });
+      const url = URL.createObjectURL(await response.blob());
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `run-${data.runId}-${data.name}.json`;
+        link.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    onError: (_error, data) => {
+      toast.error(`Failed to download the ${data.name}. Try again.`);
+    },
   });
 
 export const useRetryRun = () => {

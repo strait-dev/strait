@@ -172,7 +172,7 @@ func TestCreateJobWithCronScheduleLimit_SerializesConcurrentCreates(t *testing.T
 	require.Equal(t, 2, count)
 }
 
-func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
+func TestEnforceCronScheduleLimit_SerializesJobsAndPipelines(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -204,15 +204,15 @@ func TestEnforceCronScheduleLimit_SerializesJobsAndWorkflows(t *testing.T) {
 					job.Cron = "*/5 * * * *"
 					return txq.CreateJob(ctx, job)
 				}
-				workflow := &domain.Workflow{
+				pipeline := &domain.Pipeline{
 					ID:        testutil.ID("mixed-cron-wf-" + newID()),
 					ProjectID: projectID,
-					Name:      fmt.Sprintf("workflow-%d", i),
-					Slug:      fmt.Sprintf("workflow-%d-%s", i, newID()),
+					Name:      fmt.Sprintf("pipeline-%d", i),
+					Slug:      fmt.Sprintf("pipeline-%d-%s", i, newID()),
 					Enabled:   true,
 					Cron:      "*/5 * * * *",
 				}
-				return txq.CreateWorkflow(ctx, workflow)
+				return txq.CreatePipeline(ctx, pipeline)
 			})
 		}(i)
 	}

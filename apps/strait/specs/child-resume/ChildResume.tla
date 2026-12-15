@@ -108,7 +108,7 @@ Commit(c) ==
 
 Resumed == [w \in Waits |-> IF w = Ext THEN "received" ELSE "closed"]
 
-\* The external event is sent (store.ReceiveEventAndRequeueRun). Its move waits for
+\* The external event is sent (store.ReceiveEvents, then store.MoveRuns). Its move waits for
 \* the row. Without AtomicResume the mark commits alone and SendQueue follows.
 Send ==
     /\ External

@@ -24,6 +24,7 @@ const fetchDlqRuns = createServerFn({ method: "GET" })
   .inputValidator((data: ListParams & { search?: string }) => data)
   .middleware([authMiddleware])
   .handler(
+    // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
       await requireActiveProjectScope(context, "runs:read");
       return await runWithSentryReport(

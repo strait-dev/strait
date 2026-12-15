@@ -8,11 +8,11 @@ import (
 
 // allAreas is the rows of the capacity report, in report order.
 func allAreas() []area {
-	chain := workflowArea("03-chain-50", "Workflow chain of 50 steps", "chains/s", kindRate,
+	chain := pipelineArea("03-chain-50", "Pipeline chain of 50 steps", "chains/s", kindRate,
 		[]float64{0.5, 1, 2, 4, 8, 12, 16, 24, 32}, chainShape(50), 0)
 	chain.Tuned = true
 	chain.Hold = 20 * time.Second
-	diamond := workflowArea("05-dag-diamond", "Workflow DAG: a diamond", "runs/s", kindRate,
+	diamond := pipelineArea("05-dag-diamond", "Pipeline DAG: a diamond", "runs/s", kindRate,
 		[]float64{5, 10, 25, 50, 75, 100, 200, 300}, diamondShape, 0)
 	diamond.Tuned = true
 	areas := make([]area, 0, 24)
@@ -20,10 +20,10 @@ func allAreas() []area {
 		httpRunsArea(),
 		tenantsArea(),
 		chain,
-		workflowArea("04-fanout-1000", "Workflow fan-out 1,000 wide", "fan-outs started together", kindBurst,
+		pipelineArea("04-fanout-1000", "Pipeline fan-out 1,000 wide", "fan-outs started together", kindBurst,
 			[]float64{1, 2, 3, 4, 6, 8, 12, 16, 24}, fanShape(998), 1002),
 		diamond,
-		workflowArea("05-dag-5level", "Workflow DAG: 5 levels with fan-in", "runs/s", kindRate,
+		pipelineArea("05-dag-5level", "Pipeline DAG: 5 levels with fan-in", "runs/s", kindRate,
 			[]float64{2, 5, 10, 20, 40, 80, 120, 160, 240}, fiveLevelShape, 0),
 		schedulesArea(),
 	)

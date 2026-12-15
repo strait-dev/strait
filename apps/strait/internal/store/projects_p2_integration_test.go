@@ -22,11 +22,11 @@ func TestIntegration_PROJ010_DeleteProjectKeepsTombstoneAndStopsWork(t *testing.
 	p := &domain.Project{ID: newID(), OrgID: "org-proj-010", Name: "Tombstone"}
 	require.NoError(t, st.CreateProject(ctx, p))
 	job := mustCreateJob(t, ctx, st, p.ID)
-	wf := &domain.Workflow{
+	wf := &domain.Pipeline{
 		ID: newID(), ProjectID: p.ID, Name: "nightly", Slug: "nightly",
 		Enabled: true, Version: 1, Cron: "*/5 * * * *",
 	}
-	require.NoError(t, st.CreateWorkflow(ctx, wf))
+	require.NoError(t, st.CreatePipeline(ctx, wf))
 	require.NoError(t, st.CreateAPIKey(ctx, &domain.APIKey{
 		ProjectID: p.ID, Name: "k", KeyHash: "hash-" + newID(), KeyPrefix: "strait_abcd", Scopes: []string{domain.ScopeAll},
 	}))
@@ -35,9 +35,9 @@ func TestIntegration_PROJ010_DeleteProjectKeepsTombstoneAndStopsWork(t *testing.
 
 	var jobEnabled, wfEnabled bool
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT enabled FROM jobs WHERE id = $1`, job.ID).Scan(&jobEnabled))
-	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT enabled FROM workflows WHERE id = $1`, wf.ID).Scan(&wfEnabled))
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT enabled FROM pipelines WHERE id = $1`, wf.ID).Scan(&wfEnabled))
 	assert.False(t, jobEnabled, "the project's jobs and schedules stop")
-	assert.False(t, wfEnabled, "the project's workflows stop")
+	assert.False(t, wfEnabled, "the project's pipelines stop")
 
 	var tombstoned bool
 	require.NoError(t, testDB.Pool.QueryRow(ctx,

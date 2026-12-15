@@ -4,7 +4,7 @@ description: "Create a multi-step ETL workflow with parallel steps, error handli
 icon: "diagram-project"
 ---
 
-Build a four-step ETL pipeline that extracts data from an API, transforms it, loads it into a database, and sends a summary notification. Extract and transform run in parallel. Load waits for both to finish. If load fails after retries, a compensation step cleans up partial data.
+Build a four-step ETL pipeline that extracts data from an API, transforms it, loads it into a database, and sends a summary notification. Extract and transform run in parallel. Load waits for both to finish. If the pipeline fails after load, an undo job removes the loaded batch.
 
 ## Prerequisites
 
@@ -23,7 +23,7 @@ transform ┘     │
              cleanup
 ```
 
-Extract and transform have no dependency on each other, so Strait runs them in parallel. Load depends on both and waits until both complete before starting. Notify runs after a successful load. If load fails after all retry attempts, the cleanup compensation job runs automatically.
+Extract and transform have no dependency on each other, so Strait runs them in parallel. Load depends on both and waits until both complete before starting. Notify runs after a successful load. If a step fails after load completed, the cleanup job undoes the load automatically.
 
 ## Step 1: Define the jobs
 
@@ -116,6 +116,7 @@ const pipeline = defineWorkflow({
   slug: "daily-etl",
   projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   cron: "0 2 * * *",
+  undoOnFailure: true,
   steps: [
     step.job({ ref: "extract", jobId: extractJob.id }),
     step.job({ ref: "transform", jobId: transformJob.id }),
@@ -123,7 +124,6 @@ const pipeline = defineWorkflow({
       ref: "load",
       jobId: loadJob.id,
       dependsOn: ["extract", "transform"],
-      onFailure: "compensate",
       compensationJobId: cleanupJob.id,
     }),
     step.job({
@@ -152,9 +152,9 @@ Step outputs flow into downstream steps via template variables. Configure the lo
 
 Strait resolves these templates at runtime. When `load` starts, it receives the actual records array from `extract` and the schema version string from `transform` in its payload. Each step only sees the outputs it declares as dependencies.
 
-## Step 4: Add compensation
+## Step 4: Add an undo job
 
-If `load` fails after exhausting all 3 retry attempts, the compensation job runs to clean up any partial data that was written before the failure.
+If the pipeline fails after `load` completed, the undo job of `load` runs and removes the batch it wrote. It also runs when `load` started and never answered, because some of its rows may be written.
 
 ```typescript
 const cleanupJob = defineJob({
@@ -165,14 +165,14 @@ const cleanupJob = defineJob({
   retryStrategy: "exponential",
   timeoutSecs: 120,
   run: async (payload, ctx) => {
-    ctx.logger.info("Cleaning up partial data", { batchId: payload.batchId });
-    // DELETE FROM records WHERE batch_id = ? AND status = 'partial'
+    ctx.logger.info("Removing a loaded batch", { runId: payload.pipeline_run_id });
+    // DELETE FROM records WHERE pipeline_run_id = ?
     return { cleaned: true };
   },
 });
 ```
 
-The compensation job receives the same payload context as the failed step. It runs exactly once per failure (with its own retry policy). Each step that changes data can define an undo operation that runs if the step fails permanently. See [Compensating Transactions](/concepts/compensating-transactions) for the full pattern.
+The undo job receives the output of the step in `original_step_output`, and the run in `pipeline_run_id`. It has its own retry policy, and it must succeed when there is nothing to remove. A `load` that answers with a failure is not undone, so it has to clean up what it wrote itself. See [Compensating Transactions](/concepts/compensating-transactions) for the full pattern.
 
 ## Step 5: Register, trigger, and monitor
 
@@ -197,7 +197,7 @@ console.log("Pipeline started:", run.id);
 Check workflow run status with the API:
 
 ```bash
-curl -s http://localhost:8080/v1/workflow-runs/{run_id} \
+curl -s http://localhost:8080/v1/pipeline-runs/{run_id} \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.status, .steps'
 ```
 
@@ -208,12 +208,12 @@ The response includes the overall workflow status and per-step status, so you ca
 - **Parallel execution**: extract and transform run simultaneously, cutting total pipeline time.
 - **Automatic fan-in**: load waits for all upstream steps without polling or manual coordination.
 - **Per-step retries**: each job has its own retry policy; a transient failure in load does not re-run extract.
-- **Compensation on failure**: if load fails permanently, cleanup runs automatically to undo partial writes.
+- **Undo on failure**: if the pipeline fails after load, the cleanup job removes the loaded batch.
 - **Scheduled execution**: the `cron` field runs the pipeline on a schedule without external triggers.
 
 ## Next steps
 
-- [Workflows](/concepts/workflows): workflow configuration and lifecycle
-- [Workflows](/concepts/workflows): how parallel steps, fan-out, and fan-in work
-- [Compensating Transactions](/concepts/compensating-transactions): saga-pattern rollback across steps
+- [Workflows](/concepts/pipelines): workflow configuration and lifecycle
+- [Workflows](/concepts/pipelines): how parallel steps, fan-out, and fan-in work
+- [Compensating Transactions](/concepts/compensating-transactions): undo the steps of a failed or canceled run
 - [Scheduling](/concepts/scheduling): cron expressions and timezone handling

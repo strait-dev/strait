@@ -15,38 +15,37 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/pipelines"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
-const databaseText = `ERROR: relation "workflow_step_runs" does not exist (SQLSTATE 42P01)`
+const databaseText = `ERROR: relation "pipeline_step_runs" does not exist (SQLSTATE 42P01)`
 
 func TestStepActionsTellARefusalFromAFailure(t *testing.T) {
 	t.Parallel()
 
-	for _, action := range []string{"approve", "skip", "force-complete"} {
+	for _, action := range []string{"skip", "force-complete"} {
 		for _, tt := range []struct {
 			name   string
 			err    error
 			status int
 		}{
-			{"DUR-342 a refused " + action + " says why", &workflow.StepRefusedError{Reason: "step review is already in terminal state"}, http.StatusBadRequest},
+			{"DUR-342 a refused " + action + " says why", &pipelines.StepRefusedError{Reason: "step review is already in terminal state"}, http.StatusBadRequest},
 			{"DUR-342 a failed " + action + " shows no database text", errors.New(databaseText), http.StatusInternalServerError},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				callback := &mockWorkflowTrigger{
-					approveStepFn:       func(context.Context, string, string, string) error { return tt.err },
+				callback := &mockPipelineTrigger{
 					skipStepFn:          func(context.Context, string, string, string) error { return tt.err },
 					forceCompleteStepFn: func(context.Context, string, string, json.RawMessage) error { return tt.err },
 				}
 				ms := &APIStoreMock{
-					GetWorkflowRunFunc: func(_ context.Context, id string) (*domain.WorkflowRun, error) {
-						return &domain.WorkflowRun{ProjectID: "proj-1", ID: id, WorkflowID: "wf-1", Status: domain.WfStatusRunning}, nil
+					GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+						return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusRunning}, nil
 					},
 				}
-				srv := newWorkflowTestServerWithCallback(t, ms, &mockQueue{}, nil, callback, nil)
-				req := authedRequest(http.MethodPost, "/v1/workflow-runs/wr-1/steps/review/"+action, `{}`)
+				srv := newPipelineTestServerWithCallback(t, ms, &mockQueue{}, nil, callback, nil)
+				req := authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/steps/review/"+action, `{}`)
 				req.Header.Set("X-Actor-Id", "user:alice")
 				rec := httptest.NewRecorder()
 
@@ -96,33 +95,33 @@ func TestOrganizationCheckTellsAMismatchFromAFailure(t *testing.T) {
 	}
 }
 
-func TestWorkflowStepReferencesTellAMissingJobFromAFailure(t *testing.T) {
+func TestPipelineStepReferencesTellAMissingJobFromAFailure(t *testing.T) {
 	t.Parallel()
 
-	steps := []workflowStepRequest{{StepRef: "work", JobID: "job-1"}}
-	subWorkflow := []workflowStepRequest{{StepRef: "again", SubWorkflowID: "wf-2"}}
+	steps := []pipelineStepRequest{{StepRef: "work", JobID: "job-1"}}
+	subPipeline := []pipelineStepRequest{{StepRef: "again", SubPipelineID: "wf-2"}}
 	server := func(err error) *Server {
 		return &Server{store: &APIStoreMock{
 			GetJobFunc:      func(context.Context, string) (*domain.Job, error) { return nil, err },
-			GetWorkflowFunc: func(context.Context, string) (*domain.Workflow, error) { return nil, err },
+			GetPipelineFunc: func(context.Context, string) (*domain.Pipeline, error) { return nil, err },
 		}}
 	}
 	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
 
 	for _, tt := range []struct {
 		name   string
-		steps  []workflowStepRequest
+		steps  []pipelineStepRequest
 		err    error
 		status int
 	}{
 		{"REST-288 a missing job", steps, store.ErrJobNotFound, http.StatusBadRequest},
 		{"REST-288 a job lookup that failed", steps, errors.New(databaseText), http.StatusInternalServerError},
-		{"REST-288 a missing sub-workflow", subWorkflow, store.ErrWorkflowNotFound, http.StatusBadRequest},
-		{"REST-288 a sub-workflow lookup that failed", subWorkflow, errors.New(databaseText), http.StatusInternalServerError},
+		{"REST-288 a missing sub-pipeline", subPipeline, store.ErrPipelineNotFound, http.StatusBadRequest},
+		{"REST-288 a sub-pipeline lookup that failed", subPipeline, errors.New(databaseText), http.StatusInternalServerError},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := server(tt.err).validateWorkflowStepProjectReferences(ctx, "proj-1", tt.steps)
+			err := server(tt.err).validatePipelineStepProjectReferences(ctx, "proj-1", tt.steps)
 			require.Error(t, err)
 			assert.Equal(t, tt.status, answerOf(err).status)
 		})
@@ -179,8 +178,8 @@ func TestEndpointValidationEndsWithTheRequest(t *testing.T) {
 		require.ErrorContains(t, srv.validateLogDrainURL(ctx, address), "DNS lookup failed")
 		require.ErrorContains(t, srv.validateNotificationChannel(ctx, domain.ChannelTypeWebhook,
 			json.RawMessage(`{"url":"`+address+`"}`)), "DNS lookup failed")
-		require.ErrorContains(t, srv.validateWorkflowSteps(ctx, []workflowStepRequest{{
-			StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent, EventKey: "order:1",
+		require.ErrorContains(t, srv.validatePipelineSteps(ctx, []pipelineStepRequest{{
+			StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: "order:1",
 			EventNotifyURL: address,
 		}}), "DNS lookup failed")
 	})

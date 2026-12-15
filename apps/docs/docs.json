@@ -48,7 +48,7 @@
                 "pages": [
                   "use-cases/background-jobs",
                   "use-cases/scheduled-work",
-                  "use-cases/multi-step-workflows",
+                  "use-cases/multi-step-pipelines",
                   "use-cases/private-network-jobs",
                   "use-cases/replay-failed-work"
                 ]
@@ -82,7 +82,7 @@
                   "operations/background-task-failures",
                   "operations/gateway-deploy",
                   "operations/live-updates-outage",
-                  "operations/job-chain-backlog",
+                  "operations/large-value-cleanup",
                   "operations/webhook-delivery-backlog",
                   "operations/worker-fleet-scaling",
                   "concepts/debug-bundles"
@@ -112,7 +112,7 @@
                 "pages": [
                   "concepts/jobs",
                   "concepts/runs",
-                  "concepts/workflows",
+                  "concepts/pipelines",
                   "concepts/projects"
                 ]
               },
@@ -125,6 +125,7 @@
                   "concepts/execution-modes",
                   "concepts/batch-operations",
                   "concepts/job-chaining",
+                  "concepts/large-values",
                   "concepts/versioning",
                   "concepts/environments"
                 ]
@@ -133,7 +134,7 @@
                 "group": "Reliability",
                 "pages": [
                   "concepts/retry-strategies",
-                  "concepts/durable-workflows",
+                  "concepts/durable-pipelines",
                   "concepts/compensating-transactions",
                   "concepts/adaptive-concurrency",
                   "concepts/canary-deployments",
@@ -142,11 +143,11 @@
                 ]
               },
               {
-                "group": "Workflow Tooling",
+                "group": "Pipeline Tooling",
                 "pages": [
-                  "concepts/workflow-simulator",
-                  "concepts/workflow-test-suites",
-                  "concepts/workflow-debugger"
+                  "concepts/pipeline-simulator",
+                  "concepts/pipeline-test-suites",
+                  "concepts/pipeline-debugger"
                 ]
               },
               {
@@ -169,7 +170,8 @@
                   "guides/sdk-integration",
                   "guides/rbac",
                   "guides/idempotency",
-                  "guides/workflow-approvals",
+                  "concepts/approvals",
+                  "guides/pipeline-approvals",
                   "guides/event-triggers",
                   "guides/audit-events"
                 ]
@@ -321,6 +323,34 @@
     "indexHiddenPages": false
   },
   "redirects": [
+    {
+      "source": "/concepts/workflows",
+      "destination": "/concepts/pipelines"
+    },
+    {
+      "source": "/concepts/durable-workflows",
+      "destination": "/concepts/durable-pipelines"
+    },
+    {
+      "source": "/concepts/workflow-simulator",
+      "destination": "/concepts/pipeline-simulator"
+    },
+    {
+      "source": "/concepts/workflow-test-suites",
+      "destination": "/concepts/pipeline-test-suites"
+    },
+    {
+      "source": "/concepts/workflow-debugger",
+      "destination": "/concepts/pipeline-debugger"
+    },
+    {
+      "source": "/guides/workflow-approvals",
+      "destination": "/guides/pipeline-approvals"
+    },
+    {
+      "source": "/use-cases/multi-step-workflows",
+      "destination": "/use-cases/multi-step-pipelines"
+    },
     {
       "source": "/docs/getting-started",
       "destination": "/introduction"

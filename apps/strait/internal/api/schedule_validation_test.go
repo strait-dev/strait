@@ -63,12 +63,12 @@ func TestTRIG041_UnknownOverlapPolicyRefusedAtCreateAndUpdate(t *testing.T) {
 func TestTRIG004_APIRefusesSchedulesUnderTheMinimumInterval(t *testing.T) {
 	t.Parallel()
 
-	t.Run("TRIG-004 a workflow cannot fire every second", func(t *testing.T) {
+	t.Run("TRIG-004 a pipeline cannot fire every second", func(t *testing.T) {
 		t.Parallel()
 		for _, expr := range []string{"@every 1s", "@every 45s", "CRON_TZ=UTC @every 1s"} {
-			require.ErrorIs(t, validateWorkflowConfig(expr, "", 0), domain.ErrScheduleTooFrequent, expr)
+			require.ErrorIs(t, validatePipelineConfig(expr, "", 0), domain.ErrScheduleTooFrequent, expr)
 		}
-		require.NoError(t, validateWorkflowConfig("@every 1m", "", 0))
+		require.NoError(t, validatePipelineConfig("@every 1m", "", 0))
 	})
 
 	t.Run("TRIG-004 a job schedule takes five fields only", func(t *testing.T) {
@@ -93,22 +93,21 @@ func TestTRIG004_ProjectMinimumIntervalHoldsOnEveryRouteThatSavesASchedule(t *te
 		job := func(id string) *domain.Job {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Name: "Job", Slug: "job", Enabled: true, TimeoutSecs: 60, Cron: sourceCron, EndpointURL: "https://example.com"}
 		}
-		workflow := func(id string) *domain.Workflow {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1", Name: "Flow", Slug: "flow", Cron: sourceCron}
+		pipeline := func(id string) *domain.Pipeline {
+			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Name: "Flow", Slug: "flow", Cron: sourceCron}
 		}
 		write := func() { *writes++ }
 		return &APIStoreMock{
 			GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
 				return &store.ProjectQuota{MinScheduleIntervalSecs: 300}, nil
 			},
-			GetJobFunc:             func(_ context.Context, id string) (*domain.Job, error) { return job(id), nil },
-			CreateJobFunc:          func(context.Context, *domain.Job) error { write(); return nil },
-			UpdateJobFunc:          func(context.Context, store.TenantScope, *domain.Job) error { write(); return nil },
-			GetWorkflowFunc:        func(_ context.Context, id string) (*domain.Workflow, error) { return workflow(id), nil },
-			CreateWorkflowStepFunc: func(context.Context, *domain.WorkflowStep) error { return nil },
-			CreateWorkflowFunc:     func(context.Context, *domain.Workflow) error { write(); return nil },
-			UpdateWorkflowFunc:     func(context.Context, *domain.Workflow) error { write(); return nil },
-			ListStepsByWorkflowFunc: func(context.Context, string) ([]domain.WorkflowStep, error) {
+			GetJobFunc:         func(_ context.Context, id string) (*domain.Job, error) { return job(id), nil },
+			CreateJobFunc:      func(context.Context, *domain.Job) error { write(); return nil },
+			UpdateJobFunc:      func(context.Context, store.TenantScope, *domain.Job) error { write(); return nil },
+			GetPipelineFunc:    func(_ context.Context, id string) (*domain.Pipeline, error) { return pipeline(id), nil },
+			CreatePipelineFunc: func(context.Context, *domain.Pipeline, ...domain.PipelineStep) error { write(); return nil },
+			UpdatePipelineFunc: func(context.Context, *domain.Pipeline) error { write(); return nil },
+			ListStepsByPipelineFunc: func(context.Context, string) ([]domain.PipelineStep, error) {
 				return nil, nil
 			},
 		}
@@ -116,7 +115,7 @@ func TestTRIG004_ProjectMinimumIntervalHoldsOnEveryRouteThatSavesASchedule(t *te
 	job := func(cron string) string {
 		return `{"project_id":"proj-1","name":"Job","slug":"job","endpoint_url":"https://example.com","cron":"` + cron + `"}`
 	}
-	workflow := func(cron string) string {
+	pipeline := func(cron string) string {
 		return `{"project_id":"proj-1","name":"Flow","slug":"flow","cron":"` + cron + `","steps":[{"step_ref":"a","job_id":"job-1"}]}`
 	}
 	patch := func(cron string) string { return `{"cron":"` + cron + `"}` }
@@ -131,9 +130,9 @@ func TestTRIG004_ProjectMinimumIntervalHoldsOnEveryRouteThatSavesASchedule(t *te
 		{"batch create jobs", http.MethodPost, "/v1/jobs/batch", func(cron string) string { return `{"jobs":[` + job(cron) + `]}` }, http.StatusBadRequest},
 		{"update job", http.MethodPatch, "/v1/jobs/job-1", patch, http.StatusBadRequest},
 		{"clone job", http.MethodPost, "/v1/jobs/job-1/clone", clone, http.StatusBadRequest},
-		{"create workflow", http.MethodPost, "/v1/workflows", workflow, http.StatusBadRequest},
-		{"update workflow", http.MethodPatch, "/v1/workflows/wf-1", patch, http.StatusBadRequest},
-		{"clone workflow", http.MethodPost, "/v1/workflows/wf-1/clone", clone, http.StatusBadRequest},
+		{"create pipeline", http.MethodPost, "/v1/pipelines", pipeline, http.StatusBadRequest},
+		{"update pipeline", http.MethodPatch, "/v1/pipelines/wf-1", patch, http.StatusBadRequest},
+		{"clone pipeline", http.MethodPost, "/v1/pipelines/wf-1/clone", clone, http.StatusBadRequest},
 	}
 	for _, route := range routes {
 		serve := func(t *testing.T, cron string) (*httptest.ResponseRecorder, int) {

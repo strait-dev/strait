@@ -47,6 +47,8 @@ const pgQueLookIndexOnlySQL = `SELECT set_config('enable_seqscan', 'off', true),
 // whole table. A job with parked runs has no room for a new one, and its runs wait in state queued,
 // so only those released to it are read. Runs with a next_retry_at get their ready event when it
 // has passed.
+//
+// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 const pgQueLookSQL = `
 WITH RECURSIVE live AS (
 	(SELECT r.definition_id FROM runs r WHERE r.index_state = ANY('{active}'::text[])

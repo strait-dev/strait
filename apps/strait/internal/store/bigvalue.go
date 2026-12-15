@@ -2,41 +2,46 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
+	"github.com/jackc/pgx/v5"
 
 	"strait/internal/domain"
 )
 
-// BlobStore holds the bytes of values that are too large for a database row.
-type BlobStore interface {
-	// PutBlob stores data under key, tagged retention=<retentionDays> so a
-	// lifecycle rule can delete it. It returns nil only once the object is
-	// stored.
-	PutBlob(ctx context.Context, key string, data []byte, retentionDays int) error
-	// OpenBlob returns the bytes under key, or an error wrapping
-	// ErrBlobNotFound when there is no object. The caller closes the reader.
-	OpenBlob(ctx context.Context, key string) (io.ReadCloser, error)
-}
-
 var (
-	// ErrBlobNotFound means object storage holds nothing under the key.
+	// ErrBlobNotFound means object storage holds nothing under the key, or the
+	// value is not one the caller may read.
 	ErrBlobNotFound = errors.New("blob not found")
 	// ErrBlobStoreNotConfigured means a value needs object storage and the
 	// server has none.
 	ErrBlobStoreNotConfigured = errors.New("object storage is not configured")
-
-	errBigValueProjectID = errors.New("big value scope needs a project id")
-	errBigValueRetention = errors.New("big value scope needs a retention of at least one day")
+	// ErrInvalidBigValue means the declared size or hash of an upload is malformed.
+	ErrInvalidBigValue = errors.New("big value needs a size of at least one byte and a lowercase hex SHA-256")
+	// ErrBigValueExpired means an upload took longer than the grace period and a
+	// sweep has taken its reservation. Nothing is left of it; upload again.
+	ErrBigValueExpired = errors.New("big value upload expired")
+	// ErrInvalidValueOwner means an owner has no known kind, or an id that is not
+	// a canonical UUID.
+	ErrInvalidValueOwner = errors.New("big value owner needs a kind, a project id and an id")
 )
+
+// BigValueLimitError means a run has uploaded as many values, or as many bytes, as
+// one run may.
+type BigValueLimitError struct {
+	MaxUploads int
+	MaxBytes   int64
+}
+
+func (e *BigValueLimitError) Error() string {
+	return fmt.Sprintf("the run reached its limit of %d uploaded values or %d bytes", e.MaxUploads, e.MaxBytes)
+}
 
 // BigValueUnavailableError means a row refers to a value that cannot be read
 // now. It wraps ErrBlobNotFound when the object is gone, and the storage error
@@ -74,153 +79,449 @@ func (e *BigValueIntegrityError) Error() string {
 	return fmt.Sprintf("value integrity check failed: %s: %s", e.Key, e.Problem)
 }
 
-// BigValueScope says who a value belongs to and how long it is kept.
-type BigValueScope struct {
-	// ProjectID owns the value. It is part of the object key, and a read for
-	// another project does not reach the object.
+// ValueOwnerKind is the kind of row that refers to a big value.
+type ValueOwnerKind string
+
+// The owner kinds, as big_value_refs stores them.
+const (
+	ValueOwnerEvent ValueOwnerKind = "event"
+	ValueOwnerStep  ValueOwnerKind = "step"
+	ValueOwnerRun   ValueOwnerKind = "run"
+)
+
+// ValueOwner is a row that refers to big values. A value lives until the last of
+// its owners is deleted.
+type ValueOwner struct {
 	ProjectID string
-	// RetentionDays is the project's retention for the row that will hold the
-	// value.
-	RetentionDays int
+	Kind      ValueOwnerKind
+	ID        string
 }
 
-// BigValues places payloads and results: inline in the row up to
-// domain.InlineValueLimit, in object storage above it, and nowhere above
-// domain.MaxValueSize.
-type BigValues struct {
-	blobs BlobStore
+// RunValueOwner is a run as the owner of its payload and its result.
+func RunValueOwner(projectID, runID string) ValueOwner {
+	return ValueOwner{ProjectID: projectID, Kind: ValueOwnerRun, ID: runID}
 }
 
-// NewBigValues returns a helper over blobs. With a nil blobs, values that fit in
-// a row still work and larger ones fail with ErrBlobStoreNotConfigured.
-func NewBigValues(blobs BlobStore) *BigValues {
-	return &BigValues{blobs: blobs}
-}
-
-// Put returns what the row should hold for value. A value too large for the row
-// is uploaded before Put returns, so a reference never exists without its
-// object. Call Put before opening the transaction that writes the row: an upload
-// must not hold a transaction open, and a transaction that rolls back leaves
-// only an unreferenced object, which the retention tag expires.
-//
-// A value bound for a jsonb column must already be valid JSON.
-func (b *BigValues) Put(ctx context.Context, scope BigValueScope, value []byte) (domain.StoredValue, error) {
-	prefix, err := bigValueKeyPrefix(scope.ProjectID)
-	if err != nil {
-		return domain.StoredValue{}, err
-	}
-	if scope.RetentionDays < 1 {
-		return domain.StoredValue{}, errBigValueRetention
-	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return domain.StoredValue{}, fmt.Errorf("new value key: %w", err)
-	}
-	placed, err := domain.PlaceValue(value, prefix+id.String())
-	if err != nil {
-		return domain.StoredValue{}, fmt.Errorf("place value: %w", err)
-	}
-	if placed.Ref == nil {
-		return placed, nil
-	}
-	if b.blobs == nil {
-		return domain.StoredValue{}, fmt.Errorf("store %d byte value: %w", placed.Ref.Size, ErrBlobStoreNotConfigured)
-	}
-
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BigValuePut")
-	defer span.End()
-	span.SetAttributes(attribute.Int64("value.size", placed.Ref.Size))
-
-	if err := b.blobs.PutBlob(ctx, placed.Ref.Key, value, scope.RetentionDays); err != nil {
-		span.RecordError(err)
-		return domain.StoredValue{}, fmt.Errorf("store %d byte value: %w", placed.Ref.Size, err)
-	}
-	return placed, nil
-}
-
-// Get returns the bytes of a stored value: the inline bytes, or the referenced
-// object once its size and SHA-256 match the reference. It returns a
-// *BigValueUnavailableError or a *BigValueIntegrityError and never part of a
-// value.
-func (b *BigValues) Get(ctx context.Context, projectID string, value domain.StoredValue) ([]byte, error) {
-	ref := value.Ref
-	if ref == nil {
-		return value.Inline, nil
-	}
-	if err := checkBigValueRef(projectID, *ref); err != nil {
-		return nil, err
-	}
-	if b.blobs == nil {
-		return nil, &BigValueUnavailableError{Key: ref.Key, Err: ErrBlobStoreNotConfigured}
-	}
-
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.BigValueGet")
-	defer span.End()
-	span.SetAttributes(attribute.Int64("value.size", ref.Size))
-
-	data, err := b.read(ctx, *ref)
-	if err != nil {
-		span.RecordError(err)
-		return nil, err
-	}
-	return data, nil
-}
-
-func (b *BigValues) read(ctx context.Context, ref domain.ValueRef) (data []byte, err error) {
-	body, err := b.blobs.OpenBlob(ctx, ref.Key)
-	if err != nil {
-		return nil, &BigValueUnavailableError{Key: ref.Key, Err: err}
-	}
-	defer func() {
-		if closeErr := body.Close(); closeErr != nil && err == nil {
-			data, err = nil, &BigValueUnavailableError{Key: ref.Key, Err: closeErr}
-		}
-	}()
-
-	// One byte past the expected size is enough to tell that an object is too
-	// long, without loading whatever replaced it.
-	data, err = io.ReadAll(io.LimitReader(body, ref.Size+1))
-	if err != nil {
-		return nil, &BigValueUnavailableError{Key: ref.Key, Err: err}
-	}
-	if int64(len(data)) != ref.Size {
-		return nil, &BigValueIntegrityError{Key: ref.Key, Problem: BigValueSizeMismatch}
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != ref.SHA256 {
-		return nil, &BigValueIntegrityError{Key: ref.Key, Problem: BigValueHashMismatch}
-	}
-	return data, nil
-}
-
-// checkBigValueRef refuses a reference before it reaches object storage. A key
-// outside the project's prefix is reported as missing, so a caller cannot learn
-// whether another project's object exists.
-func checkBigValueRef(projectID string, ref domain.ValueRef) error {
-	prefix, err := bigValueKeyPrefix(projectID)
-	if err != nil {
-		return err
-	}
-	name, owned := strings.CutPrefix(ref.Key, prefix)
-	if !owned || !isCanonicalUUID(name) {
-		return &BigValueUnavailableError{Key: ref.Key, Err: ErrBlobNotFound}
-	}
-	if ref.Size < 0 || ref.Size > domain.MaxValueSize {
-		return &BigValueIntegrityError{Key: ref.Key, Problem: BigValueBadReference}
+// Check returns ErrInvalidValueOwner for an owner that names no row.
+func (o ValueOwner) Check() error {
+	known := o.Kind == ValueOwnerEvent || o.Kind == ValueOwnerStep || o.Kind == ValueOwnerRun
+	if !known || !isCanonicalUUID(o.ProjectID) || !isCanonicalUUID(o.ID) {
+		return ErrInvalidValueOwner
 	}
 	return nil
 }
 
-// bigValueKeyPrefix is the key prefix of a project's values. Only a canonical
-// UUID is accepted, so no project id can reach into another's prefix.
-func bigValueKeyPrefix(projectID string) (string, error) {
-	if !isCanonicalUUID(projectID) {
-		return "", errBigValueProjectID
+// BigValueKey is the object key of the value with this id.
+func BigValueKey(projectID, id string) string { return "values/" + projectID + "/" + id }
+
+// BigValueID returns the id in key. A key of another project is reported as
+// missing, so a caller cannot learn whether another project's value exists.
+func BigValueID(projectID, key string) (string, error) {
+	id, owned := strings.CutPrefix(key, BigValueKey(projectID, ""))
+	if !owned || !isCanonicalUUID(id) {
+		return "", BigValueNotFound(key)
 	}
-	return "values/" + projectID + "/", nil
+	return id, nil
+}
+
+// BigValueNotFound is the error of a key under which the caller has no value.
+func BigValueNotFound(key string) error {
+	return &BigValueUnavailableError{Key: key, Err: ErrBlobNotFound}
 }
 
 func isCanonicalUUID(s string) bool {
 	id, err := uuid.Parse(s)
 	return err == nil && id != uuid.Nil && id.String() == s
+}
+
+// bigValueReach is the condition that one of the owners in the parameters from
+// kinds on may read big_values alias v: a run that uploaded it, or an owner that
+// refers to it.
+func bigValueReach(v, kinds, ids string) string {
+	return `EXISTS (
+		SELECT 1 FROM unnest(` + kinds + `::text[], ` + ids + `::uuid[]) AS f(kind, id)
+		WHERE (f.kind = 'run' AND f.id = ` + v + `.run_id) OR EXISTS (
+			SELECT 1 FROM big_value_refs x
+			WHERE x.project_id = ` + v + `.project_id AND x.owner_kind = f.kind AND x.owner_id = f.id AND x.value_id = ` + v + `.id))`
+}
+
+// LookupBigValue returns the reference of the value under key, with the size and
+// hash that were stored, when reader uploaded it or refers to it. Anything else is
+// a *BigValueUnavailableError that wraps ErrBlobNotFound.
+func LookupBigValue(ctx context.Context, db DBTX, reader ValueOwner, key string) (domain.ValueRef, error) {
+	if err := reader.Check(); err != nil {
+		return domain.ValueRef{}, err
+	}
+	id, err := BigValueID(reader.ProjectID, key)
+	if err != nil {
+		return domain.ValueRef{}, err
+	}
+	rows, err := db.Query(ctx, `
+		SELECT v.size_bytes, v.sha256 FROM big_values v
+		WHERE v.project_id = $1 AND v.id = $2 AND v.state IN ('stored', 'used') AND `+bigValueReach("v", "$3", "$4"),
+		reader.ProjectID, id, []string{string(reader.Kind)}, []string{reader.ID})
+	if err != nil {
+		return domain.ValueRef{}, fmt.Errorf("look up big value: %w", err)
+	}
+	defer rows.Close()
+	ref := domain.ValueRef{Key: key}
+	found := rows.Next()
+	if found {
+		var sum []byte
+		if err := rows.Scan(&ref.Size, &sum); err != nil {
+			return domain.ValueRef{}, fmt.Errorf("scan big value: %w", err)
+		}
+		ref.SHA256 = hex.EncodeToString(sum)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return domain.ValueRef{}, fmt.Errorf("look up big value: %w", err)
+	}
+	if !found {
+		return domain.ValueRef{}, BigValueNotFound(key)
+	}
+	return ref, nil
+}
+
+// TakeBigValues makes owner refer to the values. Call it once, in the
+// transaction that writes the references into the owner's row. After the commit
+// the values stay until the owner is deleted; after a rollback nothing changed.
+//
+// from says who the references come from: each value must have been uploaded by a
+// run in it, or be referred to by an owner in it. It comes from the server's own
+// rows, never from a request.
+//
+// It refuses all of them when one is unknown, expired or out of the reach of from
+// (a *BigValueUnavailableError that wraps ErrBlobNotFound), or has another size or
+// hash than was stored (a *BigValueIntegrityError). The transaction stays usable.
+// Taking a value twice is fine, so a repeated save succeeds.
+func TakeBigValues(ctx context.Context, tx DBTX, owner ValueOwner, from []ValueOwner, refs ...domain.ValueRef) error {
+	if err := owner.Check(); err != nil {
+		return err
+	}
+	kinds, fromIDs := make([]string, len(from)), make([]string, len(from))
+	for i, source := range from {
+		if err := source.Check(); err != nil {
+			return err
+		}
+		if source.ProjectID != owner.ProjectID {
+			return ErrInvalidValueOwner
+		}
+		kinds[i], fromIDs[i] = string(source.Kind), source.ID
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	ids, err := bigValueIDs(owner.ProjectID, refs)
+	if err != nil {
+		return err
+	}
+
+	found, err := lockBigValues(ctx, tx, owner.ProjectID, ids, kinds, fromIDs)
+	if err != nil {
+		return err
+	}
+	for i, ref := range refs {
+		stored, ok := found[ids[i]]
+		if !ok {
+			return BigValueNotFound(ref.Key)
+		}
+		if stored != ref {
+			return &BigValueIntegrityError{Key: ref.Key, Problem: BigValueBadReference}
+		}
+	}
+	if _, err := tx.Exec(ctx, `
+		WITH taken AS (
+			UPDATE big_values SET state = 'used', sweep_after = NULL
+			WHERE project_id = $1 AND id = ANY($4::uuid[])
+			RETURNING id
+		)
+		INSERT INTO big_value_refs (project_id, owner_kind, owner_id, value_id)
+		SELECT $1, $2, $3, id FROM taken
+		ON CONFLICT DO NOTHING`,
+		owner.ProjectID, string(owner.Kind), owner.ID, ids); err != nil {
+		return fmt.Errorf("take big values: %w", err)
+	}
+	return nil
+}
+
+func bigValueIDs(projectID string, refs []domain.ValueRef) ([]string, error) {
+	ids := make([]string, len(refs))
+	for i, ref := range refs {
+		id, err := BigValueID(projectID, ref.Key)
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = id
+	}
+	return ids, nil
+}
+
+// lockBigValues locks the values in reach of the owners and returns what was stored, by value id.
+//
+// The lock holds off a sweep and the delete of another owner until the caller's
+// transaction ends. A sweep that was first has committed state deleting, which this
+// reads once it has the lock.
+func lockBigValues(ctx context.Context, tx DBTX, projectID string, ids, kinds, ownerIDs []string) (map[string]domain.ValueRef, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT v.id::text, v.size_bytes, v.sha256 FROM big_values v
+		WHERE v.project_id = $1 AND v.id = ANY($2::uuid[]) AND v.state IN ('stored', 'used') AND `+bigValueReach("v", "$3", "$4")+`
+		ORDER BY v.id
+		FOR UPDATE OF v`, projectID, ids, kinds, ownerIDs)
+	if err != nil {
+		return nil, fmt.Errorf("lock big values: %w", err)
+	}
+	defer rows.Close()
+	found := make(map[string]domain.ValueRef, len(ids))
+	for rows.Next() {
+		var id string
+		var size int64
+		var sum []byte
+		if err := rows.Scan(&id, &size, &sum); err != nil {
+			return nil, fmt.Errorf("scan big value: %w", err)
+		}
+		found[id] = domain.ValueRef{Key: BigValueKey(projectID, id), Size: size, SHA256: hex.EncodeToString(sum)}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("lock big values: %w", err)
+	}
+	return found, nil
+}
+
+// releaseBigValues returns expressions that take away the references of deleted
+// owners, for the statement that deletes them. deleted names the expression that
+// returns the deleted rows, with project_id and id. They add an index lookup for
+// each owner and no statement, and write nothing for one without a value.
+//
+// The values are only marked: whether this owner was the last one is for the sweep
+// to find, under the lock of the value (specs/bigvalue). sweep_after is not before
+// upload_ends_at, so bytes that arrive late never outlive the delete.
+func releaseBigValues(deleted string, kind ValueOwnerKind) string {
+	return `gone_value_refs AS (
+	DELETE FROM big_value_refs x USING ` + deleted + ` g
+	WHERE x.project_id = g.project_id AND x.owner_kind = '` + string(kind) + `' AND x.owner_id = g.id
+	RETURNING x.project_id, x.value_id
+),
+released_values AS (
+	UPDATE big_values v SET state = 'stored', sweep_after = GREATEST(now(), v.upload_ends_at)
+	FROM (
+		SELECT b.id FROM big_values b
+		JOIN (SELECT DISTINCT project_id, value_id FROM gone_value_refs) x ON b.project_id = x.project_id AND b.id = x.value_id
+		WHERE b.state IN ('stored', 'used')
+		ORDER BY b.id
+		FOR UPDATE OF b
+	) l
+	WHERE v.id = l.id
+),
+`
+}
+
+// ReleaseBigValues takes away the references of owners that tx deletes, all of one
+// kind and project. It is for owners whose delete is not one statement that can hold
+// releaseBigValues itself.
+func ReleaseBigValues(ctx context.Context, tx DBTX, owners ...ValueOwner) error {
+	if len(owners) == 0 {
+		return nil
+	}
+	ids := make([]string, len(owners))
+	for i, owner := range owners {
+		if err := owner.Check(); err != nil {
+			return err
+		}
+		if owner.ProjectID != owners[0].ProjectID || owner.Kind != owners[0].Kind {
+			return ErrInvalidValueOwner
+		}
+		ids[i] = owner.ID
+	}
+	if _, err := tx.Exec(ctx, `
+WITH gone AS (SELECT $1::uuid AS project_id, unnest($2::uuid[]) AS id),
+`+strings.TrimSuffix(releaseBigValues("gone", owners[0].Kind), ",\n")+`
+SELECT 1`, owners[0].ProjectID, ids); err != nil {
+		return fmt.Errorf("release big values: %w", err)
+	}
+	return nil
+}
+
+// purgeBigValues releases the values of a project that is being purged. Their rows
+// stay until the sweep has deleted the objects, also after the project's own row
+// is gone.
+func purgeBigValues(ctx context.Context, q *Queries, projectID string, limit int64) (deleted int64, more bool, err error) {
+	tag, err := q.db.Exec(ctx, `
+		WITH locked AS (
+			SELECT id FROM big_values
+			WHERE id = ANY(ARRAY(
+				SELECT id FROM big_values
+				WHERE project_id = $1 AND state IN ('stored', 'used')
+				  AND (sweep_after IS NULL OR sweep_after > GREATEST(now(), upload_ends_at))
+				LIMIT $2
+			)) AND project_id = $1 AND state IN ('stored', 'used')
+			ORDER BY id
+			FOR UPDATE
+		),
+		gone AS (DELETE FROM big_value_refs x USING locked WHERE x.project_id = $1 AND x.value_id = locked.id)
+		UPDATE big_values v SET state = 'stored', sweep_after = GREATEST(now(), v.upload_ends_at)
+		FROM locked WHERE v.project_id = $1 AND v.id = locked.id`, projectID, limit)
+	if err != nil {
+		return 0, false, fmt.Errorf("release big values of project: %w", err)
+	}
+	return tag.RowsAffected(), tag.RowsAffected() >= limit, nil
+}
+
+// attachRunPayload gives a run that the caller's transaction just created the
+// value it refers to as its payload. The value was uploaded for the run itself, or
+// belongs to the run it was made from.
+func attachRunPayload(ctx context.Context, tx DBTX, run *domain.JobRun) error {
+	owner := RunValueOwner(run.ProjectID, strings.ToLower(run.ID))
+	from := []ValueOwner{owner}
+	for _, id := range []string{run.ReplayOfRunID, run.ParentRunID, run.ContinuationOf} {
+		if id != "" {
+			from = append(from, RunValueOwner(run.ProjectID, strings.ToLower(id)))
+		}
+	}
+	if err := TakeBigValues(ctx, tx, owner, from, *run.PayloadRef); err != nil {
+		return fmt.Errorf("take payload of run: %w", err)
+	}
+	encoded, err := json.Marshal(run.PayloadRef)
+	if err != nil {
+		return fmt.Errorf("marshal payload reference: %w", err)
+	}
+	// run-kinds: job, workflow, agent, external. The transaction just created the run it names.
+	if _, err := tx.Exec(ctx, `UPDATE runs SET payload_ref = $2::jsonb WHERE id = $1::uuid`, run.ID, encoded); err != nil {
+		return fmt.Errorf("save payload reference: %w", err)
+	}
+	return nil
+}
+
+// TakeRunResult makes a run the owner of the value it gives as its result, before
+// the move that ends the run writes the reference. The run uploaded the value with its
+// run token, or refers to it already. The share lock makes a run that is being
+// deleted, or is gone, take nothing.
+func TakeRunResult(ctx context.Context, db TxBeginner, run ValueOwner, ref domain.ValueRef) error {
+	if err := run.Check(); err != nil {
+		return err
+	}
+	if run.Kind != ValueOwnerRun {
+		return ErrInvalidValueOwner
+	}
+	return pgx.BeginFunc(ProjectScopedContext(ctx, run.ProjectID), db, func(tx pgx.Tx) error {
+		var one int
+		// run-kinds: job, workflow, agent, external. The claim of the caller names the run.
+		err := tx.QueryRow(ctx, `SELECT 1 FROM runs WHERE id = $1::uuid AND project_id = $2::uuid FOR KEY SHARE`,
+			run.ID, run.ProjectID).Scan(&one)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRunNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("lock run of big value: %w", err)
+		}
+		return TakeBigValues(ctx, tx, run, []ValueOwner{run}, ref)
+	})
+}
+
+// BigValueReservation is an upload that is about to start.
+type BigValueReservation struct {
+	ID     string
+	Run    ValueOwner
+	Size   int64
+	SHA256 []byte
+	// Grace is how long the value is kept without an owner, and UploadEnds how long
+	// object storage can still take the upload.
+	Grace      time.Duration
+	UploadEnds time.Duration
+	MaxUploads int
+	MaxBytes   int64
+}
+
+// ReserveBigValue commits the row of an upload, or returns a *BigValueLimitError.
+// The lock makes the reservations of one run count one after another, each in a
+// statement that sees the ones before it.
+func ReserveBigValue(ctx context.Context, db TxBeginner, r BigValueReservation) error {
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('big-value-uploads:' || $1::text, 0))`, r.Run.ID); err != nil {
+			return fmt.Errorf("lock uploads of run: %w", err)
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO big_values (id, project_id, run_id, size_bytes, sha256, state, sweep_after, upload_ends_at)
+			SELECT $1, $2, $3, $4::bigint, $5, 'uploading',
+			       clock_timestamp() + $6::bigint * interval '1 microsecond', clock_timestamp() + $7::bigint * interval '1 microsecond'
+			FROM (SELECT count(*) AS uploads, COALESCE(sum(size_bytes), 0) AS bytes FROM big_values WHERE project_id = $2 AND run_id = $3) u
+			WHERE u.uploads < $8 AND u.bytes + $4::bigint <= $9`,
+			r.ID, r.Run.ProjectID, r.Run.ID, r.Size, r.SHA256, r.Grace.Microseconds(), r.UploadEnds.Microseconds(), r.MaxUploads, r.MaxBytes)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return &BigValueLimitError{MaxUploads: r.MaxUploads, MaxBytes: r.MaxBytes}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("reserve big value: %w", err)
+	}
+	return nil
+}
+
+// ClaimedBigValue is a value in state deleting under the lease of one sweep.
+type ClaimedBigValue struct {
+	ProjectID string
+	ID        string
+}
+
+// ClaimDueBigValues moves up to limit due values without an owner to state deleting
+// for the length of lease, and those with one back to used, in one committed
+// transaction. due counts both. It spans projects, so ctx carries a platform scope.
+//
+// It takes two statements. The first reads without a lock, locks what it found in
+// id order, and checks sweep_after again: a value that an owner took meanwhile has
+// none and is left out. The second looks for owners. Nobody can take or release a
+// value while its row is locked, and a new statement sees everything that committed
+// before the lock was given, which the first one would not.
+func ClaimDueBigValues(ctx context.Context, db TxBeginner, limit int, lease time.Duration) (claimed []ClaimedBigValue, due int, err error) {
+	err = pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id::text FROM big_values
+			WHERE id = ANY(ARRAY(
+				SELECT d.id FROM big_values d WHERE d.sweep_after <= now() ORDER BY d.sweep_after LIMIT $1
+			)) AND sweep_after <= now()
+			ORDER BY id
+			FOR UPDATE`, limit)
+		if err != nil {
+			return fmt.Errorf("lock due values: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("lock due values: %w", err)
+		}
+		due = len(ids)
+		if due == 0 {
+			return nil
+		}
+		rows, err = tx.Query(ctx, `
+			WITH looked AS (
+				SELECT v.id, NOT EXISTS (
+					SELECT 1 FROM big_value_refs x WHERE x.project_id = v.project_id AND x.value_id = v.id) AS free
+				FROM big_values v WHERE v.id = ANY($1::uuid[])
+			),
+			marked AS (
+				UPDATE big_values v
+				SET state = CASE WHEN l.free THEN 'deleting' ELSE 'used' END,
+				    sweep_after = CASE WHEN l.free THEN now() + $2::bigint * interval '1 microsecond' END
+				FROM looked l WHERE v.id = l.id
+				RETURNING v.project_id, v.id, l.free
+			)
+			SELECT project_id::text, id::text FROM marked WHERE free`, ids, lease.Microseconds())
+		if err != nil {
+			return fmt.Errorf("mark due values: %w", err)
+		}
+		claimed, err = pgx.CollectRows(rows, pgx.RowToStructByPos[ClaimedBigValue])
+		if err != nil {
+			return fmt.Errorf("mark due values: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("claim big values: %w", err)
+	}
+	return claimed, due, nil
 }

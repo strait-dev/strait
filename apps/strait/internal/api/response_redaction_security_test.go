@@ -37,13 +37,13 @@ func TestWebhookSubscriptionResponseRedactsEndpointURL(t *testing.T) {
 func TestEventTriggerResponseRedactsNotifyURL(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetEventTriggerByEventKeyForProjectFunc: func(_ context.Context, key, projectID string) (*domain.EventTrigger, error) {
+		ListWaitsOfKeyScopedFunc: waitsOfKey(func(_ context.Context, key, projectID string) (*domain.EventTrigger, error) {
 			return &domain.EventTrigger{
 				ID: "evt-1", EventKey: key, ProjectID: projectID, SourceType: "external",
 				Status:    domain.EventTriggerStatusWaiting,
 				NotifyURL: "https://notify.example.com/hook?api_key=secret",
 			}, nil
-		},
+		}),
 	}
 	srv := newEventTriggersTestServer(t, ms, nil)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/events/my-event", nil)
@@ -128,28 +128,28 @@ func TestEventTriggerStreamRedactsNotifyURL(t *testing.T) {
 	assert.Contains(t, terminal.Body.String(), "https://notify.example.com")
 }
 
-func TestWorkflowVersionStepsResponseRedactsNotifyURL(t *testing.T) {
+func TestPipelineVersionStepsResponseRedactsNotifyURL(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
-		GetWorkflowFunc: func(_ context.Context, id string) (*domain.Workflow, error) {
-			return &domain.Workflow{ID: id, ProjectID: "proj-1"}, nil
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			return &domain.Pipeline{ID: id, ProjectID: "proj-1"}, nil
 		},
-		GetWorkflowVersionByVersionIDFunc: func(_ context.Context, _, _ string) (*domain.WorkflowVersion, error) {
-			return &domain.WorkflowVersion{ID: "v1", Version: 1}, nil
+		GetPipelineVersionByVersionIDFunc: func(_ context.Context, _, _ string) (*domain.PipelineVersion, error) {
+			return &domain.PipelineVersion{ID: "v1", Version: 1}, nil
 		},
-		ListStepsByWorkflowVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-			return []domain.WorkflowStep{{
-				StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent,
+		ListStepsByPipelineVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
+			return []domain.PipelineStep{{
+				StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent,
 				EventNotifyURL: "https://steps.example.com/hook?token=secret",
 			}}, nil
 		},
 	}
-	srv := newWorkflowTestServer(t, ms, &mockQueue{}, nil, nil)
+	srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, nil)
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/workflows/wf-1/versions/v1/steps", ""))
+	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/pipelines/wf-1/versions/v1/steps", ""))
 
 	require.Equal(t, http.StatusOK, w.Code)
-	var steps []domain.WorkflowStep
+	var steps []domain.PipelineStep
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&steps))
 	require.Len(t, steps, 1)
 	assert.Equal(t, "https://steps.example.com", steps[0].EventNotifyURL)

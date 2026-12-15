@@ -8,7 +8,7 @@ const UNKNOWN_ID = "00000000-0000-7000-8000-000000000000";
 
 const pages = [
   { scenario: "REST-264", list: "/app/jobs", title: "Job not found" },
-  { scenario: "REST-264", list: "/app/workflows", title: "Workflow not found" },
+  { scenario: "REST-264", list: "/app/pipelines", title: "Pipeline not found" },
   { scenario: "REST-265", list: "/app/webhooks", title: "Webhook not found" },
 ];
 

@@ -68,7 +68,7 @@ func TestRUNS460_ADrainReturnsSoonAfterItsDeadlineAndCutsNoCall(t *testing.T) {
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        server.Client(),
-		WorkflowCallback: &mockWorkflowCallback{onTerminalFn: func(context.Context, *domain.JobRun) error {
+		PipelineCallback: &mockPipelineCallback{onTerminalFn: func(context.Context, *domain.JobRun) error {
 			callbacks.Add(1)
 			return nil
 		}},

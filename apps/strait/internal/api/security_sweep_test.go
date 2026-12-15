@@ -703,27 +703,35 @@ func (b *secSweepBodies) value(schema map[string]any, depth int) any {
 	return map[string]any{}
 }
 
-// secSweepEngine fails the test when the workflow engine is reached for a
+// secSweepEngine fails the test when the pipeline engine is reached for a
 // tenant that owns nothing.
 type secSweepEngine struct {
 	t     *testing.T
 	allow func(id string) bool
 }
 
-func (e secSweepEngine) TriggerWorkflow(_ context.Context, workflowID, projectID string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.WorkflowRun, error) {
-	if e.allow != nil && e.allow(workflowID) {
-		return &domain.WorkflowRun{ID: "wfr-new", WorkflowID: workflowID, ProjectID: projectID}, nil
+func (e secSweepEngine) TriggerPipeline(_ context.Context, pipelineID, projectID string, _ json.RawMessage, _ string, _ []domain.StepOverride, _ map[string]string) (*domain.PipelineRun, error) {
+	if e.allow != nil && e.allow(pipelineID) {
+		return &domain.PipelineRun{ID: "wfr-new", PipelineID: pipelineID, ProjectID: projectID}, nil
 	}
-	e.t.Errorf("workflow engine triggered for %s by project %s", workflowID, projectID)
+	e.t.Errorf("pipeline engine triggered for %s by project %s", pipelineID, projectID)
 	return nil, errors.New("sweep engine refused")
 }
 
-func (e secSweepEngine) RetryWorkflowRun(_ context.Context, runID string) (*domain.WorkflowRun, error) {
+func (e secSweepEngine) RetryPipelineRun(_ context.Context, runID string) (*domain.PipelineRun, error) {
 	if e.allow != nil && e.allow(runID) {
-		return &domain.WorkflowRun{ID: "wfr-new", ProjectID: secSweepCaller}, nil
+		return &domain.PipelineRun{ID: "wfr-new", ProjectID: secSweepCaller}, nil
 	}
-	e.t.Errorf("workflow engine retried run %s for a foreign tenant", runID)
+	e.t.Errorf("pipeline engine retried run %s for a foreign tenant", runID)
 	return nil, errors.New("sweep engine refused")
+}
+
+func (e secSweepEngine) RetryPipelineStep(ctx context.Context, runID, _ string) (*domain.PipelineRun, error) {
+	return e.RetryPipelineRun(ctx, runID)
+}
+
+func (e secSweepEngine) ReplayPipelineSteps(ctx context.Context, runID, _ string) (*domain.PipelineRun, error) {
+	return e.RetryPipelineRun(ctx, runID)
 }
 
 func newSecSweepServer(t *testing.T) (*Server, *secSweepStore) {
@@ -744,7 +752,7 @@ func newSecSweepServerWithEngine(t *testing.T, allow func(id string) bool) (*Ser
 		Store:          st.APIStoreMock,
 		Queue:          &mockQueue{},
 		PubSub:         &mockPublisher{},
-		WorkflowEngine: secSweepEngine{t: t, allow: allow},
+		PipelineEngine: secSweepEngine{t: t, allow: allow},
 	})
 	closeOnCleanup(t, srv)
 	return srv, st

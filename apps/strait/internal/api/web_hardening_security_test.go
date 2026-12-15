@@ -133,11 +133,11 @@ func TestWebhookRequireTLSCoversNotificationWorkflowAndSDKDestinations(t *testin
 		assert.False(t, created)
 	})
 
-	t.Run("workflow event notify URL", func(t *testing.T) {
+	t.Run("pipeline event notify URL", func(t *testing.T) {
 		t.Parallel()
 		srv := &Server{config: &config.Config{WebhookRequireTLS: true}}
-		err := srv.validateWorkflowSteps(context.Background(), []workflowStepRequest{{
-			StepRef: "wait", StepType: domain.WorkflowStepTypeWaitForEvent,
+		err := srv.validatePipelineSteps(context.Background(), []pipelineStepRequest{{
+			StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent,
 			EventKey: "k", EventNotifyURL: "http://example.com/hook",
 		}})
 		require.Error(t, err)

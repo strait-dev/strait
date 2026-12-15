@@ -121,12 +121,12 @@ var (
 	projectStopWorkPosts = []string{
 		"/v1/runs/bulk-cancel",
 		"/v1/runs/bulk-cancel-all",
-		"/v1/workflow-runs/bulk-cancel",
+		"/v1/pipeline-runs/bulk-cancel",
 	}
 	// Each prefix takes one id: cancel a run, revoke a key, remove a member.
 	projectStopWorkDeletes = []string{
 		"/v1/runs/",
-		"/v1/workflow-runs/",
+		"/v1/pipeline-runs/",
 		"/v1/api-keys/",
 		"/v1/members/",
 	}

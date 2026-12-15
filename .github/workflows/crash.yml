@@ -99,11 +99,12 @@ jobs:
         run: apps/strait/scripts/crash-shards.sh check .github/crash-shards.json
 
       # The kill points compile to no-ops without the tag, so their own tests
-      # only run here, in the first job of the run.
-      - name: Test crashpoint with the crash tag
+      # only run here, in the first job of the run. So do the crash tests of the
+      # approvals module, which need a database and no server.
+      - name: Test crashpoint and approvals with the crash tag
         if: ${{ matrix.job == fromJSON(inputs.jobs)[0] }}
         working-directory: apps/strait
-        run: go test -tags crash -count=1 ./internal/crashpoint/...
+        run: go test -tags crash -count=1 ./internal/crashpoint/... ./internal/approvals/...
 
       - name: Run crash shards
         working-directory: apps/strait

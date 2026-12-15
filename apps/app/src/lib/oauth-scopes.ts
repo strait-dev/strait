@@ -40,9 +40,9 @@ export const STRAIT_API_SCOPES = [
   "jobs:trigger",
   "runs:read",
   "runs:write",
-  "workflows:read",
-  "workflows:write",
-  "workflows:trigger",
+  "pipelines:read",
+  "pipelines:write",
+  "pipelines:trigger",
   "secrets:read",
   "secrets:write",
   "stats:read",
@@ -108,19 +108,19 @@ export const SCOPE_DESCRIPTIONS: Record<
     description: "Cancel or retry runs",
     level: "write",
   },
-  "workflows:read": {
-    label: "View workflows",
-    description: "View workflows and their definitions",
+  "pipelines:read": {
+    label: "View pipelines",
+    description: "View pipelines and their definitions",
     level: "read",
   },
-  "workflows:write": {
-    label: "Modify workflows",
-    description: "Create, update, and delete workflows",
+  "pipelines:write": {
+    label: "Modify pipelines",
+    description: "Create, update, and delete pipelines",
     level: "write",
   },
-  "workflows:trigger": {
-    label: "Trigger workflows",
-    description: "Trigger workflow executions",
+  "pipelines:trigger": {
+    label: "Trigger pipelines",
+    description: "Trigger pipeline executions",
     level: "write",
   },
   "secrets:read": {

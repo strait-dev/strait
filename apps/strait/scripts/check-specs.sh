@@ -2,7 +2,10 @@
 # Model-checks every TLA+ spec under specs/. A configuration whose name contains "Broken" or
 # "Finding" must report a violation; every other configuration must pass. A finding that stops
 # failing means the code or the model changed, and its README needs another look.
-# Needs everystate on PATH: npm install -g everystate
+# A first line "\* Breaks: Promise" in a configuration names the promise it must break, so breaking
+# another one is a failure.
+# Arguments name the directories to check: scripts/check-specs.sh runs claim. Without one, all.
+# Needs everystate on PATH: npm install -g everystate@0.4.11
 set -euo pipefail
 
 module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -27,7 +30,7 @@ report_failure() {
 }
 
 check() {
-  local spec="$1" config="$2" status=0
+  local spec="$1" config="$2" status=0 promise
   "$everystate" -workers auto -config "$config" "$spec" >"$output" 2>&1 || status=$?
   checked=$((checked + 1))
 
@@ -43,6 +46,11 @@ check() {
         report_failure "$config" "violates TypeOK"
         return
       fi
+      promise="$(sed -n 's/^\\\* Breaks: *\([A-Za-z]*\).*/\1/p' "$config")"
+      if [[ -n $promise ]] && ! grep -Eq "(Invariant|property) $promise (is|was) violated" "$output"; then
+        report_failure "$config" "does not break $promise"
+        return
+      fi
       echo "ok    $config (violation, as expected)"
       ;;
     *)
@@ -55,7 +63,10 @@ check() {
   esac
 }
 
-for dir in */; do
+if [[ $# == 0 ]]; then
+  set -- */
+fi
+for dir in "$@"; do
   dir="${dir%/}"
   # common/ holds modules that specs EXTEND through a symlink in their own directory.
   if [[ $dir == common ]]; then

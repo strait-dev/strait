@@ -203,20 +203,20 @@ func TestReapOrphanedStepRuns_DispatchesTerminalCallbacks(t *testing.T) {
 		orphans: []store.OrphanedStepRun{
 			{
 				StepRunID:     "step-complete",
-				WorkflowRunID: "workflow-1",
+				PipelineRunID: "pipeline-1",
 				JobRunID:      "run-1",
 				JobStatus:     "completed",
 			},
 			{
 				StepRunID:     "step-failed",
-				WorkflowRunID: "workflow-2",
+				PipelineRunID: "pipeline-2",
 				JobRunID:      "run-2",
 				JobStatus:     "failed",
 			},
 		},
 	}
 	var handed []string
-	callback := &mockWorkflowCallback{
+	callback := &mockPipelineCallback{
 		onJobRunTerminalFn: func(_ context.Context, run *domain.JobRun) error {
 			handed = append(handed, run.ID+":"+string(run.Status))
 			return nil
@@ -240,7 +240,7 @@ func TestReapOrphanedStepRuns_StoreErrorSkipsCallbacks(t *testing.T) {
 		mockReaperStore: &mockReaperStore{},
 		orphansErr:      errors.New("orphan query failed"),
 	}
-	callback := &mockWorkflowCallback{
+	callback := &mockPipelineCallback{
 		onStepCompletedFn: func(context.Context, string, string) {
 			require.Fail(t, "completed callback should not run after store error")
 		},

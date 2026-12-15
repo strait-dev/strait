@@ -23,8 +23,10 @@ type runWebhookPayload struct {
 	Status    string          `json:"status"`
 	Attempt   int             `json:"attempt"`
 	Result    json.RawMessage `json:"result,omitempty"`
-	Error     string          `json:"error,omitempty"`
-	Timestamp time.Time       `json:"timestamp"`
+	// ResultRef is set in place of Result when the result is kept in object storage.
+	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
+	Error     string           `json:"error,omitempty"`
+	Timestamp time.Time        `json:"timestamp"`
 }
 
 func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error {
@@ -44,19 +46,20 @@ func (q *Queries) CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 	if len(payload) > 0 {
 		payloadArg = payload
 	}
+	// run-kinds: all. It reads the project and the environment of the run of a delivery.
 	query := `
 		INSERT INTO webhook_deliveries (id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, last_status_code, last_error, next_retry_at, delivered_at, event_trigger_id, subscription_id, webhook_secret, payload, payload_size_bytes, dedupe_key, project_id, environment_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16::jsonb, COALESCE(octet_length($16::jsonb::text), 0), NULLIF($17, ''),
 			COALESCE(
 				(SELECT jr.project_id FROM runs jr WHERE jr.id = $2),
-				(SELECT et.project_id FROM event_triggers et WHERE et.id = $13),
+				(SELECT et.project_id FROM run_waits et WHERE et.id = $13),
 				(SELECT j.project_id  FROM jobs j           WHERE j.id  = $3),
 				(SELECT ws.project_id FROM webhook_subscriptions ws WHERE ws.id = $14),
 				'00000000-0000-0000-0000-000000000000'::uuid
 			),
 			CASE WHEN $2::uuid IS NOT NULL THEN (SELECT jr.environment_id FROM runs jr WHERE jr.id = $2)
 			     ELSE COALESCE(
-			         (SELECT et.environment_id FROM event_triggers et WHERE et.id = $13),
+			         (SELECT et.environment_id FROM run_waits et WHERE et.id = $13),
 			         (SELECT j.environment_id  FROM jobs j           WHERE j.id  = $3),
 			         (SELECT ws.environment_id FROM webhook_subscriptions ws WHERE ws.id = $14))
 			END)
@@ -131,6 +134,7 @@ func NewRunWebhookDelivery(job *domain.Job, run *domain.JobRun, maxAttempts int)
 		Status:    string(run.Status),
 		Attempt:   run.Attempt,
 		Result:    run.Result,
+		ResultRef: run.ResultRef,
 		Error:     run.Error,
 		Timestamp: time.Now().UTC(),
 	})
@@ -168,6 +172,8 @@ func (q *Queries) EnqueueRunWebhook(ctx context.Context, job *domain.Job, run *d
 	// EnqueueRunWebhook has the run in scope so project_id is known
 	// upfront: pass it as an explicit parameter rather than using the
 	// COALESCE subquery that CreateWebhookDelivery relies on.
+	//
+	// run-kinds: all. It reads the environment of the run of a delivery.
 	query := `
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,

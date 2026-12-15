@@ -36,6 +36,7 @@ func (q *Queries) HoldRunClaim(ctx context.Context, runID string, attempt int) e
 	defer span.End()
 
 	var held string
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	err := q.db.QueryRow(ctx, `
 		WITH `+runProjectLock("(SELECT project_id FROM runs WHERE id = $1::uuid)")+`
 		SELECT r.id FROM runs r

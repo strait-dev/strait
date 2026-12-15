@@ -165,7 +165,7 @@ func newSecSecretsServer(t *testing.T) (*Server, *secSweepStore) {
 		Queue:          &mockQueue{},
 		PubSub:         &mockPublisher{},
 		Encryptor:      enc,
-		WorkflowEngine: secSweepEngine{t: t},
+		PipelineEngine: secSweepEngine{t: t},
 	})
 	closeOnCleanup(t, srv)
 	return srv, st

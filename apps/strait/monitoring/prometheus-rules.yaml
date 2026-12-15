@@ -35,11 +35,11 @@ groups:
       - record: strait:worker_retry_rate5m
         expr: sum(rate(strait_worker_retry_total[5m]))
 
-      - record: strait:workflow_step_p95_seconds5m
-        expr: histogram_quantile(0.95, sum(rate(strait_workflow_step_duration_seconds_bucket[5m])) by (le))
+      - record: strait:pipeline_step_p95_seconds5m
+        expr: histogram_quantile(0.95, sum(rate(strait_pipeline_step_duration_seconds_bucket[5m])) by (le))
 
-      - record: strait:workflow_compensation_failure_rate5m
-        expr: sum(rate(strait_workflow_compensation_runs_total{outcome="failure"}[5m]))
+      - record: strait:pipeline_compensation_failure_rate5m
+        expr: sum(rate(strait_pipeline_compensation_runs_total{outcome="failure"}[5m]))
 
       - record: strait:scheduler_loop_p95_seconds5m
         expr: histogram_quantile(0.95, sum(rate(strait_scheduler_loop_duration_seconds_bucket[5m])) by (le))
@@ -192,43 +192,40 @@ groups:
             retried. Read last_error on the event_outbox rows with failed_at set
             before the retention window removes them.
 
-  - name: strait.chains
+  - name: strait.big_values
     interval: 30s
     rules:
-      - alert: StraitJobChainGivenUp
-        expr: max(strait_scheduler_chain_relay_failed) > 0
-        for: 5m
-        labels:
-          app: strait
-          owner: platform
-          severity: warning
-        annotations:
-          summary: A chained job or workflow was never started
-          runbook_url: https://docs.strait.dev/operations/job-chain-backlog
-          description: |
-            The chain relay tried to start what at least one finished run
-            chains to and gave up after its last attempt, so the chained run
-            does not exist. Read last_error on the run_chains rows with
-            failed_at set; the row stays until the run is deleted by
-            retention.
-
-      - alert: StraitJobChainRelayBehind
-        expr: max(strait_scheduler_chain_relay_oldest_due_seconds) > 120
+      - alert: StraitBigValueSweepBehind
+        expr: max(strait_scheduler_big_values_oldest_due_seconds) > 1800
         for: 10m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: The chain relay is not starting the chains that are due
-          runbook_url: https://docs.strait.dev/operations/job-chain-backlog
+          summary: Large values that nothing uses are not being deleted
+          runbook_url: https://docs.strait.dev/operations/large-value-cleanup
           description: |
-            A chain has been due for more than 2 minutes, past the 15 second
-            grace given to the process that ended the run, for 10 minutes.
-            The relay is not running on any node, cannot take its lock, or
-            cannot start chains faster than they arrive. A crash between
-            the end of a run and the start of its chained run is not
-            repaired until the relay catches up.
+            A value in object storage has been due for the sweep for more than
+            30 minutes. The sweep runs every minute. It is not running on any
+            node, cannot delete objects, or cannot keep up. No run is affected,
+            but the bytes of deleted runs stay in the bucket until it catches
+            up.
+
+      - alert: StraitBigValueDeleteFailing
+        expr: sum(increase(strait_scheduler_big_values_swept_total{outcome="failed"}[30m])) > 0
+        for: 30m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Object storage refuses deletes of large values
+          runbook_url: https://docs.strait.dev/operations/large-value-cleanup
+          description: |
+            The sweep could not delete objects for an hour. It tries each one
+            again every 10 minutes. Check that the credentials may delete
+            objects of the bucket.
 
   - name: strait.secrets
     interval: 30s
@@ -504,14 +501,14 @@ groups:
             too small for the load, or its statements are slow. Only the
             requests that use this pool are refused.
 
-  - name: strait.workflow
+  - name: strait.pipeline
     interval: 30s
     rules:
-      - alert: StraitWorkflowStepFailureRateHigh
+      - alert: StraitPipelineStepFailureRateHigh
         expr: |
-          sum(rate(strait_workflow_step_transitions_total{to="failed"}[5m]))
+          sum(rate(strait_pipeline_step_transitions_total{to="failed"}[5m]))
           /
-          clamp_min(sum(rate(strait_workflow_step_transitions_total{to=~"completed|failed|skipped|canceled"}[5m])), 1)
+          clamp_min(sum(rate(strait_pipeline_step_transitions_total{to=~"completed|failed|skipped|canceled"}[5m])), 1)
           > 0.05
         for: 10m
         labels:
@@ -519,99 +516,99 @@ groups:
           owner: platform
           severity: warning
         annotations:
-          summary: Workflow step failure rate is high
+          summary: Pipeline step failure rate is high
           description: |
-            More than 5% of terminal workflow step transitions are failing
-            over a sustained 10 minute window. Inspect the workflow
+            More than 5% of terminal pipeline step transitions are failing
+            over a sustained 10 minute window. Inspect the pipeline
             dashboard by step kind and the worker dispatch dashboard for
             matching error or timeout spikes.
 
-      - alert: StraitWorkflowStepP99High
-        expr: histogram_quantile(0.99, sum(rate(strait_workflow_step_duration_seconds_bucket[5m])) by (le, step_kind)) > 300
+      - alert: StraitPipelineStepP99High
+        expr: histogram_quantile(0.99, sum(rate(strait_pipeline_step_duration_seconds_bucket[5m])) by (le, step_kind)) > 300
         for: 15m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Workflow step p99 duration exceeds 5m
+          summary: Pipeline step p99 duration exceeds 5m
           description: |
-            At least one workflow step kind has a 99th percentile runtime
+            At least one pipeline step kind has a 99th percentile runtime
             above 5 minutes for 15 minutes. Long-running job, approval,
-            sub-workflow, event, or sleep steps may be stalling downstream
+            sub-pipeline, event, or sleep steps may be stalling downstream
             fan-in and completion.
 
-      - alert: StraitWorkflowDurableWaitP99High
-        expr: histogram_quantile(0.99, sum(rate(strait_workflow_durable_wait_duration_seconds_bucket[5m])) by (le)) > 21600
+      - alert: StraitPipelineDurableWaitP99High
+        expr: histogram_quantile(0.99, sum(rate(strait_pipeline_durable_wait_duration_seconds_bucket[5m])) by (le)) > 21600
         for: 15m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Durable workflow waits exceed 6h at p99
+          summary: Durable pipeline waits exceed 6h at p99
           description: |
             Durable wait steps or approvals are completing with very long
             wait durations. Confirm expected business latency versus
             stuck approvals, missing external events, or scheduler lag.
 
-      - alert: StraitWorkflowCompensationFailure
-        expr: increase(strait_workflow_compensation_runs_total{outcome="failure"}[15m]) > 0
+      - alert: StraitPipelineCompensationFailure
+        expr: increase(strait_pipeline_compensation_runs_total{outcome="failure"}[15m]) > 0
         for: 1m
         labels:
           app: strait
           owner: platform
           severity: page
         annotations:
-          summary: Workflow compensation failed to start
+          summary: Undo of a pipeline run ended as failed
           description: |
-            At least one manual compensation attempt failed while loading
-            workflow state, building the plan, or transitioning the run.
-            Operators should inspect the failed run before retrying.
+            At least one undo job of a pipeline run failed all its attempts,
+            so the work of its step is still there. Read the undo steps of
+            the run (compensation-plan) and reverse that work by hand.
 
-      - alert: StraitWorkflowDeadLetter
-        expr: sum by (kind) (increase(strait_workflow_dead_letters_total[15m])) > 0
+      - alert: StraitPipelineDeadLetter
+        expr: sum by (kind) (increase(strait_pipeline_dead_letters_total[15m])) > 0
         for: 1m
         labels:
           app: strait
           owner: platform
           severity: page
         annotations:
-          summary: A workflow event used up its retries
+          summary: A pipeline event used up its retries
           description: |
-            A workflow event of kind {{ $labels.kind }} failed on every
+            A pipeline event of kind {{ $labels.kind }} failed on every
             retry and is now a dead letter, so its pipeline run does not
             move. Find the cause in the "moved to the dead letters" log
             line, fix it, and replay the dead letter with
-            POST /v1/workflow-dead-letters/{id}/replay.
+            POST /v1/pipeline-dead-letters/{id}/replay.
 
-      - alert: StraitWorkflowActiveRunsSurge
-        expr: sum(strait_workflow_active_runs) > 1000
+      - alert: StraitPipelineActiveRunsSurge
+        expr: sum(strait_pipeline_active_runs) > 1000
         for: 15m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Active workflow runs are unusually high
+          summary: Active pipeline runs are unusually high
           description: |
-            More than 1000 workflow runs are active for a sustained window.
+            More than 1000 pipeline runs are active for a sustained window.
             This can indicate a trigger burst, dependency fan-in stall,
             worker dispatch degradation, or long approval/event waits.
 
-      - alert: StraitWorkflowStalledRuns
-        expr: sum(increase(strait_workflow_stalled_runs_total[10m])) > 0
+      - alert: StraitPipelineStalledRuns
+        expr: sum(increase(strait_pipeline_stalled_runs_total[10m])) > 0
         for: 1m
         labels:
           app: strait
           owner: platform
           severity: warning
         annotations:
-          summary: Workflow stalled-run detector fired
+          summary: Pipeline stalled-run detector fired
           description: |
-            The workflow stalled-run detector found at least one run that
-            could not make progress. Use the scheduler/workflow dashboard
-            and workflow debugger to identify blocked dependencies.
+            The pipeline stalled-run detector found at least one run that
+            could not make progress. Use the scheduler/pipeline dashboard
+            and pipeline debugger to identify blocked dependencies.
 
   - name: strait.execution
     interval: 30s
@@ -693,7 +690,7 @@ groups:
           summary: Scheduler loop p99 duration exceeds 30s
           description: |
             At least one scheduler loop is taking more than 30 seconds at
-            p99. Cron, reaper, retention, pool pruning, or workflow
+            p99. Cron, reaper, retention, pool pruning, or pipeline
             maintenance work may be falling behind.
 
       - alert: StraitEventTriggerTimeouts
@@ -706,7 +703,7 @@ groups:
         annotations:
           summary: Event triggers are timing out
           description: |
-            Workflow or job event triggers are expiring before matching
+            Pipeline or job event triggers are expiring before matching
             events arrive. Check producer delivery, event keys, trigger
             expiration policy, and event wait dashboard panels.
 

@@ -216,12 +216,12 @@ func runCSVRow(run *domain.JobRun) []string {
 	}
 }
 
-type ExportWorkflowsInput struct {
+type ExportPipelinesInput struct {
 	Format string `query:"format"`
 }
-type ExportWorkflowsOutput struct{ Body any }
+type ExportPipelinesOutput struct{ Body any }
 
-func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflowsInput) (*ExportWorkflowsOutput, error) {
+func (s *Server) handleExportPipelines(ctx context.Context, input *ExportPipelinesInput) (*ExportPipelinesOutput, error) {
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
@@ -241,9 +241,9 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 		return nil, huma.Error500InternalServerError("internal error")
 	}
 
-	s.writeWorkflowExport(ctx, w, scope, format)
+	s.writePipelineExport(ctx, w, scope, format)
 
-	s.emitAuditEvent(ctx, domain.AuditActionWorkflowsExported, fieldWorkflow, "", map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionPipelinesExported, fieldPipeline, "", map[string]any{
 		fieldFormat:    format,
 		fieldProjectID: projectID,
 	})
@@ -251,25 +251,25 @@ func (s *Server) handleExportWorkflows(ctx context.Context, input *ExportWorkflo
 	return nil, nil //nolint:nilnil // response has already been streamed to the Huma response writer
 }
 
-// writeWorkflowExport streams the workflows of the scope as JSON or NDJSON.
-func (s *Server) writeWorkflowExport(ctx context.Context, w http.ResponseWriter, scope store.TenantScope, format string) {
+// writePipelineExport streams the pipelines of the scope as JSON or NDJSON.
+func (s *Server) writePipelineExport(ctx context.Context, w http.ResponseWriter, scope store.TenantScope, format string) {
 	interrupted := func(err error) {
-		slog.ErrorContext(ctx, "export stream interrupted", "type", "workflows", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
+		slog.ErrorContext(ctx, "export stream interrupted", "type", "pipelines", fieldProjectID, projectIDFromContext(ctx), fieldError, err)
 	}
 	switch format {
 	case wordNDJSON:
-		setAttachmentHeaders(w, "application/x-ndjson", "workflows.ndjson")
+		setAttachmentHeaders(w, "application/x-ndjson", "pipelines.ndjson")
 		write := ndjsonWriter(w)
-		if err := s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+		if err := s.exportStore().StreamPipelinesScoped(ctx, scope, func(wf *domain.Pipeline) error {
 			return write(wf)
 		}); err != nil {
 			interrupted(err)
 		}
 	default:
-		setAttachmentHeaders(w, mediaTypeJSON, "workflows.json")
+		setAttachmentHeaders(w, mediaTypeJSON, "pipelines.json")
 		flusher, canFlush := w.(http.Flusher)
 		if err := streamJSON(w, flusher, canFlush, func(write func(any) error) error {
-			return s.exportStore().StreamWorkflowsScoped(ctx, scope, func(wf *domain.Workflow) error {
+			return s.exportStore().StreamPipelinesScoped(ctx, scope, func(wf *domain.Pipeline) error {
 				return write(wf)
 			})
 		}); err != nil {

@@ -1,0 +1,37 @@
+{
+  "stepSaveReply": {
+    "runId": "run_01h455vb4pex5vsknk084sn02q",
+    "assignmentId": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+    "saveId": "1",
+    "saved": [
+      {
+        "fresh": true,
+        "state": "running",
+        "attempt": 2,
+        "retryInMs": "4000"
+      },
+      {
+        "state": "completed",
+        "resultJson": "eyJvayI6dHJ1ZX0="
+      },
+      {
+        "fresh": true,
+        "state": "waiting",
+        "child": {
+          "runId": "run_01h455vb4pex5vsknk084sn02q"
+        }
+      }
+    ],
+    "resolved": [
+      {
+        "name": "shipped",
+        "type": "wait_for_event",
+        "state": "completed",
+        "timedOut": true
+      }
+    ],
+    "seen": 2,
+    "more": true,
+    "pause": true
+  }
+}

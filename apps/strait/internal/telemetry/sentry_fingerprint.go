@@ -48,7 +48,7 @@ func sentryFingerprint(event *sentry.Event, hint *sentry.EventHint) []string {
 	if fp := dbFingerprint(err); len(fp) > 0 {
 		return fp
 	}
-	if fp := workflowFingerprint(event); len(fp) > 0 {
+	if fp := pipelineFingerprint(event); len(fp) > 0 {
 		return fp
 	}
 	if fp := domainErrorFingerprint(err); len(fp) > 0 {
@@ -86,21 +86,21 @@ func dbFingerprint(err error) []string {
 	return []string{"db", fallbackFingerprintValue(pgErr.Code), fallbackFingerprintValue(pgErrorObject(pgErr))}
 }
 
-func workflowFingerprint(event *sentry.Event) []string {
-	if event == nil || tagValue(event, string(TagSubsystem)) != SubsystemWorkflow {
+func pipelineFingerprint(event *sentry.Event) []string {
+	if event == nil || tagValue(event, string(TagSubsystem)) != SubsystemPipeline {
 		return nil
 	}
 	stepKind := firstNonEmpty(
 		tagValue(event, "step_type"),
-		latestBreadcrumbDataString(event, "workflow.step", "step_type"),
+		latestBreadcrumbDataString(event, "pipeline.step", "step_type"),
 	)
 	category := firstNonEmpty(
 		tagValue(event, string(TagFailureReason)),
 		tagValue(event, string(TagOperation)),
-		latestBreadcrumbDataString(event, "workflow.step", "status"),
+		latestBreadcrumbDataString(event, "pipeline.step", "status"),
 		event.Message,
 	)
-	return []string{"workflow", fallbackFingerprintValue(stepKind), fallbackFingerprintValue(category)}
+	return []string{"pipeline", fallbackFingerprintValue(stepKind), fallbackFingerprintValue(category)}
 }
 
 func domainErrorFingerprint(err error) []string {

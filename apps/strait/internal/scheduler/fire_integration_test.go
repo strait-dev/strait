@@ -54,70 +54,70 @@ func (f trigCronFixture) waitingForAdvisoryLock(t *testing.T, ctx context.Contex
 		  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) > 0
 }
 
-// trigStoreWorkflowTrigger writes the run a workflow engine would. before runs
+// trigStorePipelineTrigger writes the run a pipeline engine would. before runs
 // between the fire's checks and that write.
-type trigStoreWorkflowTrigger struct {
+type trigStorePipelineTrigger struct {
 	st     *store.Queries
 	before func()
 }
 
-func (tr trigStoreWorkflowTrigger) TriggerWorkflow(ctx context.Context, workflowID, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride, tags map[string]string) (*domain.WorkflowRun, error) {
+func (tr trigStorePipelineTrigger) TriggerPipeline(ctx context.Context, pipelineID, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride, tags map[string]string) (*domain.PipelineRun, error) {
 	if tr.before != nil {
 		tr.before()
 	}
-	run := &domain.WorkflowRun{
-		ID: uuid.Must(uuid.NewV7()).String(), WorkflowID: workflowID, ProjectID: projectID,
+	run := &domain.PipelineRun{
+		ID: uuid.Must(uuid.NewV7()).String(), PipelineID: pipelineID, ProjectID: projectID,
 		TriggeredBy: triggeredBy, Tags: tags,
 	}
-	if err := tr.st.CreateWorkflowRun(ctx, run); err != nil {
+	if err := tr.st.CreatePipelineRun(ctx, run); err != nil {
 		return nil, err
 	}
 	return run, nil
 }
 
-func (f trigCronFixture) cronWorkflow(t *testing.T, ctx context.Context) *domain.Workflow {
+func (f trigCronFixture) cronPipeline(t *testing.T, ctx context.Context) *domain.Pipeline {
 	t.Helper()
-	wf := &domain.Workflow{
+	wf := &domain.Pipeline{
 		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: f.job.ProjectID, Name: "cron-wf",
 		Slug: "cron-wf-" + uuid.Must(uuid.NewV7()).String(), Enabled: true, Version: 1,
 		Cron: "* * * * *",
 	}
-	require.NoError(t, f.st.CreateWorkflow(ctx, wf))
+	require.NoError(t, f.st.CreatePipeline(ctx, wf))
 	return wf
 }
 
-func (f trigCronFixture) workflowRuns(t *testing.T, ctx context.Context, workflowID string) int {
+func (f trigCronFixture) pipelineRuns(t *testing.T, ctx context.Context, pipelineID string) int {
 	t.Helper()
-	return f.count(t, ctx, `SELECT count(*) FROM workflow_runs WHERE workflow_id = $1`, workflowID)
+	return f.count(t, ctx, `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1`, pipelineID)
 }
 
-func TestTRIG025_SlowWorkflowFireCreatesOneRun(t *testing.T) {
+func TestTRIG025_SlowPipelineFireCreatesOneRun(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	wf := f.cronWorkflow(t, ctx)
+	wf := f.cronPipeline(t, ctx)
 	at := time.Now().UTC().Truncate(time.Minute)
 	key := cronFireKey(wf.ID, at)
-	fire := func(trigger trigStoreWorkflowTrigger) {
+	fire := func(trigger trigStorePipelineTrigger) {
 		cs := NewCronScheduler(f.st, f.pq, trigger)
 		cs.now = fixedClock(at)
-		cs.triggerWorkflow(ctx, *wf)
+		cs.triggerPipeline(ctx, *wf)
 	}
 
 	t.Run("S2 TRIG-025 a fire that outlived its claim does not create a second run", func(t *testing.T) {
-		fire(trigStoreWorkflowTrigger{st: f.st, before: func() {
+		fire(trigStorePipelineTrigger{st: f.st, before: func() {
 			_, err := f.pool.Exec(ctx, `UPDATE idempotency_keys SET expires_at = NOW() - INTERVAL '1 second' WHERE project_id = $1 AND key = $2`,
 				wf.ProjectID, key)
 			require.NoError(t, err)
-			fire(trigStoreWorkflowTrigger{st: f.st})
+			fire(trigStorePipelineTrigger{st: f.st})
 		}})
 
-		assert.Equal(t, 1, f.workflowRuns(t, ctx, wf.ID))
+		assert.Equal(t, 1, f.pipelineRuns(t, ctx, wf.ID))
 	})
 
 	t.Run("S2 only a cron run of the same fire time is refused", func(t *testing.T) {
 		create := func(triggeredBy, fireKey string) error {
-			return f.st.CreateWorkflowRun(ctx, &domain.WorkflowRun{
-				WorkflowID: wf.ID, ProjectID: wf.ProjectID, TriggeredBy: triggeredBy,
+			return f.st.CreatePipelineRun(ctx, &domain.PipelineRun{
+				PipelineID: wf.ID, ProjectID: wf.ProjectID, TriggeredBy: triggeredBy,
 				Tags: map[string]string{cronTagFireKey: fireKey},
 			})
 		}
@@ -127,14 +127,14 @@ func TestTRIG025_SlowWorkflowFireCreatesOneRun(t *testing.T) {
 	})
 }
 
-func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
+func TestTRIG042_PipelineRunLimitHoldsAcrossCreations(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	wf := f.cronWorkflow(t, ctx)
+	wf := f.cronPipeline(t, ctx)
 	create := func(q *store.Queries) error {
-		return q.CreateWorkflowRunBootstrap(ctx, &domain.WorkflowRun{
-			ID: uuid.Must(uuid.NewV7()).String(), WorkflowID: wf.ID, ProjectID: wf.ProjectID,
-			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerManual,
+		return q.CreatePipelineRunBootstrap(ctx, &domain.PipelineRun{
+			ID: uuid.Must(uuid.NewV7()).String(), PipelineID: wf.ID, ProjectID: wf.ProjectID,
+			Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerManual,
 		}, nil, time.Now(), 1)
 	}
 
@@ -153,8 +153,8 @@ func TestTRIG042_WorkflowRunLimitHoldsAcrossCreations(t *testing.T) {
 			return nil
 		}))
 
-		require.ErrorIs(t, <-second, domain.ErrWorkflowRunLimit)
-		assert.Equal(t, 1, f.workflowRuns(t, ctx, wf.ID))
+		require.ErrorIs(t, <-second, domain.ErrPipelineRunLimit)
+		assert.Equal(t, 1, f.pipelineRuns(t, ctx, wf.ID))
 	})
 }
 
@@ -306,26 +306,26 @@ func TestTRIG026_CronFireClaimExpiry(t *testing.T) {
 	})
 }
 
-func TestTRIG048_CronWorkflowRunLookup(t *testing.T) {
+func TestTRIG048_CronPipelineRunLookup(t *testing.T) {
 	ctx := context.Background()
 	f := newTrigCronFixture(t, ctx)
-	wf := &domain.Workflow{
+	wf := &domain.Pipeline{
 		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: f.job.ProjectID, Name: "cron-wf",
 		Slug: "cron-wf-" + uuid.Must(uuid.NewV7()).String(), Enabled: true, Version: 1,
 	}
-	require.NoError(t, f.st.CreateWorkflow(ctx, wf))
+	require.NoError(t, f.st.CreatePipeline(ctx, wf))
 	key := cronFireKey(wf.ID, time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC))
 	exists := func(projectID string) bool {
-		found, err := f.st.CronWorkflowRunExists(ctx, projectID, wf.ID, key)
+		found, err := f.st.CronPipelineRunExists(ctx, projectID, wf.ID, key)
 		require.NoError(t, err)
 		return found
 	}
 
-	t.Run("TRIG-048 a workflow run is found by its fire key within its project", func(t *testing.T) {
+	t.Run("TRIG-048 a pipeline run is found by its fire key within its project", func(t *testing.T) {
 		assert.False(t, exists(f.job.ProjectID))
-		require.NoError(t, f.st.CreateWorkflowRun(ctx, &domain.WorkflowRun{
-			ID: uuid.Must(uuid.NewV7()).String(), WorkflowID: wf.ID, ProjectID: f.job.ProjectID,
-			Status: domain.WfStatusPending, TriggeredBy: domain.TriggerCron,
+		require.NoError(t, f.st.CreatePipelineRun(ctx, &domain.PipelineRun{
+			ID: uuid.Must(uuid.NewV7()).String(), PipelineID: wf.ID, ProjectID: f.job.ProjectID,
+			Status: domain.WfStatusRunning, TriggeredBy: domain.TriggerCron,
 			Tags: map[string]string{cronTagFireKey: key},
 		}))
 		assert.True(t, exists(f.job.ProjectID))

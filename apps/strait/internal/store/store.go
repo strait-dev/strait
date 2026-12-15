@@ -20,7 +20,7 @@ import (
 
 var (
 	ErrJobSlugConflict              = errors.New("job slug conflict")
-	ErrWorkflowSlugConflict         = errors.New("workflow slug conflict")
+	ErrPipelineSlugConflict         = errors.New("pipeline slug conflict")
 	ErrJobNotFound                  = errors.New("job not found")
 	ErrJobGroupNotFound             = errors.New("job group not found")
 	ErrWebhookSubscriptionNotFound  = errors.New("webhook subscription not found")
@@ -39,23 +39,31 @@ var (
 	ErrEnvironmentSlugTaken = errors.New("environment slug already in use in this project")
 	// ErrJobSecretExists means a secret with the same key already exists in the
 	// same project, environment, and job scope.
-	ErrJobSecretExists                  = errors.New("job secret already exists")
-	ErrJobSecretNotFound                = errors.New("job secret not found")
-	ErrAuditEventNotFound               = errors.New("audit event not found")
-	ErrRunNotFound                      = errors.New("run not found")
-	ErrRunConflict                      = errors.New("run status update conflict")
-	ErrStepNotWaiting                   = errors.New("workflow step is not waiting for an event")
-	ErrStepAwaitsApproval               = errors.New("workflow step is waiting for an approval")
-	ErrRunLocked                        = errors.New("run row locked by another transaction")
-	ErrWorkflowNotFound                 = errors.New("workflow not found")
-	ErrWorkflowStepNotFound             = errors.New("workflow step not found")
-	ErrWorkflowRunNotFound              = errors.New("workflow run not found")
-	ErrWorkflowRunStatusConflict        = errors.New("update workflow run status conflict")
-	ErrWorkflowStepRunNotFound          = errors.New("workflow step run not found")
+	ErrJobSecretExists    = errors.New("job secret already exists")
+	ErrJobSecretNotFound  = errors.New("job secret not found")
+	ErrAuditEventNotFound = errors.New("audit event not found")
+	ErrRunNotFound        = errors.New("run not found")
+	ErrRunConflict        = errors.New("run status update conflict")
+	ErrRunLocked          = errors.New("run row locked by another transaction")
+	ErrPipelineNotFound   = errors.New("pipeline not found")
+	// ErrPipelineStepJobNotFound is a step of a new version that names a job that is not there.
+	ErrPipelineStepJobNotFound = errors.New("a step names a job that does not exist")
+	// ErrPipelineStepRefTaken is a new version with two steps of one step_ref.
+	ErrPipelineStepRefTaken = errors.New("two steps have the same step_ref")
+	// ErrPipelineDraftNotFound is a pipeline with nothing to publish.
+	ErrPipelineDraftNotFound = errors.New("pipeline has no draft")
+	// ErrPipelineDraftChanged is a draft that was saved, published or discarded since it was read.
+	ErrPipelineDraftChanged = errors.New("pipeline draft has changed")
+	// ErrPipelineDraftStale is a draft made from a version that is no longer the current one.
+	ErrPipelineDraftStale = errors.New("pipeline draft is based on an older version")
+	// ErrJobUsedByPipeline is the delete of a job that a version of a pipeline runs.
+	ErrJobUsedByPipeline                = errors.New("job is used by a pipeline")
+	ErrPipelineRunNotFound              = errors.New("pipeline run not found")
+	ErrPipelineRunStatusConflict        = errors.New("update pipeline run status conflict")
+	ErrPipelineStepRunNotFound          = errors.New("pipeline step run not found")
 	ErrStepRunStatusConflict            = errors.New("update step run status conflict")
-	ErrEventKeyConflict                 = errors.New("event key conflict")
 	ErrEventTriggerConflict             = errors.New("event trigger status update conflict")
-	ErrWorkflowVersionNotFound          = errors.New("workflow version not found")
+	ErrPipelineVersionNotFound          = errors.New("pipeline version not found")
 	ErrDeploymentVersionNotFound        = errors.New("deployment version not found")
 	ErrDeploymentVersionNotFinalized    = errors.New("deployment version must be finalized before it is promoted")
 	ErrNotificationChannelNotFound      = errors.New("notification channel not found")
@@ -71,7 +79,6 @@ var (
 	ErrJobSLONotFound                   = errors.New("slo not found")
 	ErrKnownActorNotFound               = errors.New("known actor not found")
 	ErrWorkerTaskNotFound               = errors.New("worker task not found")
-	ErrWorkflowSnapshotNotFound         = errors.New("workflow snapshot not found")
 	// ErrWebhookDeliveryNotRetriable is a delivery in scope whose status is neither failed nor dead.
 	ErrWebhookDeliveryNotRetriable = errors.New("webhook delivery not retriable")
 )
@@ -279,54 +286,47 @@ type JobVersionStore interface {
 	ListJobVersionsByJob(ctx context.Context, scope TenantScope, jobID string, limit int, cursor *domain.PageCursor) ([]domain.JobVersion, error)
 }
 
-type WorkflowStore interface {
-	CreateWorkflow(ctx context.Context, w *domain.Workflow) error
-	GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error)
-	GetWorkflowBySlug(ctx context.Context, projectID, slug string) (*domain.Workflow, error)
-	ListWorkflowsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
-	UpdateWorkflow(ctx context.Context, w *domain.Workflow) error
-	CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error
-	ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
-	CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error)
-	DeleteWorkflow(ctx context.Context, id string) error
+type PipelineStore interface {
+	CreatePipeline(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error
+	GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error)
+	GetPipelineBySlug(ctx context.Context, projectID, slug string) (*domain.Pipeline, error)
+	ListPipelinesScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error)
+	UpdatePipeline(ctx context.Context, w *domain.Pipeline) error
+	PublishPipeline(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error
+	ListStepsByPipelineVersion(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
+	CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error)
+	DeletePipeline(ctx context.Context, id string) error
 }
 
-type WorkflowStepStore interface {
-	CreateWorkflowStep(ctx context.Context, step *domain.WorkflowStep) error
-	ListStepsByWorkflow(ctx context.Context, workflowID string) ([]domain.WorkflowStep, error)
-	GetWorkflowStep(ctx context.Context, id string) (*domain.WorkflowStep, error)
-	DeleteStepsByWorkflow(ctx context.Context, workflowID string) error
+type PipelineStepStore interface {
+	ListStepsByPipeline(ctx context.Context, pipelineID string) ([]domain.PipelineStep, error)
 }
 
-type WorkflowRunStore interface {
-	CreateWorkflowRun(ctx context.Context, run *domain.WorkflowRun) error
-	GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error)
-	ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	ListWorkflowRunsByProjectScoped(ctx context.Context, scope TenantScope, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
-	CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error
-	ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error)
-	DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
-	UpdateWorkflowRunStatus(ctx context.Context, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error
-	GetWorkflowRunsByParent(ctx context.Context, parentWorkflowRunID string) ([]domain.WorkflowRun, error)
+type PipelineRunStore interface {
+	CreatePipelineRun(ctx context.Context, run *domain.PipelineRun) error
+	GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error)
+	ListPipelineRuns(ctx context.Context, pipelineID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error)
+	ListPipelineRunsByProjectScoped(ctx context.Context, scope TenantScope, status *domain.PipelineRunStatus, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error)
+	CreatePipelineRunLabels(ctx context.Context, pipelineRunID string, labels map[string]string) error
+	ListPipelineRunLabels(ctx context.Context, pipelineRunID string) (map[string]string, error)
+	UpdatePipelineRunStatus(ctx context.Context, id string, from, to domain.PipelineRunStatus, fields map[string]any) error
+	GetPipelineRunsByParent(ctx context.Context, parentPipelineRunID string) ([]domain.PipelineRun, error)
 }
 
-type WorkflowStepRunStore interface {
-	CreateWorkflowStepRun(ctx context.Context, sr *domain.WorkflowStepRun) error
-	GetWorkflowStepRun(ctx context.Context, id string) (*domain.WorkflowStepRun, error)
-	GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error)
-	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.WorkflowStepRun, error)
-	ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
-	ListRunnableStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
-	ListRunningStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int) ([]domain.WorkflowStepRun, error)
-	ListStepRunStatusesByWorkflowRun(ctx context.Context, workflowRunID string) (map[string]domain.StepRunStatus, error)
+type PipelineStepRunStore interface {
+	CreatePipelineStepRun(ctx context.Context, sr *domain.PipelineStepRun) error
+	GetPipelineStepRun(ctx context.Context, id string) (*domain.PipelineStepRun, error)
+	GetStepRunByPipelineRunAndRef(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error)
+	GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*domain.PipelineStepRun, error)
+	ListStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error)
+	ListRunnableStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int) ([]domain.PipelineStepRun, error)
+	ListRunningStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int) ([]domain.PipelineStepRun, error)
+	ListStepRunStatusesByPipelineRun(ctx context.Context, pipelineRunID string) (map[string]domain.StepRunStatus, error)
 	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
-	GetStepOutputs(ctx context.Context, workflowRunID string, stepRefs []string) (map[string]json.RawMessage, error)
-	CreateWorkflowStepApproval(ctx context.Context, approval *domain.WorkflowStepApproval) error
-	GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
-	UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
+	GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
-	CreateWorkflowStepDecision(ctx context.Context, d *domain.WorkflowStepDecision) error
-	ListWorkflowStepDecisions(ctx context.Context, workflowRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error)
+	CreatePipelineStepDecision(ctx context.Context, d *domain.PipelineStepDecision) error
+	ListPipelineStepDecisions(ctx context.Context, pipelineRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error)
 }
 
 type EventTriggerStore interface {
@@ -337,16 +337,13 @@ type EventTriggerStore interface {
 	GetEventTriggerByJobRunID(ctx context.Context, jobRunID string) (*domain.EventTrigger, error)
 	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
-	ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, workflowRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
+	ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, pipelineRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 	CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
 	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time, limit int) (int64, error)
 	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope TenantScope, before time.Time) (int64, error)
-	ReceiveEventAndCompleteStep(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
-	ReceiveEventAndRequeueRun(ctx context.Context, scope TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-	SetEventTriggerSentBy(ctx context.Context, scope TenantScope, id, sentBy string) error
-	BatchReceiveEventTriggers(ctx context.Context, scope TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
+	SendKeyEvent(ctx context.Context, scope ProjectScope, event *domain.KeyEvent) error
 }
 
 type BatchOperationStore interface {
@@ -422,11 +419,10 @@ type Store interface {
 	WebhookSubscriptionStore
 	APIKeyStore
 	JobVersionStore
-	WorkflowStore
-	WorkflowStepStore
-	WorkflowRunStore
-	WorkflowStepRunStore
-	WorkflowSnapshotStore
+	PipelineStore
+	PipelineStepStore
+	PipelineRunStore
+	PipelineStepRunStore
 	EventTriggerStore
 	BatchOperationStore
 	DeploymentStore

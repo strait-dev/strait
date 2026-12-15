@@ -16,7 +16,7 @@ import (
 // The run calls a request makes on behalf of a tenant. A run outside the scope is ErrRunNotFound,
 // the same answer as a run that does not exist. A run's project and environment never change after
 // its insert, so proving the scope in one statement and acting in the next cannot be raced into
-// another tenant.
+// another tenant. A pipeline run is not found either: it has calls of its own.
 
 // runTenant keeps a run move inside one scope, in the statement that moves it.
 type runTenant struct {
@@ -50,7 +50,7 @@ func (q *Queries) runsInScope(ctx context.Context, scope TenantScope, ids []stri
 	}
 	rows, err := q.db.Query(ctx, `
 		SELECT id::text FROM runs
-		WHERE id = ANY($1::uuid[]) AND project_id = $2
+		WHERE id = ANY($1::uuid[]) AND project_id = $2 AND kind <> 'pipeline'
 		  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
 		  AND `+liveProject("$2"), ids, projectID, environmentID)
 	if err != nil {
@@ -96,7 +96,7 @@ func (q *Queries) GetRunScoped(ctx context.Context, scope TenantScope, id string
 	}
 	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, `
 		SELECT `+runSelectColumns()+` FROM runs r
-		WHERE r.id = $1 AND r.project_id = $2
+		WHERE r.id = $1 AND r.project_id = $2 AND r.kind <> 'pipeline'
 		  AND ($3::text = '' OR r.environment_id = NULLIF($3::text, '')::uuid)
 		  AND `+liveProject("$2"), id, projectID, environmentID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -123,7 +123,7 @@ func (q *Queries) GetRunsByIDsScoped(ctx context.Context, scope TenantScope, ids
 	}
 	runs, err := q.queryRuns(ctx, "get runs by ids", `
 		SELECT `+runSelectColumns()+` FROM runs r
-		WHERE r.id = ANY($1::uuid[]) AND r.project_id = $2
+		WHERE r.id = ANY($1::uuid[]) AND r.project_id = $2 AND r.kind <> 'pipeline'
 		  AND ($3::text = '' OR r.environment_id = NULLIF($3::text, '')::uuid)
 		  AND `+liveProject("$2"), ids, projectID, environmentID)
 	if err != nil {
@@ -148,7 +148,7 @@ func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit i
 	args := sqlArgs{projectID, environmentID}
 	query := `
 		SELECT ` + runSummaryColumns() + ` FROM runs r
-		WHERE r.project_id = $1
+		WHERE r.project_id = $1 AND r.kind <> 'pipeline'
 		  AND ($2::text = '' OR r.environment_id = NULLIF($2::text, '')::uuid)
 		  AND ` + liveProject("$1") +
 		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +

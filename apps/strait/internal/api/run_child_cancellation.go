@@ -8,8 +8,8 @@ import (
 	"github.com/samber/lo"
 
 	"strait/internal/domain"
+	"strait/internal/pipelines"
 	"strait/internal/store"
-	"strait/internal/workflow"
 )
 
 // maxCancelDepth limits recursive child cancellation to prevent runaway traversal.
@@ -75,12 +75,12 @@ type dependentReleaser interface {
 	ReleaseDependents(ctx context.Context, jobIDs ...string)
 }
 
-var _ dependentReleaser = (*workflow.StepCallback)(nil)
+var _ dependentReleaser = (*pipelines.StepCallback)(nil)
 
 // releaseDependentsOf releases what waited for the jobs of the runs, which a cancel
-// ended without reporting each one to the workflow callback.
+// ended without reporting each one to the pipeline callback.
 func (s *Server) releaseDependentsOf(ctx context.Context, runs []domain.JobRun) {
-	if releaser, ok := s.workflowCallback.(dependentReleaser); ok {
+	if releaser, ok := s.pipelineCallback.(dependentReleaser); ok {
 		releaser.ReleaseDependents(ctx, lo.Map(runs, func(run domain.JobRun, _ int) string { return run.JobID })...)
 	}
 }

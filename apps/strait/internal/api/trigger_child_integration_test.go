@@ -323,7 +323,7 @@ func TestAwaitedSpawn(t *testing.T) {
 		var recorded, open int
 		require.NoError(t, db.Pool.QueryRow(ctx, `
 			SELECT (SELECT remaining_children FROM run_child_waits WHERE run_id = $1),
-			       (SELECT count(*) FROM event_triggers WHERE job_run_id = $1 AND status = 'waiting')`,
+			       (SELECT count(*) FROM run_waits WHERE job_run_id = $1 AND status = 'waiting')`,
 			parent.ID).Scan(&recorded, &open))
 		assert.Equal(t, 1+len(kids), open)
 		assert.Equal(t, open, recorded)
@@ -375,7 +375,7 @@ func TestAwaitedSpawnRowsRead(t *testing.T) {
 	kids = append(kids, rest...)
 	// The parent awaits every one of them.
 	_, err = db.Pool.Exec(ctx, `
-		INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, status, timeout_secs, requested_at, expires_at)
+		INSERT INTO run_waits (id, event_key, project_id, source_type, job_run_id, status, timeout_secs, requested_at, expires_at)
 		SELECT uuidv7(), $3 || id::text, project_id, 'job_run', $1, 'waiting', 3600, now(), now() + interval '1 hour'
 		FROM runs WHERE parent_run_id = $1 AND id <> $2`,
 		parent.ID, awaited.ID, domain.SpawnAwaitEventKeyPrefix)
@@ -385,18 +385,18 @@ func TestAwaitedSpawnRowsRead(t *testing.T) {
 	// Other runs hold waits too. With one run holding every wait in the table, the
 	// planner reads the whole table to find the waits of any run.
 	_, err = db.Pool.Exec(ctx, `
-		INSERT INTO event_triggers (id, event_key, project_id, source_type, job_run_id, status, timeout_secs, requested_at, expires_at)
+		INSERT INTO run_waits (id, event_key, project_id, source_type, job_run_id, status, timeout_secs, requested_at, expires_at)
 		SELECT uuidv7(), 'other-' || n, $1, 'job_run', uuidv7(), 'waiting', 3600, now(), now() + interval '1 hour'
 		FROM generate_series(1, 2000) n`, f.projectID)
 	require.NoError(t, err)
-	_, err = db.Pool.Exec(ctx, `ANALYZE runs, event_triggers`)
+	_, err = db.Pool.Exec(ctx, `ANALYZE runs, run_waits`)
 	require.NoError(t, err)
 
 	read := func() (rows, updates int64) {
 		require.NoError(t, db.Pool.QueryRow(ctx, `
 			SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0),
 			       COALESCE(sum(n_tup_upd) FILTER (WHERE relname = 'runs'), 0)
-			FROM pg_stat_user_tables WHERE relname IN ('runs', 'event_triggers')`).Scan(&rows, &updates))
+			FROM pg_stat_user_tables WHERE relname IN ('runs', 'run_waits')`).Scan(&rows, &updates))
 		return rows, updates
 	}
 	// reported waits for the statistics of closed connections to arrive.

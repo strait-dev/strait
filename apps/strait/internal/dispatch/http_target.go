@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"time"
@@ -26,6 +29,18 @@ const (
 	HeaderTimestamp = "X-Strait-Timestamp"
 	// HeaderRunToken carries the token the endpoint calls back with.
 	HeaderRunToken = "X-Run-Token"
+
+	// HeaderDeadline carries Options.Deadline in DeadlineFormat.
+	HeaderDeadline = "Strait-Deadline"
+	// DeadlineFormat is RFC 3339 in UTC, to the millisecond.
+	DeadlineFormat = "2006-01-02T15:04:05.000Z"
+
+	// DeclaredErrorContentType marks the body of an error answer as a domain.DeclaredError.
+	DeclaredErrorContentType = "application/vnd.strait.error+json"
+
+	// ValueRefContentType marks a body as a domain.ValueRef in place of the value: the payload of a
+	// call, or the output of a 2xx answer.
+	ValueRefContentType = "application/vnd.strait.value-ref+json"
 
 	// MaxResponseBytes is the largest answer an HTTP target may send. A longer
 	// one fails the attempt; it is never cut and stored.
@@ -66,6 +81,13 @@ func (t *HTTPTarget) Send(ctx context.Context, payload []byte, opts Options) (re
 		span.End()
 	}()
 
+	if opts.PayloadRef != nil {
+		encoded, err := json.Marshal(opts.PayloadRef)
+		if err != nil {
+			return Result{}, &SetupError{Permanent: true, Err: err}
+		}
+		payload = encoded
+	}
 	if t.Client == nil || t.Client.Transport == nil {
 		// net/http would use http.DefaultTransport, which has no SSRF guard.
 		return Result{}, &SetupError{Permanent: true, Err: ErrNoHTTPTransport}
@@ -109,10 +131,19 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 		req.Header.Set(key, value)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if opts.PayloadRef != nil {
+		req.Header.Set("Content-Type", ValueRefContentType)
+	}
 	req.Header.Set("X-Run-Id", opts.RunID)
 	req.Header.Set("X-Job-Id", opts.JobID)
 	req.Header.Set("X-Attempt", strconv.Itoa(opts.Attempt))
 	req.Header.Set(HeaderIdempotencyKey, opts.Key)
+	if opts.Deadline.IsZero() {
+		// No job secret may stand in for a deadline the call does not have.
+		req.Header.Del(HeaderDeadline)
+	} else {
+		req.Header.Set(HeaderDeadline, opts.Deadline.UTC().Format(DeadlineFormat))
+	}
 	req.Header.Set(HeaderRunToken, token)
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	req.Header.Set(HeaderTimestamp, timestamp)
@@ -130,19 +161,51 @@ func readResponse(resp *http.Response) (Result, error) {
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return result, &TargetRejectedError{
+		rejected := &TargetRejectedError{
 			Status:     resp.StatusCode,
 			Body:       string(body[:min(len(body), MaxErrorBodyBytes)]),
 			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+			Declared:   readDeclaredError(resp.Header, body),
 		}
+		if rejected.Declared != nil && rejected.Declared.RetryAfterMs > 0 {
+			rejected.RetryAfter = rejected.Declared.RetryAfter()
+		}
+		return result, rejected
 	}
 	if len(body) > MaxResponseBytes {
 		return result, &TargetRejectedError{Status: resp.StatusCode, Reason: ErrResponseTooLarge}
+	}
+	if hasMediaType(resp.Header, ValueRefContentType) {
+		ref, err := domain.ParseValueRef(body)
+		if err != nil {
+			return result, fmt.Errorf("%w: %w", ErrBadReference, err)
+		}
+		result.OutputRef = &ref
+		return result, nil
 	}
 	if len(body) > 0 {
 		result.Output = NormalizeResult(body)
 	}
 	return result, nil
+}
+
+// readDeclaredError returns the typed error of an error answer, or nil. A document that cannot be
+// read declares nothing, so the status decides as it does for any other answer.
+func readDeclaredError(header http.Header, body []byte) *domain.DeclaredError {
+	if !hasMediaType(header, DeclaredErrorContentType) || len(body) > MaxResponseBytes {
+		return nil
+	}
+	declared, err := domain.ParseDeclaredError(body)
+	if err != nil {
+		slog.Warn("endpoint answered with an unreadable declared error", "error", err)
+		return nil
+	}
+	return declared
+}
+
+func hasMediaType(header http.Header, want string) bool {
+	mediaType, _, err := mime.ParseMediaType(header.Get("Content-Type"))
+	return err == nil && mediaType == want
 }
 
 func newReadError(err error) error {

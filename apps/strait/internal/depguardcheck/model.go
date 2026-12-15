@@ -81,6 +81,7 @@ func Table() []TableRow {
 		{Module: "insights"},
 		{Module: "events"},
 		{Module: "workers", MayImport: []string{"access"}},
+		{Module: "bigvalue"},
 		{Module: "bundles"},
 		{Module: "debug"},
 		{Module: "rest", MayImport: []string{allModules}},
@@ -213,7 +214,7 @@ func currentUnits() []Unit {
 		return Unit{Name: name, Dir: dir, Kind: KindCurrent, Imports: imports}
 	}
 	// api becomes part of rest, which may import any module.
-	api := current("api", "internal/api", "schemas", "internal/access", "internal/events", "internal/projects", "internal/record", "internal/runs")
+	api := current("api", "internal/api", "schemas", "internal/access", "internal/approvals", "internal/events", "internal/projects", "internal/record", "internal/runs")
 	return []Unit{
 		api,
 		current("apikeycache", "internal/apikeycache"),
@@ -231,7 +232,6 @@ func currentUnits() []Unit {
 		current("webhook", "internal/webhook"),
 		// worker becomes part of runs, which may import dispatch.
 		current("worker", "internal/worker", "internal/dispatch"),
-		current("workflow", "internal/workflow", "internal/fanout"),
 	}
 }
 

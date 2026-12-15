@@ -23,12 +23,14 @@ import (
 
 // fakeRetentionStore holds the runs each project still has past its retention.
 type fakeRetentionStore struct {
-	projects []store.RetentionProject
-	due      map[string]int64
-	broken   map[string]bool
-	lagging  bool
-	cutoffs  map[string]store.RunRetentionCutoffs
-	order    []string
+	projects        []store.RetentionProject
+	due             map[string]int64
+	broken          map[string]bool
+	lagging         bool
+	cutoffs         map[string]store.RunRetentionCutoffs
+	duePipelines    map[string]int64
+	pipelineCutoffs map[string]time.Time
+	order           []string
 
 	deletes     []domain.ProjectDelete
 	announced   map[string]bool
@@ -51,6 +53,14 @@ func (f *fakeRetentionStore) DeleteRetainedRuns(_ context.Context, scope store.P
 	}
 	n := min(f.due[id], int64(limit))
 	f.due[id] -= n
+	return n, nil
+}
+
+func (f *fakeRetentionStore) DeleteRetainedPipelineRuns(_ context.Context, scope store.ProjectScope, finishedBefore time.Time, limit int) (int64, error) {
+	id := scope.ProjectID()
+	f.pipelineCutoffs[id] = finishedBefore
+	n := min(f.duePipelines[id], int64(limit))
+	f.duePipelines[id] -= n
 	return n, nil
 }
 
@@ -136,10 +146,11 @@ func (f *fakeProjectPurger) PurgeBatch(_ context.Context, id string, _ time.Time
 
 func newFakeRetentionStore(projects ...store.RetentionProject) *fakeRetentionStore {
 	return &fakeRetentionStore{
-		projects: projects,
-		due:      map[string]int64{},
-		broken:   map[string]bool{},
-		cutoffs:  map[string]store.RunRetentionCutoffs{},
+		projects:     projects,
+		due:          map[string]int64{},
+		broken:       map[string]bool{},
+		cutoffs:      map[string]store.RunRetentionCutoffs{},
+		duePipelines: map[string]int64{}, pipelineCutoffs: map[string]time.Time{},
 
 		announced:   map[string]bool{},
 		announceErr: map[string]error{},
@@ -187,6 +198,29 @@ func TestRetention_DeleteRuns(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, store.RunRetentionCutoffs{Finished: now.AddDate(0, 0, -14), DeadLetter: now.AddDate(0, 0, -14)}, s.cutoffs[a])
 		assert.Equal(t, store.RunRetentionCutoffs{Finished: now.AddDate(0, 0, -3), DeadLetter: now.AddDate(0, 0, -3)}, s.cutoffs[b])
+	})
+
+	t.Run("RUNS-255 pipeline runs follow the project's setting, and the server's value without one", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore(
+			store.RetentionProject{ProjectID: a, RunsDays: 7, DeadLetterDays: 90, Own: true},
+			store.RetentionProject{ProjectID: b, RunsDays: 30, DeadLetterDays: 30},
+		)
+		s.duePipelines[a], s.due[b] = 250, 1
+		cfg := RetentionConfig{Store: s, PipelineDefault: 48 * 24 * time.Hour}
+
+		deleted, err := quietRetention(cfg).deleteRuns(context.Background(), now)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 251, deleted, "pipeline runs alone keep a project in the rounds")
+		assert.Equal(t, map[string]time.Time{a: now.AddDate(0, 0, -7), b: now.Add(-48 * 24 * time.Hour)}, s.pipelineCutoffs)
+		assert.Equal(t, now.AddDate(0, 0, -30), s.cutoffs[b].Finished)
+
+		cfg.RunDaysLimit = func(string) (int, bool) { return 14, true }
+		_, err = quietRetention(cfg).deleteRuns(context.Background(), now)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]time.Time{a: now.AddDate(0, 0, -7), b: now.AddDate(0, 0, -14)}, s.pipelineCutoffs,
+			"the limit of the deployment caps the server's value too")
 	})
 
 	t.Run("DB-027 one project's failure does not stop the others", func(t *testing.T) {

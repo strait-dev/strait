@@ -10,7 +10,7 @@ Strait runs as a single Go binary. You can run everything in one process or spli
 
 | Service | Purpose |
 |---|---|
-| PostgreSQL | Stores projects, jobs, runs, workflows, and queued work. |
+| PostgreSQL | Stores projects, jobs, runs, pipelines, and queued work. |
 | Redis | Powers the worker transport plane, rate limiting, and pub/sub notifications. |
 
 Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. Read [Database Connections](#database-connections) before you put a connection pooler or a standby in front of PostgreSQL. If you give the relay its own database role, that role needs `UPDATE` on `event_outbox_relay`.
@@ -218,7 +218,7 @@ docker run \
   strait --mode all
 ```
 
-The deploy workflow runs preflight checks (`go vet`, `golangci-lint`, `go build`, `go test`) before pushing. If any check fails, the deploy is aborted.
+The deploy pipeline runs preflight checks (`go vet`, `golangci-lint`, `go build`, `go test`) before pushing. If any check fails, the deploy is aborted.
 
 ```bash
 # From apps/strait/. Runs vet, lint, build, test before deploying.
@@ -281,7 +281,7 @@ separate processes, and scale each for its own load:
 | Mode | Runs | Listens on |
 |---|---|---|
 | `api` | The HTTP API | `PORT` (`8080`): the API, `/health`, `/health/ready`, `/metrics` |
-| `engine` | Jobs, workflow steps, schedules, the event relay, and webhook, notification, and log drain delivery | `OPS_PORT` (`8081`): `/livez`, `/readyz`, `/metrics` |
+| `engine` | Jobs, pipeline steps, schedules, the event relay, and webhook, notification, and log drain delivery | `OPS_PORT` (`8081`): `/livez`, `/readyz`, `/metrics` |
 | `gateway` | The connections of [your workers](/guides/private-workers) and the runs they take | `GRPC_PORT` (`50051`): workers. `OPS_PORT` (`8081`): `/livez`, `/readyz`, `/metrics` |
 | `all` | The three above in one process | `PORT`, and `GRPC_PORT` when `GRPC_ENABLED` is set |
 
@@ -427,6 +427,6 @@ Requests fail while no `api` runs. Runs that were accepted before the stop stay 
 
 ## Related Concepts
 
-- [Canary Deployments](/concepts/canary-deployments): roll out a new workflow version to a percentage of traffic before promoting it to every instance you deploy.
+- [Canary Deployments](/concepts/canary-deployments): roll out a new pipeline version to a percentage of traffic before promoting it to every instance you deploy.
 - [Environments](/concepts/environments): run the same job against different endpoints, such as staging versus production, across your deployed instances.
 - [Cost Budgets](/concepts/cost-budgets): cap how much a project spends per month and choose what happens when the limit is reached.

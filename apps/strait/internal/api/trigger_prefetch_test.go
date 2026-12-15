@@ -145,7 +145,7 @@ func TestTriggeredJobID(t *testing.T) {
 		{http.MethodGet, "/v1/jobs/" + prefetchTestJob + "/trigger", false},
 		{http.MethodPost, "/v1/jobs/" + prefetchTestJob + "/trigger/other", false},
 		{http.MethodPost, "/v1/jobs/not-an-id/trigger", false},
-		{http.MethodPost, "/v1/workflows/" + prefetchTestJob + "/trigger", false},
+		{http.MethodPost, "/v1/pipelines/" + prefetchTestJob + "/trigger", false},
 	} {
 		id, ok := triggeredJobID(httptest.NewRequestWithContext(t.Context(), c.method, c.path, nil))
 		assert.Equal(t, c.ok, ok, "%s %s", c.method, c.path)

@@ -14,14 +14,14 @@
   {
     "name": "jobs-waits",
     "job": 6,
-    "run": "^(TestJob.*|TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestApprovalAndEventWaitSurviveACrash|TestWorkflowStatusSurvivesACrash)$",
+    "run": "^(TestJob.*|TestRunDeadlinesAcrossCrash|TestRunsLongRetryDelay|TestRunsScheduledSurviveEngineRestart|TestWakeLatency|TestEventWaitTimeoutAcrossCrash|TestWaitsSurviveACrash|TestApprovalAndEventWaitSurviveACrash|TestPipelineStatusSurvivesACrash)$",
     "skip": "^TestJob(RunWithoutReadyEvent|CronOverlapUnderCrash|CountersAfterKills|RunsAndReadyEventsUnderRandomKills)$",
     "seconds": 494
   },
   {
     "name": "pipelines",
     "job": 4,
-    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBeforeDependentsStart|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$",
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestApprovalStepHeldAcrossCrashes|TestApprovedCostGateSurvivesACrash|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$",
     "seconds": 591
   },
   {
@@ -114,6 +114,12 @@
     "job": 5,
     "run": "^(TestMode(Smoke|Drain)|TestPartition(OfAGateway)?|TestRollingDeploy|TestWRK118_APIDeployLeavesStreamsOpen|TestDUR048_RollingDeployOfEveryGateway|TestWRK113_WorkersThatShutDown|TestWRK119_RetryAfterADrainKeepsTheKey)$",
     "seconds": 175
+  },
+  {
+    "name": "undo",
+    "job": 5,
+    "run": "^(TestUndoKills|TestPipelineStepRetryKilledBeforeDue)$",
+    "seconds": 80
   },
   {
     "name": "singletons",

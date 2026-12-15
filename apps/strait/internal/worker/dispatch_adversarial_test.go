@@ -304,23 +304,23 @@ func TestDispatch_RetryStrategy_Fixed_RetriesOnFailure(t *testing.T) {
 	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
 		return testJob(srv.URL, 3, 5), nil
 	}
-	// Simulate workflow step run with fixed backoff policy.
-	st.getWorkflowStepRunFn = func(_ context.Context, _ string) (*domain.WorkflowStepRun, error) {
-		return &domain.WorkflowStepRun{
+	// Simulate pipeline step run with fixed backoff policy.
+	st.getPipelineStepRunFn = func(_ context.Context, _ string) (*domain.PipelineStepRun, error) {
+		return &domain.PipelineStepRun{
 			ID:            "step-run-1",
-			WorkflowRunID: "wf-run-1",
+			PipelineRunID: "wf-run-1",
 			StepRef:       "step-1",
 		}, nil
 	}
-	st.getWorkflowRunFn = func(_ context.Context, _ string) (*domain.WorkflowRun, error) {
-		return &domain.WorkflowRun{
+	st.getPipelineRunFn = func(_ context.Context, _ string) (*domain.PipelineRun, error) {
+		return &domain.PipelineRun{
 			ID:              "wf-run-1",
-			WorkflowID:      "wf-1",
-			WorkflowVersion: 1,
+			PipelineID:      "wf-1",
+			PipelineVersion: 1,
 		}, nil
 	}
-	st.listStepsByWorkflowVerFn = func(_ context.Context, _ string, _ int) ([]domain.WorkflowStep, error) {
-		return []domain.WorkflowStep{
+	st.listStepsByPipelineVerFn = func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
+		return []domain.PipelineStep{
 			{
 				StepRef:               "step-1",
 				RetryMaxAttempts:      3,
@@ -333,7 +333,7 @@ func TestDispatch_RetryStrategy_Fixed_RetriesOnFailure(t *testing.T) {
 
 	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, srv.Client())
 	run := testRun(1)
-	run.WorkflowStepRunID = "step-run-1"
+	run.PipelineStepRunID = "step-run-1"
 
 	exec.execute(context.Background(), run)
 

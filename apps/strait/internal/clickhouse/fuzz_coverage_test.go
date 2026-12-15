@@ -128,12 +128,12 @@ func FuzzInsertBatchRecordTyping(f *testing.F) {
 				WebhookURL: triggeredBy,
 				CreatedAt:  now,
 			},
-			WorkflowRunAnalyticsRecord{
-				WorkflowRunID: runID,
+			PipelineRunAnalyticsRecord{
+				PipelineRunID: runID,
 				ProjectID:     projectID,
 				CreatedAt:     now,
 			},
-			WorkflowStepAnalyticsRecord{
+			PipelineStepAnalyticsRecord{
 				StepRunID: runID,
 				ProjectID: projectID,
 				CreatedAt: now,

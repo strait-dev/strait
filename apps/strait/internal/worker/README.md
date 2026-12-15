@@ -15,7 +15,7 @@ off the call path, also from the pass over late results that one process at a ti
   it down in the order that loses no claimed run; `Shutdown(ctx)` is the second half of `Drain` and writes
   every held completion. `Use` adds execution middleware and `Subscribe` adds a run lifecycle subscriber,
   both before `Run`.
-- `FinalizeWorkerRunResult(ctx, runID, status, errorMessage, output)` applies worker-mode completion to a
+- `FinalizeWorkerRunResult(ctx, task, result)` applies worker-mode completion to a
   result that arrived outside the dispatch wait (a late `TaskResult`, or one a reconnecting worker reported).
 - `NewPool(concurrency, ...PoolOption)` is the bounded executor pool (`WithQueueSize`), on `pool.Pool` of
   tick. `Shutdown(ctx)` returns when `ctx` ends and cancels no call.
@@ -23,8 +23,9 @@ off the call path, also from the pass over late results that one process at a ti
   over 64 lock shards.
 - Seams the config supplies: `ExecutorStore`, `queue.Queue`, `RunAdmission` (budget and concurrency check
   before a call; `ErrRunHeld` and `ErrRunRefused` say what happens to the run, any other error requeues it
-  with a growing delay), `RunCostRecorder`, `WorkflowCallback` (`OnJobRunTerminal`), `ChainLedger`,
-  `OnCompleteTrigger`, `WorkflowTriggerer`, and the worker dispatcher.
+  with a growing delay), `RunCostRecorder`, `PipelineCallback` (`OnJobRunTerminal`),
+  `RunValues` (payloads and results in object storage), and the worker
+  dispatcher.
 
 ## Hides
 
@@ -37,6 +38,9 @@ batched, and the lifecycle event fan-out. The endpoint guard, the environment `E
 - `ExecutorStore`: `store.Queries` and mocks. Real.
 - `RunAdmission`: `usage.Budgets` through `cmd/strait`, and none. Real.
 - `RunCostRecorder`: `usage.RunCostRecorder`, and none. Real.
+- `RunValues`: `bigvalue.Values`, and none. Real. A successful answer over 256 KB is stored through it before the run
+  ends (`storeResult`). It stays in the run when the run is a pipeline step, and when object storage does not take it
+  within 10 seconds: a run never fails for where its result is kept.
 - The completion writer (`runMover`): `store.Queries.MoveRuns`. Hypothetical.
 
 ## Edges
@@ -48,7 +52,7 @@ and `crashpoint`. It knows the worker plane through `dispatch` only. Imported by
 
 Writes a run's state, attempt and claim through `store` (`MoveRuns`, `UpdateRunStatus`), the run's webhook
 delivery rows with the move that ends it, the endpoint circuit and health score rows, and the heartbeat of
-`run_attempts`. Reads jobs, job versions, environments and their endpoint overrides, workflows and the
+`run_attempts`. Reads jobs, job versions, environments and their endpoint overrides, pipelines and the
 step run of a pipeline job. It never writes `usage_daily` or the cost ledger directly: the store records the
 cost with the final move and `usage` settles what is left owed (`RunMove.Charge`).
 
@@ -123,7 +127,7 @@ debt, and `usage.RunCostRecorder.SweepOwed` records it. The semantics are in [us
 
 ### Work after a run ends
 
-The cost record and the workflow callback of a finished run each go to an `afterRunWork`: at most
+The cost record and the pipeline callback of a finished run each go to an `afterRunWork`: at most
 `afterRunLimit` (4) of each run at once, so a burst of finished runs cannot take every connection of the
 dispatch pool from the claims, the heartbeats and the completions. The rest wait in a queue bounded by
 `afterRunQueueLimit` (256): adding to it never blocks, also for a callback that ends another run, and work
@@ -145,7 +149,7 @@ A claimed run beats every `HEARTBEAT_INTERVAL` (5 s) in one batch write. A run w
 the late writes of the old holder are refused by the claim fence. Heartbeats outlive the poll context and
 end only when the pool is idle, and a panic in one beat does not stop the next ones, so a run draining
 through shutdown keeps its claim. `Drain` stops claiming first (a poll in flight still hands its runs to a
-running pool), then finishes the pool, then waits for workflow callbacks and run cost records (10 s each),
+running pool), then finishes the pool, then waits for pipeline callbacks and run cost records (10 s each),
 and closes the event channel only once the pool is idle so no event is dropped. `Drain` returns when
 `WORKER_DRAIN_TIMEOUT` ends, also if a customer does not answer, and cancels no call before the process
 ends. Runs still in flight then are recovered through lease expiry. Model: `specs/drain`.
@@ -163,7 +167,13 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 - **Dead letters trim in the move's transaction** (`DeadLetterLimits`), so a full queue never leaves an
   overflow. The cap is decided in one place (`deadletter.Cap`).
 - **Retry-After floors the delay, never extends the policy.** A target's `Retry-After` is a floor under the
-  policy's own delay and the policy's maximum caps it.
+  policy's own delay and the policy's maximum caps it. So is the delay a declared error asks for.
+- **The policy judges time on the database clock.** A claim reads that clock into `JobRun.Clock`, and
+  `nextAttempt` corrects the process clock by it. A run without a sample is judged by the process clock.
+- **A declared error that is not retried is an expected end.** The run ends `failed`, the circuit and the health score
+  count the call as a success, and nothing is reported to Sentry.
+- **A run past its deadline sends nothing.** `endPastDeadline` looks after admission, right before the call, and when
+  the inputs of the call could not be read in time. The endpoint's health is not touched.
 - **Worker-mode requeue is not a failure.** A disconnect that already requeued the run
   (`ErrWorkerTaskRequeued`) burns no attempt.
 - **A call that reached no worker burns no attempt, if its move can be written.** `moveUnsent` tries the wait,
@@ -174,6 +184,10 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
   is counted when the run had ended, kept beside the attempt it answers when the run was canceled or timed
   out, and is otherwise ignored, with a `worker_result_ignored` event on the run
   ([specs/workerresult](../../specs/workerresult/README.md)).
+- **A result by reference is the run's before the run ends.** `takeResult` (`run_values.go`) makes the run an owner of the
+  value in a transaction of its own, then the move writes the reference, so a run without one costs no statement more.
+  A value that is missing, not the run's or not what the schema allows fails the attempt. Object storage that does not
+  answer is retried like the database. After that a worker's answer stays with its task for the sweep.
 - **Lifecycle events are best effort.** `emit` is non-blocking and drops with a warning when its buffer
   (`WORKER_EVENT_CHANNEL_SIZE`, 1024) is full. The state of record is the database and the relay; do not
   build a guarantee on the subscriber.

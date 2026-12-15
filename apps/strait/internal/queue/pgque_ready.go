@@ -418,6 +418,7 @@ func (q *PgQueQueue) ReconcileReadyRuns(ctx context.Context, limit int) (int64, 
 }
 
 func strandedReadyRuns(ctx context.Context, db store.DBTX, limit int) ([]*domain.JobRun, error) {
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	rows, err := db.Query(ctx, `
 		SELECT r.id, r.definition_id, r.project_id, r.state, r.attempt, r.priority,
 		       r.dispatch_mode, r.queue_name
@@ -569,29 +570,44 @@ func (q *PgQueQueue) releaseDueRuns(ctx context.Context, tx store.DBTX, limit in
 	return len(runs), nil
 }
 
-// RequeuePausedJobRuns resumes paused workflow-owned runs. The state change and
+// AnnounceQueuedInTx sends the ready events of runs that the caller's transaction moved back to
+// queued, so that a resumed run cannot be left without one.
+func (q *PgQueQueue) AnnounceQueuedInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	if err := q.ensureRunRoutesInTx(ctx, tx, runs); err != nil {
+		return err
+	}
+	if err := q.sendReadyEvents(ctx, tx, runs); err != nil {
+		return fmt.Errorf("pgque announce queued runs: %w", err)
+	}
+	return nil
+}
+
+// RequeuePausedJobRuns resumes paused pipeline-owned runs. The state change and
 // the ready event share a transaction so resume cannot strand a queued run
 // without a matching PgQue event.
-func (q *PgQueQueue) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
-	if workflowRunID == "" {
+func (q *PgQueQueue) RequeuePausedJobRuns(ctx context.Context, pipelineRunID string) (int64, error) {
+	if pipelineRunID == "" {
 		return 0, nil
 	}
 	return q.releaseInTx(ctx, "requeue paused job runs", func(tx store.DBTX) (int, error) {
-		return q.requeuePausedRuns(ctx, tx, workflowRunID)
+		return q.requeuePausedRuns(ctx, tx, pipelineRunID)
 	})
 }
 
 // RequeuePausedJobRunsInTx is RequeuePausedJobRuns on a transaction the caller holds.
-func (q *PgQueQueue) RequeuePausedJobRunsInTx(ctx context.Context, tx store.DBTX, workflowRunID string) (int64, error) {
-	count, err := q.requeuePausedRuns(ctx, tx, workflowRunID)
+func (q *PgQueQueue) RequeuePausedJobRunsInTx(ctx context.Context, tx store.DBTX, pipelineRunID string) (int64, error) {
+	count, err := q.requeuePausedRuns(ctx, tx, pipelineRunID)
 	if err != nil {
 		return 0, fmt.Errorf("pgque requeue paused job runs: %w", err)
 	}
 	return int64(count), nil
 }
 
-func (q *PgQueQueue) requeuePausedRuns(ctx context.Context, tx store.DBTX, workflowRunID string) (int, error) {
-	runs, err := store.RequeuePausedRuns(ctx, tx, workflowRunID)
+func (q *PgQueQueue) requeuePausedRuns(ctx context.Context, tx store.DBTX, pipelineRunID string) (int, error) {
+	runs, err := store.RequeuePausedRuns(ctx, tx, pipelineRunID)
 	if err != nil || len(runs) == 0 {
 		return 0, err
 	}

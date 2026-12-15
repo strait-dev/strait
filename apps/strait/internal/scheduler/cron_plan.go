@@ -31,7 +31,7 @@ type cronPlan struct {
 // planSchedule reads a due schedule at now. Every scheduled time from the
 // watermark on is undecided; only the latest due one is fired, and it stands for
 // the ones before it. definitionChanged is the last change to the job or
-// workflow: a missed time before it belongs to an older definition and is not
+// pipeline: a missed time before it belongs to an older definition and is not
 // fired.
 func planSchedule(schedule cron.Schedule, watermark, definitionChanged, now time.Time) cronPlan {
 	plan := cronPlan{next: schedule.Next(now)}

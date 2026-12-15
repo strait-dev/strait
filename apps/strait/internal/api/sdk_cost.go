@@ -84,7 +84,7 @@ func (s *Server) costReportOutcome(ctx context.Context, runID string, err error,
 	return nil
 }
 
-// afterBudgetStop settles the workflow step of a run a budget ended, as a failure reported by
+// afterBudgetStop settles the pipeline step of a run a budget ended, as a failure reported by
 // the SDK does. The move that ended it also queued a waiting parent. The move is committed, so a
 // failure here is logged and not returned.
 func (s *Server) afterBudgetStop(ctx context.Context, runID string) {
@@ -94,9 +94,9 @@ func (s *Server) afterBudgetStop(ctx context.Context, runID string) {
 		return
 	}
 	if run.Status.IsFinal() {
-		if s.workflowCallback != nil {
-			if err := s.workflowCallback.OnJobRunTerminal(ctx, run); err != nil {
-				slog.Error("workflow callback failed", fieldRunID, runID, fieldError, err)
+		if s.pipelineCallback != nil {
+			if err := s.pipelineCallback.OnJobRunTerminal(ctx, run); err != nil {
+				slog.Error("pipeline callback failed", fieldRunID, runID, fieldError, err)
 			}
 		}
 	}

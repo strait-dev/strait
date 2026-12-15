@@ -1,7 +1,7 @@
 # Audited changes
 
 Two changes that must never be stored without the audit event that says so: the approval of a
-workflow step, and the automatic rotation of an API key. A process may die and the database may go
+pipeline step, and the automatic rotation of an API key. A process may die and the database may go
 away between any two steps, and a commit may take while its answer is lost. The rotation delivers the
 new key to a webhook between two transactions, so a later pass, or one that overlaps on another
 engine, meets what the first one left. Three passes and three faults.
@@ -31,7 +31,7 @@ A rejected step and an automatic decision of a cost gate take the path of the ap
 
 | Action | Code |
 |---|---|
-| `Approve` | `approveStep`, `skipStep` and `recordApproval` (`workflow/callback_progression.go`, `workflow/callback.go`): `beforeCommit` appends the event as the last write of the transaction |
+| `Approve` | `write` (`approvals/decide.go`), and `skipStep` with `cancelStepApproval` (`pipelines/callback_progression.go`, `pipelines/approvals.go`): the event is appended as the last write of the transaction |
 | `Start` | `StartAPIKeyRotation` (`store/api_key_rotation.go`), one transaction on the locked old key |
 | `Deliver`, `DeliveryFails` | `notifyRotationWebhook` (`scheduler/api_key_rotation.go`) |
 | `Finish`, `FinishAnswerLost`, `FinishRefused` | `FinishAPIKeyRotation`, one transaction: the mark, then the event |

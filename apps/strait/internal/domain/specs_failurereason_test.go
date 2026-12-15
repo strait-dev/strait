@@ -12,12 +12,13 @@ import (
 )
 
 var (
-	// runsMigration holds the CHECK constraints of the runs table.
-	runsMigration = filepath.Join("..", "..", "migrations", "000004_runs.up.sql")
+	// runRulesMigrations holds the function run_rules_hold, which the CHECK of the runs table calls. The
+	// last file that matches is the one in force.
+	runRulesMigrations = filepath.Join("..", "..", "migrations", "*_run_rules*.up.sql")
 
-	sqlReasonList     = regexp.MustCompile(`runs_failure_reason_check CHECK \(\(failure_reason = ANY \(ARRAY\[([^\]]+)\]`)
-	sqlReasonStates   = regexp.MustCompile(`runs_failure_reason_state_check CHECK \(\(\(state = ANY \(ARRAY\[([^\]]+)\]`)
-	sqlCodeChanged    = regexp.MustCompile(`runs_code_changed_check CHECK \(\(\(failure_reason <> '([a-z_]+)'::text\) OR \(state = '([a-z_]+)'::text\)\)\)`)
+	sqlReasonList     = regexp.MustCompile(`failure_reason NOT IN \(([^)]+)\)`)
+	sqlReasonStates   = regexp.MustCompile(`ELSIF state NOT IN \(([^)]+)\)`)
+	sqlCodeChanged    = regexp.MustCompile(`failure_reason = '([a-z_]+)' AND state <> '([a-z_]+)'`)
 	sqlQuotedWord     = regexp.MustCompile(`'([a-z_]+)'`)
 	tlaRuleDefinition = regexp.MustCompile(`(?m)^RunReasonOK\(s, r\) ==`)
 )
@@ -32,8 +33,8 @@ func sqlWords(list string) []string {
 	return out
 }
 
-// TestSpecsFailureReasonMatchesDomain ties FailureReason.tla, the Go rule and the CHECK
-// constraints of the runs table to one another, so a reason added to one place and not the
+// TestSpecsFailureReasonMatchesDomain ties FailureReason.tla, the Go rule and the rules
+// of the runs table to one another, so a reason added to one place and not the
 // others fails here.
 func TestSpecsFailureReasonMatchesDomain(t *testing.T) {
 	t.Parallel()
@@ -94,23 +95,27 @@ func TestSpecsFailureReasonMatchesDomain(t *testing.T) {
 		}
 	})
 
-	t.Run("FAILREASON-004 the CHECK constraints of the runs table say the same", func(t *testing.T) {
+	t.Run("FAILREASON-004 the rules of the runs table say the same", func(t *testing.T) {
 		t.Parallel()
-		body, err := os.ReadFile(runsMigration)
+		files, err := filepath.Glob(runRulesMigrations)
+		require.NoError(t, err)
+		require.NotEmpty(t, files, "no file matches %s", runRulesMigrations)
+		file := files[len(files)-1]
+		body, err := os.ReadFile(file)
 		require.NoError(t, err)
 		sql := string(body)
 
 		list := sqlReasonList.FindStringSubmatch(sql)
-		require.NotNil(t, list, "runs_failure_reason_check is not in %s", runsMigration)
-		assert.Equal(t, tlaSet(t, src, "FailureReasons"), sqlWords(list[1]), "runs_failure_reason_check")
+		require.NotNil(t, list, "the failure reasons are not in %s", file)
+		assert.Equal(t, tlaSet(t, src, "FailureReasons"), sqlWords(list[1]), "failure reasons")
 
 		states := sqlReasonStates.FindStringSubmatch(sql)
-		require.NotNil(t, states, "runs_failure_reason_state_check is not in %s", runsMigration)
-		assert.Equal(t, runStates, sqlWords(states[1]), "runs_failure_reason_state_check")
+		require.NotNil(t, states, "the states with a reason are not in %s", file)
+		assert.Equal(t, runStates, sqlWords(states[1]), "states with a reason")
 
 		code := sqlCodeChanged.FindStringSubmatch(sql)
-		require.NotNil(t, code, "runs_code_changed_check is not in %s", runsMigration)
-		assert.Equal(t, []string{code[1]}, deadLetterOnly, "runs_code_changed_check reason")
-		assert.Equal(t, "dead_letter", code[2], "runs_code_changed_check state")
+		require.NotNil(t, code, "the reason of dead letters only is not in %s", file)
+		assert.Equal(t, []string{code[1]}, deadLetterOnly, "reason of dead letters only")
+		assert.Equal(t, "dead_letter", code[2], "state of that reason")
 	})
 }

@@ -7,7 +7,7 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
-// CountCronJobsByOrg counts scheduled jobs and workflows with a non-empty cron
+// CountCronJobsByOrg counts scheduled jobs and pipelines with a non-empty cron
 // expression across all projects belonging to the given org. The count spans
 // them whatever project the caller is held to: a limit that saw only the
 // caller's project could be taken again by each of the others.
@@ -23,7 +23,7 @@ func (q *Queries) CountCronJobsByOrg(ctx context.Context, orgID string) (int, er
 		)
 		SELECT
 			(SELECT COUNT(*) FROM jobs WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '') +
-			(SELECT COUNT(*) FROM workflows WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '')
+			(SELECT COUNT(*) FROM pipelines WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '')
 	`, orgID).Scan(&count)
 	})
 	if err != nil {
@@ -92,7 +92,7 @@ func (q *Queries) DeactivateExcessEnvironments(ctx context.Context, orgID string
 	return result.RowsAffected(), nil
 }
 
-// DeactivateExcessCronJobs disables cron jobs and workflows beyond the given
+// DeactivateExcessCronJobs disables cron jobs and pipelines beyond the given
 // shared schedule limit for an org. Keeps the most recently updated schedules
 // and clears the cron field on the oldest excess ones. Returns the IDs whose
 // cron was cleared.
@@ -110,8 +110,8 @@ func (q *Queries) DeactivateExcessCronJobs(ctx context.Context, orgID string, ma
 			WHERE j.project_id IN (SELECT id FROM active_projects)
 			  AND j.cron IS NOT NULL AND j.cron != ''
 			UNION ALL
-			SELECT 'workflow' AS kind, w.id, w.updated_at
-			FROM workflows w
+			SELECT 'pipeline' AS kind, w.id, w.updated_at
+			FROM pipelines w
 			WHERE w.project_id IN (SELECT id FROM active_projects)
 			  AND w.cron IS NOT NULL AND w.cron != ''
 		),
@@ -126,14 +126,14 @@ func (q *Queries) DeactivateExcessCronJobs(ctx context.Context, orgID string, ma
 			WHERE id IN (SELECT id FROM excess_schedules WHERE kind = 'job')
 			RETURNING id
 		),
-		disabled_workflows AS (
-			UPDATE workflows SET cron = '', updated_at = NOW()
-			WHERE id IN (SELECT id FROM excess_schedules WHERE kind = 'workflow')
+		disabled_pipelines AS (
+			UPDATE pipelines SET cron = '', updated_at = NOW()
+			WHERE id IN (SELECT id FROM excess_schedules WHERE kind = 'pipeline')
 			RETURNING id
 		)
 		SELECT id FROM disabled_jobs
 		UNION ALL
-		SELECT id FROM disabled_workflows
+		SELECT id FROM disabled_pipelines
 	`, orgID, maxSchedules)
 	if err != nil {
 		return nil, fmt.Errorf("deactivate excess cron schedules: %w", err)

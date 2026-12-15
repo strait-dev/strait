@@ -10,7 +10,7 @@ import (
 	"strait/internal/store"
 )
 
-const workflowStepVisibilityRetryDelay time.Duration = 250 * time.Millisecond
+const pipelineStepVisibilityRetryDelay time.Duration = 250 * time.Millisecond
 
 // resolveJobForRun loads the job as the version the run is pinned to had it.
 func (e *Executor) resolveJobForRun(ctx context.Context, run *domain.JobRun) (*domain.Job, error) {
@@ -113,18 +113,18 @@ func (e *Executor) resolveDispatchJobAndPolicy(ctx context.Context, run *domain.
 
 	policy, err := e.resolveExecutionPolicy(ctx, run, defaultExecutionPolicy(job).forRun(run))
 	if err != nil {
-		if errors.Is(err, store.ErrWorkflowStepRunNotFound) {
-			retryAt := time.Now().Add(workflowStepVisibilityRetryDelay)
-			e.logger.Warn("workflow step run not visible yet; requeueing run",
+		if errors.Is(err, store.ErrPipelineStepRunNotFound) {
+			retryAt := time.Now().Add(pipelineStepVisibilityRetryDelay)
+			e.logger.Warn("pipeline step run not visible yet; requeueing run",
 				"run_id", run.ID,
-				"workflow_step_run_id", run.WorkflowStepRunID,
+				"pipeline_step_run_id", run.PipelineStepRunID,
 				"retry_at", retryAt,
 			)
-			e.snoozeRun(ctx, run, "workflow step run not visible yet", &retryAt)
+			e.snoozeRun(ctx, run, "pipeline step run not visible yet", &retryAt)
 			return nil, executionPolicy{}, false
 		}
 		e.logger.Error("failed to resolve execution policy", "run_id", run.ID, "error", err)
-		e.handleSystemFailureWithJob(ctx, run, job, "resolve execution policy")
+		e.handleSystemFailure(ctx, run, "resolve execution policy")
 		return nil, executionPolicy{}, false
 	}
 	// Both dispatch paths mint the run token from the run.

@@ -221,6 +221,7 @@ linters:
             - "strait/internal/api$"
             - "strait/internal/api/"
             - "strait/internal/apikeycache$"
+            - "strait/internal/approvals$"
             - "strait/internal/cache$"
             - "strait/internal/clickhouse$"
             - "strait/internal/config$"
@@ -240,6 +241,7 @@ linters:
             - "strait/internal/logdrain$"
             - "strait/internal/notification$"
             - "strait/internal/pgtuning$"
+            - "strait/internal/pipelines$"
             - "strait/internal/projects$"
             - "strait/internal/pubsub$"
             - "strait/internal/queue$"
@@ -254,11 +256,10 @@ linters:
             - "strait/internal/wake$"
             - "strait/internal/webhook$"
             - "strait/internal/workers/proto/workerv1$"
-            - "strait/internal/workflow$"
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
-              desc: "api may import access, events, projects, record, runs, schemas and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "api may import access, approvals, events, projects, record, runs, schemas and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         apikeycache:
@@ -319,6 +320,34 @@ linters:
           deny:
             - pkg: "strait/"
               desc: "approvals may import access, events, record and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+            - pkg: "github.com/jackc/pgx"
+              desc: "only internal/store imports the database driver"
+        bigvalue:
+          list-mode: lax
+          files:
+            - "**/internal/bigvalue/**"
+            - "!$test"
+          allow:
+            - "strait/internal/bigvalue$"
+            - "strait/internal/bigvalue/"
+            - "strait/internal/config$"
+            - "strait/internal/crashpoint$"
+            - "strait/internal/crypto$"
+            - "strait/internal/deadletter$"
+            - "strait/internal/dispatch/workertask$"
+            - "strait/internal/domain$"
+            - "strait/internal/errors$"
+            - "strait/internal/groupcommit$"
+            - "strait/internal/pgtuning$"
+            - "strait/internal/redisadapter$"
+            - "strait/internal/store$"
+            - "strait/internal/telemetry$"
+            - "strait/internal/testutil$"
+            - "strait/internal/wake$"
+            - "strait/internal/workers/proto/workerv1$"
+          deny:
+            - pkg: "strait/"
+              desc: "bigvalue may import no other internal package and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         bundle:
@@ -896,6 +925,7 @@ linters:
             - "strait/internal/actions$"
             - "strait/internal/agents$"
             - "strait/internal/approvals$"
+            - "strait/internal/bigvalue$"
             - "strait/internal/bundles$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
@@ -932,7 +962,7 @@ linters:
             - "strait/internal/workflows$"
           deny:
             - pkg: "strait/"
-              desc: "mcp may import access, actions, agents, approvals, bundles, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "mcp may import access, actions, agents, approvals, bigvalue, bundles, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         migrationlint:
@@ -997,6 +1027,7 @@ linters:
             - "!$test"
           allow:
             - "strait/internal/approvals$"
+            - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
             - "strait/internal/crypto$"
@@ -1009,6 +1040,7 @@ linters:
             - "strait/internal/pgtuning$"
             - "strait/internal/pipelines$"
             - "strait/internal/pipelines/"
+            - "strait/internal/queue$"
             - "strait/internal/redisadapter$"
             - "strait/internal/runs$"
             - "strait/internal/store$"
@@ -1207,6 +1239,7 @@ linters:
             - "strait/internal/actions$"
             - "strait/internal/agents$"
             - "strait/internal/approvals$"
+            - "strait/internal/bigvalue$"
             - "strait/internal/bundles$"
             - "strait/internal/cache$"
             - "strait/internal/config$"
@@ -1245,7 +1278,7 @@ linters:
             - "strait/internal/workflows$"
           deny:
             - pkg: "strait/"
-              desc: "rest may import access, actions, agents, approvals, bundles, cache, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, ratelimit, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "rest may import access, actions, agents, approvals, bigvalue, bundles, cache, debug, dispatch, entities, events, insights, mcp, pipelines, principals, projects, ratelimit, record, rest, rules, runs, triggers, usage, workers, workflows and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         rules:
@@ -1635,37 +1668,6 @@ linters:
               desc: "workers may import access and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
-        workflow:
-          list-mode: lax
-          files:
-            - "**/internal/workflow/**"
-            - "!$test"
-          allow:
-            - "strait/internal/cache$"
-            - "strait/internal/config$"
-            - "strait/internal/crashpoint$"
-            - "strait/internal/crypto$"
-            - "strait/internal/deadletter$"
-            - "strait/internal/dispatch/workertask$"
-            - "strait/internal/domain$"
-            - "strait/internal/errors$"
-            - "strait/internal/fanout$"
-            - "strait/internal/groupcommit$"
-            - "strait/internal/pgtuning$"
-            - "strait/internal/queue$"
-            - "strait/internal/redisadapter$"
-            - "strait/internal/store$"
-            - "strait/internal/telemetry$"
-            - "strait/internal/testutil$"
-            - "strait/internal/wake$"
-            - "strait/internal/workers/proto/workerv1$"
-            - "strait/internal/workflow$"
-            - "strait/internal/workflow/"
-          deny:
-            - pkg: "strait/"
-              desc: "workflow may import fanout and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
-            - pkg: "github.com/jackc/pgx"
-              desc: "only internal/store imports the database driver"
         workflows:
           list-mode: lax
           files:
@@ -1723,6 +1725,7 @@ linters:
             - "!**/internal/api/**"
             - "!**/internal/apikeycache/**"
             - "!**/internal/approvals/**"
+            - "!**/internal/bigvalue/**"
             - "!**/internal/bundle/**"
             - "!**/internal/bundles/**"
             - "!**/internal/cache/**"
@@ -1779,7 +1782,6 @@ linters:
             - "!**/internal/webhook/**"
             - "!**/internal/worker/**"
             - "!**/internal/workers/**"
-            - "!**/internal/workflow/**"
             - "!**/internal/workflows/**"
             - "!$test"
           deny:
@@ -1992,6 +1994,10 @@ linters:
           - mnd
           - nestif
           - unparam
+      # The crash test counts the open transactions of the whole database, so its
+      # cases run one at a time.
+      - path: ^internal/approvals/crash_test\.go$
+        linters: [paralleltest, tparallel]
       # The load suites drive one running server and its database, which each
       # test owns while it runs, so they run one at a time.
       - path: ^(test/loadtest/[^/]+_test\.go|internal/loadtest/loadtest_test\.go)$

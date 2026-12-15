@@ -23,13 +23,13 @@ func TestExportBundle_BasicRoundTrip_BUN001(t *testing.T) {
 			Tags: map[string]string{"team": "media"},
 		},
 	}
-	workflows := []domain.Workflow{
+	pipelines := []domain.Pipeline{
 		{
 			ID: "wf1", Slug: "pipeline", Name: "Pipeline",
 			MaxConcurrentRuns: 5,
 		},
 	}
-	steps := map[string][]domain.WorkflowStep{
+	steps := map[string][]domain.PipelineStep{
 		"wf1": {
 			{StepRef: "validate", JobID: "j1", DependsOn: []string{}},
 		},
@@ -40,15 +40,15 @@ func TestExportBundle_BasicRoundTrip_BUN001(t *testing.T) {
 	jobIDToSlug := map[string]string{"j1": "resize-image"}
 	envIDToSlug := map[string]string{}
 
-	b := mustExportBundle(t, "proj-1", jobs, workflows, steps, envs, jobIDToSlug, envIDToSlug)
+	b := mustExportBundle(t, "proj-1", jobs, pipelines, steps, envs, jobIDToSlug, envIDToSlug)
 
 	assert.Equal(t, Version, b.Version)
 	assert.Equal(t, "proj-1", b.SourceProjectID)
 	require.Len(t, b.Resources.Jobs, 1)
 	assert.Equal(t, "resize-image", b.Resources.Jobs[0].Slug)
-	require.Len(t, b.Resources.Workflows, 1)
-	require.Len(t, b.Resources.Workflows[0].Steps, 1)
-	assert.Equal(t, "resize-image", b.Resources.Workflows[0].Steps[0].JobSlug)
+	require.Len(t, b.Resources.Pipelines, 1)
+	require.Len(t, b.Resources.Pipelines[0].Steps, 1)
+	assert.Equal(t, "resize-image", b.Resources.Pipelines[0].Steps[0].JobSlug)
 }
 
 func TestExportBundle_SecretsRedacted(t *testing.T) {
@@ -75,7 +75,7 @@ func TestExportBundle_EmptyProject_BUN003(t *testing.T) {
 
 	assert.Equal(t, Version, b.Version)
 	assert.Empty(t, b.Resources.Jobs)
-	assert.Empty(t, b.Resources.Workflows)
+	assert.Empty(t, b.Resources.Pipelines)
 }
 
 func TestExportBundle_EnvironmentSlugResolution(t *testing.T) {
@@ -101,8 +101,8 @@ func TestMarshalUnmarshalYAML_RoundTrip_BUN024(t *testing.T) {
 			Jobs: []JobSpec{
 				{Slug: "job-1", Name: "Job One", EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 60, Enabled: true},
 			},
-			Workflows: []WorkflowSpec{
-				{Slug: "wf-1", Name: "Workflow One", Steps: []WorkflowStepSpec{
+			Pipelines: []PipelineSpec{
+				{Slug: "wf-1", Name: "Pipeline One", Steps: []PipelineStepSpec{
 					{StepRef: "step-1", JobSlug: "job-1"},
 				}},
 			},
@@ -123,8 +123,8 @@ func TestMarshalUnmarshalYAML_RoundTrip_BUN024(t *testing.T) {
 	assert.Equal(t, b.SourceProjectID, parsed.SourceProjectID)
 	require.Len(t, parsed.Resources.Jobs, 1)
 	assert.Equal(t, "job-1", parsed.Resources.Jobs[0].Slug)
-	require.Len(t, parsed.Resources.Workflows, 1)
-	require.Len(t, parsed.Resources.Workflows[0].Steps, 1)
+	require.Len(t, parsed.Resources.Pipelines, 1)
+	require.Len(t, parsed.Resources.Pipelines[0].Steps, 1)
 }
 
 func TestUnmarshalYAML_InvalidVersion_BUN026(t *testing.T) {
@@ -157,7 +157,7 @@ func TestComputeDiff_AllNew_BUN038(t *testing.T) {
 	b := &Bundle{
 		Resources: Resources{
 			Jobs:      []JobSpec{{Slug: "new-job"}},
-			Workflows: []WorkflowSpec{{Slug: "new-wf"}},
+			Pipelines: []PipelineSpec{{Slug: "new-wf"}},
 			Environments: []EnvironmentSpec{
 				{Slug: "custom-env"},
 			},
@@ -180,7 +180,7 @@ func TestComputeDiff_AllExisting_BUN039(t *testing.T) {
 	b := &Bundle{
 		Resources: Resources{
 			Jobs:         []JobSpec{{Slug: "existing-job"}},
-			Workflows:    []WorkflowSpec{{Slug: "existing-wf"}},
+			Pipelines:    []PipelineSpec{{Slug: "existing-wf"}},
 			Environments: []EnvironmentSpec{{Slug: "existing-env"}},
 		},
 	}
@@ -234,7 +234,7 @@ func TestComputeDiff_DependencyOrder_BUN043(t *testing.T) {
 		Resources: Resources{
 			Environments: []EnvironmentSpec{{Slug: "dev"}},
 			Jobs:         []JobSpec{{Slug: "job-1"}},
-			Workflows:    []WorkflowSpec{{Slug: "wf-1"}},
+			Pipelines:    []PipelineSpec{{Slug: "wf-1"}},
 			WebhookSubscriptions: []WebhookSubscriptionSpec{
 				{URL: "https://hooks.example.com", Events: []string{"run.completed"}},
 			},
@@ -243,11 +243,11 @@ func TestComputeDiff_DependencyOrder_BUN043(t *testing.T) {
 
 	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
 
-	// Verify order: environments, jobs, workflows, webhooks.
+	// Verify order: environments, jobs, pipelines, webhooks.
 	require.Len(t, diff, 4)
 	assert.Equal(t, "environment", diff[0].ResourceType)
 	assert.Equal(t, "job", diff[1].ResourceType)
-	assert.Equal(t, "workflow", diff[2].ResourceType)
+	assert.Equal(t, "pipeline", diff[2].ResourceType)
 	assert.Equal(t, "webhook_subscription", diff[3].ResourceType)
 }
 
@@ -264,9 +264,9 @@ func BenchmarkComputeDiffLargeBundle_BUN048(b *testing.B) {
 	for i := range bundle.Resources.Jobs {
 		bundle.Resources.Jobs[i] = JobSpec{Slug: fmt.Sprintf("job-%d", i)}
 	}
-	bundle.Resources.Workflows = make([]WorkflowSpec, 500)
-	for i := range bundle.Resources.Workflows {
-		bundle.Resources.Workflows[i] = WorkflowSpec{Slug: fmt.Sprintf("workflow-%d", i)}
+	bundle.Resources.Pipelines = make([]PipelineSpec, 500)
+	for i := range bundle.Resources.Pipelines {
+		bundle.Resources.Pipelines[i] = PipelineSpec{Slug: fmt.Sprintf("pipeline-%d", i)}
 	}
 	bundle.Resources.WebhookSubscriptions = make([]WebhookSubscriptionSpec, 100)
 	for i := range bundle.Resources.WebhookSubscriptions {
@@ -277,14 +277,14 @@ func BenchmarkComputeDiffLargeBundle_BUN048(b *testing.B) {
 	}
 
 	existingJobs := map[string]bool{"job-1": true, "job-900": true}
-	existingWorkflows := map[string]bool{"workflow-2": true, "workflow-400": true}
+	existingPipelines := map[string]bool{"pipeline-2": true, "pipeline-400": true}
 	existingEnvironments := map[string]bool{"env-3": true, "env-50": true}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 
 	for b.Loop() {
-		diff := ComputeDiff(bundle, existingJobs, existingWorkflows, existingEnvironments)
+		diff := ComputeDiff(bundle, existingJobs, existingPipelines, existingEnvironments)
 		if len(diff) != 1700 {
 			b.Fatalf("ComputeDiff() produced %d entries", len(diff))
 		}
@@ -388,14 +388,14 @@ func mustExportBundle(
 	t *testing.T,
 	projectID string,
 	jobs []domain.Job,
-	workflows []domain.Workflow,
-	steps map[string][]domain.WorkflowStep,
+	pipelines []domain.Pipeline,
+	steps map[string][]domain.PipelineStep,
 	environments []domain.Environment,
 	jobIDToSlug map[string]string,
 	envIDToSlug map[string]string,
 ) *Bundle {
 	t.Helper()
-	b, err := ExportBundle(projectID, jobs, workflows, steps, environments, jobIDToSlug, envIDToSlug)
+	b, err := ExportBundle(projectID, jobs, pipelines, steps, environments, jobIDToSlug, envIDToSlug)
 	require.NoError(t, err)
 	return b
 }

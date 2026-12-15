@@ -18,7 +18,8 @@ const (
 	// numbers such as 1e400.
 	MaxServerMessageBytes = 8 << 20
 
-	// MaxInlineOutputBytes is the largest output a result carries itself. No larger one is taken yet.
+	// MaxInlineOutputBytes is the largest output a result carries itself. A larger one is
+	// uploaded and goes by reference.
 	MaxInlineOutputBytes = 1 << 20
 
 	// MaxSavedResultsBytes bounds the saved step results of one assignment together. A step result

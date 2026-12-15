@@ -52,9 +52,6 @@ var _ APIStore = &APIStoreMock{}
 //			AssignMemberRoleFunc: func(ctx context.Context, m *domain.ProjectMemberRole) error {
 //				panic("mock out the AssignMemberRole method")
 //			},
-//			BatchReceiveEventTriggersFunc: func(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
-//				panic("mock out the BatchReceiveEventTriggers method")
-//			},
 //			BatchUpdateJobsEnabledFunc: func(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error) {
 //				panic("mock out the BatchUpdateJobsEnabled method")
 //			},
@@ -64,13 +61,10 @@ var _ APIStore = &APIStoreMock{}
 //			BulkReplayDeadLetterRunsFunc: func(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error) {
 //				panic("mock out the BulkReplayDeadLetterRuns method")
 //			},
-//			CancelEventTriggersByWorkflowRunScopedFunc: func(ctx context.Context, scope store.TenantScope, workflowRunID string) (int64, error) {
-//				panic("mock out the CancelEventTriggersByWorkflowRunScoped method")
-//			},
 //			CleanupExpiredDeviceCodesFunc: func(ctx context.Context) (int64, error) {
 //				panic("mock out the CleanupExpiredDeviceCodes method")
 //			},
-//			CompleteCanaryDeploymentFunc: func(ctx context.Context, scope store.ProjectScope, workflowID string, status string) error {
+//			CompleteCanaryDeploymentFunc: func(ctx context.Context, scope store.ProjectScope, pipelineID string, status string) error {
 //				panic("mock out the CompleteCanaryDeployment method")
 //			},
 //			CompleteIdempotencyKeyFunc: func(ctx context.Context, scope store.ProjectScope, key string, responseStatus int, responseHeaders http.Header, responseBody []byte) error {
@@ -79,8 +73,8 @@ var _ APIStore = &APIStoreMock{}
 //			CountActiveEventTriggersByProjectFunc: func(ctx context.Context, projectID string) (int, error) {
 //				panic("mock out the CountActiveEventTriggersByProject method")
 //			},
-//			CountActiveWorkflowRunsByVersionFunc: func(ctx context.Context, workflowID string, versionID string) (int, error) {
-//				panic("mock out the CountActiveWorkflowRunsByVersion method")
+//			CountActivePipelineRunsByVersionFunc: func(ctx context.Context, pipelineID string, versionID string) (int, error) {
+//				panic("mock out the CountActivePipelineRunsByVersion method")
 //			},
 //			CountAuditEventsDeadletterFunc: func(ctx context.Context) (int64, error) {
 //				panic("mock out the CountAuditEventsDeadletter method")
@@ -115,8 +109,8 @@ var _ APIStore = &APIStoreMock{}
 //			CountRunIterationsFunc: func(ctx context.Context, runID string) (int, error) {
 //				panic("mock out the CountRunIterations method")
 //			},
-//			CountRunningWorkflowRunsFunc: func(ctx context.Context, workflowID string) (int, error) {
-//				panic("mock out the CountRunningWorkflowRuns method")
+//			CountRunningPipelineRunsFunc: func(ctx context.Context, pipelineID string) (int, error) {
+//				panic("mock out the CountRunningPipelineRuns method")
 //			},
 //			CountRunsForJobSinceFunc: func(ctx context.Context, jobID string, since time.Time) (int, error) {
 //				panic("mock out the CountRunsForJobSince method")
@@ -208,17 +202,14 @@ var _ APIStore = &APIStoreMock{}
 //			CreateWebhookSubscriptionFunc: func(ctx context.Context, sub *domain.WebhookSubscription) error {
 //				panic("mock out the CreateWebhookSubscription method")
 //			},
-//			CreateWorkflowFunc: func(ctx context.Context, w *domain.Workflow) error {
-//				panic("mock out the CreateWorkflow method")
+//			CreatePipelineFunc: func(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error {
+//				panic("mock out the CreatePipeline method")
 //			},
-//			CreateWorkflowRunLabelsFunc: func(ctx context.Context, workflowRunID string, labels map[string]string) error {
-//				panic("mock out the CreateWorkflowRunLabels method")
+//			CheckPipelineLoopFunc: func(ctx context.Context, scope store.ProjectScope, pipelineID string, steps []domain.PipelineStep) error {
+//				panic("mock out the CheckPipelineLoop method")
 //			},
-//			CreateWorkflowStepFunc: func(ctx context.Context, step *domain.WorkflowStep) error {
-//				panic("mock out the CreateWorkflowStep method")
-//			},
-//			CreateWorkflowVersionSnapshotFunc: func(ctx context.Context, workflowID string, version int) error {
-//				panic("mock out the CreateWorkflowVersionSnapshot method")
+//			CreatePipelineRunLabelsFunc: func(ctx context.Context, pipelineRunID string, labels map[string]string) error {
+//				panic("mock out the CreatePipelineRunLabels method")
 //			},
 //			DeleteAuditEventDeadletterFunc: func(ctx context.Context, id string, projectID string) error {
 //				panic("mock out the DeleteAuditEventDeadletter method")
@@ -274,17 +265,17 @@ var _ APIStore = &APIStoreMock{}
 //			DeleteRunStateFunc: func(ctx context.Context, runID string, key string) error {
 //				panic("mock out the DeleteRunState method")
 //			},
-//			DeleteStepsByWorkflowFunc: func(ctx context.Context, workflowID string) error {
-//				panic("mock out the DeleteStepsByWorkflow method")
-//			},
 //			DeleteTagPolicyFunc: func(ctx context.Context, projectID string, id string) (string, string, error) {
 //				panic("mock out the DeleteTagPolicy method")
 //			},
 //			DeleteWebhookSubscriptionFunc: func(ctx context.Context, scope store.ProjectScope, id string) error {
 //				panic("mock out the DeleteWebhookSubscription method")
 //			},
-//			DeleteWorkflowFunc: func(ctx context.Context, id string) error {
-//				panic("mock out the DeleteWorkflow method")
+//			DeletePipelineFunc: func(ctx context.Context, id string) error {
+//				panic("mock out the DeletePipeline method")
+//			},
+//			DeletePipelineDraftFunc: func(ctx context.Context, scope store.ProjectScope, pipelineID string) error {
+//				panic("mock out the DeletePipelineDraft method")
 //			},
 //			DrainBatchBufferFunc: func(ctx context.Context, jobID string, batchKey string, limit int) ([]domain.BatchBufferItem, error) {
 //				panic("mock out the DrainBatchBuffer method")
@@ -307,7 +298,7 @@ var _ APIStore = &APIStoreMock{}
 //			GetAPIKeyByIDFunc: func(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error) {
 //				panic("mock out the GetAPIKeyByID method")
 //			},
-//			GetActiveCanaryDeploymentFunc: func(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+//			GetActiveCanaryDeploymentFunc: func(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error) {
 //				panic("mock out the GetActiveCanaryDeployment method")
 //			},
 //			GetApprovalStatsFunc: func(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.ApprovalStats, error) {
@@ -358,11 +349,23 @@ var _ APIStore = &APIStoreMock{}
 //			GetEventSubscriptionFunc: func(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error) {
 //				panic("mock out the GetEventSubscription method")
 //			},
+//			ListWaitsOfKeyScopedFunc: func(ctx context.Context, scope store.TenantScope, eventKey string, triggerID string, limit int) ([]domain.EventTrigger, error) {
+//				panic("mock out the ListWaitsOfKeyScoped method")
+//			},
+//			LockRunOfEventWaitFunc: func(ctx context.Context, triggerID string) error {
+//				panic("mock out the LockRunOfEventWait method")
+//			},
+//			SendKeyEventFunc: func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+//				panic("mock out the SendKeyEvent method")
+//			},
+//			SendPrefixEventsFunc: func(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
+//				panic("mock out the SendPrefixEvents method")
+//			},
+//			AddressEventFunc: func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+//				panic("mock out the AddressEvent method")
+//			},
 //			GetEventTriggerByEventKeyFunc: func(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
 //				panic("mock out the GetEventTriggerByEventKey method")
-//			},
-//			GetEventTriggerByEventKeyForProjectFunc: func(ctx context.Context, eventKey string, projectID string) (*domain.EventTrigger, error) {
-//				panic("mock out the GetEventTriggerByEventKeyForProject method")
 //			},
 //			GetEventTriggerStatsFunc: func(ctx context.Context, projectID string, environmentID string) (*store.EventTriggerStats, error) {
 //				panic("mock out the GetEventTriggerStats method")
@@ -451,8 +454,8 @@ var _ APIStore = &APIStoreMock{}
 //			GetRunsByIDsFunc: func(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
 //				panic("mock out the GetRunsByIDs method")
 //			},
-//			GetStepRunByWorkflowRunAndRefFunc: func(ctx context.Context, workflowRunID string, stepRef string) (*domain.WorkflowStepRun, error) {
-//				panic("mock out the GetStepRunByWorkflowRunAndRef method")
+//			GetStepRunByPipelineRunAndRefFunc: func(ctx context.Context, pipelineRunID string, stepRef string) (*domain.PipelineStepRun, error) {
+//				panic("mock out the GetStepRunByPipelineRunAndRef method")
 //			},
 //			GetTagPolicyActionsFunc: func(ctx context.Context, projectID string, resourceType string, userID string, tags map[string]string) ([]string, error) {
 //				panic("mock out the GetTagPolicyActions method")
@@ -475,23 +478,23 @@ var _ APIStore = &APIStoreMock{}
 //			GetWorkerFunc: func(ctx context.Context, workerID string, projectID string) (*domain.Worker, error) {
 //				panic("mock out the GetWorker method")
 //			},
-//			GetWorkflowFunc: func(ctx context.Context, id string) (*domain.Workflow, error) {
-//				panic("mock out the GetWorkflow method")
+//			GetPipelineFunc: func(ctx context.Context, id string) (*domain.Pipeline, error) {
+//				panic("mock out the GetPipeline method")
 //			},
-//			GetWorkflowBySlugFunc: func(ctx context.Context, projectID string, slug string) (*domain.Workflow, error) {
-//				panic("mock out the GetWorkflowBySlug method")
+//			GetPipelineBySlugFunc: func(ctx context.Context, projectID string, slug string) (*domain.Pipeline, error) {
+//				panic("mock out the GetPipelineBySlug method")
 //			},
-//			GetWorkflowPolicyByProjectFunc: func(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error) {
-//				panic("mock out the GetWorkflowPolicyByProject method")
+//			GetPipelineDraftFunc: func(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.PipelineDraft, error) {
+//				panic("mock out the GetPipelineDraft method")
 //			},
-//			GetWorkflowRunFunc: func(ctx context.Context, id string) (*domain.WorkflowRun, error) {
-//				panic("mock out the GetWorkflowRun method")
+//			GetPipelinePolicyByProjectFunc: func(ctx context.Context, projectID string) (*domain.PipelinePolicy, error) {
+//				panic("mock out the GetPipelinePolicyByProject method")
 //			},
-//			GetWorkflowStepApprovalByStepRunIDFunc: func(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error) {
-//				panic("mock out the GetWorkflowStepApprovalByStepRunID method")
+//			GetPipelineRunFunc: func(ctx context.Context, id string) (*domain.PipelineRun, error) {
+//				panic("mock out the GetPipelineRun method")
 //			},
-//			GetWorkflowVersionByVersionIDFunc: func(ctx context.Context, workflowID string, versionID string) (*domain.WorkflowVersion, error) {
-//				panic("mock out the GetWorkflowVersionByVersionID method")
+//			GetPipelineVersionByVersionIDFunc: func(ctx context.Context, pipelineID string, versionID string) (*domain.PipelineVersion, error) {
+//				panic("mock out the GetPipelineVersionByVersionID method")
 //			},
 //			HasOrgMembershipRecordFunc: func(ctx context.Context, scope store.ProjectScope, userID string) (bool, error) {
 //				panic("mock out the HasOrgMembershipRecord method")
@@ -514,8 +517,8 @@ var _ APIStore = &APIStoreMock{}
 //			ListAPIKeysExpiringSoonFunc: func(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error) {
 //				panic("mock out the ListAPIKeysExpiringSoon method")
 //			},
-//			ListActiveWorkflowVersionsFunc: func(ctx context.Context, workflowID string) ([]store.ActiveVersion, error) {
-//				panic("mock out the ListActiveWorkflowVersions method")
+//			ListActivePipelineVersionsFunc: func(ctx context.Context, pipelineID string) ([]store.ActiveVersion, error) {
+//				panic("mock out the ListActivePipelineVersions method")
 //			},
 //			ListAuditEventsFunc: func(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error) {
 //				panic("mock out the ListAuditEvents method")
@@ -550,7 +553,7 @@ var _ APIStore = &APIStoreMock{}
 //			ListEventTriggersByKeyPrefixFunc: func(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error) {
 //				panic("mock out the ListEventTriggersByKeyPrefix method")
 //			},
-//			ListEventTriggersByProjectFunc: func(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
+//			ListEventTriggersByProjectFunc: func(ctx context.Context, projectID string, environmentID string, status string, pipelineRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 //				panic("mock out the ListEventTriggersByProject method")
 //			},
 //			ListEventsFunc: func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error) {
@@ -640,14 +643,14 @@ var _ APIStore = &APIStoreMock{}
 //			ListRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 //				panic("mock out the ListRunsByTag method")
 //			},
-//			ListStepRunsByWorkflowRunFunc: func(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
-//				panic("mock out the ListStepRunsByWorkflowRun method")
+//			ListStepRunsByPipelineRunFunc: func(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error) {
+//				panic("mock out the ListStepRunsByPipelineRun method")
 //			},
-//			ListStepsByWorkflowFunc: func(ctx context.Context, workflowID string) ([]domain.WorkflowStep, error) {
-//				panic("mock out the ListStepsByWorkflow method")
+//			ListStepsByPipelineFunc: func(ctx context.Context, pipelineID string) ([]domain.PipelineStep, error) {
+//				panic("mock out the ListStepsByPipeline method")
 //			},
-//			ListStepsByWorkflowVersionFunc: func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
-//				panic("mock out the ListStepsByWorkflowVersion method")
+//			ListStepsByPipelineVersionFunc: func(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
+//				panic("mock out the ListStepsByPipelineVersion method")
 //			},
 //			ListTagPoliciesFunc: func(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error) {
 //				panic("mock out the ListTagPolicies method")
@@ -661,29 +664,29 @@ var _ APIStore = &APIStoreMock{}
 //			ListWorkersFunc: func(ctx context.Context, projectID string, queueName string, limit int, offset int) ([]domain.Worker, error) {
 //				panic("mock out the ListWorkers method")
 //			},
-//			ListWorkflowRunLabelsFunc: func(ctx context.Context, workflowRunID string) (map[string]string, error) {
-//				panic("mock out the ListWorkflowRunLabels method")
+//			ListPipelineRunLabelsFunc: func(ctx context.Context, pipelineRunID string) (map[string]string, error) {
+//				panic("mock out the ListPipelineRunLabels method")
 //			},
-//			ListWorkflowRunsFunc: func(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-//				panic("mock out the ListWorkflowRuns method")
+//			ListPipelineRunsFunc: func(ctx context.Context, pipelineID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
+//				panic("mock out the ListPipelineRuns method")
 //			},
-//			ListWorkflowRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-//				panic("mock out the ListWorkflowRunsByProject method")
+//			ListPipelineRunsByProjectFunc: func(ctx context.Context, projectID string, status *domain.PipelineRunStatus, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
+//				panic("mock out the ListPipelineRunsByProject method")
 //			},
-//			ListWorkflowRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
-//				panic("mock out the ListWorkflowRunsByTag method")
+//			ListPipelineRunsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
+//				panic("mock out the ListPipelineRunsByTag method")
 //			},
-//			ListWorkflowStepDecisionsFunc: func(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
-//				panic("mock out the ListWorkflowStepDecisions method")
+//			ListPipelineStepDecisionsFunc: func(ctx context.Context, pipelineRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error) {
+//				panic("mock out the ListPipelineStepDecisions method")
 //			},
-//			ListWorkflowVersionsFunc: func(ctx context.Context, workflowID string, limit int) ([]domain.WorkflowVersion, error) {
-//				panic("mock out the ListWorkflowVersions method")
+//			ListPipelineVersionsFunc: func(ctx context.Context, pipelineID string, limit int) ([]domain.PipelineVersion, error) {
+//				panic("mock out the ListPipelineVersions method")
 //			},
-//			ListWorkflowsFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
-//				panic("mock out the ListWorkflows method")
+//			ListPipelinesFunc: func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
+//				panic("mock out the ListPipelines method")
 //			},
-//			ListWorkflowsByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
-//				panic("mock out the ListWorkflowsByTag method")
+//			ListPipelinesByTagFunc: func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
+//				panic("mock out the ListPipelinesByTag method")
 //			},
 //			MarkAPIKeyRotatedFunc: func(ctx context.Context, oldKeyID string, newKeyID string, graceExpiresAt time.Time) error {
 //				panic("mock out the MarkAPIKeyRotated method")
@@ -691,8 +694,8 @@ var _ APIStore = &APIStoreMock{}
 //			MarkAuditDeadletterReclaimedFunc: func(ctx context.Context, dlqID string, newEventID string) error {
 //				panic("mock out the MarkAuditDeadletterReclaimed method")
 //			},
-//			MarkJobRunsPausedByWorkflowRunFunc: func(ctx context.Context, workflowRunID string) (int64, error) {
-//				panic("mock out the MarkJobRunsPausedByWorkflowRun method")
+//			MarkJobRunsPausedByPipelineRunFunc: func(ctx context.Context, pipelineRunID string) (int64, error) {
+//				panic("mock out the MarkJobRunsPausedByPipelineRun method")
 //			},
 //			MarkRunReplayedFunc: func(ctx context.Context, originalRunID string, replayedByRunID string) error {
 //				panic("mock out the MarkRunReplayed method")
@@ -715,12 +718,6 @@ var _ APIStore = &APIStoreMock{}
 //			QueueStatsFunc: func(ctx context.Context) (*store.QueueStats, error) {
 //				panic("mock out the QueueStats method")
 //			},
-//			ReceiveEventAndCompleteStepFunc: func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
-//				panic("mock out the ReceiveEventAndCompleteStep method")
-//			},
-//			ReceiveEventAndRequeueRunFunc: func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
-//				panic("mock out the ReceiveEventAndRequeueRun method")
-//			},
 //			RemoveMemberRoleFunc: func(ctx context.Context, projectID string, userID string) error {
 //				panic("mock out the RemoveMemberRole method")
 //			},
@@ -736,7 +733,7 @@ var _ APIStore = &APIStoreMock{}
 //			ReplayWebhookDeliveryFunc: func(ctx context.Context, projectID string, id string) (*domain.WebhookDelivery, error) {
 //				panic("mock out the ReplayWebhookDelivery method")
 //			},
-//			RequeuePausedJobRunsFunc: func(ctx context.Context, workflowRunID string) (int64, error) {
+//			RequeuePausedJobRunsFunc: func(ctx context.Context, pipelineRunID string) (int64, error) {
 //				panic("mock out the RequeuePausedJobRuns method")
 //			},
 //			RescheduleRunFunc: func(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error {
@@ -778,9 +775,6 @@ var _ APIStore = &APIStoreMock{}
 //			SetAuditExportRowCapFunc: func(ctx context.Context, projectID string, rowCap int64) error {
 //				panic("mock out the SetAuditExportRowCap method")
 //			},
-//			SetEventTriggerSentByFunc: func(ctx context.Context, scope store.TenantScope, id string, sentBy string) error {
-//				panic("mock out the SetEventTriggerSentBy method")
-//			},
 //			SetProjectSuspendedFunc: func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error) {
 //				panic("mock out the SetProjectSuspended method")
 //			},
@@ -793,8 +787,8 @@ var _ APIStore = &APIStoreMock{}
 //			StreamRunsFunc: func(ctx context.Context, projectID string, from time.Time, to time.Time, fn func(*domain.JobRun) error) error {
 //				panic("mock out the StreamRuns method")
 //			},
-//			StreamWorkflowsFunc: func(ctx context.Context, projectID string, fn func(*domain.Workflow) error) error {
-//				panic("mock out the StreamWorkflows method")
+//			StreamPipelinesFunc: func(ctx context.Context, projectID string, fn func(*domain.Pipeline) error) error {
+//				panic("mock out the StreamPipelines method")
 //			},
 //			SumJobMemorySizeBytesFunc: func(ctx context.Context, jobID string) (int, error) {
 //				panic("mock out the SumJobMemorySizeBytes method")
@@ -820,7 +814,7 @@ var _ APIStore = &APIStoreMock{}
 //			UnmaskDLQRunFunc: func(ctx context.Context, scope store.TenantScope, runID string) error {
 //				panic("mock out the UnmaskDLQRun method")
 //			},
-//			UpdateCanaryDeploymentTrafficFunc: func(ctx context.Context, scope store.ProjectScope, workflowID string, trafficPct int) error {
+//			UpdateCanaryDeploymentTrafficFunc: func(ctx context.Context, scope store.ProjectScope, pipelineID string, trafficPct int) error {
 //				panic("mock out the UpdateCanaryDeploymentTraffic method")
 //			},
 //			UpdateEnvironmentFunc: func(ctx context.Context, scope store.TenantScope, env *domain.Environment) error {
@@ -828,9 +822,6 @@ var _ APIStore = &APIStoreMock{}
 //			},
 //			UpdateEventSourceFunc: func(ctx context.Context, sourceID string, projectID string, patch map[string]any) error {
 //				panic("mock out the UpdateEventSource method")
-//			},
-//			UpdateEventTriggerStatusFunc: func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
-//				panic("mock out the UpdateEventTriggerStatus method")
 //			},
 //			UpdateEventTriggerStatusFromScopedFunc: func(ctx context.Context, scope store.TenantScope, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
 //				panic("mock out the UpdateEventTriggerStatusFromScoped method")
@@ -877,11 +868,17 @@ var _ APIStore = &APIStoreMock{}
 //			UpdateWebhookDeliveryFunc: func(ctx context.Context, d *domain.WebhookDelivery) error {
 //				panic("mock out the UpdateWebhookDelivery method")
 //			},
-//			UpdateWorkflowFunc: func(ctx context.Context, w *domain.Workflow) error {
-//				panic("mock out the UpdateWorkflow method")
+//			UpdatePipelineFunc: func(ctx context.Context, w *domain.Pipeline) error {
+//				panic("mock out the UpdatePipeline method")
 //			},
-//			UpdateWorkflowStepApprovalFunc: func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
-//				panic("mock out the UpdateWorkflowStepApproval method")
+//			PublishPipelineFunc: func(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error {
+//				panic("mock out the PublishPipeline method")
+//			},
+//			PublishPipelineDraftFunc: func(ctx context.Context, draft *domain.PipelineDraft, w *domain.Pipeline, steps []domain.PipelineStep) error {
+//				panic("mock out the PublishPipelineDraft method")
+//			},
+//			SavePipelineDraftFunc: func(ctx context.Context, scope store.ProjectScope, draft *domain.PipelineDraft) error {
+//				panic("mock out the SavePipelineDraft method")
 //			},
 //			UpsertDebouncePendingFunc: func(ctx context.Context, d *domain.DebouncePending) error {
 //				panic("mock out the UpsertDebouncePending method")
@@ -898,8 +895,8 @@ var _ APIStore = &APIStoreMock{}
 //			UpsertRunStateFunc: func(ctx context.Context, s *domain.RunState) error {
 //				panic("mock out the UpsertRunState method")
 //			},
-//			UpsertWorkflowPolicyFunc: func(ctx context.Context, p *domain.WorkflowPolicy) error {
-//				panic("mock out the UpsertWorkflowPolicy method")
+//			UpsertPipelinePolicyFunc: func(ctx context.Context, p *domain.PipelinePolicy) error {
+//				panic("mock out the UpsertPipelinePolicy method")
 //			},
 //			UserHasProjectAccessFunc: func(ctx context.Context, userID string, projectID string) (bool, error) {
 //				panic("mock out the UserHasProjectAccess method")
@@ -944,9 +941,6 @@ type APIStoreMock struct {
 	// AssignMemberRoleFunc mocks the AssignMemberRole method.
 	AssignMemberRoleFunc func(ctx context.Context, m *domain.ProjectMemberRole) error
 
-	// BatchReceiveEventTriggersFunc mocks the BatchReceiveEventTriggers method.
-	BatchReceiveEventTriggersFunc func(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error)
-
 	// BatchUpdateJobsEnabledFunc mocks the BatchUpdateJobsEnabled method.
 	BatchUpdateJobsEnabledFunc func(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error)
 
@@ -955,17 +949,15 @@ type APIStoreMock struct {
 	// BulkCancelRunsFunc mocks the BulkCancelRuns method.
 	BulkCancelRunsScopedFunc func(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
 
-	// BulkCancelWorkflowRunsFunc mocks the BulkCancelWorkflowRuns method.
+	// BulkCancelPipelineRunsFunc mocks the BulkCancelPipelineRuns method.
 
 	// BulkReplayDeadLetterRunsFunc mocks the BulkReplayDeadLetterRuns method.
 	BulkReplayDeadLetterRunsFunc func(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error)
 
 	// CancelChildRunsByParentIDsFunc mocks the CancelChildRunsByParentIDs method.
 
-	// CancelEventTriggersByWorkflowRunFunc mocks the CancelEventTriggersByWorkflowRun method.
-	CancelEventTriggersByWorkflowRunScopedFunc func(ctx context.Context, scope store.TenantScope, workflowRunID string) (int64, error)
-
-	// CancelJobRunsByWorkflowRunFunc mocks the CancelJobRunsByWorkflowRun method.
+	// CancelEventTriggersByPipelineRunFunc mocks the CancelEventTriggersByPipelineRun method.
+	// CancelJobRunsByPipelineRunFunc mocks the CancelJobRunsByPipelineRun method.
 
 	// CancelNonTerminalStepRunsFunc mocks the CancelNonTerminalStepRuns method.
 
@@ -973,7 +965,7 @@ type APIStoreMock struct {
 	CleanupExpiredDeviceCodesFunc func(ctx context.Context) (int64, error)
 
 	// CompleteCanaryDeploymentFunc mocks the CompleteCanaryDeployment method.
-	CompleteCanaryDeploymentFunc func(ctx context.Context, scope store.ProjectScope, workflowID string, status string) error
+	CompleteCanaryDeploymentFunc func(ctx context.Context, scope store.ProjectScope, pipelineID string, status string) error
 
 	// CompleteIdempotencyKeyFunc mocks the CompleteIdempotencyKey method.
 	CompleteIdempotencyKeyFunc func(ctx context.Context, scope store.ProjectScope, key string, responseStatus int, responseHeaders http.Header, responseBody []byte) error
@@ -981,8 +973,8 @@ type APIStoreMock struct {
 	// CountActiveEventTriggersByProjectFunc mocks the CountActiveEventTriggersByProject method.
 	CountActiveEventTriggersByProjectFunc func(ctx context.Context, projectID string) (int, error)
 
-	// CountActiveWorkflowRunsByVersionFunc mocks the CountActiveWorkflowRunsByVersion method.
-	CountActiveWorkflowRunsByVersionFunc func(ctx context.Context, workflowID string, versionID string) (int, error)
+	// CountActivePipelineRunsByVersionFunc mocks the CountActivePipelineRunsByVersion method.
+	CountActivePipelineRunsByVersionFunc func(ctx context.Context, pipelineID string, versionID string) (int, error)
 
 	// CountAuditEventsDeadletterFunc mocks the CountAuditEventsDeadletter method.
 	CountAuditEventsDeadletterFunc func(ctx context.Context) (int64, error)
@@ -1017,8 +1009,8 @@ type APIStoreMock struct {
 	// CountRunIterationsFunc mocks the CountRunIterations method.
 	CountRunIterationsFunc func(ctx context.Context, runID string) (int, error)
 
-	// CountRunningWorkflowRunsFunc mocks the CountRunningWorkflowRuns method.
-	CountRunningWorkflowRunsFunc func(ctx context.Context, workflowID string) (int, error)
+	// CountRunningPipelineRunsFunc mocks the CountRunningPipelineRuns method.
+	CountRunningPipelineRunsFunc func(ctx context.Context, pipelineID string) (int, error)
 
 	// CountRunsForJobSinceFunc mocks the CountRunsForJobSince method.
 	CountRunsForJobSinceFunc func(ctx context.Context, jobID string, since time.Time) (int, error)
@@ -1110,17 +1102,14 @@ type APIStoreMock struct {
 	// CreateWebhookSubscriptionFunc mocks the CreateWebhookSubscription method.
 	CreateWebhookSubscriptionFunc func(ctx context.Context, sub *domain.WebhookSubscription) error
 
-	// CreateWorkflowFunc mocks the CreateWorkflow method.
-	CreateWorkflowFunc func(ctx context.Context, w *domain.Workflow) error
+	// CreatePipelineFunc mocks the CreatePipeline method.
+	CreatePipelineFunc func(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error
 
-	// CreateWorkflowRunLabelsFunc mocks the CreateWorkflowRunLabels method.
-	CreateWorkflowRunLabelsFunc func(ctx context.Context, workflowRunID string, labels map[string]string) error
+	// CheckPipelineLoopFunc mocks the CheckPipelineLoop method.
+	CheckPipelineLoopFunc func(ctx context.Context, scope store.ProjectScope, pipelineID string, steps []domain.PipelineStep) error
 
-	// CreateWorkflowStepFunc mocks the CreateWorkflowStep method.
-	CreateWorkflowStepFunc func(ctx context.Context, step *domain.WorkflowStep) error
-
-	// CreateWorkflowVersionSnapshotFunc mocks the CreateWorkflowVersionSnapshot method.
-	CreateWorkflowVersionSnapshotFunc func(ctx context.Context, workflowID string, version int) error
+	// CreatePipelineRunLabelsFunc mocks the CreatePipelineRunLabels method.
+	CreatePipelineRunLabelsFunc func(ctx context.Context, pipelineRunID string, labels map[string]string) error
 
 	// DeleteAuditEventDeadletterFunc mocks the DeleteAuditEventDeadletter method.
 	DeleteAuditEventDeadletterFunc func(ctx context.Context, id string, projectID string) error
@@ -1176,17 +1165,17 @@ type APIStoreMock struct {
 	// DeleteRunStateFunc mocks the DeleteRunState method.
 	DeleteRunStateFunc func(ctx context.Context, runID string, key string) error
 
-	// DeleteStepsByWorkflowFunc mocks the DeleteStepsByWorkflow method.
-	DeleteStepsByWorkflowFunc func(ctx context.Context, workflowID string) error
-
 	// DeleteTagPolicyFunc mocks the DeleteTagPolicy method.
 	DeleteTagPolicyFunc func(ctx context.Context, projectID string, id string) (string, string, error)
 
 	// DeleteWebhookSubscriptionFunc mocks the DeleteWebhookSubscription method.
 	DeleteWebhookSubscriptionFunc func(ctx context.Context, scope store.ProjectScope, id string) error
 
-	// DeleteWorkflowFunc mocks the DeleteWorkflow method.
-	DeleteWorkflowFunc func(ctx context.Context, id string) error
+	// DeletePipelineFunc mocks the DeletePipeline method.
+	DeletePipelineFunc func(ctx context.Context, id string) error
+
+	// DeletePipelineDraftFunc mocks the DeletePipelineDraft method.
+	DeletePipelineDraftFunc func(ctx context.Context, scope store.ProjectScope, pipelineID string) error
 
 	// DrainBatchBufferFunc mocks the DrainBatchBuffer method.
 	DrainBatchBufferFunc func(ctx context.Context, jobID string, batchKey string, limit int) ([]domain.BatchBufferItem, error)
@@ -1210,7 +1199,7 @@ type APIStoreMock struct {
 	GetAPIKeyByIDFunc func(ctx context.Context, scope store.ProjectScope, id string) (*domain.APIKey, error)
 
 	// GetActiveCanaryDeploymentFunc mocks the GetActiveCanaryDeployment method.
-	GetActiveCanaryDeploymentFunc func(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error)
+	GetActiveCanaryDeploymentFunc func(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error)
 
 	// GetApprovalStatsFunc mocks the GetApprovalStats method.
 	GetApprovalStatsFunc func(ctx context.Context, projectID string, from time.Time, to time.Time) (*store.ApprovalStats, error)
@@ -1260,11 +1249,23 @@ type APIStoreMock struct {
 	// GetEventSubscriptionFunc mocks the GetEventSubscription method.
 	GetEventSubscriptionFunc func(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error)
 
+	// ListWaitsOfKeyScopedFunc mocks the ListWaitsOfKeyScoped method.
+	ListWaitsOfKeyScopedFunc func(ctx context.Context, scope store.TenantScope, eventKey string, triggerID string, limit int) ([]domain.EventTrigger, error)
+
+	// LockRunOfEventWaitFunc mocks the LockRunOfEventWait method.
+	LockRunOfEventWaitFunc func(ctx context.Context, triggerID string) error
+
+	// SendKeyEventFunc mocks the SendKeyEvent method.
+	SendKeyEventFunc func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
+
+	// SendPrefixEventsFunc mocks the SendPrefixEvents method.
+	SendPrefixEventsFunc func(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error)
+
+	// AddressEventFunc mocks the AddressEvent method.
+	AddressEventFunc func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
+
 	// GetEventTriggerByEventKeyFunc mocks the GetEventTriggerByEventKey method.
 	GetEventTriggerByEventKeyFunc func(ctx context.Context, eventKey string) (*domain.EventTrigger, error)
-
-	// GetEventTriggerByEventKeyForProjectFunc mocks the GetEventTriggerByEventKeyForProject method.
-	GetEventTriggerByEventKeyForProjectFunc func(ctx context.Context, eventKey string, projectID string) (*domain.EventTrigger, error)
 
 	// GetEventTriggerStatsFunc mocks the GetEventTriggerStats method.
 	GetEventTriggerStatsFunc func(ctx context.Context, projectID string, environmentID string) (*store.EventTriggerStats, error)
@@ -1353,8 +1354,8 @@ type APIStoreMock struct {
 	// GetRunsByIDsFunc mocks the GetRunsByIDs method.
 	GetRunsByIDsFunc func(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 
-	// GetStepRunByWorkflowRunAndRefFunc mocks the GetStepRunByWorkflowRunAndRef method.
-	GetStepRunByWorkflowRunAndRefFunc func(ctx context.Context, workflowRunID string, stepRef string) (*domain.WorkflowStepRun, error)
+	// GetStepRunByPipelineRunAndRefFunc mocks the GetStepRunByPipelineRunAndRef method.
+	GetStepRunByPipelineRunAndRefFunc func(ctx context.Context, pipelineRunID string, stepRef string) (*domain.PipelineStepRun, error)
 
 	// GetTagPolicyActionsFunc mocks the GetTagPolicyActions method.
 	GetTagPolicyActionsFunc func(ctx context.Context, projectID string, resourceType string, userID string, tags map[string]string) ([]string, error)
@@ -1377,23 +1378,23 @@ type APIStoreMock struct {
 	// GetWorkerFunc mocks the GetWorker method.
 	GetWorkerFunc func(ctx context.Context, workerID string, projectID string) (*domain.Worker, error)
 
-	// GetWorkflowFunc mocks the GetWorkflow method.
-	GetWorkflowFunc func(ctx context.Context, id string) (*domain.Workflow, error)
+	// GetPipelineFunc mocks the GetPipeline method.
+	GetPipelineFunc func(ctx context.Context, id string) (*domain.Pipeline, error)
 
-	// GetWorkflowBySlugFunc mocks the GetWorkflowBySlug method.
-	GetWorkflowBySlugFunc func(ctx context.Context, projectID string, slug string) (*domain.Workflow, error)
+	// GetPipelineBySlugFunc mocks the GetPipelineBySlug method.
+	GetPipelineBySlugFunc func(ctx context.Context, projectID string, slug string) (*domain.Pipeline, error)
 
-	// GetWorkflowPolicyByProjectFunc mocks the GetWorkflowPolicyByProject method.
-	GetWorkflowPolicyByProjectFunc func(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error)
+	// GetPipelineDraftFunc mocks the GetPipelineDraft method.
+	GetPipelineDraftFunc func(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.PipelineDraft, error)
 
-	// GetWorkflowRunFunc mocks the GetWorkflowRun method.
-	GetWorkflowRunFunc func(ctx context.Context, id string) (*domain.WorkflowRun, error)
+	// GetPipelinePolicyByProjectFunc mocks the GetPipelinePolicyByProject method.
+	GetPipelinePolicyByProjectFunc func(ctx context.Context, projectID string) (*domain.PipelinePolicy, error)
 
-	// GetWorkflowStepApprovalByStepRunIDFunc mocks the GetWorkflowStepApprovalByStepRunID method.
-	GetWorkflowStepApprovalByStepRunIDFunc func(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error)
+	// GetPipelineRunFunc mocks the GetPipelineRun method.
+	GetPipelineRunFunc func(ctx context.Context, id string) (*domain.PipelineRun, error)
 
-	// GetWorkflowVersionByVersionIDFunc mocks the GetWorkflowVersionByVersionID method.
-	GetWorkflowVersionByVersionIDFunc func(ctx context.Context, workflowID string, versionID string) (*domain.WorkflowVersion, error)
+	// GetPipelineVersionByVersionIDFunc mocks the GetPipelineVersionByVersionID method.
+	GetPipelineVersionByVersionIDFunc func(ctx context.Context, pipelineID string, versionID string) (*domain.PipelineVersion, error)
 
 	// HasOrgMembershipRecordFunc mocks the HasOrgMembershipRecord method.
 	HasOrgMembershipRecordFunc func(ctx context.Context, scope store.ProjectScope, userID string) (bool, error)
@@ -1416,8 +1417,8 @@ type APIStoreMock struct {
 	// ListAPIKeysExpiringSoonFunc mocks the ListAPIKeysExpiringSoon method.
 	ListAPIKeysExpiringSoonFunc func(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
 
-	// ListActiveWorkflowVersionsFunc mocks the ListActiveWorkflowVersions method.
-	ListActiveWorkflowVersionsFunc func(ctx context.Context, workflowID string) ([]store.ActiveVersion, error)
+	// ListActivePipelineVersionsFunc mocks the ListActivePipelineVersions method.
+	ListActivePipelineVersionsFunc func(ctx context.Context, pipelineID string) ([]store.ActiveVersion, error)
 
 	// ListAuditEventsFunc mocks the ListAuditEvents method.
 	ListAuditEventsFunc func(ctx context.Context, projectID string, actorID string, resourceType string, resourceID string, limit int, cursor *domain.PageCursor, from *time.Time, to *time.Time, ascending bool) ([]domain.AuditEvent, error)
@@ -1453,7 +1454,7 @@ type APIStoreMock struct {
 	ListEventTriggersByKeyPrefixFunc func(ctx context.Context, prefix string, projectID string) ([]domain.EventTrigger, error)
 
 	// ListEventTriggersByProjectFunc mocks the ListEventTriggersByProject method.
-	ListEventTriggersByProjectFunc func(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
+	ListEventTriggersByProjectFunc func(ctx context.Context, projectID string, environmentID string, status string, pipelineRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 
 	// ListEventsFunc mocks the ListEvents method.
 	ListEventsFunc func(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
@@ -1542,14 +1543,14 @@ type APIStoreMock struct {
 	// ListRunsByTagFunc mocks the ListRunsByTag method.
 	ListRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 
-	// ListStepRunsByWorkflowRunFunc mocks the ListStepRunsByWorkflowRun method.
-	ListStepRunsByWorkflowRunFunc func(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error)
+	// ListStepRunsByPipelineRunFunc mocks the ListStepRunsByPipelineRun method.
+	ListStepRunsByPipelineRunFunc func(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error)
 
-	// ListStepsByWorkflowFunc mocks the ListStepsByWorkflow method.
-	ListStepsByWorkflowFunc func(ctx context.Context, workflowID string) ([]domain.WorkflowStep, error)
+	// ListStepsByPipelineFunc mocks the ListStepsByPipeline method.
+	ListStepsByPipelineFunc func(ctx context.Context, pipelineID string) ([]domain.PipelineStep, error)
 
-	// ListStepsByWorkflowVersionFunc mocks the ListStepsByWorkflowVersion method.
-	ListStepsByWorkflowVersionFunc func(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error)
+	// ListStepsByPipelineVersionFunc mocks the ListStepsByPipelineVersion method.
+	ListStepsByPipelineVersionFunc func(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
 
 	// ListTagPoliciesFunc mocks the ListTagPolicies method.
 	ListTagPoliciesFunc func(ctx context.Context, projectID string, resourceType string, userID string, limit int, cursor *domain.PageCursor) ([]domain.TagPolicy, error)
@@ -1563,29 +1564,29 @@ type APIStoreMock struct {
 	// ListWorkersFunc mocks the ListWorkers method.
 	ListWorkersFunc func(ctx context.Context, projectID string, queueName string, limit int, offset int) ([]domain.Worker, error)
 
-	// ListWorkflowRunLabelsFunc mocks the ListWorkflowRunLabels method.
-	ListWorkflowRunLabelsFunc func(ctx context.Context, workflowRunID string) (map[string]string, error)
+	// ListPipelineRunLabelsFunc mocks the ListPipelineRunLabels method.
+	ListPipelineRunLabelsFunc func(ctx context.Context, pipelineRunID string) (map[string]string, error)
 
-	// ListWorkflowRunsFunc mocks the ListWorkflowRuns method.
-	ListWorkflowRunsFunc func(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	// ListPipelineRunsFunc mocks the ListPipelineRuns method.
+	ListPipelineRunsFunc func(ctx context.Context, pipelineID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error)
 
-	// ListWorkflowRunsByProjectFunc mocks the ListWorkflowRunsByProject method.
-	ListWorkflowRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	// ListPipelineRunsByProjectFunc mocks the ListPipelineRunsByProject method.
+	ListPipelineRunsByProjectFunc func(ctx context.Context, projectID string, status *domain.PipelineRunStatus, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error)
 
-	// ListWorkflowRunsByTagFunc mocks the ListWorkflowRunsByTag method.
-	ListWorkflowRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error)
+	// ListPipelineRunsByTagFunc mocks the ListPipelineRunsByTag method.
+	ListPipelineRunsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error)
 
-	// ListWorkflowStepDecisionsFunc mocks the ListWorkflowStepDecisions method.
-	ListWorkflowStepDecisionsFunc func(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error)
+	// ListPipelineStepDecisionsFunc mocks the ListPipelineStepDecisions method.
+	ListPipelineStepDecisionsFunc func(ctx context.Context, pipelineRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error)
 
-	// ListWorkflowVersionsFunc mocks the ListWorkflowVersions method.
-	ListWorkflowVersionsFunc func(ctx context.Context, workflowID string, limit int) ([]domain.WorkflowVersion, error)
+	// ListPipelineVersionsFunc mocks the ListPipelineVersions method.
+	ListPipelineVersionsFunc func(ctx context.Context, pipelineID string, limit int) ([]domain.PipelineVersion, error)
 
-	// ListWorkflowsFunc mocks the ListWorkflows method.
-	ListWorkflowsFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	// ListPipelinesFunc mocks the ListPipelines method.
+	ListPipelinesFunc func(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error)
 
-	// ListWorkflowsByTagFunc mocks the ListWorkflowsByTag method.
-	ListWorkflowsByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error)
+	// ListPipelinesByTagFunc mocks the ListPipelinesByTag method.
+	ListPipelinesByTagFunc func(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error)
 
 	// MarkAPIKeyRotatedFunc mocks the MarkAPIKeyRotated method.
 	MarkAPIKeyRotatedFunc func(ctx context.Context, oldKeyID string, newKeyID string, graceExpiresAt time.Time) error
@@ -1593,8 +1594,8 @@ type APIStoreMock struct {
 	// MarkAuditDeadletterReclaimedFunc mocks the MarkAuditDeadletterReclaimed method.
 	MarkAuditDeadletterReclaimedFunc func(ctx context.Context, dlqID string, newEventID string) error
 
-	// MarkJobRunsPausedByWorkflowRunFunc mocks the MarkJobRunsPausedByWorkflowRun method.
-	MarkJobRunsPausedByWorkflowRunFunc func(ctx context.Context, workflowRunID string) (int64, error)
+	// MarkJobRunsPausedByPipelineRunFunc mocks the MarkJobRunsPausedByPipelineRun method.
+	MarkJobRunsPausedByPipelineRunFunc func(ctx context.Context, pipelineRunID string) (int64, error)
 
 	// MarkRunReplayedFunc mocks the MarkRunReplayed method.
 	MarkRunReplayedFunc func(ctx context.Context, originalRunID string, replayedByRunID string) error
@@ -1617,12 +1618,6 @@ type APIStoreMock struct {
 	// QueueStatsFunc mocks the QueueStats method.
 	QueueStatsFunc func(ctx context.Context) (*store.QueueStats, error)
 
-	// ReceiveEventAndCompleteStepFunc mocks the ReceiveEventAndCompleteStep method.
-	ReceiveEventAndCompleteStepFunc func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error
-
-	// ReceiveEventAndRequeueRunFunc mocks the ReceiveEventAndRequeueRun method.
-	ReceiveEventAndRequeueRunFunc func(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error
-
 	// RemoveMemberRoleFunc mocks the RemoveMemberRole method.
 	RemoveMemberRoleFunc func(ctx context.Context, projectID string, userID string) error
 
@@ -1639,7 +1634,7 @@ type APIStoreMock struct {
 	ReplayWebhookDeliveryFunc func(ctx context.Context, projectID string, id string) (*domain.WebhookDelivery, error)
 
 	// RequeuePausedJobRunsFunc mocks the RequeuePausedJobRuns method.
-	RequeuePausedJobRunsFunc func(ctx context.Context, workflowRunID string) (int64, error)
+	RequeuePausedJobRunsFunc func(ctx context.Context, pipelineRunID string) (int64, error)
 
 	// RescheduleRunFunc mocks the RescheduleRun method.
 	RescheduleRunFunc func(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
@@ -1680,9 +1675,6 @@ type APIStoreMock struct {
 	// SetAuditExportRowCapFunc mocks the SetAuditExportRowCap method.
 	SetAuditExportRowCapFunc func(ctx context.Context, projectID string, rowCap int64) error
 
-	// SetEventTriggerSentByFunc mocks the SetEventTriggerSentBy method.
-	SetEventTriggerSentByFunc func(ctx context.Context, scope store.TenantScope, id string, sentBy string) error
-
 	// SetProjectSuspendedFunc mocks the SetProjectSuspended method.
 	SetProjectSuspendedFunc func(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error)
 
@@ -1695,8 +1687,8 @@ type APIStoreMock struct {
 	// StreamRunsFunc mocks the StreamRuns method.
 	StreamRunsFunc func(ctx context.Context, projectID string, from time.Time, to time.Time, fn func(*domain.JobRun) error) error
 
-	// StreamWorkflowsFunc mocks the StreamWorkflows method.
-	StreamWorkflowsFunc func(ctx context.Context, projectID string, fn func(*domain.Workflow) error) error
+	// StreamPipelinesFunc mocks the StreamPipelines method.
+	StreamPipelinesFunc func(ctx context.Context, projectID string, fn func(*domain.Pipeline) error) error
 
 	// SumJobMemorySizeBytesFunc mocks the SumJobMemorySizeBytes method.
 	SumJobMemorySizeBytesFunc func(ctx context.Context, jobID string) (int, error)
@@ -1723,16 +1715,13 @@ type APIStoreMock struct {
 	UnmaskDLQRunFunc func(ctx context.Context, scope store.TenantScope, runID string) error
 
 	// UpdateCanaryDeploymentTrafficFunc mocks the UpdateCanaryDeploymentTraffic method.
-	UpdateCanaryDeploymentTrafficFunc func(ctx context.Context, scope store.ProjectScope, workflowID string, trafficPct int) error
+	UpdateCanaryDeploymentTrafficFunc func(ctx context.Context, scope store.ProjectScope, pipelineID string, trafficPct int) error
 
 	// UpdateEnvironmentFunc mocks the UpdateEnvironment method.
 	UpdateEnvironmentFunc func(ctx context.Context, scope store.TenantScope, env *domain.Environment) error
 
 	// UpdateEventSourceFunc mocks the UpdateEventSource method.
 	UpdateEventSourceFunc func(ctx context.Context, sourceID string, projectID string, patch map[string]any) error
-
-	// UpdateEventTriggerStatusFunc mocks the UpdateEventTriggerStatus method.
-	UpdateEventTriggerStatusFunc func(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 
 	// UpdateEventTriggerStatusFromFunc mocks the UpdateEventTriggerStatusFrom method.
 	UpdateEventTriggerStatusFromScopedFunc func(ctx context.Context, scope store.TenantScope, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
@@ -1781,13 +1770,19 @@ type APIStoreMock struct {
 	// UpdateWebhookDeliveryFunc mocks the UpdateWebhookDelivery method.
 	UpdateWebhookDeliveryFunc func(ctx context.Context, d *domain.WebhookDelivery) error
 
-	// UpdateWorkflowFunc mocks the UpdateWorkflow method.
-	UpdateWorkflowFunc func(ctx context.Context, w *domain.Workflow) error
+	// UpdatePipelineFunc mocks the UpdatePipeline method.
+	UpdatePipelineFunc func(ctx context.Context, w *domain.Pipeline) error
 
-	// UpdateWorkflowRunStatusFunc mocks the UpdateWorkflowRunStatus method.
+	// PublishPipelineFunc mocks the PublishPipeline method.
+	PublishPipelineFunc func(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error
 
-	// UpdateWorkflowStepApprovalFunc mocks the UpdateWorkflowStepApproval method.
-	UpdateWorkflowStepApprovalFunc func(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error
+	// PublishPipelineDraftFunc mocks the PublishPipelineDraft method.
+	PublishPipelineDraftFunc func(ctx context.Context, draft *domain.PipelineDraft, w *domain.Pipeline, steps []domain.PipelineStep) error
+
+	// SavePipelineDraftFunc mocks the SavePipelineDraft method.
+	SavePipelineDraftFunc func(ctx context.Context, scope store.ProjectScope, draft *domain.PipelineDraft) error
+
+	// UpdatePipelineRunStatusFunc mocks the UpdatePipelineRunStatus method.
 
 	// UpsertDebouncePendingFunc mocks the UpsertDebouncePending method.
 	UpsertDebouncePendingFunc func(ctx context.Context, d *domain.DebouncePending) error
@@ -1804,8 +1799,8 @@ type APIStoreMock struct {
 	// UpsertRunStateFunc mocks the UpsertRunState method.
 	UpsertRunStateFunc func(ctx context.Context, s *domain.RunState) error
 
-	// UpsertWorkflowPolicyFunc mocks the UpsertWorkflowPolicy method.
-	UpsertWorkflowPolicyFunc func(ctx context.Context, p *domain.WorkflowPolicy) error
+	// UpsertPipelinePolicyFunc mocks the UpsertPipelinePolicy method.
+	UpsertPipelinePolicyFunc func(ctx context.Context, p *domain.PipelinePolicy) error
 
 	// UserHasProjectAccessFunc mocks the UserHasProjectAccess method.
 	UserHasProjectAccessFunc func(ctx context.Context, userID string, projectID string) (bool, error)
@@ -1823,13 +1818,13 @@ type APIStoreMock struct {
 
 	CancelChildRunsByParentIDsScopedFunc func(ctx context.Context, scope store.ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
 
-	CancelJobRunsByWorkflowRunScopedFunc func(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
+	CancelJobRunsByPipelineRunScopedFunc func(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 
-	CancelNonTerminalStepRunsScopedFunc func(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error)
+	CancelNonTerminalStepRunsScopedFunc func(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (store.CanceledSteps, error)
 
 	UpdateStepRunStatusScopedFunc func(ctx context.Context, scope store.ProjectScope, id string, status domain.StepRunStatus, fields map[string]any) error
 
-	UpdateWorkflowRunStatusScopedFunc func(ctx context.Context, scope store.ProjectScope, id string, from domain.WorkflowRunStatus, to domain.WorkflowRunStatus, fields map[string]any) error
+	UpdatePipelineRunStatusScopedFunc func(ctx context.Context, scope store.ProjectScope, id string, from domain.PipelineRunStatus, to domain.PipelineRunStatus, fields map[string]any) error
 
 	// calls tracks calls to the methods.
 	calls struct {
@@ -1927,21 +1922,6 @@ type APIStoreMock struct {
 			// M is the m argument value.
 			M *domain.ProjectMemberRole
 		}
-		// BatchReceiveEventTriggers holds details about calls to the BatchReceiveEventTriggers method.
-		BatchReceiveEventTriggers []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// TriggerIDs is the triggerIDs argument value.
-			TriggerIDs []string
-			// Payload is the payload argument value.
-			Payload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt time.Time
-			// SentBy is the sentBy argument value.
-			SentBy string
-		}
 		// BatchUpdateJobsEnabled holds details about calls to the BatchUpdateJobsEnabled method.
 		BatchUpdateJobsEnabled []struct {
 			// Ctx is the ctx argument value.
@@ -1977,15 +1957,6 @@ type APIStoreMock struct {
 			// Limit is the limit argument value.
 			Limit int
 		}
-		// CancelEventTriggersByWorkflowRunScoped holds details about calls to the CancelEventTriggersByWorkflowRunScoped method.
-		CancelEventTriggersByWorkflowRunScoped []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
-		}
 		// CleanupExpiredDeviceCodes holds details about calls to the CleanupExpiredDeviceCodes method.
 		CleanupExpiredDeviceCodes []struct {
 			// Ctx is the ctx argument value.
@@ -1997,8 +1968,8 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// Scope is the scope argument value.
 			Scope store.ProjectScope
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// Status is the status argument value.
 			Status string
 		}
@@ -2024,12 +1995,12 @@ type APIStoreMock struct {
 			// ProjectID is the projectID argument value.
 			ProjectID string
 		}
-		// CountActiveWorkflowRunsByVersion holds details about calls to the CountActiveWorkflowRunsByVersion method.
-		CountActiveWorkflowRunsByVersion []struct {
+		// CountActivePipelineRunsByVersion holds details about calls to the CountActivePipelineRunsByVersion method.
+		CountActivePipelineRunsByVersion []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// VersionID is the versionID argument value.
 			VersionID string
 		}
@@ -2112,12 +2083,12 @@ type APIStoreMock struct {
 			// RunID is the runID argument value.
 			RunID string
 		}
-		// CountRunningWorkflowRuns holds details about calls to the CountRunningWorkflowRuns method.
-		CountRunningWorkflowRuns []struct {
+		// CountRunningPipelineRuns holds details about calls to the CountRunningPipelineRuns method.
+		CountRunningPipelineRuns []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 		}
 		// CountRunsForJobSince holds details about calls to the CountRunsForJobSince method.
 		CountRunsForJobSince []struct {
@@ -2351,37 +2322,34 @@ type APIStoreMock struct {
 			// Sub is the sub argument value.
 			Sub *domain.WebhookSubscription
 		}
-		// CreateWorkflow holds details about calls to the CreateWorkflow method.
-		CreateWorkflow []struct {
+		// CreatePipeline holds details about calls to the CreatePipeline method.
+		CreatePipeline []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// W is the w argument value.
-			W *domain.Workflow
+			W *domain.Pipeline
+			// Steps is the steps argument value.
+			Steps []domain.PipelineStep
 		}
-		// CreateWorkflowRunLabels holds details about calls to the CreateWorkflowRunLabels method.
-		CreateWorkflowRunLabels []struct {
+		// CheckPipelineLoop holds details about calls to the CheckPipelineLoop method.
+		CheckPipelineLoop []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
+			// Steps is the steps argument value.
+			Steps []domain.PipelineStep
+		}
+		// CreatePipelineRunLabels holds details about calls to the CreatePipelineRunLabels method.
+		CreatePipelineRunLabels []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 			// Labels is the labels argument value.
 			Labels map[string]string
-		}
-		// CreateWorkflowStep holds details about calls to the CreateWorkflowStep method.
-		CreateWorkflowStep []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Step is the step argument value.
-			Step *domain.WorkflowStep
-		}
-		// CreateWorkflowVersionSnapshot holds details about calls to the CreateWorkflowVersionSnapshot method.
-		CreateWorkflowVersionSnapshot []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
-			// Version is the version argument value.
-			Version int
 		}
 		// DeleteAuditEventDeadletter holds details about calls to the DeleteAuditEventDeadletter method.
 		DeleteAuditEventDeadletter []struct {
@@ -2545,13 +2513,6 @@ type APIStoreMock struct {
 			// Key is the key argument value.
 			Key string
 		}
-		// DeleteStepsByWorkflow holds details about calls to the DeleteStepsByWorkflow method.
-		DeleteStepsByWorkflow []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
-		}
 		// DeleteTagPolicy holds details about calls to the DeleteTagPolicy method.
 		DeleteTagPolicy []struct {
 			// Ctx is the ctx argument value.
@@ -2570,12 +2531,21 @@ type APIStoreMock struct {
 			// ID is the id argument value.
 			ID string
 		}
-		// DeleteWorkflow holds details about calls to the DeleteWorkflow method.
-		DeleteWorkflow []struct {
+		// DeletePipeline holds details about calls to the DeletePipeline method.
+		DeletePipeline []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ID is the id argument value.
 			ID string
+		}
+		// DeletePipelineDraft holds details about calls to the DeletePipelineDraft method.
+		DeletePipelineDraft []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 		}
 		// DrainBatchBuffer holds details about calls to the DrainBatchBuffer method.
 		DrainBatchBuffer []struct {
@@ -2650,8 +2620,8 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// Scope is the scope argument value.
 			Scope store.ProjectScope
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 		}
 		// GetApprovalStats holds details about calls to the GetApprovalStats method.
 		GetApprovalStats []struct {
@@ -2799,21 +2769,61 @@ type APIStoreMock struct {
 			// SubID is the subID argument value.
 			SubID string
 		}
+		// ListWaitsOfKeyScoped holds details about calls to the ListWaitsOfKeyScoped method.
+		ListWaitsOfKeyScoped []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.TenantScope
+			// EventKey is the eventKey argument value.
+			EventKey string
+			// TriggerID is the triggerID argument value.
+			TriggerID string
+			// Limit is the limit argument value.
+			Limit int
+		}
+		// LockRunOfEventWait holds details about calls to the LockRunOfEventWait method.
+		LockRunOfEventWait []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// TriggerID is the triggerID argument value.
+			TriggerID string
+		}
+		// SendKeyEvent holds details about calls to the SendKeyEvent method.
+		SendKeyEvent []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Event is the event argument value.
+			Event *domain.KeyEvent
+		}
+		// SendPrefixEvents holds details about calls to the SendPrefixEvents method.
+		SendPrefixEvents []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Prefix is the prefix argument value.
+			Prefix string
+			// Event is the event argument value.
+			Event *domain.KeyEvent
+		}
+		// AddressEvent holds details about calls to the AddressEvent method.
+		AddressEvent []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Event is the event argument value.
+			Event *domain.KeyEvent
+		}
 		// GetEventTriggerByEventKey holds details about calls to the GetEventTriggerByEventKey method.
 		GetEventTriggerByEventKey []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// EventKey is the eventKey argument value.
 			EventKey string
-		}
-		// GetEventTriggerByEventKeyForProject holds details about calls to the GetEventTriggerByEventKeyForProject method.
-		GetEventTriggerByEventKeyForProject []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// EventKey is the eventKey argument value.
-			EventKey string
-			// ProjectID is the projectID argument value.
-			ProjectID string
 		}
 		// GetEventTriggerStats holds details about calls to the GetEventTriggerStats method.
 		GetEventTriggerStats []struct {
@@ -3064,12 +3074,12 @@ type APIStoreMock struct {
 			// Ids is the ids argument value.
 			Ids []string
 		}
-		// GetStepRunByWorkflowRunAndRef holds details about calls to the GetStepRunByWorkflowRunAndRef method.
-		GetStepRunByWorkflowRunAndRef []struct {
+		// GetStepRunByPipelineRunAndRef holds details about calls to the GetStepRunByPipelineRunAndRef method.
+		GetStepRunByPipelineRunAndRef []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 			// StepRef is the stepRef argument value.
 			StepRef string
 		}
@@ -3140,15 +3150,15 @@ type APIStoreMock struct {
 			// ProjectID is the projectID argument value.
 			ProjectID string
 		}
-		// GetWorkflow holds details about calls to the GetWorkflow method.
-		GetWorkflow []struct {
+		// GetPipeline holds details about calls to the GetPipeline method.
+		GetPipeline []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ID is the id argument value.
 			ID string
 		}
-		// GetWorkflowBySlug holds details about calls to the GetWorkflowBySlug method.
-		GetWorkflowBySlug []struct {
+		// GetPipelineBySlug holds details about calls to the GetPipelineBySlug method.
+		GetPipelineBySlug []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
@@ -3156,33 +3166,35 @@ type APIStoreMock struct {
 			// Slug is the slug argument value.
 			Slug string
 		}
-		// GetWorkflowPolicyByProject holds details about calls to the GetWorkflowPolicyByProject method.
-		GetWorkflowPolicyByProject []struct {
+		// GetPipelineDraft holds details about calls to the GetPipelineDraft method.
+		GetPipelineDraft []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
+		}
+		// GetPipelinePolicyByProject holds details about calls to the GetPipelinePolicyByProject method.
+		GetPipelinePolicyByProject []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
 			ProjectID string
 		}
-		// GetWorkflowRun holds details about calls to the GetWorkflowRun method.
-		GetWorkflowRun []struct {
+		// GetPipelineRun holds details about calls to the GetPipelineRun method.
+		GetPipelineRun []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ID is the id argument value.
 			ID string
 		}
-		// GetWorkflowStepApprovalByStepRunID holds details about calls to the GetWorkflowStepApprovalByStepRunID method.
-		GetWorkflowStepApprovalByStepRunID []struct {
+		// GetPipelineVersionByVersionID holds details about calls to the GetPipelineVersionByVersionID method.
+		GetPipelineVersionByVersionID []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// StepRunID is the stepRunID argument value.
-			StepRunID string
-		}
-		// GetWorkflowVersionByVersionID holds details about calls to the GetWorkflowVersionByVersionID method.
-		GetWorkflowVersionByVersionID []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// VersionID is the versionID argument value.
 			VersionID string
 		}
@@ -3247,12 +3259,12 @@ type APIStoreMock struct {
 			// WithinDays is the withinDays argument value.
 			WithinDays int
 		}
-		// ListActiveWorkflowVersions holds details about calls to the ListActiveWorkflowVersions method.
-		ListActiveWorkflowVersions []struct {
+		// ListActivePipelineVersions holds details about calls to the ListActivePipelineVersions method.
+		ListActivePipelineVersions []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 		}
 		// ListAuditEvents holds details about calls to the ListAuditEvents method.
 		ListAuditEvents []struct {
@@ -3395,8 +3407,8 @@ type APIStoreMock struct {
 			EnvironmentID string
 			// Status is the status argument value.
 			Status string
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 			// SourceType is the sourceType argument value.
 			SourceType string
 			// Limit is the limit argument value.
@@ -3739,30 +3751,30 @@ type APIStoreMock struct {
 			// Cursor is the cursor argument value.
 			Cursor *domain.PageCursor
 		}
-		// ListStepRunsByWorkflowRun holds details about calls to the ListStepRunsByWorkflowRun method.
-		ListStepRunsByWorkflowRun []struct {
+		// ListStepRunsByPipelineRun holds details about calls to the ListStepRunsByPipelineRun method.
+		ListStepRunsByPipelineRun []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
 			Cursor *domain.PageCursor
 		}
-		// ListStepsByWorkflow holds details about calls to the ListStepsByWorkflow method.
-		ListStepsByWorkflow []struct {
+		// ListStepsByPipeline holds details about calls to the ListStepsByPipeline method.
+		ListStepsByPipeline []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 		}
-		// ListStepsByWorkflowVersion holds details about calls to the ListStepsByWorkflowVersion method.
-		ListStepsByWorkflowVersion []struct {
+		// ListStepsByPipelineVersion holds details about calls to the ListStepsByPipelineVersion method.
+		ListStepsByPipelineVersion []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// Version is the version argument value.
 			Version int
 		}
@@ -3814,39 +3826,39 @@ type APIStoreMock struct {
 			// Offset is the offset argument value.
 			Offset int
 		}
-		// ListWorkflowRunLabels holds details about calls to the ListWorkflowRunLabels method.
-		ListWorkflowRunLabels []struct {
+		// ListPipelineRunLabels holds details about calls to the ListPipelineRunLabels method.
+		ListPipelineRunLabels []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 		}
-		// ListWorkflowRuns holds details about calls to the ListWorkflowRuns method.
-		ListWorkflowRuns []struct {
+		// ListPipelineRuns holds details about calls to the ListPipelineRuns method.
+		ListPipelineRuns []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
 			Cursor *domain.PageCursor
 		}
-		// ListWorkflowRunsByProject holds details about calls to the ListWorkflowRunsByProject method.
-		ListWorkflowRunsByProject []struct {
+		// ListPipelineRunsByProject holds details about calls to the ListPipelineRunsByProject method.
+		ListPipelineRunsByProject []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
 			ProjectID string
 			// Status is the status argument value.
-			Status *domain.WorkflowRunStatus
+			Status *domain.PipelineRunStatus
 			// Limit is the limit argument value.
 			Limit int
 			// Cursor is the cursor argument value.
 			Cursor *domain.PageCursor
 		}
-		// ListWorkflowRunsByTag holds details about calls to the ListWorkflowRunsByTag method.
-		ListWorkflowRunsByTag []struct {
+		// ListPipelineRunsByTag holds details about calls to the ListPipelineRunsByTag method.
+		ListPipelineRunsByTag []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
@@ -3860,12 +3872,12 @@ type APIStoreMock struct {
 			// Cursor is the cursor argument value.
 			Cursor *domain.PageCursor
 		}
-		// ListWorkflowStepDecisions holds details about calls to the ListWorkflowStepDecisions method.
-		ListWorkflowStepDecisions []struct {
+		// ListPipelineStepDecisions holds details about calls to the ListPipelineStepDecisions method.
+		ListPipelineStepDecisions []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 			// StepRef is the stepRef argument value.
 			StepRef string
 			// DecisionType is the decisionType argument value.
@@ -3875,17 +3887,17 @@ type APIStoreMock struct {
 			// Cursor is the cursor argument value.
 			Cursor *domain.PageCursor
 		}
-		// ListWorkflowVersions holds details about calls to the ListWorkflowVersions method.
-		ListWorkflowVersions []struct {
+		// ListPipelineVersions holds details about calls to the ListPipelineVersions method.
+		ListPipelineVersions []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// Limit is the limit argument value.
 			Limit int
 		}
-		// ListWorkflows holds details about calls to the ListWorkflows method.
-		ListWorkflows []struct {
+		// ListPipelines holds details about calls to the ListPipelines method.
+		ListPipelines []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
@@ -3895,8 +3907,8 @@ type APIStoreMock struct {
 			// Cursor is the cursor argument value.
 			Cursor *domain.PageCursor
 		}
-		// ListWorkflowsByTag holds details about calls to the ListWorkflowsByTag method.
-		ListWorkflowsByTag []struct {
+		// ListPipelinesByTag holds details about calls to the ListPipelinesByTag method.
+		ListPipelinesByTag []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
@@ -3930,12 +3942,12 @@ type APIStoreMock struct {
 			// NewEventID is the newEventID argument value.
 			NewEventID string
 		}
-		// MarkJobRunsPausedByWorkflowRun holds details about calls to the MarkJobRunsPausedByWorkflowRun method.
-		MarkJobRunsPausedByWorkflowRun []struct {
+		// MarkJobRunsPausedByPipelineRun holds details about calls to the MarkJobRunsPausedByPipelineRun method.
+		MarkJobRunsPausedByPipelineRun []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 		}
 		// MarkRunReplayed holds details about calls to the MarkRunReplayed method.
 		MarkRunReplayed []struct {
@@ -4002,36 +4014,6 @@ type APIStoreMock struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 		}
-		// ReceiveEventAndCompleteStep holds details about calls to the ReceiveEventAndCompleteStep method.
-		ReceiveEventAndCompleteStep []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// TriggerID is the triggerID argument value.
-			TriggerID string
-			// Payload is the payload argument value.
-			Payload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt time.Time
-			// StepRunID is the stepRunID argument value.
-			StepRunID string
-		}
-		// ReceiveEventAndRequeueRun holds details about calls to the ReceiveEventAndRequeueRun method.
-		ReceiveEventAndRequeueRun []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// TriggerID is the triggerID argument value.
-			TriggerID string
-			// Payload is the payload argument value.
-			Payload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt time.Time
-			// JobRunID is the jobRunID argument value.
-			JobRunID string
-		}
 		// RemoveMemberRole holds details about calls to the RemoveMemberRole method.
 		RemoveMemberRole []struct {
 			// Ctx is the ctx argument value.
@@ -4079,8 +4061,8 @@ type APIStoreMock struct {
 		RequeuePausedJobRuns []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 		}
 		// RescheduleRun holds details about calls to the RescheduleRun method.
 		RescheduleRun []struct {
@@ -4207,17 +4189,6 @@ type APIStoreMock struct {
 			// RowCap is the rowCap argument value.
 			RowCap int64
 		}
-		// SetEventTriggerSentBy holds details about calls to the SetEventTriggerSentBy method.
-		SetEventTriggerSentBy []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// Scope is the scope argument value.
-			Scope store.TenantScope
-			// ID is the id argument value.
-			ID string
-			// SentBy is the sentBy argument value.
-			SentBy string
-		}
 		// SetProjectSuspended holds details about calls to the SetProjectSuspended method.
 		SetProjectSuspended []struct {
 			// Ctx is the ctx argument value.
@@ -4260,14 +4231,14 @@ type APIStoreMock struct {
 			// Fn is the fn argument value.
 			Fn func(*domain.JobRun) error
 		}
-		// StreamWorkflows holds details about calls to the StreamWorkflows method.
-		StreamWorkflows []struct {
+		// StreamPipelines holds details about calls to the StreamPipelines method.
+		StreamPipelines []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// ProjectID is the projectID argument value.
 			ProjectID string
 			// Fn is the fn argument value.
-			Fn func(*domain.Workflow) error
+			Fn func(*domain.Pipeline) error
 		}
 		// SumJobMemorySizeBytes holds details about calls to the SumJobMemorySizeBytes method.
 		SumJobMemorySizeBytes []struct {
@@ -4345,8 +4316,8 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// Scope is the scope argument value.
 			Scope store.ProjectScope
-			// WorkflowID is the workflowID argument value.
-			WorkflowID string
+			// PipelineID is the pipelineID argument value.
+			PipelineID string
 			// TrafficPct is the trafficPct argument value.
 			TrafficPct int
 		}
@@ -4369,21 +4340,6 @@ type APIStoreMock struct {
 			ProjectID string
 			// Patch is the patch argument value.
 			Patch map[string]any
-		}
-		// UpdateEventTriggerStatus holds details about calls to the UpdateEventTriggerStatus method.
-		UpdateEventTriggerStatus []struct {
-			// Ctx is the ctx argument value.
-			Ctx context.Context
-			// ID is the id argument value.
-			ID string
-			// Status is the status argument value.
-			Status string
-			// ResponsePayload is the responsePayload argument value.
-			ResponsePayload json.RawMessage
-			// ReceivedAt is the receivedAt argument value.
-			ReceivedAt *time.Time
-			// ErrMsg is the errMsg argument value.
-			ErrMsg string
 		}
 		// UpdateEventTriggerStatusFromScoped holds details about calls to the UpdateEventTriggerStatusFromScoped method.
 		UpdateEventTriggerStatusFromScoped []struct {
@@ -4542,27 +4498,41 @@ type APIStoreMock struct {
 			// D is the d argument value.
 			D *domain.WebhookDelivery
 		}
-		// UpdateWorkflow holds details about calls to the UpdateWorkflow method.
-		UpdateWorkflow []struct {
+		// UpdatePipeline holds details about calls to the UpdatePipeline method.
+		UpdatePipeline []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// W is the w argument value.
-			W *domain.Workflow
+			W *domain.Pipeline
 		}
-		// UpdateWorkflowStepApproval holds details about calls to the UpdateWorkflowStepApproval method.
-		UpdateWorkflowStepApproval []struct {
+		// PublishPipeline holds details about calls to the PublishPipeline method.
+		PublishPipeline []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
-			// ID is the id argument value.
-			ID string
-			// Status is the status argument value.
-			Status string
-			// ApprovedBy is the approvedBy argument value.
-			ApprovedBy string
-			// ApprovedAt is the approvedAt argument value.
-			ApprovedAt *time.Time
-			// ErrMsg is the errMsg argument value.
-			ErrMsg string
+			// W is the w argument value.
+			W *domain.Pipeline
+			// Steps is the steps argument value.
+			Steps []domain.PipelineStep
+		}
+		// PublishPipelineDraft holds details about calls to the PublishPipelineDraft method.
+		PublishPipelineDraft []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Draft is the draft argument value.
+			Draft *domain.PipelineDraft
+			// W is the w argument value.
+			W *domain.Pipeline
+			// Steps is the steps argument value.
+			Steps []domain.PipelineStep
+		}
+		// SavePipelineDraft holds details about calls to the SavePipelineDraft method.
+		SavePipelineDraft []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
+			// Draft is the draft argument value.
+			Draft *domain.PipelineDraft
 		}
 		// UpsertDebouncePending holds details about calls to the UpsertDebouncePending method.
 		UpsertDebouncePending []struct {
@@ -4603,12 +4573,12 @@ type APIStoreMock struct {
 			// S is the s argument value.
 			S *domain.RunState
 		}
-		// UpsertWorkflowPolicy holds details about calls to the UpsertWorkflowPolicy method.
-		UpsertWorkflowPolicy []struct {
+		// UpsertPipelinePolicy holds details about calls to the UpsertPipelinePolicy method.
+		UpsertPipelinePolicy []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// P is the p argument value.
-			P *domain.WorkflowPolicy
+			P *domain.PipelinePolicy
 		}
 		// UserHasProjectAccess holds details about calls to the UserHasProjectAccess method.
 		UserHasProjectAccess []struct {
@@ -4659,14 +4629,14 @@ type APIStoreMock struct {
 			// Reason is the reason argument value.
 			Reason string
 		}
-		// CancelJobRunsByWorkflowRunScoped holds details about calls to the CancelJobRunsByWorkflowRunScoped method.
-		CancelJobRunsByWorkflowRunScoped []struct {
+		// CancelJobRunsByPipelineRunScoped holds details about calls to the CancelJobRunsByPipelineRunScoped method.
+		CancelJobRunsByPipelineRunScoped []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// Scope is the scope argument value.
 			Scope store.ProjectScope
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 			// FinishedAt is the finishedAt argument value.
 			FinishedAt time.Time
 			// Reason is the reason argument value.
@@ -4678,8 +4648,8 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// Scope is the scope argument value.
 			Scope store.ProjectScope
-			// WorkflowRunID is the workflowRunID argument value.
-			WorkflowRunID string
+			// PipelineRunID is the pipelineRunID argument value.
+			PipelineRunID string
 			// FinishedAt is the finishedAt argument value.
 			FinishedAt time.Time
 			// Reason is the reason argument value.
@@ -4698,8 +4668,8 @@ type APIStoreMock struct {
 			// Fields is the fields argument value.
 			Fields map[string]any
 		}
-		// UpdateWorkflowRunStatusScoped holds details about calls to the UpdateWorkflowRunStatusScoped method.
-		UpdateWorkflowRunStatusScoped []struct {
+		// UpdatePipelineRunStatusScoped holds details about calls to the UpdatePipelineRunStatusScoped method.
+		UpdatePipelineRunStatusScoped []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// Scope is the scope argument value.
@@ -4707,17 +4677,17 @@ type APIStoreMock struct {
 			// ID is the id argument value.
 			ID string
 			// From is the from argument value.
-			From domain.WorkflowRunStatus
+			From domain.PipelineRunStatus
 			// To is the to argument value.
-			To domain.WorkflowRunStatus
+			To domain.PipelineRunStatus
 			// Fields is the fields argument value.
 			Fields map[string]any
 		}
 	}
-	lockUpdateWorkflowRunStatusScoped               sync.RWMutex
+	lockUpdatePipelineRunStatusScoped               sync.RWMutex
 	lockUpdateStepRunStatusScoped                   sync.RWMutex
 	lockCancelNonTerminalStepRunsScoped             sync.RWMutex
-	lockCancelJobRunsByWorkflowRunScoped            sync.RWMutex
+	lockCancelJobRunsByPipelineRunScoped            sync.RWMutex
 	lockCancelChildRunsByParentIDsScoped            sync.RWMutex
 	lockBulkCancelByFilterScoped                    sync.RWMutex
 	lockAddOrgMember                                sync.RWMutex
@@ -4729,16 +4699,14 @@ type APIStoreMock struct {
 	lockAwaitRunChild                               sync.RWMutex
 	lockAreJobDependenciesSatisfied                 sync.RWMutex
 	lockAssignMemberRole                            sync.RWMutex
-	lockBatchReceiveEventTriggers                   sync.RWMutex
 	lockBatchUpdateJobsEnabled                      sync.RWMutex
 	lockBulkCancelRunsScoped                        sync.RWMutex
 	lockBulkReplayDeadLetterRuns                    sync.RWMutex
-	lockCancelEventTriggersByWorkflowRunScoped      sync.RWMutex
 	lockCleanupExpiredDeviceCodes                   sync.RWMutex
 	lockCompleteCanaryDeployment                    sync.RWMutex
 	lockCompleteIdempotencyKey                      sync.RWMutex
 	lockCountActiveEventTriggersByProject           sync.RWMutex
-	lockCountActiveWorkflowRunsByVersion            sync.RWMutex
+	lockCountActivePipelineRunsByVersion            sync.RWMutex
 	lockCountAuditEventsDeadletter                  sync.RWMutex
 	lockCountBatchBufferItems                       sync.RWMutex
 	lockCountCronJobsByOrg                          sync.RWMutex
@@ -4750,7 +4718,7 @@ type APIStoreMock struct {
 	lockCountProjectActiveRuns                      sync.RWMutex
 	lockCountProjectQueuedRuns                      sync.RWMutex
 	lockCountRunIterations                          sync.RWMutex
-	lockCountRunningWorkflowRuns                    sync.RWMutex
+	lockCountRunningPipelineRuns                    sync.RWMutex
 	lockCountRunsForJobSince                        sync.RWMutex
 	lockCountWebhookSubscriptionsByOrg              sync.RWMutex
 	lockCountWebhookSubscriptionsByProject          sync.RWMutex
@@ -4781,10 +4749,9 @@ type APIStoreMock struct {
 	lockCreateTagPolicy                             sync.RWMutex
 	lockCreateWebhookDelivery                       sync.RWMutex
 	lockCreateWebhookSubscription                   sync.RWMutex
-	lockCreateWorkflow                              sync.RWMutex
-	lockCreateWorkflowRunLabels                     sync.RWMutex
-	lockCreateWorkflowStep                          sync.RWMutex
-	lockCreateWorkflowVersionSnapshot               sync.RWMutex
+	lockCreatePipeline                              sync.RWMutex
+	lockCheckPipelineLoop                           sync.RWMutex
+	lockCreatePipelineRunLabels                     sync.RWMutex
 	lockDeleteAuditEventDeadletter                  sync.RWMutex
 	lockDeleteEnvironment                           sync.RWMutex
 	lockDeleteEventSource                           sync.RWMutex
@@ -4803,10 +4770,10 @@ type APIStoreMock struct {
 	lockDeleteProjectRole                           sync.RWMutex
 	lockDeleteResourcePolicy                        sync.RWMutex
 	lockDeleteRunState                              sync.RWMutex
-	lockDeleteStepsByWorkflow                       sync.RWMutex
 	lockDeleteTagPolicy                             sync.RWMutex
 	lockDeleteWebhookSubscription                   sync.RWMutex
-	lockDeleteWorkflow                              sync.RWMutex
+	lockDeletePipeline                              sync.RWMutex
+	lockDeletePipelineDraft                         sync.RWMutex
 	lockDrainBatchBuffer                            sync.RWMutex
 	lockExchangeDeviceCode                          sync.RWMutex
 	lockFinalizeBatchOperation                      sync.RWMutex
@@ -4831,8 +4798,12 @@ type APIStoreMock struct {
 	lockGetEventSource                              sync.RWMutex
 	lockGetEventSourceByName                        sync.RWMutex
 	lockGetEventSubscription                        sync.RWMutex
+	lockListWaitsOfKeyScoped                        sync.RWMutex
+	lockLockRunOfEventWait                          sync.RWMutex
+	lockSendKeyEvent                                sync.RWMutex
+	lockSendPrefixEvents                            sync.RWMutex
+	lockAddressEvent                                sync.RWMutex
 	lockGetEventTriggerByEventKey                   sync.RWMutex
-	lockGetEventTriggerByEventKeyForProject         sync.RWMutex
 	lockGetEventTriggerStats                        sync.RWMutex
 	lockGetJob                                      sync.RWMutex
 	lockGetJobBySlug                                sync.RWMutex
@@ -4862,7 +4833,7 @@ type APIStoreMock struct {
 	lockGetRunState                                 sync.RWMutex
 	lockGetRunStatus                                sync.RWMutex
 	lockGetRunsByIDs                                sync.RWMutex
-	lockGetStepRunByWorkflowRunAndRef               sync.RWMutex
+	lockGetStepRunByPipelineRunAndRef               sync.RWMutex
 	lockGetTagPolicyActions                         sync.RWMutex
 	lockGetTopCosts                                 sync.RWMutex
 	lockGetUserPermissions                          sync.RWMutex
@@ -4870,12 +4841,12 @@ type APIStoreMock struct {
 	lockGetWebhookSubscription                      sync.RWMutex
 	lockGetWebhookSubscriptionSecrets               sync.RWMutex
 	lockGetWorker                                   sync.RWMutex
-	lockGetWorkflow                                 sync.RWMutex
-	lockGetWorkflowBySlug                           sync.RWMutex
-	lockGetWorkflowPolicyByProject                  sync.RWMutex
-	lockGetWorkflowRun                              sync.RWMutex
-	lockGetWorkflowStepApprovalByStepRunID          sync.RWMutex
-	lockGetWorkflowVersionByVersionID               sync.RWMutex
+	lockGetPipeline                                 sync.RWMutex
+	lockGetPipelineBySlug                           sync.RWMutex
+	lockGetPipelineDraft                            sync.RWMutex
+	lockGetPipelinePolicyByProject                  sync.RWMutex
+	lockGetPipelineRun                              sync.RWMutex
+	lockGetPipelineVersionByVersionID               sync.RWMutex
 	lockHasOrgMembershipRecord                      sync.RWMutex
 	lockInsertBatchBufferItem                       sync.RWMutex
 	lockInsertEvent                                 sync.RWMutex
@@ -4883,7 +4854,7 @@ type APIStoreMock struct {
 	lockListAPIKeysByOrg                            sync.RWMutex
 	lockListAPIKeysByProject                        sync.RWMutex
 	lockListAPIKeysExpiringSoon                     sync.RWMutex
-	lockListActiveWorkflowVersions                  sync.RWMutex
+	lockListActivePipelineVersions                  sync.RWMutex
 	lockListAuditEvents                             sync.RWMutex
 	lockListAuditEventsDeadletterByProject          sync.RWMutex
 	lockListBatchOperations                         sync.RWMutex
@@ -4925,24 +4896,24 @@ type APIStoreMock struct {
 	lockListRunsByOrg                               sync.RWMutex
 	lockListRunsByProject                           sync.RWMutex
 	lockListRunsByTag                               sync.RWMutex
-	lockListStepRunsByWorkflowRun                   sync.RWMutex
-	lockListStepsByWorkflow                         sync.RWMutex
-	lockListStepsByWorkflowVersion                  sync.RWMutex
+	lockListStepRunsByPipelineRun                   sync.RWMutex
+	lockListStepsByPipeline                         sync.RWMutex
+	lockListStepsByPipelineVersion                  sync.RWMutex
 	lockListTagPolicies                             sync.RWMutex
 	lockListWebhookDeliveries                       sync.RWMutex
 	lockListWebhookSubscriptions                    sync.RWMutex
 	lockListWorkers                                 sync.RWMutex
-	lockListWorkflowRunLabels                       sync.RWMutex
-	lockListWorkflowRuns                            sync.RWMutex
-	lockListWorkflowRunsByProject                   sync.RWMutex
-	lockListWorkflowRunsByTag                       sync.RWMutex
-	lockListWorkflowStepDecisions                   sync.RWMutex
-	lockListWorkflowVersions                        sync.RWMutex
-	lockListWorkflows                               sync.RWMutex
-	lockListWorkflowsByTag                          sync.RWMutex
+	lockListPipelineRunLabels                       sync.RWMutex
+	lockListPipelineRuns                            sync.RWMutex
+	lockListPipelineRunsByProject                   sync.RWMutex
+	lockListPipelineRunsByTag                       sync.RWMutex
+	lockListPipelineStepDecisions                   sync.RWMutex
+	lockListPipelineVersions                        sync.RWMutex
+	lockListPipelines                               sync.RWMutex
+	lockListPipelinesByTag                          sync.RWMutex
 	lockMarkAPIKeyRotated                           sync.RWMutex
 	lockMarkAuditDeadletterReclaimed                sync.RWMutex
-	lockMarkJobRunsPausedByWorkflowRun              sync.RWMutex
+	lockMarkJobRunsPausedByPipelineRun              sync.RWMutex
 	lockMarkRunReplayed                             sync.RWMutex
 	lockPauseJob                                    sync.RWMutex
 	lockPauseJobsByGroup                            sync.RWMutex
@@ -4950,8 +4921,6 @@ type APIStoreMock struct {
 	lockProvisionProject                            sync.RWMutex
 	lockPurgeDLQRun                                 sync.RWMutex
 	lockQueueStats                                  sync.RWMutex
-	lockReceiveEventAndCompleteStep                 sync.RWMutex
-	lockReceiveEventAndRequeueRun                   sync.RWMutex
 	lockRemoveMemberRole                            sync.RWMutex
 	lockRemoveOrgMember                             sync.RWMutex
 	lockReplayDeadLetterRun                         sync.RWMutex
@@ -4971,12 +4940,11 @@ type APIStoreMock struct {
 	lockRotateWebhookSecret                         sync.RWMutex
 	lockSeedProjectSystemRoles                      sync.RWMutex
 	lockSetAuditExportRowCap                        sync.RWMutex
-	lockSetEventTriggerSentBy                       sync.RWMutex
 	lockSetProjectSuspended                         sync.RWMutex
 	lockStreamAuditEvents                           sync.RWMutex
 	lockStreamJobs                                  sync.RWMutex
 	lockStreamRuns                                  sync.RWMutex
-	lockStreamWorkflows                             sync.RWMutex
+	lockStreamPipelines                             sync.RWMutex
 	lockSumJobMemorySizeBytes                       sync.RWMutex
 	lockSumProjectDailyCostMicrousd                 sync.RWMutex
 	lockSumRunCostMicrousd                          sync.RWMutex
@@ -4988,7 +4956,6 @@ type APIStoreMock struct {
 	lockUpdateCanaryDeploymentTraffic               sync.RWMutex
 	lockUpdateEnvironment                           sync.RWMutex
 	lockUpdateEventSource                           sync.RWMutex
-	lockUpdateEventTriggerStatus                    sync.RWMutex
 	lockUpdateEventTriggerStatusFromScoped          sync.RWMutex
 	lockUpdateHeartbeat                             sync.RWMutex
 	lockUpdateJob                                   sync.RWMutex
@@ -5004,14 +4971,16 @@ type APIStoreMock struct {
 	lockUpdateRunMetadata                           sync.RWMutex
 	lockUpdateRunStatusScoped                       sync.RWMutex
 	lockUpdateWebhookDelivery                       sync.RWMutex
-	lockUpdateWorkflow                              sync.RWMutex
-	lockUpdateWorkflowStepApproval                  sync.RWMutex
+	lockUpdatePipeline                              sync.RWMutex
+	lockPublishPipeline                             sync.RWMutex
+	lockPublishPipelineDraft                        sync.RWMutex
+	lockSavePipelineDraft                           sync.RWMutex
 	lockUpsertDebouncePending                       sync.RWMutex
 	lockUpsertJobMemory                             sync.RWMutex
 	lockUpsertJobMemoryWithQuota                    sync.RWMutex
 	lockUpsertRunOutput                             sync.RWMutex
 	lockUpsertRunState                              sync.RWMutex
-	lockUpsertWorkflowPolicy                        sync.RWMutex
+	lockUpsertPipelinePolicy                        sync.RWMutex
 	lockUserHasProjectAccess                        sync.RWMutex
 	lockVerifyAuditChain                            sync.RWMutex
 	lockVerifyAuditChainIncremental                 sync.RWMutex
@@ -5415,62 +5384,6 @@ func (mock *APIStoreMock) AssignMemberRoleCalls() []struct {
 	return calls
 }
 
-// BatchReceiveEventTriggers calls BatchReceiveEventTriggersFunc.
-func (mock *APIStoreMock) BatchReceiveEventTriggers(ctx context.Context, scope store.TenantScope, triggerIDs []string, payload json.RawMessage, receivedAt time.Time, sentBy string) ([]string, error) {
-	callInfo := struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerIDs []string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		SentBy     string
-	}{
-		Ctx:        ctx,
-		Scope:      scope,
-		TriggerIDs: triggerIDs,
-		Payload:    payload,
-		ReceivedAt: receivedAt,
-		SentBy:     sentBy,
-	}
-	mock.lockBatchReceiveEventTriggers.Lock()
-	mock.calls.BatchReceiveEventTriggers = append(mock.calls.BatchReceiveEventTriggers, callInfo)
-	mock.lockBatchReceiveEventTriggers.Unlock()
-	if mock.BatchReceiveEventTriggersFunc == nil {
-		var (
-			stringsOut []string
-			errOut     error
-		)
-		return stringsOut, errOut
-	}
-	return mock.BatchReceiveEventTriggersFunc(ctx, scope, triggerIDs, payload, receivedAt, sentBy)
-}
-
-// BatchReceiveEventTriggersCalls gets all the calls that were made to BatchReceiveEventTriggers.
-// Check the length with:
-//
-//	len(mockedAPIStore.BatchReceiveEventTriggersCalls())
-func (mock *APIStoreMock) BatchReceiveEventTriggersCalls() []struct {
-	Ctx        context.Context
-	Scope      store.TenantScope
-	TriggerIDs []string
-	Payload    json.RawMessage
-	ReceivedAt time.Time
-	SentBy     string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerIDs []string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		SentBy     string
-	}
-	mock.lockBatchReceiveEventTriggers.RLock()
-	calls = mock.calls.BatchReceiveEventTriggers
-	mock.lockBatchReceiveEventTriggers.RUnlock()
-	return calls
-}
-
 // BatchUpdateJobsEnabled calls BatchUpdateJobsEnabledFunc.
 func (mock *APIStoreMock) BatchUpdateJobsEnabled(ctx context.Context, scope store.TenantScope, ids []string, enabled bool) (int64, error) {
 	callInfo := struct {
@@ -5619,50 +5532,6 @@ func (mock *APIStoreMock) BulkReplayDeadLetterRunsCalls() []struct {
 	return calls
 }
 
-// CancelEventTriggersByWorkflowRunScoped calls CancelEventTriggersByWorkflowRunScopedFunc.
-func (mock *APIStoreMock) CancelEventTriggersByWorkflowRunScoped(ctx context.Context, scope store.TenantScope, workflowRunID string) (int64, error) {
-	callInfo := struct {
-		Ctx           context.Context
-		Scope         store.TenantScope
-		WorkflowRunID string
-	}{
-		Ctx:           ctx,
-		Scope:         scope,
-		WorkflowRunID: workflowRunID,
-	}
-	mock.lockCancelEventTriggersByWorkflowRunScoped.Lock()
-	mock.calls.CancelEventTriggersByWorkflowRunScoped = append(mock.calls.CancelEventTriggersByWorkflowRunScoped, callInfo)
-	mock.lockCancelEventTriggersByWorkflowRunScoped.Unlock()
-	if mock.CancelEventTriggersByWorkflowRunScopedFunc == nil {
-		var (
-			nOut   int64
-			errOut error
-		)
-		return nOut, errOut
-	}
-	return mock.CancelEventTriggersByWorkflowRunScopedFunc(ctx, scope, workflowRunID)
-}
-
-// CancelEventTriggersByWorkflowRunScopedCalls gets all the calls that were made to CancelEventTriggersByWorkflowRunScoped.
-// Check the length with:
-//
-//	len(mockedAPIStore.CancelEventTriggersByWorkflowRunScopedCalls())
-func (mock *APIStoreMock) CancelEventTriggersByWorkflowRunScopedCalls() []struct {
-	Ctx           context.Context
-	Scope         store.TenantScope
-	WorkflowRunID string
-} {
-	var calls []struct {
-		Ctx           context.Context
-		Scope         store.TenantScope
-		WorkflowRunID string
-	}
-	mock.lockCancelEventTriggersByWorkflowRunScoped.RLock()
-	calls = mock.calls.CancelEventTriggersByWorkflowRunScoped
-	mock.lockCancelEventTriggersByWorkflowRunScoped.RUnlock()
-	return calls
-}
-
 // CleanupExpiredDeviceCodes calls CleanupExpiredDeviceCodesFunc.
 func (mock *APIStoreMock) CleanupExpiredDeviceCodes(ctx context.Context) (int64, error) {
 	callInfo := struct {
@@ -5700,16 +5569,16 @@ func (mock *APIStoreMock) CleanupExpiredDeviceCodesCalls() []struct {
 }
 
 // CompleteCanaryDeployment calls CompleteCanaryDeploymentFunc.
-func (mock *APIStoreMock) CompleteCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string, status string) error {
+func (mock *APIStoreMock) CompleteCanaryDeployment(ctx context.Context, scope store.ProjectScope, pipelineID string, status string) error {
 	callInfo := struct {
 		Ctx        context.Context
 		Scope      store.ProjectScope
-		WorkflowID string
+		PipelineID string
 		Status     string
 	}{
 		Ctx:        ctx,
 		Scope:      scope,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		Status:     status,
 	}
 	mock.lockCompleteCanaryDeployment.Lock()
@@ -5721,7 +5590,7 @@ func (mock *APIStoreMock) CompleteCanaryDeployment(ctx context.Context, scope st
 		)
 		return errOut
 	}
-	return mock.CompleteCanaryDeploymentFunc(ctx, scope, workflowID, status)
+	return mock.CompleteCanaryDeploymentFunc(ctx, scope, pipelineID, status)
 }
 
 // CompleteCanaryDeploymentCalls gets all the calls that were made to CompleteCanaryDeployment.
@@ -5731,13 +5600,13 @@ func (mock *APIStoreMock) CompleteCanaryDeployment(ctx context.Context, scope st
 func (mock *APIStoreMock) CompleteCanaryDeploymentCalls() []struct {
 	Ctx        context.Context
 	Scope      store.ProjectScope
-	WorkflowID string
+	PipelineID string
 	Status     string
 } {
 	var calls []struct {
 		Ctx        context.Context
 		Scope      store.ProjectScope
-		WorkflowID string
+		PipelineID string
 		Status     string
 	}
 	mock.lockCompleteCanaryDeployment.RLock()
@@ -5841,47 +5710,47 @@ func (mock *APIStoreMock) CountActiveEventTriggersByProjectCalls() []struct {
 	return calls
 }
 
-// CountActiveWorkflowRunsByVersion calls CountActiveWorkflowRunsByVersionFunc.
-func (mock *APIStoreMock) CountActiveWorkflowRunsByVersion(ctx context.Context, workflowID string, versionID string) (int, error) {
+// CountActivePipelineRunsByVersion calls CountActivePipelineRunsByVersionFunc.
+func (mock *APIStoreMock) CountActivePipelineRunsByVersion(ctx context.Context, pipelineID string, versionID string) (int, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		VersionID  string
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		VersionID:  versionID,
 	}
-	mock.lockCountActiveWorkflowRunsByVersion.Lock()
-	mock.calls.CountActiveWorkflowRunsByVersion = append(mock.calls.CountActiveWorkflowRunsByVersion, callInfo)
-	mock.lockCountActiveWorkflowRunsByVersion.Unlock()
-	if mock.CountActiveWorkflowRunsByVersionFunc == nil {
+	mock.lockCountActivePipelineRunsByVersion.Lock()
+	mock.calls.CountActivePipelineRunsByVersion = append(mock.calls.CountActivePipelineRunsByVersion, callInfo)
+	mock.lockCountActivePipelineRunsByVersion.Unlock()
+	if mock.CountActivePipelineRunsByVersionFunc == nil {
 		var (
 			nOut   int
 			errOut error
 		)
 		return nOut, errOut
 	}
-	return mock.CountActiveWorkflowRunsByVersionFunc(ctx, workflowID, versionID)
+	return mock.CountActivePipelineRunsByVersionFunc(ctx, pipelineID, versionID)
 }
 
-// CountActiveWorkflowRunsByVersionCalls gets all the calls that were made to CountActiveWorkflowRunsByVersion.
+// CountActivePipelineRunsByVersionCalls gets all the calls that were made to CountActivePipelineRunsByVersion.
 // Check the length with:
 //
-//	len(mockedAPIStore.CountActiveWorkflowRunsByVersionCalls())
-func (mock *APIStoreMock) CountActiveWorkflowRunsByVersionCalls() []struct {
+//	len(mockedAPIStore.CountActivePipelineRunsByVersionCalls())
+func (mock *APIStoreMock) CountActivePipelineRunsByVersionCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 	VersionID  string
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		VersionID  string
 	}
-	mock.lockCountActiveWorkflowRunsByVersion.RLock()
-	calls = mock.calls.CountActiveWorkflowRunsByVersion
-	mock.lockCountActiveWorkflowRunsByVersion.RUnlock()
+	mock.lockCountActivePipelineRunsByVersion.RLock()
+	calls = mock.calls.CountActivePipelineRunsByVersion
+	mock.lockCountActivePipelineRunsByVersion.RUnlock()
 	return calls
 }
 
@@ -6329,43 +6198,43 @@ func (mock *APIStoreMock) CountRunIterationsCalls() []struct {
 	return calls
 }
 
-// CountRunningWorkflowRuns calls CountRunningWorkflowRunsFunc.
-func (mock *APIStoreMock) CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error) {
+// CountRunningPipelineRuns calls CountRunningPipelineRunsFunc.
+func (mock *APIStoreMock) CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 	}
-	mock.lockCountRunningWorkflowRuns.Lock()
-	mock.calls.CountRunningWorkflowRuns = append(mock.calls.CountRunningWorkflowRuns, callInfo)
-	mock.lockCountRunningWorkflowRuns.Unlock()
-	if mock.CountRunningWorkflowRunsFunc == nil {
+	mock.lockCountRunningPipelineRuns.Lock()
+	mock.calls.CountRunningPipelineRuns = append(mock.calls.CountRunningPipelineRuns, callInfo)
+	mock.lockCountRunningPipelineRuns.Unlock()
+	if mock.CountRunningPipelineRunsFunc == nil {
 		var (
 			nOut   int
 			errOut error
 		)
 		return nOut, errOut
 	}
-	return mock.CountRunningWorkflowRunsFunc(ctx, workflowID)
+	return mock.CountRunningPipelineRunsFunc(ctx, pipelineID)
 }
 
-// CountRunningWorkflowRunsCalls gets all the calls that were made to CountRunningWorkflowRuns.
+// CountRunningPipelineRunsCalls gets all the calls that were made to CountRunningPipelineRuns.
 // Check the length with:
 //
-//	len(mockedAPIStore.CountRunningWorkflowRunsCalls())
-func (mock *APIStoreMock) CountRunningWorkflowRunsCalls() []struct {
+//	len(mockedAPIStore.CountRunningPipelineRunsCalls())
+func (mock *APIStoreMock) CountRunningPipelineRunsCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 	}
-	mock.lockCountRunningWorkflowRuns.RLock()
-	calls = mock.calls.CountRunningWorkflowRuns
-	mock.lockCountRunningWorkflowRuns.RUnlock()
+	mock.lockCountRunningPipelineRuns.RLock()
+	calls = mock.calls.CountRunningPipelineRuns
+	mock.lockCountRunningPipelineRuns.RUnlock()
 	return calls
 }
 
@@ -7586,167 +7455,136 @@ func (mock *APIStoreMock) CreateWebhookSubscriptionCalls() []struct {
 	return calls
 }
 
-// CreateWorkflow calls CreateWorkflowFunc.
-func (mock *APIStoreMock) CreateWorkflow(ctx context.Context, w *domain.Workflow) error {
+// CreatePipeline calls CreatePipelineFunc.
+func (mock *APIStoreMock) CreatePipeline(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error {
 	callInfo := struct {
-		Ctx context.Context
-		W   *domain.Workflow
+		Ctx   context.Context
+		W     *domain.Pipeline
+		Steps []domain.PipelineStep
 	}{
-		Ctx: ctx,
-		W:   w,
+		Ctx:   ctx,
+		W:     w,
+		Steps: steps,
 	}
-	mock.lockCreateWorkflow.Lock()
-	mock.calls.CreateWorkflow = append(mock.calls.CreateWorkflow, callInfo)
-	mock.lockCreateWorkflow.Unlock()
-	if mock.CreateWorkflowFunc == nil {
+	mock.lockCreatePipeline.Lock()
+	mock.calls.CreatePipeline = append(mock.calls.CreatePipeline, callInfo)
+	mock.lockCreatePipeline.Unlock()
+	if mock.CreatePipelineFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.CreateWorkflowFunc(ctx, w)
+	return mock.CreatePipelineFunc(ctx, w, steps...)
 }
 
-// CreateWorkflowCalls gets all the calls that were made to CreateWorkflow.
+// CreatePipelineCalls gets all the calls that were made to CreatePipeline.
 // Check the length with:
 //
-//	len(mockedAPIStore.CreateWorkflowCalls())
-func (mock *APIStoreMock) CreateWorkflowCalls() []struct {
-	Ctx context.Context
-	W   *domain.Workflow
+//	len(mockedAPIStore.CreatePipelineCalls())
+func (mock *APIStoreMock) CreatePipelineCalls() []struct {
+	Ctx   context.Context
+	W     *domain.Pipeline
+	Steps []domain.PipelineStep
 } {
 	var calls []struct {
-		Ctx context.Context
-		W   *domain.Workflow
+		Ctx   context.Context
+		W     *domain.Pipeline
+		Steps []domain.PipelineStep
 	}
-	mock.lockCreateWorkflow.RLock()
-	calls = mock.calls.CreateWorkflow
-	mock.lockCreateWorkflow.RUnlock()
+	mock.lockCreatePipeline.RLock()
+	calls = mock.calls.CreatePipeline
+	mock.lockCreatePipeline.RUnlock()
 	return calls
 }
 
-// CreateWorkflowRunLabels calls CreateWorkflowRunLabelsFunc.
-func (mock *APIStoreMock) CreateWorkflowRunLabels(ctx context.Context, workflowRunID string, labels map[string]string) error {
+// CheckPipelineLoop calls CheckPipelineLoopFunc.
+func (mock *APIStoreMock) CheckPipelineLoop(ctx context.Context, scope store.ProjectScope, pipelineID string, steps []domain.PipelineStep) error {
 	callInfo := struct {
-		Ctx           context.Context
-		WorkflowRunID string
-		Labels        map[string]string
+		Ctx        context.Context
+		Scope      store.ProjectScope
+		PipelineID string
+		Steps      []domain.PipelineStep
 	}{
-		Ctx:           ctx,
-		WorkflowRunID: workflowRunID,
-		Labels:        labels,
+		Ctx:        ctx,
+		Scope:      scope,
+		PipelineID: pipelineID,
+		Steps:      steps,
 	}
-	mock.lockCreateWorkflowRunLabels.Lock()
-	mock.calls.CreateWorkflowRunLabels = append(mock.calls.CreateWorkflowRunLabels, callInfo)
-	mock.lockCreateWorkflowRunLabels.Unlock()
-	if mock.CreateWorkflowRunLabelsFunc == nil {
+	mock.lockCheckPipelineLoop.Lock()
+	mock.calls.CheckPipelineLoop = append(mock.calls.CheckPipelineLoop, callInfo)
+	mock.lockCheckPipelineLoop.Unlock()
+	if mock.CheckPipelineLoopFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.CreateWorkflowRunLabelsFunc(ctx, workflowRunID, labels)
+	return mock.CheckPipelineLoopFunc(ctx, scope, pipelineID, steps)
 }
 
-// CreateWorkflowRunLabelsCalls gets all the calls that were made to CreateWorkflowRunLabels.
+// CheckPipelineLoopCalls gets all the calls that were made to CheckPipelineLoop.
 // Check the length with:
 //
-//	len(mockedAPIStore.CreateWorkflowRunLabelsCalls())
-func (mock *APIStoreMock) CreateWorkflowRunLabelsCalls() []struct {
+//	len(mockedAPIStore.CheckPipelineLoopCalls())
+func (mock *APIStoreMock) CheckPipelineLoopCalls() []struct {
+	Ctx        context.Context
+	Scope      store.ProjectScope
+	PipelineID string
+	Steps      []domain.PipelineStep
+} {
+	var calls []struct {
+		Ctx        context.Context
+		Scope      store.ProjectScope
+		PipelineID string
+		Steps      []domain.PipelineStep
+	}
+	mock.lockCheckPipelineLoop.RLock()
+	calls = mock.calls.CheckPipelineLoop
+	mock.lockCheckPipelineLoop.RUnlock()
+	return calls
+}
+
+// CreatePipelineRunLabels calls CreatePipelineRunLabelsFunc.
+func (mock *APIStoreMock) CreatePipelineRunLabels(ctx context.Context, pipelineRunID string, labels map[string]string) error {
+	callInfo := struct {
+		Ctx           context.Context
+		PipelineRunID string
+		Labels        map[string]string
+	}{
+		Ctx:           ctx,
+		PipelineRunID: pipelineRunID,
+		Labels:        labels,
+	}
+	mock.lockCreatePipelineRunLabels.Lock()
+	mock.calls.CreatePipelineRunLabels = append(mock.calls.CreatePipelineRunLabels, callInfo)
+	mock.lockCreatePipelineRunLabels.Unlock()
+	if mock.CreatePipelineRunLabelsFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.CreatePipelineRunLabelsFunc(ctx, pipelineRunID, labels)
+}
+
+// CreatePipelineRunLabelsCalls gets all the calls that were made to CreatePipelineRunLabels.
+// Check the length with:
+//
+//	len(mockedAPIStore.CreatePipelineRunLabelsCalls())
+func (mock *APIStoreMock) CreatePipelineRunLabelsCalls() []struct {
 	Ctx           context.Context
-	WorkflowRunID string
+	PipelineRunID string
 	Labels        map[string]string
 } {
 	var calls []struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 		Labels        map[string]string
 	}
-	mock.lockCreateWorkflowRunLabels.RLock()
-	calls = mock.calls.CreateWorkflowRunLabels
-	mock.lockCreateWorkflowRunLabels.RUnlock()
-	return calls
-}
-
-// CreateWorkflowStep calls CreateWorkflowStepFunc.
-func (mock *APIStoreMock) CreateWorkflowStep(ctx context.Context, step *domain.WorkflowStep) error {
-	callInfo := struct {
-		Ctx  context.Context
-		Step *domain.WorkflowStep
-	}{
-		Ctx:  ctx,
-		Step: step,
-	}
-	mock.lockCreateWorkflowStep.Lock()
-	mock.calls.CreateWorkflowStep = append(mock.calls.CreateWorkflowStep, callInfo)
-	mock.lockCreateWorkflowStep.Unlock()
-	if mock.CreateWorkflowStepFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.CreateWorkflowStepFunc(ctx, step)
-}
-
-// CreateWorkflowStepCalls gets all the calls that were made to CreateWorkflowStep.
-// Check the length with:
-//
-//	len(mockedAPIStore.CreateWorkflowStepCalls())
-func (mock *APIStoreMock) CreateWorkflowStepCalls() []struct {
-	Ctx  context.Context
-	Step *domain.WorkflowStep
-} {
-	var calls []struct {
-		Ctx  context.Context
-		Step *domain.WorkflowStep
-	}
-	mock.lockCreateWorkflowStep.RLock()
-	calls = mock.calls.CreateWorkflowStep
-	mock.lockCreateWorkflowStep.RUnlock()
-	return calls
-}
-
-// CreateWorkflowVersionSnapshot calls CreateWorkflowVersionSnapshotFunc.
-func (mock *APIStoreMock) CreateWorkflowVersionSnapshot(ctx context.Context, workflowID string, version int) error {
-	callInfo := struct {
-		Ctx        context.Context
-		WorkflowID string
-		Version    int
-	}{
-		Ctx:        ctx,
-		WorkflowID: workflowID,
-		Version:    version,
-	}
-	mock.lockCreateWorkflowVersionSnapshot.Lock()
-	mock.calls.CreateWorkflowVersionSnapshot = append(mock.calls.CreateWorkflowVersionSnapshot, callInfo)
-	mock.lockCreateWorkflowVersionSnapshot.Unlock()
-	if mock.CreateWorkflowVersionSnapshotFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.CreateWorkflowVersionSnapshotFunc(ctx, workflowID, version)
-}
-
-// CreateWorkflowVersionSnapshotCalls gets all the calls that were made to CreateWorkflowVersionSnapshot.
-// Check the length with:
-//
-//	len(mockedAPIStore.CreateWorkflowVersionSnapshotCalls())
-func (mock *APIStoreMock) CreateWorkflowVersionSnapshotCalls() []struct {
-	Ctx        context.Context
-	WorkflowID string
-	Version    int
-} {
-	var calls []struct {
-		Ctx        context.Context
-		WorkflowID string
-		Version    int
-	}
-	mock.lockCreateWorkflowVersionSnapshot.RLock()
-	calls = mock.calls.CreateWorkflowVersionSnapshot
-	mock.lockCreateWorkflowVersionSnapshot.RUnlock()
+	mock.lockCreatePipelineRunLabels.RLock()
+	calls = mock.calls.CreatePipelineRunLabels
+	mock.lockCreatePipelineRunLabels.RUnlock()
 	return calls
 }
 
@@ -8528,45 +8366,6 @@ func (mock *APIStoreMock) DeleteRunStateCalls() []struct {
 	return calls
 }
 
-// DeleteStepsByWorkflow calls DeleteStepsByWorkflowFunc.
-func (mock *APIStoreMock) DeleteStepsByWorkflow(ctx context.Context, workflowID string) error {
-	callInfo := struct {
-		Ctx        context.Context
-		WorkflowID string
-	}{
-		Ctx:        ctx,
-		WorkflowID: workflowID,
-	}
-	mock.lockDeleteStepsByWorkflow.Lock()
-	mock.calls.DeleteStepsByWorkflow = append(mock.calls.DeleteStepsByWorkflow, callInfo)
-	mock.lockDeleteStepsByWorkflow.Unlock()
-	if mock.DeleteStepsByWorkflowFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.DeleteStepsByWorkflowFunc(ctx, workflowID)
-}
-
-// DeleteStepsByWorkflowCalls gets all the calls that were made to DeleteStepsByWorkflow.
-// Check the length with:
-//
-//	len(mockedAPIStore.DeleteStepsByWorkflowCalls())
-func (mock *APIStoreMock) DeleteStepsByWorkflowCalls() []struct {
-	Ctx        context.Context
-	WorkflowID string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		WorkflowID string
-	}
-	mock.lockDeleteStepsByWorkflow.RLock()
-	calls = mock.calls.DeleteStepsByWorkflow
-	mock.lockDeleteStepsByWorkflow.RUnlock()
-	return calls
-}
-
 // DeleteTagPolicy calls DeleteTagPolicyFunc.
 func (mock *APIStoreMock) DeleteTagPolicy(ctx context.Context, projectID string, id string) (string, string, error) {
 	callInfo := struct {
@@ -8655,8 +8454,8 @@ func (mock *APIStoreMock) DeleteWebhookSubscriptionCalls() []struct {
 	return calls
 }
 
-// DeleteWorkflow calls DeleteWorkflowFunc.
-func (mock *APIStoreMock) DeleteWorkflow(ctx context.Context, id string) error {
+// DeletePipeline calls DeletePipelineFunc.
+func (mock *APIStoreMock) DeletePipeline(ctx context.Context, id string) error {
 	callInfo := struct {
 		Ctx context.Context
 		ID  string
@@ -8664,23 +8463,23 @@ func (mock *APIStoreMock) DeleteWorkflow(ctx context.Context, id string) error {
 		Ctx: ctx,
 		ID:  id,
 	}
-	mock.lockDeleteWorkflow.Lock()
-	mock.calls.DeleteWorkflow = append(mock.calls.DeleteWorkflow, callInfo)
-	mock.lockDeleteWorkflow.Unlock()
-	if mock.DeleteWorkflowFunc == nil {
+	mock.lockDeletePipeline.Lock()
+	mock.calls.DeletePipeline = append(mock.calls.DeletePipeline, callInfo)
+	mock.lockDeletePipeline.Unlock()
+	if mock.DeletePipelineFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.DeleteWorkflowFunc(ctx, id)
+	return mock.DeletePipelineFunc(ctx, id)
 }
 
-// DeleteWorkflowCalls gets all the calls that were made to DeleteWorkflow.
+// DeletePipelineCalls gets all the calls that were made to DeletePipeline.
 // Check the length with:
 //
-//	len(mockedAPIStore.DeleteWorkflowCalls())
-func (mock *APIStoreMock) DeleteWorkflowCalls() []struct {
+//	len(mockedAPIStore.DeletePipelineCalls())
+func (mock *APIStoreMock) DeletePipelineCalls() []struct {
 	Ctx context.Context
 	ID  string
 } {
@@ -8688,9 +8487,52 @@ func (mock *APIStoreMock) DeleteWorkflowCalls() []struct {
 		Ctx context.Context
 		ID  string
 	}
-	mock.lockDeleteWorkflow.RLock()
-	calls = mock.calls.DeleteWorkflow
-	mock.lockDeleteWorkflow.RUnlock()
+	mock.lockDeletePipeline.RLock()
+	calls = mock.calls.DeletePipeline
+	mock.lockDeletePipeline.RUnlock()
+	return calls
+}
+
+// DeletePipelineDraft calls DeletePipelineDraftFunc.
+func (mock *APIStoreMock) DeletePipelineDraft(ctx context.Context, scope store.ProjectScope, pipelineID string) error {
+	callInfo := struct {
+		Ctx        context.Context
+		Scope      store.ProjectScope
+		PipelineID string
+	}{
+		Ctx:        ctx,
+		Scope:      scope,
+		PipelineID: pipelineID,
+	}
+	mock.lockDeletePipelineDraft.Lock()
+	mock.calls.DeletePipelineDraft = append(mock.calls.DeletePipelineDraft, callInfo)
+	mock.lockDeletePipelineDraft.Unlock()
+	if mock.DeletePipelineDraftFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.DeletePipelineDraftFunc(ctx, scope, pipelineID)
+}
+
+// DeletePipelineDraftCalls gets all the calls that were made to DeletePipelineDraft.
+// Check the length with:
+//
+//	len(mockedAPIStore.DeletePipelineDraftCalls())
+func (mock *APIStoreMock) DeletePipelineDraftCalls() []struct {
+	Ctx        context.Context
+	Scope      store.ProjectScope
+	PipelineID string
+} {
+	var calls []struct {
+		Ctx        context.Context
+		Scope      store.ProjectScope
+		PipelineID string
+	}
+	mock.lockDeletePipelineDraft.RLock()
+	calls = mock.calls.DeletePipelineDraft
+	mock.lockDeletePipelineDraft.RUnlock()
 	return calls
 }
 
@@ -9010,15 +8852,15 @@ func (mock *APIStoreMock) GetAPIKeyByIDCalls() []struct {
 }
 
 // GetActiveCanaryDeployment calls GetActiveCanaryDeploymentFunc.
-func (mock *APIStoreMock) GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, workflowID string) (*domain.CanaryDeployment, error) {
+func (mock *APIStoreMock) GetActiveCanaryDeployment(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error) {
 	callInfo := struct {
 		Ctx        context.Context
 		Scope      store.ProjectScope
-		WorkflowID string
+		PipelineID string
 	}{
 		Ctx:        ctx,
 		Scope:      scope,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 	}
 	mock.lockGetActiveCanaryDeployment.Lock()
 	mock.calls.GetActiveCanaryDeployment = append(mock.calls.GetActiveCanaryDeployment, callInfo)
@@ -9030,7 +8872,7 @@ func (mock *APIStoreMock) GetActiveCanaryDeployment(ctx context.Context, scope s
 		)
 		return canaryDeploymentOut, errOut
 	}
-	return mock.GetActiveCanaryDeploymentFunc(ctx, scope, workflowID)
+	return mock.GetActiveCanaryDeploymentFunc(ctx, scope, pipelineID)
 }
 
 // GetActiveCanaryDeploymentCalls gets all the calls that were made to GetActiveCanaryDeployment.
@@ -9040,12 +8882,12 @@ func (mock *APIStoreMock) GetActiveCanaryDeployment(ctx context.Context, scope s
 func (mock *APIStoreMock) GetActiveCanaryDeploymentCalls() []struct {
 	Ctx        context.Context
 	Scope      store.ProjectScope
-	WorkflowID string
+	PipelineID string
 } {
 	var calls []struct {
 		Ctx        context.Context
 		Scope      store.ProjectScope
-		WorkflowID string
+		PipelineID string
 	}
 	mock.lockGetActiveCanaryDeployment.RLock()
 	calls = mock.calls.GetActiveCanaryDeployment
@@ -9761,6 +9603,127 @@ func (mock *APIStoreMock) GetEventSubscriptionCalls() []struct {
 	return calls
 }
 
+// ListWaitsOfKeyScoped calls ListWaitsOfKeyScopedFunc.
+func (mock *APIStoreMock) ListWaitsOfKeyScoped(ctx context.Context, scope store.TenantScope, eventKey string, triggerID string, limit int) ([]domain.EventTrigger, error) {
+	callInfo := struct {
+		Ctx       context.Context
+		Scope     store.TenantScope
+		EventKey  string
+		TriggerID string
+		Limit     int
+	}{
+		Ctx:       ctx,
+		Scope:     scope,
+		EventKey:  eventKey,
+		TriggerID: triggerID,
+		Limit:     limit,
+	}
+	mock.lockListWaitsOfKeyScoped.Lock()
+	mock.calls.ListWaitsOfKeyScoped = append(mock.calls.ListWaitsOfKeyScoped, callInfo)
+	mock.lockListWaitsOfKeyScoped.Unlock()
+	if mock.ListWaitsOfKeyScopedFunc == nil {
+		var (
+			eventTriggersOut []domain.EventTrigger
+			errOut           error
+		)
+		return eventTriggersOut, errOut
+	}
+	return mock.ListWaitsOfKeyScopedFunc(ctx, scope, eventKey, triggerID, limit)
+}
+
+// LockRunOfEventWait calls LockRunOfEventWaitFunc.
+func (mock *APIStoreMock) LockRunOfEventWait(ctx context.Context, triggerID string) error {
+	callInfo := struct {
+		Ctx       context.Context
+		TriggerID string
+	}{
+		Ctx:       ctx,
+		TriggerID: triggerID,
+	}
+	mock.lockLockRunOfEventWait.Lock()
+	mock.calls.LockRunOfEventWait = append(mock.calls.LockRunOfEventWait, callInfo)
+	mock.lockLockRunOfEventWait.Unlock()
+	if mock.LockRunOfEventWaitFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.LockRunOfEventWaitFunc(ctx, triggerID)
+}
+
+// SendKeyEvent calls SendKeyEventFunc.
+func (mock *APIStoreMock) SendKeyEvent(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		Event: event,
+	}
+	mock.lockSendKeyEvent.Lock()
+	mock.calls.SendKeyEvent = append(mock.calls.SendKeyEvent, callInfo)
+	mock.lockSendKeyEvent.Unlock()
+	if mock.SendKeyEventFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.SendKeyEventFunc(ctx, scope, event)
+}
+
+// SendPrefixEvents calls SendPrefixEventsFunc.
+func (mock *APIStoreMock) SendPrefixEvents(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
+	callInfo := struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		Prefix string
+		Event  *domain.KeyEvent
+	}{
+		Ctx:    ctx,
+		Scope:  scope,
+		Prefix: prefix,
+		Event:  event,
+	}
+	mock.lockSendPrefixEvents.Lock()
+	mock.calls.SendPrefixEvents = append(mock.calls.SendPrefixEvents, callInfo)
+	mock.lockSendPrefixEvents.Unlock()
+	if mock.SendPrefixEventsFunc == nil {
+		var (
+			nOut   int64
+			errOut error
+		)
+		return nOut, errOut
+	}
+	return mock.SendPrefixEventsFunc(ctx, scope, prefix, event)
+}
+
+// AddressEvent calls AddressEventFunc.
+func (mock *APIStoreMock) AddressEvent(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		Event: event,
+	}
+	mock.lockAddressEvent.Lock()
+	mock.calls.AddressEvent = append(mock.calls.AddressEvent, callInfo)
+	mock.lockAddressEvent.Unlock()
+	if mock.AddressEventFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.AddressEventFunc(ctx, scope, event)
+}
+
 // GetEventTriggerByEventKey calls GetEventTriggerByEventKeyFunc.
 func (mock *APIStoreMock) GetEventTriggerByEventKey(ctx context.Context, eventKey string) (*domain.EventTrigger, error) {
 	callInfo := struct {
@@ -9783,6 +9746,110 @@ func (mock *APIStoreMock) GetEventTriggerByEventKey(ctx context.Context, eventKe
 	return mock.GetEventTriggerByEventKeyFunc(ctx, eventKey)
 }
 
+// ListWaitsOfKeyScopedCalls gets all the calls that were made to ListWaitsOfKeyScoped.
+// Check the length with:
+//
+//	len(mockedAPIStore.ListWaitsOfKeyScopedCalls())
+func (mock *APIStoreMock) ListWaitsOfKeyScopedCalls() []struct {
+	Ctx       context.Context
+	Scope     store.TenantScope
+	EventKey  string
+	TriggerID string
+	Limit     int
+} {
+	var calls []struct {
+		Ctx       context.Context
+		Scope     store.TenantScope
+		EventKey  string
+		TriggerID string
+		Limit     int
+	}
+	mock.lockListWaitsOfKeyScoped.RLock()
+	calls = mock.calls.ListWaitsOfKeyScoped
+	mock.lockListWaitsOfKeyScoped.RUnlock()
+	return calls
+}
+
+// LockRunOfEventWaitCalls gets all the calls that were made to LockRunOfEventWait.
+// Check the length with:
+//
+//	len(mockedAPIStore.LockRunOfEventWaitCalls())
+func (mock *APIStoreMock) LockRunOfEventWaitCalls() []struct {
+	Ctx       context.Context
+	TriggerID string
+} {
+	var calls []struct {
+		Ctx       context.Context
+		TriggerID string
+	}
+	mock.lockLockRunOfEventWait.RLock()
+	calls = mock.calls.LockRunOfEventWait
+	mock.lockLockRunOfEventWait.RUnlock()
+	return calls
+}
+
+// SendKeyEventCalls gets all the calls that were made to SendKeyEvent.
+// Check the length with:
+//
+//	len(mockedAPIStore.SendKeyEventCalls())
+func (mock *APIStoreMock) SendKeyEventCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+	Event *domain.KeyEvent
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}
+	mock.lockSendKeyEvent.RLock()
+	calls = mock.calls.SendKeyEvent
+	mock.lockSendKeyEvent.RUnlock()
+	return calls
+}
+
+// SendPrefixEventsCalls gets all the calls that were made to SendPrefixEvents.
+// Check the length with:
+//
+//	len(mockedAPIStore.SendPrefixEventsCalls())
+func (mock *APIStoreMock) SendPrefixEventsCalls() []struct {
+	Ctx    context.Context
+	Scope  store.ProjectScope
+	Prefix string
+	Event  *domain.KeyEvent
+} {
+	var calls []struct {
+		Ctx    context.Context
+		Scope  store.ProjectScope
+		Prefix string
+		Event  *domain.KeyEvent
+	}
+	mock.lockSendPrefixEvents.RLock()
+	calls = mock.calls.SendPrefixEvents
+	mock.lockSendPrefixEvents.RUnlock()
+	return calls
+}
+
+// AddressEventCalls gets all the calls that were made to AddressEvent.
+// Check the length with:
+//
+//	len(mockedAPIStore.AddressEventCalls())
+func (mock *APIStoreMock) AddressEventCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+	Event *domain.KeyEvent
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Event *domain.KeyEvent
+	}
+	mock.lockAddressEvent.RLock()
+	calls = mock.calls.AddressEvent
+	mock.lockAddressEvent.RUnlock()
+	return calls
+}
+
 // GetEventTriggerByEventKeyCalls gets all the calls that were made to GetEventTriggerByEventKey.
 // Check the length with:
 //
@@ -9798,50 +9865,6 @@ func (mock *APIStoreMock) GetEventTriggerByEventKeyCalls() []struct {
 	mock.lockGetEventTriggerByEventKey.RLock()
 	calls = mock.calls.GetEventTriggerByEventKey
 	mock.lockGetEventTriggerByEventKey.RUnlock()
-	return calls
-}
-
-// GetEventTriggerByEventKeyForProject calls GetEventTriggerByEventKeyForProjectFunc.
-func (mock *APIStoreMock) GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey string, projectID string) (*domain.EventTrigger, error) {
-	callInfo := struct {
-		Ctx       context.Context
-		EventKey  string
-		ProjectID string
-	}{
-		Ctx:       ctx,
-		EventKey:  eventKey,
-		ProjectID: projectID,
-	}
-	mock.lockGetEventTriggerByEventKeyForProject.Lock()
-	mock.calls.GetEventTriggerByEventKeyForProject = append(mock.calls.GetEventTriggerByEventKeyForProject, callInfo)
-	mock.lockGetEventTriggerByEventKeyForProject.Unlock()
-	if mock.GetEventTriggerByEventKeyForProjectFunc == nil {
-		var (
-			eventTriggerOut *domain.EventTrigger
-			errOut          error
-		)
-		return eventTriggerOut, errOut
-	}
-	return mock.GetEventTriggerByEventKeyForProjectFunc(ctx, eventKey, projectID)
-}
-
-// GetEventTriggerByEventKeyForProjectCalls gets all the calls that were made to GetEventTriggerByEventKeyForProject.
-// Check the length with:
-//
-//	len(mockedAPIStore.GetEventTriggerByEventKeyForProjectCalls())
-func (mock *APIStoreMock) GetEventTriggerByEventKeyForProjectCalls() []struct {
-	Ctx       context.Context
-	EventKey  string
-	ProjectID string
-} {
-	var calls []struct {
-		Ctx       context.Context
-		EventKey  string
-		ProjectID string
-	}
-	mock.lockGetEventTriggerByEventKeyForProject.RLock()
-	calls = mock.calls.GetEventTriggerByEventKeyForProject
-	mock.lockGetEventTriggerByEventKeyForProject.RUnlock()
 	return calls
 }
 
@@ -11097,47 +11120,47 @@ func (mock *APIStoreMock) GetRunsByIDsCalls() []struct {
 	return calls
 }
 
-// GetStepRunByWorkflowRunAndRef calls GetStepRunByWorkflowRunAndRefFunc.
-func (mock *APIStoreMock) GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID string, stepRef string) (*domain.WorkflowStepRun, error) {
+// GetStepRunByPipelineRunAndRef calls GetStepRunByPipelineRunAndRefFunc.
+func (mock *APIStoreMock) GetStepRunByPipelineRunAndRef(ctx context.Context, pipelineRunID string, stepRef string) (*domain.PipelineStepRun, error) {
 	callInfo := struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 		StepRef       string
 	}{
 		Ctx:           ctx,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 		StepRef:       stepRef,
 	}
-	mock.lockGetStepRunByWorkflowRunAndRef.Lock()
-	mock.calls.GetStepRunByWorkflowRunAndRef = append(mock.calls.GetStepRunByWorkflowRunAndRef, callInfo)
-	mock.lockGetStepRunByWorkflowRunAndRef.Unlock()
-	if mock.GetStepRunByWorkflowRunAndRefFunc == nil {
+	mock.lockGetStepRunByPipelineRunAndRef.Lock()
+	mock.calls.GetStepRunByPipelineRunAndRef = append(mock.calls.GetStepRunByPipelineRunAndRef, callInfo)
+	mock.lockGetStepRunByPipelineRunAndRef.Unlock()
+	if mock.GetStepRunByPipelineRunAndRefFunc == nil {
 		var (
-			workflowStepRunOut *domain.WorkflowStepRun
+			pipelineStepRunOut *domain.PipelineStepRun
 			errOut             error
 		)
-		return workflowStepRunOut, errOut
+		return pipelineStepRunOut, errOut
 	}
-	return mock.GetStepRunByWorkflowRunAndRefFunc(ctx, workflowRunID, stepRef)
+	return mock.GetStepRunByPipelineRunAndRefFunc(ctx, pipelineRunID, stepRef)
 }
 
-// GetStepRunByWorkflowRunAndRefCalls gets all the calls that were made to GetStepRunByWorkflowRunAndRef.
+// GetStepRunByPipelineRunAndRefCalls gets all the calls that were made to GetStepRunByPipelineRunAndRef.
 // Check the length with:
 //
-//	len(mockedAPIStore.GetStepRunByWorkflowRunAndRefCalls())
-func (mock *APIStoreMock) GetStepRunByWorkflowRunAndRefCalls() []struct {
+//	len(mockedAPIStore.GetStepRunByPipelineRunAndRefCalls())
+func (mock *APIStoreMock) GetStepRunByPipelineRunAndRefCalls() []struct {
 	Ctx           context.Context
-	WorkflowRunID string
+	PipelineRunID string
 	StepRef       string
 } {
 	var calls []struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 		StepRef       string
 	}
-	mock.lockGetStepRunByWorkflowRunAndRef.RLock()
-	calls = mock.calls.GetStepRunByWorkflowRunAndRef
-	mock.lockGetStepRunByWorkflowRunAndRef.RUnlock()
+	mock.lockGetStepRunByPipelineRunAndRef.RLock()
+	calls = mock.calls.GetStepRunByPipelineRunAndRef
+	mock.lockGetStepRunByPipelineRunAndRef.RUnlock()
 	return calls
 }
 
@@ -11459,8 +11482,8 @@ func (mock *APIStoreMock) GetWorkerCalls() []struct {
 	return calls
 }
 
-// GetWorkflow calls GetWorkflowFunc.
-func (mock *APIStoreMock) GetWorkflow(ctx context.Context, id string) (*domain.Workflow, error) {
+// GetPipeline calls GetPipelineFunc.
+func (mock *APIStoreMock) GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
 	callInfo := struct {
 		Ctx context.Context
 		ID  string
@@ -11468,24 +11491,24 @@ func (mock *APIStoreMock) GetWorkflow(ctx context.Context, id string) (*domain.W
 		Ctx: ctx,
 		ID:  id,
 	}
-	mock.lockGetWorkflow.Lock()
-	mock.calls.GetWorkflow = append(mock.calls.GetWorkflow, callInfo)
-	mock.lockGetWorkflow.Unlock()
-	if mock.GetWorkflowFunc == nil {
+	mock.lockGetPipeline.Lock()
+	mock.calls.GetPipeline = append(mock.calls.GetPipeline, callInfo)
+	mock.lockGetPipeline.Unlock()
+	if mock.GetPipelineFunc == nil {
 		var (
-			workflowOut *domain.Workflow
+			pipelineOut *domain.Pipeline
 			errOut      error
 		)
-		return workflowOut, errOut
+		return pipelineOut, errOut
 	}
-	return mock.GetWorkflowFunc(ctx, id)
+	return mock.GetPipelineFunc(ctx, id)
 }
 
-// GetWorkflowCalls gets all the calls that were made to GetWorkflow.
+// GetPipelineCalls gets all the calls that were made to GetPipeline.
 // Check the length with:
 //
-//	len(mockedAPIStore.GetWorkflowCalls())
-func (mock *APIStoreMock) GetWorkflowCalls() []struct {
+//	len(mockedAPIStore.GetPipelineCalls())
+func (mock *APIStoreMock) GetPipelineCalls() []struct {
 	Ctx context.Context
 	ID  string
 } {
@@ -11493,14 +11516,14 @@ func (mock *APIStoreMock) GetWorkflowCalls() []struct {
 		Ctx context.Context
 		ID  string
 	}
-	mock.lockGetWorkflow.RLock()
-	calls = mock.calls.GetWorkflow
-	mock.lockGetWorkflow.RUnlock()
+	mock.lockGetPipeline.RLock()
+	calls = mock.calls.GetPipeline
+	mock.lockGetPipeline.RUnlock()
 	return calls
 }
 
-// GetWorkflowBySlug calls GetWorkflowBySlugFunc.
-func (mock *APIStoreMock) GetWorkflowBySlug(ctx context.Context, projectID string, slug string) (*domain.Workflow, error) {
+// GetPipelineBySlug calls GetPipelineBySlugFunc.
+func (mock *APIStoreMock) GetPipelineBySlug(ctx context.Context, projectID string, slug string) (*domain.Pipeline, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
@@ -11510,24 +11533,24 @@ func (mock *APIStoreMock) GetWorkflowBySlug(ctx context.Context, projectID strin
 		ProjectID: projectID,
 		Slug:      slug,
 	}
-	mock.lockGetWorkflowBySlug.Lock()
-	mock.calls.GetWorkflowBySlug = append(mock.calls.GetWorkflowBySlug, callInfo)
-	mock.lockGetWorkflowBySlug.Unlock()
-	if mock.GetWorkflowBySlugFunc == nil {
+	mock.lockGetPipelineBySlug.Lock()
+	mock.calls.GetPipelineBySlug = append(mock.calls.GetPipelineBySlug, callInfo)
+	mock.lockGetPipelineBySlug.Unlock()
+	if mock.GetPipelineBySlugFunc == nil {
 		var (
-			workflowOut *domain.Workflow
+			pipelineOut *domain.Pipeline
 			errOut      error
 		)
-		return workflowOut, errOut
+		return pipelineOut, errOut
 	}
-	return mock.GetWorkflowBySlugFunc(ctx, projectID, slug)
+	return mock.GetPipelineBySlugFunc(ctx, projectID, slug)
 }
 
-// GetWorkflowBySlugCalls gets all the calls that were made to GetWorkflowBySlug.
+// GetPipelineBySlugCalls gets all the calls that were made to GetPipelineBySlug.
 // Check the length with:
 //
-//	len(mockedAPIStore.GetWorkflowBySlugCalls())
-func (mock *APIStoreMock) GetWorkflowBySlugCalls() []struct {
+//	len(mockedAPIStore.GetPipelineBySlugCalls())
+func (mock *APIStoreMock) GetPipelineBySlugCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Slug      string
@@ -11537,14 +11560,58 @@ func (mock *APIStoreMock) GetWorkflowBySlugCalls() []struct {
 		ProjectID string
 		Slug      string
 	}
-	mock.lockGetWorkflowBySlug.RLock()
-	calls = mock.calls.GetWorkflowBySlug
-	mock.lockGetWorkflowBySlug.RUnlock()
+	mock.lockGetPipelineBySlug.RLock()
+	calls = mock.calls.GetPipelineBySlug
+	mock.lockGetPipelineBySlug.RUnlock()
 	return calls
 }
 
-// GetWorkflowPolicyByProject calls GetWorkflowPolicyByProjectFunc.
-func (mock *APIStoreMock) GetWorkflowPolicyByProject(ctx context.Context, projectID string) (*domain.WorkflowPolicy, error) {
+// GetPipelineDraft calls GetPipelineDraftFunc.
+func (mock *APIStoreMock) GetPipelineDraft(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.PipelineDraft, error) {
+	callInfo := struct {
+		Ctx        context.Context
+		Scope      store.ProjectScope
+		PipelineID string
+	}{
+		Ctx:        ctx,
+		Scope:      scope,
+		PipelineID: pipelineID,
+	}
+	mock.lockGetPipelineDraft.Lock()
+	mock.calls.GetPipelineDraft = append(mock.calls.GetPipelineDraft, callInfo)
+	mock.lockGetPipelineDraft.Unlock()
+	if mock.GetPipelineDraftFunc == nil {
+		var (
+			pipelineDraftOut *domain.PipelineDraft
+			errOut           error
+		)
+		return pipelineDraftOut, errOut
+	}
+	return mock.GetPipelineDraftFunc(ctx, scope, pipelineID)
+}
+
+// GetPipelineDraftCalls gets all the calls that were made to GetPipelineDraft.
+// Check the length with:
+//
+//	len(mockedAPIStore.GetPipelineDraftCalls())
+func (mock *APIStoreMock) GetPipelineDraftCalls() []struct {
+	Ctx        context.Context
+	Scope      store.ProjectScope
+	PipelineID string
+} {
+	var calls []struct {
+		Ctx        context.Context
+		Scope      store.ProjectScope
+		PipelineID string
+	}
+	mock.lockGetPipelineDraft.RLock()
+	calls = mock.calls.GetPipelineDraft
+	mock.lockGetPipelineDraft.RUnlock()
+	return calls
+}
+
+// GetPipelinePolicyByProject calls GetPipelinePolicyByProjectFunc.
+func (mock *APIStoreMock) GetPipelinePolicyByProject(ctx context.Context, projectID string) (*domain.PipelinePolicy, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
@@ -11552,24 +11619,24 @@ func (mock *APIStoreMock) GetWorkflowPolicyByProject(ctx context.Context, projec
 		Ctx:       ctx,
 		ProjectID: projectID,
 	}
-	mock.lockGetWorkflowPolicyByProject.Lock()
-	mock.calls.GetWorkflowPolicyByProject = append(mock.calls.GetWorkflowPolicyByProject, callInfo)
-	mock.lockGetWorkflowPolicyByProject.Unlock()
-	if mock.GetWorkflowPolicyByProjectFunc == nil {
+	mock.lockGetPipelinePolicyByProject.Lock()
+	mock.calls.GetPipelinePolicyByProject = append(mock.calls.GetPipelinePolicyByProject, callInfo)
+	mock.lockGetPipelinePolicyByProject.Unlock()
+	if mock.GetPipelinePolicyByProjectFunc == nil {
 		var (
-			workflowPolicyOut *domain.WorkflowPolicy
+			pipelinePolicyOut *domain.PipelinePolicy
 			errOut            error
 		)
-		return workflowPolicyOut, errOut
+		return pipelinePolicyOut, errOut
 	}
-	return mock.GetWorkflowPolicyByProjectFunc(ctx, projectID)
+	return mock.GetPipelinePolicyByProjectFunc(ctx, projectID)
 }
 
-// GetWorkflowPolicyByProjectCalls gets all the calls that were made to GetWorkflowPolicyByProject.
+// GetPipelinePolicyByProjectCalls gets all the calls that were made to GetPipelinePolicyByProject.
 // Check the length with:
 //
-//	len(mockedAPIStore.GetWorkflowPolicyByProjectCalls())
-func (mock *APIStoreMock) GetWorkflowPolicyByProjectCalls() []struct {
+//	len(mockedAPIStore.GetPipelinePolicyByProjectCalls())
+func (mock *APIStoreMock) GetPipelinePolicyByProjectCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 } {
@@ -11577,14 +11644,14 @@ func (mock *APIStoreMock) GetWorkflowPolicyByProjectCalls() []struct {
 		Ctx       context.Context
 		ProjectID string
 	}
-	mock.lockGetWorkflowPolicyByProject.RLock()
-	calls = mock.calls.GetWorkflowPolicyByProject
-	mock.lockGetWorkflowPolicyByProject.RUnlock()
+	mock.lockGetPipelinePolicyByProject.RLock()
+	calls = mock.calls.GetPipelinePolicyByProject
+	mock.lockGetPipelinePolicyByProject.RUnlock()
 	return calls
 }
 
-// GetWorkflowRun calls GetWorkflowRunFunc.
-func (mock *APIStoreMock) GetWorkflowRun(ctx context.Context, id string) (*domain.WorkflowRun, error) {
+// GetPipelineRun calls GetPipelineRunFunc.
+func (mock *APIStoreMock) GetPipelineRun(ctx context.Context, id string) (*domain.PipelineRun, error) {
 	callInfo := struct {
 		Ctx context.Context
 		ID  string
@@ -11592,24 +11659,24 @@ func (mock *APIStoreMock) GetWorkflowRun(ctx context.Context, id string) (*domai
 		Ctx: ctx,
 		ID:  id,
 	}
-	mock.lockGetWorkflowRun.Lock()
-	mock.calls.GetWorkflowRun = append(mock.calls.GetWorkflowRun, callInfo)
-	mock.lockGetWorkflowRun.Unlock()
-	if mock.GetWorkflowRunFunc == nil {
+	mock.lockGetPipelineRun.Lock()
+	mock.calls.GetPipelineRun = append(mock.calls.GetPipelineRun, callInfo)
+	mock.lockGetPipelineRun.Unlock()
+	if mock.GetPipelineRunFunc == nil {
 		var (
-			workflowRunOut *domain.WorkflowRun
+			pipelineRunOut *domain.PipelineRun
 			errOut         error
 		)
-		return workflowRunOut, errOut
+		return pipelineRunOut, errOut
 	}
-	return mock.GetWorkflowRunFunc(ctx, id)
+	return mock.GetPipelineRunFunc(ctx, id)
 }
 
-// GetWorkflowRunCalls gets all the calls that were made to GetWorkflowRun.
+// GetPipelineRunCalls gets all the calls that were made to GetPipelineRun.
 // Check the length with:
 //
-//	len(mockedAPIStore.GetWorkflowRunCalls())
-func (mock *APIStoreMock) GetWorkflowRunCalls() []struct {
+//	len(mockedAPIStore.GetPipelineRunCalls())
+func (mock *APIStoreMock) GetPipelineRunCalls() []struct {
 	Ctx context.Context
 	ID  string
 } {
@@ -11617,93 +11684,53 @@ func (mock *APIStoreMock) GetWorkflowRunCalls() []struct {
 		Ctx context.Context
 		ID  string
 	}
-	mock.lockGetWorkflowRun.RLock()
-	calls = mock.calls.GetWorkflowRun
-	mock.lockGetWorkflowRun.RUnlock()
+	mock.lockGetPipelineRun.RLock()
+	calls = mock.calls.GetPipelineRun
+	mock.lockGetPipelineRun.RUnlock()
 	return calls
 }
 
-// GetWorkflowStepApprovalByStepRunID calls GetWorkflowStepApprovalByStepRunIDFunc.
-func (mock *APIStoreMock) GetWorkflowStepApprovalByStepRunID(ctx context.Context, stepRunID string) (*domain.WorkflowStepApproval, error) {
-	callInfo := struct {
-		Ctx       context.Context
-		StepRunID string
-	}{
-		Ctx:       ctx,
-		StepRunID: stepRunID,
-	}
-	mock.lockGetWorkflowStepApprovalByStepRunID.Lock()
-	mock.calls.GetWorkflowStepApprovalByStepRunID = append(mock.calls.GetWorkflowStepApprovalByStepRunID, callInfo)
-	mock.lockGetWorkflowStepApprovalByStepRunID.Unlock()
-	if mock.GetWorkflowStepApprovalByStepRunIDFunc == nil {
-		var (
-			workflowStepApprovalOut *domain.WorkflowStepApproval
-			errOut                  error
-		)
-		return workflowStepApprovalOut, errOut
-	}
-	return mock.GetWorkflowStepApprovalByStepRunIDFunc(ctx, stepRunID)
-}
-
-// GetWorkflowStepApprovalByStepRunIDCalls gets all the calls that were made to GetWorkflowStepApprovalByStepRunID.
-// Check the length with:
-//
-//	len(mockedAPIStore.GetWorkflowStepApprovalByStepRunIDCalls())
-func (mock *APIStoreMock) GetWorkflowStepApprovalByStepRunIDCalls() []struct {
-	Ctx       context.Context
-	StepRunID string
-} {
-	var calls []struct {
-		Ctx       context.Context
-		StepRunID string
-	}
-	mock.lockGetWorkflowStepApprovalByStepRunID.RLock()
-	calls = mock.calls.GetWorkflowStepApprovalByStepRunID
-	mock.lockGetWorkflowStepApprovalByStepRunID.RUnlock()
-	return calls
-}
-
-// GetWorkflowVersionByVersionID calls GetWorkflowVersionByVersionIDFunc.
-func (mock *APIStoreMock) GetWorkflowVersionByVersionID(ctx context.Context, workflowID string, versionID string) (*domain.WorkflowVersion, error) {
+// GetPipelineVersionByVersionID calls GetPipelineVersionByVersionIDFunc.
+func (mock *APIStoreMock) GetPipelineVersionByVersionID(ctx context.Context, pipelineID string, versionID string) (*domain.PipelineVersion, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		VersionID  string
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		VersionID:  versionID,
 	}
-	mock.lockGetWorkflowVersionByVersionID.Lock()
-	mock.calls.GetWorkflowVersionByVersionID = append(mock.calls.GetWorkflowVersionByVersionID, callInfo)
-	mock.lockGetWorkflowVersionByVersionID.Unlock()
-	if mock.GetWorkflowVersionByVersionIDFunc == nil {
+	mock.lockGetPipelineVersionByVersionID.Lock()
+	mock.calls.GetPipelineVersionByVersionID = append(mock.calls.GetPipelineVersionByVersionID, callInfo)
+	mock.lockGetPipelineVersionByVersionID.Unlock()
+	if mock.GetPipelineVersionByVersionIDFunc == nil {
 		var (
-			workflowVersionOut *domain.WorkflowVersion
+			pipelineVersionOut *domain.PipelineVersion
 			errOut             error
 		)
-		return workflowVersionOut, errOut
+		return pipelineVersionOut, errOut
 	}
-	return mock.GetWorkflowVersionByVersionIDFunc(ctx, workflowID, versionID)
+	return mock.GetPipelineVersionByVersionIDFunc(ctx, pipelineID, versionID)
 }
 
-// GetWorkflowVersionByVersionIDCalls gets all the calls that were made to GetWorkflowVersionByVersionID.
+// GetPipelineVersionByVersionIDCalls gets all the calls that were made to GetPipelineVersionByVersionID.
 // Check the length with:
 //
-//	len(mockedAPIStore.GetWorkflowVersionByVersionIDCalls())
-func (mock *APIStoreMock) GetWorkflowVersionByVersionIDCalls() []struct {
+//	len(mockedAPIStore.GetPipelineVersionByVersionIDCalls())
+func (mock *APIStoreMock) GetPipelineVersionByVersionIDCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 	VersionID  string
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		VersionID  string
 	}
-	mock.lockGetWorkflowVersionByVersionID.RLock()
-	calls = mock.calls.GetWorkflowVersionByVersionID
-	mock.lockGetWorkflowVersionByVersionID.RUnlock()
+	mock.lockGetPipelineVersionByVersionID.RLock()
+	calls = mock.calls.GetPipelineVersionByVersionID
+	mock.lockGetPipelineVersionByVersionID.RUnlock()
 	return calls
 }
 
@@ -12009,43 +12036,43 @@ func (mock *APIStoreMock) ListAPIKeysExpiringSoonCalls() []struct {
 	return calls
 }
 
-// ListActiveWorkflowVersions calls ListActiveWorkflowVersionsFunc.
-func (mock *APIStoreMock) ListActiveWorkflowVersions(ctx context.Context, workflowID string) ([]store.ActiveVersion, error) {
+// ListActivePipelineVersions calls ListActivePipelineVersionsFunc.
+func (mock *APIStoreMock) ListActivePipelineVersions(ctx context.Context, pipelineID string) ([]store.ActiveVersion, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 	}
-	mock.lockListActiveWorkflowVersions.Lock()
-	mock.calls.ListActiveWorkflowVersions = append(mock.calls.ListActiveWorkflowVersions, callInfo)
-	mock.lockListActiveWorkflowVersions.Unlock()
-	if mock.ListActiveWorkflowVersionsFunc == nil {
+	mock.lockListActivePipelineVersions.Lock()
+	mock.calls.ListActivePipelineVersions = append(mock.calls.ListActivePipelineVersions, callInfo)
+	mock.lockListActivePipelineVersions.Unlock()
+	if mock.ListActivePipelineVersionsFunc == nil {
 		var (
 			activeVersionsOut []store.ActiveVersion
 			errOut            error
 		)
 		return activeVersionsOut, errOut
 	}
-	return mock.ListActiveWorkflowVersionsFunc(ctx, workflowID)
+	return mock.ListActivePipelineVersionsFunc(ctx, pipelineID)
 }
 
-// ListActiveWorkflowVersionsCalls gets all the calls that were made to ListActiveWorkflowVersions.
+// ListActivePipelineVersionsCalls gets all the calls that were made to ListActivePipelineVersions.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListActiveWorkflowVersionsCalls())
-func (mock *APIStoreMock) ListActiveWorkflowVersionsCalls() []struct {
+//	len(mockedAPIStore.ListActivePipelineVersionsCalls())
+func (mock *APIStoreMock) ListActivePipelineVersionsCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 	}
-	mock.lockListActiveWorkflowVersions.RLock()
-	calls = mock.calls.ListActiveWorkflowVersions
-	mock.lockListActiveWorkflowVersions.RUnlock()
+	mock.lockListActivePipelineVersions.RLock()
+	calls = mock.calls.ListActivePipelineVersions
+	mock.lockListActivePipelineVersions.RUnlock()
 	return calls
 }
 
@@ -12600,13 +12627,13 @@ func (mock *APIStoreMock) ListEventTriggersByKeyPrefixCalls() []struct {
 }
 
 // ListEventTriggersByProject calls ListEventTriggersByProjectFunc.
-func (mock *APIStoreMock) ListEventTriggersByProject(ctx context.Context, projectID string, environmentID string, status string, workflowRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
+func (mock *APIStoreMock) ListEventTriggersByProject(ctx context.Context, projectID string, environmentID string, status string, pipelineRunID string, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error) {
 	callInfo := struct {
 		Ctx           context.Context
 		ProjectID     string
 		EnvironmentID string
 		Status        string
-		WorkflowRunID string
+		PipelineRunID string
 		SourceType    string
 		Limit         int
 		Cursor        *domain.PageCursor
@@ -12615,7 +12642,7 @@ func (mock *APIStoreMock) ListEventTriggersByProject(ctx context.Context, projec
 		ProjectID:     projectID,
 		EnvironmentID: environmentID,
 		Status:        status,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 		SourceType:    sourceType,
 		Limit:         limit,
 		Cursor:        cursor,
@@ -12630,7 +12657,7 @@ func (mock *APIStoreMock) ListEventTriggersByProject(ctx context.Context, projec
 		)
 		return eventTriggersOut, errOut
 	}
-	return mock.ListEventTriggersByProjectFunc(ctx, projectID, environmentID, status, workflowRunID, sourceType, limit, cursor)
+	return mock.ListEventTriggersByProjectFunc(ctx, projectID, environmentID, status, pipelineRunID, sourceType, limit, cursor)
 }
 
 // ListEventTriggersByProjectCalls gets all the calls that were made to ListEventTriggersByProject.
@@ -12642,7 +12669,7 @@ func (mock *APIStoreMock) ListEventTriggersByProjectCalls() []struct {
 	ProjectID     string
 	EnvironmentID string
 	Status        string
-	WorkflowRunID string
+	PipelineRunID string
 	SourceType    string
 	Limit         int
 	Cursor        *domain.PageCursor
@@ -12652,7 +12679,7 @@ func (mock *APIStoreMock) ListEventTriggersByProjectCalls() []struct {
 		ProjectID     string
 		EnvironmentID string
 		Status        string
-		WorkflowRunID string
+		PipelineRunID string
 		SourceType    string
 		Limit         int
 		Cursor        *domain.PageCursor
@@ -14087,135 +14114,135 @@ func (mock *APIStoreMock) ListRunsByTagCalls() []struct {
 	return calls
 }
 
-// ListStepRunsByWorkflowRun calls ListStepRunsByWorkflowRunFunc.
-func (mock *APIStoreMock) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
+// ListStepRunsByPipelineRun calls ListStepRunsByPipelineRunFunc.
+func (mock *APIStoreMock) ListStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error) {
 	callInfo := struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 		Limit         int
 		Cursor        *domain.PageCursor
 	}{
 		Ctx:           ctx,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 		Limit:         limit,
 		Cursor:        cursor,
 	}
-	mock.lockListStepRunsByWorkflowRun.Lock()
-	mock.calls.ListStepRunsByWorkflowRun = append(mock.calls.ListStepRunsByWorkflowRun, callInfo)
-	mock.lockListStepRunsByWorkflowRun.Unlock()
-	if mock.ListStepRunsByWorkflowRunFunc == nil {
+	mock.lockListStepRunsByPipelineRun.Lock()
+	mock.calls.ListStepRunsByPipelineRun = append(mock.calls.ListStepRunsByPipelineRun, callInfo)
+	mock.lockListStepRunsByPipelineRun.Unlock()
+	if mock.ListStepRunsByPipelineRunFunc == nil {
 		var (
-			workflowStepRunsOut []domain.WorkflowStepRun
+			pipelineStepRunsOut []domain.PipelineStepRun
 			errOut              error
 		)
-		return workflowStepRunsOut, errOut
+		return pipelineStepRunsOut, errOut
 	}
-	return mock.ListStepRunsByWorkflowRunFunc(ctx, workflowRunID, limit, cursor)
+	return mock.ListStepRunsByPipelineRunFunc(ctx, pipelineRunID, limit, cursor)
 }
 
-// ListStepRunsByWorkflowRunCalls gets all the calls that were made to ListStepRunsByWorkflowRun.
+// ListStepRunsByPipelineRunCalls gets all the calls that were made to ListStepRunsByPipelineRun.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListStepRunsByWorkflowRunCalls())
-func (mock *APIStoreMock) ListStepRunsByWorkflowRunCalls() []struct {
+//	len(mockedAPIStore.ListStepRunsByPipelineRunCalls())
+func (mock *APIStoreMock) ListStepRunsByPipelineRunCalls() []struct {
 	Ctx           context.Context
-	WorkflowRunID string
+	PipelineRunID string
 	Limit         int
 	Cursor        *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 		Limit         int
 		Cursor        *domain.PageCursor
 	}
-	mock.lockListStepRunsByWorkflowRun.RLock()
-	calls = mock.calls.ListStepRunsByWorkflowRun
-	mock.lockListStepRunsByWorkflowRun.RUnlock()
+	mock.lockListStepRunsByPipelineRun.RLock()
+	calls = mock.calls.ListStepRunsByPipelineRun
+	mock.lockListStepRunsByPipelineRun.RUnlock()
 	return calls
 }
 
-// ListStepsByWorkflow calls ListStepsByWorkflowFunc.
-func (mock *APIStoreMock) ListStepsByWorkflow(ctx context.Context, workflowID string) ([]domain.WorkflowStep, error) {
+// ListStepsByPipeline calls ListStepsByPipelineFunc.
+func (mock *APIStoreMock) ListStepsByPipeline(ctx context.Context, pipelineID string) ([]domain.PipelineStep, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 	}
-	mock.lockListStepsByWorkflow.Lock()
-	mock.calls.ListStepsByWorkflow = append(mock.calls.ListStepsByWorkflow, callInfo)
-	mock.lockListStepsByWorkflow.Unlock()
-	if mock.ListStepsByWorkflowFunc == nil {
+	mock.lockListStepsByPipeline.Lock()
+	mock.calls.ListStepsByPipeline = append(mock.calls.ListStepsByPipeline, callInfo)
+	mock.lockListStepsByPipeline.Unlock()
+	if mock.ListStepsByPipelineFunc == nil {
 		var (
-			workflowStepsOut []domain.WorkflowStep
+			pipelineStepsOut []domain.PipelineStep
 			errOut           error
 		)
-		return workflowStepsOut, errOut
+		return pipelineStepsOut, errOut
 	}
-	return mock.ListStepsByWorkflowFunc(ctx, workflowID)
+	return mock.ListStepsByPipelineFunc(ctx, pipelineID)
 }
 
-// ListStepsByWorkflowCalls gets all the calls that were made to ListStepsByWorkflow.
+// ListStepsByPipelineCalls gets all the calls that were made to ListStepsByPipeline.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListStepsByWorkflowCalls())
-func (mock *APIStoreMock) ListStepsByWorkflowCalls() []struct {
+//	len(mockedAPIStore.ListStepsByPipelineCalls())
+func (mock *APIStoreMock) ListStepsByPipelineCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 	}
-	mock.lockListStepsByWorkflow.RLock()
-	calls = mock.calls.ListStepsByWorkflow
-	mock.lockListStepsByWorkflow.RUnlock()
+	mock.lockListStepsByPipeline.RLock()
+	calls = mock.calls.ListStepsByPipeline
+	mock.lockListStepsByPipeline.RUnlock()
 	return calls
 }
 
-// ListStepsByWorkflowVersion calls ListStepsByWorkflowVersionFunc.
-func (mock *APIStoreMock) ListStepsByWorkflowVersion(ctx context.Context, workflowID string, version int) ([]domain.WorkflowStep, error) {
+// ListStepsByPipelineVersion calls ListStepsByPipelineVersionFunc.
+func (mock *APIStoreMock) ListStepsByPipelineVersion(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		Version    int
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		Version:    version,
 	}
-	mock.lockListStepsByWorkflowVersion.Lock()
-	mock.calls.ListStepsByWorkflowVersion = append(mock.calls.ListStepsByWorkflowVersion, callInfo)
-	mock.lockListStepsByWorkflowVersion.Unlock()
-	if mock.ListStepsByWorkflowVersionFunc == nil {
+	mock.lockListStepsByPipelineVersion.Lock()
+	mock.calls.ListStepsByPipelineVersion = append(mock.calls.ListStepsByPipelineVersion, callInfo)
+	mock.lockListStepsByPipelineVersion.Unlock()
+	if mock.ListStepsByPipelineVersionFunc == nil {
 		var (
-			workflowStepsOut []domain.WorkflowStep
+			pipelineStepsOut []domain.PipelineStep
 			errOut           error
 		)
-		return workflowStepsOut, errOut
+		return pipelineStepsOut, errOut
 	}
-	return mock.ListStepsByWorkflowVersionFunc(ctx, workflowID, version)
+	return mock.ListStepsByPipelineVersionFunc(ctx, pipelineID, version)
 }
 
-// ListStepsByWorkflowVersionCalls gets all the calls that were made to ListStepsByWorkflowVersion.
+// ListStepsByPipelineVersionCalls gets all the calls that were made to ListStepsByPipelineVersion.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListStepsByWorkflowVersionCalls())
-func (mock *APIStoreMock) ListStepsByWorkflowVersionCalls() []struct {
+//	len(mockedAPIStore.ListStepsByPipelineVersionCalls())
+func (mock *APIStoreMock) ListStepsByPipelineVersionCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 	Version    int
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		Version    int
 	}
-	mock.lockListStepsByWorkflowVersion.RLock()
-	calls = mock.calls.ListStepsByWorkflowVersion
-	mock.lockListStepsByWorkflowVersion.RUnlock()
+	mock.lockListStepsByPipelineVersion.RLock()
+	calls = mock.calls.ListStepsByPipelineVersion
+	mock.lockListStepsByPipelineVersion.RUnlock()
 	return calls
 }
 
@@ -14419,100 +14446,100 @@ func (mock *APIStoreMock) ListWorkersCalls() []struct {
 	return calls
 }
 
-// ListWorkflowRunLabels calls ListWorkflowRunLabelsFunc.
-func (mock *APIStoreMock) ListWorkflowRunLabels(ctx context.Context, workflowRunID string) (map[string]string, error) {
+// ListPipelineRunLabels calls ListPipelineRunLabelsFunc.
+func (mock *APIStoreMock) ListPipelineRunLabels(ctx context.Context, pipelineRunID string) (map[string]string, error) {
 	callInfo := struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 	}{
 		Ctx:           ctx,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 	}
-	mock.lockListWorkflowRunLabels.Lock()
-	mock.calls.ListWorkflowRunLabels = append(mock.calls.ListWorkflowRunLabels, callInfo)
-	mock.lockListWorkflowRunLabels.Unlock()
-	if mock.ListWorkflowRunLabelsFunc == nil {
+	mock.lockListPipelineRunLabels.Lock()
+	mock.calls.ListPipelineRunLabels = append(mock.calls.ListPipelineRunLabels, callInfo)
+	mock.lockListPipelineRunLabels.Unlock()
+	if mock.ListPipelineRunLabelsFunc == nil {
 		var (
 			stringToStringOut map[string]string
 			errOut            error
 		)
 		return stringToStringOut, errOut
 	}
-	return mock.ListWorkflowRunLabelsFunc(ctx, workflowRunID)
+	return mock.ListPipelineRunLabelsFunc(ctx, pipelineRunID)
 }
 
-// ListWorkflowRunLabelsCalls gets all the calls that were made to ListWorkflowRunLabels.
+// ListPipelineRunLabelsCalls gets all the calls that were made to ListPipelineRunLabels.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowRunLabelsCalls())
-func (mock *APIStoreMock) ListWorkflowRunLabelsCalls() []struct {
+//	len(mockedAPIStore.ListPipelineRunLabelsCalls())
+func (mock *APIStoreMock) ListPipelineRunLabelsCalls() []struct {
 	Ctx           context.Context
-	WorkflowRunID string
+	PipelineRunID string
 } {
 	var calls []struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 	}
-	mock.lockListWorkflowRunLabels.RLock()
-	calls = mock.calls.ListWorkflowRunLabels
-	mock.lockListWorkflowRunLabels.RUnlock()
+	mock.lockListPipelineRunLabels.RLock()
+	calls = mock.calls.ListPipelineRunLabels
+	mock.lockListPipelineRunLabels.RUnlock()
 	return calls
 }
 
-// ListWorkflowRuns calls ListWorkflowRunsFunc.
-func (mock *APIStoreMock) ListWorkflowRuns(ctx context.Context, workflowID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+// ListPipelineRuns calls ListPipelineRunsFunc.
+func (mock *APIStoreMock) ListPipelineRuns(ctx context.Context, pipelineID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		Limit      int
 		Cursor     *domain.PageCursor
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		Limit:      limit,
 		Cursor:     cursor,
 	}
-	mock.lockListWorkflowRuns.Lock()
-	mock.calls.ListWorkflowRuns = append(mock.calls.ListWorkflowRuns, callInfo)
-	mock.lockListWorkflowRuns.Unlock()
-	if mock.ListWorkflowRunsFunc == nil {
+	mock.lockListPipelineRuns.Lock()
+	mock.calls.ListPipelineRuns = append(mock.calls.ListPipelineRuns, callInfo)
+	mock.lockListPipelineRuns.Unlock()
+	if mock.ListPipelineRunsFunc == nil {
 		var (
-			workflowRunsOut []domain.WorkflowRun
+			pipelineRunsOut []domain.PipelineRun
 			errOut          error
 		)
-		return workflowRunsOut, errOut
+		return pipelineRunsOut, errOut
 	}
-	return mock.ListWorkflowRunsFunc(ctx, workflowID, limit, cursor)
+	return mock.ListPipelineRunsFunc(ctx, pipelineID, limit, cursor)
 }
 
-// ListWorkflowRunsCalls gets all the calls that were made to ListWorkflowRuns.
+// ListPipelineRunsCalls gets all the calls that were made to ListPipelineRuns.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowRunsCalls())
-func (mock *APIStoreMock) ListWorkflowRunsCalls() []struct {
+//	len(mockedAPIStore.ListPipelineRunsCalls())
+func (mock *APIStoreMock) ListPipelineRunsCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 	Limit      int
 	Cursor     *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		Limit      int
 		Cursor     *domain.PageCursor
 	}
-	mock.lockListWorkflowRuns.RLock()
-	calls = mock.calls.ListWorkflowRuns
-	mock.lockListWorkflowRuns.RUnlock()
+	mock.lockListPipelineRuns.RLock()
+	calls = mock.calls.ListPipelineRuns
+	mock.lockListPipelineRuns.RUnlock()
 	return calls
 }
 
-// ListWorkflowRunsByProject calls ListWorkflowRunsByProjectFunc.
-func (mock *APIStoreMock) ListWorkflowRunsByProject(ctx context.Context, projectID string, status *domain.WorkflowRunStatus, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+// ListPipelineRunsByProject calls ListPipelineRunsByProjectFunc.
+func (mock *APIStoreMock) ListPipelineRunsByProject(ctx context.Context, projectID string, status *domain.PipelineRunStatus, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
-		Status    *domain.WorkflowRunStatus
+		Status    *domain.PipelineRunStatus
 		Limit     int
 		Cursor    *domain.PageCursor
 	}{
@@ -14522,45 +14549,45 @@ func (mock *APIStoreMock) ListWorkflowRunsByProject(ctx context.Context, project
 		Limit:     limit,
 		Cursor:    cursor,
 	}
-	mock.lockListWorkflowRunsByProject.Lock()
-	mock.calls.ListWorkflowRunsByProject = append(mock.calls.ListWorkflowRunsByProject, callInfo)
-	mock.lockListWorkflowRunsByProject.Unlock()
-	if mock.ListWorkflowRunsByProjectFunc == nil {
+	mock.lockListPipelineRunsByProject.Lock()
+	mock.calls.ListPipelineRunsByProject = append(mock.calls.ListPipelineRunsByProject, callInfo)
+	mock.lockListPipelineRunsByProject.Unlock()
+	if mock.ListPipelineRunsByProjectFunc == nil {
 		var (
-			workflowRunsOut []domain.WorkflowRun
+			pipelineRunsOut []domain.PipelineRun
 			errOut          error
 		)
-		return workflowRunsOut, errOut
+		return pipelineRunsOut, errOut
 	}
-	return mock.ListWorkflowRunsByProjectFunc(ctx, projectID, status, limit, cursor)
+	return mock.ListPipelineRunsByProjectFunc(ctx, projectID, status, limit, cursor)
 }
 
-// ListWorkflowRunsByProjectCalls gets all the calls that were made to ListWorkflowRunsByProject.
+// ListPipelineRunsByProjectCalls gets all the calls that were made to ListPipelineRunsByProject.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowRunsByProjectCalls())
-func (mock *APIStoreMock) ListWorkflowRunsByProjectCalls() []struct {
+//	len(mockedAPIStore.ListPipelineRunsByProjectCalls())
+func (mock *APIStoreMock) ListPipelineRunsByProjectCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
-	Status    *domain.WorkflowRunStatus
+	Status    *domain.PipelineRunStatus
 	Limit     int
 	Cursor    *domain.PageCursor
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
-		Status    *domain.WorkflowRunStatus
+		Status    *domain.PipelineRunStatus
 		Limit     int
 		Cursor    *domain.PageCursor
 	}
-	mock.lockListWorkflowRunsByProject.RLock()
-	calls = mock.calls.ListWorkflowRunsByProject
-	mock.lockListWorkflowRunsByProject.RUnlock()
+	mock.lockListPipelineRunsByProject.RLock()
+	calls = mock.calls.ListPipelineRunsByProject
+	mock.lockListPipelineRunsByProject.RUnlock()
 	return calls
 }
 
-// ListWorkflowRunsByTag calls ListWorkflowRunsByTagFunc.
-func (mock *APIStoreMock) ListWorkflowRunsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowRun, error) {
+// ListPipelineRunsByTag calls ListPipelineRunsByTagFunc.
+func (mock *APIStoreMock) ListPipelineRunsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.PipelineRun, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
@@ -14576,24 +14603,24 @@ func (mock *APIStoreMock) ListWorkflowRunsByTag(ctx context.Context, projectID s
 		Limit:     limit,
 		Cursor:    cursor,
 	}
-	mock.lockListWorkflowRunsByTag.Lock()
-	mock.calls.ListWorkflowRunsByTag = append(mock.calls.ListWorkflowRunsByTag, callInfo)
-	mock.lockListWorkflowRunsByTag.Unlock()
-	if mock.ListWorkflowRunsByTagFunc == nil {
+	mock.lockListPipelineRunsByTag.Lock()
+	mock.calls.ListPipelineRunsByTag = append(mock.calls.ListPipelineRunsByTag, callInfo)
+	mock.lockListPipelineRunsByTag.Unlock()
+	if mock.ListPipelineRunsByTagFunc == nil {
 		var (
-			workflowRunsOut []domain.WorkflowRun
+			pipelineRunsOut []domain.PipelineRun
 			errOut          error
 		)
-		return workflowRunsOut, errOut
+		return pipelineRunsOut, errOut
 	}
-	return mock.ListWorkflowRunsByTagFunc(ctx, projectID, tagKey, tagValue, limit, cursor)
+	return mock.ListPipelineRunsByTagFunc(ctx, projectID, tagKey, tagValue, limit, cursor)
 }
 
-// ListWorkflowRunsByTagCalls gets all the calls that were made to ListWorkflowRunsByTag.
+// ListPipelineRunsByTagCalls gets all the calls that were made to ListPipelineRunsByTag.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowRunsByTagCalls())
-func (mock *APIStoreMock) ListWorkflowRunsByTagCalls() []struct {
+//	len(mockedAPIStore.ListPipelineRunsByTagCalls())
+func (mock *APIStoreMock) ListPipelineRunsByTagCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	TagKey    string
@@ -14609,49 +14636,49 @@ func (mock *APIStoreMock) ListWorkflowRunsByTagCalls() []struct {
 		Limit     int
 		Cursor    *domain.PageCursor
 	}
-	mock.lockListWorkflowRunsByTag.RLock()
-	calls = mock.calls.ListWorkflowRunsByTag
-	mock.lockListWorkflowRunsByTag.RUnlock()
+	mock.lockListPipelineRunsByTag.RLock()
+	calls = mock.calls.ListPipelineRunsByTag
+	mock.lockListPipelineRunsByTag.RUnlock()
 	return calls
 }
 
-// ListWorkflowStepDecisions calls ListWorkflowStepDecisionsFunc.
-func (mock *APIStoreMock) ListWorkflowStepDecisions(ctx context.Context, workflowRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepDecision, error) {
+// ListPipelineStepDecisions calls ListPipelineStepDecisionsFunc.
+func (mock *APIStoreMock) ListPipelineStepDecisions(ctx context.Context, pipelineRunID string, stepRef string, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error) {
 	callInfo := struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 		StepRef       string
 		DecisionType  string
 		Limit         int
 		Cursor        *domain.PageCursor
 	}{
 		Ctx:           ctx,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 		StepRef:       stepRef,
 		DecisionType:  decisionType,
 		Limit:         limit,
 		Cursor:        cursor,
 	}
-	mock.lockListWorkflowStepDecisions.Lock()
-	mock.calls.ListWorkflowStepDecisions = append(mock.calls.ListWorkflowStepDecisions, callInfo)
-	mock.lockListWorkflowStepDecisions.Unlock()
-	if mock.ListWorkflowStepDecisionsFunc == nil {
+	mock.lockListPipelineStepDecisions.Lock()
+	mock.calls.ListPipelineStepDecisions = append(mock.calls.ListPipelineStepDecisions, callInfo)
+	mock.lockListPipelineStepDecisions.Unlock()
+	if mock.ListPipelineStepDecisionsFunc == nil {
 		var (
-			workflowStepDecisionsOut []domain.WorkflowStepDecision
+			pipelineStepDecisionsOut []domain.PipelineStepDecision
 			errOut                   error
 		)
-		return workflowStepDecisionsOut, errOut
+		return pipelineStepDecisionsOut, errOut
 	}
-	return mock.ListWorkflowStepDecisionsFunc(ctx, workflowRunID, stepRef, decisionType, limit, cursor)
+	return mock.ListPipelineStepDecisionsFunc(ctx, pipelineRunID, stepRef, decisionType, limit, cursor)
 }
 
-// ListWorkflowStepDecisionsCalls gets all the calls that were made to ListWorkflowStepDecisions.
+// ListPipelineStepDecisionsCalls gets all the calls that were made to ListPipelineStepDecisions.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowStepDecisionsCalls())
-func (mock *APIStoreMock) ListWorkflowStepDecisionsCalls() []struct {
+//	len(mockedAPIStore.ListPipelineStepDecisionsCalls())
+func (mock *APIStoreMock) ListPipelineStepDecisionsCalls() []struct {
 	Ctx           context.Context
-	WorkflowRunID string
+	PipelineRunID string
 	StepRef       string
 	DecisionType  string
 	Limit         int
@@ -14659,64 +14686,64 @@ func (mock *APIStoreMock) ListWorkflowStepDecisionsCalls() []struct {
 } {
 	var calls []struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 		StepRef       string
 		DecisionType  string
 		Limit         int
 		Cursor        *domain.PageCursor
 	}
-	mock.lockListWorkflowStepDecisions.RLock()
-	calls = mock.calls.ListWorkflowStepDecisions
-	mock.lockListWorkflowStepDecisions.RUnlock()
+	mock.lockListPipelineStepDecisions.RLock()
+	calls = mock.calls.ListPipelineStepDecisions
+	mock.lockListPipelineStepDecisions.RUnlock()
 	return calls
 }
 
-// ListWorkflowVersions calls ListWorkflowVersionsFunc.
-func (mock *APIStoreMock) ListWorkflowVersions(ctx context.Context, workflowID string, limit int) ([]domain.WorkflowVersion, error) {
+// ListPipelineVersions calls ListPipelineVersionsFunc.
+func (mock *APIStoreMock) ListPipelineVersions(ctx context.Context, pipelineID string, limit int) ([]domain.PipelineVersion, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		Limit      int
 	}{
 		Ctx:        ctx,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		Limit:      limit,
 	}
-	mock.lockListWorkflowVersions.Lock()
-	mock.calls.ListWorkflowVersions = append(mock.calls.ListWorkflowVersions, callInfo)
-	mock.lockListWorkflowVersions.Unlock()
-	if mock.ListWorkflowVersionsFunc == nil {
+	mock.lockListPipelineVersions.Lock()
+	mock.calls.ListPipelineVersions = append(mock.calls.ListPipelineVersions, callInfo)
+	mock.lockListPipelineVersions.Unlock()
+	if mock.ListPipelineVersionsFunc == nil {
 		var (
-			workflowVersionsOut []domain.WorkflowVersion
+			pipelineVersionsOut []domain.PipelineVersion
 			errOut              error
 		)
-		return workflowVersionsOut, errOut
+		return pipelineVersionsOut, errOut
 	}
-	return mock.ListWorkflowVersionsFunc(ctx, workflowID, limit)
+	return mock.ListPipelineVersionsFunc(ctx, pipelineID, limit)
 }
 
-// ListWorkflowVersionsCalls gets all the calls that were made to ListWorkflowVersions.
+// ListPipelineVersionsCalls gets all the calls that were made to ListPipelineVersions.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowVersionsCalls())
-func (mock *APIStoreMock) ListWorkflowVersionsCalls() []struct {
+//	len(mockedAPIStore.ListPipelineVersionsCalls())
+func (mock *APIStoreMock) ListPipelineVersionsCalls() []struct {
 	Ctx        context.Context
-	WorkflowID string
+	PipelineID string
 	Limit      int
 } {
 	var calls []struct {
 		Ctx        context.Context
-		WorkflowID string
+		PipelineID string
 		Limit      int
 	}
-	mock.lockListWorkflowVersions.RLock()
-	calls = mock.calls.ListWorkflowVersions
-	mock.lockListWorkflowVersions.RUnlock()
+	mock.lockListPipelineVersions.RLock()
+	calls = mock.calls.ListPipelineVersions
+	mock.lockListPipelineVersions.RUnlock()
 	return calls
 }
 
-// ListWorkflows calls ListWorkflowsFunc.
-func (mock *APIStoreMock) ListWorkflows(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+// ListPipelines calls ListPipelinesFunc.
+func (mock *APIStoreMock) ListPipelines(ctx context.Context, projectID string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
@@ -14728,24 +14755,24 @@ func (mock *APIStoreMock) ListWorkflows(ctx context.Context, projectID string, l
 		Limit:     limit,
 		Cursor:    cursor,
 	}
-	mock.lockListWorkflows.Lock()
-	mock.calls.ListWorkflows = append(mock.calls.ListWorkflows, callInfo)
-	mock.lockListWorkflows.Unlock()
-	if mock.ListWorkflowsFunc == nil {
+	mock.lockListPipelines.Lock()
+	mock.calls.ListPipelines = append(mock.calls.ListPipelines, callInfo)
+	mock.lockListPipelines.Unlock()
+	if mock.ListPipelinesFunc == nil {
 		var (
-			workflowsOut []domain.Workflow
+			pipelinesOut []domain.Pipeline
 			errOut       error
 		)
-		return workflowsOut, errOut
+		return pipelinesOut, errOut
 	}
-	return mock.ListWorkflowsFunc(ctx, projectID, limit, cursor)
+	return mock.ListPipelinesFunc(ctx, projectID, limit, cursor)
 }
 
-// ListWorkflowsCalls gets all the calls that were made to ListWorkflows.
+// ListPipelinesCalls gets all the calls that were made to ListPipelines.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowsCalls())
-func (mock *APIStoreMock) ListWorkflowsCalls() []struct {
+//	len(mockedAPIStore.ListPipelinesCalls())
+func (mock *APIStoreMock) ListPipelinesCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	Limit     int
@@ -14757,14 +14784,14 @@ func (mock *APIStoreMock) ListWorkflowsCalls() []struct {
 		Limit     int
 		Cursor    *domain.PageCursor
 	}
-	mock.lockListWorkflows.RLock()
-	calls = mock.calls.ListWorkflows
-	mock.lockListWorkflows.RUnlock()
+	mock.lockListPipelines.RLock()
+	calls = mock.calls.ListPipelines
+	mock.lockListPipelines.RUnlock()
 	return calls
 }
 
-// ListWorkflowsByTag calls ListWorkflowsByTagFunc.
-func (mock *APIStoreMock) ListWorkflowsByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Workflow, error) {
+// ListPipelinesByTag calls ListPipelinesByTagFunc.
+func (mock *APIStoreMock) ListPipelinesByTag(ctx context.Context, projectID string, tagKey string, tagValue string, limit int, cursor *domain.PageCursor) ([]domain.Pipeline, error) {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
@@ -14780,24 +14807,24 @@ func (mock *APIStoreMock) ListWorkflowsByTag(ctx context.Context, projectID stri
 		Limit:     limit,
 		Cursor:    cursor,
 	}
-	mock.lockListWorkflowsByTag.Lock()
-	mock.calls.ListWorkflowsByTag = append(mock.calls.ListWorkflowsByTag, callInfo)
-	mock.lockListWorkflowsByTag.Unlock()
-	if mock.ListWorkflowsByTagFunc == nil {
+	mock.lockListPipelinesByTag.Lock()
+	mock.calls.ListPipelinesByTag = append(mock.calls.ListPipelinesByTag, callInfo)
+	mock.lockListPipelinesByTag.Unlock()
+	if mock.ListPipelinesByTagFunc == nil {
 		var (
-			workflowsOut []domain.Workflow
+			pipelinesOut []domain.Pipeline
 			errOut       error
 		)
-		return workflowsOut, errOut
+		return pipelinesOut, errOut
 	}
-	return mock.ListWorkflowsByTagFunc(ctx, projectID, tagKey, tagValue, limit, cursor)
+	return mock.ListPipelinesByTagFunc(ctx, projectID, tagKey, tagValue, limit, cursor)
 }
 
-// ListWorkflowsByTagCalls gets all the calls that were made to ListWorkflowsByTag.
+// ListPipelinesByTagCalls gets all the calls that were made to ListPipelinesByTag.
 // Check the length with:
 //
-//	len(mockedAPIStore.ListWorkflowsByTagCalls())
-func (mock *APIStoreMock) ListWorkflowsByTagCalls() []struct {
+//	len(mockedAPIStore.ListPipelinesByTagCalls())
+func (mock *APIStoreMock) ListPipelinesByTagCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
 	TagKey    string
@@ -14813,9 +14840,9 @@ func (mock *APIStoreMock) ListWorkflowsByTagCalls() []struct {
 		Limit     int
 		Cursor    *domain.PageCursor
 	}
-	mock.lockListWorkflowsByTag.RLock()
-	calls = mock.calls.ListWorkflowsByTag
-	mock.lockListWorkflowsByTag.RUnlock()
+	mock.lockListPipelinesByTag.RLock()
+	calls = mock.calls.ListPipelinesByTag
+	mock.lockListPipelinesByTag.RUnlock()
 	return calls
 }
 
@@ -14909,43 +14936,43 @@ func (mock *APIStoreMock) MarkAuditDeadletterReclaimedCalls() []struct {
 	return calls
 }
 
-// MarkJobRunsPausedByWorkflowRun calls MarkJobRunsPausedByWorkflowRunFunc.
-func (mock *APIStoreMock) MarkJobRunsPausedByWorkflowRun(ctx context.Context, workflowRunID string) (int64, error) {
+// MarkJobRunsPausedByPipelineRun calls MarkJobRunsPausedByPipelineRunFunc.
+func (mock *APIStoreMock) MarkJobRunsPausedByPipelineRun(ctx context.Context, pipelineRunID string) (int64, error) {
 	callInfo := struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 	}{
 		Ctx:           ctx,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 	}
-	mock.lockMarkJobRunsPausedByWorkflowRun.Lock()
-	mock.calls.MarkJobRunsPausedByWorkflowRun = append(mock.calls.MarkJobRunsPausedByWorkflowRun, callInfo)
-	mock.lockMarkJobRunsPausedByWorkflowRun.Unlock()
-	if mock.MarkJobRunsPausedByWorkflowRunFunc == nil {
+	mock.lockMarkJobRunsPausedByPipelineRun.Lock()
+	mock.calls.MarkJobRunsPausedByPipelineRun = append(mock.calls.MarkJobRunsPausedByPipelineRun, callInfo)
+	mock.lockMarkJobRunsPausedByPipelineRun.Unlock()
+	if mock.MarkJobRunsPausedByPipelineRunFunc == nil {
 		var (
 			nOut   int64
 			errOut error
 		)
 		return nOut, errOut
 	}
-	return mock.MarkJobRunsPausedByWorkflowRunFunc(ctx, workflowRunID)
+	return mock.MarkJobRunsPausedByPipelineRunFunc(ctx, pipelineRunID)
 }
 
-// MarkJobRunsPausedByWorkflowRunCalls gets all the calls that were made to MarkJobRunsPausedByWorkflowRun.
+// MarkJobRunsPausedByPipelineRunCalls gets all the calls that were made to MarkJobRunsPausedByPipelineRun.
 // Check the length with:
 //
-//	len(mockedAPIStore.MarkJobRunsPausedByWorkflowRunCalls())
-func (mock *APIStoreMock) MarkJobRunsPausedByWorkflowRunCalls() []struct {
+//	len(mockedAPIStore.MarkJobRunsPausedByPipelineRunCalls())
+func (mock *APIStoreMock) MarkJobRunsPausedByPipelineRunCalls() []struct {
 	Ctx           context.Context
-	WorkflowRunID string
+	PipelineRunID string
 } {
 	var calls []struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 	}
-	mock.lockMarkJobRunsPausedByWorkflowRun.RLock()
-	calls = mock.calls.MarkJobRunsPausedByWorkflowRun
-	mock.lockMarkJobRunsPausedByWorkflowRun.RUnlock()
+	mock.lockMarkJobRunsPausedByPipelineRun.RLock()
+	calls = mock.calls.MarkJobRunsPausedByPipelineRun
+	mock.lockMarkJobRunsPausedByPipelineRun.RUnlock()
 	return calls
 }
 
@@ -15257,116 +15284,6 @@ func (mock *APIStoreMock) QueueStatsCalls() []struct {
 	return calls
 }
 
-// ReceiveEventAndCompleteStep calls ReceiveEventAndCompleteStepFunc.
-func (mock *APIStoreMock) ReceiveEventAndCompleteStep(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, stepRunID string) error {
-	callInfo := struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		StepRunID  string
-	}{
-		Ctx:        ctx,
-		Scope:      scope,
-		TriggerID:  triggerID,
-		Payload:    payload,
-		ReceivedAt: receivedAt,
-		StepRunID:  stepRunID,
-	}
-	mock.lockReceiveEventAndCompleteStep.Lock()
-	mock.calls.ReceiveEventAndCompleteStep = append(mock.calls.ReceiveEventAndCompleteStep, callInfo)
-	mock.lockReceiveEventAndCompleteStep.Unlock()
-	if mock.ReceiveEventAndCompleteStepFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.ReceiveEventAndCompleteStepFunc(ctx, scope, triggerID, payload, receivedAt, stepRunID)
-}
-
-// ReceiveEventAndCompleteStepCalls gets all the calls that were made to ReceiveEventAndCompleteStep.
-// Check the length with:
-//
-//	len(mockedAPIStore.ReceiveEventAndCompleteStepCalls())
-func (mock *APIStoreMock) ReceiveEventAndCompleteStepCalls() []struct {
-	Ctx        context.Context
-	Scope      store.TenantScope
-	TriggerID  string
-	Payload    json.RawMessage
-	ReceivedAt time.Time
-	StepRunID  string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		StepRunID  string
-	}
-	mock.lockReceiveEventAndCompleteStep.RLock()
-	calls = mock.calls.ReceiveEventAndCompleteStep
-	mock.lockReceiveEventAndCompleteStep.RUnlock()
-	return calls
-}
-
-// ReceiveEventAndRequeueRun calls ReceiveEventAndRequeueRunFunc.
-func (mock *APIStoreMock) ReceiveEventAndRequeueRun(ctx context.Context, scope store.TenantScope, triggerID string, payload json.RawMessage, receivedAt time.Time, jobRunID string) error {
-	callInfo := struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		JobRunID   string
-	}{
-		Ctx:        ctx,
-		Scope:      scope,
-		TriggerID:  triggerID,
-		Payload:    payload,
-		ReceivedAt: receivedAt,
-		JobRunID:   jobRunID,
-	}
-	mock.lockReceiveEventAndRequeueRun.Lock()
-	mock.calls.ReceiveEventAndRequeueRun = append(mock.calls.ReceiveEventAndRequeueRun, callInfo)
-	mock.lockReceiveEventAndRequeueRun.Unlock()
-	if mock.ReceiveEventAndRequeueRunFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.ReceiveEventAndRequeueRunFunc(ctx, scope, triggerID, payload, receivedAt, jobRunID)
-}
-
-// ReceiveEventAndRequeueRunCalls gets all the calls that were made to ReceiveEventAndRequeueRun.
-// Check the length with:
-//
-//	len(mockedAPIStore.ReceiveEventAndRequeueRunCalls())
-func (mock *APIStoreMock) ReceiveEventAndRequeueRunCalls() []struct {
-	Ctx        context.Context
-	Scope      store.TenantScope
-	TriggerID  string
-	Payload    json.RawMessage
-	ReceivedAt time.Time
-	JobRunID   string
-} {
-	var calls []struct {
-		Ctx        context.Context
-		Scope      store.TenantScope
-		TriggerID  string
-		Payload    json.RawMessage
-		ReceivedAt time.Time
-		JobRunID   string
-	}
-	mock.lockReceiveEventAndRequeueRun.RLock()
-	calls = mock.calls.ReceiveEventAndRequeueRun
-	mock.lockReceiveEventAndRequeueRun.RUnlock()
-	return calls
-}
-
 // RemoveMemberRole calls RemoveMemberRoleFunc.
 func (mock *APIStoreMock) RemoveMemberRole(ctx context.Context, projectID string, userID string) error {
 	callInfo := struct {
@@ -15582,13 +15499,13 @@ func (mock *APIStoreMock) ReplayWebhookDeliveryCalls() []struct {
 }
 
 // RequeuePausedJobRuns calls RequeuePausedJobRunsFunc.
-func (mock *APIStoreMock) RequeuePausedJobRuns(ctx context.Context, workflowRunID string) (int64, error) {
+func (mock *APIStoreMock) RequeuePausedJobRuns(ctx context.Context, pipelineRunID string) (int64, error) {
 	callInfo := struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 	}{
 		Ctx:           ctx,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 	}
 	mock.lockRequeuePausedJobRuns.Lock()
 	mock.calls.RequeuePausedJobRuns = append(mock.calls.RequeuePausedJobRuns, callInfo)
@@ -15600,7 +15517,7 @@ func (mock *APIStoreMock) RequeuePausedJobRuns(ctx context.Context, workflowRunI
 		)
 		return nOut, errOut
 	}
-	return mock.RequeuePausedJobRunsFunc(ctx, workflowRunID)
+	return mock.RequeuePausedJobRunsFunc(ctx, pipelineRunID)
 }
 
 // RequeuePausedJobRunsCalls gets all the calls that were made to RequeuePausedJobRuns.
@@ -15609,11 +15526,11 @@ func (mock *APIStoreMock) RequeuePausedJobRuns(ctx context.Context, workflowRunI
 //	len(mockedAPIStore.RequeuePausedJobRunsCalls())
 func (mock *APIStoreMock) RequeuePausedJobRunsCalls() []struct {
 	Ctx           context.Context
-	WorkflowRunID string
+	PipelineRunID string
 } {
 	var calls []struct {
 		Ctx           context.Context
-		WorkflowRunID string
+		PipelineRunID string
 	}
 	mock.lockRequeuePausedJobRuns.RLock()
 	calls = mock.calls.RequeuePausedJobRuns
@@ -16200,53 +16117,6 @@ func (mock *APIStoreMock) SetAuditExportRowCapCalls() []struct {
 	return calls
 }
 
-// SetEventTriggerSentBy calls SetEventTriggerSentByFunc.
-func (mock *APIStoreMock) SetEventTriggerSentBy(ctx context.Context, scope store.TenantScope, id string, sentBy string) error {
-	callInfo := struct {
-		Ctx    context.Context
-		Scope  store.TenantScope
-		ID     string
-		SentBy string
-	}{
-		Ctx:    ctx,
-		Scope:  scope,
-		ID:     id,
-		SentBy: sentBy,
-	}
-	mock.lockSetEventTriggerSentBy.Lock()
-	mock.calls.SetEventTriggerSentBy = append(mock.calls.SetEventTriggerSentBy, callInfo)
-	mock.lockSetEventTriggerSentBy.Unlock()
-	if mock.SetEventTriggerSentByFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.SetEventTriggerSentByFunc(ctx, scope, id, sentBy)
-}
-
-// SetEventTriggerSentByCalls gets all the calls that were made to SetEventTriggerSentBy.
-// Check the length with:
-//
-//	len(mockedAPIStore.SetEventTriggerSentByCalls())
-func (mock *APIStoreMock) SetEventTriggerSentByCalls() []struct {
-	Ctx    context.Context
-	Scope  store.TenantScope
-	ID     string
-	SentBy string
-} {
-	var calls []struct {
-		Ctx    context.Context
-		Scope  store.TenantScope
-		ID     string
-		SentBy string
-	}
-	mock.lockSetEventTriggerSentBy.RLock()
-	calls = mock.calls.SetEventTriggerSentBy
-	mock.lockSetEventTriggerSentBy.RUnlock()
-	return calls
-}
-
 // SetProjectSuspended calls SetProjectSuspendedFunc.
 func (mock *APIStoreMock) SetProjectSuspended(ctx context.Context, scope store.ProjectScope, suspended bool) (*domain.Project, error) {
 	callInfo := struct {
@@ -16432,46 +16302,46 @@ func (mock *APIStoreMock) StreamRunsCalls() []struct {
 	return calls
 }
 
-// StreamWorkflows calls StreamWorkflowsFunc.
-func (mock *APIStoreMock) StreamWorkflows(ctx context.Context, projectID string, fn func(*domain.Workflow) error) error {
+// StreamPipelines calls StreamPipelinesFunc.
+func (mock *APIStoreMock) StreamPipelines(ctx context.Context, projectID string, fn func(*domain.Pipeline) error) error {
 	callInfo := struct {
 		Ctx       context.Context
 		ProjectID string
-		Fn        func(*domain.Workflow) error
+		Fn        func(*domain.Pipeline) error
 	}{
 		Ctx:       ctx,
 		ProjectID: projectID,
 		Fn:        fn,
 	}
-	mock.lockStreamWorkflows.Lock()
-	mock.calls.StreamWorkflows = append(mock.calls.StreamWorkflows, callInfo)
-	mock.lockStreamWorkflows.Unlock()
-	if mock.StreamWorkflowsFunc == nil {
+	mock.lockStreamPipelines.Lock()
+	mock.calls.StreamPipelines = append(mock.calls.StreamPipelines, callInfo)
+	mock.lockStreamPipelines.Unlock()
+	if mock.StreamPipelinesFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.StreamWorkflowsFunc(ctx, projectID, fn)
+	return mock.StreamPipelinesFunc(ctx, projectID, fn)
 }
 
-// StreamWorkflowsCalls gets all the calls that were made to StreamWorkflows.
+// StreamPipelinesCalls gets all the calls that were made to StreamPipelines.
 // Check the length with:
 //
-//	len(mockedAPIStore.StreamWorkflowsCalls())
-func (mock *APIStoreMock) StreamWorkflowsCalls() []struct {
+//	len(mockedAPIStore.StreamPipelinesCalls())
+func (mock *APIStoreMock) StreamPipelinesCalls() []struct {
 	Ctx       context.Context
 	ProjectID string
-	Fn        func(*domain.Workflow) error
+	Fn        func(*domain.Pipeline) error
 } {
 	var calls []struct {
 		Ctx       context.Context
 		ProjectID string
-		Fn        func(*domain.Workflow) error
+		Fn        func(*domain.Pipeline) error
 	}
-	mock.lockStreamWorkflows.RLock()
-	calls = mock.calls.StreamWorkflows
-	mock.lockStreamWorkflows.RUnlock()
+	mock.lockStreamPipelines.RLock()
+	calls = mock.calls.StreamPipelines
+	mock.lockStreamPipelines.RUnlock()
 	return calls
 }
 
@@ -16825,16 +16695,16 @@ func (mock *APIStoreMock) UnmaskDLQRunCalls() []struct {
 }
 
 // UpdateCanaryDeploymentTraffic calls UpdateCanaryDeploymentTrafficFunc.
-func (mock *APIStoreMock) UpdateCanaryDeploymentTraffic(ctx context.Context, scope store.ProjectScope, workflowID string, trafficPct int) error {
+func (mock *APIStoreMock) UpdateCanaryDeploymentTraffic(ctx context.Context, scope store.ProjectScope, pipelineID string, trafficPct int) error {
 	callInfo := struct {
 		Ctx        context.Context
 		Scope      store.ProjectScope
-		WorkflowID string
+		PipelineID string
 		TrafficPct int
 	}{
 		Ctx:        ctx,
 		Scope:      scope,
-		WorkflowID: workflowID,
+		PipelineID: pipelineID,
 		TrafficPct: trafficPct,
 	}
 	mock.lockUpdateCanaryDeploymentTraffic.Lock()
@@ -16846,7 +16716,7 @@ func (mock *APIStoreMock) UpdateCanaryDeploymentTraffic(ctx context.Context, sco
 		)
 		return errOut
 	}
-	return mock.UpdateCanaryDeploymentTrafficFunc(ctx, scope, workflowID, trafficPct)
+	return mock.UpdateCanaryDeploymentTrafficFunc(ctx, scope, pipelineID, trafficPct)
 }
 
 // UpdateCanaryDeploymentTrafficCalls gets all the calls that were made to UpdateCanaryDeploymentTraffic.
@@ -16856,13 +16726,13 @@ func (mock *APIStoreMock) UpdateCanaryDeploymentTraffic(ctx context.Context, sco
 func (mock *APIStoreMock) UpdateCanaryDeploymentTrafficCalls() []struct {
 	Ctx        context.Context
 	Scope      store.ProjectScope
-	WorkflowID string
+	PipelineID string
 	TrafficPct int
 } {
 	var calls []struct {
 		Ctx        context.Context
 		Scope      store.ProjectScope
-		WorkflowID string
+		PipelineID string
 		TrafficPct int
 	}
 	mock.lockUpdateCanaryDeploymentTraffic.RLock()
@@ -16958,61 +16828,6 @@ func (mock *APIStoreMock) UpdateEventSourceCalls() []struct {
 	mock.lockUpdateEventSource.RLock()
 	calls = mock.calls.UpdateEventSource
 	mock.lockUpdateEventSource.RUnlock()
-	return calls
-}
-
-// UpdateEventTriggerStatus calls UpdateEventTriggerStatusFunc.
-func (mock *APIStoreMock) UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error {
-	callInfo := struct {
-		Ctx             context.Context
-		ID              string
-		Status          string
-		ResponsePayload json.RawMessage
-		ReceivedAt      *time.Time
-		ErrMsg          string
-	}{
-		Ctx:             ctx,
-		ID:              id,
-		Status:          status,
-		ResponsePayload: responsePayload,
-		ReceivedAt:      receivedAt,
-		ErrMsg:          errMsg,
-	}
-	mock.lockUpdateEventTriggerStatus.Lock()
-	mock.calls.UpdateEventTriggerStatus = append(mock.calls.UpdateEventTriggerStatus, callInfo)
-	mock.lockUpdateEventTriggerStatus.Unlock()
-	if mock.UpdateEventTriggerStatusFunc == nil {
-		var (
-			errOut error
-		)
-		return errOut
-	}
-	return mock.UpdateEventTriggerStatusFunc(ctx, id, status, responsePayload, receivedAt, errMsg)
-}
-
-// UpdateEventTriggerStatusCalls gets all the calls that were made to UpdateEventTriggerStatus.
-// Check the length with:
-//
-//	len(mockedAPIStore.UpdateEventTriggerStatusCalls())
-func (mock *APIStoreMock) UpdateEventTriggerStatusCalls() []struct {
-	Ctx             context.Context
-	ID              string
-	Status          string
-	ResponsePayload json.RawMessage
-	ReceivedAt      *time.Time
-	ErrMsg          string
-} {
-	var calls []struct {
-		Ctx             context.Context
-		ID              string
-		Status          string
-		ResponsePayload json.RawMessage
-		ReceivedAt      *time.Time
-		ErrMsg          string
-	}
-	mock.lockUpdateEventTriggerStatus.RLock()
-	calls = mock.calls.UpdateEventTriggerStatus
-	mock.lockUpdateEventTriggerStatus.RUnlock()
 	return calls
 }
 
@@ -17706,97 +17521,175 @@ func (mock *APIStoreMock) UpdateWebhookDeliveryCalls() []struct {
 	return calls
 }
 
-// UpdateWorkflow calls UpdateWorkflowFunc.
-func (mock *APIStoreMock) UpdateWorkflow(ctx context.Context, w *domain.Workflow) error {
+// UpdatePipeline calls UpdatePipelineFunc.
+func (mock *APIStoreMock) UpdatePipeline(ctx context.Context, w *domain.Pipeline) error {
 	callInfo := struct {
 		Ctx context.Context
-		W   *domain.Workflow
+		W   *domain.Pipeline
 	}{
 		Ctx: ctx,
 		W:   w,
 	}
-	mock.lockUpdateWorkflow.Lock()
-	mock.calls.UpdateWorkflow = append(mock.calls.UpdateWorkflow, callInfo)
-	mock.lockUpdateWorkflow.Unlock()
-	if mock.UpdateWorkflowFunc == nil {
+	mock.lockUpdatePipeline.Lock()
+	mock.calls.UpdatePipeline = append(mock.calls.UpdatePipeline, callInfo)
+	mock.lockUpdatePipeline.Unlock()
+	if mock.UpdatePipelineFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.UpdateWorkflowFunc(ctx, w)
+	return mock.UpdatePipelineFunc(ctx, w)
 }
 
-// UpdateWorkflowCalls gets all the calls that were made to UpdateWorkflow.
+// UpdatePipelineCalls gets all the calls that were made to UpdatePipeline.
 // Check the length with:
 //
-//	len(mockedAPIStore.UpdateWorkflowCalls())
-func (mock *APIStoreMock) UpdateWorkflowCalls() []struct {
+//	len(mockedAPIStore.UpdatePipelineCalls())
+func (mock *APIStoreMock) UpdatePipelineCalls() []struct {
 	Ctx context.Context
-	W   *domain.Workflow
+	W   *domain.Pipeline
 } {
 	var calls []struct {
 		Ctx context.Context
-		W   *domain.Workflow
+		W   *domain.Pipeline
 	}
-	mock.lockUpdateWorkflow.RLock()
-	calls = mock.calls.UpdateWorkflow
-	mock.lockUpdateWorkflow.RUnlock()
+	mock.lockUpdatePipeline.RLock()
+	calls = mock.calls.UpdatePipeline
+	mock.lockUpdatePipeline.RUnlock()
 	return calls
 }
 
-// UpdateWorkflowStepApproval calls UpdateWorkflowStepApprovalFunc.
-func (mock *APIStoreMock) UpdateWorkflowStepApproval(ctx context.Context, id string, status string, approvedBy string, approvedAt *time.Time, errMsg string) error {
+// PublishPipeline calls PublishPipelineFunc.
+func (mock *APIStoreMock) PublishPipeline(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error {
 	callInfo := struct {
-		Ctx        context.Context
-		ID         string
-		Status     string
-		ApprovedBy string
-		ApprovedAt *time.Time
-		ErrMsg     string
+		Ctx   context.Context
+		W     *domain.Pipeline
+		Steps []domain.PipelineStep
 	}{
-		Ctx:        ctx,
-		ID:         id,
-		Status:     status,
-		ApprovedBy: approvedBy,
-		ApprovedAt: approvedAt,
-		ErrMsg:     errMsg,
+		Ctx:   ctx,
+		W:     w,
+		Steps: steps,
 	}
-	mock.lockUpdateWorkflowStepApproval.Lock()
-	mock.calls.UpdateWorkflowStepApproval = append(mock.calls.UpdateWorkflowStepApproval, callInfo)
-	mock.lockUpdateWorkflowStepApproval.Unlock()
-	if mock.UpdateWorkflowStepApprovalFunc == nil {
+	mock.lockPublishPipeline.Lock()
+	mock.calls.PublishPipeline = append(mock.calls.PublishPipeline, callInfo)
+	mock.lockPublishPipeline.Unlock()
+	if mock.PublishPipelineFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.UpdateWorkflowStepApprovalFunc(ctx, id, status, approvedBy, approvedAt, errMsg)
+	return mock.PublishPipelineFunc(ctx, w, steps)
 }
 
-// UpdateWorkflowStepApprovalCalls gets all the calls that were made to UpdateWorkflowStepApproval.
+// PublishPipelineCalls gets all the calls that were made to PublishPipeline.
 // Check the length with:
 //
-//	len(mockedAPIStore.UpdateWorkflowStepApprovalCalls())
-func (mock *APIStoreMock) UpdateWorkflowStepApprovalCalls() []struct {
-	Ctx        context.Context
-	ID         string
-	Status     string
-	ApprovedBy string
-	ApprovedAt *time.Time
-	ErrMsg     string
+//	len(mockedAPIStore.PublishPipelineCalls())
+func (mock *APIStoreMock) PublishPipelineCalls() []struct {
+	Ctx   context.Context
+	W     *domain.Pipeline
+	Steps []domain.PipelineStep
 } {
 	var calls []struct {
-		Ctx        context.Context
-		ID         string
-		Status     string
-		ApprovedBy string
-		ApprovedAt *time.Time
-		ErrMsg     string
+		Ctx   context.Context
+		W     *domain.Pipeline
+		Steps []domain.PipelineStep
 	}
-	mock.lockUpdateWorkflowStepApproval.RLock()
-	calls = mock.calls.UpdateWorkflowStepApproval
-	mock.lockUpdateWorkflowStepApproval.RUnlock()
+	mock.lockPublishPipeline.RLock()
+	calls = mock.calls.PublishPipeline
+	mock.lockPublishPipeline.RUnlock()
+	return calls
+}
+
+// PublishPipelineDraft calls PublishPipelineDraftFunc.
+func (mock *APIStoreMock) PublishPipelineDraft(ctx context.Context, draft *domain.PipelineDraft, w *domain.Pipeline, steps []domain.PipelineStep) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Draft *domain.PipelineDraft
+		W     *domain.Pipeline
+		Steps []domain.PipelineStep
+	}{
+		Ctx:   ctx,
+		Draft: draft,
+		W:     w,
+		Steps: steps,
+	}
+	mock.lockPublishPipelineDraft.Lock()
+	mock.calls.PublishPipelineDraft = append(mock.calls.PublishPipelineDraft, callInfo)
+	mock.lockPublishPipelineDraft.Unlock()
+	if mock.PublishPipelineDraftFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.PublishPipelineDraftFunc(ctx, draft, w, steps)
+}
+
+// PublishPipelineDraftCalls gets all the calls that were made to PublishPipelineDraft.
+// Check the length with:
+//
+//	len(mockedAPIStore.PublishPipelineDraftCalls())
+func (mock *APIStoreMock) PublishPipelineDraftCalls() []struct {
+	Ctx   context.Context
+	Draft *domain.PipelineDraft
+	W     *domain.Pipeline
+	Steps []domain.PipelineStep
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Draft *domain.PipelineDraft
+		W     *domain.Pipeline
+		Steps []domain.PipelineStep
+	}
+	mock.lockPublishPipelineDraft.RLock()
+	calls = mock.calls.PublishPipelineDraft
+	mock.lockPublishPipelineDraft.RUnlock()
+	return calls
+}
+
+// SavePipelineDraft calls SavePipelineDraftFunc.
+func (mock *APIStoreMock) SavePipelineDraft(ctx context.Context, scope store.ProjectScope, draft *domain.PipelineDraft) error {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Draft *domain.PipelineDraft
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+		Draft: draft,
+	}
+	mock.lockSavePipelineDraft.Lock()
+	mock.calls.SavePipelineDraft = append(mock.calls.SavePipelineDraft, callInfo)
+	mock.lockSavePipelineDraft.Unlock()
+	if mock.SavePipelineDraftFunc == nil {
+		var (
+			errOut error
+		)
+		return errOut
+	}
+	return mock.SavePipelineDraftFunc(ctx, scope, draft)
+}
+
+// SavePipelineDraftCalls gets all the calls that were made to SavePipelineDraft.
+// Check the length with:
+//
+//	len(mockedAPIStore.SavePipelineDraftCalls())
+func (mock *APIStoreMock) SavePipelineDraftCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+	Draft *domain.PipelineDraft
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+		Draft *domain.PipelineDraft
+	}
+	mock.lockSavePipelineDraft.RLock()
+	calls = mock.calls.SavePipelineDraft
+	mock.lockSavePipelineDraft.RUnlock()
 	return calls
 }
 
@@ -18003,42 +17896,42 @@ func (mock *APIStoreMock) UpsertRunStateCalls() []struct {
 	return calls
 }
 
-// UpsertWorkflowPolicy calls UpsertWorkflowPolicyFunc.
-func (mock *APIStoreMock) UpsertWorkflowPolicy(ctx context.Context, p *domain.WorkflowPolicy) error {
+// UpsertPipelinePolicy calls UpsertPipelinePolicyFunc.
+func (mock *APIStoreMock) UpsertPipelinePolicy(ctx context.Context, p *domain.PipelinePolicy) error {
 	callInfo := struct {
 		Ctx context.Context
-		P   *domain.WorkflowPolicy
+		P   *domain.PipelinePolicy
 	}{
 		Ctx: ctx,
 		P:   p,
 	}
-	mock.lockUpsertWorkflowPolicy.Lock()
-	mock.calls.UpsertWorkflowPolicy = append(mock.calls.UpsertWorkflowPolicy, callInfo)
-	mock.lockUpsertWorkflowPolicy.Unlock()
-	if mock.UpsertWorkflowPolicyFunc == nil {
+	mock.lockUpsertPipelinePolicy.Lock()
+	mock.calls.UpsertPipelinePolicy = append(mock.calls.UpsertPipelinePolicy, callInfo)
+	mock.lockUpsertPipelinePolicy.Unlock()
+	if mock.UpsertPipelinePolicyFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.UpsertWorkflowPolicyFunc(ctx, p)
+	return mock.UpsertPipelinePolicyFunc(ctx, p)
 }
 
-// UpsertWorkflowPolicyCalls gets all the calls that were made to UpsertWorkflowPolicy.
+// UpsertPipelinePolicyCalls gets all the calls that were made to UpsertPipelinePolicy.
 // Check the length with:
 //
-//	len(mockedAPIStore.UpsertWorkflowPolicyCalls())
-func (mock *APIStoreMock) UpsertWorkflowPolicyCalls() []struct {
+//	len(mockedAPIStore.UpsertPipelinePolicyCalls())
+func (mock *APIStoreMock) UpsertPipelinePolicyCalls() []struct {
 	Ctx context.Context
-	P   *domain.WorkflowPolicy
+	P   *domain.PipelinePolicy
 } {
 	var calls []struct {
 		Ctx context.Context
-		P   *domain.WorkflowPolicy
+		P   *domain.PipelinePolicy
 	}
-	mock.lockUpsertWorkflowPolicy.RLock()
-	calls = mock.calls.UpsertWorkflowPolicy
-	mock.lockUpsertWorkflowPolicy.RUnlock()
+	mock.lockUpsertPipelinePolicy.RLock()
+	calls = mock.calls.UpsertPipelinePolicy
+	mock.lockUpsertPipelinePolicy.RUnlock()
 	return calls
 }
 
@@ -18314,70 +18207,70 @@ func (mock *APIStoreMock) CancelChildRunsByParentIDsScopedCalls() []struct {
 	return calls
 }
 
-// CancelJobRunsByWorkflowRunScoped calls CancelJobRunsByWorkflowRunScopedFunc.
-func (mock *APIStoreMock) CancelJobRunsByWorkflowRunScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+// CancelJobRunsByPipelineRunScoped calls CancelJobRunsByPipelineRunScopedFunc.
+func (mock *APIStoreMock) CancelJobRunsByPipelineRunScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
 	callInfo := struct {
 		Ctx           context.Context
 		Scope         store.ProjectScope
-		WorkflowRunID string
+		PipelineRunID string
 		FinishedAt    time.Time
 		Reason        string
 	}{
 		Ctx:           ctx,
 		Scope:         scope,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 		FinishedAt:    finishedAt,
 		Reason:        reason,
 	}
-	mock.lockCancelJobRunsByWorkflowRunScoped.Lock()
-	mock.calls.CancelJobRunsByWorkflowRunScoped = append(mock.calls.CancelJobRunsByWorkflowRunScoped, callInfo)
-	mock.lockCancelJobRunsByWorkflowRunScoped.Unlock()
-	if mock.CancelJobRunsByWorkflowRunScopedFunc == nil {
+	mock.lockCancelJobRunsByPipelineRunScoped.Lock()
+	mock.calls.CancelJobRunsByPipelineRunScoped = append(mock.calls.CancelJobRunsByPipelineRunScoped, callInfo)
+	mock.lockCancelJobRunsByPipelineRunScoped.Unlock()
+	if mock.CancelJobRunsByPipelineRunScopedFunc == nil {
 		var (
 			nOut   int64
 			errOut error
 		)
 		return nOut, errOut
 	}
-	return mock.CancelJobRunsByWorkflowRunScopedFunc(ctx, scope, workflowRunID, finishedAt, reason)
+	return mock.CancelJobRunsByPipelineRunScopedFunc(ctx, scope, pipelineRunID, finishedAt, reason)
 }
 
-// CancelJobRunsByWorkflowRunScopedCalls gets all the calls that were made to CancelJobRunsByWorkflowRunScoped.
+// CancelJobRunsByPipelineRunScopedCalls gets all the calls that were made to CancelJobRunsByPipelineRunScoped.
 // Check the length with:
 //
-//	len(mockedAPIStore.CancelJobRunsByWorkflowRunScopedCalls())
-func (mock *APIStoreMock) CancelJobRunsByWorkflowRunScopedCalls() []struct {
+//	len(mockedAPIStore.CancelJobRunsByPipelineRunScopedCalls())
+func (mock *APIStoreMock) CancelJobRunsByPipelineRunScopedCalls() []struct {
 	Ctx           context.Context
 	Scope         store.ProjectScope
-	WorkflowRunID string
+	PipelineRunID string
 	FinishedAt    time.Time
 	Reason        string
 } {
 	var calls []struct {
 		Ctx           context.Context
 		Scope         store.ProjectScope
-		WorkflowRunID string
+		PipelineRunID string
 		FinishedAt    time.Time
 		Reason        string
 	}
-	mock.lockCancelJobRunsByWorkflowRunScoped.RLock()
-	calls = mock.calls.CancelJobRunsByWorkflowRunScoped
-	mock.lockCancelJobRunsByWorkflowRunScoped.RUnlock()
+	mock.lockCancelJobRunsByPipelineRunScoped.RLock()
+	calls = mock.calls.CancelJobRunsByPipelineRunScoped
+	mock.lockCancelJobRunsByPipelineRunScoped.RUnlock()
 	return calls
 }
 
 // CancelNonTerminalStepRunsScoped calls CancelNonTerminalStepRunsScopedFunc.
-func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
+func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (store.CanceledSteps, error) {
 	callInfo := struct {
 		Ctx           context.Context
 		Scope         store.ProjectScope
-		WorkflowRunID string
+		PipelineRunID string
 		FinishedAt    time.Time
 		Reason        string
 	}{
 		Ctx:           ctx,
 		Scope:         scope,
-		WorkflowRunID: workflowRunID,
+		PipelineRunID: pipelineRunID,
 		FinishedAt:    finishedAt,
 		Reason:        reason,
 	}
@@ -18386,12 +18279,12 @@ func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, s
 	mock.lockCancelNonTerminalStepRunsScoped.Unlock()
 	if mock.CancelNonTerminalStepRunsScopedFunc == nil {
 		var (
-			nOut   int64
+			nOut   store.CanceledSteps
 			errOut error
 		)
 		return nOut, errOut
 	}
-	return mock.CancelNonTerminalStepRunsScopedFunc(ctx, scope, workflowRunID, finishedAt, reason)
+	return mock.CancelNonTerminalStepRunsScopedFunc(ctx, scope, pipelineRunID, finishedAt, reason)
 }
 
 // CancelNonTerminalStepRunsScopedCalls gets all the calls that were made to CancelNonTerminalStepRunsScoped.
@@ -18401,14 +18294,14 @@ func (mock *APIStoreMock) CancelNonTerminalStepRunsScoped(ctx context.Context, s
 func (mock *APIStoreMock) CancelNonTerminalStepRunsScopedCalls() []struct {
 	Ctx           context.Context
 	Scope         store.ProjectScope
-	WorkflowRunID string
+	PipelineRunID string
 	FinishedAt    time.Time
 	Reason        string
 } {
 	var calls []struct {
 		Ctx           context.Context
 		Scope         store.ProjectScope
-		WorkflowRunID string
+		PipelineRunID string
 		FinishedAt    time.Time
 		Reason        string
 	}
@@ -18469,14 +18362,14 @@ func (mock *APIStoreMock) UpdateStepRunStatusScopedCalls() []struct {
 	return calls
 }
 
-// UpdateWorkflowRunStatusScoped calls UpdateWorkflowRunStatusScopedFunc.
-func (mock *APIStoreMock) UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from domain.WorkflowRunStatus, to domain.WorkflowRunStatus, fields map[string]any) error {
+// UpdatePipelineRunStatusScoped calls UpdatePipelineRunStatusScopedFunc.
+func (mock *APIStoreMock) UpdatePipelineRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from domain.PipelineRunStatus, to domain.PipelineRunStatus, fields map[string]any) error {
 	callInfo := struct {
 		Ctx    context.Context
 		Scope  store.ProjectScope
 		ID     string
-		From   domain.WorkflowRunStatus
-		To     domain.WorkflowRunStatus
+		From   domain.PipelineRunStatus
+		To     domain.PipelineRunStatus
 		Fields map[string]any
 	}{
 		Ctx:    ctx,
@@ -18486,40 +18379,40 @@ func (mock *APIStoreMock) UpdateWorkflowRunStatusScoped(ctx context.Context, sco
 		To:     to,
 		Fields: fields,
 	}
-	mock.lockUpdateWorkflowRunStatusScoped.Lock()
-	mock.calls.UpdateWorkflowRunStatusScoped = append(mock.calls.UpdateWorkflowRunStatusScoped, callInfo)
-	mock.lockUpdateWorkflowRunStatusScoped.Unlock()
-	if mock.UpdateWorkflowRunStatusScopedFunc == nil {
+	mock.lockUpdatePipelineRunStatusScoped.Lock()
+	mock.calls.UpdatePipelineRunStatusScoped = append(mock.calls.UpdatePipelineRunStatusScoped, callInfo)
+	mock.lockUpdatePipelineRunStatusScoped.Unlock()
+	if mock.UpdatePipelineRunStatusScopedFunc == nil {
 		var (
 			errOut error
 		)
 		return errOut
 	}
-	return mock.UpdateWorkflowRunStatusScopedFunc(ctx, scope, id, from, to, fields)
+	return mock.UpdatePipelineRunStatusScopedFunc(ctx, scope, id, from, to, fields)
 }
 
-// UpdateWorkflowRunStatusScopedCalls gets all the calls that were made to UpdateWorkflowRunStatusScoped.
+// UpdatePipelineRunStatusScopedCalls gets all the calls that were made to UpdatePipelineRunStatusScoped.
 // Check the length with:
 //
-//	len(mockedAPIStore.UpdateWorkflowRunStatusScopedCalls())
-func (mock *APIStoreMock) UpdateWorkflowRunStatusScopedCalls() []struct {
+//	len(mockedAPIStore.UpdatePipelineRunStatusScopedCalls())
+func (mock *APIStoreMock) UpdatePipelineRunStatusScopedCalls() []struct {
 	Ctx    context.Context
 	Scope  store.ProjectScope
 	ID     string
-	From   domain.WorkflowRunStatus
-	To     domain.WorkflowRunStatus
+	From   domain.PipelineRunStatus
+	To     domain.PipelineRunStatus
 	Fields map[string]any
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Scope  store.ProjectScope
 		ID     string
-		From   domain.WorkflowRunStatus
-		To     domain.WorkflowRunStatus
+		From   domain.PipelineRunStatus
+		To     domain.PipelineRunStatus
 		Fields map[string]any
 	}
-	mock.lockUpdateWorkflowRunStatusScoped.RLock()
-	calls = mock.calls.UpdateWorkflowRunStatusScoped
-	mock.lockUpdateWorkflowRunStatusScoped.RUnlock()
+	mock.lockUpdatePipelineRunStatusScoped.RLock()
+	calls = mock.calls.UpdatePipelineRunStatusScoped
+	mock.lockUpdatePipelineRunStatusScoped.RUnlock()
 	return calls
 }

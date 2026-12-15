@@ -1,0 +1,142 @@
+{
+  "title": "The engine dies, another one takes the run, and the first client saves late",
+  "exchange": [
+    {
+      "from": "strait",
+      "note": "Claim 4. The client runs the function of charge, which takes a long time.",
+      "method": "POST",
+      "path": "/api/strait",
+      "schema": "call",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 4,
+        "attempt": 1,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "The engine is killed. The lease of claim 4 runs out with nothing saved."
+    },
+    {
+      "from": "strait",
+      "note": "Claim 5 goes to another instance, which runs charge again with the same idempotency key.",
+      "method": "POST",
+      "path": "/api/strait",
+      "schema": "call",
+      "body": {
+        "protocol": "1.0",
+        "run_id": "run_01h455vb4pex5vsknk084sn02q",
+        "workflow": "checkout",
+        "code_version": "2026-12-14.1",
+        "claim": 5,
+        "attempt": 2,
+        "idempotency_key": "ik_5f0c2d6b8e1a4f7390bd21c6a8e4d713",
+        "budget_ms": 20000,
+        "timeout_ms": 60000,
+        "input": {
+          "order_id": "ord_123"
+        },
+        "journal": [],
+        "steps": 0,
+        "limits": {
+          "inline_bytes": 32768,
+          "steps": 1000,
+          "branches": 200
+        }
+      }
+    },
+    {
+      "from": "client",
+      "note": "The client of claim 5 saves, with the run token of claim 5.",
+      "method": "POST",
+      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "schema": "save-request",
+      "body": {
+        "met": 0,
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_1"
+            },
+            "took_ms": 412
+          }
+        ]
+      }
+    },
+    {
+      "from": "strait",
+      "status": 200,
+      "schema": "save-reply",
+      "body": {
+        "saved": [
+          {
+            "fresh": true,
+            "state": "completed"
+          }
+        ]
+      }
+    },
+    {
+      "from": "client",
+      "note": "The client of claim 4 saves, with the run token of claim 4.",
+      "method": "POST",
+      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "schema": "save-request",
+      "body": {
+        "met": 0,
+        "steps": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": {
+              "charge_id": "ch_late"
+            },
+            "took_ms": 48000
+          }
+        ]
+      }
+    },
+    {
+      "from": "strait",
+      "status": 409,
+      "schema": "error",
+      "body": {
+        "error": {
+          "code": "claim_lost",
+          "message": "another call has this run"
+        }
+      }
+    },
+    {
+      "from": "client",
+      "note": "It starts no more steps and ends. Nobody reads the answer.",
+      "status": 200,
+      "schema": "outcome",
+      "body": {
+        "protocol": "1.0",
+        "outcome": "stopped",
+        "message": "claim_lost"
+      }
+    }
+  ]
+}

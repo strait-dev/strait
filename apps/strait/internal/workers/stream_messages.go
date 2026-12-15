@@ -144,6 +144,7 @@ const (
 	workerMessageTokenRefresh workerMessageKind = "token_refresh"
 	workerMessageDrain        workerMessageKind = "drain"
 	workerMessageToolCatalog  workerMessageKind = "tool_catalog"
+	workerMessageStepSave     workerMessageKind = "step_save"
 	// workerMessageUnknown is an unset oneof, a nil case, or a case this server
 	// does not know (an unknown field number decodes to an unset oneof).
 	workerMessageUnknown workerMessageKind = "unknown"
@@ -179,6 +180,7 @@ var workerMessageRules = map[workerMessageKind]workerMessageRule{
 	// that sends them is not at fault, so its stream stays open.
 	workerMessageCredits:     workerMessageIgnore,
 	workerMessageToolCatalog: workerMessageIgnore,
+	workerMessageStepSave:    workerMessageIgnore,
 	workerMessageUnknown:     workerMessageRefuse,
 }
 
@@ -230,6 +232,10 @@ func workerMessageKindOf(msg *workerv1.WorkerMessage) workerMessageKind {
 	case *workerv1.WorkerMessage_ToolCatalog:
 		if p.ToolCatalog != nil {
 			return workerMessageToolCatalog
+		}
+	case *workerv1.WorkerMessage_StepSave:
+		if p.StepSave != nil {
+			return workerMessageStepSave
 		}
 	}
 	return workerMessageUnknown

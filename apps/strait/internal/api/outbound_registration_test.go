@@ -32,7 +32,7 @@ func outboundRegistrations() []struct{ name, method, path, body string } {
 		{"slack channel", http.MethodPost, "/v1/notification-channels", `{` + project + `,"channel_type":"slack","name":"n","config":{"webhook_url":"%s"}}`},
 		{"discord channel", http.MethodPost, "/v1/notification-channels", `{` + project + `,"channel_type":"discord","name":"n","config":{"webhook_url":"%s"}}`},
 		{"webhook channel", http.MethodPost, "/v1/notification-channels", `{` + project + `,"channel_type":"webhook","name":"n","config":{"url":"%s"}}`},
-		{"workflow step event_notify_url", http.MethodPost, "/v1/workflows", `{` + project + `,"name":"w","slug":"w","steps":[{"step_ref":"s","step_type":"wait_for_event","event_key":"k","event_notify_url":"%s"}]}`},
+		{"pipeline step event_notify_url", http.MethodPost, "/v1/pipelines", `{` + project + `,"name":"w","slug":"w","steps":[{"step_ref":"s","step_type":"wait_for_event","event_key":"k","event_notify_url":"%s"}]}`},
 		{"api key rotation_webhook_url", http.MethodPost, "/v1/api-keys", `{` + project + `,"name":"k","scopes":["jobs:read"],"expires_in_days":30,"rotation_interval_days":30,"rotation_webhook_url":"%s"}`},
 	}
 }
@@ -53,7 +53,7 @@ func TestOutboundRegistrationAsksTheDeploymentGuard(t *testing.T) {
 
 	for _, open := range []bool{false, true} {
 		srv, st := newSSRFSweepServer(t, func(c *config.Config) { c.AllowPrivateEndpoints = open })
-		st.GetWorkflowPolicyByProjectFunc = func(context.Context, string) (*domain.WorkflowPolicy, error) {
+		st.GetPipelinePolicyByProjectFunc = func(context.Context, string) (*domain.PipelinePolicy, error) {
 			return nil, nil
 		}
 		for _, reg := range outboundRegistrations() {

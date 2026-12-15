@@ -24,7 +24,7 @@ func TestHasScope_WildcardBypass_ACC099(t *testing.T) {
 	targets := []string{
 		domain.ScopeJobsRead, domain.ScopeJobsWrite, domain.ScopeJobsTrigger,
 		domain.ScopeRunsRead, domain.ScopeRunsWrite,
-		domain.ScopeWorkflowsRead, domain.ScopeWorkflowsWrite, domain.ScopeWorkflowsTrigger,
+		domain.ScopePipelinesRead, domain.ScopePipelinesWrite, domain.ScopePipelinesTrigger,
 		domain.ScopeSecretsRead, domain.ScopeSecretsWrite,
 		domain.ScopeAPIKeysManage, domain.ScopeRBACManage, domain.ScopeStatsRead,
 		domain.ScopeProjectsRead, domain.ScopeProjectsWrite, domain.ScopeProjectsManage,

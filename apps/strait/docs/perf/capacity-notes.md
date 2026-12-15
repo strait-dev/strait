@@ -81,14 +81,14 @@ the part to trust.
 - Worker mode over gRPC: 200 runs a second over 100 connected workers (range 200 to 400) and 200
   over 1,000 (range 150 to 400), twice what B held and 1.3 times C. With the pool at 200 it is
   the same, 200 over 1,000 workers.
-- Workflow chain of 50 steps: 8 chains a second held in every round, which finished about 360
+- Pipeline chain of 50 steps: 8 chains a second held in every round, which finished about 360
   step runs a second, with a handoff between steps at a p99 of 65 ms. The ladder ends at 8, so this is a
   floor. Master holds 4.
 - Fan-out 1,000 wide: 4 fan-outs started together, 4,000 step runs, finish inside the 30 second
   budget in every round at 484 runs a second. This is a floor too.
-- Workflow DAG with 5 levels and fan-in: 40 workflow runs a second, one round, which is 435 step
+- Pipeline DAG with 5 levels and fan-in: 40 pipeline runs a second, one round, which is 435 step
   runs a second. At 80 it errors (2.5%).
-- Workflow diamond: 75 workflow runs a second (range 50 to 100), which is 296 step runs a second,
+- Pipeline diamond: 75 pipeline runs a second (range 50 to 100), which is 296 step runs a second,
   with a handoff p99 of 61 ms at the common load and 210 ms at 75 a second. At 100 it sheds 2.6%.
 - 10,000 schedules due at once: all 10,000 start within the budget at 439 runs a second, one
   round. This is a floor.
@@ -187,7 +187,7 @@ the box; the figures that matter are quoted here.
    `runs`, 26 and 14 behind other sessions. The statement costs 2.28 ms per run at 0.27 calls per
    run, the largest in that area. The diamond breaks at 100 runs a second with 2.6% shed and a
    handoff p99 of 805 ms. Master has the same row: its HTTP runs show 31 readings on it. Perf 3
-   added rate-limit leases and the row is still one per project, so a workflow that creates a
+   added rate-limit leases and the row is still one per project, so a pipeline that creates a
    step run per node still updates it per node.
 4. The wait for a claim. At saturation the start latency is the queue wait: at 800 HTTP runs a
    second the p99 start is 231 ms and 227 of it is queued to claimed (trigger to queued 7 ms,
@@ -467,7 +467,7 @@ and they are the medians of the new rounds against the one cell of D that `capac
 - Every area holds more than it did, 1.6 to 8 times as much; API reads hold the same or twice. No commit or
   Postgres figure is clearly worse. The two latencies that are higher are the webhook delivery (100 to 145 ms)
   and the API read, whose first round ran while the box was busier and whose second gave 5 ms.
-- Workflow steps make 10 to 60% more statements than they did (fan-out 5.9 to 9.4, chain 9.9 to 11, diamond 15
+- Pipeline steps make 10 to 60% more statements than they did (fan-out 5.9 to 9.4, chain 9.9 to 11, diamond 15
   to 18) for less Postgres CPU. It was not looked into.
 - One rung is 1.3 to 2 times the one below, and the rounds of one area differ by up to one or two rungs, so a
   maximum is a range. The box runs the load too: with the generator on a box of its own the same process held

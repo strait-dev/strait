@@ -23,9 +23,9 @@ flowchart LR
     cworker([Customer worker]) <-->|gRPC| grpc[workers]
 
     api --> runs
-    api --> workflow
+    api --> pipelines
     sched[scheduler] --> runs
-    workflow --> queue
+    pipelines --> queue
     runs --> queue
     queue --> pg[(PostgreSQL)]
     api --> store
@@ -33,7 +33,7 @@ flowchart LR
 
     executor[worker] -->|claim| queue
     executor --> dispatch
-    executor --> workflow
+    executor --> pipelines
     dispatch -->|signed POST| endpoint([Customer HTTP endpoint])
     dispatch --> grpc
 
@@ -46,7 +46,7 @@ flowchart LR
 |---|---|---|
 | Entry: authentication, tenant scope, REST, the worker plane | `api`, `access`, `projects` | [api](apps/strait/internal/api/README.md), [security](apps/strait/docs/architecture/security.md) |
 | Run path: create, queue, claim, call, finish | `runs`, `queue`, `worker`, `dispatch` | [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md) |
-| Pipelines and time | `workflow`, `scheduler` | [workflow](apps/strait/internal/workflow/README.md), [scheduler](apps/strait/internal/scheduler/README.md) |
+| Pipelines and time | `pipelines`, `scheduler` | [pipelines](apps/strait/internal/pipelines/README.md), [scheduler](apps/strait/internal/scheduler/README.md) |
 | State | `domain`, `store`, `events`, `record` | [data and tenancy](apps/strait/docs/architecture/data-and-tenancy.md) |
 | Limits | `usage`, `ratelimit` | [usage and limits](apps/strait/docs/architecture/usage-and-limits.md) |
 

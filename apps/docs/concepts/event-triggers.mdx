@@ -1,6 +1,6 @@
 ---
 title: "Event Triggers"
-description: "Pause a run or workflow until an external event arrives."
+description: "Pause a run or pipeline until an external event arrives."
 icon: "bolt"
 ---
 
@@ -16,10 +16,10 @@ The wait can last minutes, hours, or days without keeping a worker busy.
 
 ## How It Works
 
-1. A job or workflow creates a wait with an `event_key`.
+1. A job or pipeline creates a wait with an `event_key`.
 2. The run moves to `waiting`.
 3. Your system sends an event with the same key.
-4. Strait resumes the run or workflow with the event payload.
+4. Strait resumes the run or pipeline with the event payload.
 
 ```text
 check-order -> wait-for-approval -> fulfill-order
@@ -40,11 +40,11 @@ payment:invoice_456
 aml-check:user_abc123
 ```
 
-Keys must be unique while they are waiting. Prefixing keys by type and entity ID is the easiest way to avoid collisions.
+Several runs, and several steps of one run, can wait on the same key. One event ends every wait on its key. Prefix keys by type and entity ID so that two things never share a key by accident.
 
-## Workflow Waits
+## Pipeline Waits
 
-Use a `wait_for_event` step when a workflow needs an external signal before moving on.
+Use a `wait_for_event` step when a pipeline needs an external signal before moving on.
 
 ```json
 {
@@ -56,11 +56,11 @@ Use a `wait_for_event` step when a workflow needs an external signal before movi
 }
 ```
 
-When the event arrives, Strait completes the wait step and continues the workflow.
+When the event arrives, Strait completes the wait step and continues the pipeline.
 
 ## Durable Sleep
 
-Use a `sleep` step when the workflow needs to pause for a known amount of time.
+Use a `sleep` step when the pipeline needs to pause for a known amount of time.
 
 ```json
 {
@@ -93,7 +93,7 @@ When the event arrives, Strait re-queues the run with the event payload availabl
 
 A job can also wait for a child run: spawn it with `await_completion`. When the child ends in any final state, its wait closes, and the parent is re-queued once it has no other wait open. A child spawned without `await_completion` never re-queues its parent.
 
-When the project has an [`event_triggers` limit](/configuration/environment-variables) and its jobs already hold that many waits open, `wait-for-event` and an awaited spawn return `429` with code `limit_exceeded` and the run keeps executing. Waits opened by workflow steps do not count.
+When the project has an [`event_triggers` limit](/configuration/environment-variables) and its jobs already hold that many waits open, `wait-for-event` and an awaited spawn return `429` with code `limit_exceeded` and the run keeps executing. Waits opened by pipeline steps do not count.
 
 ## Sending an Event
 
@@ -111,7 +111,19 @@ curl -X POST http://localhost:8080/v1/events/approval:order_123/send \
   }'
 ```
 
-If the same event is sent again with the same payload, Strait treats it as the same result. If the payload is different, Strait returns a conflict.
+The answer names the stored event:
+
+```json
+{ "event_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f", "event_key": "approval:order_123" }
+```
+
+Strait answers as soon as the event is stored, and ends the waits right after that. It does not matter how many waits there are, or whether there is one yet. Every send is a new event.
+
+### Events that arrive early
+
+An event counts for a run from the moment the run was created. When a run opens a wait and an event with that key has already arrived since then, the wait ends at once. An event sent before the run was created does not count.
+
+Each run uses an event once. A run that waits twice on one key needs two events, and takes the oldest one first.
 
 ## Filtering a Wait
 
@@ -124,16 +136,9 @@ A wait can name which events resolve it. Give `filter_expr` to the SDK wait endp
 }
 ```
 
-An event whose payload does not match leaves the wait waiting, until a matching event arrives or the wait times out:
+An event whose payload does not match leaves the wait waiting, until a matching event arrives or the wait times out. The sender gets the same answer either way, because the event is stored before its waits are looked at.
 
-| How the event arrives | What the sender sees |
-| :--- | :--- |
-| `POST /v1/events/{eventKey}/send` | `422` |
-| Send by key prefix | The wait is not among the resolved ones. |
-| [Event dispatch](/concepts/event-sources#event-dispatch) with an `event_key` | The wait is recorded as rejected with the reason `filter_mismatch`, or `filter_error` when the payload cannot be checked. |
-| A step's `event_emit_key` | Nothing is resolved. |
-
-A filter that cannot be read is refused when the wait or the workflow is created.
+A filter that cannot be read is refused when the wait or the pipeline is created.
 
 ## Timeouts
 
@@ -143,7 +148,7 @@ When the timeout expires:
 
 | Source | Result |
 | :--- | :--- |
-| Workflow step | The step fails and the workflow follows its failure policy. |
+| Pipeline step | The step fails and the pipeline follows its failure policy. |
 | Job run | The run moves to `timed_out`. |
 
 Use longer timeouts for human approvals and shorter timeouts for machine-to-machine callbacks.
@@ -156,6 +161,8 @@ Cancel a wait when the external work is no longer needed:
 curl -X DELETE http://localhost:8080/v1/events/approval:order_123 \
   -H "Authorization: Bearer strait_..."
 ```
+
+When more than one wait is open on the key, the answer is `409`. Name one with `?trigger_id=`, which `GET /v1/events?status=waiting` lists.
 
 ## Watching Status
 
@@ -175,6 +182,6 @@ curl -N http://localhost:8080/v1/events/approval:order_123/stream \
 
 ## Related
 
-- [Workflows](/concepts/workflows)
-- [Durable Workflows](/concepts/durable-workflows)
+- [Pipelines](/concepts/pipelines)
+- [Durable Pipelines](/concepts/durable-pipelines)
 - [Event Sources](/concepts/event-sources)

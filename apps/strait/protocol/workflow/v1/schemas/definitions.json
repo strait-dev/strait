@@ -1,0 +1,938 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://strait.dev/protocol/workflow/v1/definitions.json",
+  "title": "Shared parts of the workflow protocol",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "An id of Strait. Opaque text: send it back unchanged."
+    },
+    "protocol": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,3})\\.(0|[1-9][0-9]{0,3})$",
+      "description": "Protocol version, major.minor."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+      "description": "1 to 255 characters (Unicode code points) without control characters."
+    },
+    "slug": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+    },
+    "codeVersion": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:+/@-]{0,127}$"
+    },
+    "branch": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^([^/:]+:(0|[1-9][0-9]*):[^/:]+(/[^/:]+:(0|[1-9][0-9]*):[^/:]+)*)?$",
+      "description": "Branch path, at most 2,048 bytes of UTF-8. Absent or empty outside of parallel parts."
+    },
+    "counter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 99999,
+      "description": "Absent means 0."
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Step key, see vectors/step-keys.json."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "description": "RFC 3339 in UTC, to the millisecond."
+    },
+    "stepType": {
+      "type": "string",
+      "pattern": "^[a-z][a-z_]{0,31}$",
+      "description": "run, sleep, sleep_until, wait_for_event, invoke, all, race, select, patched, defer, cleanup. Reserved: action, approval."
+    },
+    "valueRef": {
+      "type": "object",
+      "description": "A value in object storage, as POST /sdk/v1/runs/{run_id}/values answers.",
+      "required": ["key", "size", "sha256"],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10485760
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "stepError": {
+      "type": "object",
+      "required": ["message"],
+      "description": "type, message and data have at most 64 KiB together.",
+      "properties": {
+        "type": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]*$",
+          "description": "Absent for an error that nobody declared. Types that start with strait. are those of errors.json."
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "retry": {
+          "type": "boolean",
+          "description": "Absent means true."
+        },
+        "retry_after_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2592000000
+        },
+        "data": {
+          "description": "Any JSON value."
+        },
+        "reason": {
+          "enum": [
+            "job_error",
+            "system_error",
+            "crash",
+            "non_retryable",
+            "unreachable",
+            "code_changed"
+          ],
+          "description": "Set by Strait only."
+        },
+        "cut": {
+          "type": "boolean",
+          "description": "The error was too large and lost its data or the end of its message."
+        }
+      }
+    },
+    "childRun": {
+      "type": "object",
+      "required": ["run_id"],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "enum": [
+            "completed",
+            "failed",
+            "timed_out",
+            "expired",
+            "canceled",
+            "dead_letter"
+          ],
+          "description": "Absent while the run is open."
+        }
+      }
+    },
+    "retryPolicy": {
+      "type": "object",
+      "description": "The retry_policy of a job (domain.RetryPolicy) and the number of tries.",
+      "properties": {
+        "max_attempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "backoff": {
+          "enum": ["exponential", "fixed", "linear", "custom"]
+        },
+        "initial_delay_secs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2592000
+        },
+        "max_delay_secs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2592000
+        },
+        "delays_secs": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2592000
+          }
+        },
+        "jitter_pct": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "retry_on": {
+          "type": "array",
+          "items": {
+            "enum": ["job_error", "unreachable", "crash", "system_error"]
+          }
+        },
+        "give_up_after_secs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2592000
+        },
+        "window_cron": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "window_timezone": {
+          "type": "string",
+          "maxLength": 64
+        }
+      }
+    },
+    "wait": {
+      "type": "object",
+      "description": "Exactly one of ms, until, event and invoke.",
+      "properties": {
+        "ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "The length of a sleep. Strait answers a failed step above 30 days."
+        },
+        "until": {
+          "$ref": "#/$defs/time"
+        },
+        "event": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+          "description": "The event key."
+        },
+        "filter": {
+          "type": "object",
+          "description": "The filter of an event trigger: eq, ne, has."
+        },
+        "invoke": {
+          "type": "object",
+          "required": ["kind", "slug"],
+          "properties": {
+            "kind": {
+              "enum": ["job", "pipeline", "workflow"]
+            },
+            "slug": {
+              "$ref": "#/$defs/slug"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        },
+        "input": {
+          "description": "Any JSON value."
+        },
+        "input_ref": {
+          "$ref": "#/$defs/valueRef"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2592000000
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["ms"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["filter"]
+              },
+              {
+                "required": ["input"]
+              },
+              {
+                "required": ["input_ref"]
+              },
+              {
+                "required": ["timeout_ms"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["until"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["filter"]
+              },
+              {
+                "required": ["input"]
+              },
+              {
+                "required": ["input_ref"]
+              },
+              {
+                "required": ["timeout_ms"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["event"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["input"]
+              },
+              {
+                "required": ["input_ref"]
+              }
+            ]
+          }
+        },
+        {
+          "required": ["invoke"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["filter"]
+              }
+            ]
+          }
+        }
+      ],
+      "not": {
+        "required": ["input", "input_ref"]
+      }
+    },
+    "journalStep": {
+      "type": "object",
+      "description": "One row of a step journal.",
+      "required": ["name", "type", "state"],
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "counter": {
+          "$ref": "#/$defs/counter"
+        },
+        "type": {
+          "$ref": "#/$defs/stepType"
+        },
+        "state": {
+          "enum": ["running", "waiting", "completed", "failed"]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Absent means 1."
+        },
+        "result": {
+          "description": "The JSON value that the step returned. Any value is allowed. Absent together with result_ref means that there is no result (undefined), which is not null."
+        },
+        "result_ref": {
+          "$ref": "#/$defs/valueRef"
+        },
+        "error": {
+          "$ref": "#/$defs/stepError"
+        },
+        "retry_in_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2595600000,
+          "description": "Counted from the arrival of the message."
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decided_by": {
+          "$ref": "#/$defs/name"
+        },
+        "timed_out": {
+          "const": true
+        },
+        "child": {
+          "$ref": "#/$defs/childRun"
+        }
+      },
+      "not": {
+        "required": ["result", "result_ref"]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": ["running"]
+              }
+            }
+          },
+          "then": {
+            "required": ["error", "retry_in_ms"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": ["failed"]
+              }
+            }
+          },
+          "then": {
+            "required": ["error"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": ["waiting"]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["result"]
+                },
+                {
+                  "required": ["result_ref"]
+                },
+                {
+                  "required": ["error"]
+                },
+                {
+                  "required": ["decided_by"]
+                },
+                {
+                  "required": ["timed_out"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["defer"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["completed"]
+              }
+            },
+            "required": ["order"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["patched"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["completed"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["all"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["failed"]
+              }
+            },
+            "required": ["decided_by"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["race"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["completed", "failed"]
+              }
+            },
+            "required": ["decided_by"]
+          }
+        }
+      ]
+    },
+    "savedStep": {
+      "type": "object",
+      "description": "The row as it is in the journal now. The client goes on with it.",
+      "required": ["state"],
+      "properties": {
+        "fresh": {
+          "type": "boolean",
+          "description": "Absent means false: the row was there before, and the result is the saved one."
+        },
+        "state": {
+          "enum": ["running", "waiting", "completed", "failed"]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "result": {
+          "description": "The JSON value that the step returned. Any value is allowed. Absent together with result_ref means that there is no result (undefined), which is not null."
+        },
+        "result_ref": {
+          "$ref": "#/$defs/valueRef"
+        },
+        "error": {
+          "$ref": "#/$defs/stepError"
+        },
+        "retry_in_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2595600000
+        },
+        "decided_by": {
+          "$ref": "#/$defs/name"
+        },
+        "timed_out": {
+          "const": true
+        },
+        "child": {
+          "$ref": "#/$defs/childRun"
+        }
+      },
+      "not": {
+        "required": ["result", "result_ref"]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": ["running"]
+              }
+            },
+            "required": ["state"]
+          },
+          "then": {
+            "required": ["retry_in_ms"]
+          }
+        }
+      ]
+    },
+    "stepWrite": {
+      "type": "object",
+      "required": ["name", "type", "state"],
+      "properties": {
+        "branch": {
+          "$ref": "#/$defs/branch"
+        },
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "counter": {
+          "$ref": "#/$defs/counter"
+        },
+        "type": {
+          "$ref": "#/$defs/stepType"
+        },
+        "state": {
+          "enum": ["completed", "failed", "waiting"]
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "The number of this try: the saved tries and one. Absent means 1."
+        },
+        "took_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 86400000
+        },
+        "result": {
+          "description": "The JSON value that the step returned. Any value is allowed. Absent together with result_ref means that there is no result (undefined), which is not null."
+        },
+        "result_ref": {
+          "$ref": "#/$defs/valueRef"
+        },
+        "error": {
+          "$ref": "#/$defs/stepError"
+        },
+        "retry": {
+          "$ref": "#/$defs/retryPolicy"
+        },
+        "wait": {
+          "$ref": "#/$defs/wait"
+        },
+        "branches": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 200,
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/wait"
+          }
+        },
+        "decided_by": {
+          "$ref": "#/$defs/name"
+        }
+      },
+      "not": {
+        "required": ["result", "result_ref"]
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": ["failed"]
+              }
+            },
+            "required": ["state"]
+          },
+          "then": {
+            "required": ["error"],
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["result"]
+                },
+                {
+                  "required": ["result_ref"]
+                }
+              ]
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["error"]
+                },
+                {
+                  "required": ["retry"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["run", "cleanup"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["completed", "failed"]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["wait"]
+                },
+                {
+                  "required": ["branches"]
+                },
+                {
+                  "required": ["decided_by"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["sleep", "sleep_until", "wait_for_event", "invoke"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["waiting"]
+              }
+            },
+            "required": ["wait"],
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["branches"]
+                },
+                {
+                  "required": ["decided_by"]
+                },
+                {
+                  "required": ["result"]
+                },
+                {
+                  "required": ["result_ref"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["sleep"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "wait": {
+                "required": ["ms"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["sleep_until"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "wait": {
+                "required": ["until"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["wait_for_event"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "wait": {
+                "required": ["event"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["invoke"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "wait": {
+                "required": ["invoke"]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["select"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["waiting"]
+              }
+            },
+            "required": ["branches"],
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["wait"]
+                },
+                {
+                  "required": ["decided_by"]
+                },
+                {
+                  "required": ["result"]
+                },
+                {
+                  "required": ["result_ref"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["race"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["completed", "failed"]
+              }
+            },
+            "required": ["decided_by"],
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["wait"]
+                },
+                {
+                  "required": ["branches"]
+                },
+                {
+                  "required": ["retry"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["all"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["failed"]
+              }
+            },
+            "required": ["decided_by"],
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["wait"]
+                },
+                {
+                  "required": ["branches"]
+                },
+                {
+                  "required": ["retry"]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": ["patched", "defer"]
+              }
+            },
+            "required": ["type"]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "enum": ["completed"]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": ["wait"]
+                },
+                {
+                  "required": ["branches"]
+                },
+                {
+                  "required": ["decided_by"]
+                },
+                {
+                  "required": ["result"]
+                },
+                {
+                  "required": ["result_ref"]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

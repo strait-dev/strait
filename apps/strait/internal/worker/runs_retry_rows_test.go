@@ -72,7 +72,7 @@ func TestRunsRetryRows(t *testing.T) {
 		job := testJob("http://localhost", 3, 30)
 		policy := executionPolicy{
 			maxAttempts: 3, timeoutSecs: 30,
-			retryBackoff: domain.RetryBackoffExponential, retryInitialSecs: 5, retryMaxSecs: 3600,
+			retry: domain.RetryPolicy{Backoff: domain.RetryBackoffExponential, InitialDelaySecs: 5, MaxDelaySecs: 3600},
 		}
 		before := time.Now()
 		exec.handleFailure(context.Background(), run, job, policy,
@@ -274,84 +274,31 @@ func TestRunsRetryRows(t *testing.T) {
 	})
 }
 
-func TestRunsChainAndTerminalRows(t *testing.T) {
+func TestRunsTerminalRows(t *testing.T) {
 	t.Parallel()
 
-	newChainedExecutor := func(t *testing.T, store *mockExecutorStore) (*Executor, *mockJobEnqueuer) {
-		t.Helper()
-		enqueuer := &mockJobEnqueuer{}
-		lookup := &mockJobLookup{jobs: map[string]*domain.Job{"p/handler": {ID: "job-handler"}}}
-		exec := newSnoozeTestExecutor(t, store, 0)
-		exec.onCompleteTrigger = NewOnCompleteTrigger(nil, nil, lookup, enqueuer, nil)
-		return exec, enqueuer
-	}
-	chainedJob := func() *domain.Job {
+	endingJob := func() *domain.Job {
 		job := testJob("http://localhost", 2, 30)
 		job.ProjectID = "p"
-		job.OnFailureTriggerJob = "handler"
 		return job
 	}
-
-	t.Run("RUNS-147 the on-failure chain starts once when a run ends dead_letter", func(t *testing.T) {
-		t.Parallel()
-		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
-		run := testRun(2)
-		run.Status = domain.RunStateRunning
-		exec.handleFailure(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-		assert.Len(t, enqueuer.calls, 1)
-	})
-
-	t.Run("RUNS-147 the on-failure chain starts once when the last attempt times out", func(t *testing.T) {
-		t.Parallel()
-		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
-		run := testRun(2)
-		run.Status = domain.RunStateRunning
-		exec.handleTimeout(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, nil)
-		assert.Len(t, enqueuer.calls, 1)
-	})
-
-	t.Run("RUNS-147 a retried failure and a success start no on-failure chain", func(t *testing.T) {
-		t.Parallel()
-		exec, enqueuer := newChainedExecutor(t, &mockExecutorStore{})
-
-		retried := testRun(1)
-		retried.Status = domain.RunStateRunning
-		exec.handleFailure(context.Background(), retried, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
-
-		ok := testRun(1)
-		ok.Status = domain.RunStateRunning
-		exec.handleSuccess(context.Background(), ok, chainedJob(), nil)
-
-		assert.Empty(t, enqueuer.calls)
-	})
-
-	t.Run("RUNS-147 every failing final status starts the chain exactly once", func(t *testing.T) {
-		t.Parallel()
-		for _, status := range []domain.RunStateName{domain.RunStateFailed, domain.RunStateTimedOut, domain.RunStateDeadLetter} {
-			enqueuer := &mockJobEnqueuer{}
-			lookup := &mockJobLookup{jobs: map[string]*domain.Job{"p/handler": {ID: "job-handler"}}}
-			oct := NewOnCompleteTrigger(nil, nil, lookup, enqueuer, nil)
-			oct.MaybeTriggerOnFailure(context.Background(), &domain.JobRun{ProjectID: testProjectID, ID: "r", Status: status}, chainedJob(), "err")
-			assert.Len(t, enqueuer.calls, 1, "status %s", status)
-		}
-	})
 
 	t.Run("RUNS-266 a terminal move records run cost once and a retried attempt records none", func(t *testing.T) {
 		t.Parallel()
 		recorder := &countingRunCostRecorder{}
 		store := &mockExecutorStore{}
-		exec, _ := newChainedExecutor(t, store)
+		exec := newSnoozeTestExecutor(t, store, 0)
 		exec.runCostRecorder = recorder
 
 		retried := testRun(1)
 		retried.Status = domain.RunStateRunning
-		exec.handleFailure(context.Background(), retried, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
+		exec.handleFailure(context.Background(), retried, endingJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 		assert.EqualValues(t, 0, recorder.calls.Load(), "a retried attempt records no run cost")
 
 		final := testRun(2)
 		final.Status = domain.RunStateRunning
-		exec.handleFailure(context.Background(), final, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
+		exec.handleFailure(context.Background(), final, endingJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 		assert.EqualValues(t, 1, recorder.calls.Load(), "the terminal move records run cost once")
 	})
@@ -359,7 +306,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 	t.Run("RUNS-146 a run that ends failed records its cost once", func(t *testing.T) {
 		t.Parallel()
 		recorder := &countingRunCostRecorder{}
-		exec, _ := newChainedExecutor(t, &mockExecutorStore{})
+		exec := newSnoozeTestExecutor(t, &mockExecutorStore{}, 0)
 		exec.runCostRecorder = recorder
 		run := testRun(2)
 		run.Status = domain.RunStateRunning
@@ -368,7 +315,7 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		queue.perJob[run.ProjectID+":"+run.JobID] = 1
 		exec.deadLetterCap = deadletter.NewCap(queue, deadletter.Limits{MaxPerJob: 1, Policy: deadletter.Reject}, nil)
 
-		exec.handleFailure(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
+		exec.handleFailure(context.Background(), run, endingJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		require.Equal(t, domain.RunStateFailed, run.Status)
@@ -379,21 +326,21 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 		t.Parallel()
 		recorder := &countingRunCostRecorder{}
 		store := &mockExecutorStore{}
-		exec, _ := newChainedExecutor(t, store)
+		exec := newSnoozeTestExecutor(t, store, 0)
 		exec.runCostRecorder = recorder
 		run := testRun(1)
 		run.Status = domain.RunStateRunning
 		passed := time.Now().Add(-time.Second)
 		run.DeadlineAt = &passed
 
-		exec.handleTimeout(context.Background(), run, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, nil)
+		exec.handleTimeout(context.Background(), run, endingJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, nil)
 		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		requireLastStatusUpdateTo(t, store.statusUpdates(), domain.RunStateTimedOut)
 		assert.EqualValues(t, 1, recorder.calls.Load())
 	})
 
-	t.Run("RUNS-266 a terminal write that fails records no cost and starts no chain", func(t *testing.T) {
+	t.Run("RUNS-266 a terminal write that fails records no cost", func(t *testing.T) {
 		t.Parallel()
 		recorder := &countingRunCostRecorder{}
 		store := &mockExecutorStore{
@@ -401,18 +348,17 @@ func TestRunsChainAndTerminalRows(t *testing.T) {
 				return errors.New("db down")
 			},
 		}
-		exec, enqueuer := newChainedExecutor(t, store)
+		exec := newSnoozeTestExecutor(t, store, 0)
 		exec.runCostRecorder = recorder
 		exec.terminalRetryTimeout = 50 * time.Millisecond
 
 		final := testRun(2)
 		final.Status = domain.RunStateRunning
-		handled := exec.handleFailure(context.Background(), final, chainedJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
+		handled := exec.handleFailure(context.Background(), final, endingJob(), executionPolicy{maxAttempts: 2, timeoutSecs: 30}, serverError(), nil)
 		require.NoError(t, exec.costRecordWG.Wait(context.Background()))
 
 		assert.False(t, handled)
 		assert.EqualValues(t, 0, recorder.calls.Load())
-		assert.Empty(t, enqueuer.calls)
 	})
 }
 

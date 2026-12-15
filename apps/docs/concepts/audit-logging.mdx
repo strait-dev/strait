@@ -1,6 +1,6 @@
 ---
 title: "Audit Logging"
-description: "Track every change to your jobs, workflows, runs, and settings."
+description: "Track every change to your jobs, pipelines, runs, and settings."
 ---
 
 ## Common Tasks
@@ -9,14 +9,14 @@ description: "Track every change to your jobs, workflows, runs, and settings."
 - [Use Admin and Operations API](/api-reference/admin-ops)
 - [Respond to incidents](/operations/incident-response)
 
-Audit logging records every change to your jobs, workflows, runs, and settings. Strait writes audit events for platform integrity.
+Audit logging records every change to your jobs, pipelines, runs, and settings. Strait writes audit events for platform integrity.
 
 ## What Gets Logged
 
 Every API mutation is recorded with who performed it, what changed, and when:
 
 - Job created, updated, or deleted
-- Workflow created, updated, or deleted
+- Pipeline created, updated, or deleted
 - Run triggered, cancelled, or state changed
 - API key created or rotated
 - Team member or role changes
@@ -76,7 +76,7 @@ An entry in the audit log is never lost to a crash: it is stored durably and the
 
 A few entries are written a moment after the answer, to keep busy calls fast, and wait in the memory of the server until then. A server that is killed in that moment loses them:
 
-- triggers of jobs and workflows, and dispatched events of an event source
+- triggers of jobs and pipelines, and dispatched events of an event source
 - rejected run tokens
 - requests with the internal secret that wrote outside any other audit entry, or that named no project
 

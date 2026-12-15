@@ -64,7 +64,7 @@ None.
   `exampleOnlyEnvNames` map of that test; one removed from the server goes in `removedEnvVars`.
 - Error messages never repeat a database URL, an endpoint or a key: those hold passwords.
 - A deployment that requires KMS never falls back to the local key, and KMS settings next to the
-  local provider are an error, not silently unused.
+  local provider are an error, not silently unused. It also needs a KMS key for object storage, when there is a bucket.
 - Outside development, `sslmode=disable` is refused unless `DATABASE_ALLOW_INSECURE_LOCAL` is set
   and the host is local. The known development placeholder values of `INTERNAL_SECRET` and
   `JWT_SIGNING_KEY` are refused outside development or test.

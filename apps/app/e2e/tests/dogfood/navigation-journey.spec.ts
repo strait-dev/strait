@@ -26,7 +26,7 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     });
     data.cleanup.add(() => api.deleteSchedule(schedule.id));
 
-    const workflow = await data.workflow("dogfood-nav-workflow", [job.id]);
+    const pipeline = await data.pipeline("dogfood-nav-pipeline", [job.id]);
     const webhook = await data.webhook("dogfood-nav-webhook", [
       "run.completed",
     ]);
@@ -34,8 +34,8 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     const dlq = await data.deadLetterRun("dogfood-nav-dlq");
 
     const eventKey = data.name("dogfood-nav-event");
-    const eventWorkflow = await api.createWorkflow({
-      name: data.name("dogfood-nav-event-workflow"),
+    const eventPipeline = await api.createPipeline({
+      name: data.name("dogfood-nav-event-pipeline"),
       steps: [
         {
           step_ref: "await-navigation-event",
@@ -45,8 +45,8 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
         },
       ],
     });
-    data.cleanup.add(() => api.deleteWorkflow(eventWorkflow.id));
-    const workflowRun = await api.triggerWorkflow(eventWorkflow.id, {
+    data.cleanup.add(() => api.deletePipeline(eventPipeline.id));
+    const pipelineRun = await api.triggerPipeline(eventPipeline.id, {
       source: "dogfood-navigation",
       event_key: eventKey,
     });
@@ -56,7 +56,7 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     await api.waitForEventTrigger(
       (event) =>
         event.event_key === eventKey &&
-        event.workflow_run_id === workflowRun.id &&
+        event.pipeline_run_id === pipelineRun.id &&
         event.status === "waiting",
       60_000
     );
@@ -85,9 +85,9 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
         timeout: 15_000,
       });
 
-      await navigateViaSidebar(page, "Workflows", "/app/workflows");
-      await page.getByLabel("Search").fill(workflow.name);
-      await expect(page.getByText(workflow.name)).toBeVisible({
+      await navigateViaSidebar(page, "Pipelines", "/app/pipelines");
+      await page.getByLabel("Search").fill(pipeline.name);
+      await expect(page.getByText(pipeline.name)).toBeVisible({
         timeout: 15_000,
       });
 

@@ -161,7 +161,7 @@ run_attempt_open AS (
 // changed: end_awaited_child closes the waits of a parent it queues, and a statement cannot update
 // a row that a function it called has already updated.
 //
-// Which moves can close a wait is decided before event_triggers is read, from the move alone: a
+// Which moves can close a wait is decided before run_waits is read, from the move alone: a
 // run that holds thousands of waits must not make every move of it, or a plan that guessed too
 // many waits per run, read them. A run that is queued again has waits for children to close only
 // while its counter says it is waiting for some.
@@ -172,7 +172,7 @@ run_attempt_open AS (
 // read the whole table to close the wait of one run.
 const runWaitCloseEffect = `
 run_wait_close AS (
-	UPDATE event_triggers t
+	UPDATE run_waits t
 	SET status = 'canceled',
 	    error = CASE WHEN m.state = 'queued' THEN 'job run resumed' ELSE 'job run ' || m.state END
 	FROM (
@@ -188,7 +188,7 @@ run_wait_close AS (
 // The end of a child closes the wait its parent opened for it, and the end that closes the last
 // one queues the parent, unless the parent also waits for an event. A child nobody awaits has no
 // wait. The writes are in end_awaited_child: as CTEs they cost every run move the setup of an
-// update on runs and on event_triggers, whether or not it ends a child.
+// update on runs and on run_waits, whether or not it ends a child.
 //
 // The function is called in parent id order, so that two statements that end children of the same
 // parents lock them in the same order. A parent this statement moves is left to its own move.
@@ -200,7 +200,7 @@ child_ended AS (
 	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
 	  AND m.parent_run_id NOT IN (SELECT id FROM moved)
 	  AND EXISTS (
-		SELECT 1 FROM event_triggers t
+		SELECT 1 FROM run_waits t
 		WHERE t.job_run_id IS NOT DISTINCT FROM m.parent_run_id AND t.status = 'waiting'
 		  AND t.event_key = '` + domain.SpawnAwaitEventKeyPrefix + `' || m.id::text)
 ),
@@ -240,13 +240,13 @@ const StepAdvanceGrace = "5 seconds"
 const runStepAdvanceEffect = `
 run_step_advance AS (
 	INSERT INTO timers (kind, subject_id, project_id, environment_id, fire_at)
-	SELECT 'step_advance', m.workflow_step_run_id::text, m.project_id, m.environment_id, now() + interval '` + StepAdvanceGrace + `'
+	SELECT 'step_advance', m.pipeline_step_run_id::text, m.project_id, m.environment_id, now() + interval '` + StepAdvanceGrace + `'
 	FROM changed m
-	WHERE m.workflow_step_run_id IS NOT NULL
+	WHERE m.pipeline_step_run_id IS NOT NULL
 	  AND m.from_state IN ` + runUnfinishedStates + ` AND m.state NOT IN ` + runUnfinishedStates + `
 	  AND NOT EXISTS (
-		SELECT 1 FROM workflow_dead_letters d
-		WHERE d.kind = 'step_advance' AND d.subject_id = m.workflow_step_run_id::text)
+		SELECT 1 FROM pipeline_dead_letters d
+		WHERE d.kind = 'step_advance' AND d.subject_id = m.pipeline_step_run_id::text)
 	ON CONFLICT (kind, subject_id) DO NOTHING
 )`
 
@@ -271,7 +271,7 @@ func runMoveEffects(lease string, intoRunning bool) string {
 	if intoRunning {
 		effects = append(effects, runAttemptOpenEffect(lease, "now()"))
 	}
-	effects = append(effects, runWaitCloseEffect, runChainEffect, runStepAdvanceEffect)
+	effects = append(effects, runWaitCloseEffect, runStepAdvanceEffect)
 	return "," + strings.Join(effects, ",")
 }
 
@@ -279,7 +279,7 @@ func runMoveEffects(lease string, intoRunning bool) string {
 // and for nothing else. A statement is a round trip, and every CTE in it costs the statement the
 // setup of its table, and the triggers of that table fire once for the statement whether or not
 // the CTE wrote a row. The effects a move into running cannot trigger are left out: it ends no
-// child, releases no slot, closes no attempt or event wait, chains and times nothing, because
+// child, releases no slot, closes no attempt or event wait and times nothing, because
 // each of those is guarded by a state the run has just left or has not reached.
 //
 // The timeline of a run says when it was claimed only in debug mode. The attempt the claim opens
@@ -319,10 +319,11 @@ func runColumns(r, heartbeat string, summary bool) string {
 		"id", "definition_id", "project_id", "state", "attempt", "payload", "result", "metadata",
 		"error", "failure_reason", "triggered_by", "scheduled_at", "started_at", "finished_at",
 		"", "next_retry_at", "expires_at", "parent_run_id", "priority", "idempotency_key",
-		"job_version", "created_at", "workflow_step_run_id", "dispatch_trace", "debug_mode",
+		"job_version", "created_at", "pipeline_step_run_id", "dispatch_trace", "debug_mode",
 		"continued_from_run_id", "lineage_depth", fieldTags, "version_id", "created_by", "batch_id",
 		"concurrency_key", "dispatch_mode", "is_rollback", "replay_of_run_id", "max_attempts",
-		"deadline_at", "timeout_secs_override",
+		"deadline_at", "timeout_secs_override", fieldRetryingSince, fieldDeclaredError,
+		fieldPayloadRef, fieldResultRef,
 	}
 	for i, column := range columns {
 		switch {
@@ -424,6 +425,12 @@ const runUnfinishedStates = `('scheduled', 'queued', 'running', 'waiting', 'paus
 // index_state picks the index, state decides.
 const runUnfinishedIndexStates = `('scheduled', 'active', 'waiting', 'paused')`
 
+// RunCalledIndexStates is the SQL list of every index_state but those of a pipeline run, whose values
+// start with pipeline_. A count that names it is answered from an index on index_state alone, where a
+// condition on kind reads each run from the table.
+const RunCalledIndexStates = `('scheduled', 'active', 'waiting', 'paused',
+	'completed', 'failed', 'timed_out', 'expired', 'canceled', 'dead_letter')`
+
 // runProjectLock reads the project of a run about to start work, holding its row until commit.
 // FOR KEY SHARE conflicts with the FOR UPDATE of DeleteProject and with nothing a running project
 // does, so of a delete and a run that starts at the same moment, the second sees the first: the
@@ -438,7 +445,8 @@ const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at I
 
 // runDeleteSQL deletes the runs doomed selects, with every row that hangs off them, and
 // publishes run.deleted for each. doomed is a SELECT of ids from runs that locks the rows.
-// Ready-event rows stay for SweepReadyEvents.
+// Ready-event rows stay for SweepReadyEvents. It leaves a pipeline run alone: its steps hang off it,
+// and its event is not run.deleted.
 func runDeleteSQL(doomed string) string {
 	var side strings.Builder
 	for _, table := range sweepRunSideTables {
@@ -447,12 +455,12 @@ func runDeleteSQL(doomed string) string {
 	return `
 WITH doomed AS (` + doomed + `),
 gone AS (
-	DELETE FROM runs r USING doomed d WHERE r.id = d.id RETURNING r.*
+	DELETE FROM runs r USING doomed d WHERE r.id = d.id AND r.kind <> 'pipeline' RETURNING r.*
 ),
 gone_attempts AS (DELETE FROM run_attempts x USING gone g WHERE x.run_id = g.id),
 gone_slots AS (DELETE FROM run_slots x USING gone g WHERE x.run_id = g.id),
 gone_events AS (DELETE FROM run_events x USING gone g WHERE x.run_id = g.id),
-` + side.String() + `run_outbox AS (
+` + side.String() + releaseBigValues("gone", ValueOwnerRun) + deleteApprovalsOf("gone") + `run_outbox AS (
 	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
 	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,
 	       jsonb_build_object(

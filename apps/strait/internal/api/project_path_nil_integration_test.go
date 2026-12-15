@@ -30,7 +30,7 @@ func TestNilProjectIDInThePathIsNeverAServerError(t *testing.T) {
 			KeyHash: hashAPIKey(raw), KeyPrefix: raw[:domain.APIKeyPrefixLen],
 			Scopes: []string{
 				domain.ScopeProjectsRead, domain.ScopeProjectsManage, domain.ScopeJobsRead,
-				domain.ScopeJobsWrite, domain.ScopeWorkflowsRead, domain.ScopeRBACManage,
+				domain.ScopeJobsWrite, domain.ScopePipelinesRead, domain.ScopeRBACManage,
 			},
 		}))
 		return raw
@@ -62,7 +62,7 @@ func TestNilProjectIDInThePathIsNeverAServerError(t *testing.T) {
 		{method: http.MethodDelete, path: "/v1/projects/%s/suspension", orgKey: forbidden, ownKey: forbidden, internal: bad},
 		{method: http.MethodGet, path: "/v1/projects/%s/settings", orgKey: bad, ownKey: forbidden, internal: bad},
 		{method: http.MethodPut, path: "/v1/projects/%s/settings", body: `{}`, orgKey: bad, ownKey: forbidden, internal: bad},
-		{method: http.MethodGet, path: "/v1/workflow-policies/%s", orgKey: notFound, ownKey: notFound, internal: notFound},
+		{method: http.MethodGet, path: "/v1/pipeline-policies/%s", orgKey: notFound, ownKey: notFound, internal: notFound},
 	}
 	for _, route := range routes {
 		for _, spelled := range []string{uuid.Nil.String(), strings.ReplaceAll(uuid.Nil.String(), "-", "")} {

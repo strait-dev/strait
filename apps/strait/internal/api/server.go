@@ -70,10 +70,10 @@ type APIStore interface {
 	IdempotencyStore
 	activeRunMutationStore
 
-	// Workflows.
-	WorkflowStore
-	WorkflowRunStore
-	WorkflowCanaryStore
+	// Pipelines.
+	PipelineStore
+	PipelineRunStore
+	PipelineCanaryStore
 
 	// Events.
 	EventTriggerStore
@@ -117,29 +117,30 @@ type ActorSyncer interface {
 	UpsertKnownActor(ctx context.Context, id, email, name string) error
 }
 
-// WorkflowCallback is called after a run reaches a terminal state via SDK or cancel.
-type WorkflowCallback interface {
+// PipelineCallback is called after a run reaches a terminal state via SDK or cancel.
+type PipelineCallback interface {
 	OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error
 	OnEventReceived(ctx context.Context, trigger *domain.EventTrigger) error
-	OnStepFailed(ctx context.Context, workflowRunID string, stepRunID string)
-	ApproveStep(ctx context.Context, workflowRunID, stepRef, approver string) error
-	ResumeWorkflowRun(ctx context.Context, workflowRunID string) error
-	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.WorkflowRunEnd) ([]string, error)
-	ReopenSteps(ctx context.Context, workflowRunID string, stepRefs []string) (int, error)
-	SkipStep(ctx context.Context, workflowRunID, stepRef, reason, actor string) error
-	ForceCompleteStep(ctx context.Context, workflowRunID, stepRef string, result json.RawMessage) error
+	OnStepFailed(ctx context.Context, pipelineRunID string, stepRunID string)
+	ResumePipelineRun(ctx context.Context, pipelineRunID string) error
+	EndRuns(ctx context.Context, scope store.ProjectScope, ids []string, end domain.PipelineRunEnd) ([]string, error)
+	UndoPipelineRun(ctx context.Context, pipelineRunID string) (*domain.PipelineRun, error)
+	SkipStep(ctx context.Context, pipelineRunID, stepRef, reason, actor string) error
+	ForceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error
 }
 
-type WorkflowTrigger interface {
-	TriggerWorkflow(
+type PipelineTrigger interface {
+	TriggerPipeline(
 		ctx context.Context,
-		workflowID, projectID string,
+		pipelineID, projectID string,
 		payload json.RawMessage,
 		triggeredBy string,
 		stepOverrides []domain.StepOverride,
 		extraTags map[string]string,
-	) (*domain.WorkflowRun, error)
-	RetryWorkflowRun(ctx context.Context, originalRunID string) (*domain.WorkflowRun, error)
+	) (*domain.PipelineRun, error)
+	RetryPipelineRun(ctx context.Context, originalRunID string) (*domain.PipelineRun, error)
+	RetryPipelineStep(ctx context.Context, originalRunID, stepRef string) (*domain.PipelineRun, error)
+	ReplayPipelineSteps(ctx context.Context, originalRunID, stepRef string) (*domain.PipelineRun, error)
 }
 
 const (
@@ -202,7 +203,7 @@ type Server struct {
 	// enqueueAdmitter takes a project's enqueue token before the request
 	// transaction begins. Nil when the queue has no token bucket.
 	enqueueAdmitter enqueueAdmitter
-	// leasePreparer tops a project's rate limit lease up before a workflow trigger begins its
+	// leasePreparer tops a project's rate limit lease up before a pipeline trigger begins its
 	// transaction. Nil when the queue has no token bucket.
 	leasePreparer leasePreparer
 	// enqueueReserver takes the tokens of a bulk trigger before the request begins its
@@ -216,9 +217,11 @@ type Server struct {
 	healthSampler              *health.Sampler
 	streamsDone                chan struct{}
 	endStreamsOnce             sync.Once
-	workflowCallback           WorkflowCallback
-	workflowEngine             WorkflowTrigger
+	pipelineCallback           PipelineCallback
+	pipelineEngine             PipelineTrigger
 	txPool                     store.TxBeginner
+	values                     RunValues
+	largeTriggers              largeTriggerSlots
 	actorSyncer                ActorSyncer
 	actorSyncs                 store.Cooldown
 	validate                   *validator.Validate
@@ -230,12 +233,13 @@ type Server struct {
 	quotaCache                 *quotaCache
 	apiKeyCache                *apiKeyCache
 	apiJobCache                *apiJobCache
+	pipelineEstimates          *pipelineEstimates
 	jobDependencyCache         *jobDependencyCache
 	projectStates              *projectStateCache
 	cacheBus                   *straitcache.Bus
 	workerJobBarrier           *straitcache.Tier[string, struct{}]
 	runStatusReadModel         *straitcache.ReadModel[*domain.JobRun]
-	workflowRunStatusReadModel *straitcache.ReadModel[*domain.WorkflowRun]
+	pipelineRunStatusReadModel *straitcache.ReadModel[*domain.PipelineRun]
 	oidcVerifier               *oidcVerifier
 	sessions                   *access.SessionVerifier
 	bgPool                     *pool.Pool // bounded pool for fire-and-forget background tasks (API key touch, actor sync)
@@ -244,6 +248,7 @@ type Server struct {
 	rateLimiter                *ratelimit.RedisRateLimiter
 	authLimiter                *ratelimit.AuthLimiter
 	encryptor                  Encryptor
+	approvals                  ApprovalService
 	projectLimit               ProjectCreateLimit
 	costService                CostService
 	budgetService              BudgetService
@@ -325,8 +330,8 @@ type ServerDeps struct {
 	PubSub           pubsub.Publisher
 	MetricsHandler   http.Handler
 	HealthRegistry   *health.Registry
-	WorkflowCallback WorkflowCallback
-	WorkflowEngine   WorkflowTrigger
+	PipelineCallback PipelineCallback
+	PipelineEngine   PipelineTrigger
 	Metrics          *telemetry.Metrics
 	TxPool           store.TxBeginner // Optional: enables transactional event trigger sends.
 	ActorSyncer      ActorSyncer
@@ -344,11 +349,13 @@ type ServerDeps struct {
 	Encryptor            Encryptor             // Optional: enables event source signature encryption.
 	ProjectLimit         ProjectCreateLimit    // Optional: limit seam consulted before a project is created.
 	CostService          CostService           // Optional: run cost history and exports.
+	Values               RunValues             // Optional: object storage for large payloads and results. Without it they are refused.
 	BudgetService        BudgetService         // Optional: cost budgets and held runs.
 	UsageReader          UsageReader           // Optional: per-project usage meters and limit standing.
 	ResourceLimit        ResourceLimit         // Optional: limit seam consulted before a counted resource is created.
 	RetentionLimit       RetentionLimit        // Optional: configured retention a project setting cannot exceed.
 	RunAdmission         queue.RunAdmission    // Optional: meters a run the API stores without the queue (a run waiting on dependencies).
+	Approvals            ApprovalService       // Optional: approvals, their routes and settings. Without it those routes answer 503.
 	AnomalyService       AnomalyService        // Optional: cost spike detection and thresholds.
 	PriorityLimit        DispatchPriorityLimit // Optional: limit seam consulted for non-zero dispatch priorities.
 	CHExporter           *clickhouse.Exporter  // Optional: enables ClickHouse analytics export from API handlers.
@@ -421,9 +428,10 @@ func NewServer(deps ServerDeps) *Server {
 		config:             deps.Config,
 		metrics:            deps.Metrics,
 		metricsHandler:     deps.MetricsHandler,
-		workflowCallback:   deps.WorkflowCallback,
-		workflowEngine:     deps.WorkflowEngine,
+		pipelineCallback:   deps.PipelineCallback,
+		pipelineEngine:     deps.PipelineEngine,
 		txPool:             deps.TxPool,
+		values:             valuesOr(deps.Values),
 		actorSyncer:        deps.ActorSyncer,
 		validate:           newRequestValidator(),
 		maxRequestBodySize: maxBody,
@@ -437,6 +445,7 @@ func NewServer(deps ServerDeps) *Server {
 		rateLimiter:        ratelimit.NewRedisRateLimiter(deps.RedisClient, deps.RedisClient != nil),
 		authLimiter:        ratelimit.NewAuthLimiter(deps.RedisClient, deps.RedisClient != nil),
 		encryptor:          deps.Encryptor,
+		approvals:          deps.Approvals,
 		chExporter:         deps.CHExporter,
 		version:            deps.Version,
 		startedAt:          time.Now(),
@@ -567,6 +576,9 @@ func (s *Server) Close() {
 	if s.workerJobBarrier != nil {
 		s.workerJobBarrier.Stop()
 	}
+	if s.pipelineEstimates != nil {
+		s.pipelineEstimates.close()
+	}
 	s.dbGates.stop()
 	if s.healthSampler != nil {
 		s.healthSampler.Stop()
@@ -631,9 +643,10 @@ func (s *Server) initCaches(deps ServerDeps) {
 	}, cacheDeps)
 	s.apiKeyCache = newAPIKeyCache(apiKeyCacheTTL(deps.Config), cacheDeps)
 	s.apiJobCache = newAPIJobCache(apiJobCacheTTL(deps.Config), apiJobLoader, cacheDeps)
+	s.pipelineEstimates = newPipelineEstimates()
 	s.jobDependencyCache = newJobDependencyCache(jobDepsCacheTTL(deps.Config), cacheDeps)
 	s.runStatusReadModel = statusModels.run
-	s.workflowRunStatusReadModel = statusModels.workflowRun
+	s.pipelineRunStatusReadModel = statusModels.pipelineRun
 }
 
 func (s *Server) setUsageDeps(deps ServerDeps) {
@@ -1123,7 +1136,7 @@ func (s *Server) handleOAuthProtectedResource(w http.ResponseWriter, _ *http.Req
 		"openid", fieldProfile, "email", "offline_access",
 		"jobs:read", "jobs:write", "jobs:trigger",
 		"runs:read", "runs:write",
-		"workflows:read", "workflows:write", "workflows:trigger",
+		"pipelines:read", "pipelines:write", "pipelines:trigger",
 		"secrets:read", "secrets:write",
 		"stats:read",
 		"webhooks:read", "webhooks:write",

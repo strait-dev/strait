@@ -1,0 +1,36 @@
+# tracelog
+
+Checks the real code against its TLA+ model. A test writes down the steps it saw the code make and the
+state after each one, and the model checker says whether the model in `specs/` allows that run. A
+model that passes says nothing about code that has moved away from it; this is the check of that.
+
+## Interface
+
+- `Log`: the steps in one order. `Do` runs one step and records it with the state the step returns. `See` records
+  a state without a step.
+- `State`: the variables of the model the test can read, by their names in the model.
+- `Conform(tb, log, Model{Spec, Config, Hidden})`: fails the test when the model does not allow the run, and prints
+  the run. `ErrNotAllowed` is the text to look for in a test of a run that must be refused.
+
+## Invariants and gotchas
+
+- Without `everystate` a test is skipped with the reason. In CI (`CI` is set) it fails.
+- Start the log with `See`: the first line is the state the model starts from.
+- `Do` holds the log while the step runs, so steps of several goroutines take turns. To let them overlap, run them without the
+  log and record only the state after all of them, with `Hidden` at the number of steps the model may need to get there.
+  The checker then looks for an order of them that gives that state.
+- A call that must change nothing, such as a refused send, is a `See` after it.
+- Keep `Hidden` as small as the test allows. Each hidden step lets the model explain more, so a wrong run can pass.
+- Record as many variables as the test can read. A variable that is left out may have any value.
+
+## Testing
+
+`go test ./internal/testutil/tracelog` needs no checker. Tests that run the checker on real code have the build tags
+`integration && longtest` and a name that starts as `TestConform_StepWaitSend` does, in the package of the code they check. The
+integration shards of CI do not build `longtest`. The `specs` job finds these tests by name and runs them, because only it
+installs the checker:
+
+```sh
+npm install -g everystate@0.4.11
+go test -tags integration,longtest -run '^TestConform_' ./internal/testutil/tracelog
+```

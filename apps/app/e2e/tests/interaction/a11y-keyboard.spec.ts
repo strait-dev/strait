@@ -69,7 +69,7 @@ test.describe("Keyboard and accessibility interactions", () => {
     await expect(page.getByRole("main")).toBeVisible();
     await expect(page.getByRole("navigation").first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Jobs" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Workflows" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Pipelines" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Runs" })).toBeVisible();
   });
 });

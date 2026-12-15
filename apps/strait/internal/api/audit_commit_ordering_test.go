@@ -17,9 +17,9 @@ import (
 // a runInTx closure. The audit emit must appear AFTER the closure returns,
 // otherwise a rollback would leave a phantom event in the log.
 var runInTxHandlers = map[string]struct{}{
-	"handleCreateWorkflow": {},
-	"handleUpdateWorkflow": {},
-	"handleCloneWorkflow":  {},
+	"handleCreatePipeline": {},
+	"handleUpdatePipeline": {},
+	"handleClonePipeline":  {},
 	"handleSendEvent":      {},
 }
 

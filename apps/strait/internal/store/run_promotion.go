@@ -23,6 +23,7 @@ func runWindowFrom(from string) string {
 // start window of a run begins when it is queued, so a release that is late takes none of it.
 func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
+		// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 		`SELECT id FROM runs WHERE state = 'scheduled' AND index_state = 'scheduled' AND scheduled_at <= now()
 		 ORDER BY scheduled_at, id LIMIT $1 FOR UPDATE`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(), expires_at = `+runWindowFrom("now()"),
@@ -35,17 +36,19 @@ func ActivateScheduledRuns(ctx context.Context, db DBTX, limit int) ([]*domain.J
 	return runs, nil
 }
 
-// RequeuePausedRuns queues the paused job runs of a workflow run again. Their open attempt
+// RequeuePausedRuns queues the paused job runs of a pipeline run again. Their open attempt
 // continues, so a pause does not spend an attempt.
-func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*domain.JobRun, error) {
+func RequeuePausedRuns(ctx context.Context, db DBTX, pipelineRunID string) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
-		// state-ok: the steps of the workflow run name their runs by id.
-		workflowRunMembers+` AND r.state = 'paused' ORDER BY r.id FOR UPDATE OF r`,
+		// state-ok: the steps of the pipeline run name their runs by id.
+		//
+		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+		pipelineRunMembers+` AND r.state = 'paused' ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(),
 		 started_at = NULL, finished_at = NULL, next_retry_at = NULL`,
 		releasedRunsSelect(),
 	)
-	runs, err := queryReleasedRuns(ctx, db, query, workflowRunID)
+	runs, err := queryReleasedRuns(ctx, db, query, pipelineRunID)
 	if err != nil {
 		return nil, fmt.Errorf("requeue paused runs: %w", err)
 	}
@@ -56,6 +59,7 @@ func RequeuePausedRuns(ctx context.Context, db DBTX, workflowRunID string) ([]*d
 // a waiting run with a retry time; a run waiting for an event or a child has none.
 func WakeSnoozedRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
 	query := quietMoveRunsSQL(
+		// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 		`SELECT id FROM runs WHERE state = 'waiting' AND index_state = 'waiting' AND next_retry_at <= now()
 		 ORDER BY next_retry_at, id LIMIT $1 FOR UPDATE`,
 		`state = 'queued', ready_generation = r.ready_generation + 1, queued_at = now(), next_retry_at = NULL`,
@@ -72,6 +76,7 @@ func WakeSnoozedRuns(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun,
 // returned run carries the time its retry was due in NextRetryAt.
 func ReleaseDueRetries(ctx context.Context, db DBTX, limit int) ([]*domain.JobRun, error) {
 	columns := strings.Replace(RunColumns("m", "NULL::timestamptz"), "m.next_retry_at", "m.due_at", 1)
+	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 WITH due AS (
 	SELECT id FROM runs WHERE state = 'queued' AND index_state = 'active' AND next_retry_at <= now()

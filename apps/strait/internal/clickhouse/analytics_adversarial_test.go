@@ -127,16 +127,16 @@ func TestAnalyticsStore_NilClient_QueryMethods(t *testing.T) {
 			_, err := s.GetTagCost(context.Background(), "p1", from, now, 10)
 			return err
 		}},
-		{"GetWorkflowStepDurations", func() error {
-			_, err := s.GetWorkflowStepDurations(context.Background(), "p1", "wf1", from, now)
+		{"GetPipelineStepDurations", func() error {
+			_, err := s.GetPipelineStepDurations(context.Background(), "p1", "wf1", from, now)
 			return err
 		}},
-		{"GetWorkflowCompletionRates_day", func() error {
-			_, err := s.GetWorkflowCompletionRates(context.Background(), "p1", from, now, "day")
+		{"GetPipelineCompletionRates_day", func() error {
+			_, err := s.GetPipelineCompletionRates(context.Background(), "p1", from, now, "day")
 			return err
 		}},
-		{"GetWorkflowCompletionRates_hour", func() error {
-			_, err := s.GetWorkflowCompletionRates(context.Background(), "p1", from, now, "hour")
+		{"GetPipelineCompletionRates_hour", func() error {
+			_, err := s.GetPipelineCompletionRates(context.Background(), "p1", from, now, "hour")
 			return err
 		}},
 		{"GetWebhookDeliveryStats", func() error {
@@ -205,8 +205,8 @@ func TestAnalyticsStore_ClosedDB_QueryRowMethods_INS023(t *testing.T) {
 			_, err := s.GetRunSummary(context.Background(), "p1", from, now)
 			return err
 		}},
-		{"GetWorkflowSummary", func() error {
-			_, err := s.GetWorkflowSummary(context.Background(), "p1", from, now)
+		{"GetPipelineSummary", func() error {
+			_, err := s.GetPipelineSummary(context.Background(), "p1", from, now)
 			return err
 		}},
 		{"GetEventLatency", func() error {

@@ -145,11 +145,5 @@ func cloneAPIJob(job *domain.Job) *domain.Job {
 	if job.PreferredRegions != nil {
 		clone.PreferredRegions = append([]string(nil), job.PreferredRegions...)
 	}
-	if job.OnCompletePayloadMapping != nil {
-		clone.OnCompletePayloadMapping = append([]byte(nil), job.OnCompletePayloadMapping...)
-	}
-	if job.OnFailurePayloadMapping != nil {
-		clone.OnFailurePayloadMapping = append([]byte(nil), job.OnFailurePayloadMapping...)
-	}
 	return &clone
 }

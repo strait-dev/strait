@@ -7,10 +7,10 @@ import { deleteBackendProjects } from "@/lib/delete-backend-projects.server";
 import { queryRetryDelay, shouldRetryQuery } from "@/lib/query-retry";
 import { Route as jobRoute } from "@/routes/app/jobs/$id";
 import { Route as organizationRoute } from "@/routes/app/org/$id";
+import { Route as pipelineRoute } from "@/routes/app/pipelines/$id";
 import { Route as runRoute } from "@/routes/app/runs/$id";
 import { Route as scheduleRoute } from "@/routes/app/schedules/$id";
 import { Route as webhookRoute } from "@/routes/app/webhooks/$id";
-import { Route as workflowRoute } from "@/routes/app/workflows/$id";
 
 // A server function runs its handler here. In the browser its failure arrives as
 // `new Error(message)` and nothing else, which is how a client navigation sees it.
@@ -103,9 +103,9 @@ const pendingQueries = (queryClient: QueryClient) =>
 const pages = [
   { name: "job", route: jobRoute, entity: /^\/v1\/jobs\/[^/]+$/ },
   {
-    name: "workflow",
-    route: workflowRoute,
-    entity: /^\/v1\/workflows\/[^/]+$/,
+    name: "pipeline",
+    route: pipelineRoute,
+    entity: /^\/v1\/pipelines\/[^/]+$/,
   },
   { name: "run", route: runRoute, entity: /^\/v1\/runs\/[^/]+$/ },
   { name: "schedule", route: scheduleRoute, entity: /^\/v1\/jobs\/[^/]+$/ },
@@ -188,7 +188,7 @@ describe("the webhook detail loader", () => {
 
 describe.each([
   { name: "job", route: jobRoute, related: /\/health$/ },
-  { name: "workflow", route: workflowRoute, related: /\/runs$/ },
+  { name: "pipeline", route: pipelineRoute, related: /\/runs$/ },
 ])("the $name detail loader of an entity that is there", ({
   route,
   related,

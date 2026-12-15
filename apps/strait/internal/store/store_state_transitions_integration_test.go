@@ -46,8 +46,7 @@ func stClean(t *testing.T, ctx context.Context) {
 		CleanTables(ctx))
 
 	for _, tbl := range []string{
-		"workflow_step_decisions",
-		"workflow_snapshots",
+		"pipeline_step_decisions",
 		"endpoint_health_scores",
 		"job_slo_evaluations",
 		"job_slos",
@@ -67,14 +66,14 @@ func stClean(t *testing.T, ctx context.Context) {
 
 func stPtr[T any](v T) *T { return new(v) }
 
-func stCreateStepWithJob(t *testing.T, ctx context.Context, q *store.Queries, wf *domain.Workflow, projectID string, opts *testutil.WorkflowStepOpts) *domain.WorkflowStep {
+func stCreateStepWithJob(t *testing.T, ctx context.Context, q *store.Queries, wf *domain.Pipeline, projectID string, opts *testutil.PipelineStepOpts) *domain.PipelineStep {
 	t.Helper()
 	job := stCreateJob(t, ctx, q, projectID)
 	if opts == nil {
-		opts = &testutil.WorkflowStepOpts{}
+		opts = &testutil.PipelineStepOpts{}
 	}
 	opts.JobID = &job.ID
-	return testutil.MustCreateWorkflowStep(t, ctx, q, wf.ID, opts)
+	return testutil.MustCreatePipelineStep(t, ctx, q, wf.ID, opts)
 }
 
 func stQueue(t *testing.T) *queue.PgQueQueue {
@@ -114,32 +113,25 @@ func stCreateJob(t *testing.T, ctx context.Context, q *store.Queries, projectID 
 	return job
 }
 
-// 1. Workflow run status transitions
+// 1. Pipeline run status transitions
 
-func TestWorkflowRunStatus_ValidTransition_PendingToRunningToCompleted(t *testing.T) {
+func TestPipelineRunStatus_ValidTransition_RunningToCompleted(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-valid-transition-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-valid-transition"),
 		Slug:      new("wf-valid-" + stID()),
 	})
 
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
-	// pending -> running
-	now := time.Now().UTC()
-	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": now,
-	})
-	require.NoError(t, err)
-
-	got, err := q.GetWorkflowRun(ctx, run.ID)
+	got, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WfStatusRunning,
@@ -147,12 +139,12 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 			Status)
 
 	// running -> completed
-	err = q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusCompleted, map[string]any{
+	err = q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusCompleted, map[string]any{
 		"finished_at": time.Now().UTC(),
 	})
 	require.NoError(t, err)
 
-	got, err = q.GetWorkflowRun(ctx, run.ID)
+	got, err = q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WfStatusCompleted,
@@ -160,36 +152,31 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToCompleted(t *testin
 			Status)
 }
 
-func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T) {
+func TestPipelineRunStatus_ValidTransition_RunningToFailed(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-fail-transition-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-fail-transition"),
 		Slug:      new("wf-fail-" + stID()),
 	})
 
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
-	// pending -> running
-	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
 	// running -> failed with error message
-	err = q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
-		"error":       "step timeout exceeded",
-		"finished_at": time.Now().UTC(),
+	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
+		"failure_reason": domain.FailureReasonJobError,
+		"error":          "step timeout exceeded",
+		"finished_at":    time.Now().UTC(),
 	})
 	require.NoError(t, err)
 
-	got, err := q.GetWorkflowRun(ctx, run.ID)
+	got, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		WfStatusFailed,
@@ -201,75 +188,69 @@ func TestWorkflowRunStatus_ValidTransition_PendingToRunningToFailed(t *testing.T
 			Error)
 }
 
-func TestWorkflowRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
+func TestPipelineRunStatus_InvalidTransition_CompletedToRunning(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-invalid-completed-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-invalid-completed"),
 		Slug:      new("wf-invalid-c-" + stID()),
 	})
 
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 		Status:    stPtr(domain.WfStatusCompleted),
 	})
 
-	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusCompleted, domain.WfStatusRunning, nil)
+	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusCompleted, domain.WfStatusRunning, nil)
 	require.Error(t, err)
 
 	var te *domain.InvalidTransitionError
 	require.ErrorAs(t, err, &te)
 }
 
-func TestWorkflowRunStatus_InvalidTransition_FailedToPending(t *testing.T) {
+func TestPipelineRunStatus_InvalidTransition_FailedToRunning(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-invalid-failed-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-invalid-failed"),
 		Slug:      new("wf-invalid-f-" + stID()),
 	})
 
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 		Status:    stPtr(domain.WfStatusFailed),
 	})
 
-	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusFailed, domain.WfStatusPending, nil)
+	err := q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusFailed, domain.WfStatusRunning, nil)
 	require.Error(t, err)
 
 	var te *domain.InvalidTransitionError
 	require.ErrorAs(t, err, &te)
 }
 
-func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
+func TestPipelineRunStatus_ConcurrentUpdates(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-concurrent-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-concurrent"),
 		Slug:      new("wf-concurrent-" + stID()),
 	})
 
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-
-	// Move to running first.
-	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": time.Now().UTC(),
-	})
-	require.NoError(t, err)
 
 	// Two concurrent attempts to move from running -> completed and running -> failed.
 	// Only one should succeed; the other should hit a conflict.
@@ -277,16 +258,17 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 	results := make(chan error, 2)
 
 	wg.Go(func() {
-		results <- store.New(testDB.Pool).UpdateWorkflowRunStatus(ctx, run.ID,
+		results <- store.New(testDB.Pool).UpdatePipelineRunStatus(ctx, run.ID,
 			domain.WfStatusRunning, domain.WfStatusCompleted, map[string]any{
 				"finished_at": time.Now().UTC(),
 			})
 	})
 	wg.Go(func() {
-		results <- store.New(testDB.Pool).UpdateWorkflowRunStatus(ctx, run.ID,
+		results <- store.New(testDB.Pool).UpdatePipelineRunStatus(ctx, run.ID,
 			domain.WfStatusRunning, domain.WfStatusFailed, map[string]any{
-				"error":       "concurrent failure",
-				"finished_at": time.Now().UTC(),
+				"failure_reason": domain.FailureReasonJobError,
+				"error":          "concurrent failure",
+				"finished_at":    time.Now().UTC(),
 			})
 	})
 
@@ -306,7 +288,7 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 	require.Equal(t, 1, conflicts)
 
 	// Final state must be terminal.
-	got, err := q.GetWorkflowRun(ctx, run.ID)
+	got, err := q.GetPipelineRun(ctx, run.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		domain.
@@ -318,36 +300,24 @@ func TestWorkflowRunStatus_ConcurrentUpdates(t *testing.T) {
 	)
 }
 
-func TestWorkflowRunStatus_IdempotentTransition(t *testing.T) {
+func TestPipelineRunStatus_IdempotentTransition(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-wf-idempotent-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-idempotent"),
 		Slug:      new("wf-idempotent-" + stID()),
 	})
 
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
-	// pending -> running
-	err := q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, map[string]any{
-		"started_at": time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
-	// Attempt same transition again -- should succeed idempotently or return conflict.
-	// The code returns nil if already in target state (idempotent).
-	err = q.UpdateWorkflowRunStatus(ctx, run.ID, domain.WfStatusPending, domain.WfStatusRunning, nil)
-	require.NoError(t, err)
-
-	// This might fail with conflict because from=pending but current=running.
-	// The implementation checks: if rows affected == 0 and current == target, returns nil.
-	// But here from=pending, current=running, target=running -- it should return nil (idempotent).
+	// The run is already in the state the move asks for, so the move is done.
+	require.NoError(t, q.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusPaused, domain.WfStatusRunning, nil))
 }
 
 // 2. Step run status transitions
@@ -358,16 +328,16 @@ func TestStepRunStatus_WaitingToRunningToCompleted(t *testing.T) {
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-lifecycle-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-lifecycle"),
 		Slug:      new("wf-step-lc-" + stID()),
 	})
 	step := stCreateStepWithJob(t, ctx, q, wf, projectID, nil)
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	sr := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	sr := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, step.ID, &testutil.PipelineStepRunOpts{
 		Status: stPtr(domain.StepWaiting),
 	})
 
@@ -377,7 +347,7 @@ func TestStepRunStatus_WaitingToRunningToCompleted(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
+	got, err := q.GetPipelineStepRun(ctx, sr.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		StepRunning,
@@ -391,7 +361,7 @@ func TestStepRunStatus_WaitingToRunningToCompleted(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	got, err = q.GetWorkflowStepRun(ctx, sr.ID)
+	got, err = q.GetPipelineStepRun(ctx, sr.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		StepCompleted,
@@ -405,16 +375,16 @@ func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-failure-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-failure"),
 		Slug:      new("wf-step-fail-" + stID()),
 	})
 	step := stCreateStepWithJob(t, ctx, q, wf, projectID, nil)
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	sr := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	sr := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, step.ID, &testutil.PipelineStepRunOpts{
 		Status: stPtr(domain.StepWaiting),
 	})
 
@@ -431,7 +401,7 @@ func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
+	got, err := q.GetPipelineStepRun(ctx, sr.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		StepFailed,
@@ -443,34 +413,34 @@ func TestStepRunStatus_WaitingToRunningToFailed(t *testing.T) {
 	)
 }
 
-func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
+func TestStepRunStatus_ConcurrentUpdatesWithinSamePipeline(t *testing.T) {
 	ctx := context.Background()
 	q := stStore(t)
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-concurrent-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-concurrent"),
 		Slug:      new("wf-step-conc-" + stID()),
 	})
 
-	stepA := stCreateStepWithJob(t, ctx, q, wf, projectID, &testutil.WorkflowStepOpts{
+	stepA := stCreateStepWithJob(t, ctx, q, wf, projectID, &testutil.PipelineStepOpts{
 		StepRef: new("step-a"),
 	})
-	stepB := stCreateStepWithJob(t, ctx, q, wf, projectID, &testutil.WorkflowStepOpts{
+	stepB := stCreateStepWithJob(t, ctx, q, wf, projectID, &testutil.PipelineStepOpts{
 		StepRef: new("step-b"),
 	})
 
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
 
-	srA := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, stepA.ID, &testutil.WorkflowStepRunOpts{
+	srA := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, stepA.ID, &testutil.PipelineStepRunOpts{
 		Status:  stPtr(domain.StepRunning),
 		StepRef: new("step-a"),
 	})
-	srB := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, stepB.ID, &testutil.WorkflowStepRunOpts{
+	srB := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, stepB.ID, &testutil.PipelineStepRunOpts{
 		Status:  stPtr(domain.StepRunning),
 		StepRef: new("step-b"),
 	})
@@ -501,14 +471,14 @@ func TestStepRunStatus_ConcurrentUpdatesWithinSameWorkflow(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	gotA, err := q.GetWorkflowStepRun(ctx, srA.ID)
+	gotA, err := q.GetPipelineStepRun(ctx, srA.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		StepCompleted,
 		gotA.
 			Status)
 
-	gotB, err := q.GetWorkflowStepRun(ctx, srB.ID)
+	gotB, err := q.GetPipelineStepRun(ctx, srB.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		StepFailed,
@@ -522,16 +492,16 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-conflict-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-conflict"),
 		Slug:      new("wf-step-conflict-" + stID()),
 	})
 	step := stCreateStepWithJob(t, ctx, q, wf, projectID, nil)
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	sr := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, step.ID, &testutil.WorkflowStepRunOpts{
+	sr := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, step.ID, &testutil.PipelineStepRunOpts{
 		Status: stPtr(domain.StepRunning),
 	})
 
@@ -568,7 +538,7 @@ func TestStepRunStatus_ConflictOnSameStepRun(t *testing.T) {
 	require.Equal(t, 1, successes)
 	require.Equal(t, 1, conflicts)
 
-	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
+	got, err := q.GetPipelineStepRun(ctx, sr.ID)
 	require.NoError(t, err)
 	require.False(t, got.Status !=
 		domain.
@@ -585,16 +555,16 @@ func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-fields-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-fields"),
 		Slug:      new("wf-step-fields-" + stID()),
 	})
 	step := stCreateStepWithJob(t, ctx, q, wf, projectID, nil)
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	sr := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, step.ID, nil)
+	sr := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, step.ID, nil)
 
 	now := time.Now().UTC()
 	err := q.UpdateStepRunStatus(ctx, sr.ID, domain.StepRunning, map[string]any{
@@ -603,7 +573,7 @@ func TestStepRunStatus_UpdateStepRunStatus_SetsFields(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	got, err := q.GetWorkflowStepRun(ctx, sr.ID)
+	got, err := q.GetPipelineStepRun(ctx, sr.ID)
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		StepRunning,
@@ -617,16 +587,16 @@ func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-noop-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-noop"),
 		Slug:      new("wf-step-noop-" + stID()),
 	})
 	step := stCreateStepWithJob(t, ctx, q, wf, projectID, nil)
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	sr := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, step.ID, nil)
+	sr := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, step.ID, nil)
 
 	startedAt := time.Now().UTC().Truncate(time.Microsecond)
 	fields := map[string]any{
@@ -644,7 +614,7 @@ func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
 		Pool.QueryRow(ctx,
 		`
 		SELECT xmin::text
-		FROM workflow_step_runs
+		FROM pipeline_step_runs
 		WHERE id = $1`,
 
 		sr.ID,
@@ -664,7 +634,7 @@ func TestStepRunStatus_UpdateStepRunStatusSkipsNoOp(t *testing.T) {
 		Pool.QueryRow(ctx,
 		`
 		SELECT xmin::text, status, attempt, started_at
-		FROM workflow_step_runs
+		FROM pipeline_step_runs
 		WHERE id = $1`,
 
 		sr.
@@ -689,16 +659,16 @@ func TestStepRunStatus_RejectsDisallowedField(t *testing.T) {
 	stClean(t, ctx)
 
 	projectID := testutil.ID("proj-step-bad-field-" + stID())
-	wf := testutil.MustCreateWorkflow(t, ctx, q, &testutil.WorkflowOpts{
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{
 		ProjectID: new(projectID),
 		Name:      new("wf-step-bad-field"),
 		Slug:      new("wf-step-bad-" + stID()),
 	})
 	step := stCreateStepWithJob(t, ctx, q, wf, projectID, nil)
-	run := testutil.MustCreateWorkflowRun(t, ctx, q, wf.ID, &testutil.WorkflowRunOpts{
+	run := testutil.MustCreatePipelineRun(t, ctx, q, wf.ID, &testutil.PipelineRunOpts{
 		ProjectID: new(projectID),
 	})
-	sr := testutil.MustCreateWorkflowStepRun(t, ctx, q, run.ID, step.ID, nil)
+	sr := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, step.ID, nil)
 
 	err := q.UpdateStepRunStatus(ctx, sr.ID, domain.StepRunning, map[string]any{
 		"evil_column": "drop table",
@@ -914,7 +884,7 @@ func TestAuditEvent_FilterByActorAndResourceType(t *testing.T) {
 	events := []domain.AuditEvent{
 		{ProjectID: projectID, ActorID: "user-1", ActorType: "user", Action: "job.create", ResourceType: "job", ResourceID: stID()},
 		{ProjectID: projectID, ActorID: "user-2", ActorType: "user", Action: "job.delete", ResourceType: "job", ResourceID: stID()},
-		{ProjectID: projectID, ActorID: "user-1", ActorType: "user", Action: "workflow.create", ResourceType: "workflow", ResourceID: stID()},
+		{ProjectID: projectID, ActorID: "user-1", ActorType: "user", Action: "pipeline.create", ResourceType: "pipeline", ResourceID: stID()},
 		{ProjectID: projectID, ActorID: "system", ActorType: "system", Action: "run.complete", ResourceType: "run", ResourceID: stID()},
 	}
 	for i := range events {
@@ -1091,4 +1061,12 @@ func TestAuditEvent_EmptyDetails(t *testing.T) {
 		string(events[0].Details))
 
 	// Empty details should be stored as {}.
+}
+
+// setPipelineRunStarted sets when a run started. The store sets it once, when the run is created or
+// let go after the undo it waited for.
+func setPipelineRunStarted(t *testing.T, ctx context.Context, id string, at time.Time) {
+	t.Helper()
+	_, err := testDB.Pool.Exec(ctx, `UPDATE runs SET started_at = $2 WHERE id = $1`, id, at)
+	require.NoError(t, err)
 }

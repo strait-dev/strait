@@ -24,7 +24,7 @@ curl http://localhost:8080/metrics \
 
 When Strait runs as [separate processes](/guides/deployment#process-modes), scrape every one of them. An `engine` and a `gateway` serve `/metrics` on `OPS_PORT` (`8081`), with the same secret. The queue, scheduler, webhook, and database watchdog series come from the engines, and the `strait_grpc_worker_*` series from the gateways.
 
-Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and workflow throughput, API ingress, triggers and webhooks, and audit events.
+Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, and audit events.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
@@ -58,7 +58,7 @@ Other changes to account for:
   `unmatched`), and `status`, so latency and error rate can be read per endpoint.
 - `strait_queue_health_sample_failures_total{sample,stage}` counts failed queue health samples; a
   non-zero rate means the queue gauges may hold their last value.
-- No metric carries a project, job, run, workflow, step, or webhook host label. Use traces and logs to find the one behind a series.
+- No metric carries a project, job, run, pipeline, step, or webhook host label. Use traces and logs to find the one behind a series.
 
 ## OpenTelemetry traces
 
@@ -68,7 +68,7 @@ Other changes to account for:
 | `OTLP_METRIC_ENDPOINT` | Reserved. Metrics are not pushed over OTLP; scrape `/metrics` instead. |
 | `OTLP_METRIC_ENABLED` | Reserved. Has no effect. |
 
-Strait emits one span per HTTP request, per dequeued run, and per workflow step. Spans propagate
+Strait emits one span per HTTP request, per dequeued run, and per pipeline step. Spans propagate
 `trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be
 followed into the others. Failed queue claims and enqueues, worker failures and timeouts, outbox
 delivery, webhook claims, log drain delivery, and dispatch calls record the error and error status
@@ -135,7 +135,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 
 | Tag | Source | Cardinality | Notes |
 | --- | --- | --- | --- |
-| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `workflow`, `scheduler`, `webhook`, `events`, `logdrain`, or `unknown`. |
+| `subsystem` | Capture path | Low | One of `api`, `grpc`, `worker`, `queue`, `pipeline`, `scheduler`, `webhook`, `events`, `logdrain`, or `unknown`. |
 | `mode` | Process config | Low | `api`, `engine`, `gateway`, `all`, or `unknown`. |
 | `region` | Process config | Low | Deployment region. Defaults to `unknown` when unset. |
 | `version` | Build metadata | Low | Binary or release version. Defaults to `unknown` when unset. |
@@ -155,8 +155,8 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | `span_id` | OpenTelemetry | Identifier | Span correlation ID. |
 | `job_id` | Domain | Identifier | Job identifier when a run or job path captures an error. |
 | `run_id` | Domain | Identifier | Run identifier when available. |
-| `workflow_id` | Domain | Identifier | Workflow identifier when available. |
-| `step_id` | Domain | Identifier | Workflow step identifier when available. |
+| `pipeline_id` | Domain | Identifier | Pipeline identifier when available. |
+| `step_id` | Domain | Identifier | Pipeline step identifier when available. |
 | `delivery_id` | Webhooks | Identifier | Webhook delivery identifier. |
 | `attempt` | Domain | Low | Retry or run attempt number. |
 | `failure_reason` | Capture path | Low | Why an attempt or run failed, such as `job_error`, `unreachable`, or `system_error`. |

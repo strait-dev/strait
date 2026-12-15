@@ -87,7 +87,6 @@ type Config struct {
 	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
 	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
 	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
-	WorkflowRunRetentionDays  int           `env:"WORKFLOW_RUN_RETENTION_DAYS" default:"30"`
 	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
 	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
 	AuditAsyncBufferSize      int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
@@ -297,7 +296,7 @@ type Config struct {
 	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"50"`
 
 	// Scheduler settings
-	WorkflowRetention        time.Duration `env:"WORKFLOW_RETENTION" default:"720h"`
+	PipelineRetention        time.Duration `env:"PIPELINE_RETENTION" default:"720h"`
 	EventTriggerRetention    time.Duration `env:"EVENT_TRIGGER_RETENTION"`
 	IndexMaintenanceInterval time.Duration `env:"INDEX_MAINTENANCE_INTERVAL" default:"24h"`
 	ReaperDeleteBatchSize    int           `env:"REAPER_DELETE_BATCH_SIZE" default:"5000"`
@@ -305,12 +304,12 @@ type Config struct {
 	PartitionReclaimEnabled  bool          `env:"PARTITION_RECLAIM_ENABLED" default:"false"`
 	PartitionReclaimInterval time.Duration `env:"PARTITION_RECLAIM_INTERVAL" default:"24h"`
 	PartitionReclaimSafety   int           `env:"PARTITION_RECLAIM_SAFETY_MONTHS" default:"2"`
-	StalledWorkflowThreshold time.Duration `env:"WF_STALL_THRESHOLD" default:"15m"`
-	StalledWorkflowAction    string        `env:"WF_STALL_ACTION" default:"reconcile"`
+	StalledPipelineThreshold time.Duration `env:"WF_STALL_THRESHOLD" default:"15m"`
+	StalledPipelineAction    string        `env:"WF_STALL_ACTION" default:"reconcile"`
 	DependencyStatusCacheTTL time.Duration `env:"DEPENDENCY_STATUS_CACHE_TTL" default:"5s"`
 
-	// Workflow settings
-	MaxWorkflowNestingDepth int `env:"MAX_WORKFLOW_NESTING_DEPTH" default:"10"`
+	// Pipeline settings
+	MaxPipelineNestingDepth int `env:"MAX_PIPELINE_NESTING_DEPTH" default:"10"`
 
 	// SSE settings
 	SSEKeepaliveInterval  time.Duration `env:"SSE_KEEPALIVE_INTERVAL" default:"15s"`

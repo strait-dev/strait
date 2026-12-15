@@ -76,9 +76,9 @@ func (d *contextDeadlineWorkerDispatcher) CompleteWorkerTask(context.Context, *w
 	return nil
 }
 
-func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher WorkerRunDispatcher) (*Executor, *mockWorkflowCallback) {
+func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher WorkerRunDispatcher) (*Executor, *mockPipelineCallback) {
 	t.Helper()
-	cb := &mockWorkflowCallback{}
+	cb := &mockPipelineCallback{}
 
 	pool := NewPool(2)
 	t.Cleanup(func() { _ = pool.Shutdown(context.Background()) })
@@ -91,7 +91,7 @@ func newWorkerModeExecutor(t *testing.T, store *mockExecutorStore, dispatcher Wo
 		PollInterval:      time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		HTTPClient:        http.DefaultClient,
-		WorkflowCallback:  cb,
+		PipelineCallback:  cb,
 		WorkerDispatcher:  dispatcher,
 	})
 	return exec, cb

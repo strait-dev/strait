@@ -58,8 +58,12 @@ func (m *mockSchedulerStore) NextScheduleDelay(ctx context.Context) (time.Durati
 	return m.cron.NextScheduleDelay(ctx)
 }
 
-func (m *mockSchedulerStore) CountRunningWorkflowRuns(ctx context.Context, workflowID string) (int, error) {
-	return m.cron.CountRunningWorkflowRuns(ctx, workflowID)
+func (m *mockSchedulerStore) ListPipelineRunsReplacedByCronFire(context.Context, store.ProjectScope, string, string) ([]string, error) {
+	return nil, nil
+}
+
+func (m *mockSchedulerStore) CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error) {
+	return m.cron.CountRunningPipelineRuns(ctx, pipelineID)
 }
 
 func (m *mockSchedulerStore) CountActiveRunsForJob(ctx context.Context, jobID string) (int, error) {
@@ -108,8 +112,8 @@ func (m *mockSchedulerStore) KeepCronFire(ctx context.Context, projectID, key st
 	return m.cron.KeepCronFire(ctx, projectID, key, ttl)
 }
 
-func (m *mockSchedulerStore) CronWorkflowRunExists(ctx context.Context, projectID, workflowID, key string) (bool, error) {
-	return m.cron.CronWorkflowRunExists(ctx, projectID, workflowID, key)
+func (m *mockSchedulerStore) CronPipelineRunExists(ctx context.Context, projectID, pipelineID, key string) (bool, error) {
+	return m.cron.CronPipelineRunExists(ctx, projectID, pipelineID, key)
 }
 
 func (m *mockSchedulerStore) CronFireKept(ctx context.Context, projectID, key string, lease time.Duration) (bool, error) {
@@ -118,10 +122,6 @@ func (m *mockSchedulerStore) CronFireKept(ctx context.Context, projectID, key st
 
 func (m *mockSchedulerStore) TryAcquireCronFire(ctx context.Context, projectID, key string, ttl time.Duration) (bool, error) {
 	return m.cron.TryAcquireCronFire(ctx, projectID, key, ttl)
-}
-
-func (m *mockSchedulerStore) DeleteWorkflowRunsFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
-	return m.reaper.DeleteWorkflowRunsFinishedBefore(ctx, before, limit)
 }
 
 func (m *mockSchedulerStore) ActivateDueRuns(ctx context.Context, limit int) (int64, error) {
@@ -140,12 +140,12 @@ func (m *mockSchedulerStore) ListExpiredRuns(ctx context.Context) ([]domain.JobR
 	return m.reaper.ListExpiredRuns(ctx)
 }
 
-func (m *mockSchedulerStore) ListStepRunsByWorkflowRun(ctx context.Context, workflowRunID string, limit int, cursor *domain.PageCursor) ([]domain.WorkflowStepRun, error) {
-	return m.reaper.ListStepRunsByWorkflowRun(ctx, workflowRunID, limit, cursor)
+func (m *mockSchedulerStore) ListStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error) {
+	return m.reaper.ListStepRunsByPipelineRun(ctx, pipelineRunID, limit, cursor)
 }
 
-func (m *mockSchedulerStore) UpdateWorkflowRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.WorkflowRunStatus, fields map[string]any) error {
-	return m.reaper.UpdateWorkflowRunStatusScoped(ctx, scope, id, from, to, fields)
+func (m *mockSchedulerStore) UpdatePipelineRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.PipelineRunStatus, fields map[string]any) error {
+	return m.reaper.UpdatePipelineRunStatusScoped(ctx, scope, id, from, to, fields)
 }
 
 func (m *mockSchedulerStore) UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error {
@@ -156,12 +156,8 @@ func (m *mockSchedulerStore) GetRun(ctx context.Context, id string) (*domain.Job
 	return m.reaper.GetRun(ctx, id)
 }
 
-func (m *mockSchedulerStore) GetStepRunByWorkflowRunAndRef(ctx context.Context, workflowRunID, stepRef string) (*domain.WorkflowStepRun, error) {
-	return m.reaper.GetStepRunByWorkflowRunAndRef(ctx, workflowRunID, stepRef)
-}
-
-func (m *mockSchedulerStore) UpdateWorkflowStepApproval(ctx context.Context, id, status, approvedBy string, approvedAt *time.Time, errMsg string) error {
-	return m.reaper.UpdateWorkflowStepApproval(ctx, id, status, approvedBy, approvedAt, errMsg)
+func (m *mockSchedulerStore) GetStepRunByPipelineRunAndRef(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
+	return m.reaper.GetStepRunByPipelineRunAndRef(ctx, pipelineRunID, stepRef)
 }
 
 func (m *mockSchedulerStore) UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error {
@@ -207,12 +203,12 @@ func (m *mockSchedulerStore) ReindexIndexConcurrently(ctx context.Context, index
 	return m.index.ReindexIndexConcurrently(ctx, indexName)
 }
 
-func (m *mockSchedulerStore) CancelNonTerminalStepRuns(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-	return m.reaper.CancelNonTerminalStepRuns(ctx, workflowRunID, finishedAt, reason)
+func (m *mockSchedulerStore) CancelNonTerminalStepRuns(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+	return m.reaper.CancelNonTerminalStepRuns(ctx, pipelineRunID, finishedAt, reason)
 }
 
-func (m *mockSchedulerStore) CancelJobRunsByWorkflowRun(ctx context.Context, workflowRunID string, finishedAt time.Time, reason string) (int64, error) {
-	return m.reaper.CancelJobRunsByWorkflowRun(ctx, workflowRunID, finishedAt, reason)
+func (m *mockSchedulerStore) CancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error) {
+	return m.reaper.CancelJobRunsByPipelineRun(ctx, pipelineRunID, finishedAt, reason)
 }
 
 // DebounceStore methods (no-op for tests).
@@ -296,7 +292,7 @@ func (m *mockSchedulerStore) ListActiveJobIDs(_ context.Context) ([]string, erro
 	return nil, nil
 }
 func (m *mockSchedulerStore) UpsertJobCostEstimate(_ context.Context, _ string) error { return nil }
-func (m *mockSchedulerStore) ListStalledWorkflowRuns(_ context.Context, _ time.Duration) ([]domain.WorkflowRun, error) {
+func (m *mockSchedulerStore) ListStalledPipelineRuns(_ context.Context, _ time.Duration) ([]domain.PipelineRun, error) {
 	return nil, nil
 }
 
@@ -665,10 +661,6 @@ func (*mockSchedulerStore) DisableAPIKeyAutoRotation(context.Context, string) er
 	return nil
 }
 
-func (*mockSchedulerStore) ListApprovalsPastReminderPoint(context.Context) ([]domain.WorkflowStepApproval, error) {
-	return nil, nil
-}
-
 func (*mockSchedulerStore) ListEnabledNotificationChannels(context.Context, string) ([]domain.NotificationChannel, error) {
 	return nil, nil
 }
@@ -683,6 +675,10 @@ func (*mockSchedulerStore) CreateNotificationDelivery(context.Context, *domain.N
 	return nil
 }
 
-func (*mockSchedulerStore) GetWorkflowRun(context.Context, string) (*domain.WorkflowRun, error) {
+func (*mockSchedulerStore) GetPipelineRun(context.Context, string) (*domain.PipelineRun, error) {
 	return nil, nil
+}
+
+func (m *mockSchedulerStore) ListRetrySettingsOfSteps(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]*domain.PipelineStep, error) {
+	return m.reaper.ListRetrySettingsOfSteps(ctx, system, stepRunIDs)
 }
