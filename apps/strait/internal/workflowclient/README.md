@@ -20,11 +20,13 @@ vectors of `protocol/workflow/v1` drive it, and it is the reference the TypeScri
   does not run again.
 - `Context`: what a `Workflow` calls. `Run`, `Sleep`, `SleepUntil`, `WaitForEvent`, `Invoke`, `Patched`, `Defer`,
   `All`, `Race` and `Select` are the step types of the protocol; `Items`, `FailFast`, `Concurrency` and
-  `WithRetry` shape them.
+  `WithRetry` shape them. An `All` of no items returns an empty list with no save; a race of none is refused.
+  `Concurrency` below 1 is refused `strait.invalid_step` before anything runs.
 - `Transport` is how a call reaches Strait. `HTTPTransport` uses the routes under `/sdk/v1/runs/{run_id}` with the
   run token of the call, and never logs the token.
 - `Key(branch, name, counter)` is the step key, the same as the server's.
-- `Error` is the error of a step that failed for good; `Step` names it.
+- `Error` is the error of a step that failed for good; `Step` names it, and `ChildRunID` the child of a failed
+  invoke.
 
 ## Hides
 
