@@ -12,7 +12,9 @@ vectors of `protocol/workflow/v1` drive it, and it is the reference the TypeScri
   protocol it does not speak, a workflow it does not serve, a code version it is not, and a claim it saw before.
   A refusal carries one of the `Refusal*` codes. `Options.Secrets` holds the current and the previous signing
   secret during a rotation; a handler without one refuses every call. `Options.API` is the only address the client
-  talks to: it never takes an address from a call.
+  talks to: it never takes an address from a call. Without `Options.HTTPClient` the handler talks to it through
+  a transport of its own that keeps `Options.Concurrency` connections (default 64), one for each request it
+  expects at once.
 - `Execute(ctx, call, workflow, env, received) *Outcome`: runs one call of a `Workflow` and returns its outcome.
   `budget_ms` and `timeout_ms` count from `received`. A step that is in the journal returns its saved result and
   does not run again.

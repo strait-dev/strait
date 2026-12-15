@@ -62,14 +62,41 @@ type Options struct {
 	Secrets []string
 	// API is the address of the Strait API. The client takes it from here, never from a call.
 	API string
-	// HTTPClient talks to the Strait API. nil means a client of its own.
+	// HTTPClient talks to the Strait API. nil means a client of its own, whose transport keeps
+	// Concurrency connections open to the API.
 	HTTPClient *http.Client
+	// Concurrency is how many requests to the API the handler expects at once: its calls and their
+	// branches. It sizes the connections the client of its own keeps. 0 means DefaultConcurrency.
+	Concurrency int
 	// CodeVersion names the build that this handler runs.
 	CodeVersion string
 	// Workflows are the functions this handler serves, by name.
 	Workflows map[string]Workflow
 	// Now is the clock of the time window and the budget. nil means time.Now.
 	Now func() time.Time
+}
+
+// DefaultConcurrency is the Concurrency of a handler that names none.
+const DefaultConcurrency = 64
+
+// newAPIClient returns a client whose transport keeps up to concurrency idle connections to the API. The
+// transport of net/http keeps 2 for each host, so a handler with more saves at once than that opened and
+// closed a connection, with its TLS handshake, for most of them.
+func newAPIClient(concurrency int) *http.Client {
+	if concurrency <= 0 {
+		concurrency = DefaultConcurrency
+	}
+	// The timeouts are those of the default transport of net/http; a dial is bounded by the context of its request.
+	// The API is the address of Options, never one from a call.
+	return &http.Client{Transport: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          concurrency,
+		MaxIdleConnsPerHost:   concurrency,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}}
 }
 
 // Handler is serve(): it checks a call of Strait, runs the workflow, and answers with the outcome.
@@ -99,7 +126,7 @@ func NewHandler(opts Options) *Handler {
 	}
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{}
+		client = newAPIClient(opts.Concurrency)
 	}
 	workflows := maps.Clone(opts.Workflows)
 	return &Handler{

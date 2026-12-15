@@ -45,16 +45,22 @@ type WorkflowCallRun struct {
 
 // workflowCallRunSQL reads a run that a claim took, with its version and workflow.
 const workflowCallRunSQL = `
-SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), w.id::text, v.id::text, w.slug, v.code_version,
+SELECT ` + workflowCallRunColumns + workflowCallRunFrom + `
+WHERE r.id = $1::uuid AND r.kind = 'workflow'`
+
+// workflowCallRunColumns and workflowCallRunFrom are the run, version and workflow a call is made from, as
+// callRunScan reads them. workflowCallOpenSQL adds the endpoint.
+const workflowCallRunColumns = `r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), w.id::text, v.id::text, w.slug, v.code_version,
 	r.state, r.attempt, r.max_attempts, r.ready_generation, COALESCE(r.idempotency_key, ''), r.payload, r.payload_ref,
 	r.deadline_at, r.lineage_depth, v.dispatch_mode, COALESCE(v.endpoint_id::text, ''), v.queue_name, v.protocol_version,
 	COALESCE(v.budget_ms, 0), COALESCE(v.timeout_ms, 0), v.retry::text, w.version_gone_policy,
-	COALESCE(a.waits_resolved, 0), r.triggered_by IS NOT DISTINCT FROM 'cleanup'
+	COALESCE(a.waits_resolved, 0), r.triggered_by IS NOT DISTINCT FROM 'cleanup'`
+
+const workflowCallRunFrom = `
 FROM runs r
 JOIN workflows w ON w.id = r.definition_id AND w.project_id = r.project_id
 JOIN workflow_versions v ON v.id = r.version_id AND v.workflow_id = w.id
-LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
-WHERE r.id = $1::uuid AND r.kind = 'workflow'`
+LEFT JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL`
 
 // GetWorkflowCallRun returns what a call of the workflow run needs. It is read by the engine, which works for
 // every project.
@@ -63,37 +69,56 @@ func (q *Queries) GetWorkflowCallRun(ctx context.Context, runID string) (*Workfl
 	defer span.End()
 	ctx = PlatformContext(ctx, PlatformExecutor)
 
-	var (
-		run                  WorkflowCallRun
-		state, mode, gone    string
-		attempt, maxAttempts int32
-		depth, waits         int32
-		budgetMs, timeoutMs  int64
-		payloadRef, retry    *string
-	)
-	err := q.db.QueryRow(ctx, workflowCallRunSQL, runID).Scan(&run.RunID, &run.ProjectID, &run.EnvironmentID,
-		&run.WorkflowID, &run.VersionID, &run.Workflow, &run.CodeVersion, &state, &attempt, &maxAttempts, &run.Claim,
-		&run.IdempotencyKey, &run.Payload, &payloadRef, &run.DeadlineAt, &depth, &mode, &run.EndpointID, &run.Queue,
-		&run.Protocol, &budgetMs, &timeoutMs, &retry, &gone, &waits, &run.Cleanup)
+	var scan callRunScan
+	err := q.db.QueryRow(ctx, workflowCallRunSQL, runID).Scan(scan.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrRunNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get workflow call run: %w", err)
 	}
-	if payloadRef != nil {
+	run, err := scan.run()
+	if err != nil {
+		return nil, fmt.Errorf("get workflow call run: %w", err)
+	}
+	return run, nil
+}
+
+// callRunScan holds the columns of workflowCallRunSQL as they are scanned.
+type callRunScan struct {
+	r                    WorkflowCallRun
+	state, mode, gone    string
+	attempt, maxAttempts int32
+	depth, waits         int32
+	budgetMs, timeoutMs  int64
+	payloadRef, retry    *string
+}
+
+func (s *callRunScan) dest() []any {
+	r := &s.r
+	return []any{
+		&r.RunID, &r.ProjectID, &r.EnvironmentID, &r.WorkflowID, &r.VersionID, &r.Workflow, &r.CodeVersion,
+		&s.state, &s.attempt, &s.maxAttempts, &r.Claim, &r.IdempotencyKey, &r.Payload, &s.payloadRef, &r.DeadlineAt,
+		&s.depth, &s.mode, &r.EndpointID, &r.Queue, &r.Protocol, &s.budgetMs, &s.timeoutMs, &s.retry, &s.gone, &s.waits,
+		&r.Cleanup,
+	}
+}
+
+func (s *callRunScan) run() (*WorkflowCallRun, error) {
+	run := s.r
+	if s.payloadRef != nil {
 		var ref domain.ValueRef
-		if err := json.Unmarshal([]byte(*payloadRef), &ref); err != nil {
-			return nil, fmt.Errorf("get workflow call run: payload reference: %w", err)
+		if err := json.Unmarshal([]byte(*s.payloadRef), &ref); err != nil {
+			return nil, fmt.Errorf("payload reference: %w", err)
 		}
 		run.PayloadRef = &ref
 	}
-	if retry != nil {
-		run.Retry = json.RawMessage(*retry)
+	if s.retry != nil {
+		run.Retry = json.RawMessage(*s.retry)
 	}
-	run.State, run.Mode, run.VersionGone = domain.RunStateName(state), domain.ExecutionMode(mode), domain.VersionGonePolicy(gone)
-	run.Attempt, run.MaxAttempts, run.LineageDepth, run.WaitsResolved = int(attempt), int(maxAttempts), int(depth), int(waits)
-	run.Budget, run.Timeout = time.Duration(budgetMs)*time.Millisecond, time.Duration(timeoutMs)*time.Millisecond
+	run.State, run.Mode, run.VersionGone = domain.RunStateName(s.state), domain.ExecutionMode(s.mode), domain.VersionGonePolicy(s.gone)
+	run.Attempt, run.MaxAttempts, run.LineageDepth, run.WaitsResolved = int(s.attempt), int(s.maxAttempts), int(s.depth), int(s.waits)
+	run.Budget, run.Timeout = time.Duration(s.budgetMs)*time.Millisecond, time.Duration(s.timeoutMs)*time.Millisecond
 	return &run, nil
 }
 

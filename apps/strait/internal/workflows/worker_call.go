@@ -35,12 +35,13 @@ var _ workerVersions = (*store.Queries)(nil)
 // workerCall makes one call of run on a worker and reads its answer. Every way it can fail becomes a CallEnd:
 // only the end of the call changes the run, and it is fenced by the claim, so a worker that saves after the
 // end saves nothing.
-func (e *Engine) workerCall(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun) CallEnd {
+func (e *Engine) workerCall(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen) CallEnd {
+	run := open.Run
 	if final := CheckLimits(run); final != nil {
 		return CallEnd{Final: final}
 	}
 	budget, timeout := Durations(run)
-	body, err := e.callBody(ctx, scope, run, budget, timeout)
+	body, err := e.callBody(ctx, scope, open, budget, timeout)
 	if err != nil {
 		return CallEnd{Failure: err, FailureReason: domain.FailureReasonSystemError}
 	}

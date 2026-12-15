@@ -152,7 +152,7 @@ TimerAtEnd == cancelTimer' = (cancelTimer \/ iOpen)
 RunFree == ending = NoEnd
 
 -----------------------------------------------------------------------------
-\* The engine claims the queued run: a new call with the journal (store claim and GetWorkflowCallRun).
+\* The engine claims the queued run: a new call with the journal (store claim and OpenWorkflowCall).
 \* The code of the call walks the journal and counts met; changed code meets one row less.
 Claim ==
   /\ rs = "queued" /\ gen < MaxClaims /\ ending = NoEnd

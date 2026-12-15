@@ -36,8 +36,9 @@ type WorkflowTrigger struct {
 	// call. Zero means none.
 	StartWithin time.Duration
 	// CheckInput, when set, checks the payload against the input schema of the version the run is
-	// pinned to, before anything is written. schema is nil when the version has none.
-	CheckInput func(schema json.RawMessage) error
+	// pinned to, before anything is written. schema is nil when the version has none. The schema of a version
+	// never changes, so a check may keep it compiled by versionID.
+	CheckInput func(versionID string, schema json.RawMessage) error
 	// Admit, when set, holds the project's run quotas first in the transaction, before any lock of the
 	// trigger: it takes the admission lock of the project, as a job trigger does, and refuses the run when
 	// the count is at the quota.
@@ -84,7 +85,7 @@ func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentI
 		return nil, false, err
 	}
 	if in.CheckInput != nil {
-		if err := in.CheckInput(target.inputSchema); err != nil {
+		if err := in.CheckInput(target.versionID, target.inputSchema); err != nil {
 			return nil, false, err
 		}
 	}
