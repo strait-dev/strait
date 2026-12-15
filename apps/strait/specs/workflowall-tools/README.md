@@ -125,9 +125,10 @@ timeout, or a timer batch whose commit answer is lost), 2 attempts before the de
 one defer, one race of a run step with one retry against an event wait, one invoke with its child. The
 exhaustive checks are split so that each fits a sandbox of 8 GB: `WorkflowAllTools.cfg` has the cancel and
 the deadline, no pause and no deploy; `WorkflowAllToolsPause.cfg` has 1 pause request and one deploy, no
-cancel and no deadline. All of them at once (2 calls, 1 fault, 1 pause, ends and a deploy) are over 23
-million states with 6.6 million still queued, past 6 GB: they run in the release check, with
-`WorkflowAllTools.cfg` with `Deploys = TRUE` and `Pauses = 1`, on a larger machine or as a walk.
+cancel and no deadline; each takes under a minute and 1 GB. All of them at once (2 calls, 1 fault, 1 pause,
+ends and a deploy) hold at 50,700,415 states, in 3 minutes 47 seconds and 6.5 GB: too close to 8 GB for a
+shared machine, so they run in the release check, `WorkflowAllTools.cfg` with `Deploys = TRUE` and
+`Pauses = 1`.
 
 3 calls with 2 faults is too large to enumerate, so the release check runs it as two random walks of
 1,000,000 behaviours each, with 3 calls, 2 faults and 2 pause requests:
@@ -153,8 +154,8 @@ Both use the configuration of the code, which has every fix and checks every pro
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowAllTools.cfg` | the code as it is (the four fixes on), every promise, ends, no pause or deploy | holds, 8,666,458 states |
-| `WorkflowAllToolsPause.cfg` | the code as it is (the four fixes on), every promise, pause and deploy, no ends | holds, 13,258,207 states |
+| `WorkflowAllTools.cfg` | the code as it is (the four fixes on), every promise, ends, no pause or deploy | holds, 6,180,385 states |
+| `WorkflowAllToolsPause.cfg` | the code as it is (the four fixes on), every promise, pause and deploy, no ends | holds, 7,385,455 states |
 | `WorkflowAllToolsBrokenChildRuns.cfg` | an end other than a cancel leaves the invoke wait open | breaks `CancelReachesChild` |
 | `WorkflowAllToolsBrokenMetResend.cfg` | met counts by the claim that last saved a row | breaks `NoFalseCodeChange` |
 | `WorkflowAllToolsBrokenEndRace.cfg` | the end of a call locks only the run | breaks `ProgressSurvives` |
