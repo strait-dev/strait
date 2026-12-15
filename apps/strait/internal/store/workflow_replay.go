@@ -41,6 +41,10 @@ type WorkflowReplay struct {
 	Created bool
 }
 
+// WorkflowRunAdmit holds the limits of the project for a new run, first in the transaction that creates it: the
+// admission lock of the project and the run quotas, as for a trigger. It refuses the run with the error of the limit.
+type WorkflowRunAdmit func(ctx context.Context, tx DBTX, projectID string) error
+
 // WorkflowRunCreator creates, in the transaction tx of the replay, the queued run of a workflow that source
 // describes, with replay_of_run_id set to source.RunID, and returns its id. The trigger of workflow runs
 // provides it, so a replay is admitted, limited and queued as any other run of the workflow.
@@ -66,18 +70,28 @@ FOR UPDATE OF r`
 const workflowReplayOfSQL = `
 SELECT id::text FROM runs WHERE replay_of_run_id = $1::uuid AND kind = 'workflow' ORDER BY id LIMIT 1`
 
+// workflowReplayMadeSQL finds the run that already replays a dead letter of the project, before any lock: the link
+// of a committed replay never changes, so a repeat of a request is answered without the limits a new run takes.
+const workflowReplayMadeSQL = `
+SELECT id::text, definition_id::text FROM runs
+WHERE replay_of_run_id = $1::uuid AND project_id = $2::uuid AND kind = 'workflow'
+  AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
+ORDER BY id LIMIT 1`
+
 // ReplayWorkflowDeadLetter makes the run that replays the dead letter runID of the scope, in its environment when
 // the scope names one, with create, or returns
 // the one an earlier request made. A run that is not a dead letter of a workflow in the scope is ErrRunNotFound
-// or ErrRunConflict.
-func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string, create WorkflowRunCreator) (WorkflowReplay, error) {
+// or ErrRunConflict. admit, when set, holds the limits of the project first in the transaction, before the locks of
+// the replay, as a trigger does (specs/admission, WorkflowAdmits); a repeat of a request that found its run takes
+// no limit.
+func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string, admit WorkflowRunAdmit, create WorkflowRunCreator) (WorkflowReplay, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWorkflowDeadLetter")
 	defer span.End()
 
 	if create == nil {
 		return WorkflowReplay{}, errors.New("replay workflow dead letter: no run creator")
 	}
-	q, _, _, err := q.forWrite(ctx, scope)
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return WorkflowReplay{}, fmt.Errorf("replay workflow dead letter: %w", err)
 	}
@@ -85,6 +99,18 @@ func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScop
 	err = q.WithTx(ctx, func(ctx context.Context, tx DBTX) error {
 		replay = WorkflowReplay{}
 		txQ := q.withDB(tx)
+		if admit != nil {
+			err := tx.QueryRow(ctx, workflowReplayMadeSQL, runID, projectID, environmentID).Scan(&replay.RunID, &replay.WorkflowID)
+			switch {
+			case err == nil:
+				return nil
+			case !errors.Is(err, pgx.ErrNoRows):
+				return fmt.Errorf("look up the replay: %w", err)
+			}
+			if err := admit(ctx, tx, projectID); err != nil {
+				return err
+			}
+		}
 		source, err := txQ.lockWorkflowDeadLetter(ctx, scope, runID)
 		if err != nil {
 			return err

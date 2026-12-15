@@ -10,7 +10,7 @@ import (
 
 // ReplayStore is what a replay of a dead letter writes.
 type ReplayStore interface {
-	ReplayWorkflowDeadLetter(ctx context.Context, scope store.TenantScope, runID string, create store.WorkflowRunCreator) (store.WorkflowReplay, error)
+	ReplayWorkflowDeadLetter(ctx context.Context, scope store.TenantScope, runID string, admit store.WorkflowRunAdmit, create store.WorkflowRunCreator) (store.WorkflowReplay, error)
 }
 
 var _ ReplayStore = (*store.Queries)(nil)
@@ -34,9 +34,10 @@ func NewReplays(db ReplayStore, create store.WorkflowRunCreator) (*Replays, erro
 	return &Replays{db: db, create: create}, nil
 }
 
-// Replay replays the dead letter runID of the scope.
-func (r *Replays) Replay(ctx context.Context, scope store.TenantScope, runID string) (store.WorkflowReplay, error) {
-	replay, err := r.db.ReplayWorkflowDeadLetter(ctx, scope, runID, r.create)
+// Replay replays the dead letter runID of the scope. admit, when set, holds the limits of the project for the new
+// run, as for a trigger.
+func (r *Replays) Replay(ctx context.Context, scope store.TenantScope, runID string, admit store.WorkflowRunAdmit) (store.WorkflowReplay, error) {
+	replay, err := r.db.ReplayWorkflowDeadLetter(ctx, scope, runID, admit, r.create)
 	if err != nil {
 		return store.WorkflowReplay{}, fmt.Errorf("replay workflow run: %w", err)
 	}

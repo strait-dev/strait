@@ -201,18 +201,30 @@ func (s *Server) admitWorkflowRun(priority int) func(ctx context.Context, tx sto
 		if err := s.checkTriggerDispatchPriority(ctx, projectID, priority); err != nil {
 			return err
 		}
-		if s.quotaCache == nil {
-			return nil
-		}
-		quota, err := s.quotaCache.Get(ctx, projectID)
-		if err != nil {
-			return internalError("failed to load project quota", err)
-		}
-		if err := s.checkTriggerDailyCostBudget(ctx, projectID, quota); err != nil {
-			return err
-		}
-		return s.triggerAdmission().GuardProject(ctx, tx, projectID, quota)
+		return s.admitWorkflowRunQuotas(ctx, tx, projectID)
 	}
+}
+
+// admitWorkflowReplay holds the limits of a trigger for the run that replays a dead letter: the daily cost budget
+// and the run quotas under the project's admission lock. The priority is the dead letter's, which its own trigger
+// admitted.
+func (s *Server) admitWorkflowReplay() store.WorkflowRunAdmit {
+	return s.admitWorkflowRunQuotas
+}
+
+// admitWorkflowRunQuotas holds the daily cost budget and the run quotas of the project in tx.
+func (s *Server) admitWorkflowRunQuotas(ctx context.Context, tx store.DBTX, projectID string) error {
+	if s.quotaCache == nil {
+		return nil
+	}
+	quota, err := s.quotaCache.Get(ctx, projectID)
+	if err != nil {
+		return internalError("failed to load project quota", err)
+	}
+	if err := s.checkTriggerDailyCostBudget(ctx, projectID, quota); err != nil {
+		return err
+	}
+	return s.triggerAdmission().GuardProject(ctx, tx, projectID, quota)
 }
 
 func firstNonEmpty(values ...string) string {

@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 )
 
@@ -21,7 +22,7 @@ const workflowReplayPath = "/v1/workflows/runs/{runID}/replay"
 
 // WorkflowReplayer replays dead letters of workflow runs.
 type WorkflowReplayer interface {
-	Replay(ctx context.Context, scope store.TenantScope, runID string) (store.WorkflowReplay, error)
+	Replay(ctx context.Context, scope store.TenantScope, runID string, admit store.WorkflowRunAdmit) (store.WorkflowReplay, error)
 }
 
 // SetWorkflowReplays serves the replay of dead workflow runs. It is called before the server serves; without it
@@ -58,7 +59,8 @@ func registerWorkflowReplayOps(api huma.API, s *Server) {
 		ID: "replay-workflow-run", Method: http.MethodPost, Path: workflowReplayPath,
 		Summary: "Replay a dead letter of a workflow run",
 		Description: "Starts a new run of the workflow from the start, with the same input, on its current version, linked to the dead letter by replay_of_run_id. " +
-			"The dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and created false.",
+			"The dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and created false. " +
+			"The new run counts against the project's run quotas as a trigger does: a replay at a quota answers 429.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 429, 500, 503},
 	}, s.handleReplayWorkflowRun)
 }
@@ -75,7 +77,13 @@ func (s *Server) handleReplayWorkflowRun(ctx context.Context, input *WorkflowRep
 	if err != nil {
 		return nil, err
 	}
-	replay, err := s.workflowReplays.Replay(ctx, scope, id.String())
+	replay, err := s.workflowReplays.Replay(ctx, scope, id.String(), s.admitWorkflowReplay())
+	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrAdmissionBusy) {
+		return nil, s.triggerLimitAPIError(err, "failed to replay workflow run")
+	}
+	if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
+		return nil, statusErr
+	}
 	if err != nil {
 		return nil, workflowReplayError(err)
 	}

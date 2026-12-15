@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tracelog/wftrace"
@@ -165,12 +166,10 @@ func (m *modelRun) save(name string) {
 	require.NoError(m.f.t, m.rec.See(m.observe()...))
 }
 
-// deploy records a deploy after which only the new version answers, and the registration of that version, which
-// the fixture wrote before the run started: a run is pinned only to a registered version (PinIsRegistered).
+// deploy records a deploy after which only the new version answers.
 func (m *modelRun) deploy() {
 	m.f.t.Helper()
 	m.record("Deploy", nil, wftrace.Set("deployed", 2), wftrace.Set("up", []int{2}))
-	m.record("Register", []any{2})
 }
 
 // registered records the registration of v2, which the fixture made before the run started. Register(v) of the
@@ -482,7 +481,7 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 				current = f.register("v3")
 			}
 			created = 0
-			replay, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, m.id, create)
+			replay, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, m.id, nil, create)
 			require.NoError(t, err)
 			assert.True(t, replay.Created)
 			assert.Equal(t, f.workflow, replay.WorkflowID)
@@ -506,7 +505,7 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 
 			// The answer was lost and the request comes again; then a second person asks.
 			for request := 1; request <= 2; request++ {
-				again, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, m.id, create)
+				again, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, m.id, nil, create)
 				require.NoError(t, err)
 				assert.False(t, again.Created, "a repeat gets the first run")
 				assert.Equal(t, replay.RunID, again.RunID)
@@ -520,7 +519,7 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 	t.Run("a run that is not a dead letter, or of another project, is not replayed", func(t *testing.T) {
 		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
 		running := f.start("v1")
-		_, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, running.id, create)
+		_, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, running.id, nil, create)
 		require.ErrorIs(t, err, store.ErrRunConflict)
 		require.NoError(t, running.rec.See(running.observe()...))
 		conformVersion(t, running.rec, "WorkflowVersion.cfg")
@@ -528,9 +527,48 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 		dead := f.deadLetter()
 		foreign, err := store.NewProjectScope(testutil.ID("wfversion-foreign"))
 		require.NoError(t, err)
-		_, err = q.ReplayWorkflowDeadLetter(ctx, foreign, dead.id, create)
+		_, err = q.ReplayWorkflowDeadLetter(ctx, foreign, dead.id, nil, create)
 		require.ErrorIs(t, err, store.ErrRunNotFound)
 		require.NoError(t, dead.rec.See(dead.observe()...))
+		conformVersion(t, dead.rec, "WorkflowVersion.cfg")
+	})
+
+	t.Run("a replay counts against the run quotas as a trigger does, and a repeat of one takes no quota", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
+		dead := f.deadLetter()
+		_, err := testDB.Pool.Exec(ctx, `INSERT INTO project_settings (project_id) VALUES ($1) ON CONFLICT DO NOTHING`, f.project)
+		require.NoError(t, err)
+		quota := &store.ProjectQuota{MaxQueuedRuns: 1}
+		admit := func(ctx context.Context, tx store.DBTX, projectID string) error {
+			return runs.Admission{}.GuardProject(ctx, tx, projectID, quota)
+		}
+		queued := newID()
+		_, err = testDB.Pool.Exec(ctx, `
+			INSERT INTO runs (id, project_id, kind, state, dispatch_mode, definition_id, version_id, triggered_by)
+			VALUES ($1, $2, 'workflow', 'queued', 'worker', $3, $4, 'api')`, queued, f.project, f.workflow, f.versions["v1"])
+		require.NoError(t, err)
+
+		created = 0
+		_, err = q.ReplayWorkflowDeadLetter(ctx, f.scope, dead.id, admit, create)
+		require.ErrorIs(t, err, runs.ErrQueuedQuota, "the project holds its one queued run")
+		assert.Zero(t, created)
+		require.NoError(t, dead.rec.See(dead.observe()...), "a refused replay changes nothing")
+
+		_, err = testDB.Pool.Exec(ctx, `DELETE FROM runs WHERE id = $1`, queued)
+		require.NoError(t, err)
+		replay, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, dead.id, admit, create)
+		require.NoError(t, err)
+		require.True(t, replay.Created)
+		dead.record("Replay", []any{1}, wftrace.SetKey("copies", "1", 1))
+
+		// The replay is the queued run at the quota now; its answer was lost and the request comes again.
+		again, err := q.ReplayWorkflowDeadLetter(ctx, f.scope, dead.id, admit, create)
+		require.NoError(t, err)
+		assert.False(t, again.Created)
+		assert.Equal(t, replay.RunID, again.RunID)
+		assert.Equal(t, f.workflow, again.WorkflowID)
+		dead.record("Replay", []any{1}, wftrace.SetKey("copies", "1", 1))
+		assert.Equal(t, 1, created)
 		conformVersion(t, dead.rec, "WorkflowVersion.cfg")
 	})
 
@@ -539,7 +577,7 @@ func TestConform_ReplayWorkflowDeadLetter(t *testing.T) {
 		dead := f.deadLetter()
 		_, err := testDB.Pool.Exec(ctx, `UPDATE workflows SET enabled = false WHERE id = $1`, f.workflow)
 		require.NoError(t, err)
-		_, err = q.ReplayWorkflowDeadLetter(ctx, f.scope, dead.id, create)
+		_, err = q.ReplayWorkflowDeadLetter(ctx, f.scope, dead.id, nil, create)
 		require.ErrorIs(t, err, store.ErrWorkflowNotReplayable)
 		require.NoError(t, dead.rec.See(dead.observe()...))
 		conformVersion(t, dead.rec, "WorkflowVersion.cfg")
