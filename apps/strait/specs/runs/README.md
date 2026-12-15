@@ -47,6 +47,9 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 | `RunsFull.cfg` | the code with every path that writes `runs.state` (dependency holds, snooze, non-retryable endings, the dead-letter cap, bulk cancel, retention) | every safety property | holds, 504,402 distinct states |
 | `RunsLive.cfg` | the same, with the loops and wakes fair | `Terminates`, `TimersFire`, `QueuedMovesOn` | holds, 5,309 distinct states |
 | `RunsBroken*.cfg` | one guard removed | the property that guard keeps | must fail |
+| `RunsWorkflow.cfg` | a run of kind workflow (`"workflow"` in `Features`), with `beatWorkflow` and `workflowRules` | every property | holds, 3,564 distinct states |
+| `RunsFindingWorkflowBeat.cfg` | the code, a workflow run | `ReaperSparesHealthyExecutor` | fails |
+| `RunsFindingWorkflowRetry.cfg` | the code with `beatWorkflow`, a workflow run | `DeadLetterOnlyWhenSpent` | fails |
 
 ## What the guards are for
 
@@ -66,6 +69,16 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 | `RunsBrokenPurge.cfg` | `purgeFinal`: retention deletes by age alone | an unfinished run is deleted |
 | `RunsBrokenReplayMoves.cfg` | `newRun` again, read through the shared table | `dead_letter` to `queued` is not an edge of `runMoves` |
 | `RunsBrokenLiveNoProgress.cfg` | the loops, timers and wakes are not fair | a run waits forever |
+
+## Workflow runs
+
+A workflow run shares the claim, the attempt, the reaper and the move table of a job run, and two
+things differ. `executeInner` hands it to `executeWorkflowCall` before `RegisterClaim`, so its call
+beats only when a journal save renews the attempt: a call that saves nothing for `STALE_THRESHOLD`
+(20 s, under the 60 s default call timeout) is reaped while it runs (`RunsFindingWorkflowBeat.cfg`).
+And `reapStale` reads the attempts from the jobs, where the definition of a workflow run is not, so
+a stale workflow run is dead-lettered on its first attempt (`RunsFindingWorkflowRetry.cfg`). The
+two fixes are the guards `beatWorkflow` and `workflowRules`, which the code does not have yet.
 
 ## Bounds
 

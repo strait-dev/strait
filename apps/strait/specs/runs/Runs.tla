@@ -20,12 +20,19 @@ CONSTANTS
     Mode,           \* "http" or "worker" (jobs.execution_mode)
     Starts,         \* states a run is created in
     Features,       \* subset of {"cancel", "sdk", "ttl", "pause", "wait", "deadline",
-                    \*            "snooze", "dep", "nonretry", "cap", "bulk", "purge"}
+                    \*            "snooze", "dep", "nonretry", "cap", "bulk", "purge",
+                    \*            "workflow"}; "workflow" makes the run one of kind workflow
     Guards,         \* the code has all of AllGuards; a Broken config drops one
     Observe         \* TRUE records the history that some properties read
 
 AllGuards == {"state", "claim", "silence", "attemptHeartbeat", "reapOrphan",
               "release", "sdkClaim", "newRun", "waitKind", "purgeFinal"}
+
+\* Guards of a workflow run the code does not have yet. "beatWorkflow": the executor registers
+\* the claim of a workflow call with the heartbeat sender. "workflowRules": reapStale reads the
+\* attempts of a workflow run from the run, not from the jobs, where it finds none.
+WorkflowFixes == {"beatWorkflow", "workflowRules"}
+Workflow == "workflow" \in Features
 
 VARIABLES
     st,         \* runs.state
@@ -162,6 +169,10 @@ Claim ==
 (***************************************************************************)
 Registered(e) == ex[e].pc \in {"claimed", "calling"}  \* HeartbeatManager
 
+\* executeInner hands a workflow run to executeWorkflowCall before RegisterClaim, so its call
+\* beats only through a journal save, which a call need not make.
+Beats(e) == Registered(e) /\ (Workflow => "beatWorkflow" \in Guards)
+
 \* WorkerDispatcher.WorkerDispatch -> CreateWorkerTask (worker mode only).
 AssignTask(e) ==
     /\ ex[e].pc = "claimed" /\ ex[e].health = "ok"
@@ -171,7 +182,7 @@ AssignTask(e) ==
 
 \* HeartbeatManager.flush -> runHeartbeatSQL: the open attempt of its claim.
 Flush(e) ==
-    /\ Registered(e) /\ ex[e].health = "ok" /\ owner = e
+    /\ Beats(e) /\ ex[e].health = "ok" /\ owner = e
     /\ st \in {"running", "paused"}
     /\ hb' = "fresh"
     /\ reaper' = IF reaper.pc # "idle" /\ reaper.ex = e
@@ -181,7 +192,7 @@ Flush(e) ==
 \* STALE_THRESHOLD passes with no heartbeat for the open attempt.
 Age ==
     /\ st = "running" /\ hb = "fresh"
-    /\ ~(owner # 0 /\ Registered(owner) /\ ex[owner].health = "ok")
+    /\ ~(owner # 0 /\ Beats(owner) /\ ex[owner].health = "ok")
     /\ hb' = "old"
     /\ UNCHANGED <<run, ttl, ex, task, reaper, expirer, canceler, sched, history>>
 
@@ -361,11 +372,14 @@ ReaperList ==
     /\ UNCHANGED <<run, hb, ttl, ex, task, expirer, canceler, sched,
                    finalWrites, acks, staleWrite, lostAttempt, reapedHeard, wrongWake>>
 
-\* reapStale: attempts left? A read of the jobs, no write.
+\* reapStale: attempts left? A read of the jobs, no write. The definition of a workflow run is
+\* no job, so staleRunJobs finds none and the run joins the exhausted ones.
 ReaperDecide ==
     /\ reaper.pc = "listed"
     /\ reaper' = [reaper EXCEPT
-                    !.pc = IF reaper.att < MaxAttempts THEN "requeue" ELSE "crash"]
+                    !.pc = IF reaper.att < MaxAttempts
+                              /\ (Workflow => "workflowRules" \in Guards)
+                           THEN "requeue" ELSE "crash"]
     /\ UNCHANGED <<run, hb, ttl, ex, task, expirer, canceler, sched, history>>
 
 \* requeueStaleMove: this run's row of MoveRuns, to queued with its retry time. A
