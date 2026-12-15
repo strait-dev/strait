@@ -162,3 +162,18 @@ between the waits are not modeled. The clock moves only while an open wait has a
 cd apps/strait
 scripts/check-specs.sh workflowwait
 ```
+
+## Child runs at the run quota
+
+Decision of the founder (2026-12-15). `StartKid` starts the child only when the project has room under its run
+quota: the timer batch takes the admission locks of its projects first (`store.LockProjectsAdmission`), and
+`store.Queries.StartWorkflowChild` asks `runs.Admission.AdmitChild` before it inserts. At the quota it arms the
+`workflow_invoke` timer again (`workflowChildRetryAt`: 1 s doubling to 60 s, never past the invoke's timeout) and
+changes nothing else; once the invoke's own timeout passed the step fails with `strait.quota_exceeded`.
+`QuotaTurn` lets the project reach its quota and have room again.
+
+| Configuration | Without the guard | Fails |
+|---|---|---|
+| `WorkflowWaitQuota.cfg` | one invoke, the quota comes and goes, timeout at 2 | passes |
+| `WorkflowWaitBrokenPastQuota.cfg` (`QuotaAdmits`) | the child starts at the quota | `NeverPastQuota` |
+| `WorkflowWaitBrokenQuotaAtOnce.cfg` (`QuotaWaits`) | the step fails at the quota before its timeout | `QuotaFailsAtTimeout` |

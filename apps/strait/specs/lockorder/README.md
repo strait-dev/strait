@@ -44,6 +44,8 @@ npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/Lo
 | `single` | `moveRun` of a run no parent awaits: the run it updates, then the attempt its effects close, or the one a claim opened while it waited for the run. |
 | `ends` | the statement that ends a child its parent awaits (`runChildEndEffect`, `end_awaited_child`): with the guard, `runChildEndCounters` takes the parent's counter, then the child, then the parent in the function, then the child's attempt; without it the child, then the counter and the parent inside the function. |
 | `spawn` | `store.CountChildRunsForUpdate`: the counter of the parent, then the parent. |
+| `trigger` | a trigger of a child of a run (`api.insertChildRun` under `runs.Admission.Guard`): the project's admission lock, then the counter of the parent and the parent. |
+| `childstart` | the timer batch that starts the child of a workflow invoke (`workflows.fireWaitTimers`): `store.LockProjectsAdmission` for the projects of its invokes, then `LockWorkflowRuns` and `StartWorkflowChild` on the parents. |
 
 ## What the guards are for
 
@@ -54,6 +56,7 @@ npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/Lo
 | `BeatOrdered` | the heartbeat batch takes attempts in plan order | `LockOrderBrokenBeat.cfg` |
 | `LoneBeatHoldsOne` | the statement that takes no explicit lock is used for two runs, whose update takes attempts in plan order | `LockOrderBrokenLone.cfg` |
 | `EndLocksParentFirst` | the end of a child holds the child and waits for its parent, which a bulk move of both holds while it waits for the child (RUNS-269) | `LockOrderBrokenChildEnd.cfg` |
+| `ChildStartAdmitsFirst` | the timer batch holds the parent of an invoke and waits for the admission lock, which a trigger of a child of that parent holds while it waits for the parent (found by J2) | `LockOrderBrokenChildStart.cfg` |
 
 ## The writers of pipeline runs
 

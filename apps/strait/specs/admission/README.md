@@ -22,6 +22,11 @@ leaves the API with its row alone and exceeds it.
 | `Insert` | the run is inserted when the count was under the quota |
 | `Commit` | the transaction ends and releases both locks |
 | `WorkflowInsert` | the workflow trigger (`store.Queries.TriggerWorkflow`): its run goes in with no lock and no count, unless WorkflowAdmits |
+| `ChildDecide` | the start of the child of an invoke (`store.Queries.StartWorkflowChild` with `runs.Admission.AdmitChild`): under the lock the timer batch took first (`workflows.fireWaitTimers`, `store.LockProjectsAdmission`), the child starts only under the quota |
+| `ChildInsert` | the code before: `StartWorkflowChild` inserted the child with no lock and no count |
+| `ChildCommit`, `ChildRetry` | the batch commits; at the quota it armed the `workflow_invoke` timer again (`workflowChildRetryAt`, 1 s doubling to 60 s) |
+| `ChildTimeout` | the invoke's own timeout (`opened_at` plus `timeout_ms`) passes; the start then fails the step with `strait.quota_exceeded` |
+| `End` | a counted run of the project ends and frees a place |
 
 ## Workflow runs
 
@@ -39,6 +44,17 @@ that today they are counted and not kept.
 | `AdmissionBroken.cfg` | the API takes its row alone | breaks `NeverOverQuota` |
 | `AdmissionWorkflow.cfg` | and a workflow trigger that admits | holds |
 | `AdmissionBrokenWorkflow.cfg` | and a workflow trigger with no lock and no count, as the code was | breaks `NeverOverQuota` |
+| `AdmissionChildren.cfg` | a fire, a trigger, a workflow trigger, two child starts that admit, one run that ends | holds |
+| `AdmissionBrokenChildren.cfg` | a child start with no lock and no count, as the code was | breaks `NeverOverQuota` |
+| `AdmissionBrokenChildFailsAtQuota.cfg` | a child start that fails its step at the quota at once | breaks `FailsOnlyAtTimeout` |
+
+## Child runs of invokes
+
+Decision of the founder (2026-12-15): a workflow step that starts a child run at the run quota waits and
+retries, 1 s doubling to 60 s, and fails with `strait.quota_exceeded` only at its own timeout or the run's
+deadline; the quota is never passed. `FailsOnlyAtTimeout` holds the second half; the run's deadline ends the run
+itself, so the model has only the invoke's timeout. Bounds: one fire, one trigger, one workflow trigger, two
+children, quota 1, one run that ends.
 
 ## Assumptions
 

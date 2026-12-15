@@ -49,6 +49,29 @@ organization, or the project when it has none) and the run's lock before it touc
 | `Raise` | a budget change. |
 | `Resume` | `POST /v1/runs/{runID}/resume`: the next claim is checked again. |
 
+## Workflow runs
+
+Decision of the founder (2026-12-15): cost budgets hold workflow runs too. Each claim of a workflow run is one
+call. The executor admits it at the claim (`worker.Executor.admitWorkflowCall`, then `usage.Budgets.Admit` with
+`RunClaim.WorkflowID`), which reserves, holds or refuses as for a job run. The end of the call
+(`store.Queries.EndWorkflowCall` with `WorkflowCallEnd.Charge`, `settleWorkflowCallSQL`) writes the ledger row of
+that call, keyed by run and claim (`strait:cost_recorded:<run>:<claim>`), adds it to the `compute_cost` meter and
+deletes the reservation of that claim, in the transaction that moves the run. A call whose claim is gone settles
+nothing: its reservation stops counting and expires (`WfCallLate`). A per-run budget sums the calls of the run.
+
+| Action | Code |
+|---|---|
+| `WfSkipAdmit` | the code before: the executor handed a claimed workflow run to the engine with no budget check |
+| `WfCallEnd` | the end of a call that still holds its claim, with its charge |
+| `WfCallLate` | the end of a call whose run was canceled or ended meanwhile |
+
+| Configuration | Without the guard | Fails |
+|---|---|---|
+| `BudgetsWorkflow.cfg` | two workflow runs of two calls and a job run, budget 3, price 2, one sweeper | passes |
+| `BudgetsBrokenWorkflowAdmit.cfg` (`WorkflowAdmits`) | a workflow call runs with nothing reserved | `NoOverspend` |
+| `BudgetsBrokenWorkflowSettle.cfg` (`CallSettles`) | a call is in the ledger and still reserved | `CallSettledOnce` |
+| `BudgetsBrokenWorkflowHold.cfg` (`HoldKeepsRow`) | a held workflow run is paused with no open hold, so no release finds it | `HeldRunKept` |
+
 ## What the guards are for
 
 | Configuration | Without the guard | Fails |
