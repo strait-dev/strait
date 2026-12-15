@@ -306,6 +306,12 @@ func (s *Server) admitRunToken(w http.ResponseWriter, r *http.Request, claims *s
 		respondError(w, r, http.StatusConflict, staleRunClaimMessage)
 		return "", false
 	}
+	if reason, ok := workflowRunTokenScope(r, current.Kind, claims.Workflow); !ok {
+		recordAuthDecision(r.Context(), fieldJWT, fieldFailure)
+		s.emitRunTokenRejectedAudit(r.Context(), subject, projectID, reason, issuerPresent)
+		respondError(w, r, http.StatusForbidden, workflowRunTokenScopeMessage)
+		return "", false
+	}
 	if claims.AssignmentID != "" {
 		if err := s.verifyRunTokenAssignment(store.ProjectScopedContext(r.Context(), projectID), subject, projectID, claims.AssignmentID); err != nil {
 			recordAuthDecision(r.Context(), fieldJWT, fieldFailure)
@@ -315,6 +321,50 @@ func (s *Server) admitRunToken(w http.ResponseWriter, r *http.Request, claims *s
 		}
 	}
 	return projectID, true
+}
+
+const workflowRunTokenScopeMessage = "this route is not open to the token of a workflow call or to a workflow run"
+
+// workflowRunTokenScope keeps workflow runs and the tokens of workflow calls to the routes of the workflow
+// protocol. A call token is signed with the key and issuer of a job's run token, and every other route under
+// /sdk/v1/runs/{runID} acts on a run as on a job: it would end, extend or charge the run past the engine,
+// which ends a call, saves its journal and charges its compute. Only the values a call stores and reads are
+// open (protocol.md section 1; the steps routes check a call token themselves). The token of a job is
+// refused on a workflow run, and a call token on a run of another kind. It returns the reason for the audit
+// event of a refusal.
+func workflowRunTokenScope(r *http.Request, kind domain.RunKind, workflowToken bool) (string, bool) {
+	workflowRun := kind == domain.RunKindWorkflow
+	switch {
+	case !workflowRun && !workflowToken:
+		return "", true
+	case !workflowToken:
+		return "job_token_on_workflow_run", false
+	case !workflowRun:
+		return "workflow_token_on_other_run", false
+	case workflowCallRoute(r):
+		return "", true
+	default:
+		return "workflow_token_route", false
+	}
+}
+
+// workflowCallRoute reports whether r is one of the routes a workflow call uses: POST /values and
+// GET /values/{valueID}. It reads the path left to the router of /sdk/v1/runs/{runID}, so an unknown or
+// missing path is refused.
+func workflowCallRoute(r *http.Request) bool {
+	rctx := chi.RouteContext(r.Context())
+	if rctx == nil {
+		return false
+	}
+	switch rest := rctx.RoutePath; r.Method {
+	case http.MethodPost:
+		return rest == "/values"
+	case http.MethodGet:
+		id, ok := strings.CutPrefix(rest, "/values/")
+		return ok && id != "" && !strings.Contains(id, "/")
+	default:
+		return false
+	}
 }
 
 // withRunTokenIdentity puts the run the token names, and its claim, on the

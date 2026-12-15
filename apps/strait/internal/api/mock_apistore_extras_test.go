@@ -27,10 +27,23 @@ func (mock *APIStoreMock) SetRunTokenStateFunc(fn func(context.Context, string) 
 // that still holds the claim the test tokens carry.
 func (mock *APIStoreMock) GetRunTokenState(ctx context.Context, id string) (store.RunTokenState, error) {
 	fn, _ := runTokenStateOverrides.get(mock)
-	if fn == nil {
-		return fakeRunTokenState(domain.RunStateRunning, 1, "", nil)
+	state, err := fakeRunTokenState(domain.RunStateRunning, 1, "", nil)
+	if fn != nil {
+		state, err = fakeRunTokenState(fn(ctx, id))
 	}
-	return fakeRunTokenState(fn(ctx, id))
+	if kind, ok := runTokenKindOverrides.get(mock); ok && err == nil {
+		state.Kind = kind
+	}
+	return state, err
+}
+
+// runTokenKindOverrides is the kind of run the fake token state reports, per mock. Without one the kind is
+// empty, which the SDK plane reads as a job.
+var runTokenKindOverrides mockKeyed[domain.RunKind]
+
+// SetRunTokenKind sets the kind of run GetRunTokenState reports.
+func (mock *APIStoreMock) SetRunTokenKind(kind domain.RunKind) {
+	runTokenKindOverrides.set(mock, kind)
 }
 
 // testTokenClaim is the claim generation the test run tokens carry.

@@ -21,6 +21,10 @@ type RunTokenClaims struct {
 	// that moved on carries a higher one, which is how a late holder is refused.
 	Claim        int64  `json:"claim,omitempty"`
 	AssignmentID string `json:"assignment_id,omitempty"`
+	// Workflow marks the token of a workflow call. The token of a call is signed with the same key and issuer
+	// as a job's run token, so the SDK plane reads this claim to keep a call token to the routes of the
+	// workflow protocol.
+	Workflow bool `json:"wf,omitempty"`
 }
 
 // SignRunToken signs claims as a run token that stops working at expiresAt. The
