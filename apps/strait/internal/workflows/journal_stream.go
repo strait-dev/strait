@@ -39,11 +39,11 @@ func (s *Saver) SaveStreamSteps(ctx context.Context, workerID, projectID, enviro
 	}
 	reply.Seen = int32(min(out.Seen, maxInt32)) //nolint:gosec // bounded above
 	reply.More, reply.Pause = out.More, out.Pause
-	for _, step := range out.Saved {
-		reply.Saved = append(reply.Saved, savedStepProto(step))
+	for i := range out.Saved {
+		reply.Saved = append(reply.Saved, savedStepProto(&out.Saved[i]))
 	}
-	for _, step := range out.Resolved {
-		reply.Resolved = append(reply.Resolved, journalStepProto(step))
+	for i := range out.Resolved {
+		reply.Resolved = append(reply.Resolved, journalStepProto(&out.Resolved[i]))
 	}
 	return reply
 }
@@ -122,7 +122,7 @@ func childProto(c *ChildRun) *workerv1.ChildRun {
 	return &workerv1.ChildRun{RunId: c.RunID, State: c.State}
 }
 
-func savedStepProto(step SavedStep) *workerv1.SavedStep {
+func savedStepProto(step *SavedStep) *workerv1.SavedStep {
 	out := &workerv1.SavedStep{
 		Fresh: step.Fresh, State: step.State, Attempt: int32(min(step.Attempt, maxInt32)), //nolint:gosec // bounded above
 		ResultJson: step.Result, ResultRef: valueRefProto(step.ResultRef), Error: stepErrorProto(step.Error),
@@ -134,7 +134,7 @@ func savedStepProto(step SavedStep) *workerv1.SavedStep {
 	return out
 }
 
-func journalStepProto(step JournalStep) *workerv1.JournalStep {
+func journalStepProto(step *JournalStep) *workerv1.JournalStep {
 	out := &workerv1.JournalStep{
 		Branch: step.Branch, Name: step.Name, Counter: int32(min(step.Counter, maxInt32)), Type: step.Type, //nolint:gosec // bounded above
 		State: step.State, Attempt: int32(min(step.Attempt, maxInt32)), ResultJson: step.Result, //nolint:gosec // bounded above

@@ -39,6 +39,7 @@ var sourceGuards = []guard{
 	}},
 	{dir: "internal/worker", tests: []string{"TestDUR095_DueTimesDoNotComeFromTheProcessClock"}},
 	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent_PROTO043", "TestProtocolMessages"}},
+	{dir: "internal/workflows", tests: []string{"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163"}},
 	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
 	{dir: "internal/config", tests: []string{
 		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable",
@@ -51,7 +52,8 @@ var sourceGuards = []guard{
 	}},
 	{dir: "internal/domain", tests: []string{
 		"TestDOM086_ErrorTagsAreUnique", "TestSpecsFailureReasonMatchesDomain", "TestSpecsRunFSMMatchesDomain",
-		"TestSpecsUseOneRunFSM", "TestSpecsPipelineFSMsMatchDomain",
+		"TestSpecsUseOneRunFSM", "TestSpecsPipelineFSMsMatchDomain", "TestStepKey",
+		"TestStepTypesAreTheOnesOfTheProtocol",
 	}},
 	{dir: "internal/events", tests: []string{"TestStrongCachePoliciesHaveOutboxInvalidation"}},
 	{dir: "internal/gostmtlint", tests: []string{"TestServerCodeHasNoGoStatement", "TestRepositoryHasNoRetiredImport"}},

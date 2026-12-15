@@ -742,8 +742,8 @@ func startAPIServer(deps apiServerDeps) {
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
-		WorkflowSteps:        workflows.NewSaver(queries),
 	})
+	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(workflows.NewSaver(queries), cfg.JWTSigningKey))
 	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{

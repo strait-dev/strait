@@ -32,7 +32,7 @@ func TestParseOutcome_Shapes_PROTO040(t *testing.T) {
 	}
 	for name, body := range ok {
 		_, err := ParseOutcome([]byte(body))
-		assert.NoError(t, err, name)
+		require.NoError(t, err, name)
 	}
 	bad := map[string]string{
 		"two outcomes":         `{"protocol":"1.0","outcome":"completed","outcome":"failed","met":1,"error":{"message":"x"}}`,

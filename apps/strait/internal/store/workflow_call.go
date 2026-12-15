@@ -42,8 +42,6 @@ type WorkflowCallRun struct {
 }
 
 // workflowCallRunSQL reads a run that a claim took, with its version and workflow.
-//
-// run-kinds: workflow. The id comes from a claim, and the condition names the kind.
 const workflowCallRunSQL = `
 SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), w.id::text, v.id::text, w.slug, v.code_version,
 	r.state, r.attempt, r.max_attempts, r.ready_generation, COALESCE(r.idempotency_key, ''), r.payload, r.payload_ref,
@@ -142,8 +140,6 @@ type WorkflowCallEnd struct {
 
 // workflowCallLockSQL locks the run of a call that ends and reads what decides its move. The run is locked before
 // its attempt, as every move locks them.
-//
-// run-kinds: workflow. The id comes from the claim of the call, and the condition names the kind.
 const workflowCallLockSQL = `
 SELECT r.state, r.ready_generation, r.attempt, r.max_attempts, COALESCE(a.pause_requested, false),
 	EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = r.id AND s.saved_claim = $3::bigint),
@@ -259,8 +255,6 @@ func (q *Queries) moveWorkflowCall(ctx context.Context, scope ProjectScope, end 
 }
 
 // workflowRetryPolicySQL reads the retry policy of the version a workflow run runs on.
-//
-// run-kinds: workflow. A save names the run, and the condition names the kind.
 const workflowRetryPolicySQL = `
 SELECT v.retry::text FROM runs r JOIN workflow_versions v ON v.id = r.version_id
 WHERE r.id = $1::uuid AND r.kind = 'workflow'`

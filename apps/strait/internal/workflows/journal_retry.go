@@ -13,6 +13,7 @@ import (
 // of tries.
 type stepPolicy struct {
 	domain.RetryPolicy
+
 	MaxAttempts int
 }
 
@@ -25,6 +26,7 @@ func parseRetryPolicy(raw json.RawMessage) (stepPolicy, error) {
 	}
 	var data struct {
 		domain.RetryPolicy
+
 		MaxAttempts *int `json:"max_attempts"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))

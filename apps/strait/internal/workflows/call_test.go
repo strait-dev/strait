@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,8 +112,8 @@ func TestCallToken(t *testing.T) {
 	now := time.Now()
 	clock := func() time.Time { return now }
 	signed, err := SignCallToken("key", CallToken{
-		RunTokenClaims: straitcrypto.RunTokenClaims{RegisteredClaims: jwt.RegisteredClaims{Subject: "run"}, Attempt: 2, Claim: 5},
-		ProjectID:      "p", EnvironmentID: "e", MaxSteps: 1000,
+		Subject: "run", Attempt: 2, Claim: 5,
+		ProjectID: "p", EnvironmentID: "e", MaxSteps: 1000,
 	}, now, now.Add(time.Minute))
 	require.NoError(t, err)
 
@@ -131,7 +130,7 @@ func TestCallToken(t *testing.T) {
 	require.Error(t, err)
 	_, err = ParseCallToken("key", signed, func() time.Time { return now.Add(2 * time.Minute) })
 	require.Error(t, err)
-	job, err := straitcrypto.SignRunToken("key", straitcrypto.RunTokenClaims{RegisteredClaims: jwt.RegisteredClaims{Subject: "run"}, Attempt: 1, Claim: 1}, now.Add(time.Minute))
+	job, err := straitcrypto.SignRunToken("key", straitcrypto.RunTokenClaims{Subject: "run", Attempt: 1, Claim: 1}, now.Add(time.Minute))
 	require.NoError(t, err)
 	_, err = ParseCallToken("key", job, clock)
 	require.ErrorIs(t, err, errNotCallToken)
@@ -144,22 +143,29 @@ func answer(status int, header http.Header, body string) *http.Response {
 	return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+// readAnswer reads an answer as the engine does, and closes it as the engine does.
+func readAnswer(status int, header http.Header, body string) CallEnd {
+	resp := answer(status, header, body)
+	defer resp.Body.Close()
+	return ReadAnswer(resp)
+}
+
 // The answer of serve() is an outcome, a refusal when it says so in its header, or a failed call; an answer
 // larger than an outcome may be fails the call without being kept (DISP-144: one call, one short answer).
 func TestReadAnswer_DISP144(t *testing.T) {
 	t.Parallel()
-	end := ReadAnswer(answer(http.StatusOK, nil, `{"protocol":"1.0","outcome":"continue","met":1}`))
+	end := readAnswer(http.StatusOK, nil, `{"protocol":"1.0","outcome":"continue","met":1}`)
 	require.NotNil(t, end.Outcome)
 	assert.Equal(t, OutcomeContinue, end.Outcome.Outcome)
 
-	end = ReadAnswer(answer(http.StatusUnauthorized, http.Header{HeaderRefusal: {"invalid_signature"}}, `{"protocol":"1.0","refusal":"invalid_signature"}`))
+	end = readAnswer(http.StatusUnauthorized, http.Header{HeaderRefusal: {"invalid_signature"}}, `{"protocol":"1.0","refusal":"invalid_signature"}`)
 	require.NotNil(t, end.Refusal)
 
-	end = ReadAnswer(answer(http.StatusBadGateway, nil, "bad gateway"))
+	end = readAnswer(http.StatusBadGateway, nil, "bad gateway")
 	require.Error(t, end.Failure)
 	assert.Equal(t, domain.FailureReasonUnreachable, end.FailureReason)
 
-	end = ReadAnswer(answer(http.StatusOK, nil, `{"protocol":"1.0","outcome":"completed","met":1,"output":"`+strings.Repeat("a", MaxOutcomeBytes)+`"}`))
+	end = readAnswer(http.StatusOK, nil, `{"protocol":"1.0","outcome":"completed","met":1,"output":"`+strings.Repeat("a", MaxOutcomeBytes)+`"}`)
 	require.Error(t, end.Failure)
 	assert.Nil(t, end.Outcome)
 }

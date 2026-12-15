@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,6 +92,26 @@ func ParseOutcome(body []byte) (*Outcome, error) {
 	return &out, nil
 }
 
+// The fields of an outcome that some outcomes need and others must not have.
+const (
+	fieldMet     = "met"
+	fieldOutput  = "output"
+	fieldBlocked = "blocked"
+	fieldError   = "error"
+	fieldStep    = "step"
+)
+
+// outcomeFields says which fields each outcome needs and which it must not have.
+var outcomeFields = map[string]struct{ need, forbid []string }{
+	OutcomeCompleted:   {need: []string{fieldMet}, forbid: []string{fieldBlocked, fieldError, fieldStep}},
+	OutcomeFailed:      {need: []string{fieldMet, fieldError}, forbid: []string{fieldBlocked, fieldOutput}},
+	OutcomeWaiting:     {need: []string{fieldMet, fieldBlocked}, forbid: []string{fieldError, fieldStep, fieldOutput}},
+	OutcomeContinue:    {need: []string{fieldMet}, forbid: []string{fieldBlocked, fieldError, fieldStep, fieldOutput}},
+	OutcomeCodeChanged: {forbid: []string{fieldBlocked, fieldStep, fieldOutput}},
+	OutcomeStopped:     {forbid: []string{fieldBlocked, fieldStep, fieldOutput}},
+	OutcomeVersionGone: {},
+}
+
 func (o *Outcome) check() error {
 	if o.Protocol == "" {
 		return errors.New("protocol is missing")
@@ -98,54 +119,44 @@ func (o *Outcome) check() error {
 	if o.Output != nil && o.OutputRef != nil {
 		return errors.New("output and output_ref together")
 	}
-	has := map[string]bool{
-		"met": o.Met != nil, "output": o.Output != nil || o.OutputRef != nil, "blocked": len(o.Blocked) > 0,
-		"error": o.Error != nil, "step": o.Step != "",
-	}
-	var need, forbid []string
-	switch o.Outcome {
-	case OutcomeCompleted:
-		need, forbid = []string{"met"}, []string{"blocked", "error", "step"}
-	case OutcomeFailed:
-		need, forbid = []string{"met", "error"}, []string{"blocked", "output"}
-	case OutcomeWaiting:
-		need, forbid = []string{"met", "blocked"}, []string{"error", "step", "output"}
-	case OutcomeContinue:
-		need, forbid = []string{"met"}, []string{"blocked", "error", "step", "output"}
-	case OutcomeCodeChanged, OutcomeStopped:
-		forbid = []string{"blocked", "step", "output"}
-	case OutcomeVersionGone:
-		if o.CodeVersion == "" {
-			return errors.New("version_gone names the code version that runs")
-		}
-	default:
+	rules, known := outcomeFields[o.Outcome]
+	if !known {
 		return fmt.Errorf("unknown outcome %q", o.Outcome)
 	}
-	for _, field := range need {
+	if o.Outcome == OutcomeVersionGone && o.CodeVersion == "" {
+		return errors.New("version_gone names the code version that runs")
+	}
+	has := map[string]bool{
+		fieldMet: o.Met != nil, fieldOutput: o.Output != nil || o.OutputRef != nil, fieldBlocked: len(o.Blocked) > 0,
+		fieldError: o.Error != nil, fieldStep: o.Step != "",
+	}
+	for _, field := range rules.need {
 		if !has[field] {
 			return fmt.Errorf("%s needs %s", o.Outcome, field)
 		}
 	}
-	for _, field := range forbid {
+	for _, field := range rules.forbid {
 		if has[field] {
 			return fmt.Errorf("%s has no %s", o.Outcome, field)
 		}
 	}
+	return o.checkValues()
+}
+
+// checkValues checks the values of the fields an outcome has.
+func (o *Outcome) checkValues() error {
 	if o.Met != nil && *o.Met < 0 {
 		return errors.New("met must not be negative")
 	}
-	if o.Output != nil {
-		if len(o.Output) > MaxInlineResult {
-			return errors.New("an inline output has at most 256 KiB")
-		}
+	if len(o.Output) > MaxInlineResult {
+		return errors.New("an inline output has at most 256 KiB")
 	}
-	for _, key := range o.Blocked {
-		if _, err := parseStepKey(key); err != nil {
-			return err
-		}
-	}
+	keys := o.Blocked
 	if o.Step != "" {
-		if _, err := parseStepKey(o.Step); err != nil {
+		keys = append(slices.Clip(keys), o.Step)
+	}
+	for _, key := range keys {
+		if _, err := parseStepKey(key); err != nil {
 			return err
 		}
 	}

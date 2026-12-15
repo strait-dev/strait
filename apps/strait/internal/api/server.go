@@ -219,7 +219,7 @@ type Server struct {
 	pipelineCallback           PipelineCallback
 	pipelineEngine             PipelineTrigger
 	txPool                     store.TxBeginner
-	workflowSteps              WorkflowStepSaver
+	workflowSteps              WorkflowStepRoutes
 	values                     RunValues
 	largeTriggers              largeTriggerSlots
 	actorSyncer                ActorSyncer
@@ -365,8 +365,6 @@ type ServerDeps struct {
 	// startup: the private destinations a log drain endpoint may name. Nil
 	// refuses every one. It applies to log drains only.
 	LogDrainAllowlist *httputil.PrivateAllowlist
-	// WorkflowSteps saves and reads the steps of workflow runs. Nil answers those routes with 503.
-	WorkflowSteps WorkflowStepSaver
 }
 
 // PoolStatter provides connection pool statistics for backpressure.
@@ -427,7 +425,6 @@ func NewServer(deps ServerDeps) *Server {
 		pipelineCallback:   deps.PipelineCallback,
 		pipelineEngine:     deps.PipelineEngine,
 		txPool:             deps.TxPool,
-		workflowSteps:      deps.WorkflowSteps,
 		values:             valuesOr(deps.Values),
 		actorSyncer:        deps.ActorSyncer,
 		validate:           newRequestValidator(),

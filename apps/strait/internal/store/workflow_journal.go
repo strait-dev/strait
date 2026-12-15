@@ -126,8 +126,9 @@ asked AS MATERIALIZED (
 			error, decided_by, ord)
 ),
 held AS MATERIALIZED (
-	SELECT q.save, q.run_id, a.id AS attempt_id, a.heartbeat_at, a.lease_duration, a.pause_requested, a.waits_resolved,
-		a.saved_steps
+	SELECT q.save, q.run_id, a.id AS attempt_id, a.heartbeat_at, a.lease_duration,
+		COALESCE(a.pause_requested, false) AS pause_requested, COALESCE(a.waits_resolved, 0) AS waits_resolved,
+		COALESCE(a.saved_steps, false) AS saved_steps
 	FROM saves q
 	JOIN run_attempts a ON a.run_id = q.run_id AND (q.run_attempt = 0 OR a.attempt_number = q.run_attempt)
 	WHERE a.project_id = q.project_id AND a.claim_generation = q.claim AND a.outcome IS NULL
@@ -203,7 +204,9 @@ written AS (
 	RETURNING s.run_id, s.step_key, s.state, s.attempt, s.decided_by, s.timed_out, s.child_run_id,
 		GREATEST(0, (extract(epoch FROM s.next_try_at - now()) * 1000)::bigint) AS retry_in_ms,
 		old.attempt IS DISTINCT FROM new.attempt AS fresh,
-		CASE WHEN old.attempt IS NOT DISTINCT FROM new.attempt THEN s.error::text END AS error,
+		-- A fresh row comes back without what the client sent, except the error of a row written as failed:
+		-- the statement may write a step failed that the client did not send so.
+		CASE WHEN old.attempt IS NOT DISTINCT FROM new.attempt OR s.state = 'failed' THEN s.error::text END AS error,
 		CASE WHEN old.attempt IS NOT DISTINCT FROM new.attempt THEN s.result_ref::text END AS result_ref,
 		CASE WHEN old.attempt IS NOT DISTINCT FROM new.attempt THEN s.result::text END AS result
 )
@@ -217,8 +220,6 @@ LEFT JOIN written w ON w.run_id = q.run_id AND w.step_key = k.step_key
 ORDER BY q.save, k.ord`
 
 // workflowRunEndedSQL tells a save that lost its claim from one whose run is over.
-//
-// run-kinds: workflow. A save names the run by the claim of its call.
 const workflowRunEndedSQL = `
 SELECT id::text FROM runs r
 WHERE r.id = ANY($1::uuid[]) AND r.kind = 'workflow' AND r.state IN ('scheduled', 'queued', 'running', 'waiting', 'paused')`
@@ -257,10 +258,10 @@ func workflowSaveRounds(saves []WorkflowSave) [][]int {
 	for i := range saves {
 		placed := false
 		for r := range rounds {
-			if !workflowStepsClash(seen[r], saves[i], func(s WorkflowStepWrite) stepOf { return stepOf{saves[i].RunID, s.Key} }) {
+			if !workflowStepsClash(seen[r], &saves[i], func(s *WorkflowStepWrite) stepOf { return stepOf{saves[i].RunID, s.Key} }) {
 				rounds[r] = append(rounds[r], i)
-				for _, s := range saves[i].Steps {
-					seen[r][stepOf{saves[i].RunID, s.Key}] = true
+				for k := range saves[i].Steps {
+					seen[r][stepOf{saves[i].RunID, saves[i].Steps[k].Key}] = true
 				}
 				placed = true
 				break
@@ -268,8 +269,8 @@ func workflowSaveRounds(saves []WorkflowSave) [][]int {
 		}
 		if !placed {
 			taken := make(map[stepOf]bool, len(saves[i].Steps))
-			for _, s := range saves[i].Steps {
-				taken[stepOf{saves[i].RunID, s.Key}] = true
+			for k := range saves[i].Steps {
+				taken[stepOf{saves[i].RunID, saves[i].Steps[k].Key}] = true
 			}
 			rounds = append(rounds, []int{i})
 			seen = append(seen, taken)
@@ -278,9 +279,9 @@ func workflowSaveRounds(saves []WorkflowSave) [][]int {
 	return rounds
 }
 
-func workflowStepsClash[K comparable](taken map[K]bool, save WorkflowSave, keyOf func(WorkflowStepWrite) K) bool {
-	for _, s := range save.Steps {
-		if taken[keyOf(s)] {
+func workflowStepsClash[K comparable](taken map[K]bool, save *WorkflowSave, keyOf func(*WorkflowStepWrite) K) bool {
+	for i := range save.Steps {
+		if taken[keyOf(&save.Steps[i])] {
 			return true
 		}
 	}
@@ -616,8 +617,6 @@ func scanJournalRow(rows pgx.Rows, total *int64) (JournalRow, error) {
 // workflowPauseRequestSQL asks the call that holds a running workflow run to end, so the run can be paused once
 // its step in flight is saved (specs/workflowcall, rule 4). The run is locked before its attempt, as every move
 // locks them, and the flag is written on the attempt the next save of the call locks.
-//
-// run-kinds: workflow. Only a code-first run is paused by a request.
 const workflowPauseRequestSQL = `
 WITH held AS (
 	SELECT r.id, r.attempt FROM runs r
@@ -673,7 +672,7 @@ open AS MATERIALIZED (
 	WHERE s.run_id = $1::uuid AND s.state = 'waiting'
 ),
 counted AS (
-	UPDATE run_attempts a SET waits_resolved = a.waits_resolved + (SELECT count(*) FROM open)
+	UPDATE run_attempts a SET waits_resolved = COALESCE(a.waits_resolved, 0) + (SELECT count(*) FROM open)
 	FROM (
 		SELECT id FROM run_attempts WHERE run_id = $1::uuid ORDER BY attempt_number DESC LIMIT 1 FOR NO KEY UPDATE
 	) last

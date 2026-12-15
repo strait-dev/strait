@@ -12,7 +12,7 @@ import (
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
-func completed(name string, result string) StepWrite {
+func completed(name, result string) StepWrite {
 	return StepWrite{Name: name, Type: "run", State: StepCompleted, Result: json.RawMessage(result)}
 }
 
@@ -102,7 +102,7 @@ func TestParseRetryPolicy_PolicyAsData_WFL235(t *testing.T) {
 		`"function(){}"`, `{"on_retry":"x"}`,
 	} {
 		_, err := parseRetryPolicy(json.RawMessage(raw))
-		assert.Error(t, err, raw)
+		require.Error(t, err, raw)
 	}
 
 	now := time.Unix(1_800_000_000, 0)

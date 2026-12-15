@@ -281,12 +281,49 @@ func Durations(run *store.WorkflowCallRun) (budget, timeout time.Duration) {
 	// serve() must have time to answer after its budget ran out.
 	budget = min(budget, timeout)
 	if run.DeadlineAt != nil {
-		if left := run.DeadlineAt.Sub(time.Now()); left > 0 && left < timeout {
+		if left := time.Until(*run.DeadlineAt); left > 0 && left < timeout {
 			timeout = left
 			budget = min(budget, timeout)
 		}
 	}
 	return budget, timeout
+}
+
+// Body builds the call: the run, the first page of its journal and the limits.
+func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) ([]byte, error) {
+	page, err := e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
+	if err != nil {
+		return nil, fmt.Errorf("read the journal: %w", err)
+	}
+	publicID, err := publicRunID(run.RunID)
+	if err != nil {
+		return nil, err
+	}
+	call := CallBody{
+		Protocol: ProtocolVersion, RunID: publicID, Workflow: run.Workflow, CodeVersion: run.CodeVersion,
+		Claim: run.Claim, Attempt: run.Attempt, IdempotencyKey: run.IdempotencyKey,
+		BudgetMs: budget.Milliseconds(), TimeoutMs: timeout.Milliseconds(),
+		Input: run.Payload, InputRef: run.PayloadRef,
+		Steps: page.Total, Seen: run.WaitsResolved,
+		Limits: CallLimits{InlineBytes: InlineBytes, Steps: DefaultMaxSteps, Branches: DefaultMaxBranches},
+	}
+	if run.PayloadRef != nil {
+		call.Input = nil
+	}
+	if run.DeadlineAt != nil {
+		call.Deadline = run.DeadlineAt.UTC().Format(deadlineFormat)
+	}
+	if call.Journal, err = journalStepsOf(page.Rows); err != nil {
+		return nil, err
+	}
+	if page.Next != nil {
+		call.Next = KeyText(*page.Next)
+	}
+	body, err := json.Marshal(call)
+	if err != nil {
+		return nil, fmt.Errorf("encode the call: %w", err)
+	}
+	return body, nil
 }
 
 // call sends one call and reads its answer. Every way it can fail becomes a CallEnd: only the end of the call
@@ -306,11 +343,7 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, run *store.
 	}
 	now := e.now()
 	token, err := SignCallToken(e.runTokenKey, CallToken{
-		RunTokenClaims: straitcrypto.RunTokenClaims{
-			RegisteredClaims: jwt.RegisteredClaims{Subject: run.RunID},
-			Attempt:          run.Attempt,
-			Claim:            run.Claim,
-		},
+		Subject: run.RunID, Attempt: run.Attempt, Claim: run.Claim,
 		ProjectID: run.ProjectID, EnvironmentID: run.EnvironmentID, MaxSteps: DefaultMaxSteps,
 	}, now, now.Add(timeout+tokenGrace))
 	if err != nil {
@@ -332,47 +365,6 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, run *store.
 	}
 	defer resp.Body.Close()
 	return ReadAnswer(resp)
-}
-
-// Body builds the call: the run, the first page of its journal and the limits.
-func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) ([]byte, error) {
-	page, err := e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
-	if err != nil {
-		return nil, fmt.Errorf("read the journal: %w", err)
-	}
-	publicID, err := publicRunID(run.RunID)
-	if err != nil {
-		return nil, err
-	}
-	call := CallBody{
-		Protocol: ProtocolVersion, RunID: publicID, Workflow: run.Workflow, CodeVersion: run.CodeVersion,
-		Claim: run.Claim, Attempt: run.Attempt, IdempotencyKey: run.IdempotencyKey,
-		BudgetMs: budget.Milliseconds(), TimeoutMs: timeout.Milliseconds(),
-		Input: run.Payload, InputRef: run.PayloadRef, Journal: make([]JournalStep, 0, len(page.Rows)),
-		Steps: page.Total, Seen: run.WaitsResolved,
-		Limits: CallLimits{InlineBytes: InlineBytes, Steps: DefaultMaxSteps, Branches: DefaultMaxBranches},
-	}
-	if run.PayloadRef != nil {
-		call.Input = nil
-	}
-	if run.DeadlineAt != nil {
-		call.Deadline = run.DeadlineAt.UTC().Format(deadlineFormat)
-	}
-	for _, row := range page.Rows {
-		step, err := journalStepOf(row)
-		if err != nil {
-			return nil, err
-		}
-		call.Journal = append(call.Journal, step)
-	}
-	if page.Next != nil {
-		call.Next = KeyText(*page.Next)
-	}
-	body, err := json.Marshal(call)
-	if err != nil {
-		return nil, fmt.Errorf("encode the call: %w", err)
-	}
-	return body, nil
 }
 
 func publicRunID(runID string) (string, error) {

@@ -389,6 +389,11 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - A stream that is refused leaves no `worker.connected` event, and a `worker.disconnected` one only when
   it replaced a connected stream of the same worker.
 
+- A `step_save` is handed to the `StepSaver` of `WithStepSaver` with the worker, project and environment of
+  the stream's registration, never of the message, and its `StepSaveReply` is queued on the same stream. The
+  save statement checks the assignment against `worker_tasks` of this worker. The save runs in the receive
+  loop. A reply that does not fit the send queue is dropped: the worker sends the save again and gets the
+  saved rows.
 - `credits` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
   worker may send them, and they are ignored and counted against one of the stream's message rates. A
   message this build does not know is refused, and a stream that keeps sending one closes.

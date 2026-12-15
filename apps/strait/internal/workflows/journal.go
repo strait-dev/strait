@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/google/uuid"
 	"math/rand/v2"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/groupcommit"
@@ -55,7 +56,7 @@ func NewSaver(db SaveStore) *Saver {
 		group:    groupcommit.New(db.SaveWorkflowSteps),
 		policies: newPolicyCache(policyCacheSize),
 		now:      time.Now,
-		random:   rand.Float64, //nolint:gosec // Jitter of a retry delay, not a secret.
+		random:   rand.Float64,
 	}
 }
 
@@ -83,6 +84,36 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 		return nil, refusal
 	}
 	return s.reply(ctx, caller, req, save, answer)
+}
+
+// ReadSteps answers GET steps: with seen, the waits that resolved after it; otherwise the page of the journal after
+// the key after, or the first page when after is empty. A cursor that is no key is a bad request.
+func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen *int) (*StepsPage, error) {
+	scope, err := store.NewProjectScope(caller.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if seen != nil {
+		return s.readResolved(ctx, scope, caller.RunID, *seen)
+	}
+	cursor := uuid.Nil
+	if after != "" {
+		if cursor, err = parseStepKey(after); err != nil {
+			return nil, refuse(CodeBadRequest, "after", "after is not the key of a step")
+		}
+	}
+	page, err := s.db.ReadWorkflowJournal(ctx, scope, caller.RunID, cursor, MaxSaveBytes)
+	if err != nil {
+		return nil, err
+	}
+	out := &StepsPage{}
+	if out.Steps, err = journalStepsOf(page.Rows); err != nil {
+		return nil, err
+	}
+	if page.Next != nil {
+		out.Next = KeyText(*page.Next)
+	}
+	return out, nil
 }
 
 func refusalOf(verdict store.WorkflowSaveVerdict) *ProtocolError {
@@ -190,8 +221,8 @@ func (s *Saver) workflowPolicy(ctx context.Context, runID string) (json.RawMessa
 // reply builds the answer of a save that was taken, with the waits that resolved since the client's seen.
 func (s *Saver) reply(ctx context.Context, caller Caller, req *SaveRequest, save store.WorkflowSave, answer store.WorkflowSaveAnswer) (*SaveReply, error) {
 	out := &SaveReply{Saved: make([]SavedStep, len(answer.Steps)), Pause: answer.Pause}
-	for i, row := range answer.Steps {
-		saved, err := savedStepOf(row)
+	for i := range answer.Steps {
+		saved, err := savedStepOf(&answer.Steps[i])
 		if err != nil {
 			return nil, err
 		}
@@ -202,25 +233,16 @@ func (s *Saver) reply(ctx context.Context, caller Caller, req *SaveRequest, save
 		if err != nil {
 			return nil, err
 		}
-		rows, more, err := s.db.ReadResolvedWorkflowSteps(ctx, scope, caller.RunID, req.Seen, MaxSaveBytes)
+		resolved, err := s.readResolved(ctx, scope, caller.RunID, req.Seen)
 		if err != nil {
 			return nil, err
 		}
-		out.More = more
-		out.Seen = req.Seen
-		for _, row := range rows {
-			step, err := journalStepOf(row)
-			if err != nil {
-				return nil, err
-			}
-			out.Resolved = append(out.Resolved, step)
-			out.Seen = max(out.Seen, row.ResolvedSeq)
-		}
+		out.Resolved, out.Seen, out.More = resolved.Steps, resolved.Seen, resolved.More
 	}
 	return out, nil
 }
 
-func savedStepOf(row store.WorkflowSavedStep) (SavedStep, error) {
+func savedStepOf(row *store.WorkflowSavedStep) (SavedStep, error) {
 	saved := SavedStep{
 		Fresh: row.Fresh, State: row.State, Attempt: row.Attempt, Result: row.Result, DecidedBy: row.DecidedBy,
 		TimedOut: row.TimedOut,
@@ -241,7 +263,7 @@ func savedStepOf(row store.WorkflowSavedStep) (SavedStep, error) {
 	return saved, nil
 }
 
-func journalStepOf(row store.JournalRow) (JournalStep, error) {
+func journalStepOf(row *store.JournalRow) (JournalStep, error) {
 	step := JournalStep{
 		Branch: row.Branch, Name: row.Name, Counter: row.Counter, Type: row.Type, State: row.State, Attempt: row.Attempt,
 		Result: row.Result, Order: row.Order, DecidedBy: row.DecidedBy, TimedOut: row.TimedOut,
@@ -315,52 +337,34 @@ func (c *policyCache) put(runID string, raw json.RawMessage) {
 	c.byID[runID] = raw
 }
 
-// ReadSteps answers GET steps: with seen, the waits that resolved after it; otherwise the page of the journal after
-// the key after, or the first page when after is empty. A cursor that is no key is a bad request.
-func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen *int) (*StepsPage, error) {
-	scope, err := store.NewProjectScope(caller.ProjectID)
+// readResolved answers GET steps?seen=N: the waits of the run that resolved after seen.
+func (s *Saver) readResolved(ctx context.Context, scope store.ProjectScope, runID string, seen int) (*StepsPage, error) {
+	if seen < 0 {
+		return nil, refuse(CodeBadRequest, "seen", "seen must not be negative")
+	}
+	rows, more, err := s.db.ReadResolvedWorkflowSteps(ctx, scope, runID, seen, MaxSaveBytes)
 	if err != nil {
 		return nil, err
 	}
-	out := &StepsPage{Steps: []JournalStep{}}
-	if seen != nil {
-		if *seen < 0 {
-			return nil, refuse(CodeBadRequest, "seen", "seen must not be negative")
-		}
-		rows, more, err := s.db.ReadResolvedWorkflowSteps(ctx, scope, caller.RunID, *seen, MaxSaveBytes)
-		if err != nil {
-			return nil, err
-		}
-		out.More, out.Seen = more, *seen
-		for _, row := range rows {
-			step, err := journalStepOf(row)
-			if err != nil {
-				return nil, err
-			}
-			out.Steps = append(out.Steps, step)
-			out.Seen = max(out.Seen, row.ResolvedSeq)
-		}
-		return out, nil
-	}
-	cursor := uuid.Nil
-	if after != "" {
-		if cursor, err = parseStepKey(after); err != nil {
-			return nil, refuse(CodeBadRequest, "after", "after is not the key of a step")
-		}
-	}
-	page, err := s.db.ReadWorkflowJournal(ctx, scope, caller.RunID, cursor, MaxSaveBytes)
-	if err != nil {
+	out := &StepsPage{More: more, Seen: seen}
+	if out.Steps, err = journalStepsOf(rows); err != nil {
 		return nil, err
 	}
-	for _, row := range page.Rows {
-		step, err := journalStepOf(row)
-		if err != nil {
-			return nil, err
-		}
-		out.Steps = append(out.Steps, step)
-	}
-	if page.Next != nil {
-		out.Next = KeyText(*page.Next)
+	for i := range rows {
+		out.Seen = max(out.Seen, rows[i].ResolvedSeq)
 	}
 	return out, nil
+}
+
+// journalStepsOf returns rows as the wire has them, never nil.
+func journalStepsOf(rows []store.JournalRow) ([]JournalStep, error) {
+	steps := make([]JournalStep, 0, len(rows))
+	for i := range rows {
+		step, err := journalStepOf(&rows[i])
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+	}
+	return steps, nil
 }

@@ -24,7 +24,7 @@ None. `do` is the caller's statement.
 
 ## Edges
 
-Imports only the standard library. Imported by `worker` and `workers`.
+Imports only the standard library. Imported by `worker`, `workers` and `workflows`.
 
 ## Data
 
