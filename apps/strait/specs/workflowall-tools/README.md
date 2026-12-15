@@ -53,8 +53,9 @@ Each rule is a constant; the Broken configuration of a rule turns it off.
 | OneChildPerKey | the child is created only by the insert of the invoke row |
 | CancelChild | the end of the parent cancels its child in the same transaction |
 
-Three fixes are constants too, FALSE in the configurations of the code as it is: MetFix, EndLocksAttempt
-and SweepPauses (see Findings).
+Three fixes are constants too: MetFix, EndLocksAttempt and SweepPauses (see Findings). SweepPauses is in
+the code, so it is TRUE in every configuration but the mutation that turns it off; the other two are FALSE
+in the configurations of the code as it is.
 
 ## What each action stands for
 
@@ -66,7 +67,7 @@ and SweepPauses (see Findings).
 | `Deliver` | the save reaches the server: store.SaveWorkflowSteps with workflowSaveSQL, which locks the run_attempts row, checks the claim, the open attempt and met, then inserts with ON CONFLICT; or refuses with claim_lost or code_changed |
 | `EndRead`, `EndMove` | store.EndWorkflowCall: lockWorkflowCall locks the runs row and reads whether the claim saved, the decider picks the move, moveWorkflowCall writes it through updateRunStatusForAttempt |
 | `Quit`, `Kill` | the client gives up a call, or its process dies |
-| `LeaseOut` | the lease sweep ends the call of an attempt whose lease ran out |
+| `LeaseOut` | the lease sweep ends the call of an attempt whose lease ran out: `workflows.LeaseSweep.SweepWorkflowLeases`, `store.Queries.EndStaleWorkflowCall` |
 | `Event`, `Timer`, `ChildDone` | an event is stored, the timeout of `e` fires, the child run ends; each resolves its wait where it is still waiting and wakes the run |
 | `Pause`, `Resume` | store.RequestWorkflowPause (locks the run, then the attempt), and the resume |
 | `EndRun` | a cancel or the deadline ends the run |
@@ -88,10 +89,11 @@ Each Finding configuration is the code as it is, and fails on the promise it nam
    because it locks only the attempt. The move counts the call as empty: attempt plus one, or the dead
    letter queue at max_attempts, though the call saved a step. Fix (EndLocksAttempt): lock the attempt
    too in workflowCallLockSQL (FOR NO KEY UPDATE OF r, a).
-3. `WorkflowAllToolsFindingSweepPause.cfg`, `PauseNotLost`. A person asks to pause a running run. The
-   lease of its call runs out; the sweep ends the call as failed and queues the run, and the next claim
-   resets pause_requested. The pause is gone. Fix (SweepPauses): the sweep pauses a run that has a pause
-   request. [workflowcall](../workflowcall/README.md) has the same finding.
+3. Fixed: `WorkflowAllToolsBrokenSweepPause.cfg`, `PauseNotLost`, was this finding. A person asks to pause
+   a running run. The lease of its call runs out; the sweep ends the call as failed and queues the run, and
+   the next claim resets pause_requested. The pause is gone. The fix (SweepPauses): the sweep of workflow
+   calls (`workflows.LeaseSweep`, `store.Queries.EndStaleWorkflowCall`) pauses a run that has a pause
+   request. [workflowcall](../workflowcall/README.md) had the same finding.
 
 ## Bounds
 
@@ -124,11 +126,11 @@ promise is checked.
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowAllTools.cfg` | the code as it is | holds, 33,533,329 states |
+| `WorkflowAllTools.cfg` | the code as it is | holds, 33,533,329 states, PauseNotLost too |
 | `WorkflowAllToolsFixed.cfg` | the three fixes on, every promise | holds, 24,590,477 states |
 | `WorkflowAllToolsFindingMetResend.cfg` | the code as it is | breaks `NoFalseCodeChange` |
 | `WorkflowAllToolsFindingEndRace.cfg` | the code as it is | breaks `ProgressSurvives` |
-| `WorkflowAllToolsFindingSweepPause.cfg` | the code as it is | breaks `PauseNotLost` |
+| `WorkflowAllToolsBrokenSweepPause.cfg` | the sweep fails a call whose run has a pause request | breaks `PauseNotLost` |
 | `WorkflowAllToolsBroken.cfg` | no claim check on a save | breaks `NoStaleSave` |
 | `WorkflowAllToolsBrokenOwnResult.cfg` | no claim check, and the client goes on with its own result | breaks `SamePast` |
 | `WorkflowAllToolsBrokenWinnerUnsaved.cfg` | the winner is not a row | breaks `OneWinner` |
