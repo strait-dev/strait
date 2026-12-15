@@ -157,7 +157,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRefusal(w, refusal)
 		return
 	}
-	workflow, refusal := h.admit(call, now)
+	workflow, refusal := h.admit(&call, now)
 	if refusal != nil {
 		writeRefusal(w, refusal)
 		return
@@ -166,7 +166,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Transport: &HTTPTransport{API: h.api, Client: h.client, RunID: call.RunID, Token: r.Header.Get(headerRunToken)},
 		Now:       h.now,
 	}
-	outcome := Execute(r.Context(), call, workflow, env, now)
+	outcome := Execute(r.Context(), &call, workflow, env, now)
 	writeOutcome(w, outcome)
 }
 
@@ -203,33 +203,33 @@ func (h *Handler) verify(header http.Header, body []byte, now time.Time) string 
 
 // parse reads the body and checks it against the signed headers, step 4, then the protocol version
 // and the body, step 5.
-func (h *Handler) parse(header http.Header, body []byte) (*Call, *Refusal) {
+func (h *Handler) parse(header http.Header, body []byte) (Call, *Refusal) {
 	if err := checkJSON(body); err != nil {
-		return nil, &Refusal{Refusal: RefusalInvalidCall, Message: "the body is not valid JSON"}
+		return Call{}, &Refusal{Refusal: RefusalInvalidCall, Message: "the body is not valid JSON"}
 	}
 	var call Call
 	if err := decode(body, &call); err != nil {
-		return nil, &Refusal{Refusal: RefusalInvalidCall, Message: "the body is not a call"}
+		return Call{}, &Refusal{Refusal: RefusalInvalidCall, Message: "the body is not a call"}
 	}
 	if header.Get(headerRunID) != call.RunID {
-		return nil, &Refusal{Refusal: RefusalInvalidSignature}
+		return Call{}, &Refusal{Refusal: RefusalInvalidSignature}
 	}
 	if deadline := header.Get(headerDeadline); deadline != "" && deadline != call.Deadline {
-		return nil, &Refusal{Refusal: RefusalInvalidSignature}
+		return Call{}, &Refusal{Refusal: RefusalInvalidSignature}
 	}
 	if key := header.Get(headerIdempotencyKey); key != "" && key != call.IdempotencyKey {
-		return nil, &Refusal{Refusal: RefusalInvalidSignature}
+		return Call{}, &Refusal{Refusal: RefusalInvalidSignature}
 	}
 	if call.Protocol != Version {
-		return nil, &Refusal{
+		return Call{}, &Refusal{
 			Refusal: RefusalProtocolUnsupported, Message: "this client speaks protocol " + Version,
 			MinimumVersion: Version, MaximumVersion: Version,
 		}
 	}
 	if err := validateCall(&call); err != nil {
-		return nil, &Refusal{Refusal: RefusalInvalidCall, Message: err.Error()}
+		return Call{}, &Refusal{Refusal: RefusalInvalidCall, Message: err.Error()}
 	}
-	return &call, nil
+	return call, nil
 }
 
 // admit applies the duplicate rule, then finds the workflow and checks the code version. Only a
