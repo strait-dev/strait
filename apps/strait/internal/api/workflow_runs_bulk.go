@@ -10,6 +10,8 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/workflow"
 )
 
 type BulkCancelWorkflowRunsRequest struct {
@@ -74,24 +76,27 @@ func (s *Server) runsInEnvironment(ctx context.Context, ids []string) ([]string,
 		return nil, internalError("failed to get workflow run", err)
 	}
 	actor := accessActor(ctx)
-	type environmentCheckKey struct {
-		workflowID     string
-		version        int
-		runEnvironment string
-	}
-	checks := make(map[environmentCheckKey]error, len(runs))
-	kept := make([]string, 0, len(ids))
+	eligibleIDs := make([]string, 0, len(ids))
+	eligibleRuns := make([]*domain.WorkflowRun, 0, len(ids))
 	for _, id := range ids {
 		run, ok := runs[id]
 		if !ok || run == nil || requireProjectMatch(ctx, run.ProjectID) != nil {
 			continue
 		}
-		key := environmentCheckKey{workflowID: run.WorkflowID, version: run.WorkflowVersion, runEnvironment: run.EnvironmentID}
-		checkErr, seen := checks[key]
-		if !seen {
-			checkErr = s.startTargets().CheckWorkflowRun(ctx, actor, run)
-			checks[key] = checkErr
+		eligibleIDs = append(eligibleIDs, id)
+		eligibleRuns = append(eligibleRuns, run)
+	}
+	var scope store.ProjectScope
+	if projectIDFromContext(ctx) != "" {
+		scope, err = requestProjectScope(projectIDFromContext(ctx))
+		if err != nil {
+			return nil, err
 		}
+	}
+	checks := s.startTargets().CheckWorkflowRuns(ctx, scope, actor, eligibleRuns)
+	kept := make([]string, 0, len(ids))
+	for i, id := range eligibleIDs {
+		checkErr := checks[i]
 		if errors.Is(checkErr, access.ErrForbidden) {
 			continue
 		}
@@ -127,6 +132,7 @@ type BulkReplayWorkflowRunsInput struct {
 }
 type BulkReplayWorkflowRunsOutput struct{ Body any }
 
+//nolint:gocognit,cyclop,gocyclo,maintidx // validation, shared reads and per-run replay stay in one handler.
 func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkReplayWorkflowRunsInput) (*BulkReplayWorkflowRunsOutput, error) {
 	req := input.Body
 	if err := s.validate.Struct(&req); err != nil {
@@ -154,16 +160,36 @@ func (s *Server) handleBulkReplayWorkflowRuns(ctx context.Context, input *BulkRe
 		return nil, internalError("failed to lock workflow run limits", err)
 	}
 
+	envErrors := s.replayEnvironmentErrors(ctx, runs)
+	batcher, batch := s.prepareReplayBatch(ctx, runs)
+
 	results := make([]replayResult, len(req.WorkflowRunIDs))
 	replayed := 0
 
 	for _, i := range order {
 		wrID := req.WorkflowRunIDs[i]
+		run := runs[i]
 		var newRun *domain.WorkflowRun
 		failure := s.runItem(ctx, "bulk replay workflow run", func(itemCtx context.Context) error {
+			if run == nil {
+				return huma.Error404NotFound("workflow run not found")
+			}
+			if envErr := envErrors[i]; envErr != nil {
+				return workflowRunActionError(itemCtx, run, envErr)
+			}
+			if !run.Status.IsTerminal() {
+				return huma.Error400BadRequest("can only retry a workflow run in terminal state")
+			}
 			var err error
-			_, newRun, err = s.retryWorkflowRun(itemCtx, wrID)
-			return err
+			if batch != nil {
+				newRun, err = batcher.RetryWorkflowRunPrepared(itemCtx, batch, run)
+			} else {
+				newRun, err = s.workflowEngine.RetryWorkflowRun(itemCtx, wrID)
+			}
+			if err != nil {
+				return replayRetryError(err)
+			}
+			return nil
 		}, fieldWorkflowRunID, wrID)
 		if failure != nil {
 			results[i] = replayResult{OriginalRunID: wrID, Status: wordFailed, Error: failure.message}
@@ -204,4 +230,83 @@ func (s *Server) replayOrder(ctx context.Context, ids []string) ([]int, []*domai
 	}
 	slices.SortStableFunc(order, func(a, b int) int { return strings.Compare(workflowIDs[a], workflowIDs[b]) })
 	return order, runs, nil
+}
+
+// replayEnvironmentErrors checks the runs' environment once, in a batch when
+// the access store supports it, before any item runs.
+func (s *Server) replayEnvironmentErrors(ctx context.Context, runs []*domain.WorkflowRun) []error {
+	envErrors := make([]error, len(runs))
+	if environmentIDFromContext(ctx) == "" {
+		return envErrors
+	}
+	indices := make([]int, 0, len(runs))
+	checked := make([]*domain.WorkflowRun, 0, len(runs))
+	for i, run := range runs {
+		if run == nil {
+			continue
+		}
+		indices = append(indices, i)
+		checked = append(checked, run)
+	}
+	if len(checked) == 0 {
+		return envErrors
+	}
+	var scope store.ProjectScope
+	if projectID := projectIDFromContext(ctx); projectID != "" {
+		scope, _ = requestProjectScope(projectID)
+	}
+	checks := s.startTargets().CheckWorkflowRuns(ctx, scope, accessActor(ctx), checked)
+	for i, idx := range indices {
+		envErrors[idx] = checks[i]
+	}
+	return envErrors
+}
+
+// replayRetryBatcher is the optional bulk replay interface of the workflow
+// engine: it prepares the shared reads of the runs once and retries each run
+// from them. An engine without it runs the single-run retry for each item.
+type replayRetryBatcher interface {
+	PrepareRetryBatch(ctx context.Context, scope store.ProjectScope, runs []*domain.WorkflowRun) *workflow.RetryBatch
+	RetryWorkflowRunPrepared(ctx context.Context, batch *workflow.RetryBatch, original *domain.WorkflowRun) (*domain.WorkflowRun, error)
+}
+
+func (s *Server) prepareReplayBatch(ctx context.Context, runs []*domain.WorkflowRun) (replayRetryBatcher, *workflow.RetryBatch) {
+	projectID := projectIDFromContext(ctx)
+	if projectID == "" || s.workflowEngine == nil {
+		return nil, nil
+	}
+	batcher, ok := s.workflowEngine.(replayRetryBatcher)
+	if !ok {
+		return nil, nil
+	}
+	hasRun := false
+	for _, run := range runs {
+		if run != nil {
+			hasRun = true
+			break
+		}
+	}
+	if !hasRun {
+		return nil, nil
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return nil, nil
+	}
+	batch := batcher.PrepareRetryBatch(ctx, scope, runs)
+	if batch == nil {
+		return nil, nil
+	}
+	return batcher, batch
+}
+
+func replayRetryError(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrWorkflowRunLimit):
+		return huma.Error409Conflict("workflow is at max_concurrent_runs")
+	case errors.Is(err, domain.ErrWorkflowDisabled):
+		return huma.Error409Conflict("workflow is disabled")
+	default:
+		return internalError("failed to retry workflow run", err)
+	}
 }

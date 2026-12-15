@@ -10,7 +10,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 
 - `WorkflowEngine` starts pipeline runs (`TriggerWorkflow`, `TriggerSubWorkflow`, `RetryWorkflowRun`), and
   each of them refuses with `ErrProjectNotRunnable` a project that does not exist, was deleted or is
-  suspended.
+  suspended. A bulk replay loads the shared reads once with `PrepareRetryBatch` and retries each run from
+  them with `RetryWorkflowRunPrepared`, through the same transition as `RetryWorkflowRun`.
 - `StepCallback` advances them. `OnJobRunTerminal`, `OnEventReceived`, `OnStepCompleted` and `OnStepFailed`
   report that something ended; `ApproveStep`, `SkipStep`, `ForceCompleteStep` and `ResumeWorkflowRun` are a
   person's decisions, and the first three return a `StepRefusedError` for what the step or its approval does
