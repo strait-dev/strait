@@ -28,6 +28,8 @@ var sharedModules = map[string]struct{ step, property string }{
 	"PipelineFSM":   {"WfStep(", "WfMovesLegal"},
 	"StepRunFSM":    {"SRStep(", "StepMovesLegal"},
 	"StepFSM":       {"JournalStep(", "JournalMovesLegal"},
+	"WaitFSM":       {"WaitStep(", "WaitMovesLegal"},
+	"ApprovalFSM":   {"ApprovalStep(", "ApprovalMovesLegal"},
 	"FailureReason": {"", ""},
 }
 

@@ -1,11 +1,12 @@
 ------------------------------ MODULE Approval ------------------------------
 \* One approval that a run waits for: people who decide at once or twice, the expiry, one escalation, a
-\* cancel of the run, an approver who loses the right, lost replies and kills. Design model of P5,
-\* written before the code.
-EXTENDS Integers, Sequences, FiniteSets, RunFSM
+\* cancel of the run, an approver who loses the right, lost replies and kills. Checked against
+\* internal/approvals and internal/store/approvals*.go of v2 (8fdd35dd9).
+EXTENDS Integers, Sequences, FiniteSets, RunFSM, ApprovalFSM
 
 CONSTANTS
   People,
+  AutoApprove,     \* the policy of the timeout: TRUE approves (ReasonAutoApprovedOnTimeout), FALSE expires
   EscalateAt, ExpireAt, MaxTime, MaxFaults,
   \* The rules. Each Broken configuration turns one off.
   OneCommit,       \* the decision, its Record entry, its event and the wake of the run are one transaction
@@ -73,9 +74,10 @@ RestLost ==
   /\ half # "none" /\ faults < MaxFaults /\ faults' = faults + 1 /\ half' = "none"
   /\ UNCHANGED <<now, state, by, run, right, page, record, events, notices, mark, told, sent, wakes, bad>>
 
-\* The expiry timer, on any leader, at the due time or later.
+\* The expiry timer, on any leader, at the due time or later: planTimers ends the approval as expired,
+\* or as approved when its policy approves on a timeout. Nobody decided it, so by stays Nobody.
 Expire ==
-  /\ state = "pending" /\ now >= ExpireAt /\ EndAs("expired")
+  /\ state = "pending" /\ now >= ExpireAt /\ EndAs(IF AutoApprove THEN "approved" ELSE "expired")
   /\ IF OneCommit THEN WakeRun ELSE UNCHANGED <<run, wakes>>
   /\ UNCHANGED <<now, by, right, page, notices, mark, told, sent, faults, bad>>
 
@@ -125,5 +127,7 @@ OneEscalation == notices <= 1
 \* A person hears their own decision only if it is the one that counts, and hears the same again.
 TrueAnswer == \A p \in People : told[p] # {} => (told[p] \cap Decisions \subseteq {state}) /\ (by = p => told[p] \subseteq {state})
 RunMovesLegal == [][RunStep(run, run')]_vars
+\* Every move of the approval is one of the table of ApprovalFSM, which is derived from the code.
+ApprovalMovesLegal == [][ApprovalStep(state, state')]_vars
 Closes == <>(state # "pending" /\ run # "waiting")
 =============================================================================
