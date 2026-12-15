@@ -1,0 +1,675 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+)
+
+// The waits of code-first workflow runs (specs/workflowwait). A call opens them with a save of its own, which is
+// never part of a group of plain saves: it takes the lock of each event key first, then the run, then its attempt,
+// then writes the waits and the journal rows (specs/workflowwaitlocks). A wait that is already met when it opens is
+// saved with its result, and the run does not sleep.
+
+// The timer kinds of workflow waits. The timer driver fires them through the owner in internal/workflows.
+const (
+	// TimerWorkflowWait ends a sleep, or times out an event wait. The subject is the wait.
+	TimerWorkflowWait TimerKind = "workflow_wait"
+	// TimerWorkflowEvent gives an event to the open workflow waits on its key, a block at a time. The subject is
+	// the event, then the event and the last wait a block looked at. It is written with the event, so it is the
+	// mark that the waits of the event were not looked at yet.
+	TimerWorkflowEvent TimerKind = "workflow_event"
+	// TimerWorkflowInvoke starts the child run of an invoke. The subject is the wait.
+	TimerWorkflowInvoke TimerKind = "workflow_invoke"
+	// TimerWorkflowChild tells the parent of a child run that ended. The subject is the child run.
+	TimerWorkflowChild TimerKind = "workflow_child"
+	// TimerWorkflowCancelChildren cancels the children of the invokes a workflow run stopped waiting for: those of
+	// a run that ended, and of the losers of a select. The subject is the run. It runs in a transaction that locks
+	// no parent, since no transaction locks a parent and its child.
+	TimerWorkflowCancelChildren TimerKind = "workflow_cancel_children"
+)
+
+// WorkflowTimerKinds are the timer kinds of workflow waits.
+func WorkflowTimerKinds() []TimerKind {
+	return []TimerKind{TimerWorkflowWait, TimerWorkflowEvent, TimerWorkflowInvoke, TimerWorkflowChild, TimerWorkflowCancelChildren}
+}
+
+// The kinds and states of a workflow wait.
+const (
+	WorkflowWaitSleep  = "sleep"
+	WorkflowWaitEvent  = "event"
+	WorkflowWaitInvoke = "invoke"
+
+	WorkflowWaitOpen     = "open"
+	WorkflowWaitResolved = "resolved"
+	WorkflowWaitExpired  = "expired"
+	WorkflowWaitCanceled = "canceled"
+)
+
+// WorkflowWaitOpening is one save of a call that opens waits. Its steps are saved together or not at all.
+type WorkflowWaitOpening struct {
+	RunID, ProjectID string
+	// EnvironmentID is the environment the caller is bound to, or empty for every environment of the project.
+	EnvironmentID          string
+	Attempt                int
+	Claim                  int64
+	WorkerID, AssignmentID string
+	// Met is the number of journal rows the code met before its first save, or -1 in a later save.
+	Met      int
+	MaxSteps int
+	Steps    []WorkflowWaitStep
+}
+
+// WorkflowWaitStep is one step that waits: one wait, or one for each branch of a select.
+type WorkflowWaitStep struct {
+	Key     uuid.UUID
+	Branch  string
+	Name    string
+	Counter int
+	Type    string
+	Waits   []WorkflowWaitSpec
+}
+
+// WorkflowWaitSpec is what one wait waits for.
+type WorkflowWaitSpec struct {
+	// Label names the branch of a select, and is empty for a wait of its own.
+	Label string
+	Kind  string
+	// Sleep is the length of a sleep. Until, when set, is the end of a sleep_until instead. TooLong is a sleep
+	// past the longest one, saved failed with strait.wait_too_long.
+	Sleep   time.Duration
+	TooLong bool
+	Until   *time.Time
+	// EventKey, Filter and Timeout are those of an event wait. A Timeout of 0 waits for ever.
+	EventKey string
+	Filter   json.RawMessage
+	Timeout  time.Duration
+	// Invoke is the child an invoke starts.
+	Invoke *WorkflowInvokeTarget
+}
+
+// WorkflowInvokeTarget is what an invoke starts.
+type WorkflowInvokeTarget struct {
+	Kind    string          `json:"kind"`
+	Slug    string          `json:"slug"`
+	Version string          `json:"version,omitempty"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	// TimeoutMs bounds the child: its deadline is the earlier of this and the parent's.
+	TimeoutMs int64 `json:"timeout_ms,omitempty"`
+	// DefinitionID is the job, pipeline or workflow the open found, and VersionID its version when one is named.
+	DefinitionID string `json:"definition_id,omitempty"`
+	VersionID    string `json:"version_id,omitempty"`
+}
+
+// The kinds an invoke may start.
+const (
+	InvokeJob      = "job"
+	InvokePipeline = "pipeline"
+	InvokeWorkflow = "workflow"
+)
+
+// The error types Strait saves on a step that waits.
+const (
+	ErrorTypeTargetNotFound = "strait.target_not_found"
+	ErrorTypeDepthExceeded  = "strait.depth_exceeded"
+	ErrorTypeChildFailed    = "strait.child_failed"
+	ErrorTypeBranchCanceled = "strait.branch_canceled"
+	ErrorTypeWaitTooLong    = "strait.wait_too_long"
+)
+
+// MaxWorkflowInvokeDepth is how deep invokes may nest (protocol 1.0).
+const MaxWorkflowInvokeDepth = 10
+
+// WaitFilter reports whether an event payload fits the filter of a wait. A filter that cannot be evaluated fits
+// nothing.
+type WaitFilter func(filter, payload json.RawMessage) bool
+
+// workflowWaitRun is the run of an opening, read under its lock.
+type workflowWaitRun struct {
+	state         domain.RunStateName
+	generation    int64
+	attempt       int
+	createdAt     time.Time
+	depth         int
+	environmentID *string
+	deadline      *time.Time
+	now           time.Time
+	pause         bool
+	waitsResolved int
+}
+
+const workflowWaitRunLockSQL = `
+SELECT r.state, r.ready_generation, r.attempt, r.created_at, r.lineage_depth, r.environment_id::text, r.deadline_at, now()
+FROM runs r
+WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow'
+FOR NO KEY UPDATE`
+
+const workflowWaitAttemptLockSQL = `
+SELECT a.pause_requested, a.waits_resolved FROM run_attempts a
+WHERE a.run_id = $1::uuid AND a.attempt_number = $2 AND a.project_id = $3::uuid AND a.claim_generation = $4
+  AND a.outcome IS NULL
+  AND ($5 = '' OR a.environment_id = NULLIF($5, '')::uuid)
+  AND ($7 = '' OR EXISTS (
+	SELECT 1 FROM worker_tasks t
+	WHERE t.id = NULLIF($7, '')::uuid AND t.run_id = a.run_id AND t.project_id = a.project_id AND t.worker_id = $6))
+FOR NO KEY UPDATE`
+
+// OpenWorkflowWaits opens the waits of one save in one transaction and answers it as SaveWorkflowSteps does. A
+// step already in the journal is answered with its row, so a save sent again opens nothing twice. fits evaluates
+// the filter of an event wait.
+func (q *Queries) OpenWorkflowWaits(ctx context.Context, open WorkflowWaitOpening, fits WaitFilter) (WorkflowSaveAnswer, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.OpenWorkflowWaits")
+	defer span.End()
+
+	scope, err := NewProjectScope(open.ProjectID)
+	if err != nil {
+		return WorkflowSaveAnswer{}, err
+	}
+	bound, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return WorkflowSaveAnswer{}, fmt.Errorf("open workflow waits: %w", err)
+	}
+	var answer WorkflowSaveAnswer
+	err = bound.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
+		var err error
+		answer, err = tx.openWorkflowWaits(ctx, projectID, open, fits)
+		return err
+	})
+	if err != nil {
+		return WorkflowSaveAnswer{}, fmt.Errorf("open workflow waits: %w", err)
+	}
+	return answer, nil
+}
+
+func (q *Queries) openWorkflowWaits(ctx context.Context, projectID string, open WorkflowWaitOpening, fits WaitFilter) (WorkflowSaveAnswer, error) {
+	if err := q.holdWorkflowEventKeys(ctx, projectID, eventKeysOf(open.Steps)); err != nil {
+		return WorkflowSaveAnswer{}, err
+	}
+	run, verdict, err := q.lockWorkflowWaitRun(ctx, projectID, open)
+	if err != nil || verdict != WorkflowSaved {
+		return WorkflowSaveAnswer{Verdict: verdict}, err
+	}
+	answer := WorkflowSaveAnswer{Verdict: WorkflowSaved, Pause: run.pause, WaitsResolved: run.waitsResolved}
+	saved, err := q.workflowRowsOf(ctx, open.RunID, open.Steps)
+	if err != nil {
+		return WorkflowSaveAnswer{}, err
+	}
+	if verdict, err := q.judgeWorkflowOpening(ctx, open, saved); err != nil || verdict != WorkflowSaved {
+		return WorkflowSaveAnswer{Verdict: verdict}, err
+	}
+	plan := workflowOpenPlan{run: run, open: open, projectID: projectID, fits: fits, taken: map[string]bool{}}
+	if answer.Steps, err = plan.decideAll(ctx, q, saved); err != nil {
+		return WorkflowSaveAnswer{}, err
+	}
+	if len(plan.journal) == 0 {
+		return answer, nil
+	}
+	if err := q.writeWorkflowOpening(ctx, &plan); err != nil {
+		return WorkflowSaveAnswer{}, err
+	}
+	return answer, nil
+}
+
+func eventKeysOf(steps []WorkflowWaitStep) []string {
+	var keys []string
+	for i := range steps {
+		for _, wait := range steps[i].Waits {
+			if wait.Kind == WorkflowWaitEvent {
+				keys = append(keys, wait.EventKey)
+			}
+		}
+	}
+	return keys
+}
+
+// holdWorkflowEventKeys takes the lock of each event key shared, all of them before the run, in the order of the
+// numbers the locks use, each once (specs/workflowwaitlocks, rules 2 and 3). The delivery of an event takes its
+// key alone before it reads the open waits, so an opening either sees the event or is seen by its delivery. The
+// events are read by a later statement, which sees what was committed while the lock was awaited.
+func (q *Queries) holdWorkflowEventKeys(ctx context.Context, projectID string, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(k.lock) FROM (
+		SELECT DISTINCT `+eventKeyLock("$1::uuid", "key")+` AS lock FROM unnest($2::text[]) AS key ORDER BY 1) k`,
+		projectID, keys); err != nil {
+		return fmt.Errorf("hold event keys: %w", err)
+	}
+	return nil
+}
+
+// lockWorkflowWaitRun locks the run and then its open attempt, and checks the claim as a save does.
+func (q *Queries) lockWorkflowWaitRun(ctx context.Context, projectID string, open WorkflowWaitOpening) (workflowWaitRun, WorkflowSaveVerdict, error) {
+	var (
+		run           workflowWaitRun
+		state         string
+		attempt       int32
+		depth         int32
+		waitsResolved int32
+	)
+	err := q.db.QueryRow(ctx, workflowWaitRunLockSQL, open.RunID, projectID).Scan(&state, &run.generation, &attempt,
+		&run.createdAt, &depth, &run.environmentID, &run.deadline, &run.now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflowWaitRun{}, WorkflowRunEnded, nil
+	}
+	if err != nil {
+		return workflowWaitRun{}, "", fmt.Errorf("lock run: %w", err)
+	}
+	run.state, run.attempt, run.depth = domain.RunStateName(state), int(attempt), int(depth)
+	if run.state.IsFinal() {
+		return workflowWaitRun{}, WorkflowRunEnded, nil
+	}
+	if run.state != domain.RunStateRunning || run.generation != open.Claim || run.attempt != open.Attempt {
+		return workflowWaitRun{}, WorkflowClaimLost, nil
+	}
+	err = q.db.QueryRow(ctx, workflowWaitAttemptLockSQL, open.RunID, open.Attempt, projectID, open.Claim,
+		open.EnvironmentID, open.WorkerID, open.AssignmentID).Scan(&run.pause, &waitsResolved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflowWaitRun{}, WorkflowClaimLost, nil
+	}
+	if err != nil {
+		return workflowWaitRun{}, "", fmt.Errorf("lock attempt: %w", err)
+	}
+	run.waitsResolved = int(waitsResolved)
+	return run, WorkflowSaved, nil
+}
+
+// workflowRowsOf reads the rows of the steps that are in the journal already.
+func (q *Queries) workflowRowsOf(ctx context.Context, runID string, steps []WorkflowWaitStep) (map[uuid.UUID]WorkflowSavedStep, error) {
+	keys := make([]uuid.UUID, len(steps))
+	for i := range steps {
+		keys[i] = steps[i].Key
+	}
+	rows, err := q.db.Query(ctx, `
+		SELECT step_key, state, attempt, COALESCE(decided_by, ''), timed_out, COALESCE(child_run_id::text, ''),
+			error::text, result_ref::text, result::text
+		FROM workflow_run_steps WHERE run_id = $1::uuid AND step_key = ANY($2::uuid[])`, runID, keys)
+	if err != nil {
+		return nil, fmt.Errorf("read saved steps: %w", err)
+	}
+	defer rows.Close()
+	saved := make(map[uuid.UUID]WorkflowSavedStep, len(steps))
+	for rows.Next() {
+		var (
+			key                            uuid.UUID
+			row                            WorkflowSavedStep
+			attempt                        int32
+			errorText, refText, resultText *string
+		)
+		if err := rows.Scan(&key, &row.State, &attempt, &row.DecidedBy, &row.TimedOut, &row.ChildRunID, &errorText,
+			&refText, &resultText); err != nil {
+			return nil, fmt.Errorf("read saved steps: %w", err)
+		}
+		row.Attempt = int(attempt)
+		row.Error, row.ResultRef, row.Result = rawOf(errorText), rawOf(refText), rawOf(resultText)
+		saved[key] = row
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read saved steps: %w", err)
+	}
+	return saved, nil
+}
+
+// judgeWorkflowOpening checks met and the size of the journal as a save of plain steps does.
+func (q *Queries) judgeWorkflowOpening(ctx context.Context, open WorkflowWaitOpening, saved map[uuid.UUID]WorkflowSavedStep) (WorkflowSaveVerdict, error) {
+	var others, total int64
+	if err := q.db.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE saved_claim <> $2), count(*)
+		FROM (SELECT saved_claim FROM workflow_run_steps WHERE run_id = $1::uuid LIMIT $3) s`,
+		open.RunID, open.Claim, open.MaxSteps+1).Scan(&others, &total); err != nil {
+		return "", fmt.Errorf("count saved steps: %w", err)
+	}
+	if open.Met >= 0 && int64(open.Met) != others {
+		return WorkflowCodeChanged, nil
+	}
+	fresh := len(open.Steps) - len(saved)
+	if fresh > 0 && int(total)+fresh > open.MaxSteps {
+		return WorkflowTooManySteps, nil
+	}
+	return WorkflowSaved, nil
+}
+
+// workflowOpenPlan collects the rows an opening writes.
+type workflowOpenPlan struct {
+	run       workflowWaitRun
+	open      WorkflowWaitOpening
+	projectID string
+	fits      WaitFilter
+	// taken are the events this opening gave to a wait already.
+	taken map[string]bool
+	// lost are the branch paths of the opening whose group was decided against them.
+	lost    map[string]bool
+	journal []workflowJournalInsert
+	waits   []workflowWaitInsert
+}
+
+type workflowJournalInsert struct {
+	step      *WorkflowWaitStep
+	state     string
+	result    json.RawMessage
+	errorJSON json.RawMessage
+	child     string
+	decidedBy string
+}
+
+type workflowWaitInsert struct {
+	id, label, kind, state string
+	key                    uuid.UUID
+	eventKey               *string
+	filter                 json.RawMessage
+	due                    *time.Time
+	child                  *string
+	invoke                 json.RawMessage
+	matched                *string
+}
+
+// decideAll answers each step of the opening: a step in the journal with its row, a new one with what decide
+// makes of it. A wait under a branch that lost its group closes as it opens, and takes no event
+// (specs/workflowselect).
+func (p *workflowOpenPlan) decideAll(ctx context.Context, q *Queries, saved map[uuid.UUID]WorkflowSavedStep) ([]WorkflowSavedStep, error) {
+	steps := p.open.Steps
+	branches := make([]string, 0, len(steps))
+	for i := range steps {
+		if _, ok := saved[steps[i].Key]; !ok {
+			branches = append(branches, steps[i].Branch)
+		}
+	}
+	var err error
+	if p.lost, err = q.workflowBranchesLost(ctx, p.open.RunID, branches); err != nil {
+		return nil, err
+	}
+	answers := make([]WorkflowSavedStep, len(steps))
+	for i := range steps {
+		if row, ok := saved[steps[i].Key]; ok {
+			answers[i] = row
+			continue
+		}
+		if answers[i], err = p.decide(ctx, q, &steps[i]); err != nil {
+			return nil, err
+		}
+	}
+	return answers, nil
+}
+
+// decide works out one step: what its waits are, and whether one of them is met already.
+func (p *workflowOpenPlan) decide(ctx context.Context, q *Queries, step *WorkflowWaitStep) (WorkflowSavedStep, error) {
+	insert := workflowJournalInsert{step: step, state: StepStateWaiting}
+	if p.lost[step.Branch] {
+		insert.state, insert.errorJSON = StepStateFailed, branchCanceledError
+		p.journal = append(p.journal, insert)
+		return WorkflowSavedStep{Fresh: true, State: insert.state, Attempt: 1, Error: insert.errorJSON}, nil
+	}
+	opened, met, label, err := p.openStepWaits(ctx, q, step)
+	if err != nil {
+		return WorkflowSavedStep{}, err
+	}
+	if met != nil {
+		insert.state, insert.result, insert.errorJSON = met.state, met.result, met.errorJSON
+		insert.decidedBy = selectLabel(step, label)
+	}
+	for i := range opened {
+		if opened[i].child != nil && insert.state == StepStateWaiting {
+			insert.child = *opened[i].child
+		}
+	}
+	p.journal = append(p.journal, insert)
+	p.waits = append(p.waits, opened...)
+	return WorkflowSavedStep{
+		Fresh: true, State: insert.state, Attempt: 1, Result: insert.result, Error: insert.errorJSON,
+		DecidedBy: insert.decidedBy, ChildRunID: insert.child,
+	}, nil
+}
+
+// openStepWaits opens the waits of a step in order. The first wait that is met decides a select: it returns that
+// result and the label of its branch, and the other waits of the step open nothing.
+func (p *workflowOpenPlan) openStepWaits(ctx context.Context, q *Queries, step *WorkflowWaitStep) (opened []workflowWaitInsert, met *workflowWaitMet, label string, err error) {
+	for _, spec := range step.Waits {
+		wait, done, err := p.openOne(ctx, q, step.Key, spec)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		if done != nil {
+			if wait == nil {
+				return nil, done, spec.Label, nil
+			}
+			return []workflowWaitInsert{*wait}, done, spec.Label, nil
+		}
+		if wait != nil {
+			opened = append(opened, *wait)
+		}
+	}
+	return opened, nil, "", nil
+}
+
+func selectLabel(step *WorkflowWaitStep, label string) string {
+	if step.Type == string(domain.StepTypeSelect) {
+		return label
+	}
+	return ""
+}
+
+// workflowWaitMet is a wait that is over at its opening.
+type workflowWaitMet struct {
+	state     string
+	result    json.RawMessage
+	errorJSON json.RawMessage
+}
+
+// openOne decides one wait. It returns the row of the wait to write, if any, and its result when it is met at once.
+func (p *workflowOpenPlan) openOne(ctx context.Context, q *Queries, key uuid.UUID, spec WorkflowWaitSpec) (*workflowWaitInsert, *workflowWaitMet, error) {
+	wait := &workflowWaitInsert{
+		id: uuid.Must(uuid.NewV7()).String(), label: spec.Label, kind: spec.Kind, state: WorkflowWaitOpen, key: key,
+	}
+	switch spec.Kind {
+	case WorkflowWaitSleep:
+		if spec.TooLong {
+			return nil, failedWait(ErrorTypeWaitTooLong, "a sleep is at most 30 days"), nil
+		}
+		due := p.run.now.Add(spec.Sleep)
+		if spec.Until != nil {
+			due = *spec.Until
+		}
+		// The due time comes from the clock of the database, once. One that passed is met now.
+		if !due.After(p.run.now) {
+			return nil, &workflowWaitMet{state: StepStateCompleted}, nil
+		}
+		wait.due = &due
+		return wait, nil, nil
+	case WorkflowWaitEvent:
+		wait.eventKey, wait.filter = &spec.EventKey, spec.Filter
+		event, payload, err := p.oldestEvent(ctx, q, spec)
+		if err != nil {
+			return nil, nil, err
+		}
+		if event != "" {
+			wait.state, wait.matched = WorkflowWaitResolved, &event
+			return wait, &workflowWaitMet{state: StepStateCompleted, result: payloadResult(payload)}, nil
+		}
+		if spec.Timeout > 0 {
+			due := p.run.now.Add(spec.Timeout)
+			wait.due = &due
+		}
+		return wait, nil, nil
+	case WorkflowWaitInvoke:
+		return p.openInvoke(ctx, q, wait, spec)
+	default:
+		return nil, nil, fmt.Errorf("open workflow wait: unknown kind %q", spec.Kind)
+	}
+}
+
+// payloadResult is the result of an event wait: the payload, or null for an event that has none.
+func payloadResult(payload json.RawMessage) json.RawMessage {
+	if len(payload) == 0 {
+		return json.RawMessage(jsonNull)
+	}
+	return payload
+}
+
+// jsonNull is the JSON null.
+const jsonNull = "null"
+
+// workflowEventPage is how many events one read of an opening returns.
+const workflowEventPage = 16
+
+// oldestEvent finds the oldest event the wait may take: its key, stored after the run was created, reaching the
+// runs of jobs and workflows in the run's environment, not used by the run, and fitting the filter. It is read in
+// a statement after the lock of the key (specs/workflowwait, rule 3).
+func (p *workflowOpenPlan) oldestEvent(ctx context.Context, q *Queries, spec WorkflowWaitSpec) (id string, payload json.RawMessage, err error) {
+	var (
+		afterAt time.Time
+		afterID = uuid.Nil.String()
+	)
+	for {
+		rows, err := q.db.Query(ctx, workflowEventCandidatesSQL, p.projectID, spec.EventKey, p.run.createdAt,
+			p.run.environmentID, p.open.RunID, afterAt, afterID, workflowEventPage)
+		if err != nil {
+			return "", nil, fmt.Errorf("read events of a wait: %w", err)
+		}
+		type candidate struct {
+			id      string
+			at      time.Time
+			payload json.RawMessage
+		}
+		candidates, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (candidate, error) {
+			var c candidate
+			var payload *string
+			err := row.Scan(&c.id, &c.at, &payload)
+			c.payload = rawOf(payload)
+			return c, err
+		})
+		if err != nil {
+			return "", nil, fmt.Errorf("read events of a wait: %w", err)
+		}
+		for _, c := range candidates {
+			if p.taken[c.id] || !fitsFilter(p.fits, spec.Filter, c.payload) {
+				continue
+			}
+			p.taken[c.id] = true
+			return c.id, c.payload, nil
+		}
+		if len(candidates) < workflowEventPage {
+			return "", nil, nil
+		}
+		last := candidates[len(candidates)-1]
+		afterAt, afterID = last.at, last.id
+	}
+}
+
+func fitsFilter(fits WaitFilter, filter, payload json.RawMessage) bool {
+	if len(filter) == 0 || string(filter) == jsonNull {
+		return true
+	}
+	return fits != nil && fits(filter, payload)
+}
+
+// workflowEventCandidatesSQL reads the events a wait of a run may take, oldest first, after a place. An event
+// counts from the creation of the run, not from its first claim (design.md section 8.3). Its sender must reach
+// the runs of jobs, which workflow runs are counted with, and the environment of the run.
+const workflowEventCandidatesSQL = `
+SELECT e.id::text, e.received_at, e.payload::text
+FROM events e
+WHERE e.project_id = $1::uuid AND e.event_key = $2 AND e.received_at >= $3
+  AND e.reaches_jobs AND (e.any_environment OR e.environment_id IS NOT DISTINCT FROM $4::uuid)
+  AND (e.received_at, e.id) > ($6::timestamptz, $7::uuid)
+  AND NOT EXISTS (
+	SELECT 1 FROM workflow_run_waits u WHERE u.project_id = $1::uuid AND u.run_id = $5::uuid AND u.matched_event_id = e.id)
+ORDER BY e.received_at, e.id
+LIMIT $8`
+
+// writeWorkflowOpening writes the journal rows, the waits and their timers, and renews the lease of the attempt.
+func (q *Queries) writeWorkflowOpening(ctx context.Context, p *workflowOpenPlan) error {
+	if err := q.insertWorkflowOpenRows(ctx, p); err != nil {
+		return err
+	}
+	if len(p.waits) > 0 {
+		if err := q.insertWorkflowWaits(ctx, p); err != nil {
+			return err
+		}
+	}
+	if _, err := q.db.Exec(ctx, `
+		UPDATE run_attempts SET saved_steps = true, heartbeat_at = now()
+		WHERE run_id = $1::uuid AND attempt_number = $2 AND claim_generation = $3 AND outcome IS NULL`,
+		p.open.RunID, p.open.Attempt, p.open.Claim); err != nil {
+		return fmt.Errorf("renew the lease of the call: %w", err)
+	}
+	return nil
+}
+
+func (q *Queries) insertWorkflowOpenRows(ctx context.Context, p *workflowOpenPlan) error {
+	n := len(p.journal)
+	keys, counters := make([]uuid.UUID, n), make([]int32, n)
+	branches, names, kinds, states := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	results, errs, children, decided := make([]*string, n), make([]*string, n), make([]*string, n), make([]*string, n)
+	for i, row := range p.journal {
+		keys[i], counters[i] = row.step.Key, int32(row.step.Counter) //nolint:gosec // Checked before the save.
+		branches[i], names[i], kinds[i], states[i] = row.step.Branch, row.step.Name, row.step.Type, row.state
+		results[i], errs[i] = jsonText(row.result), jsonText(row.errorJSON)
+		if row.child != "" {
+			children[i] = &row.child
+		}
+		if row.decidedBy != "" {
+			decided[i] = &row.decidedBy
+		}
+	}
+	if _, err := q.db.Exec(ctx, `
+		INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, attempt, saved_claim, started_at,
+			first_failed_at, result_size, child_run_id, branch, name, kind, state, decided_by, error, result)
+		SELECT $1::uuid, k.step_key, $2::uuid, k.counter, 1, $3, now(), CASE WHEN k.state = 'failed' THEN now() END,
+			COALESCE(octet_length(k.result), 0), k.child::uuid, k.branch, k.name, k.kind, k.state, k.decided_by,
+			k.error::json, k.result::json
+		FROM unnest($4::uuid[], $5::int[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[],
+			$12::text[], $13::text[]) AS k(step_key, counter, branch, name, kind, state, result, error, child, decided_by)
+		ORDER BY k.step_key
+		ON CONFLICT (run_id, step_key) DO NOTHING`,
+		p.open.RunID, p.projectID, p.open.Claim, keys, counters, branches, names, kinds, states, results, errs,
+		children, decided); err != nil {
+		return fmt.Errorf("save steps that wait: %w", err)
+	}
+	return nil
+}
+
+func (q *Queries) insertWorkflowWaits(ctx context.Context, p *workflowOpenPlan) error {
+	n := len(p.waits)
+	ids, labels, kinds, states := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	keys := make([]uuid.UUID, n)
+	eventKeys, filters, children, invokes, matched := make([]*string, n), make([]*string, n), make([]*string, n),
+		make([]*string, n), make([]*string, n)
+	dues := make([]*time.Time, n)
+	for i := range p.waits {
+		w := &p.waits[i]
+		ids[i], labels[i], kinds[i], states[i], keys[i] = w.id, w.label, w.kind, w.state, w.key
+		eventKeys[i], filters[i], children[i], invokes[i], matched[i] = w.eventKey, jsonText(w.filter), w.child,
+			jsonText(w.invoke), w.matched
+		dues[i] = w.due
+	}
+	// A wait that is met at its opening is written closed, so the event it took counts as used.
+	if _, err := q.db.Exec(ctx, `
+		WITH written AS (
+			INSERT INTO workflow_run_waits (id, run_id, step_key, label, project_id, environment_id, kind, state,
+				event_key, filter, due_at, child_run_id, invoke, matched_event_id, closed_at)
+			SELECT k.id::uuid, $1::uuid, k.step_key, k.label, $2::uuid, $3::uuid, k.kind, k.state, k.event_key,
+				k.filter::jsonb, k.due_at, k.child::uuid, k.invoke::json, k.matched::uuid,
+				CASE WHEN k.state <> 'open' THEN now() END
+			FROM unnest($4::text[], $5::uuid[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[],
+				$11::timestamptz[], $12::text[], $13::text[], $14::text[])
+				AS k(id, step_key, label, kind, state, event_key, filter, due_at, child, invoke, matched)
+			ORDER BY k.step_key, k.label
+			RETURNING id, kind, state, due_at, project_id, environment_id
+		)
+		`+timerInsert(`SELECT CASE WHEN w.kind = 'invoke' THEN 'workflow_invoke' ELSE 'workflow_wait' END, w.id::text,
+			w.project_id, w.environment_id, CASE WHEN w.kind = 'invoke' THEN now() ELSE w.due_at END
+		FROM written w WHERE w.state = 'open' AND (w.kind = 'invoke' OR w.due_at IS NOT NULL)`),
+		p.open.RunID, p.projectID, p.run.environmentID, ids, keys, labels, kinds, states, eventKeys, filters, dues,
+		children, invokes, matched); err != nil {
+		return fmt.Errorf("open waits: %w", err)
+	}
+	return nil
+}

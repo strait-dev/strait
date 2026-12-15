@@ -275,7 +275,7 @@ func runMoveEffects(lease string, intoRunning bool) string {
 	if intoRunning {
 		effects = append(effects, runAttemptOpenEffect(lease, "now()"))
 	}
-	effects = append(effects, runWaitCloseEffect, runStepAdvanceEffect)
+	effects = append(effects, runWaitCloseEffect, runStepAdvanceEffect, runWorkflowWaitEffect)
 	return "," + strings.Join(effects, ",")
 }
 

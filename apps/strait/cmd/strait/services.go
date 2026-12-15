@@ -32,6 +32,7 @@ import (
 	"strait/internal/deadletter"
 	"strait/internal/debug"
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/events"
 	"strait/internal/health"
 	"strait/internal/httputil"
@@ -54,6 +55,7 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workers"
+	"strait/internal/workflows"
 )
 
 const (
@@ -1166,7 +1168,8 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers).
+		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers,
+			workflows.NewWaitTimers(deps.timer.queries, eventfilter.Eval, slog.Default()), workflows.NewChildCancels(deps.timer.queries, slog.Default())).
 			OnWaitEnded(func(ctx context.Context, trigger *domain.EventTrigger) {
 				api.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
 			})),

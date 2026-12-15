@@ -47,6 +47,7 @@ var TenantSeeds = []TenantSeed{
 	{"events", `INSERT INTO events (project_id, source_id) VALUES ('{p}', '{source}')`},
 	{"event_subscriptions", `INSERT INTO event_subscriptions (source_id, target_type, target_id) VALUES ('{source}', 'job', '{job}')`},
 	{"run_waits", `INSERT INTO run_waits (id, event_key, project_id, source_type, expires_at) VALUES ('evt:{p}', '{p}', '{p}', 'job_run', now() + interval '1 hour')`},
+	{"workflow_run_waits", `INSERT INTO workflow_run_waits (run_id, step_key, project_id, environment_id, kind, due_at) VALUES ('{run}', uuidv7(), '{p}', '{env}', 'sleep', now())`},
 	{"log_drains", `INSERT INTO log_drains (project_id, name, endpoint_url) VALUES ('{p}', 'd', 'https://example.com')`},
 	{"log_drain_cursors", `INSERT INTO log_drain_cursors (project_id, drain_id) VALUES ('{p}', (SELECT id FROM log_drains WHERE project_id = '{p}'))`},
 	{"log_drain_feed", `INSERT INTO log_drain_feed (project_id, run_id) VALUES ('{p}', uuidv7())`},
