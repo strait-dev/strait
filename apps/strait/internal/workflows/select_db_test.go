@@ -122,14 +122,21 @@ func (s *selectDB) send(t *testing.T, key, payload string) {
 // due makes the timeout branch of the run's select due now, as the clock reaching it would.
 func (s *selectDB) due(t *testing.T, run string) {
 	t.Helper()
+	s.dueIn(t, run, store.WorkflowWaitOpen)
+}
+
+// dueIn makes the timer of the run's timeout branch due now while its wait is in state. A wait closed by the save
+// of the winner keeps its timer, so the clock still reaches it later.
+func (s *selectDB) dueIn(t *testing.T, run, state string) {
+	t.Helper()
 	tag, err := s.pool.Exec(t.Context(), `
 		WITH w AS (
 			UPDATE workflow_run_waits SET due_at = now() - interval '1 second'
-			WHERE run_id = $1 AND label = $2 AND state = 'open'
+			WHERE run_id = $1 AND label = $2 AND state = $3
 			RETURNING id
 		)
 		UPDATE timers SET fire_at = now() - interval '1 second'
-		WHERE kind = 'workflow_wait' AND subject_id IN (SELECT id::text FROM w)`, run, labelTimeout)
+		WHERE kind = 'workflow_wait' AND subject_id IN (SELECT id::text FROM w)`, run, labelTimeout, state)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), tag.RowsAffected(), "the timeout branch has one timer")
 }

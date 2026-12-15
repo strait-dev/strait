@@ -300,10 +300,14 @@ func TestWaitCrash(t *testing.T) {
 		saved := s.decision(t, run)
 		require.Equal(t, labelApproved, saved.DecidedBy, "the dead engine saved the winner")
 
+		// The save of the winner closed the loser's wait in its own transaction (specs/workflowselect rule 3,
+		// WorkflowWaitBrokenOpenLosers), so the dead engine left no open wait; the timer of the closed wait is
+		// still there and fires after the restart.
+		assert.Equal(t, store.WorkflowWaitCanceled, s.waitStates(t, run)[labelTimeout], "the loser closed with the winner")
 		calls.rec, err = wftrace.Resume(trace, wftrace.Vars{})
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, calls.rec.Close()) }()
-		s.due(t, run)
+		s.dueIn(t, run, store.WorkflowWaitCanceled)
 		s.fire(t)
 		assert.Equal(t, saved, s.decision(t, run), "the timeout that fires after the restart changes nothing")
 		require.NoError(t, calls.rec.See())
