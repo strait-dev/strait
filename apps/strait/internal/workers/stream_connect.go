@@ -147,9 +147,12 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// The row is written before anything else is done for this worker id: a
 	// refusal means the id belongs to a live worker of another environment, or to
 	// one whose open tasks are in another environment.
+	// Workflows are registered before the worker has its entry, so a gateway never routes a call
+	// to it on a registration that is not stored. A refused workflow does not refuse the stream.
+	served := s.registerWorkerWorkflows(ctx, apiKey, reg)
 	err = s.registry.writeRow(func() error {
 		defer s.registry.takeTurn(projectID, reg.GetWorkerId())()
-		registered, err = s.registerWorkerStream(ctx, apiKey, projectID, reg, token, connection)
+		registered, err = s.registerWorkerStream(ctx, apiKey, projectID, reg, token, connection, served)
 		if err != nil {
 			return err
 		}
@@ -200,7 +203,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 
 	// The send loop has not started, so these come before every assignment.
 	sendWorkerRegistrationAck(stream, reg.GetWorkerId())
-	s.sendConnected(stream, issued, upgradeNotice)
+	s.sendConnected(stream, issued, upgradeNotice, served.answer)
 	s.stopClosedCalls(stream, registered.worker, closed)
 
 	// Clean up on any exit path. Pass the per-registration token so a stale
@@ -299,6 +302,7 @@ func (s *workerService) registerWorkerStream(
 	reg *workerv1.WorkerRegistration,
 	token *streamToken,
 	connection workerConnection,
+	served workerWorkflows,
 ) (registeredWorkerStream, error) {
 	queued := sendQueueSize
 	if s.delivery != nil {
@@ -306,6 +310,7 @@ func (s *workerService) registerWorkerStream(
 	}
 	sendCh := make(chan *workerv1.ServerMessage, queued)
 	cw := newConnectedWorkerFromRegistration(reg, apiKey, projectID, sendCh)
+	cw.CodeVersion, cw.Workflows = served.codeVersion, served.served
 	cw.token = token
 	cw.live = newStreamLiveness(connection.reservationID, cw.Status, time.Now())
 	cw.live.renewedAt = connection.reservedAt
@@ -353,11 +358,15 @@ func sendWorkerRegistrationAck(stream workerv1.WorkerService_StreamTasksServer, 
 	})
 }
 
-func (s *workerService) sendConnected(stream workerv1.WorkerService_StreamTasksServer, token *workerv1.ConnectionToken, upgradeNotice string) {
+func (s *workerService) sendConnected(
+	stream workerv1.WorkerService_StreamTasksServer, token *workerv1.ConnectionToken, upgradeNotice string,
+	workflows []*workerv1.WorkflowRegistered,
+) {
 	_ = stream.Send(&workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Connected{Connected: &workerv1.Connected{
 		ProtocolVersion: s.protocolReleases().Newest().String(),
 		ConnectionToken: token,
 		UpgradeNotice:   upgradeNotice,
+		Workflows:       workflows,
 	}}})
 }
 

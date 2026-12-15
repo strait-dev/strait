@@ -52,14 +52,15 @@ func (p VersionGonePolicy) Valid() bool { return slices.Contains(versionGonePoli
 // Workflow is a code-first workflow. Registrations make it; a person only sets the fields of
 // WorkflowSettings.
 type Workflow struct {
+	WorkflowSettings
+
 	ID            string
 	ProjectID     string
 	EnvironmentID string
 	Slug          string
-	WorkflowSettings
-	ArchivedAt *time.Time
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ArchivedAt    *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 	// Current is the version new runs start on.
 	Current WorkflowVersion
 }
@@ -154,7 +155,7 @@ const stepKeyDomain = "strait.workflow.step-key.v1"
 // counter. Each part has its length in front, so no two steps share an input. On the wire it is 32 hex
 // digits with no hyphens; as a uuid it is only a 16 byte value, with no version.
 func StepKey(branch, name string, counter int) uuid.UUID {
-	hashed := make([]byte, 0, len(stepKeyDomain)+len(branch)+len(name)+64) //nolint:mnd // Room for the lengths and the counter.
+	hashed := make([]byte, 0, len(stepKeyDomain)+len(branch)+len(name)+64) // Room for the lengths and the counter.
 	for _, part := range [...]string{stepKeyDomain, branch, name, strconv.Itoa(counter)} {
 		hashed = binary.BigEndian.AppendUint64(hashed, uint64(len(part)))
 		hashed = append(hashed, part...)

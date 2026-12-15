@@ -15,7 +15,7 @@ import (
 
 // workflowSecretPurpose keeps the key of these secrets apart from every other use of the application key.
 // The project is part of it, so a value copied to another project does not open there.
-const workflowSecretPurpose = "strait:v1:workflow-endpoint-signing-secret:"
+const workflowSecretPurpose = "strait:v1:workflow-endpoint-signing-secret:" //nolint:gosec // A key derivation label, not a credential.
 
 func workflowSecretKey(applicationKey, projectID string) ([]byte, error) {
 	if applicationKey == "" {
@@ -28,8 +28,9 @@ func workflowSecretKey(applicationKey, projectID string) ([]byte, error) {
 	return key, nil
 }
 
-func (q *Queries) encryptWorkflowSecret(projectID string, secret crypto.Secret) (string, error) {
-	key, err := workflowSecretKey(q.secretEncryptionKey, projectID)
+// encryptWorkflowSecret and decryptWorkflowSecret touch no row: the project only names the key.
+func encryptWorkflowSecret(applicationKey, projectID string, secret crypto.Secret) (string, error) {
+	key, err := workflowSecretKey(applicationKey, projectID)
 	if err != nil {
 		return "", err
 	}
@@ -38,9 +39,9 @@ func (q *Queries) encryptWorkflowSecret(projectID string, secret crypto.Secret) 
 	return encryptSecret(string(plain), key)
 }
 
-func (q *Queries) decryptWorkflowSecret(projectID, stored string) (crypto.Secret, error) {
+func decryptWorkflowSecret(applicationKeys []string, projectID, stored string) (crypto.Secret, error) {
 	lastErr := errors.New("secret encryption key is not configured")
-	for _, applicationKey := range q.secretEncryptionKeyCandidates() {
+	for _, applicationKey := range applicationKeys {
 		key, err := workflowSecretKey(applicationKey, projectID)
 		if err != nil {
 			return crypto.Secret{}, err
@@ -83,11 +84,11 @@ func (q *Queries) OpenWorkflowEndpoint(ctx context.Context, scope TenantScope, e
 	if err != nil {
 		return WorkflowSigningSecrets{}, fmt.Errorf("open workflow endpoint: %w", err)
 	}
-	if secrets.Current, err = q.decryptWorkflowSecret(projectID, current); err != nil {
+	if secrets.Current, err = decryptWorkflowSecret(q.secretEncryptionKeyCandidates(), projectID, current); err != nil {
 		return WorkflowSigningSecrets{}, err
 	}
 	if previous != "" {
-		if secrets.Previous, err = q.decryptWorkflowSecret(projectID, previous); err != nil {
+		if secrets.Previous, err = decryptWorkflowSecret(q.secretEncryptionKeyCandidates(), projectID, previous); err != nil {
 			return WorkflowSigningSecrets{}, err
 		}
 	}

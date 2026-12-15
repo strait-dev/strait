@@ -27,6 +27,7 @@ var schemaEnvironment = map[string]string{
 	"api_keys": "caller's", "approval_routes": "caller's", "deployment_versions": "caller's", "events": "caller's", "jobs": "caller's", "log_drains": "caller's",
 	"notification_channels": "caller's", "secrets": "caller's", "webhook_subscriptions": "caller's",
 	"workers": "caller's", "pipelines": "caller's",
+	"workflow_endpoints": "caller's", "workflow_events": "caller's", "workflows": "caller's",
 
 	"batch_buffer": "job's", "batch_operations": "job's", "canary_deployments": "job's", "debounce_pending": "job's",
 	"enqueue_outbox": "job's", "enqueue_outbox_history": "job's", "job_memory": "job's", "job_slos": "job's",
@@ -42,6 +43,7 @@ var schemaEnvironment = map[string]string{
 	"notification_deliveries": "parent's", "record_entries": "parent's", "pipeline_dead_letters": "parent's",
 	"pipeline_simulations": "parent's",
 	"pipeline_versions":    "parent's",
+	"workflow_versions":    "parent's",
 }
 
 // schemaProjectLevel is the tables whose rows belong to the whole project.
@@ -50,7 +52,7 @@ var schemaProjectLevel = []string{
 	"environments", "event_sources", "idempotency_keys", "job_groups", "oidc_claim_mappings",
 	"project_member_roles", "project_rate_limits", "project_roles", "project_settings", "project_tombstones",
 	"record_checkpoints", "record_heads", "record_legal_holds", "resource_policies", "tag_policies",
-	"usage_daily", "usage_leases", "pipeline_policies", "pipeline_undo_waits",
+	"usage_daily", "usage_leases", "pipeline_policies", "pipeline_undo_waits", "workflow_event_totals",
 }
 
 // schemaProjectOptional is the tables where a row may name no project.

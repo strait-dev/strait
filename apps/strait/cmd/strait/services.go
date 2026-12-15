@@ -54,6 +54,7 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workers"
+	"strait/internal/workflows"
 )
 
 const (
@@ -640,6 +641,7 @@ type apiServerDeps struct {
 	redisClient        *redis.Client
 	encryptor          api.Encryptor
 	approvals          api.ApprovalService
+	workflows          *workflows.Service
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	usage              *usageRuntime
@@ -737,6 +739,7 @@ func startAPIServer(deps apiServerDeps) {
 		BudgetService:        budgetServiceFor(cfg, queries),
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		Approvals:            deps.approvals,
+		Workflows:            deps.workflows,
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
@@ -1184,6 +1187,19 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	slog.Info("shutting down scheduler")
 	sched.Stop() //nolint:contextcheck // shutdown runs after ctx is cancelled
 	return nil
+}
+
+// newWorkflows builds the code-first workflows service on queries. An endpoint address passes the
+// outbound guard of the deployment at registration, as at every call.
+func newWorkflows(queries *store.Queries, cfg *config.Config) (*workflows.Service, error) {
+	service, err := workflows.New(workflows.Config{
+		Store:    queries,
+		CheckURL: httputil.AllowPrivate(cfg.AllowPrivateEndpoints).Validate,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("workflows: %w", err)
+	}
+	return service, nil
 }
 
 // newApprovals builds the approvals module on queries. An answer and an expiry move the

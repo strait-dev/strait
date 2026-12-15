@@ -290,6 +290,13 @@ var purgeSteps = []purgeStep{
 	purgeOwned("approval_settings"),
 	purgeRuns,
 	purgeBigValues,
+	// A workflow run names its version by id only, so the versions go once the runs are gone.
+	purgeOwned("workflow_run_steps"),
+	purgeOwned("workflow_events"),
+	purgeOwned("workflow_event_totals"),
+	purgeOwned("workflow_versions"),
+	purgeOwned("workflows"),
+	purgeOwned("workflow_endpoints"),
 
 	purgeRows("pipeline_step_decisions", purgeOfPipelineRun),
 	purgeRows("compensation_runs", purgeOfPipelineRun),

@@ -142,11 +142,30 @@ func (q *Queries) GetRegisteredWorkflows(ctx context.Context, scope TenantScope,
 	if err != nil {
 		return nil, false, err
 	}
-	out = &WorkflowsRegistered{Workflows: make([]RegisteredWorkflow, len(reg.Workflows))}
-	complete = true
-	for i, w := range reg.Workflows {
+	out, complete = matchStoredRegistrations(reg, stored)
+	if !complete || reg.URL == "" {
+		return out, complete, nil
+	}
+	endpoint, err := q.getWorkflowEndpoint(ctx, projectID, environmentID, reg.URL, "")
+	if err != nil {
+		return nil, false, err
+	}
+	signs, err := hasWorkflowSecret(q.secretEncryptionKeyCandidates(), projectID, endpoint, reg.SigningSecret)
+	if err != nil {
+		return nil, false, err
+	}
+	out.EndpointID = endpoint.id
+	return out, signs, nil
+}
+
+// matchStoredRegistrations fills what is known of each workflow of reg. complete reports that every
+// one is registered with its definition, where the registration would leave it.
+func matchStoredRegistrations(reg *WorkflowRegistration, stored []storedRegistration) (*WorkflowsRegistered, bool) {
+	out := &WorkflowsRegistered{Workflows: make([]RegisteredWorkflow, len(reg.Workflows))}
+	complete := true
+	for i := range reg.Workflows {
+		w, s := &reg.Workflows[i], &stored[i]
 		out.Workflows[i].Slug = w.Slug
-		s := stored[i]
 		if s.versionID == "" || [32]byte(s.hash) != w.Hash {
 			complete = false
 			continue
@@ -158,31 +177,18 @@ func (q *Queries) GetRegisteredWorkflows(ctx context.Context, scope TenantScope,
 			complete = false
 		}
 	}
-	if !complete || reg.URL == "" {
-		return out, complete, nil
-	}
-	endpoint, err := q.getWorkflowEndpoint(ctx, projectID, environmentID, reg.URL, "")
-	if err != nil {
-		return nil, false, err
-	}
-	signs, err := q.hasWorkflowSecret(projectID, endpoint, reg.SigningSecret)
-	if err != nil {
-		return nil, false, err
-	}
-	out.EndpointID = endpoint.id
-	return out, signs, nil
+	return out, complete
 }
 
 // storedRegistration is what the database has for one workflow of a registration. The ids are empty for
 // what does not exist.
 type storedRegistration struct {
-	workflowID, currentID   string
-	archived                bool
-	versionID               string
-	hash                    []byte
-	mode, currentMode       domain.ExecutionMode
-	url, currentURL, queue  string
-	workflowCreated, locked bool
+	workflowID, currentID  string
+	archived               bool
+	versionID              string
+	hash                   []byte
+	mode, currentMode      domain.ExecutionMode
+	url, currentURL, queue string
 }
 
 // moves reports whether the registration changes where the known version runs.
@@ -255,17 +261,8 @@ func (q *Queries) registerWorkflowsTx(ctx context.Context, projectID, environmen
 	if err != nil {
 		return nil, err
 	}
-	for i, w := range reg.Workflows {
-		s := &stored[i]
-		if s.workflowID == "" {
-			return nil, &WorkflowRefusedError{Slug: w.Slug, Err: ErrWorkflowNotFound}
-		}
-		if s.versionID != "" && [32]byte(s.hash) != w.Hash {
-			return nil, &WorkflowRefusedError{Slug: w.Slug, Err: ErrCodeVersionConflict}
-		}
-		if !reg.MayChangeTargets && s.changesAddress(reg) {
-			return nil, &WorkflowRefusedError{Slug: w.Slug, Err: ErrWorkflowTargetLocked}
-		}
+	if err := refuseStoredRegistrations(reg, stored); err != nil {
+		return nil, err
 	}
 
 	out := &WorkflowsRegistered{Workflows: make([]RegisteredWorkflow, len(reg.Workflows))}
@@ -281,6 +278,24 @@ func (q *Queries) registerWorkflowsTx(ctx context.Context, projectID, environmen
 		return nil, err
 	}
 	return out, q.setCurrentWorkflowVersions(ctx, projectID, out)
+}
+
+// refuseStoredRegistrations returns the refusal of the first workflow of reg that the stored rows do not
+// allow: a workflow no lock created, another definition under a known code version, or a change of address
+// by a caller that may not make one.
+func refuseStoredRegistrations(reg *WorkflowRegistration, stored []storedRegistration) error {
+	for i := range reg.Workflows {
+		w, s := &reg.Workflows[i], &stored[i]
+		switch {
+		case s.workflowID == "":
+			return &WorkflowRefusedError{Slug: w.Slug, Err: ErrWorkflowNotFound}
+		case s.versionID != "" && [32]byte(s.hash) != w.Hash:
+			return &WorkflowRefusedError{Slug: w.Slug, Err: ErrCodeVersionConflict}
+		case !reg.MayChangeTargets && s.changesAddress(reg):
+			return &WorkflowRefusedError{Slug: w.Slug, Err: ErrWorkflowTargetLocked}
+		}
+	}
+	return nil
 }
 
 // lockWorkflowsForRegistration creates the workflows that are missing and locks them all, in the order of
@@ -336,7 +351,7 @@ func (q *Queries) getWorkflowEndpoint(ctx context.Context, projectID, environmen
 // hasWorkflowSecret reports whether the endpoint needs no new secret for a registration that named this
 // one. The previous secret counts however long ago the rotation was: an instance of an old build must not
 // rotate it back.
-func (q *Queries) hasWorkflowSecret(projectID string, e workflowEndpointRow, named crypto.Secret) (bool, error) {
+func hasWorkflowSecret(applicationKeys []string, projectID string, e workflowEndpointRow, named crypto.Secret) (bool, error) {
 	if e.id == "" {
 		return false, nil
 	}
@@ -349,7 +364,7 @@ func (q *Queries) hasWorkflowSecret(projectID string, e workflowEndpointRow, nam
 		if stored == "" {
 			continue
 		}
-		secret, err := q.decryptWorkflowSecret(projectID, stored)
+		secret, err := decryptWorkflowSecret(applicationKeys, projectID, stored)
 		if err != nil {
 			return false, err
 		}
@@ -371,7 +386,7 @@ func (q *Queries) registerWorkflowEndpoint(ctx context.Context, projectID, envir
 	if secret.Len() == 0 {
 		return errors.New("register workflow endpoint: no signing secret")
 	}
-	encrypted, err := q.encryptWorkflowSecret(projectID, secret)
+	encrypted, err := encryptWorkflowSecret(q.secretEncryptionKey, projectID, secret)
 	if err != nil {
 		return err
 	}
@@ -391,7 +406,7 @@ func (q *Queries) registerWorkflowEndpoint(ctx context.Context, projectID, envir
 		return err
 	}
 	out.EndpointID = endpoint.id
-	signs, err := q.hasWorkflowSecret(projectID, endpoint, reg.SigningSecret)
+	signs, err := hasWorkflowSecret(q.secretEncryptionKeyCandidates(), projectID, endpoint, reg.SigningSecret)
 	if err != nil || signs {
 		return err
 	}
@@ -412,7 +427,7 @@ func (q *Queries) registerWorkflowEndpoint(ctx context.Context, projectID, envir
 // registeredQueue is the queue a version of the registration takes calls on, when it has none yet.
 func (r *WorkflowRegistration) registeredQueue() string {
 	if r.URL != "" || len(r.Queues) == 0 {
-		return defaultQueueName
+		return defaultJobQueueName
 	}
 	return r.Queues[0]
 }
@@ -421,12 +436,12 @@ func (r *WorkflowRegistration) registeredQueue() string {
 func (q *Queries) insertWorkflowVersions(ctx context.Context, projectID, environmentID string, reg *WorkflowRegistration, stored []storedRegistration, out *WorkflowsRegistered) error {
 	var fresh workflowVersionColumns
 	byWorkflow := make(map[string]int, len(stored))
-	for i, w := range reg.Workflows {
-		s := &stored[i]
+	for i := range reg.Workflows {
+		w, s := &reg.Workflows[i], &stored[i]
 		byWorkflow[s.workflowID] = i
 		out.Workflows[i] = RegisteredWorkflow{Slug: w.Slug, WorkflowID: s.workflowID, VersionID: s.versionID}
 		if s.versionID == "" {
-			fresh.add(s.workflowID, &w)
+			fresh.add(s.workflowID, w)
 			out.Workflows[i].Created, out.Workflows[i].Activated = true, true
 		} else {
 			out.Workflows[i].Moved = s.moves(reg)

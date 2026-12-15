@@ -13,13 +13,17 @@ import (
 )
 
 func TestStepKey(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../protocol/workflow/v1/testdata/vectors/step-keys.json")
 	require.NoError(t, err)
 	var vectors struct {
 		Keys []struct {
-			Name, Branch, Step, Key string
-			Counter                 int
-		}
+			Name    string `json:"name"`
+			Branch  string `json:"branch"`
+			Step    string `json:"step"`
+			Key     string `json:"key"`
+			Counter int    `json:"counter"`
+		} `json:"keys"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &vectors))
 	require.NotEmpty(t, vectors.Keys)
@@ -30,11 +34,12 @@ func TestStepKey(t *testing.T) {
 }
 
 func TestStepTypesAreTheOnesOfTheProtocol(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("../../protocol/workflow/v1/schemas/definitions.json")
 	require.NoError(t, err)
 	var definitions struct {
 		Defs map[string]struct {
-			Description string
+			Description string `json:"description"`
 		} `json:"$defs"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &definitions))

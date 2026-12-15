@@ -23,6 +23,8 @@ func TestSchemaNames(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("DB-058 no table or column name uses a word the glossary avoids", func(t *testing.T) {
+		// Workflow is not avoided: since the old graphs became pipelines, it names the code-first
+		// workflows only.
 		rows, err := testDB.Pool.Query(ctx, `
 			WITH names AS (
 				SELECT c.relname AS name, c.relname AS word
@@ -37,7 +39,7 @@ func TestSchemaNames(t *testing.T) {
 				  AND NOT c.relispartition
 			)
 			SELECT name FROM names
-			WHERE word ~ 'job_run|execut|workflow|quota'
+			WHERE word ~ 'job_run|execut|quota'
 			ORDER BY name COLLATE "C"`)
 		require.NoError(t, err)
 		defer rows.Close()

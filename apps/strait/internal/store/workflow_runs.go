@@ -1,0 +1,272 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+
+	"strait/internal/dbscan"
+	"strait/internal/domain"
+)
+
+// TriggerKeyWorkflow scopes a trigger key to a code-first workflow.
+const TriggerKeyWorkflow TriggerKeyKind = "workflow"
+
+// ErrWorkflowDisabled means the workflow takes no new run: it is disabled or archived.
+var ErrWorkflowDisabled = errors.New("workflow is disabled")
+
+// WorkflowTrigger is a run of a workflow to create.
+type WorkflowTrigger struct {
+	// WorkflowID or Slug names the workflow. An id is looked up in every environment the scope
+	// reaches, a slug in the environment of the scope only, as a registration writes it.
+	WorkflowID, Slug string
+	Payload          json.RawMessage
+	IdempotencyKey   string
+	Priority         int
+	ConcurrencyKey   string
+	TriggeredBy      string
+	CreatedBy        string
+	// StartWithin is the start window: a run that has not started by then ends expired with no
+	// call. Zero means none.
+	StartWithin time.Duration
+	// CheckInput, when set, checks the payload against the input schema of the version the run is
+	// pinned to, before anything is written. schema is nil when the version has none.
+	CheckInput func(schema json.RawMessage) error
+}
+
+// WorkflowRunCreated runs in the transaction that creates a run, after its row is written, so
+// what it writes commits with the run or not at all. It is where the ready event is sent.
+type WorkflowRunCreated func(ctx context.Context, tx DBTX, run *domain.WorkflowRun) error
+
+// TriggerWorkflow creates a run of a workflow, pinned to its current version, with its
+// run.created event and its deadline timer. A repeated idempotency key returns the run the key
+// holds, and fresh is false: nothing is written then.
+//
+// The project, the workflow, the key and the run are locked and written in that order, the order
+// of every run insert.
+func (q *Queries) TriggerWorkflow(ctx context.Context, scope TenantScope, in *WorkflowTrigger, created WorkflowRunCreated) (run *domain.WorkflowRun, fresh bool, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.TriggerWorkflow")
+	defer span.End()
+
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, false, fmt.Errorf("trigger workflow: %w", err)
+	}
+	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
+		run, fresh, err = tq.triggerWorkflowTx(ctx, projectID, environmentID, in, created)
+		return err
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("trigger workflow: %w", err)
+	}
+	return run, fresh, nil
+}
+
+// triggerWorkflowTx is the transaction of TriggerWorkflow, on queries its caller bound.
+func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentID string, in *WorkflowTrigger, created WorkflowRunCreated) (*domain.WorkflowRun, bool, error) {
+	target, err := q.lockWorkflowForTrigger(ctx, projectID, environmentID, in)
+	if err != nil {
+		return nil, false, err
+	}
+	if in.CheckInput != nil {
+		if err := in.CheckInput(target.inputSchema); err != nil {
+			return nil, false, err
+		}
+	}
+	run := target.newRun(projectID, in)
+	if in.IdempotencyKey != "" {
+		holder, err := claimWorkflowTriggerKey(ctx, q.db, projectID, target.workflowID, in.IdempotencyKey, run.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		if holder != "" {
+			run, err := q.getWorkflowRun(ctx, projectID, "", holder)
+			return run, false, err
+		}
+	}
+	if err := insertWorkflowRun(ctx, q.db, run, in.StartWithin, target.runTimeout); err != nil {
+		return nil, false, err
+	}
+	if created != nil {
+		if err := created(ctx, q.db, run); err != nil {
+			return nil, false, err
+		}
+	}
+	return run, true, nil
+}
+
+// workflowForTrigger is what a trigger reads of a workflow and its current version.
+type workflowForTrigger struct {
+	workflowID, environmentID string
+	versionID, codeVersion    string
+	maxAttempts               int
+	runTimeout                time.Duration
+	mode                      domain.ExecutionMode
+	queue                     string
+	inputSchema               json.RawMessage
+}
+
+func (t *workflowForTrigger) newRun(projectID string, in *WorkflowTrigger) *domain.WorkflowRun {
+	return &domain.WorkflowRun{
+		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: projectID, EnvironmentID: t.environmentID, WorkflowID: t.workflowID,
+		VersionID: t.versionID, CodeVersion: t.codeVersion, State: domain.RunStateQueued, Attempt: 1,
+		MaxAttempts: t.maxAttempts, DispatchMode: t.mode, QueueName: t.queue, Priority: in.Priority,
+		ConcurrencyKey: in.ConcurrencyKey, IdempotencyKey: in.IdempotencyKey, Payload: in.Payload,
+		TriggeredBy: in.TriggeredBy, CreatedBy: in.CreatedBy,
+	}
+}
+
+// lockWorkflowForTrigger reads the workflow of a trigger with its current version, and holds the
+// workflow and its project against a delete until the transaction ends.
+func (q *Queries) lockWorkflowForTrigger(ctx context.Context, projectID, environmentID string, in *WorkflowTrigger) (workflowForTrigger, error) {
+	args := sqlArgs{projectID}
+	var match string
+	switch {
+	case in.WorkflowID != "":
+		if _, err := uuid.Parse(in.WorkflowID); err != nil {
+			return workflowForTrigger{}, ErrWorkflowNotFound
+		}
+		match = "w.id = " + args.add(in.WorkflowID) + inEnvironment(&args, "w.environment_id", environmentID)
+	case in.Slug != "":
+		match = "w.slug = " + args.add(in.Slug) + " AND " + exactEnvironment(&args, "w.environment_id", environmentID)
+	default:
+		return workflowForTrigger{}, ErrWorkflowNotFound
+	}
+	var t workflowForTrigger
+	var enabled, archived bool
+	var runTimeoutMS int64
+	var inputSchema *string
+	err := q.db.QueryRow(ctx, `
+		WITH run_project AS MATERIALIZED (
+			SELECT deleted_at FROM projects WHERE id = $1::uuid FOR KEY SHARE
+		)
+		SELECT w.id::text, COALESCE(w.environment_id::text, ''), w.enabled, w.archived_at IS NOT NULL,
+			COALESCE(v.id::text, ''), COALESCE(v.code_version, ''), COALESCE(v.max_attempts, 0), COALESCE(v.run_timeout_ms, 0),
+			COALESCE(v.dispatch_mode, ''), COALESCE(v.queue_name, ''), v.input_schema::text
+		FROM workflows w
+		LEFT JOIN workflow_versions v ON v.workflow_id = w.id AND v.id = w.current_version_id
+		WHERE w.project_id = $1::uuid AND `+match+` AND `+runProjectLive+`
+		FOR KEY SHARE OF w`, args...,
+	).Scan(&t.workflowID, &t.environmentID, &enabled, &archived, &t.versionID, &t.codeVersion, &t.maxAttempts, &runTimeoutMS,
+		&t.mode, &t.queue, &inputSchema)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workflowForTrigger{}, ErrWorkflowNotFound
+	}
+	if err != nil {
+		return workflowForTrigger{}, fmt.Errorf("read workflow: %w", err)
+	}
+	if !enabled || archived {
+		return workflowForTrigger{}, ErrWorkflowDisabled
+	}
+	if t.versionID == "" {
+		return workflowForTrigger{}, ErrWorkflowNotFound
+	}
+	t.runTimeout = time.Duration(runTimeoutMS) * time.Millisecond
+	if inputSchema != nil {
+		t.inputSchema = json.RawMessage(*inputSchema)
+	}
+	return t, nil
+}
+
+// claimWorkflowTriggerKey is ClaimTriggerKey for a workflow: it gives the key to runID, or
+// returns the run that holds it.
+func claimWorkflowTriggerKey(ctx context.Context, db DBTX, projectID, workflowID, key, runID string) (holder string, err error) {
+	var rowID string
+	err = db.QueryRow(ctx, triggerKeyClaimSQL("workflows", "d.environment_id"),
+		projectID, string(TriggerKeyWorkflow), workflowID, key, runID, TriggerKeyTTL.Microseconds(),
+	).Scan(&rowID, &holder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrWorkflowNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("claim trigger key: %w", err)
+	}
+	if holder == runID {
+		return "", nil
+	}
+	// A new statement, so it sees the holder as committed while the claim waited for the row.
+	tag, err := db.Exec(ctx, triggerKeyTakeOverSQL, rowID, runID, TriggerKeyTTL.Microseconds())
+	if err != nil {
+		return "", fmt.Errorf("claim trigger key: take over: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return "", nil
+	}
+	return holder, nil
+}
+
+// insertWorkflowRunSQL creates a queued workflow run with the run.created event and the deadline
+// timer that every run insert writes.
+var insertWorkflowRunSQL = `
+WITH moved AS (
+	INSERT INTO runs (id, project_id, environment_id, kind, definition_id, version_id, state, attempt, max_attempts,
+		queue_name, priority, concurrency_key, dispatch_mode, payload, triggered_by, created_by, idempotency_key,
+		queued_at, expires_at, deadline_at)
+	VALUES ($1::uuid, $2::uuid, $3::uuid, 'workflow', $4::uuid, $5::uuid, 'queued', 1, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14,
+		now(), now() + NULLIF($15::bigint, 0) * interval '1 microsecond', now() + NULLIF($16::bigint, 0) * interval '1 microsecond')
+	RETURNING ` + runInsertMoved + `, expires_at
+),` + runCreatedOutboxEffect + `,
+` + runTimerEffect() + `
+SELECT m.created_at, m.expires_at, m.deadline_at FROM moved m`
+
+func insertWorkflowRun(ctx context.Context, db DBTX, run *domain.WorkflowRun, startWithin, runTimeout time.Duration) error {
+	err := db.QueryRow(ctx, insertWorkflowRunSQL,
+		run.ID, run.ProjectID, nilIfEmptyString(run.EnvironmentID), run.WorkflowID, run.VersionID, run.MaxAttempts, run.QueueName,
+		run.Priority, nilIfEmptyString(run.ConcurrencyKey), string(run.DispatchMode), dbscan.NilIfEmptyRawMessage(run.Payload),
+		run.TriggeredBy, nilIfEmptyString(run.CreatedBy), nilIfEmptyString(run.IdempotencyKey),
+		startWithin.Microseconds(), runTimeout.Microseconds(),
+	).Scan(&run.CreatedAt, &run.ExpiresAt, &run.DeadlineAt)
+	if err != nil {
+		return fmt.Errorf("create workflow run: %w", err)
+	}
+	return nil
+}
+
+// GetWorkflowRun returns one workflow run of the scope, or ErrRunNotFound.
+func (q *Queries) GetWorkflowRun(ctx context.Context, scope TenantScope, runID string) (*domain.WorkflowRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetWorkflowRun")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow run: %w", err)
+	}
+	if _, err := uuid.Parse(runID); err != nil {
+		return nil, ErrRunNotFound
+	}
+	return q.getWorkflowRun(ctx, projectID, environmentID, runID)
+}
+
+func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, runID string) (*domain.WorkflowRun, error) {
+	args := sqlArgs{runID, projectID}
+	var run domain.WorkflowRun
+	var payload []byte
+	err := q.db.QueryRow(ctx, `
+		SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), r.definition_id::text, r.version_id::text,
+			v.code_version, r.state, r.attempt, r.max_attempts, r.dispatch_mode, r.queue_name, r.priority,
+			COALESCE(r.concurrency_key, ''), COALESCE(r.idempotency_key, ''), r.payload, r.triggered_by, COALESCE(r.created_by, ''),
+			r.expires_at, r.deadline_at, r.created_at
+		FROM runs r
+		JOIN workflow_versions v ON v.id = r.version_id AND v.project_id = r.project_id
+		WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow' AND `+liveProject("$2")+
+		inEnvironment(&args, "r.environment_id", environmentID), args...,
+	).Scan(&run.ID, &run.ProjectID, &run.EnvironmentID, &run.WorkflowID, &run.VersionID, &run.CodeVersion, &run.State,
+		&run.Attempt, &run.MaxAttempts, &run.DispatchMode, &run.QueueName, &run.Priority, &run.ConcurrencyKey,
+		&run.IdempotencyKey, &payload, &run.TriggeredBy, &run.CreatedBy, &run.ExpiresAt, &run.DeadlineAt, &run.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrRunNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get workflow run: %w", err)
+	}
+	if payload != nil {
+		run.Payload = payload
+	}
+	return &run, nil
+}
