@@ -370,7 +370,7 @@ func TestTheCoverageCheckKeepsThePlanPrivate(t *testing.T) {
 		assert.NotContains(t, jobs["golangci"], "strait-v2-plan")
 		assert.Contains(t, jobs["build"], "go run ./cmd/coveragecheck -redact ")
 		assert.NotContains(t, jobs["build"], "setup-js")
-		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "V2_PLAN_TOKEN: ${{ secrets.V2_PLAN_TOKEN }} # coveragecheck\n")
+		assert.Contains(t, repoFile(t, ".github/workflows/ci.yml"), "V2_PLAN_TOKEN: ${{ github.event_name != 'pull_request' && secrets.V2_PLAN_TOKEN || '' }} # coveragecheck\n")
 	})
 
 	var workflow struct {

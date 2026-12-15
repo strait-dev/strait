@@ -21,12 +21,17 @@ The Strait CLI is a single Go binary covering job management, workflow orchestra
     ```
   </Tab>
   <Tab title="Binary Download">
-    Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/strait-dev/cli/releases).
+    Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/strait-dev/cli/releases). Verify the tarball against the release's `checksums.txt` before running it.
 
     ```bash
-    # Example: Linux amd64
-    curl -LO https://github.com/strait-dev/cli/releases/latest/download/strait_linux_amd64.tar.gz
-    tar xzf strait_linux_amd64.tar.gz
+    # Example: Linux amd64, v0.1.0
+    VERSION=0.1.0
+    ASSET="strait_${VERSION}_linux_amd64.tar.gz"
+    BASE="https://github.com/strait-dev/cli/releases/download/v${VERSION}"
+    curl -fsSLO "${BASE}/${ASSET}"
+    curl -fsSLO "${BASE}/checksums.txt"
+    grep "  ${ASSET}$" checksums.txt | sha256sum -c -
+    tar xzf "${ASSET}"
     sudo mv strait /usr/local/bin/
     ```
   </Tab>

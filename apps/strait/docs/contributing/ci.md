@@ -52,7 +52,7 @@ below.
 | | actionlint, zizmor | `.github/` |
 | | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, the generated protocol code and `buf breaking` against the released protocol, nilaway, the tests of the load framework that need no running server, the guards | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
 | | docs lint, and the repository checks of `internal/docscheck` (READMEs, links, service image and Go releases, dependency policy, specs) | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
-| | Biome, manypkg, typecheck, knip, dashboard build | the TypeScript workspaces |
+| | Biome, manypkg, typecheck, knip, the high-severity dependency audit, dashboard build | the TypeScript workspaces |
 | | `docker compose config` | compose files, `packages/configs` and `.env.selfhost.example` |
 | | the `.trivyignore` expiry report, a warning | `ci:full` and the release pull request |
 | `golangci-lint` | the whole module and, in parallel, the packages the `crash` tag changes, the load packages under their tags, and the `nolint` comments of the files the `integration` tag adds (no other linter reads those files) | Go inputs |
@@ -143,6 +143,12 @@ sends as an edit too, changes the merge commit, so it runs the checks again.
 
 A new job in `ci.yml` needs a key in `cmd/ciplan` and a line in the `needs` of `ci-gate`. A test
 fails otherwise.
+
+The `plan` job runs the default branch's `cmd/ciplan` and `cmd/testtimings` (and its crash shard
+and timing files), and `ci-gate` checks out the default branch, so a pull request cannot rewrite
+the planner or the gate that decides whether it passed. `Publish Docker Images` does the same for
+its release check. Pull request runs receive neither `TURBO_TOKEN` nor `V2_PLAN_TOKEN`; a push or
+manual run on a trusted branch does.
 
 ## Shards and timings
 
