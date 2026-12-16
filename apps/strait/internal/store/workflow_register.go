@@ -141,16 +141,23 @@ func registrationProject(scope TenantScope) ProjectScope {
 }
 
 // releaseHeldAfterRegistration queues the runs that the hold policy paused because their code version was gone,
-// for each version the registration names: the version answers again. It runs after the registration committed
-// and does not fail it, since the answer may carry a signing secret that is shown once; a release that fails is
-// logged, and the next registration, which repeats this one, releases the runs.
+// for each version the registration names: the version answers again. For a workflow whose policy is move_on after
+// the registration it queues every held run of the workflow, whatever its version: a change from hold to move_on
+// releases the runs the old policy held, and they move on at their next call. It runs after the registration
+// committed and does not fail it, since the answer may carry a signing secret that is shown once; a release that
+// fails is logged, and the next registration, which repeats this one, releases the runs.
 func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, project ProjectScope, workflows []RegisteredWorkflow) {
 	for i := range workflows {
-		if workflows[i].VersionID == "" {
-			continue
-		}
-		if _, err := q.ReleaseHeldWorkflowRuns(ctx, project, workflows[i].VersionID); err != nil {
-			slog.WarnContext(ctx, "release held workflow runs", "version_id", workflows[i].VersionID, "error", err)
+		w := &workflows[i]
+		switch {
+		case w.VersionGone == domain.VersionGoneMoveOn && w.WorkflowID != "":
+			if _, err := q.ReleaseHeldRunsOfWorkflow(ctx, project, w.WorkflowID); err != nil {
+				slog.WarnContext(ctx, "release held runs of workflow", "workflow_id", w.WorkflowID, "error", err)
+			}
+		case w.VersionID != "":
+			if _, err := q.ReleaseHeldWorkflowRuns(ctx, project, w.VersionID); err != nil {
+				slog.WarnContext(ctx, "release held workflow runs", "version_id", w.VersionID, "error", err)
+			}
 		}
 	}
 }

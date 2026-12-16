@@ -736,7 +736,8 @@ func TestConform_WFL239_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) 
 			wftrace.Set("state", map[string]any{"1": "queued", "2": "queued", "3": "queued"}),
 			wftrace.Set("held", map[string]any{"1": false, "2": false, "3": false}),
 			wftrace.Set("pausedBy", map[string]any{"1": "none", "2": "none", "3": "none"}),
-			wftrace.Set("pc", map[string]any{"1": "idle"}), wftrace.Set("kills", 0), wftrace.Set("pauses", 0))
+			wftrace.Set("pc", map[string]any{"1": "idle"}), wftrace.Set("kills", 0), wftrace.Set("pauses", 0),
+			wftrace.Set("policy", "hold"), wftrace.Set("wide", map[string]any{"1": false}))
 		for i, id := range ids {
 			n := strconv.Itoa(i + 1)
 			model[id] = n
@@ -789,6 +790,97 @@ func TestConform_WFL239_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) 
 		released, err = q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v1"])
 		require.NoError(t, err)
 		assert.Equal(t, 4, released)
+	})
+}
+
+// A change of the policy from hold to move_on releases every run the hold policy paused, those of a version that
+// never comes back too: the release by version leaves them, and no registration would release them.
+func TestConform_WFL250_MoveOnReleasesTheRunsHeldOnEveryVersion(t *testing.T) {
+	mustClean(t, context.Background())
+
+	t.Run("WFL-250 the release by version leaves the runs of a gone version, the release by workflow takes them", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		f.holdRuns(2, "v1")
+		f.holdRuns(1, "v2")
+		q := mustStore(t)
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v2"])
+		require.NoError(t, err)
+		assert.Equal(t, 1, released, "a registration of v2 brings back only v2")
+
+		_, err = testDB.Pool.Exec(f.ctx, `UPDATE workflows SET version_gone_policy = 'move_on' WHERE id = $1`, f.workflow)
+		require.NoError(t, err)
+		released, err = q.ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, f.workflow)
+		require.NoError(t, err)
+		assert.Equal(t, 2, released, "under move_on the runs of v1 are released too")
+		var paused, held, queued int
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `
+			SELECT count(*) FILTER (WHERE r.state = 'paused'), count(*) FILTER (WHERE a.version_held),
+				count(*) FILTER (WHERE r.state = 'queued' AND r.version_id = $2)
+			FROM runs r JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+			WHERE r.definition_id = $1`, f.workflow, f.versions["v1"]).Scan(&paused, &held, &queued))
+		assert.Zero(t, paused)
+		assert.Zero(t, held)
+		assert.Equal(t, 2, queued, "a released run keeps its pin; its next call moves it on")
+	})
+
+	t.Run("WFL-250 the release by workflow leaves a pause by a person and the runs of another project", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
+		f.holdRuns(1, "v1")
+		person := f.holdRuns(1, "v1")[0]
+		_, err := testDB.Pool.Exec(f.ctx, `UPDATE run_attempts SET version_held = false WHERE run_id = $1`, person)
+		require.NoError(t, err)
+		other := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
+		other.holdRuns(1, "v1")
+		released, err := mustStore(t).ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, other.workflow)
+		require.NoError(t, err)
+		assert.Zero(t, released, "a workflow of another project is not found in this one")
+		released, err = mustStore(t).ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, f.workflow)
+		require.NoError(t, err)
+		assert.Equal(t, 1, released)
+		var state string
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `SELECT state FROM runs WHERE id = $1`, person).Scan(&state))
+		assert.Equal(t, "paused", state, "a pause by a person stays")
+	})
+
+	// Recorded against specs/workflowrelease (WorkflowReleaseMoveOnConform.cfg): two runs held on v1, which no
+	// registration brings back, one on v2, and one registration that sets move_on, in batches of two.
+	t.Run("WFL-250 the release of a registration that sets move_on conforms to the model of the release", func(t *testing.T) {
+		store.SetReleaseBatchSizeForTest(t, 2)
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		ids := append(f.holdRuns(2, "v1"), f.holdRuns(1, "v2")...)
+		model := map[string]string{}
+		rec := wftrace.New(wftrace.Vars{},
+			wftrace.Set("state", map[string]any{"1": "queued", "2": "queued", "3": "queued"}),
+			wftrace.Set("held", map[string]any{"1": false, "2": false, "3": false}),
+			wftrace.Set("pausedBy", map[string]any{"1": "none", "2": "none", "3": "none"}),
+			wftrace.Set("pc", map[string]any{"1": "idle"}), wftrace.Set("kills", 0), wftrace.Set("pauses", 0),
+			wftrace.Set("policy", "hold"), wftrace.Set("wide", map[string]any{"1": false}))
+		for i, id := range ids {
+			n := strconv.Itoa(i + 1)
+			model[id] = n
+			record(t, rec, "Gone", []any{i + 1},
+				wftrace.SetKey("state", n, "paused"), wftrace.SetKey("held", n, true), wftrace.SetKey("pausedBy", n, "hold"))
+		}
+		_, err := testDB.Pool.Exec(f.ctx, `UPDATE workflows SET version_gone_policy = 'move_on' WHERE id = $1`, f.workflow)
+		require.NoError(t, err)
+		record(t, rec, "Start", []any{1},
+			wftrace.SetKey("pc", "1", "loop"), wftrace.Set("policy", "move_on"), wftrace.SetKey("wide", "1", true))
+
+		q := mustStore(t)
+		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+			changes := make([]wftrace.Change, 0, 1+3*len(runs))
+			changes = append(changes, wftrace.SetKey("pc", "1", lo.Ternary(len(runs) == 2, "loop", "done")))
+			for _, run := range runs {
+				n := model[run.ID]
+				changes = append(changes, wftrace.SetKey("state", n, "queued"), wftrace.SetKey("held", n, false),
+					wftrace.SetKey("pausedBy", n, "none"))
+			}
+			return rec.Record("Batch", []any{1}, changes...)
+		}))
+		released, err := q.ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, f.workflow)
+		require.NoError(t, err)
+		assert.Equal(t, 3, released)
+		conformRelease(t, rec, "WorkflowReleaseMoveOnConform.cfg")
 	})
 }
 

@@ -193,6 +193,65 @@ func TestRegistrationOfAnotherAddressNeedsSecretsWrite(t *testing.T) {
 	assert.True(t, w.register(t, moved).Workflows[0].Current)
 }
 
+// A registration that changes the policy from hold to move_on releases the runs the hold policy paused, those of a
+// version that is gone and never registered again too, so they move on at their next call.
+func TestRegistrationToMoveOnReleasesHeldRuns_WFL250(t *testing.T) {
+	t.Parallel()
+	w := newRegisterWorld(t)
+	ctx := context.Background()
+	hold := domain.WorkflowDefinitionInput{Slug: "order", VersionGone: domain.VersionGoneHold}
+	w.register(t, registration("v1", hold))
+	held := func(t *testing.T, codeVersion string) string {
+		t.Helper()
+		var id string
+		require.NoError(t, w.pool.QueryRow(ctx, `
+			INSERT INTO runs (id, project_id, kind, state, dispatch_mode, definition_id, version_id, attempt, max_attempts,
+				ready_generation)
+			SELECT uuidv7(), w.project_id, 'workflow', 'paused', 'http', w.id, v.id, 1, 3, 1
+			FROM workflows w JOIN workflow_versions v ON v.workflow_id = w.id
+			WHERE w.project_id = $1 AND w.slug = 'order' AND v.code_version = $2
+			RETURNING id::text`, w.project, codeVersion).Scan(&id))
+		_, err := w.pool.Exec(ctx, `
+			INSERT INTO run_attempts (run_id, project_id, attempt_number, claim_generation, lease_duration, version_held,
+				versions_gone)
+			VALUES ($1, $2, 1, 1, interval '30 seconds', true, 1)`, id, w.project)
+		require.NoError(t, err)
+		return id
+	}
+	state := func(t *testing.T, runID string) (string, bool) {
+		t.Helper()
+		var (
+			s      string
+			isHeld bool
+		)
+		require.NoError(t, w.pool.QueryRow(ctx, `
+			SELECT r.state, a.version_held FROM runs r
+			JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt WHERE r.id = $1`, runID).Scan(&s, &isHeld))
+		return s, isHeld
+	}
+
+	gone := held(t, "v1")
+	w.register(t, registration("v2", hold))
+	s, isHeld := state(t, gone)
+	assert.Equal(t, "paused", s, "WFL-250 under hold a registration of another version leaves the run held")
+	assert.True(t, isHeld)
+
+	t.Run("WFL-250 a change to move_on releases the run held on a version no registration brings back", func(t *testing.T) {
+		w.register(t, registration("v2", domain.WorkflowDefinitionInput{Slug: "order", VersionGone: domain.VersionGoneMoveOn}))
+		s, isHeld := state(t, gone)
+		assert.Equal(t, "queued", s)
+		assert.False(t, isHeld)
+	})
+
+	t.Run("WFL-250 a later registration under move_on releases a run held while the change committed", func(t *testing.T) {
+		late := held(t, "v1")
+		w.register(t, registration("v2"))
+		s, isHeld := state(t, late)
+		assert.Equal(t, "queued", s, "an unchanged registration of a move_on workflow releases too")
+		assert.False(t, isHeld)
+	})
+}
+
 func TestRegistrationSetsTheVersionGonePolicy(t *testing.T) {
 	t.Parallel()
 	w := newRegisterWorld(t)
