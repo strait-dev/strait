@@ -56,11 +56,12 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # The planner decides what runs, so it must be the default branch's code,
-      # not the pull request's copy of it.
+      # The planner decides what runs, so it must be the code of a protected branch,
+      # not the pull request's copy of it: the base branch of a pull request, the
+      # pushed branch on a push, the default branch otherwise.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.pull_request.base.ref || (github.event_name == 'push' && github.ref_name) || github.event.repository.default_branch }}
           path: .trusted-ci
           persist-credentials: false
           sparse-checkout: |
@@ -322,9 +323,10 @@ jobs:
       - if: ${{ always() && env.IGNORED_EVENT != 'true' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          # The gate decides whether planned jobs succeeded, so it runs the
-          # default branch's code rather than the pull request's.
-          ref: ${{ github.event.repository.default_branch }}
+          # The gate decides whether planned jobs succeeded, so it runs the code of
+          # a protected branch, chosen as for the plan, rather than the pull
+          # request's.
+          ref: ${{ github.event.pull_request.base.ref || (github.event_name == 'push' && github.ref_name) || github.event.repository.default_branch }}
           persist-credentials: false
 
       # ciplan imports the standard library only, so the gate needs no caches.
