@@ -146,6 +146,7 @@ jobs:
           fi
           if want typescript; then
             checks+=(
+              "audit=bun audit --audit-level=high"
               "biome=bun run manypkg:check && bunx biome check ."
               "typescript=bun run typecheck && bun run --cwd apps/app build"
               "knip=bun run knip && bun run --cwd apps/app knip"

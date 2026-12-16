@@ -615,9 +615,9 @@ func TestCanDispatchEndpoint_OpenExpiredSlowPathUsesFORUPDATE(t *testing.T) {
 			queries = append(queries, sql)
 			switch len(queries) {
 			case 1:
-				return &mockRow{scanFn: scanEndpointCircuitState("https://example.com", domain.CircuitStateOpen, now.Add(-time.Minute))}
+				return &mockRow{scanFn: scanEndpointCircuitStateRow("https://example.com", domain.CircuitStateOpen, now.Add(-time.Minute))}
 			default:
-				return &mockRow{scanFn: scanEndpointCircuitState("https://example.com", domain.CircuitStateClosed, time.Time{})}
+				return &mockRow{scanFn: scanEndpointCircuitStateRow("https://example.com", domain.CircuitStateClosed, time.Time{})}
 			}
 		},
 	}
@@ -703,7 +703,7 @@ func TestScannedJobJSONSentinelHelpers(t *testing.T) {
 func BenchmarkCanDispatchEndpoint_ClosedFastPath(b *testing.B) {
 	db := &mockDBTX{
 		queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-			return &mockRow{scanFn: scanEndpointCircuitState("https://example.com", domain.CircuitStateClosed, time.Time{})}
+			return &mockRow{scanFn: scanEndpointCircuitStateRow("https://example.com", domain.CircuitStateClosed, time.Time{})}
 		},
 	}
 	q := New(db)
@@ -722,7 +722,7 @@ func BenchmarkCanDispatchEndpoint_ClosedFastPath(b *testing.B) {
 	}
 }
 
-func scanEndpointCircuitState(endpointURL string, state domain.CircuitState, halfOpenUntil time.Time) func(...any) error {
+func scanEndpointCircuitStateRow(endpointURL string, state domain.CircuitState, halfOpenUntil time.Time) func(...any) error {
 	return func(dest ...any) error {
 		if len(dest) != 7 {
 			return fmt.Errorf("dest len = %d, want 7", len(dest))

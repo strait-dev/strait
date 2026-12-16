@@ -90,6 +90,14 @@ func TestValidate_ZeroDuration(t *testing.T) {
 		c.Validate())
 }
 
+func TestValidate_WorkerQueueSize(t *testing.T) {
+	t.Parallel()
+
+	c := validConfig()
+	c.WorkerQueueSize = -1
+	require.ErrorContains(t, c.Validate(), "WORKER_QUEUE_SIZE")
+}
+
 func TestValidate_WorkerCompletionWindow(t *testing.T) {
 	t.Parallel()
 

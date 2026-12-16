@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 )
 
@@ -77,6 +78,45 @@ func (q *Queries) ReleaseApprovedStepRuns(ctx context.Context, scope ProjectScop
 		return fmt.Errorf("release approved step runs: %w", err)
 	}
 	return nil
+}
+
+// ReopenWaitingStepRuns does what ReopenWaitingStepRun does for each of ids, in
+// one statement, and returns the IDs it reopened. Each step keeps its status
+// `waiting` and loses its start time.
+func (q *Queries) ReopenWaitingStepRuns(ctx context.Context, ids []string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReopenWaitingStepRuns")
+	defer span.End()
+
+	ids = lo.Compact(lo.Uniq(ids))
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := q.db.Query(ctx, `
+		UPDATE pipeline_step_runs s
+		SET started_at = NULL
+		WHERE s.id = ANY($1::uuid[])
+		  AND s.status = 'waiting' AND s.started_at IS NOT NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM runs r JOIN approvals a ON a.project_id = r.project_id AND a.run_id = r.id
+			WHERE r.id = s.pipeline_run_id AND r.kind = 'pipeline' AND a.pipeline_step_run_id = s.id)
+		  AND NOT EXISTS (SELECT 1 FROM run_waits WHERE pipeline_step_run_id = s.id)
+		RETURNING s.id::text`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("reopen waiting step runs: %w", err)
+	}
+	defer rows.Close()
+	var reopened []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("reopen waiting step runs: scan: %w", err)
+		}
+		reopened = append(reopened, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("reopen waiting step runs: %w", err)
+	}
+	return reopened, nil
 }
 
 // ReopenWaitingStepRun clears the start time of a `waiting` step that lost its

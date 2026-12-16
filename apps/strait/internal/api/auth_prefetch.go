@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
+	"sync"
 
 	"strait/internal/access"
 	straitcache "strait/internal/cache"
@@ -22,6 +24,10 @@ import (
 // that was guessed (see settle); every other outcome drops it and the quota is
 // read when the rate limit needs it.
 type authPrefetch struct {
+	server   *Server
+	lookupFn access.KeyLookup
+	loader   func(context.Context, string) (*domain.APIKey, error)
+
 	keyHash string
 	check   ratelimit.AuthCheck
 	key     *straitcache.Prefetch[string, *domain.APIKey]
@@ -32,19 +38,61 @@ type authPrefetch struct {
 	dependencies *jobDependencyRead
 }
 
+// authPrefetchPool reuses the prefetch carrier, its lookup closure and its
+// cache loader across requests. A pooled value keeps only the server it is
+// currently serving: releaseAuthPrefetch clears the server and every read
+// before the value returns to the pool, so no request data survives reuse.
+var authPrefetchPool = sync.Pool{
+	New: func() any { return newAuthPrefetch() },
+}
+
+func newAuthPrefetch() *authPrefetch {
+	pre := &authPrefetch{}
+	pre.lookupFn = pre.lookup
+	pre.loader = func(ctx context.Context, hash string) (*domain.APIKey, error) {
+		return pre.server.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(ctx, store.PlatformCredential), hash)
+	}
+	return pre
+}
+
+func acquireAuthPrefetch(s *Server) *authPrefetch {
+	pre, _ := authPrefetchPool.Get().(*authPrefetch)
+	if pre == nil {
+		pre = newAuthPrefetch()
+	}
+	pre.server = s
+	return pre
+}
+
+func releaseAuthPrefetch(pre *authPrefetch) {
+	pre.server = nil
+	pre.keyHash = ""
+	pre.check = ratelimit.AuthCheck{}
+	pre.key = nil
+	pre.guess = ""
+	pre.quota = nil
+	pre.dependencies = nil
+	authPrefetchPool.Put(pre)
+}
+
 // prefetchAuth sends the lockout, key and guessed quota reads of a request in one
 // pipeline. It returns nil when the request does not go through the shared
 // lockout and key cache, and the ordinary path answers it.
 func (s *Server) prefetchAuth(r *http.Request, clientIP string) *authPrefetch {
-	keyHash, ok := access.KeyHash(r.Header.Get("Authorization"))
-	if !ok {
+	authHeader := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authHeader, "Bearer strait_") {
 		return nil
 	}
 	pipe, ctx := s.authLimiter.Pipeline(r.Context())
 	if pipe == nil {
 		return nil
 	}
-	pre := &authPrefetch{keyHash: keyHash}
+	keyHash, ok := access.KeyHash(authHeader)
+	if !ok {
+		return nil
+	}
+	pre := acquireAuthPrefetch(s)
+	pre.keyHash = keyHash
 	queued := s.authLimiter.QueueCheck(ctx, pipe, clientIP, ratelimit.AuthScopeAPIKey)
 	if s.apiKeyCache.cacheEnabled() {
 		pre.key = s.apiKeyCache.QueueGet(ctx, pipe, keyHash)
@@ -66,29 +114,36 @@ func (s *Server) prefetchAuth(r *http.Request, clientIP string) *authPrefetch {
 
 // lookup is the key lookup of the request: the shared-cache read made already,
 // then the ordinary lookup for what it could not serve.
-func (p *authPrefetch) lookup(s *Server) access.KeyLookup {
-	return func(ctx context.Context, keyHash string) (*domain.APIKey, error) {
-		if s.apiKeyCache == nil || keyHash != p.keyHash {
-			return s.lookupAPIKeyForAuth(ctx, keyHash)
-		}
-		loader := func(loadCtx context.Context, hash string) (*domain.APIKey, error) {
-			return s.apiKeyStore().GetAPIKeyByHash(store.PlatformContext(loadCtx, store.PlatformCredential), hash)
-		}
-		return s.apiKeyCache.GetPrefetched(ctx, keyHash, loader, p.key)
+func (p *authPrefetch) lookup(ctx context.Context, keyHash string) (*domain.APIKey, error) {
+	s := p.server
+	if s.apiKeyCache == nil || keyHash != p.keyHash {
+		return s.lookupAPIKeyForAuth(ctx, keyHash)
 	}
+	return s.apiKeyCache.GetPrefetched(ctx, keyHash, p.loader, p.key)
 }
 
 // settle is called with the key that authenticated. The guessed quota rides on
 // the request only when the key belongs to the project that was guessed; the hint
 // is learned or corrected from the key row either way.
 func (p *authPrefetch) settle(ctx context.Context, s *Server, key *domain.APIKey) context.Context {
-	ctx = withPrefetch(ctx, p.dependencies)
+	node, onNode := ctx.(*apiKeyActorRequestContext)
+	if onNode {
+		node.dependencies = p.dependencies
+	} else {
+		ctx = withPrefetch(ctx, p.dependencies)
+	}
 	switch p.guess {
 	case "":
 		recordAuthKeyHint(ctx, authKeyHintMiss)
 		s.apiKeyCache.keyHints().set(p.keyHash, key.ProjectID)
 	case key.ProjectID:
 		recordAuthKeyHint(ctx, authKeyHintHit)
+		if onNode {
+			if p.quota != nil {
+				node.quotaRead = quotaPrefetch{projectID: key.ProjectID, read: p.quota}
+			}
+			return ctx
+		}
 		return withQuotaPrefetch(ctx, key.ProjectID, p.quota)
 	default:
 		recordAuthKeyHint(ctx, authKeyHintMismatch)

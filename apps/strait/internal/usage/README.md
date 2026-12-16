@@ -28,7 +28,7 @@ product view.
   source. The count is the source's, the lock the project's (`specs/subscription-cap`). The API answers its
   refusal with `409`, not `429`.
 - `AdmitStoredEvents(ctx, tx, project)` and `StoredEvents(ctx, tx, project)`: the `stored_events` limit of the
-  routes that store an event, read from `project_event_counts` (migration 000108) and taken without a lock, so
+  routes that store an event, read from `project_event_counts` (migration 000111) and taken without a lock, so
   sends under way together may pass the limit by a few events. A refusal is `*OverLimitError` (REST `429`).
 - `Record(ctx, tx, project, meter, amount)`: add usage that already happened, such as cost, with no check.
 - `Check`, `Status`, `Tightest`, `Report`: reads. `Check` is a cheap pre-check and never decides admission.

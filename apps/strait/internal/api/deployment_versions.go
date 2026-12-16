@@ -48,9 +48,37 @@ type CreateDeploymentVersionOutput struct {
 	Body *domain.DeploymentVersion
 }
 
+// requireDeploymentEnvironment keeps an environment-bound key from labelling
+// or selecting a deployment for another environment. A project-wide caller
+// keeps the deployment label as its environment string.
+func (s *Server) requireDeploymentEnvironment(ctx context.Context, requested string) error {
+	envID := environmentIDFromContext(ctx)
+	if envID == "" {
+		return nil
+	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return err
+	}
+	env, err := s.environmentStore().GetEnvironment(ctx, scope, envID)
+	if err != nil {
+		if errors.Is(err, store.ErrEnvironmentNotFound) {
+			return huma.Error404NotFound("environment not found")
+		}
+		return internalError("failed to check deployment environment", err)
+	}
+	if env == nil || (requested != env.ID && requested != env.Slug && requested != env.Name) {
+		return huma.Error404NotFound("environment not found")
+	}
+	return nil
+}
+
 func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *CreateDeploymentVersionInput) (*CreateDeploymentVersionOutput, error) {
 	req := input.Body
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := s.requireDeploymentEnvironment(ctx, req.Environment); err != nil {
 		return nil, err
 	}
 	status := domain.DeploymentVersionStatusDraft
@@ -142,6 +170,9 @@ func (s *Server) handleFinalizeDeploymentVersion(ctx context.Context, input *Fin
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
 	}
+	if err := s.requireDeploymentEnvironment(ctx, req.Environment); err != nil {
+		return nil, err
+	}
 	scope, err := requestScopeIn(ctx, req.ProjectID)
 	if err != nil {
 		return nil, err
@@ -172,6 +203,9 @@ type PromoteDeploymentVersionOutput struct {
 func (s *Server) handlePromoteDeploymentVersion(ctx context.Context, input *PromoteDeploymentVersionInput) (*PromoteDeploymentVersionOutput, error) {
 	req := input.Body
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := s.requireDeploymentEnvironment(ctx, req.Environment); err != nil {
 		return nil, err
 	}
 	scope, err := requestScopeIn(ctx, req.ProjectID)
@@ -207,6 +241,9 @@ type RollbackDeploymentVersionOutput struct {
 func (s *Server) handleRollbackDeploymentVersion(ctx context.Context, input *RollbackDeploymentVersionInput) (*RollbackDeploymentVersionOutput, error) {
 	req := input.Body
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := s.requireDeploymentEnvironment(ctx, req.Environment); err != nil {
 		return nil, err
 	}
 	scope, err := requestScopeIn(ctx, req.ProjectID)

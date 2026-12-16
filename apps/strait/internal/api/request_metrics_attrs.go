@@ -1,34 +1,40 @@
 package api
 
 import (
-	"sync"
+	"net/http"
 
 	"go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 )
 
 const (
-	minStatusMetricOption = 100
-	maxStatusMetricOption = 599
+	unmatchedRoute = "unmatched"
+	otherMethod    = "OTHER"
 )
 
-// statusMetricOptions holds the attribute option of every HTTP status a
-// response can carry, built once on first use. The request metric records one
-// per request, and WithAttributes builds and sorts an attribute set on each
-// call.
-var statusMetricOptions = sync.OnceValue(func() []otelmetric.MeasurementOption {
-	options := make([]otelmetric.MeasurementOption, maxStatusMetricOption-minStatusMetricOption+1)
-	for status := minStatusMetricOption; status <= maxStatusMetricOption; status++ {
-		options[status-minStatusMetricOption] = otelmetric.WithAttributes(attribute.Int(fieldStatus, status))
+// requestMetricOption labels a request with the HTTP method, the matched chi
+// route pattern, and the response status. The route pattern keeps ids out of
+// the label, and unknown methods share one label, so the series count stays
+// bounded by the route table and the standard methods.
+func requestMetricOption(r *http.Request, status int) otelmetric.MeasurementOption {
+	route := chiRoutePattern(r)
+	if route == "" {
+		route = unmatchedRoute
 	}
-	return options
-})
+	attrs := []attribute.KeyValue{
+		attribute.String(fieldMethod, normalizeRequestMethod(r.Method)),
+		attribute.String("route", route),
+		attribute.Int(fieldStatus, status),
+	}
+	return otelmetric.WithAttributes(attrs...)
+}
 
-// statusMetricOption returns the attribute option for a response status. A
-// status outside 100 to 599 is built on the spot.
-func statusMetricOption(status int) otelmetric.MeasurementOption {
-	if status < minStatusMetricOption || status > maxStatusMetricOption {
-		return otelmetric.WithAttributes(attribute.Int(fieldStatus, status))
+func normalizeRequestMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return method
+	default:
+		return otherMethod
 	}
-	return statusMetricOptions()[status-minStatusMetricOption]
 }

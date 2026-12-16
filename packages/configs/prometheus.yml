@@ -2,6 +2,11 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Alert rules from packages/monitoring, mounted by the observability profile.
+# Route alerts to an external Alertmanager; this stack does not run one.
+rule_files:
+  - /etc/prometheus/rules/*.yaml
+
 scrape_configs:
   - job_name: strait
     metrics_path: /metrics

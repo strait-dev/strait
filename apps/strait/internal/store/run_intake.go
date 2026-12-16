@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -389,7 +388,7 @@ func prepareRunInserts(runs []*domain.JobRun) (guards int, columns *runInsertCol
 
 func fillRunInsertDefaults(run *domain.JobRun) {
 	if run.ID == "" {
-		run.ID = uuid.Must(uuid.NewV7()).String()
+		run.ID = domain.NewIDString()
 	}
 	if run.Attempt == 0 {
 		run.Attempt = 1

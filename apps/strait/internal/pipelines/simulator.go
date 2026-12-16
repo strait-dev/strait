@@ -428,7 +428,7 @@ func parallelGroups(steps []domain.PipelineStep) []int {
 	g := newStepGraph(steps)
 	groups := make([]int, len(steps))
 	for _, i := range g.topoOrder() {
-		for _, child := range g.children[i] {
+		for _, child := range g.children(i) {
 			groups[child] = max(groups[child], groups[i]+1)
 		}
 	}

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -90,7 +89,7 @@ func (s *Server) handleBulkTriggerJob(ctx context.Context, input *BulkTriggerJob
 		return nil, err
 	}
 
-	batchID := uuid.Must(uuid.NewV7()).String()
+	batchID := domain.NewIDString()
 	now := time.Now()
 
 	projectQuota, err := s.quotaCache.Get(ctx, job.ProjectID)

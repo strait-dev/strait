@@ -22,10 +22,10 @@ import (
 // minRedactedSecretLen keeps very short values from blanking unrelated text.
 const minRedactedSecretLen = 4
 
-// ProtectedHeaders are HTTP headers that must not be overridden by
+// protectedHeaders are HTTP headers that must not be overridden by
 // user-provided auth config to prevent request smuggling and
 // header injection attacks.
-var ProtectedHeaders = map[string]bool{
+var protectedHeaders = map[string]bool{
 	"host":              true,
 	"content-length":    true,
 	"content-type":      true,
@@ -34,6 +34,12 @@ var ProtectedHeaders = map[string]bool{
 	"upgrade":           true,
 	"te":                true,
 	"trailer":           true,
+}
+
+// IsProtectedHeader reports whether a user-provided auth config may not set
+// the named header. Names are compared case-insensitively.
+func IsProtectedHeader(name string) bool {
+	return protectedHeaders[strings.ToLower(name)]
 }
 
 // jsonMarshal is the JSON marshaling function, replaceable in tests.
@@ -256,7 +262,7 @@ func (s *Service) sendOnce(ctx context.Context, drain *domain.LogDrain, payload 
 		req.SetBasicAuth(user, pass)
 	case "header":
 		for k, v := range drain.AuthConfig {
-			if ProtectedHeaders[strings.ToLower(k)] {
+			if IsProtectedHeader(k) {
 				continue
 			}
 			req.Header.Set(k, v)

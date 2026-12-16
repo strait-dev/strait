@@ -500,7 +500,7 @@ func (r *runDeliveryRows) add(ord int32, deliveries []RunDelivery) {
 		d := &deliveries[i].Delivery
 		id := d.ID
 		if id == "" {
-			id = uuid.Must(uuid.NewV7()).String()
+			id = domain.NewIDString()
 		}
 		*r = append(*r, runDeliveryRow{ //nolint:nilaway // a nil slice variable is addressable, so the pointer receiver is never nil
 			Ord: ord, ID: id, JobID: d.JobID, URL: d.WebhookURL, RetryPolicy: d.RetryPolicy,

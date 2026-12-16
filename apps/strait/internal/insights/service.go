@@ -13,6 +13,10 @@ type AnomalyConfigResponse struct {
 	MinAmountMicroUSD int64   `json:"min_amount_microusd" doc:"What a day's amount must reach to raise an alert, in micro-dollars. Zero means no floor."`
 }
 
+// ErrAnomalyConfigInvalid marks a threshold or floor the caller must fix rather
+// than a store failure.
+var ErrAnomalyConfigInvalid = errors.New("invalid anomaly config")
+
 // Service detects cost anomalies for one org and reads and writes the org's
 // anomaly config.
 type Service struct {
@@ -73,13 +77,13 @@ func (s *Service) GetAnomalyConfig(ctx context.Context, orgID string) (*AnomalyC
 // org has.
 func (s *Service) SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error {
 	if warning <= 1.0 {
-		return errors.New("warning_threshold must be greater than 1.0")
+		return fmt.Errorf("%w: warning_threshold must be greater than 1.0", ErrAnomalyConfigInvalid)
 	}
 	if critical <= warning {
-		return errors.New("critical_threshold must be greater than warning_threshold")
+		return fmt.Errorf("%w: critical_threshold must be greater than warning_threshold", ErrAnomalyConfigInvalid)
 	}
 	if minAmountMicroUSD != nil && (*minAmountMicroUSD < 0 || *minAmountMicroUSD > MaxAnomalyMinAmountMicroUSD) {
-		return fmt.Errorf("min_amount_microusd must be between 0 and %d", MaxAnomalyMinAmountMicroUSD)
+		return fmt.Errorf("%w: min_amount_microusd must be between 0 and %d", ErrAnomalyConfigInvalid, MaxAnomalyMinAmountMicroUSD)
 	}
 	return s.store.SetAnomalySettings(ctx, orgID, warning, critical, minAmountMicroUSD)
 }

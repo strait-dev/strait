@@ -14,11 +14,41 @@ import (
 
 	"strait/internal/access"
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/store"
 	"strait/internal/webhook"
 )
 
-const eventSourceSignatureReplayTTL = 5 * time.Minute
+const (
+	signatureAlgorithmHMACSHA256   = "hmac-sha256"
+	signatureAlgorithmStripeV1     = "stripe-v1"
+	signatureAlgorithmGitHubSHA256 = "github-sha256"
+)
+
+const (
+	eventSourceSignatureReplayTTL = 5 * time.Minute
+	// stripeV1Tolerance is the timestamp tolerance of stripe-v1 in either
+	// direction. A signature with a timestamp in the future stays valid for
+	// twice that span from when it is first accepted, so its replay claim and
+	// inbound dedupe entry must cover both halves.
+	stripeV1Tolerance = 5 * time.Minute
+	stripeV1ReplayTTL = 2 * stripeV1Tolerance
+)
+
+// eventSourceReplayTTL is how long a validated signature's replay claim lives.
+// A timestampless signature has no freshness bound of its own, so its claim
+// matches the inbound event dedupe window; stripe-v1 covers both the past and
+// future halves of its absolute timestamp tolerance.
+func eventSourceReplayTTL(algorithm string) time.Duration {
+	switch algorithm {
+	case signatureAlgorithmHMACSHA256, signatureAlgorithmGitHubSHA256:
+		return eventDispatchDedupeWindow
+	case signatureAlgorithmStripeV1:
+		return stripeV1ReplayTTL
+	default:
+		return eventSourceSignatureReplayTTL
+	}
+}
 
 type CreateEventSourceRequest struct {
 	ProjectID          string          `json:"project_id" validate:"required"`
@@ -26,19 +56,38 @@ type CreateEventSourceRequest struct {
 	Description        string          `json:"description,omitempty" validate:"max=2000"`
 	Schema             json.RawMessage `json:"schema,omitempty"`
 	Enabled            *bool           `json:"enabled,omitempty"`
-	SignatureHeader    string          `json:"signature_header,omitempty"`
+	SignatureHeader    string          `json:"signature_header,omitempty" validate:"omitempty,max=255"`
 	SignatureAlgorithm string          `json:"signature_algorithm,omitempty" validate:"omitempty,oneof=hmac-sha256 stripe-v1 github-sha256"`
 	SignatureSecret    string          `json:"signature_secret,omitempty"`
 }
 
 type UpdateEventSourceRequest struct {
-	Name               *string          `json:"name,omitempty"`
-	Description        *string          `json:"description,omitempty"`
+	Name               *string          `json:"name,omitempty" validate:"omitempty,max=255"`
+	Description        *string          `json:"description,omitempty" validate:"omitempty,max=2000"`
 	Schema             *json.RawMessage `json:"schema,omitempty"`
 	Enabled            *bool            `json:"enabled,omitempty"`
-	SignatureHeader    *string          `json:"signature_header,omitempty"`
+	SignatureHeader    *string          `json:"signature_header,omitempty" validate:"omitempty,max=255"`
 	SignatureAlgorithm *string          `json:"signature_algorithm,omitempty" validate:"omitempty,oneof=hmac-sha256 stripe-v1 github-sha256"`
 	SignatureSecret    *string          `json:"signature_secret,omitempty"`
+}
+
+// validateEventSourceSignatureConfig refuses a partial signature setup that
+// would fail open or fail with a 500 at dispatch time: all three parts belong
+// together, or none does.
+func validateEventSourceSignatureConfig(header, algorithm string, hasSecret bool) error {
+	if algorithm == "" {
+		if header != "" || hasSecret {
+			return huma.Error400BadRequest("signature_algorithm is required when signature_header or signature_secret is set")
+		}
+		return nil
+	}
+	if header == "" {
+		return huma.Error400BadRequest("signature_header is required when signature_algorithm is set")
+	}
+	if !hasSecret {
+		return huma.Error400BadRequest("signature_secret is required when signature_algorithm is set")
+	}
+	return nil
 }
 
 type SubscribeToEventSourceRequest struct {
@@ -49,7 +98,9 @@ type SubscribeToEventSourceRequest struct {
 }
 
 type CreateEventSourceInput struct {
-	Body CreateEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body CreateEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type CreateEventSourceOutput struct {
@@ -57,22 +108,20 @@ type CreateEventSourceOutput struct {
 }
 
 func (s *Server) handleCreateEventSource(ctx context.Context, input *CreateEventSourceInput) (*CreateEventSourceOutput, error) {
+	req := input.Body
+	if err := validateCreateEventSourceRequest(&req); err != nil {
+		return nil, err
+	}
 	// An event source belongs to the whole project, so only a project-wide key
 	// makes, changes or deletes one.
 	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
 		return nil, err
 	}
-	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
 	}
-	// A signature header or secret without an algorithm would be silently
-	// unverified at dispatch time; reject the misconfiguration up front.
-	if (req.SignatureHeader != "" || req.SignatureSecret != "") && req.SignatureAlgorithm == "" {
-		return nil, huma.Error400BadRequest("signature_algorithm is required when signature_header or signature_secret is set")
+	if err := validateEventSourceSignatureConfig(req.SignatureHeader, req.SignatureAlgorithm, req.SignatureSecret != ""); err != nil {
+		return nil, err
 	}
 	enabled := true
 	if req.Enabled != nil {
@@ -155,10 +204,16 @@ func (s *Server) handleGetEventSource(ctx context.Context, input *GetEventSource
 
 type UpdateEventSourceInput struct {
 	SourceID string `path:"sourceID"`
-	Body     UpdateEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body UpdateEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEventSourceInput) (*struct{}, error) {
+	req := input.Body
+	if err := validateUpdateEventSourceRequest(&req); err != nil {
+		return nil, err
+	}
 	// An event source belongs to the whole project: every environment's
 	// subscriptions fan out from it.
 	if err := requireProjectWideScope(ctx, "event sources"); err != nil {
@@ -168,8 +223,13 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
 	}
-	req := input.Body
+	if req.SignatureSecret != nil && s.encryptor == nil {
+		return nil, huma.Error500InternalServerError("signature secret encryption is not configured")
+	}
 	patch := eventSourceFieldPatch(req)
+	if err := s.validateUpdatedEventSourceSignature(ctx, projectID, input.SourceID, req); err != nil {
+		return nil, err
+	}
 	if req.SignatureSecret != nil {
 		if err := s.patchSignatureSecret(patch, *req.SignatureSecret); err != nil {
 			return nil, err
@@ -189,6 +249,41 @@ func (s *Server) handleUpdateEventSource(ctx context.Context, input *UpdateEvent
 		"secret_changed":   req.SignatureSecret != nil,
 	})
 	return noBody[struct{}]()
+}
+
+// validateUpdatedEventSourceSignature checks the combined signature settings an
+// update will leave behind, so a partial change cannot leave a source unverified
+// or failing at dispatch.
+func (s *Server) validateUpdatedEventSourceSignature(ctx context.Context, projectID, sourceID string, req UpdateEventSourceRequest) error {
+	if req.SignatureHeader == nil && req.SignatureAlgorithm == nil && req.SignatureSecret == nil {
+		return nil
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return err
+	}
+	current, err := s.eventSourceStore().GetEventSourceScoped(ctx, scope, sourceID)
+	if err != nil {
+		if errors.Is(err, store.ErrEventSourceNotFound) {
+			return huma.Error404NotFound("event source not found")
+		}
+		return internalError("failed to get event source", err)
+	}
+	if current == nil {
+		return huma.Error404NotFound("event source not found")
+	}
+	header, algorithm := current.SignatureHeader, current.SignatureAlgorithm
+	if req.SignatureHeader != nil {
+		header = *req.SignatureHeader
+	}
+	if req.SignatureAlgorithm != nil {
+		algorithm = *req.SignatureAlgorithm
+	}
+	hasSecret := len(current.SignatureSecretEnc) > 0
+	if req.SignatureSecret != nil {
+		hasSecret = *req.SignatureSecret != ""
+	}
+	return validateEventSourceSignatureConfig(header, algorithm, hasSecret)
 }
 
 // eventSourceFieldPatch is the columns the request sets, without the signature
@@ -272,7 +367,9 @@ func (s *Server) handleDeleteEventSource(ctx context.Context, input *DeleteEvent
 
 type SubscribeToEventSourceInput struct {
 	SourceID string `path:"sourceID"`
-	Body     SubscribeToEventSourceRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body SubscribeToEventSourceRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type SubscribeToEventSourceOutput struct {
 	Body *domain.EventSubscription
@@ -280,8 +377,11 @@ type SubscribeToEventSourceOutput struct {
 
 func (s *Server) handleSubscribeToEventSource(ctx context.Context, input *SubscribeToEventSourceInput) (*SubscribeToEventSourceOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateSubscribeToEventSourceRequest(&req); err != nil {
+		return nil, err
+	}
+	if err := eventfilter.Validate(req.FilterExpr); err != nil {
+		return nil, huma.Error400BadRequest("filter_expr rejected: " + err.Error())
 	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
@@ -527,24 +627,25 @@ func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.
 	if err != nil {
 		return "", internalError("signature verification failed", fmt.Errorf("event source %s: %w", source.ID, err))
 	}
-	if err := webhook.ValidateSignature(source.SignatureAlgorithm, string(secret), payload, sigHeader); err != nil {
+	replayMaterial, err := webhook.ValidateSignatureForReplay(source.SignatureAlgorithm, string(secret), payload, sigHeader)
+	if err != nil {
 		slog.Warn("event source signature validation failed", "source_id", source.ID, fieldError, err)
 		return "", huma.Error401Unauthorized("signature validation failed")
 	}
-	return s.claimEventSourceSignatureReplay(ctx, source, sigHeader)
+	return s.claimEventSourceSignatureReplay(ctx, source, replayMaterial)
 }
 
 // claimEventSourceSignatureReplay durably claims a replay key for the validated
-// signature and returns it (empty for non-replayable algorithms).
+// signature material and returns it (empty for non-replayable algorithms).
 func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *domain.EventSource, sigHeader string) (string, error) {
 	switch source.SignatureAlgorithm {
 	// stripe-v1 carries a timestamp and is accepted within a +/-300s window, so a
 	// captured request is replayable until the TTL covers that window; claim a
 	// nonce for it too. hmac-sha256/github-sha256 embed no timestamp, so the nonce
-	// is the only replay control (it bounds rapid replay within the TTL; a fully
-	// expired nonce can still be replayed, a limitation inherent to timestampless
-	// signatures).
-	case "hmac-sha256", "github-sha256", "stripe-v1":
+	// is the only replay control and is kept for the inbound dedupe window (a
+	// signature replayed after that window cannot be distinguished from a fresh
+	// one; callers that need a hard freshness bound use stripe-v1).
+	case signatureAlgorithmHMACSHA256, signatureAlgorithmGitHubSHA256, signatureAlgorithmStripeV1:
 	default:
 		return "", nil
 	}
@@ -559,7 +660,7 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 		scope,
 		key,
 		"",
-		eventSourceSignatureReplayTTL,
+		eventSourceReplayTTL(source.SignatureAlgorithm),
 	)
 	if err != nil {
 		slog.Error("event source signature replay guard failed", "source_id", source.ID, fieldError, err)

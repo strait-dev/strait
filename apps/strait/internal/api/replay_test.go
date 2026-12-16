@@ -97,6 +97,33 @@ func TestReplayCreatesALinkedRun(t *testing.T) {
 	}
 }
 
+func TestBulkReplayAuditsTheProjectWithoutAProjectHeader(t *testing.T) {
+	t.Parallel()
+
+	for name, path := range map[string]string{
+		"RUNS-221 bulk dead-letter replay": "/v1/runs/bulk-dlq-replay",
+		"RUNS-221 bulk replay":             "/v1/runs/bulk-replay",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			audits := &auditCapture{}
+			fixture := newReplayFixture(t, deadLetterOriginal())
+			fixture.store.AppendAuditEventsFunc = perAuditEvent(audits.record)
+
+			w := fixture.post(path, `{"run_ids":["run-dead"]}`)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+			action := domain.AuditActionRunBulkReplayed
+			if path == "/v1/runs/bulk-dlq-replay" {
+				action = domain.AuditActionRunBulkReplayedDeadletter
+			}
+			events := audits.findByAction(action)
+			require.Len(t, events, 1)
+			assert.Equal(t, "proj-1", events[0].ProjectID)
+		})
+	}
+}
+
 func TestReplayOnAChosenVersion(t *testing.T) {
 	t.Parallel()
 

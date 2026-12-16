@@ -109,7 +109,7 @@ func LoseAuditEvent(ctx context.Context, lost metric.Int64Counter, reason string
 		"resource_id", ev.ResourceID,
 		keyProjectID, ev.ProjectID,
 		"actor_id", ev.ActorID,
-		"details", string(ev.Details),
+		"details", string(RedactAuditDetails(ev.Details)),
 		"primary_error", cause.Error(),
 	}
 	if deadletterErr != nil {

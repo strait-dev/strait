@@ -37,7 +37,7 @@ func BenchmarkHTTPClientBurst(b *testing.B) {
 			b.Cleanup(server.Close)
 
 			client := NewHTTPClient(HTTPClientConfig{AllowPrivateEndpoints: true, MaxIdleConnsPerHost: perHost})
-			transport := client.Transport.(*http.Transport)
+			transport := unwrapTransport(b, client.Transport)
 			transport.TLSClientConfig.InsecureSkipVerify = true
 			b.Cleanup(transport.CloseIdleConnections)
 
@@ -70,6 +70,20 @@ func BenchmarkHTTPClientBurst(b *testing.B) {
 			wg.Wait()
 			b.ReportMetric(float64(dials.Load())/float64(b.N), "dials/op")
 		})
+	}
+}
+
+func unwrapTransport(b *testing.B, rt http.RoundTripper) *http.Transport {
+	b.Helper()
+	for {
+		if transport, ok := rt.(*http.Transport); ok {
+			return transport
+		}
+		wrapper, ok := rt.(interface{ Unwrap() http.RoundTripper })
+		if !ok {
+			b.Fatalf("transport %T does not wrap an *http.Transport", rt)
+		}
+		rt = wrapper.Unwrap()
 	}
 }
 

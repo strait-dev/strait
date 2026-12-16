@@ -202,11 +202,12 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 	}
 	if cfg.revokeKeySub != nil {
 		*cfg.closeRevokeSubOnEarlyReturn = false
-		s.listenForAPIKeyRevocation(listenCtx, listeners, streamErr, cfg.revokeKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
 	if watchesKey {
 		*cfg.closeExpireSubOnEarlyReturn = false
-		s.listenForAPIKeyExpiry(listenCtx, listeners, streamErr, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.expireKeySub, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
+	}
+	if cfg.revokeKeySub != nil || watchesKey {
+		s.listenForAPIKey(listenCtx, listeners, streamErr, cfg.revokeKeySub, cfg.expireKeySub, cfg.apiKeyExpiresAt, cfg.apiKeyHasExpiry, cfg.registered.worker, cfg.apiKeyID, reg.GetWorkerId(), cfg.projectID)
 	}
 	cw := cfg.registered.worker
 	startWorkerSendLoop(cfg.ctx, cfg.loops, streamErr, cfg.registered.sendCh, cfg.stream,
@@ -317,10 +318,7 @@ func (s *workerService) subscribeWorkerDisconnect(ctx context.Context, projectID
 
 func workerStreamGoroutineCount(revokeKeySub *pubsub.Subscription, hasExpiry bool) int {
 	goroutineCount := 2
-	if revokeKeySub != nil {
-		goroutineCount++
-	}
-	if hasExpiry {
+	if revokeKeySub != nil || hasExpiry {
 		goroutineCount++
 	}
 	return goroutineCount

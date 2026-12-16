@@ -35,13 +35,13 @@ func TestDUR301_APIShutdownDrainsRequestsBeforeClosingTheHandler(t *testing.T) {
 		assert.Equal(t, []string{"end_streams", "http_shutdown", "close"}, rec.calls)
 	})
 
-	t.Run("DUR-301 the handler still closes when the drain times out", func(t *testing.T) {
+	t.Run("DUR-301 the handler stays open when the drain times out with requests in flight", func(t *testing.T) {
 		t.Parallel()
 		rec := &shutdownRecorder{shutdownErr: context.DeadlineExceeded}
 
 		err := shutdownAPIServer(rec, rec, time.Second)
 
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-		assert.Equal(t, []string{"end_streams", "http_shutdown", "close"}, rec.calls)
+		assert.Equal(t, []string{"end_streams", "http_shutdown"}, rec.calls)
 	})
 }

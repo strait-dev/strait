@@ -128,7 +128,7 @@ func (s *Server) handleUpdateProjectSettings(ctx context.Context, input *UpdateP
 		return nil, err
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionProjectSettingsUpdated, "project_settings", input.ProjectID, map[string]any{
+	s.emitAuditEvent(auditContextWithProject(ctx, input.ProjectID), domain.AuditActionProjectSettingsUpdated, "project_settings", input.ProjectID, map[string]any{
 		fieldChanges: input.Body,
 	})
 

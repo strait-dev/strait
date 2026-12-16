@@ -9,6 +9,7 @@ import (
 	"net"
 	"path"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,8 +34,14 @@ var (
 )
 
 const (
-	// ringSize is how many unread messages one subscriber holds.
+	// ringSize is how many unread messages one subscriber holds on a data
+	// channel.
 	ringSize = 256
+	// controlRingSize is the unread bound of the per-worker control channels:
+	// key revocation and expiry signals and worker disconnects. They are
+	// idempotent and few, and a gateway keeps three of them per worker stream,
+	// so a smaller ring saves more than ten kilobytes per idle stream.
+	controlRingSize = 16
 
 	defaultHealthInterval = 2 * time.Second
 	subscribeTimeout      = 2 * time.Second
@@ -117,9 +124,9 @@ func (m *mux) attach(channel string) (*patternConn, *ring, error) {
 	name, patterns, channels := channel, []string(nil), []string{channel}
 	switch {
 	case matchesAny(controlPatterns, channel):
-		name, patterns, channels = "control", controlPatterns, nil
+		name, patterns, channels = groupControl, controlPatterns, nil
 	case matchesAny(dataPatterns, channel):
-		name, patterns, channels = "data", dataPatterns, nil
+		name, patterns, channels = groupData, dataPatterns, nil
 	}
 	conn := m.conns[name]
 	if conn == nil {
@@ -208,6 +215,14 @@ func (c *patternConn) stop() {
 func (c *patternConn) supervise(ctx context.Context) {
 	delay := minReconnectDelay
 	lost := false
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for ctx.Err() == nil {
 		confirmed, err := c.receiveRecovered(ctx)
 		c.markDown() //nolint:contextcheck // the down mark is recorded after the receive context failed
@@ -223,10 +238,11 @@ func (c *patternConn) supervise(ctx context.Context) {
 			lost = true
 		}
 		recordResubscribe(ctx, c.name)
+		timer.Reset(delay/2 + rand.N(delay/2)) //nolint:gosec // jitter, not a secret
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay/2 + rand.N(delay/2)): //nolint:gosec // jitter, not a secret
+		case <-timer.C:
 		}
 		delay = min(2*delay, maxReconnectDelay)
 	}
@@ -378,11 +394,13 @@ func (c *patternConn) closeRings() {
 
 func (c *patternConn) route(ctx context.Context, channel string, data []byte) {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
+	dropped := 0
 	for r := range c.rings[channel] {
-		if dropped := r.push(data); dropped > 0 {
-			recordDropped(ctx, c.name, dropped)
-		}
+		dropped += r.push(data)
+	}
+	c.mu.RUnlock()
+	if dropped > 0 {
+		recordDropped(ctx, c.name, dropped)
 	}
 }
 
@@ -402,10 +420,19 @@ type ring struct {
 func newRing(channel string) *ring {
 	return &ring{
 		channel:     channel,
-		ch:          make(chan []byte, ringSize),
+		ch:          make(chan []byte, ringCapacity(channel)),
 		reconnected: make(chan struct{}, 1),
 		overflowed:  make(chan struct{}, 1),
 	}
+}
+
+// ringCapacity is the unread bound of a channel: small for the worker control
+// channels (apikey:* and worker:disconnect*), full size for data and cachebus.
+func ringCapacity(channel string) int {
+	if strings.HasPrefix(channel, "apikey:") || strings.HasPrefix(channel, "worker:disconnect") {
+		return controlRingSize
+	}
+	return ringSize
 }
 
 // push queues data, dropping the oldest messages when full, and returns how

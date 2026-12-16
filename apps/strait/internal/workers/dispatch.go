@@ -10,8 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/dispatch/workertask"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -373,7 +371,7 @@ func (d *WorkerDispatcher) dispatch(
 		attempt = 1
 	}
 	task := &domain.WorkerTask{
-		ID:        uuid.Must(uuid.NewV7()).String(),
+		ID:        domain.NewIDString(),
 		WorkerID:  workerID,
 		RunID:     run.ID,
 		ProjectID: run.ProjectID,

@@ -150,7 +150,7 @@ func (s *Server) handleGetEventTrigger(ctx context.Context, input *GetEventTrigg
 	if err != nil {
 		return nil, err
 	}
-	return &GetEventTriggerOutput{Body: trigger}, nil
+	return &GetEventTriggerOutput{Body: redactedEventTrigger(trigger)}, nil
 }
 
 type CancelEventTriggerInput struct {
@@ -240,7 +240,7 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 		fieldEventKey: input.EventKey,
 		"source_type": trigger.SourceType,
 	})
-	return &CancelEventTriggerOutput{Body: trigger}, nil
+	return &CancelEventTriggerOutput{Body: redactedEventTrigger(trigger)}, nil
 }
 
 type ListEventTriggersInput struct {
@@ -271,7 +271,7 @@ func (s *Server) handleListEventTriggers(ctx context.Context, input *ListEventTr
 	if err != nil {
 		return nil, internalError("failed to list event triggers", err)
 	}
-	return &ListEventTriggersOutput{Body: paginatedResult(triggers, limit, func(t domain.EventTrigger) string {
+	return &ListEventTriggersOutput{Body: paginatedResult(redactedEventTriggers(triggers), limit, func(t domain.EventTrigger) string {
 		return rowCursor(t.RequestedAt, t.ID)
 	})}, nil
 }

@@ -9,7 +9,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum(rate(http_server_requests_total{status=~\"401|403\"}[5m])) by (status)"
+          "expr": "sum(rate(strait_http_request_duration_seconds_count{status=~\"401|403\"}[5m])) by (status)"
         }
       ]
     },
@@ -27,7 +27,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum(rate(http_server_requests_total{route=~\"/v1/(roles|members|seed-roles|resource-policies|tag-policies).*\",method=~\"POST|PATCH|DELETE\"}[5m])) by (route,method)"
+          "expr": "sum(rate(strait_http_request_duration_seconds_count{route=~\"/v1/(roles|members|seed-roles|resource-policies|tag-policies).*\",method=~\"POST|PATCH|DELETE\"}[5m])) by (route,method)"
         }
       ]
     },
@@ -35,14 +35,16 @@
       "title": "Audit Event Insert Errors",
       "type": "timeseries",
       "targets": [
-        { "expr": "sum(rate(strait_audit_event_insert_errors_total[5m]))" }
+        { "expr": "sum(rate(strait_audit_events_dropped_total[5m]))" }
       ]
     },
     {
       "title": "Webhook Delivery Failures",
       "type": "timeseries",
       "targets": [
-        { "expr": "sum(rate(strait_webhook_delivery_failures_total[5m]))" }
+        {
+          "expr": "sum(rate(strait_webhook_deliveries_total{status=\"failed\"}[5m]))"
+        }
       ]
     }
   ]

@@ -66,6 +66,14 @@ func (w *OperatorWebhook) ProjectDeleteRequested(ctx context.Context, deleted do
 	if err != nil {
 		return fmt.Errorf("operator webhook: %w", err)
 	}
+	timer := time.NewTimer(0)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	defer timer.Stop()
 	for attempt := 1; ; attempt++ {
 		err = w.post(ctx, body)
 		if err == nil {
@@ -74,10 +82,11 @@ func (w *OperatorWebhook) ProjectDeleteRequested(ctx context.Context, deleted do
 		if attempt == operatorWebhookAttempts {
 			return fmt.Errorf("operator webhook: %w", err)
 		}
+		timer.Reset(time.Duration(attempt) * w.backoff)
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("operator webhook: %w", ctx.Err())
-		case <-time.After(time.Duration(attempt) * w.backoff):
+		case <-timer.C:
 		}
 	}
 }

@@ -9,7 +9,7 @@ import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireActiveProjectAccess } from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 const fetchEvents = createServerFn({ method: "GET" })
   .inputValidator(
@@ -25,7 +25,7 @@ const fetchEvents = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<EventTrigger>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "jobs:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<EventTrigger>>("/v1/events", {
           params: {

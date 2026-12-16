@@ -13,7 +13,8 @@ builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine`
   are assembled in `routes.go`.
 - `NewOpsHandler(OpsHandlerDeps)` (`ops.go`): `/livez`, `/readyz` and `/metrics` for a process with no HTTP API.
   `SetReady` opens readiness, `Drain` refuses it for good. `/metrics` asks for the internal secret with the
-  same lockout as here.
+  same lockout as here; a health probe that presents a wrong `X-Internal-Secret` counts toward that
+  lockout, while a probe with no secret stays public and outside the global rate limit.
 - `TypedHandler[I, O](s, status, handler)` wraps a handler `func(ctx, *I) (*O, error)`, and
   `RegisterTypedOp` in `huma_registry.go` registers the same function for OpenAPI, so the spec is
   derived from the real input and output types. A route without an entry in the registry is missing from
@@ -169,8 +170,21 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   run in opposite order) are not ordered across requests: such a deadlock answers 503 asking for a
   retry.
 - A handler must not call the executor or the queue's claim path. Dispatch belongs to `internal/worker`.
+- Stored outbound callback URLs (`endpoint_url`, `fallback_endpoint_url`, `webhook_url`, `notify_url`,
+  and API key `rotation_webhook_url`) are returned as scheme and host only in job, job version, job batch,
+  export, organization, group, API key, and event trigger responses and streams; audit details are
+  redacted before they reach logs or dead letters.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.
+- An environment-bound key cannot hold project-wide administrative scopes (`*`, `api-keys:manage`,
+  `rbac:manage`, `projects:manage`), and project-wide RBAC, member, OIDC mapping and policy routes refuse
+  one. Creating an environment-bound key also checks that its environment belongs to the key's project.
+- An audit event for a project other than the request's database scope is handed to the audit committer
+  after the request ends, so it lands in the target project's chain instead of the caller's transaction.
+- Successful request logs are sampled by a server counter, not by a client-supplied request id; logged
+  paths, queries and user agents are bounded, and successful health probes are not logged.
+- Signed audit exports spool to a temporary file before the signature header is sent, so the HMAC still
+  arrives as a header without holding the export in memory.
 - New routes need: a registry entry, a permission, an OpenAPI error list, a docs page, and a test that
   hits the real middleware chain.
 - CORS denies every cross-origin request when `CORS_ALLOWED_ORIGINS` is empty, except when `STRAIT_ENV`

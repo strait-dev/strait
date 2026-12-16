@@ -26,8 +26,19 @@ func (q *Queries) getEndpointCircuitState(ctx context.Context, endpointURL strin
 		WHERE endpoint_url = $1
 	`
 
+	state, err := scanEndpointCircuitState(q.db.QueryRow(ctx, sql, endpointURL))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
+		}
+		return nil, fmt.Errorf("query endpoint circuit state: %w", err)
+	}
+	return state, nil
+}
+
+func scanEndpointCircuitState(scanner scanTarget) (*domain.EndpointCircuitState, error) {
 	var state domain.EndpointCircuitState
-	err := q.db.QueryRow(ctx, sql, endpointURL).Scan(
+	if err := scanner.Scan(
 		&state.EndpointURL,
 		&state.State,
 		&state.ConsecutiveFailures,
@@ -35,14 +46,9 @@ func (q *Queries) getEndpointCircuitState(ctx context.Context, endpointURL strin
 		&state.HalfOpenUntil,
 		&state.UpdatedAt,
 		&state.CreatedAt,
-	)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
-		}
-		return nil, fmt.Errorf("query endpoint circuit state: %w", err)
+	); err != nil {
+		return nil, err
 	}
-
 	return &state, nil
 }
 
@@ -95,16 +101,7 @@ func (q *Queries) canDispatchEndpointLocked(ctx context.Context, endpointURL str
 		WHERE NOT EXISTS (SELECT 1 FROM maybe_reset)
 	`
 
-	var state domain.EndpointCircuitState
-	err := q.db.QueryRow(ctx, sql, endpointURL, now).Scan(
-		&state.EndpointURL,
-		&state.State,
-		&state.ConsecutiveFailures,
-		&state.OpenedAt,
-		&state.HalfOpenUntil,
-		&state.UpdatedAt,
-		&state.CreatedAt,
-	)
+	state, err := scanEndpointCircuitState(q.db.QueryRow(ctx, sql, endpointURL, now))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The row disappeared between the fast read and locked slow path.
@@ -115,7 +112,7 @@ func (q *Queries) canDispatchEndpointLocked(ctx context.Context, endpointURL str
 	}
 
 	// If the circuit is still open (half_open_until is in the future), reject.
-	if endpointCircuitCoolingDown(&state, now) {
+	if endpointCircuitCoolingDown(state, now) {
 		return false, state.HalfOpenUntil, nil
 	}
 

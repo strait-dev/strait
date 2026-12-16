@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/access"
 	"strait/internal/domain"
@@ -124,7 +123,7 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 	window := eventDispatchDedupeWindow
 	dedupeKey := req.DedupeKey
 	if dedupeKey == "" && replayKey != "" {
-		dedupeKey, window = eventDispatchSignatureKeyName+replayKey, eventSourceSignatureReplayTTL
+		dedupeKey, window = eventDispatchSignatureKeyName+replayKey, eventSourceReplayTTL(source.SignatureAlgorithm)
 	}
 
 	// A project at its stored_events limit takes no new event, so nothing of this one is stored or started.
@@ -137,7 +136,7 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		scope:    scope,
 		eventKey: req.EventKey,
 		event: &domain.InboundEvent{
-			ID:        uuid.Must(uuid.NewV7()).String(),
+			ID:        domain.NewIDString(),
 			ProjectID: source.ProjectID,
 			SourceID:  source.ID,
 			DedupeKey: dedupeKey,
@@ -528,7 +527,7 @@ func (s *Server) dispatchEventToPipeline(ctx context.Context, d *eventDispatch, 
 	var runID string
 	var existing bool
 	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
-		claim := uuid.Must(uuid.NewV7()).String()
+		claim := domain.NewIDString()
 		if tx != nil {
 			heldBy, err := store.ClaimTriggerKey(txCtx, tx, key, claim)
 			if err != nil {

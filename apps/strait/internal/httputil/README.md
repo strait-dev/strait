@@ -15,10 +15,10 @@ it; nothing outbound to a customer address bypasses it.
   `Allowing(list)` also lets an operator list through.
 - `NewExternalTransport(guard)`: an HTTP transport that resolves the host itself, refuses every private
   answer the guard does not allow, and dials the vetted IP literal. `AllowPrivate(true)` tries each
-  vetted answer until one connects, as a plain dialer would. With a list (`Allowing`), it also
-  holds a public destination to `CheckPublicPort`, because a listed name that was saved on any port can
-  answer a public address later. It sets no proxy, so `HTTP_PROXY`
-  never reroutes a call around the guard, and requires TLS 1.2 or newer.
+  vetted answer until one connects, as a plain dialer would. Every guard except `AllowPrivate(true)` also
+  holds a public destination to `CheckPublicPort` at dial time, because a name saved while resolving
+  privately can resolve publicly later and a strict sender has no allowlist to skip the port list. It sets
+  no proxy, so `HTTP_PROXY` never reroutes a call around the guard, and requires TLS 1.2 or newer.
 - `Guard.Validate(ctx, raw)` and `Guard.ValidateViaList(ctx, raw)`: refuse an empty URL, a scheme other
   than http and https, a missing host, internal host names and their subdomains, ambiguous IP spellings
   (octal, short and integer forms), private IP literals, and names that resolve to private addresses. The
@@ -27,11 +27,16 @@ it; nothing outbound to a customer address bypasses it.
   URL can reach was admitted only because of the list, so a caller can skip its port list for it; a name
   with one public answer does not count. `AllowPrivate(true)` checks the scheme, the IP spelling, and the
   metadata rules, keeps no port list, and accepts a name that does not resolve yet.
-- `Guard.ValidateWritten(raw)`: the checks of `Validate` that need no lookup (scheme, host name, IP
-  spelling, IP literal), for a caller that dials through `NewExternalTransport` of the same guard. The
-  executor uses it for the `ENDPOINT_URL` override, so a failed lookup never changes where a run goes.
-- `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https because the request carries a
-  secret (the rotation webhook of an API key).
+- `Guard.ValidateWritten(raw)` and `Guard.ValidateWrittenWithPortList(raw)`: the checks of `Validate`
+  that need no lookup (scheme, host name, IP spelling, IP literal), the second also holding a public
+  destination to `CheckPublicPort` and leaving a private destination's port alone. The executor uses
+  the port-list form for the `ENDPOINT_URL` override, so a failed lookup never changes where a run
+  goes and a stored override cannot skip the API port policy.
+- `Guard.ValidateHTTPS(ctx, raw)`: `Validate` for a URL that must be https and use a public port unless
+  the operator allowlist admits the destination itself (the rotation webhook of an API key).
+- `Guard.WithRequireTLS(true)` adds the https requirement to `Validate`, `ValidateViaList`,
+  `ValidateWritten` and `ValidateWrittenWithPortList`; `URLIsHTTPS` checks the scheme and host without a
+  lookup, for senders that recheck a stored destination.
 - `CheckPublicPort(port)`: the ports a URL a project chose may name on a public destination.
 - `ParsePrivateAllowlist(entries)` and `PrivateAllowlist`: the operator list of private destinations, for
   log drains only (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`). The list takes host names, IPs, and CIDRs.

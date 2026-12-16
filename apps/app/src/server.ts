@@ -2,6 +2,10 @@ import "../instrument.server";
 import { wrapFetchWithSentry } from "@sentry/tanstackstart-react";
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { checkEmailConfig } from "@/lib/resend.server";
+import {
+  prepareRequestHeaders,
+  withSecurityHeaders,
+} from "@/lib/security-headers";
 import { handleWellKnownOAuthRequest } from "@/lib/well-known-oauth.server";
 
 /**
@@ -42,11 +46,10 @@ export default createServerEntry(
   wrapFetchWithSentry({
     async fetch(request: Request) {
       logAuthDbSource();
+      prepareRequestHeaders(request);
       const wellKnownResponse = await handleWellKnownOAuthRequest(request);
-      if (wellKnownResponse) {
-        return wellKnownResponse;
-      }
-      return handler.fetch(request);
+      const response = wellKnownResponse ?? (await handler.fetch(request));
+      return withSecurityHeaders(response, request);
     },
   })
 );

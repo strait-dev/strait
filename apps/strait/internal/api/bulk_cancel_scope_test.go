@@ -20,6 +20,7 @@ func TestDB008_BulkCancelByInternalCallerScopesEachProject(t *testing.T) {
 	t.Parallel()
 
 	written := map[string][]string{}
+	audits := &auditCapture{}
 	ms := &APIStoreMock{
 		GetRunsByIDsFunc: func(context.Context, []string) (map[string]*domain.JobRun, error) {
 			return map[string]*domain.JobRun{
@@ -36,6 +37,7 @@ func TestDB008_BulkCancelByInternalCallerScopesEachProject(t *testing.T) {
 			}
 			return results, nil
 		},
+		AppendAuditEventsFunc: perAuditEvent(audits.record),
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
@@ -46,6 +48,13 @@ func TestDB008_BulkCancelByInternalCallerScopesEachProject(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, map[string][]string{"proj-a": {"run-a", "run-c"}, "proj-b": {"run-b"}}, written)
 	assert.Contains(t, w.Body.String(), `"canceled":3`)
+	events := audits.findByAction(domain.AuditActionRunBulkCancelled)
+	require.Len(t, events, 2)
+	projects := map[string]bool{}
+	for _, event := range events {
+		projects[event.ProjectID] = true
+	}
+	assert.Equal(t, map[string]bool{"proj-a": true, "proj-b": true}, projects)
 }
 
 // A caller with a project reads and cancels only under that project's scope.

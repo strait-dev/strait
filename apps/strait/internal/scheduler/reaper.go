@@ -34,6 +34,7 @@ type ReaperStore interface {
 	ListStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error)
 	UpdatePipelineRunStatusScoped(ctx context.Context, scope store.ProjectScope, id string, from, to domain.PipelineRunStatus, fields map[string]any) error
 	GetRun(ctx context.Context, id string) (*domain.JobRun, error)
+	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
 	UpdateRunStatus(ctx context.Context, id string, from, to domain.RunStateName, fields map[string]any) error
 	// MoveRuns is UpdateRunStatus for the runs of one pass, with a result for each.
 	MoveRuns(ctx context.Context, moves []store.RunMove) ([]error, error)
@@ -1017,6 +1018,12 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 		return
 	}
 
+	var jobRuns map[string]*domain.JobRun
+	var loadErr error
+	if len(orphans) > 0 && r.pipelineCallback != nil {
+		ids := lo.Uniq(lo.Map(orphans, func(o store.OrphanedStepRun, _ int) string { return o.JobRunID }))
+		jobRuns, loadErr = r.store.GetRunsByIDs(ctx, ids)
+	}
 	for _, o := range orphans {
 		r.logger.Warn("reconciling orphaned step run",
 			"step_run_id", o.StepRunID,
@@ -1027,9 +1034,13 @@ func (r *Reaper) reapOrphanedStepRuns(ctx context.Context) {
 		if r.pipelineCallback == nil {
 			continue
 		}
-		jobRun, getErr := r.store.GetRun(ctx, o.JobRunID)
-		if getErr != nil || jobRun == nil {
-			r.logger.Error("failed to load job run for orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", getErr)
+		jobRun := jobRuns[o.JobRunID]
+		runErr := loadErr
+		if runErr != nil || jobRun == nil {
+			jobRun, runErr = r.store.GetRun(ctx, o.JobRunID)
+		}
+		if runErr != nil || jobRun == nil {
+			r.logger.Error("failed to load job run for orphaned step run", "step_run_id", o.StepRunID, "job_run_id", o.JobRunID, "error", runErr)
 			continue
 		}
 		if err := r.pipelineCallback.OnJobRunTerminal(ctx, jobRun); err != nil {
@@ -1059,19 +1070,44 @@ func (r *Reaper) repairStalledRuns(ctx context.Context) {
 // approval row nor an event trigger. Nothing can settle such a step, so it loses
 // its start time, still `waiting`, and the run starts it again, which writes the
 // wait row.
+//
+//nolint:gocognit // batch and fallback paths stay together
 func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {
 	waiting, err := r.store.ListWaitingStepRunsWithoutWait(ctx, stepRepairGrace, 100)
 	if err != nil {
 		r.logger.Error("failed to list waiting step runs without a wait row", "error", err)
 		return
 	}
-	for _, w := range waiting {
-		reopened, err := r.store.ReopenWaitingStepRun(ctx, w.StepRunID)
+	type stepReopenBatch interface {
+		ReopenWaitingStepRuns(ctx context.Context, ids []string) ([]string, error)
+	}
+	var reopened map[string]bool
+	if batch, ok := r.store.(stepReopenBatch); ok {
+		ids := lo.Map(waiting, func(w store.ApprovalStepMissingApproval, _ int) string { return w.StepRunID })
+		reopenedIDs, err := batch.ReopenWaitingStepRuns(ctx, ids)
 		if err != nil {
-			r.logger.Error("failed to reopen waiting step run", "step_run_id", w.StepRunID, "error", err)
-			continue
+			r.logger.Error("failed to reopen waiting step runs in a batch; trying one at a time", "steps", len(waiting), "error", err)
+			reopened = nil
+		} else {
+			reopened = make(map[string]bool, len(reopenedIDs))
+			for _, id := range reopenedIDs {
+				reopened[id] = true
+			}
 		}
-		if !reopened {
+	}
+	for _, w := range waiting {
+		var reopenedStep bool
+		if reopened != nil {
+			reopenedStep = reopened[w.StepRunID]
+		} else {
+			var err error
+			reopenedStep, err = r.store.ReopenWaitingStepRun(ctx, w.StepRunID)
+			if err != nil {
+				r.logger.Error("failed to reopen waiting step run", "step_run_id", w.StepRunID, "error", err)
+				continue
+			}
+		}
+		if !reopenedStep {
 			continue
 		}
 		r.logger.Warn("restarting step that waited with no wait row",

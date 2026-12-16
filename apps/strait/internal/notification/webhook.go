@@ -37,6 +37,8 @@ type WebhookSender struct {
 	destinations httputil.Guard
 }
 
+var _ ChannelSender = (*WebhookSender)(nil)
+
 // WebhookSenderOption configures a WebhookSender.
 type WebhookSenderOption func(*WebhookSender)
 
@@ -137,7 +139,7 @@ func (w *WebhookSender) post(ctx context.Context, cfg *webhookConfig, delivery *
 	req.Header.Set("X-Strait-Delivery-Id", delivery.ID)
 
 	if cfg.Secret != "" {
-		timestamp := time.Now().UTC().Format(time.RFC3339)
+		timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 		if err := straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp); err != nil {
 			return fmt.Errorf("sign webhook request: %w", err)
 		}

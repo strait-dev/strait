@@ -2,13 +2,13 @@ package queue
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -22,7 +22,7 @@ const (
 )
 
 func pgQueQueueName(routeKey string) string {
-	sum := sha256.Sum256([]byte(routeKey))
+	sum := straitcrypto.SHA256String(routeKey)
 	var queueName [len(pgQueQueuePrefix) + 32]byte
 	copy(queueName[:], pgQueQueuePrefix)
 	hex.Encode(queueName[len(pgQueQueuePrefix):], sum[:16])

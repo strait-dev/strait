@@ -98,9 +98,10 @@ func (q *PgQueQueue) PrepareRoutes(ctx context.Context, routeKeys []string) erro
 //
 // It never uses a connection besides tx: a route that is not set up yet is an
 // *UnpreparedRoutesError.
-func (q *PgQueQueue) EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
+func (q *PgQueQueue) EnqueueAcceptedBatchInTx(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) (err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueAcceptedBatchInTx")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	if len(runs) == 0 {
 		return nil

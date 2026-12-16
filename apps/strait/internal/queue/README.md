@@ -35,7 +35,7 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   `runDefinition` (`pgque_claim.go`) reads the limits of a run from its job or its workflow, so the
   `max_concurrency` and `max_concurrency_per_key` of a workflow park and release its runs on the path of a
   job's (`queue_release_parked` and `release_parked_on_slot_free` read both, migration
-  `000110_worker_workflow_routes`). A workflow has no pause or disabled flag here. `WorkflowQueued` is the
+  `000113_worker_workflow_routes`). A workflow has no pause or disabled flag here. `WorkflowQueued` is the
   announcer the store gets for the runs a resume or a release of held runs queues: it sends under
   `DeferRouteSetup`, and the store rolls back, calls its `PrepareRoutes` and runs the transaction again.
 - **Claim:** `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run is
@@ -294,7 +294,8 @@ Models: `specs/returnbatch`, `specs/gatepark`, and the rules in `docs/architectu
   `strait_queue_parked_swept_total` (a steady rate means releases are being missed),
   `strait_queue_pgque_returned_events_total` by `reason` (`not_claimable`, `invalid`; any `invalid` is a
   payload this binary cannot read), `strait_queue_notify_ping_failures_total`,
-  `strait_queue_notify_catchup_wakes_total`.
+  `strait_queue_notify_catchup_wakes_total`, and `strait_queue_health_sample_failures_total` by
+  `sample` and `stage` (a non-zero rate means the gauges may hold their last value).
 
 ### Tuning
 

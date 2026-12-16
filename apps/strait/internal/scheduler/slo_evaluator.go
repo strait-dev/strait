@@ -8,8 +8,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -134,6 +132,8 @@ func (e *SLOEvaluator) Evaluate(ctx context.Context) error {
 }
 
 // Run starts periodic SLO evaluation until ctx is canceled.
+//
+//nolint:gocognit // the periodic and coalesced wake arms stay in one select
 func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = defaultSLOEvaluatorInterval
@@ -143,7 +143,13 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 
 	// early fires once the wake delay has passed since the first wake, so the
 	// runs that finish meanwhile share one evaluation.
+	var earlyTimer *time.Timer
 	var early <-chan time.Time
+	defer func() {
+		if earlyTimer != nil {
+			earlyTimer.Stop()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -156,7 +162,12 @@ func (e *SLOEvaluator) Run(ctx context.Context, interval time.Duration) {
 			})
 		case <-e.wake.signal:
 			if early == nil {
-				early = time.After(e.wake.delay)
+				if earlyTimer == nil {
+					earlyTimer = time.NewTimer(e.wake.delay)
+				} else {
+					earlyTimer.Reset(e.wake.delay)
+				}
+				early = earlyTimer.C
 			}
 		case <-early:
 			early = nil
@@ -202,7 +213,7 @@ func (e *SLOEvaluator) evaluateSLO(
 	budget := CalculateErrorBudget(currentValue, slo.Target, slo.Metric)
 
 	eval := &domain.JobSLOEvaluation{
-		ID:              uuid.Must(uuid.NewV7()).String(),
+		ID:              domain.NewIDString(),
 		SLOID:           slo.ID,
 		CurrentValue:    currentValue,
 		BudgetRemaining: budget,

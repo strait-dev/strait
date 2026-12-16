@@ -12,7 +12,7 @@ import (
 // row is saved before customer code sees the outcome, and the first save wins, so every later call sees the same
 // winner. Saving a race or a failed all closes the open waits under the branches that lost, in the statement that
 // saves it: their journal rows fail, their wait rows close, and a closed invoke asks for the cancel of its child.
-// A wait such a branch opens later is closed at once (workflow_branch_lost, migration 000103).
+// A wait such a branch opens later is closed at once (workflow_branch_lost, migration 000106).
 
 // WorkflowBranchCanceledError is the error a wait under a branch that lost is closed with.
 const WorkflowBranchCanceledError = `{"type":"strait.branch_canceled","message":"another branch decided","retry":false}`
@@ -63,7 +63,7 @@ lost_children AS (
 
 // workflowWaitStateSQL and workflowWaitErrorSQL are the state and the error a row of workflowSaveSQL is written
 // with: a wait under a branch that already lost is closed as it opens. Only a wait inside a branch reads the
-// journal, one row for each group around it. workflow_branch_lost is VOLATILE (migration 000109), so it reads a
+// journal, one row for each group around it. workflow_branch_lost is VOLATILE (migration 000112), so it reads a
 // snapshot taken after the save waited for the attempt, and sees a decision that committed during that wait.
 const (
 	workflowWaitStateSQL = `CASE WHEN k.state <> 'waiting' OR k.branch = '' THEN k.state

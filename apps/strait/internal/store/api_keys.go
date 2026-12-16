@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -37,7 +36,7 @@ func (q *Queries) CreateAPIKey(ctx context.Context, key *domain.APIKey) error {
 	defer span.End()
 
 	if key.ID == "" {
-		key.ID = uuid.Must(uuid.NewV7()).String()
+		key.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -501,7 +500,7 @@ func (q *Queries) createRotatedAPIKey(ctx context.Context, oldKeyID string, newK
 		return errors.New("create rotated api key: new key is required")
 	}
 	if newKey.ID == "" {
-		newKey.ID = uuid.Must(uuid.NewV7()).String()
+		newKey.ID = domain.NewIDString()
 	}
 
 	if err := q.withTx(ctx, func(tx *Queries) error {

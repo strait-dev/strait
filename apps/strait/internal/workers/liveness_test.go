@@ -49,7 +49,8 @@ func (r *recordingLivenessStore) FlushWorkerLiveness(_ context.Context, _ string
 		return nil, nil, fmt.Errorf("flush worker liveness: %w", &pgconn.PgError{Code: "22021"})
 	}
 	r.flushes = append(r.flushes, append([]store.WorkerLiveness(nil), workers...))
-	for _, w := range workers {
+	for i := range workers {
+		w := &workers[i]
 		ref := store.ActiveWorkerRef{WorkerID: w.WorkerID, ProjectID: w.ProjectID}
 		switch {
 		case r.moved[w.WorkerID]:
@@ -140,8 +141,8 @@ func TestWorkerLiveness(t *testing.T) {
 		calls := st.calls()
 		require.Len(t, calls, 1)
 		assert.Equal(t, []store.WorkerLiveness{
-			{WorkerID: "a", ProjectID: "project-1", Status: "active", LeaseExpiresAt: start.Add(3*time.Second + lease).Local()},
-			{WorkerID: "b", ProjectID: "project-1", Status: "active", LeaseExpiresAt: start.Add(3500*time.Millisecond + lease).Local()},
+			{WorkerID: "a", ProjectID: "project-1", Status: "active", LeaseExpiresAt: start.Add(3*time.Second + lease).Local(), APIKeyID: "key-1"},
+			{WorkerID: "b", ProjectID: "project-1", Status: "active", LeaseExpiresAt: start.Add(3500*time.Millisecond + lease).Local(), APIKeyID: "key-1"},
 		}, calls[0])
 	})
 
@@ -201,6 +202,7 @@ func TestWorkerLiveness(t *testing.T) {
 			ID: "a", ProjectID: "project-1", QueueName: "critical", Hostname: "host-a",
 			Version: "v1.2.3", Status: domain.WorkerStatusActive,
 			Queues: []string{"critical", "default"}, SlotsTotal: 4, RegistrationID: registry.Snapshot()[0].registration,
+			APIKeyID: "key-1",
 		}}, st.registered)
 
 		delete(st.missing, "a")

@@ -10,6 +10,7 @@ import {
 } from "@/lib/emails";
 import { kvGet, kvGetDelete, kvSet, kvSetIfAbsent } from "@/lib/kv.server";
 import { ensureProjectTable } from "@/lib/project-handler";
+import { userHasProjectMembership } from "@/lib/project-roles.server";
 import { sendEmail } from "@/lib/resend.server";
 import type {
   ResendOrganizationDeletionCodeResponseSchema,
@@ -23,6 +24,7 @@ import {
   VerifyOrganizationDeletionSchema,
 } from "@/lib/schema";
 import { authMiddleware } from "@/middlewares/auth";
+import { requireOrgOwner } from "@/middlewares/require-access";
 
 type ProjectRow = {
   id: string;
@@ -114,21 +116,31 @@ export const setActiveOrganizationAuth = createServerFn({ method: "POST" })
       throw new Error("Failed to set active organization");
     }
 
-    const projectResult = await getAuthPool().query<ProjectRow>(
-      `SELECT id
-       FROM project
-       WHERE organization_id = $1
-       ORDER BY created_at ASC
-       LIMIT 1`,
-      [data.organizationId]
-    );
-
-    const activeProjectId = projectResult.rows[0]?.id ?? null;
-
     const session = await auth.api.getSession({ headers });
     if (!session?.user?.id) {
       throw new Error("Unauthorized");
     }
+
+    const projectResult = await getAuthPool().query<ProjectRow>(
+      `SELECT id
+       FROM project
+       WHERE organization_id = $1
+       ORDER BY created_at ASC`,
+      [data.organizationId]
+    );
+
+    const membership = await Promise.all(
+      projectResult.rows.map(async (project) => {
+        try {
+          return (await userHasProjectMembership(project.id, session.user.id))
+            ? project.id
+            : null;
+        } catch {
+          return null;
+        }
+      })
+    );
+    const activeProjectId = membership.find((id) => id !== null) ?? null;
 
     await getAuthPool().query(
       `UPDATE "user"
@@ -196,6 +208,7 @@ export const requestOrganizationDeletionServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const cooldownKey = deletionCooldownKey(organizationId, context.user.id);
     const lastRequestTime = await kvGet(cooldownKey);
@@ -274,6 +287,7 @@ export const verifyOrganizationDeletionServerFn = createServerFn({
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
+    await requireOrgOwner(context.user.id, data.organizationId);
     const key = deletionCodeKey(data.organizationId, context.user.id);
     const storedCode = await kvGetDelete(key);
 
@@ -316,6 +330,7 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId, verificationToken, nextOrganizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const tokenKey = deletionTokenKey(
       organizationId,
@@ -412,6 +427,7 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const cooldownKey = deletionCooldownKey(organizationId, context.user.id);
     const lastRequestTime = await kvGet(cooldownKey);
@@ -487,6 +503,7 @@ export const deleteLastOrganizationWithTokenServerFn = createServerFn({
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { organizationId, verificationToken } = data;
+    await requireOrgOwner(context.user.id, organizationId);
 
     const tokenKey = deletionTokenKey(
       organizationId,

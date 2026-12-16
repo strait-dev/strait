@@ -3,6 +3,7 @@ package crypto
 import (
 	"bytes"
 	"testing"
+	"time"
 )
 
 const benchmarkKey = "0123456789abcdef0123456789abcdef"
@@ -92,6 +93,36 @@ func BenchmarkKeyRotatorDecrypt_OldKeyFallback(b *testing.B) {
 	for range b.N {
 		if _, err := rotator.Decrypt(ciphertext); err != nil {
 			b.Fatalf("Decrypt() error = %v", err)
+		}
+	}
+}
+
+func BenchmarkSignRunToken(b *testing.B) {
+	claims := RunTokenClaims{
+		Subject: "run-1", Attempt: 1, Claim: 2, AssignmentID: "task-1",
+	}
+	expiresAt := time.Now().Add(5 * time.Minute)
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := SignRunToken(benchmarkKey, claims, expiresAt); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkParseRunToken(b *testing.B) {
+	claims := RunTokenClaims{
+		Subject: "run-1", Attempt: 1, Claim: 2, AssignmentID: "task-1",
+	}
+	token, err := SignRunToken(benchmarkKey, claims, time.Now().Add(5*time.Minute))
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Now
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ParseRunToken(benchmarkKey, token, now); err != nil {
+			b.Fatal(err)
 		}
 	}
 }

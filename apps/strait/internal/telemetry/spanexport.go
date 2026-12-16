@@ -83,6 +83,9 @@ type BoundedSpanProcessor struct {
 	// finalErr is the loop's last export, made when stop closed. Shutdown reads
 	// it after the loop has ended.
 	finalErr error
+	// shutdownErr is the result of the first Shutdown, returned by every later
+	// call as well.
+	shutdownErr error
 }
 
 // NewBoundedSpanProcessor starts the export loop. A nil meter disables the
@@ -171,24 +174,24 @@ func (p *BoundedSpanProcessor) ForceFlush(ctx context.Context) error {
 }
 
 // Shutdown stops the loop, flushes within the context deadline (or a fixed
-// bound when it has none) and shuts the exporter down.
+// bound when it has none) and shuts the exporter down. Every call returns the
+// result of the first one.
 func (p *BoundedSpanProcessor) Shutdown(ctx context.Context) error {
-	var err error
 	p.stopOnce.Do(func() {
 		close(p.stop)
-		loopErr := p.loops.Close(context.WithoutCancel(ctx))
-		p.logDrops()
-		flushCtx := ctx
+		waitCtx := ctx
 		if _, ok := ctx.Deadline(); !ok {
 			var cancel context.CancelFunc
-			flushCtx, cancel = context.WithTimeout(ctx, spanShutdownDrainWait)
+			waitCtx, cancel = context.WithTimeout(ctx, spanShutdownDrainWait)
 			defer cancel()
 		}
-		flushErr := p.ForceFlush(flushCtx)
-		shutErr := p.exporter.Shutdown(flushCtx)
-		err = errors.Join(loopErr, p.finalErr, flushErr, shutErr)
+		loopErr := p.loops.Close(waitCtx)
+		p.logDrops()
+		flushErr := p.ForceFlush(waitCtx)
+		shutErr := p.exporter.Shutdown(waitCtx)
+		p.shutdownErr = errors.Join(loopErr, p.finalErr, flushErr, shutErr)
 	})
-	return err
+	return p.shutdownErr
 }
 
 func (p *BoundedSpanProcessor) recordDrop(n int64) {

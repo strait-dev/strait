@@ -4,8 +4,6 @@ import (
 	"maps"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/domain"
 )
 
@@ -24,6 +22,13 @@ type Spec struct {
 	// that a run spawns or continues, and one that undoes a pipeline step, carries
 	// only what its source gives it.
 	JobDefaults bool
+	// OwnMetadata says the caller hands Run.Metadata to the run. The caller must
+	// not keep, read or mutate that map after NewRun and no other run may share
+	// it. With JobDefaults the run then merges the job's DefaultRunMetadata into
+	// that map instead of allocating another one, keeping the run's own entries
+	// on top. Without OwnMetadata NewRun never aliases Run.Metadata or the job's
+	// map, so a caller or test that mutates either stays independent.
+	OwnMetadata bool
 	// TTL is the start deadline the caller asked for. Zero takes the job's, then
 	// DefaultTTL, then the job's attempt timeout plus a minute.
 	TTL, DefaultTTL time.Duration
@@ -39,7 +44,7 @@ type Spec struct {
 func NewRun(job *domain.Job, spec Spec) *domain.JobRun {
 	run := spec.Run
 	if run.ID == "" {
-		run.ID = uuid.Must(uuid.NewV7()).String()
+		run.ID = domain.NewIDString()
 	}
 	run.JobID, run.ProjectID = job.ID, job.ProjectID
 	run.Attempt = 1
@@ -58,11 +63,18 @@ func NewRun(job *domain.Job, spec Spec) *domain.JobRun {
 	}
 
 	if !spec.JobDefaults {
-		run.Tags, run.Metadata = maps.Clone(run.Tags), maps.Clone(run.Metadata)
+		run.Tags = maps.Clone(run.Tags)
+		if !spec.OwnMetadata {
+			run.Metadata = maps.Clone(run.Metadata)
+		}
 		return &run
 	}
 	run.Tags = over(job.Tags, run.Tags)
-	run.Metadata = over(job.DefaultRunMetadata, run.Metadata)
+	if spec.OwnMetadata {
+		run.Metadata = overOwned(job.DefaultRunMetadata, run.Metadata)
+	} else {
+		run.Metadata = over(job.DefaultRunMetadata, run.Metadata)
+	}
 	expiresAt := StartDeadline(job, spec.TTL, spec.DefaultTTL, due)
 	run.ExpiresAt = &expiresAt
 	return &run
@@ -93,4 +105,25 @@ func over(base, top map[string]string) map[string]string {
 	maps.Copy(merged, base)
 	maps.Copy(merged, top)
 	return merged
+}
+
+// overOwned is over for a top map the run already owns: it fills missing base
+// entries in place when top exists, and copies base only when top is nil so the
+// run never aliases the job's map.
+func overOwned(base, owned map[string]string) map[string]string {
+	if len(base)+len(owned) == 0 {
+		return nil
+	}
+	if len(base) == 0 {
+		return owned
+	}
+	if owned == nil {
+		return maps.Clone(base)
+	}
+	for key, value := range base {
+		if _, ok := owned[key]; !ok {
+			owned[key] = value
+		}
+	}
+	return owned
 }

@@ -10,11 +10,14 @@ the API wires to the store and its caches.
   returns the `Actor` and the key row. It counts wrong keys against a `Lockout`.
 - `SessionAuthenticator.Authenticate(ctx, clientIP, token, projectID)` verifies a dashboard
   session token, refuses ended sessions, and admits the user to the project: `projectID`, or
-  the one the token names when that is empty. An `Actor` with no `RoleID` may only use the
-  routes that check an organization role; the caller enforces that.
+  the one the token names when that is empty. It scopes the role and membership lookups to that
+  project before the API applies the request database scope, so forced RLS sees their rows. An
+  `Actor` with no `RoleID` may only use the routes that check an organization role; the caller
+  enforces that.
 - `AuthenticateMachine(ctx, mappings, token, projectID)` admits a verified OIDC token that
-  holds no project role, with the scopes its claim mappings give. It refuses a subject that is
-  or was a member of the project's organization. `MappingScopes`, `MachineClaimAllowed`, and
+  holds no project role, with the scopes its claim mappings give. It scopes the mapping and
+  membership lookups to the project for the same reason. It refuses a subject that is or was a
+  member of the project's organization. `MappingScopes`, `MachineClaimAllowed`, and
   `MachineScopeAllowed` are the rules a new mapping is checked against.
 - `SessionVerifier` verifies the token alone, and `KeySet` fetches and caches an issuer's
   signing keys.
@@ -41,6 +44,9 @@ the API wires to the store and its caches.
   - `CheckPipelineRead`, `CheckPipelineRun(ctx, actor, run)` and `CheckPipelineRunRead`: the
     routes under a pipeline or a run. A read admits a row pinned to the actor's environment
     whatever it runs; a write also holds the job rule.
+  - `CheckPipelineRuns(ctx, scope, actor, runs)` is that check for many runs: an optional
+    `StartTargetBatchStore` loads the pipelines, version step sets, jobs and canaries once and
+    the same walks run in memory, and a failed batch read falls back to the single-run checks.
 - `ProjectPaths.Scope(ctx, actor, action, target)` is the one rule for a request that names
   a project, and returns the store scope of it. A caller names the project it acts in; the
   management secret also names others of that project's organization, and an organization key

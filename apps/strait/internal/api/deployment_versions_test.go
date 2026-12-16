@@ -205,6 +205,98 @@ func TestCreateDeploymentVersion_InvalidStrategy(t *testing.T) {
 		w.Code)
 }
 
+func TestDeploymentEnvironment_EnvironmentBoundKeyCannotUseAnotherLabel(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetEnvironmentFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.Environment, error) {
+			if id != "env-staging" {
+				return nil, store.ErrEnvironmentNotFound
+			}
+			return &domain.Environment{ID: id, ProjectID: "proj-1", Name: "Staging", Slug: "staging"}, nil
+		},
+		CreateDeploymentVersionFunc: func(_ context.Context, deployment *domain.DeploymentVersion) error {
+			if deployment.Environment != "staging" {
+				require.Fail(t, "a mismatched environment must not create a deployment")
+				return nil
+			}
+			deployment.ID = "dep-staging"
+			deployment.CreatedAt = time.Now()
+			deployment.UpdatedAt = deployment.CreatedAt
+			return nil
+		},
+		FinalizeDeploymentVersionFunc: func(context.Context, string, string, string) (*domain.DeploymentVersion, error) {
+			require.Fail(t, "a mismatched environment must not finalize a deployment")
+			return nil, store.ErrDeploymentVersionNotFound
+		},
+		PromoteDeploymentVersionFunc: func(context.Context, string, string, string, string) (*domain.DeploymentVersion, error) {
+			require.Fail(t, "a mismatched environment must not promote a deployment")
+			return nil, store.ErrDeploymentVersionNotFound
+		},
+		RollbackDeploymentVersionFunc: func(context.Context, string, string, string, string) (*domain.DeploymentVersion, error) {
+			require.Fail(t, "a mismatched environment must not roll back a deployment")
+			return nil, store.ErrDeploymentVersionNotFound
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	ctx := context.WithValue(context.Background(), ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-staging")
+
+	cases := []struct {
+		name string
+		call func() error
+	}{
+		{
+			name: "create",
+			call: func() error {
+				_, err := srv.handleCreateDeploymentVersion(ctx, &CreateDeploymentVersionInput{Body: createDeploymentVersionRequest{
+					ProjectID: "proj-1", Environment: "production", Runtime: "node", ArtifactURI: "https://example.com/dep.tgz",
+				}})
+				return err
+			},
+		},
+		{
+			name: "finalize",
+			call: func() error {
+				_, err := srv.handleFinalizeDeploymentVersion(ctx, &FinalizeDeploymentVersionInput{
+					DeploymentID: "dep-1", Body: deploymentVersionMutationRequest{ProjectID: "proj-1", Environment: "production"},
+				})
+				return err
+			},
+		},
+		{
+			name: "promote",
+			call: func() error {
+				_, err := srv.handlePromoteDeploymentVersion(ctx, &PromoteDeploymentVersionInput{
+					DeploymentID: "dep-1", Body: deploymentVersionMutationRequest{ProjectID: "proj-1", Environment: "production"},
+				})
+				return err
+			},
+		},
+		{
+			name: "rollback",
+			call: func() error {
+				_, err := srv.handleRollbackDeploymentVersion(ctx, &RollbackDeploymentVersionInput{
+					DeploymentID: "dep-1", Body: deploymentVersionMutationRequest{ProjectID: "proj-1", Environment: "production"},
+				})
+				return err
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := tc.call()
+			require.True(t, isHumaStatusError(err, http.StatusNotFound), "got %v", err)
+		})
+	}
+
+	_, err := srv.handleCreateDeploymentVersion(ctx, &CreateDeploymentVersionInput{Body: createDeploymentVersionRequest{
+		ProjectID: "proj-1", Environment: "staging", Runtime: "node", ArtifactURI: "https://example.com/dep.tgz",
+	}})
+	require.NoError(t, err)
+}
+
 func TestFinalizeDeploymentVersion_NotFound(t *testing.T) {
 	t.Parallel()
 

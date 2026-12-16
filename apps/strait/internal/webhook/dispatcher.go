@@ -13,6 +13,7 @@ import (
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
@@ -109,7 +110,9 @@ func (d *dispatcher) fill(ctx, sendCtx context.Context) {
 	})
 	if err != nil {
 		d.more = false
-		d.worker.logger.Error("failed to claim due webhook deliveries", "error", err)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		d.worker.logger.ErrorContext(claimCtx, "failed to claim due webhook deliveries", "error", err)
 		return
 	}
 	span.SetAttributes(attribute.Int("claim.size", len(deliveries)))

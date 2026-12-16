@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 
@@ -48,9 +47,10 @@ func NewPostgresRunWriter(db store.DBTX, opts ...PostgresRunWriterOption) *Postg
 	return q
 }
 
-func (q *PostgresRunWriter) Enqueue(ctx context.Context, run *domain.JobRun) error {
+func (q *PostgresRunWriter) Enqueue(ctx context.Context, run *domain.JobRun) (err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.Enqueue")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	insert, err := prepareRunEnqueue(run)
 	if err != nil {
@@ -76,9 +76,10 @@ func (q *PostgresRunWriter) Enqueue(ctx context.Context, run *domain.JobRun) err
 // EnqueueInTx inserts a run using the caller's transaction. A run with an
 // idempotency key claims the key in the same transaction, and gets
 // domain.ErrIdempotencyConflict when the key answers with another run.
-func (q *PostgresRunWriter) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
+func (q *PostgresRunWriter) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) (err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueInTx")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	insert, err := prepareRunEnqueue(run)
 	if err != nil {
@@ -169,9 +170,10 @@ func classifyTerminalEnqueueInsertError(err error) *terminalEnqueueReason {
 // EnqueueBatch inserts the runs together, each with its outbox row.
 // The caller supplies a transaction when the runs must be created together with
 // their ready events. PgQue emits ready events after this writer persists rows.
-func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (int64, error) {
+func (q *PostgresRunWriter) EnqueueBatch(ctx context.Context, runs []*domain.JobRun) (inserted int64, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "queue.EnqueueBatch")
 	defer span.End()
+	defer func() { markSpanError(span, err) }()
 
 	if len(runs) == 0 {
 		return 0, nil
@@ -306,7 +308,7 @@ func claimTriggerKeys(ctx context.Context, db store.DBTX, runs []*domain.JobRun)
 	claimants := make([]int, 0, len(runs))
 	for i, run := range runs {
 		if run.ID == "" {
-			run.ID = uuid.Must(uuid.NewV7()).String()
+			run.ID = domain.NewIDString()
 		}
 		if run.IdempotencyKey == "" {
 			continue

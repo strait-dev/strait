@@ -10,7 +10,7 @@ import (
 	"strait/internal/store"
 )
 
-const pipelineStepVisibilityRetryDelay time.Duration = 250_000_000
+const pipelineStepVisibilityRetryDelay time.Duration = 250 * time.Millisecond
 
 // resolveJobForRun loads the job as the version the run is pinned to had it.
 func (e *Executor) resolveJobForRun(ctx context.Context, run *domain.JobRun) (*domain.Job, error) {

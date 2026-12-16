@@ -1,4 +1,4 @@
--- 000111 added the checks and keys NOT VALID, so that it read no row while it held the lock that stops every
+-- 000114 added the checks and keys NOT VALID, so that it read no row while it held the lock that stops every
 -- statement on the tables. Validating takes SHARE UPDATE EXCLUSIVE, under which the rows are read and written as
 -- always.
 ALTER TABLE cost_reservations

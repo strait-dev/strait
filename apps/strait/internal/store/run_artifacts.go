@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -20,7 +19,7 @@ func (q *Queries) CreateRunCheckpoint(ctx context.Context, checkpoint *domain.Ru
 	defer span.End()
 
 	if checkpoint.ID == "" {
-		checkpoint.ID = uuid.Must(uuid.NewV7()).String()
+		checkpoint.ID = domain.NewIDString()
 	}
 	if checkpoint.Source == "" {
 		checkpoint.Source = "sdk"
@@ -46,7 +45,7 @@ func (q *Queries) CreateRunCheckpointForActiveRun(ctx context.Context, scope Pro
 	}
 
 	if checkpoint.ID == "" {
-		checkpoint.ID = uuid.Must(uuid.NewV7()).String()
+		checkpoint.ID = domain.NewIDString()
 	}
 	if checkpoint.Source == "" {
 		checkpoint.Source = "sdk"
@@ -171,8 +170,8 @@ func (q *Queries) GetLatestCheckpointScoped(ctx context.Context, scope ProjectSc
 	return q.getLatestCheckpoint(ctx, runID, projectID)
 }
 
-// getLatestCheckpoint reads the newest checkpoint of a run. A projectID holds the run to that project.
-func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID string) (*domain.RunCheckpoint, error) {
+//nolint:gocritic // unnamed results are clear from the signature.
+func latestCheckpointQuery(runID, projectID string) (string, []any) {
 	args := sqlArgs{runID}
 	query := `
 		SELECT id, run_id, sequence, source, state, created_at
@@ -187,6 +186,12 @@ func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID stri
 	query += `
 		ORDER BY sequence DESC
 		LIMIT 1`
+	return query, []any(args)
+}
+
+// getLatestCheckpoint reads the newest checkpoint of a run. A projectID holds the run to that project.
+func (q *Queries) getLatestCheckpoint(ctx context.Context, runID, projectID string) (*domain.RunCheckpoint, error) {
+	query, args := latestCheckpointQuery(runID, projectID)
 
 	row := q.db.QueryRow(ctx, query, args...)
 	cp, err := scanRunCheckpoint(row)
@@ -205,7 +210,7 @@ func (q *Queries) UpsertRunOutput(ctx context.Context, output *domain.RunOutput)
 	defer span.End()
 
 	if output.ID == "" {
-		output.ID = uuid.Must(uuid.NewV7()).String()
+		output.ID = domain.NewIDString()
 	}
 
 	query := `
@@ -270,7 +275,7 @@ func (q *Queries) UpsertRunOutputForActiveRun(ctx context.Context, scope Project
 	}
 
 	if output.ID == "" {
-		output.ID = uuid.Must(uuid.NewV7()).String()
+		output.ID = domain.NewIDString()
 	}
 
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.

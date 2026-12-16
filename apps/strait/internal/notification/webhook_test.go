@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/leonardomso/tick/guard"
 	"github.com/stretchr/testify/require"
 
+	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
 )
@@ -176,9 +178,8 @@ func TestWebhookSender_HMACSignature_EVT159(t *testing.T) {
 	err := sender.Send(ctx, ch, del)
 	require.NoError(t, err)
 	require.NotEmpty(t, capturedTimestamp)
-
-	_, parseErr := time.Parse(time.RFC3339, capturedTimestamp)
-	require.NoError(t, parseErr)
+	_, parseErr := strconv.ParseInt(capturedTimestamp, 10, 64)
+	require.NoError(t, parseErr, "X-Strait-Timestamp is unix seconds")
 	require.Equal(t, del.ID,
 		capturedDeliveryID,
 	)
@@ -198,6 +199,10 @@ func TestWebhookSender_HMACSignature_EVT159(t *testing.T) {
 	sigMac.Write([]byte("."))
 	sigMac.Write(payload)
 	require.Equal(t, "v1="+hex.EncodeToString(sigMac.Sum(nil)), capturedStraitSig)
+	require.NoError(t, straitcrypto.VerifyWebhookSignature(
+		straitcrypto.SigningSecrets{Current: straitcrypto.NewSecret([]byte(secret))},
+		capturedTimestamp, payload, capturedStraitSig, time.Now(),
+	))
 }
 
 // TestWebhookSender_DeliveryIDHeaderIsPerDelivery verifies per-delivery identity

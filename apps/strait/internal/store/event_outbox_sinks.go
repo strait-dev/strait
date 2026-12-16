@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -197,7 +196,7 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		d := &deliveries[i].Delivery
 		id := d.ID
 		if id == "" {
-			id = uuid.Must(uuid.NewV7()).String()
+			id = domain.NewIDString()
 		}
 		ids[i], runs[i], jobs[i] = id, outboxNullable(d.RunID), outboxNullable(d.JobID)
 		urls[i], retryPolicies[i], statuses[i] = d.WebhookURL, d.RetryPolicy, d.Status
@@ -341,7 +340,7 @@ func (q *Queries) CreateOutboxNotificationDeliveries(ctx context.Context, system
 		d := &deliveries[i]
 		id := d.ID
 		if id == "" {
-			id = uuid.Must(uuid.NewV7()).String()
+			id = domain.NewIDString()
 		}
 		ids[i], channels[i], projects[i] = id, d.ChannelID, d.ProjectID
 		eventTypes[i], payloads[i], statuses[i] = d.EventType, string(d.Payload), d.Status

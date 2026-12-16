@@ -54,7 +54,11 @@ func (f *authFallback) record(key string, window time.Duration) int {
 	now := f.now()
 	e := f.entries[key]
 	if e == nil || !now.Before(e.windowEnds) {
-		f.makeRoomLocked(now)
+		if e == nil && !f.makeRoomLocked(now) {
+			// Every slot holds a live lockout. Count the attempt without
+			// growing the table past its bound.
+			return 1
+		}
 		blockedUntil := time.Time{}
 		if e != nil {
 			blockedUntil = e.blockedUntil
@@ -134,14 +138,15 @@ const (
 // makeRoomLocked makes room for one entry when the table is full. It drops expired entries, at
 // most once an interval, then, if the table is still full, the counting entry that ends soonest
 // among a sample of them. A blocked entry is never evicted for a counting one, so filling the map
-// with new addresses cannot lift a lockout. Source addresses are chosen by the client and the same
-// mutex answers every lockout check while Redis is away, so a flood of new addresses must not
-// walk the whole table once each.
+// with new addresses cannot lift a lockout. When every entry is a live lockout it reports false
+// and the caller does not insert. Source addresses are chosen by the client and the same mutex
+// answers every lockout check while Redis is away, so a flood of new addresses must not walk the
+// whole table once each.
 //
 //nolint:cyclop,gocognit,gocyclo // the eviction order that protects lockouts is kept in one place
-func (f *authFallback) makeRoomLocked(now time.Time) {
+func (f *authFallback) makeRoomLocked(now time.Time) bool {
 	if len(f.entries) < maxAuthFallbackEntries {
-		return
+		return true
 	}
 	if now.Sub(f.lastSweep) >= authFallbackSweepInterval {
 		f.lastSweep = now
@@ -173,6 +178,7 @@ func (f *authFallback) makeRoomLocked(now time.Time) {
 		}
 	}
 	f.size.Store(int64(len(f.entries)))
+	return len(f.entries) < maxAuthFallbackEntries
 }
 
 // mergeItem is what one entry tells Redis: the failures counted in the window

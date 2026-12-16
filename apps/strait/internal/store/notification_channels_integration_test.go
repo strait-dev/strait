@@ -381,6 +381,84 @@ func TestCreateNotificationDelivery(t *testing.T) {
 		IsZero())
 }
 
+func TestCreateNotificationDeliveries(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	projectID := testutil.ID("proj-create-nd-batch-" + newID())
+	ch := &domain.NotificationChannel{
+		ProjectID:   projectID,
+		ChannelType: domain.ChannelTypeWebhook,
+		Name:        "ch",
+		Config:      []byte(`{}`),
+		Enabled:     true,
+	}
+	require.NoError(t, q.CreateNotificationChannel(ctx, ch))
+
+	retryAt := time.Now().UTC().Add(time.Minute).Truncate(time.Microsecond)
+	deliveries := []*domain.NotificationDelivery{
+		{
+			ChannelID: ch.ID, ProjectID: projectID, EventType: domain.NotificationEventApprovalRequested,
+			Payload: json.RawMessage(`{"row":1}`), Status: "pending", MaxAttempts: 3,
+		},
+		{
+			ChannelID: ch.ID, ProjectID: projectID, EventType: domain.NotificationEventApprovalRequested,
+			Payload: json.RawMessage(`{"row":2}`), Status: "pending", MaxAttempts: 4, NextRetryAt: &retryAt,
+			DedupeKey: "batch-dedupe-" + projectID,
+		},
+		{
+			ID: newID(), ChannelID: ch.ID, ProjectID: projectID,
+			EventType: domain.NotificationEventApprovalRequested, Payload: json.RawMessage(`{"row":3}`),
+			Status: "pending", MaxAttempts: 3,
+		},
+	}
+	givenID := deliveries[2].ID
+	require.NoError(t, q.CreateNotificationDeliveries(ctx, deliveries))
+	for i, d := range deliveries {
+		require.NotEmpty(t, d.ID, "row %d", i)
+		require.False(t, d.CreatedAt.IsZero(), "row %d", i)
+		require.False(t, d.UpdatedAt.IsZero(), "row %d", i)
+	}
+	require.Equal(t, givenID, deliveries[2].ID)
+
+	var count int
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM notification_deliveries WHERE channel_id = $1 AND status = 'pending'`, ch.ID).Scan(&count))
+	require.Equal(t, 3, count)
+
+	var maxAttempts int
+	var nextRetry time.Time
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT max_attempts, next_retry_at FROM notification_deliveries WHERE id = $1`, deliveries[1].ID).Scan(&maxAttempts, &nextRetry))
+	require.Equal(t, 4, maxAttempts)
+	require.WithinDuration(t, retryAt, nextRetry, time.Millisecond)
+
+	duplicate := &domain.NotificationDelivery{
+		ChannelID: ch.ID, ProjectID: projectID, EventType: domain.NotificationEventApprovalRequested,
+		Payload: json.RawMessage(`{"row":2}`), Status: "pending", MaxAttempts: 4,
+		DedupeKey: "batch-dedupe-" + projectID,
+	}
+	last := &domain.NotificationDelivery{
+		ChannelID: ch.ID, ProjectID: projectID, EventType: domain.NotificationEventApprovalRequested,
+		Payload: json.RawMessage(`{"row":4}`), Status: "pending", MaxAttempts: 3,
+	}
+	require.NoError(t, q.CreateNotificationDeliveries(ctx, []*domain.NotificationDelivery{duplicate, last}))
+	require.NotEmpty(t, duplicate.ID)
+	require.True(t, duplicate.CreatedAt.IsZero(), "a deduplicated row is skipped")
+	require.NotEmpty(t, last.ID)
+	require.False(t, last.CreatedAt.IsZero())
+	require.NoError(t, testDB.Pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM notification_deliveries WHERE channel_id = $1`, ch.ID).Scan(&count))
+	require.Equal(t, 4, count)
+
+	err := q.CreateNotificationDeliveries(ctx, []*domain.NotificationDelivery{
+		{ChannelID: ch.ID, ProjectID: projectID, EventType: domain.NotificationEventApprovalRequested, Status: "pending"},
+		{ChannelID: ch.ID, ProjectID: testutil.ID("proj-other-" + newID()), EventType: domain.NotificationEventApprovalRequested, Status: "pending"},
+	})
+	require.Error(t, err)
+}
+
 func TestCreateNotificationDelivery_DedupeKeySkipsDuplicate(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)

@@ -117,7 +117,9 @@ type pipelineResponse struct {
 }
 
 type CreatePipelineInput struct {
-	Body createPipelineRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body createPipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type CreatePipelineOutput struct {
 	Body pipelineResponse
@@ -130,8 +132,8 @@ func pipelineSlugConflict(slug string) error {
 //nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks and the create transaction stay together.
 func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipelineInput) (*CreatePipelineOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateCreatePipelineRequest(&req); err != nil {
+		return nil, err
 	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("pipeline not found")
@@ -212,7 +214,7 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		"cron":         wf.Cron,
 	})
 
-	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: candidateSteps}}, nil
+	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: redactedPipelineSteps(candidateSteps)}}, nil
 }
 
 type GetPipelineInput struct {
@@ -237,7 +239,7 @@ func (s *Server) handleGetPipeline(ctx context.Context, input *GetPipelineInput)
 		return nil, internalError("failed to list pipeline steps", err)
 	}
 
-	return &GetPipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: steps}}, nil
+	return &GetPipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
 }
 
 type ListPipelinesInput struct {
@@ -287,7 +289,9 @@ func (s *Server) handleListPipelines(ctx context.Context, input *ListPipelinesIn
 
 type UpdatePipelineInput struct {
 	PipelineID string `path:"pipelineID"`
-	Body       updatePipelineRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body updatePipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 
 type updatePipelineResponseBody struct {
@@ -303,6 +307,10 @@ type UpdatePipelineOutput struct {
 }
 
 func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipelineInput) (*UpdatePipelineOutput, error) {
+	req := input.Body
+	if err := validateUpdatePipelineRequest(&req); err != nil {
+		return nil, err
+	}
 	wf, err := s.ownedPipeline(ctx, input.PipelineID)
 	if err != nil {
 		return nil, err
@@ -311,7 +319,6 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 		return nil, err
 	}
 
-	req := input.Body
 	state, err := s.preparePipelineUpdate(ctx, wf, req)
 	if err != nil {
 		return nil, err
@@ -330,7 +337,7 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 			return nil, internalError("failed to list pipeline steps", err)
 		}
 		wf.UpdatedBy = state.before.UpdatedBy
-		return &UpdatePipelineOutput{Body: updatePipelineResponseBody{Pipeline: wf, Steps: steps}}, nil
+		return &UpdatePipelineOutput{Body: updatePipelineResponseBody{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
 	}
 	if err := s.persistPipelineUpdate(ctx, state, req); err != nil {
 		return nil, err
@@ -345,9 +352,6 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 
 // preparePipelineUpdate checks an edit of wf and applies its settings to wf. It writes nothing.
 func (s *Server) preparePipelineUpdate(ctx context.Context, wf *domain.Pipeline, req updatePipelineRequest) (*updatePipelineState, error) {
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
 	state := newUpdatePipelineState(wf)
 	if err := s.preparePipelineStepUpdate(ctx, state, req); err != nil {
 		return nil, err
@@ -570,7 +574,7 @@ func (s *Server) updatedPipelineResponse(ctx context.Context, state *updatePipel
 		return updatePipelineResponseBody{}, internalError("failed to list pipeline steps", err)
 	}
 
-	resp := updatePipelineResponseBody{Pipeline: wf, Steps: steps}
+	resp := updatePipelineResponseBody{Pipeline: wf, Steps: redactedPipelineSteps(steps)}
 	s.emitPipelineUpdatedAudit(ctx, state, req, &resp)
 	return resp, nil
 }
@@ -652,7 +656,9 @@ func (s *Server) handleDeletePipeline(ctx context.Context, input *DeletePipeline
 
 type TriggerPipelineInput struct {
 	PipelineID string `path:"pipelineID"`
-	Body       triggerPipelineRequest
+	// The request body has no validate tags, and the handler checks the run's
+	// tags and reserved values itself, so the generic reflection pass skips it.
+	Body triggerPipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type TriggerPipelineOutput struct {
 	Body any
@@ -678,10 +684,6 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 	}
 
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
-	}
-
 	if len(req.Tags) > 0 {
 		if err := validateTriggerTags(req.Tags); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
@@ -719,6 +721,9 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 		if errors.Is(err, pipelines.ErrNoSteps) {
 			return nil, huma.Error409Conflict("pipeline has no steps")
 		}
+		if errors.Is(err, domain.ErrPipelinePolicyViolation) {
+			return nil, huma.Error409Conflict(err.Error())
+		}
 		return nil, internalError("failed to trigger pipeline", fmt.Errorf("pipeline %s: %w", pipelineID, err))
 	}
 
@@ -744,7 +749,9 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 
 type DryRunPipelineInput struct {
 	PipelineID string `path:"pipelineID"`
-	Body       dryRunPipelineRequest
+	// The handler validates the request fields directly at its start, so the
+	// generic reflection pass skips the body.
+	Body dryRunPipelineRequest `validate:"-"` //nolint:revive // "-" skips the nested struct in go-playground validator
 }
 type DryRunPipelineOutput struct {
 	Body any
@@ -752,8 +759,8 @@ type DryRunPipelineOutput struct {
 
 func (s *Server) handleDryRunPipeline(ctx context.Context, input *DryRunPipelineInput) (*DryRunPipelineOutput, error) {
 	req := input.Body
-	if err := s.validate.Struct(&req); err != nil {
-		return nil, newValidationError(err)
+	if err := validateDryRunPipelineRequest(&req); err != nil {
+		return nil, err
 	}
 	wf, err := s.ownedPipeline(ctx, input.PipelineID)
 	if err != nil {
@@ -987,6 +994,9 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 	if err := s.requireStepsEnvironment(ctx, sourceSteps); err != nil {
 		return nil, err
 	}
+	if err := s.validatePipelinePolicy(ctx, newWf.ProjectID, sourceSteps); err != nil {
+		return nil, pipelinePolicyError(err, http.StatusBadRequest)
+	}
 	// The source may predate the project's minimum interval.
 	if err := s.checkProjectScheduleInterval(ctx, newWf.ProjectID, newWf.Cron); err != nil {
 		return nil, err
@@ -1009,7 +1019,7 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 		fieldStepCount:       len(newSteps),
 	})
 
-	return &ClonePipelineOutput{Body: pipelineResponse{Pipeline: newWf, Steps: newSteps}}, nil
+	return &ClonePipelineOutput{Body: pipelineResponse{Pipeline: newWf, Steps: redactedPipelineSteps(newSteps)}}, nil
 }
 
 type GetActiveVersionsInput struct {

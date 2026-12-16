@@ -35,17 +35,22 @@ x-dashboard-image: &dashboard-image
 x-dashboard-env: &dashboard-env
   AUTH_DATABASE_URL: postgres://strait_dashboard:${STRAIT_DASHBOARD_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}@postgres:5432/strait?sslmode=disable
   BETTER_AUTH_URL: ${DASHBOARD_ORIGIN:-http://localhost:3000}
-  BETTER_AUTH_SECRET:
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?run ./packages/scripts/selfhost-init.sh}
   OIDC_ISSUER:
   OIDC_AUDIENCE:
 
 services:
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./packages/scripts/selfhost-init.sh}
+
   strait-migrate:
     <<: *server-image
     environment:
       INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       # PostgreSQL is on the stack's own network and serves no TLS.
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
 
@@ -59,7 +64,7 @@ services:
     environment:
       PGHOST: postgres
       PGUSER: strait
-      PGPASSWORD: ${POSTGRES_PASSWORD:-strait}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run ./packages/scripts/selfhost-init.sh}
       PGDATABASE: strait
       STRAIT_APP_DB_PASSWORD: ${STRAIT_APP_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}
       STRAIT_PURGE_DB_PASSWORD: ${STRAIT_PURGE_DB_PASSWORD:?run ./packages/scripts/selfhost-init.sh}
@@ -80,6 +85,7 @@ services:
       INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?run ./packages/scripts/selfhost-init.sh}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       ALLOW_PRIVATE_ENDPOINTS: "false"
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
       # Neither role is a superuser or owns a table. Only strait_purge can delete

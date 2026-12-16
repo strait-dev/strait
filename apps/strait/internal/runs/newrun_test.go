@@ -79,6 +79,73 @@ func TestRUNS341_NewRunGivesJobDefaultsOnlyWhenAskedFor(t *testing.T) {
 	})
 }
 
+func TestNewRunMetadataOwnership(t *testing.T) {
+	t.Parallel()
+
+	t.Run("without ownership each run copies the metadata it is given", func(t *testing.T) {
+		t.Parallel()
+		job := newRunTestJob()
+		shared := map[string]string{"source": "caller"}
+		first := runs.NewRun(job, runs.Spec{Run: domain.JobRun{Metadata: shared}, JobDefaults: true})
+		second := runs.NewRun(job, runs.Spec{Run: domain.JobRun{Metadata: shared}, JobDefaults: true})
+
+		first.Metadata["region"] = "changed"
+		assert.Equal(t, "eu", second.Metadata["region"], "runs never alias each other's metadata")
+		assert.Equal(t, "eu", job.DefaultRunMetadata["region"], "a run never mutates the job's defaults")
+		assert.Equal(t, "caller", shared["source"], "a run never mutates the caller's map")
+	})
+
+	t.Run("with ownership and no job defaults the run keeps the handed map", func(t *testing.T) {
+		t.Parallel()
+		job := &domain.Job{ID: "job-1", ProjectID: "proj-1"}
+		owned := map[string]string{"source": "caller"}
+		run := runs.NewRun(job, runs.Spec{
+			Run:         domain.JobRun{Metadata: owned},
+			JobDefaults: true,
+			OwnMetadata: true,
+		})
+
+		run.Metadata["added"] = "yes"
+		assert.Equal(t, map[string]string{"source": "caller", "added": "yes"}, owned)
+	})
+
+	t.Run("with ownership job defaults go under the run's entries in its map", func(t *testing.T) {
+		t.Parallel()
+		job := newRunTestJob()
+		owned := map[string]string{"source": "caller", "extra": "run"}
+		run := runs.NewRun(job, runs.Spec{
+			Run:         domain.JobRun{Metadata: owned},
+			JobDefaults: true,
+			OwnMetadata: true,
+		})
+
+		assert.Equal(t, map[string]string{
+			"source": "caller", "region": "eu", "extra": "run",
+		}, run.Metadata)
+		run.Metadata["region"] = "changed"
+		assert.Equal(t, "eu", job.DefaultRunMetadata["region"], "the job's map stays independent")
+	})
+
+	t.Run("with ownership and no run metadata the job defaults are copied", func(t *testing.T) {
+		t.Parallel()
+		job := newRunTestJob()
+		run := runs.NewRun(job, runs.Spec{JobDefaults: true, OwnMetadata: true})
+
+		assert.Equal(t, job.DefaultRunMetadata, run.Metadata)
+		run.Metadata["region"] = "changed"
+		assert.Equal(t, "eu", job.DefaultRunMetadata["region"])
+	})
+
+	t.Run("with ownership nothing on either side stays nil", func(t *testing.T) {
+		t.Parallel()
+		run := runs.NewRun(
+			&domain.Job{ID: "job-1", ProjectID: "proj-1"},
+			runs.Spec{JobDefaults: true, OwnMetadata: true},
+		)
+		assert.Nil(t, run.Metadata)
+	})
+}
+
 func TestRUNS342_NewRunStartDeadlineCountsFromWhenTheRunIsDue(t *testing.T) {
 	t.Parallel()
 

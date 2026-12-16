@@ -68,6 +68,16 @@ func TestHandleCreateNotificationChannel_SuccessWebhook(t *testing.T) {
 	)
 }
 
+func TestHandleCreateNotificationChannel_RejectsCaseVariantDuplicateURL(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	w := httptest.NewRecorder()
+	body := `{"channel_type":"webhook","name":"alerts","config":{"url":"https://example.com/hook","URL":"http://169.254.169.254/latest"}}`
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/notification-channels", body, "proj-1"))
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+}
+
 func TestHandleCreateNotificationChannel_RejectsPrivateIP_EVT169(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{}

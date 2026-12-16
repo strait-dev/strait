@@ -348,8 +348,9 @@ func stripNullBytesFromStruct(v reflect.Value) {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		for _, field := range v.Fields() {
-			stripNullBytesFromStruct(field)
+		//nolint:modernize // NumField keeps a settable reflect.Value rather than the descriptor
+		for i := range v.NumField() {
+			stripNullBytesFromStruct(v.Field(i))
 		}
 	case reflect.Slice, reflect.Array:
 		// A raw JSON payload is a byte slice of up to a megabyte, so a list that
@@ -508,6 +509,9 @@ func newRequestValidator() *validator.Validate {
 	return v
 }
 
+// validationFailedMessage is the message of every validation_failed response.
+const validationFailedMessage = "validation failed"
+
 // newValidationError creates a typedAPIError for struct validation failures.
 // Field-level validation failures are surfaced as 422 Unprocessable Entity
 // with the canonical validation_failed code; non-validation errors fall back
@@ -522,7 +526,7 @@ func newValidationError(err error) error {
 			status: http.StatusUnprocessableEntity,
 			apiError: APIError{
 				Code:    ErrorCodeValidationFailed,
-				Message: "validation failed",
+				Message: validationFailedMessage,
 				Details: messages,
 			},
 		}

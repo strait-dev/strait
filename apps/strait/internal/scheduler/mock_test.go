@@ -699,3 +699,20 @@ func (*mockReaperStore) CreateNotificationDelivery(context.Context, *domain.Noti
 func (*mockReaperStore) GetPipelineRun(context.Context, string) (*domain.PipelineRun, error) {
 	return nil, nil
 }
+
+func (m *mockReaperStore) GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error) {
+	runs := make(map[string]*domain.JobRun, len(ids))
+	for _, id := range ids {
+		if m.getRunFn == nil {
+			continue
+		}
+		run, err := m.GetRun(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if run != nil {
+			runs[id] = run
+		}
+	}
+	return runs, nil
+}

@@ -80,7 +80,7 @@ func (s *Server) handleCreateSSEToken(ctx context.Context, _ *CreateSSETokenInpu
 
 func (s *Server) scopesForSSEToken(ctx context.Context) ([]string, error) {
 	scopes := scopesFromContext(ctx)
-	if actorTypeFromContext(ctx) != "user" {
+	if actorTypeFromContext(ctx) != actorTypeUser {
 		return scopes, nil
 	}
 
@@ -159,16 +159,14 @@ func dedupeScopes(scopes []string) []string {
 // Returns nil if the token is invalid or not an SSE token.
 func (s *Server) parseSSEToken(tokenString string) *SSETokenClaims {
 	claims := &SSETokenClaims{}
-	token, err := jwt.ParseWithClaims(tokenString, claims, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, jwt.ErrSignatureInvalid
-		}
+	token, err := jwt.ParseWithClaims(tokenString, claims, func(*jwt.Token) (any, error) {
 		return []byte(s.config.JWTSigningKey), nil
-	})
+	},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithExpirationRequired(),
+		jwt.WithIssuer(sseTokenIssuer),
+	)
 	if err != nil || !token.Valid {
-		return nil
-	}
-	if claims.Issuer != sseTokenIssuer {
 		return nil
 	}
 	return claims

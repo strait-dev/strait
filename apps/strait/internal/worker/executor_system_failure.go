@@ -6,6 +6,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -14,6 +15,7 @@ import (
 func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, reason string) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSystemFailure")
 	defer span.End()
+	span.SetStatus(codes.Error, reason)
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run system failure", run, nil, map[string]any{
 		fieldFailureReason: string(domain.FailureReasonSystemError),
 	})
@@ -30,7 +32,7 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 	err := e.endRun(ctx, run, transition)
 	run.FinishedAt = &transition.finished
 	if err != nil {
-		e.logger.Error(
+		e.logger.ErrorContext(ctx,
 			"failed to mark system failure",
 			"run_id", run.ID,
 			"job_id", run.JobID,
@@ -38,8 +40,7 @@ func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, 
 		)
 		return
 	}
-	run.Status = transition.to
-	run.FailureReason = domain.FailureReasonSystemError
+	applyTerminalRunFields(run, transition.to, transition.fields)
 	e.emit(ctx, newSystemFailedRunEvent(run, transition))
 	e.notifyStepEnd(ctx, run, transition.fields)
 	// No webhook for system failures - job may not be available.

@@ -111,6 +111,29 @@ func TestInternalSecret_Long_Accepted(t *testing.T) {
 		err)
 }
 
+func TestDevelopmentPlaceholderSecrets_RejectedOutsideDevelopment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
+	t.Setenv("INTERNAL_SECRET", "local-dev-internal-secret-change-me")
+	t.Setenv("JWT_SIGNING_KEY", "local-dev-jwt-signing-key-change-me-32chars")
+	setRequiredRuntimeEnv(t)
+	t.Setenv("STRAIT_ENV", "production")
+
+	_, err := LoadForMode("")
+	require.Error(t, err)
+	assert.Equal(t, "INTERNAL_SECRET", loadErrorField(t, err))
+
+	t.Setenv("INTERNAL_SECRET", "a-production-secret-value-long-enough")
+	_, err = LoadForMode("")
+	require.Error(t, err)
+	assert.Equal(t, "JWT_SIGNING_KEY", loadErrorField(t, err))
+
+	t.Setenv("STRAIT_ENV", "development")
+	t.Setenv("INTERNAL_SECRET", "local-dev-internal-secret-change-me")
+	cfg, err := LoadForMode("")
+	require.NoError(t, err)
+	assert.Equal(t, "local-dev-internal-secret-change-me", cfg.InternalSecret)
+}
+
 func TestCORS_Wildcard_RejectedInProduction(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost:5432/test?sslmode=require")
 	t.Setenv("INTERNAL_SECRET", "test-secret-value-long-enough")

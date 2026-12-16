@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	straitcrypto "strait/internal/crypto"
 )
 
 const (
@@ -41,6 +43,8 @@ type WebhookCircuitBreaker interface {
 type syncingBreaker interface {
 	Sync(ctx context.Context, keys []string)
 }
+
+var _ WebhookCircuitBreaker = (*RedisWebhookCircuitBreaker)(nil)
 
 // probingBreaker has a half-open state: an admitted delivery must report how it
 // ended even when that is neither a success nor a failure.
@@ -444,7 +448,7 @@ func (cb *RedisWebhookCircuitBreaker) tracks(url string) bool {
 }
 
 func hashURL(url string) string {
-	sum := sha256.Sum256([]byte(url))
+	sum := straitcrypto.SHA256String(url)
 	var out [sha256.Size * 2]byte
 	hex.Encode(out[:], sum[:])
 	return string(out[:])

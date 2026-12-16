@@ -458,6 +458,7 @@ func newEventNotifier(p *process) *webhook.DeliveryWorker {
 		webhook.WithHostConcurrency(cfg.WebhookHostConcurrency),
 		webhook.WithChExporter(p.analytics),
 		webhook.WithAllowPrivateEndpoints(cfg.AllowPrivateEndpoints),
+		webhook.WithRequireTLS(cfg.WebhookRequireTLS),
 		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
 		webhook.WithBatchByURL(cfg.WebhookBatchEnabled),
 		webhook.WithMaxBatchSize(cfg.WebhookMaxBatchSize),
@@ -518,7 +519,7 @@ func forwardWakes(ctx context.Context, wakes <-chan struct{}, wakeWorker func())
 }
 
 func startNotificationWorker(g *serviceGroup, cfg *config.Config, queries *store.Queries, metrics *telemetry.Metrics) {
-	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints)
+	guard := httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.WebhookRequireTLS)
 	httpClient := &http.Client{
 		Timeout:   15 * time.Second,
 		Transport: httputil.NewExternalTransport(guard),
@@ -800,9 +801,15 @@ func shutdownAPIServer(srv apiLifecycle, httpServer httpShutdowner, timeout time
 	srv.EndStreams()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), timeout)
 	defer shutdownCancel()
-	err := httpServer.Shutdown(shutdownCtx)
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		// Requests are still in flight past the drain budget. Closing the handler
+		// now would stop the audit drainer, caches and background pool under
+		// them, so leave it open and report the timeout to the caller.
+		slog.Warn("api shutdown timed out with requests still in flight; handler left open", "error", err)
+		return err
+	}
 	srv.Close()
-	return err
+	return nil
 }
 
 // buildAuditSIEMDrain returns the forwarder of Record entries to the SIEM
@@ -1410,6 +1417,7 @@ func buildExecutorConfig(
 		ExecutionTraceMode:      cfg.ExecutionTraceMode,
 		AdaptiveTimeoutEnabled:  cfg.AdaptiveTimeoutEnabled,
 		AllowPrivateEndpoints:   cfg.AllowPrivateEndpoints,
+		EndpointRequireTLS:      cfg.EndpointRequireTLS,
 		WebhookMaxAttempts:      cfg.WebhookMaxAttempts,
 		JobCacheTTL:             cfg.JobCacheTTL,
 		VersionCacheTTL:         cfg.VersionCacheTTL,

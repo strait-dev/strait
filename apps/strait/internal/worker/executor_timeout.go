@@ -6,6 +6,8 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/domain"
 )
@@ -15,6 +17,7 @@ const executionTimedOutError = "execution timed out"
 func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy, execTrace *domain.ExecutionTrace) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleTimeout")
 	defer span.End()
+	span.SetStatus(codes.Error, executionTimedOutError)
 	if run.PastDeadline(time.Now()) {
 		e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalTimeout)
 		e.handleRunTimeout(ctx, run, job, execTrace)
@@ -26,7 +29,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 	})
 	e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalTimeout)
 
-	e.logger.Warn(
+	e.logger.WarnContext(ctx,
 		"run timed out",
 		"run_id", run.ID,
 		"job_id", run.JobID,
@@ -42,7 +45,19 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 		})
 		return
 	}
+	e.finishTimedOutRun(ctx, span, run, job, policy, transition, execTrace, now)
+}
 
+func (e *Executor) finishTimedOutRun(
+	ctx context.Context,
+	span trace.Span,
+	run *domain.JobRun,
+	job *domain.Job,
+	policy executionPolicy,
+	transition timeoutRunTransition,
+	execTrace *domain.ExecutionTrace,
+	now time.Time,
+) {
 	fields := transition.fields
 	run.FinishedAt = &now
 	targetStatus := e.deadLetterTarget(ctx, run, fields)
@@ -54,7 +69,8 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 
 	err := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if err != nil {
-		e.logger.Error(
+		span.RecordError(err)
+		e.logger.ErrorContext(ctx,
 			"failed to end timed out run",
 			"run_id", run.ID,
 			"job_id", run.JobID,
@@ -62,6 +78,7 @@ func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *d
 		)
 		return
 	}
+	applyTerminalRunFields(run, targetStatus, fields)
 	e.recordTerminalRunCost(ctx, job, run)
 	e.emit(ctx, newTerminalRunEvent(EventTimedOut, run, job, targetStatus, execTrace))
 	e.notifyStepEnd(ctx, run, fields)

@@ -1,7 +1,6 @@
 package crypto
 
 import (
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -15,8 +14,6 @@ const (
 )
 
 var hmacSigningSeparator = []byte(".")
-
-type hmacSignatureHex [64]byte
 
 // SignWebhookRequest adds the canonical X-Strait-{Timestamp,Delivery-ID,Signature}
 // headers (plus X-Strait-Signature-256 for sha256 receivers) to req.
@@ -43,26 +40,13 @@ func SignWebhookRequest(req *http.Request, secret, body []byte, deliveryID, time
 	if len(secret) == 0 {
 		return ErrMissingSecret
 	}
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(timestamp))
-	mac.Write(hmacSigningSeparator)
-	mac.Write(body)
-	var sum [sha256.Size]byte
-	mac.Sum(sum[:0])
-	var sigHex hmacSignatureHex
-	hex.Encode(sigHex[:], sum[:])
-
-	bodyMac := hmac.New(sha256.New, secret)
-	bodyMac.Write(body)
-	var bodySum [sha256.Size]byte
-	bodyMac.Sum(bodySum[:0])
-	var bodySigHex hmacSignatureHex
-	hex.Encode(bodySigHex[:], bodySum[:])
+	sum := requestMAC(secret, timestamp, "", body)
+	bodySum := bodyMAC(secret, body)
 
 	setCanonicalHeader(req.Header, headerStraitTimestamp, timestamp)
 	setCanonicalHeader(req.Header, headerStraitDeliveryID, deliveryID)
-	setCanonicalHeader(req.Header, headerStraitSignature, webhookV1SignatureHeader(sigHex))
-	setCanonicalHeader(req.Header, headerStraitSignature256, webhookSHA256SignatureHeader(bodySigHex))
+	setCanonicalHeader(req.Header, headerStraitSignature, webhookV1SignatureHeader(sum))
+	setCanonicalHeader(req.Header, headerStraitSignature256, webhookSHA256SignatureHeader(bodySum))
 	return nil
 }
 
@@ -76,10 +60,17 @@ func setCanonicalHeader(header http.Header, key, value string) {
 	header[key] = values[:1]
 }
 
-func webhookV1SignatureHeader(sigHex hmacSignatureHex) string {
-	return "v1=" + string(sigHex[:])
+func webhookV1SignatureHeader(sum [sha256.Size]byte) string {
+	return encodeSignatureHeader("v1=", sum)
 }
 
-func webhookSHA256SignatureHeader(sigHex hmacSignatureHex) string {
-	return "sha256=" + string(sigHex[:])
+func webhookSHA256SignatureHeader(sum [sha256.Size]byte) string {
+	return encodeSignatureHeader("sha256=", sum)
+}
+
+func encodeSignatureHeader(prefix string, sum [sha256.Size]byte) string {
+	var out [len("sha256=") + sha256.Size*2]byte
+	copy(out[:], prefix)
+	hex.Encode(out[len(prefix):], sum[:])
+	return string(out[:len(prefix)+sha256.Size*2])
 }

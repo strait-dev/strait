@@ -48,7 +48,7 @@ type SentryConfig struct {
 	StrictTraceContinuation bool
 }
 
-const sentryFlushTimeout time.Duration = 2_000_000_000
+const sentryFlushTimeout time.Duration = 2 * time.Second
 
 // sentryHTTPTimeout bounds one event upload. The SDK sends on its own worker
 // goroutine and drops events when its buffer is full, so a slow or dead
@@ -70,6 +70,9 @@ func InitSentry(cfg SentryConfig) (func(), error) {
 
 // EnsureSentryHub returns ctx with an isolated Sentry hub attached.
 func EnsureSentryHub(ctx context.Context) context.Context {
+	if sentryOff.Load() {
+		return ctx
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}

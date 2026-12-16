@@ -183,7 +183,7 @@ func (s *Server) handleDeleteProject(ctx context.Context, input *DeleteProjectIn
 	}
 	s.projectStateChanged(ctx, scope.ProjectID())
 
-	s.emitAuditEvent(ctx, domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
+	s.emitAuditEvent(auditContextWithProject(ctx, input.ProjectID), domain.AuditActionProjectDeleted, "project", input.ProjectID, nil)
 
 	return noBody[struct{}]()
 }
@@ -264,7 +264,22 @@ func (s *Server) handleAddOrgMember(ctx context.Context, input *AddOrgMemberInpu
 	if err := s.projectService().AddMember(ctx, org, input.UserID, role); err != nil {
 		return nil, projectAPIError(err, "add a member to")
 	}
+	s.recordOrgGrant(ctx, org, input.UserID, role)
 	return noBody[struct{}]()
+}
+
+// recordOrgGrant records an organization membership grant in every project of
+// the organization so the project's audit chain names the change.
+func (s *Server) recordOrgGrant(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) {
+	for _, projectID := range org.ProjectIDs() {
+		s.emitAuditEvent(auditContextWithProject(ctx, projectID), domain.AuditActionPermissionGranted, "role", "", map[string]any{
+			fieldUserID:    userID,
+			fieldProjectID: projectID,
+			fieldOrgID:     org.OrgID(),
+			"org_role":     string(role),
+			"source":       "org_membership",
+		})
+	}
 }
 
 func (s *Server) handleRemoveOrgMember(ctx context.Context, input *OrgMemberInput) (*struct{}, error) {
@@ -336,6 +351,9 @@ func (s *Server) handleSyncOrgMembers(ctx context.Context, input *SyncOrgMembers
 	}
 	for _, userID := range removed {
 		s.recordOrgRemoval(ctx, org, userID)
+	}
+	for _, member := range members {
+		s.recordOrgGrant(ctx, org, member.UserID, member.Role)
 	}
 	return &SyncOrgMembersOutput{Body: orgMemberSyncResult{Members: len(members), Removed: len(removed)}}, nil
 }

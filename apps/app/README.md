@@ -204,11 +204,25 @@ The app connects to two separate PostgreSQL databases:
 
 The app never writes to the Go service DB directly. All mutations go through server functions that call the Go API via `STRAIT_API_URL`.
 
+### Browser And Telemetry Hardening
+
+The dashboard server (`src/server.ts` and `src/lib/security-headers.ts`) strips client-supplied
+forwarding and `X-Strait-Client-IP` headers, derives the client address from the runtime peer
+address, strips server fingerprint headers, marks HTML and JSON responses `no-store`, and applies a
+CSP with `frame-ancestors 'none'` plus HSTS when `BETTER_AUTH_URL` uses HTTPS. Better Auth reads
+only the sanitized `X-Strait-Client-IP` header for rate limiting.
+
+Sentry and PostHog payloads pass through `src/lib/telemetry-scrub.ts`: URL credentials, token query
+parameters, token-bearing path segments, sensitive nested fields, and request data are redacted or
+filtered. PostHog session replay is disabled and text and element attributes are masked; identify
+calls do not send email addresses or names. Organization invitation list, create, and cancel
+server functions require an organization admin.
+
 ### Authentication
 
 Better Auth handles authentication with support for multiple providers, passkeys, and 2FA.
 
-The `authMiddleware` validates sessions and attaches `user`, `session`, and `activeOrganizationId` to server function context. IDOR protection is enforced via `requireOrgAccess` and `requireProjectAccess` middleware.
+The `authMiddleware` validates sessions and attaches `user`, `session`, and `activeOrganizationId` to server function context. Server functions check organization membership, the active project's membership and the exact project role scope through `require-project-scope.ts` before calling the Go API with the internal secret. The organization owner or admin who creates a project is given the project admin role through the project-role bootstrap, and switching the active project requires project membership. UI permission flags come from the project role only; an organization role grants no project permissions by itself.
 
 ### What the Go API is told
 

@@ -8,8 +8,7 @@ import (
 )
 
 func BenchmarkValidateArraySchemaNode(b *testing.B) {
-	var value any
-	require.NoError(b, json.Unmarshal(json.RawMessage(`[
+	payload := json.RawMessage(`[
 		{"id":"run-001","attempt":1,"enabled":true},
 		{"id":"run-002","attempt":2,"enabled":false},
 		{"id":"run-003","attempt":3,"enabled":true},
@@ -18,10 +17,8 @@ func BenchmarkValidateArraySchemaNode(b *testing.B) {
 		{"id":"run-006","attempt":6,"enabled":false},
 		{"id":"run-007","attempt":7,"enabled":true},
 		{"id":"run-008","attempt":8,"enabled":false}
-	]`), &value))
-
-	var schema map[string]any
-	require.NoError(b, json.Unmarshal(json.RawMessage(`{
+	]`)
+	schema := json.RawMessage(`{
 		"type":"array",
 		"items":{
 			"type":"object",
@@ -32,13 +29,12 @@ func BenchmarkValidateArraySchemaNode(b *testing.B) {
 				"enabled":{"type":"boolean"}
 			}
 		}
-	}`), &schema))
-
-	path := newPayloadSchemaPath().withKey("items")
+	}`)
+	require.NoError(b, ValidateJSONSchema(payload, schema))
 
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := validateArraySchemaNode(value, schema, path, 1); err != nil {
+		if err := ValidateJSONSchema(payload, schema); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -18,10 +18,7 @@ import { getPostHog } from "@/lib/analytics";
 import { apiPath } from "@/lib/api-client.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 const fetchDlqRuns = createServerFn({ method: "GET" })
   .inputValidator((data: ListParams & { search?: string }) => data)
@@ -29,7 +26,7 @@ const fetchDlqRuns = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "runs:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<RunSummary>>("/v1/runs/dlq", {
           params: {
@@ -48,7 +45,7 @@ const replayDlqRunFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<JobRun> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "runs:write");
       return await runWithSentryReport(
         apiEffect<JobRun>(apiPath`/v1/runs/${data.runId}/dlq-replay`, {
           method: "POST",
@@ -61,7 +58,7 @@ const purgeDlqRunFn = createServerFn({ method: "POST" })
   .inputValidator((data: { runId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "dlq:purge");
     await runWithSentryReport(
       apiEffect(apiPath`/v1/admin/dlq/${data.runId}/purge`, {
         method: "POST",
@@ -78,7 +75,7 @@ const bulkReplayDlqFn = createServerFn({ method: "POST" })
       context,
       data,
     }): Promise<{ replayed: JobRun[]; count: number }> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "runs:write");
       return await runWithSentryReport(
         apiEffect<{ replayed: JobRun[]; count: number }>(
           "/v1/runs/bulk-dlq-replay",

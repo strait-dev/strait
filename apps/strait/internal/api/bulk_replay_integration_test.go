@@ -183,4 +183,50 @@ func TestBulkReplayKeepsTheItemsThatReplay(t *testing.T) {
 		assert.Equal(t, 1, runsOfPipeline(t, pipelineID))
 		assert.Equal(t, 1, api.count(t, `SELECT count(*) FROM jobs WHERE id = $1 AND enabled`, job.ID))
 	})
+
+	t.Run("REST-249 duplicate and missing ids keep their slots and replay each duplicate", func(t *testing.T) {
+		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
+		pipelineID, pipelineRun := startAndCancel(t, "replay-duplicate", jobStep(job.ID))
+		missing := testutil.ID("missing-pipeline-run")
+
+		answer := api.replay(t, "/v1/pipeline-runs/bulk-replay", projectID, "pipeline_run_ids",
+			pipelineRun, missing, pipelineRun)
+
+		require.Len(t, answer.Results, 3)
+		assert.Equal(t, pipelineRun, answer.Results[0].OriginalRunID)
+		assert.Equal(t, "replayed", answer.Results[0].Status, answer.Results[0].Error)
+		assert.Equal(t, missing, answer.Results[1].OriginalRunID)
+		assert.Equal(t, "failed", answer.Results[1].Status)
+		assert.Equal(t, "pipeline run not found", answer.Results[1].Error)
+		assert.Equal(t, pipelineRun, answer.Results[2].OriginalRunID)
+		assert.Equal(t, "replayed", answer.Results[2].Status, answer.Results[2].Error)
+		assert.Equal(t, 2, answer.Replayed)
+		assert.Equal(t, 3, runsOfPipeline(t, pipelineID))
+	})
+
+	t.Run("REST-250 duplicate replays of one limited pipeline take only the places it has", func(t *testing.T) {
+		job := testutil.MustCreateJob(t, ctx, api.admin, &testutil.JobOpts{ProjectID: &projectID})
+		rec := api.internal(http.MethodPost, "/v1/pipelines", projectID, `{"project_id":"`+projectID+
+			`","name":"limited","slug":"limited","max_concurrent_runs":1,"steps":[`+jobStep(job.ID)+`]}`)
+		require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+		pipelineID := jsonField(t, rec.Body.String(), "id")
+		runIDs := make([]string, 0, 2)
+		for range 2 {
+			rec = api.internal(http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", projectID, `{"project_id":"`+projectID+`"}`)
+			require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+			runID := jsonField(t, rec.Body.String(), "id")
+			rec = api.internal(http.MethodDelete, "/v1/pipeline-runs/"+runID, projectID, "")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			runIDs = append(runIDs, runID)
+		}
+
+		answer := api.replay(t, "/v1/pipeline-runs/bulk-replay", projectID, "pipeline_run_ids", runIDs...)
+
+		require.Len(t, answer.Results, 2)
+		assert.Equal(t, "replayed", answer.Results[0].Status, answer.Results[0].Error)
+		assert.Equal(t, "failed", answer.Results[1].Status)
+		assert.Equal(t, "pipeline is at max_concurrent_runs", answer.Results[1].Error)
+		assert.Equal(t, 1, answer.Replayed)
+		assert.Equal(t, 3, runsOfPipeline(t, pipelineID))
+	})
 }

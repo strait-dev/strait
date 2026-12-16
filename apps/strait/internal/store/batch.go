@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -16,7 +15,7 @@ func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchB
 	defer span.End()
 
 	if item.ID == "" {
-		item.ID = uuid.Must(uuid.NewV7()).String()
+		item.ID = domain.NewIDString()
 	}
 
 	query := `

@@ -12,6 +12,23 @@ import (
 	"strait/internal/config"
 )
 
+func TestRealIP_JoinsAllForwardedHeaderLines(t *testing.T) {
+	t.Parallel()
+
+	trusted := parseTrustedProxies([]string{"10.0.0.0/8"})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	r.RemoteAddr = "10.0.0.5:443"
+	r.Header.Add("X-Forwarded-For", "1.1.1.1")
+	r.Header.Add("X-Forwarded-For", "198.51.100.7")
+	assert.Equal(t, "198.51.100.7", realIP(r, trusted))
+
+	malformed := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	malformed.RemoteAddr = "10.0.0.5:443"
+	malformed.Header.Add("X-Forwarded-For", "1.1.1.1")
+	malformed.Header.Add("X-Forwarded-For", "not-an-ip")
+	assert.Equal(t, "10.0.0.5", realIP(malformed, trusted), "a malformed rightmost hop falls back to the peer")
+}
+
 func TestRESTClientIPComesFromTheTrustedProxyOnly(t *testing.T) {
 	t.Parallel()
 

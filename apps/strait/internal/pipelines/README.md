@@ -70,6 +70,9 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 
 Facts a caller must know:
 
+- The project workflow policy is checked at trigger time on the effective steps after canary routing and step
+  overrides, and again when a run is retried. `SkipStep` on a pending approval can reject it only as an allowed
+  approver; `ForceCompleteStep` refuses approval steps.
 - `OnJobRunTerminal` is safe to repeat. When it returns an error the transition wrote nothing: the step is
   still `running`, a `step_advance` timer retries it, and the caller need not.
 - `TimerDriver` and `ListenForJobDependencies` need a PostgreSQL URL that does not go through a

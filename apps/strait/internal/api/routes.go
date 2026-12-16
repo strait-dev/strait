@@ -84,6 +84,7 @@ func (s *Server) routes() chi.Router {
 	r.NotFound(notFoundHandler)
 	r.MethodNotAllowed(methodNotAllowedHandler(mux))
 
+	r.Use(sanitizeRequestID)
 	r.Use(chimw.RequestID)
 	r.Use(otelchi.Middleware("strait", otelchi.WithChiRoutes(mux)))
 	r.Use(s.attachAuditContext)
@@ -229,7 +230,10 @@ func (s *Server) routes() chi.Router {
 
 	// CLI device authorization endpoints (no auth required).
 	r.Route("/v1/cli/auth", func(r chi.Router) {
+		r.Use(requireJSONAccept)
+		r.Use(requireJSONContentType)
 		r.Use(rateLimit(cliAuthRateLimitRequests, cliAuthRateLimitWindow))
+		r.Use(requestTimeoutMiddleware(requestTimeout))
 		r.Post("/device-code", TypedHandler(s, http.StatusOK, s.handleDeviceCode))
 		r.Post("/token", TypedHandler(s, http.StatusOK, s.handleDeviceToken))
 	})
@@ -800,10 +804,14 @@ func (s *Server) routes() chi.Router {
 	})
 
 	r.Route("/sdk/v1", func(r chi.Router) {
+		r.Use(requireJSONAccept)
+		r.Use(requireJSONContentType)
+		r.Use(requestTimeoutMiddleware(requestTimeout))
 		s.mountWorkflowStepRoutes(r)
 		r.Route("/runs/{runID}", func(r chi.Router) {
 			r.Use(s.runTokenAuth) // must be inside {runID} group so chi.URLParam("runID") is populated
 			r.Use(s.sdkResponseHeaders)
+			r.Use(s.projectRateLimit)
 			r.Get("/payload", TypedHandler(s, http.StatusOK, s.handleSDKGetPayload))
 			r.Post("/values", s.handleSDKUploadValue)
 			r.Get("/values/{valueID}", s.handleSDKReadValue)

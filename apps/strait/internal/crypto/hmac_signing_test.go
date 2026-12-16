@@ -83,11 +83,11 @@ func TestSignWebhookRequest_SignatureHeaderFormat(t *testing.T) {
 func TestWebhookSignatureHeaderHelpers_CRY003(t *testing.T) {
 	t.Parallel()
 
-	var sigHex hmacSignatureHex
-	copy(sigHex[:], strings.Repeat("a", len(sigHex)))
+	var sum [sha256.Size]byte
+	copy(sum[:], strings.Repeat("a", len(sum)))
 
-	assert.Equal(t, "v1="+strings.Repeat("a", len(sigHex)), webhookV1SignatureHeader(sigHex))
-	assert.Equal(t, "sha256="+strings.Repeat("a", len(sigHex)), webhookSHA256SignatureHeader(sigHex))
+	assert.Equal(t, "v1="+strings.Repeat("61", len(sum)), webhookV1SignatureHeader(sum))
+	assert.Equal(t, "sha256="+strings.Repeat("61", len(sum)), webhookSHA256SignatureHeader(sum))
 }
 
 func TestSignWebhookRequest_ReplacesExistingHeaderValues_CRY004_SDK064(t *testing.T) {

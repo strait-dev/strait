@@ -175,7 +175,7 @@ func limitSeamError(check string, err error) error {
 	if usageErr := usageAPIError(err); usageErr != nil {
 		return usageErr
 	}
-	return internalError("limit check failed", fmt.Errorf("check %v: %w", check, err))
+	return internalError("limit check failed", fmt.Errorf("check %q: %w", check, err))
 }
 
 // CostService reads run cost history, per-project cost allocation, and the CSV

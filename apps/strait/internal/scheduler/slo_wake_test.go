@@ -92,3 +92,54 @@ func TestSLOEvaluatorWake(t *testing.T) {
 		})
 	}
 }
+
+type sloWakeBatchStore struct {
+	sloWakeStore
+
+	batches    [][]string
+	batchErr   error
+	singleCall int
+}
+
+func (s *sloWakeBatchStore) ListJobSLOsByJobIDs(_ context.Context, jobIDs []string) ([]domain.JobSLOStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.batches = append(s.batches, append([]string(nil), jobIDs...))
+	if s.batchErr != nil {
+		return nil, s.batchErr
+	}
+	return s.status, nil
+}
+
+func (s *sloWakeBatchStore) ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSLOStatus, error) {
+	s.mu.Lock()
+	s.singleCall++
+	s.mu.Unlock()
+	return s.sloWakeStore.ListJobSLOs(ctx, jobID)
+}
+
+func TestSLOEvaluatorWokenBatchesJobObjectives(t *testing.T) {
+	t.Parallel()
+	st := &sloWakeBatchStore{}
+	st.status = []domain.JobSLOStatus{sloWakeObjective(nil)}
+	st.stats = &store.JobHealthStats{}
+	evaluator := NewSLOEvaluator(st, slog.New(slog.DiscardHandler))
+	evaluator.wake.jobs = map[string]struct{}{"job-1": {}, "job-2": {}}
+
+	require.NoError(t, evaluator.evaluateWoken(context.Background()))
+	assert.Equal(t, [][]string{{"job-1", "job-2"}}, st.batches)
+	assert.Zero(t, st.singleCall)
+}
+
+func TestSLOEvaluatorWokenFallsBackToPerJobReads(t *testing.T) {
+	t.Parallel()
+	st := &sloWakeBatchStore{batchErr: assert.AnError}
+	st.status = []domain.JobSLOStatus{sloWakeObjective(nil)}
+	st.stats = &store.JobHealthStats{}
+	evaluator := NewSLOEvaluator(st, slog.New(slog.DiscardHandler))
+	evaluator.wake.jobs = map[string]struct{}{"job-1": {}, "job-2": {}}
+
+	require.NoError(t, evaluator.evaluateWoken(context.Background()))
+	require.Len(t, st.batches, 1)
+	assert.Equal(t, 2, st.singleCall)
+}

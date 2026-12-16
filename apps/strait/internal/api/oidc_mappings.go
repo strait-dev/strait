@@ -25,6 +25,9 @@ type (
 )
 
 func (s *Server) handleCreateOIDCMapping(ctx context.Context, input *CreateOIDCMappingInput) (*CreateOIDCMappingOutput, error) {
+	if err := requireProjectWideScope(ctx, "OIDC mappings"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
@@ -111,6 +114,9 @@ type (
 )
 
 func (s *Server) handleListOIDCMappings(ctx context.Context, _ *ListOIDCMappingsInput) (*ListOIDCMappingsOutput, error) {
+	if err := requireProjectWideScope(ctx, "OIDC mappings"); err != nil {
+		return nil, err
+	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err
@@ -129,6 +135,9 @@ type DeleteOIDCMappingInput struct {
 }
 
 func (s *Server) handleDeleteOIDCMapping(ctx context.Context, input *DeleteOIDCMappingInput) (*struct{}, error) {
+	if err := requireProjectWideScope(ctx, "OIDC mappings"); err != nil {
+		return nil, err
+	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err

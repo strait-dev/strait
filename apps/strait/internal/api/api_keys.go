@@ -74,6 +74,9 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 	if callerEnv := environmentIDFromContext(ctx); callerEnv != "" && req.EnvironmentID != callerEnv {
 		return nil, huma.Error404NotFound("environment not found")
 	}
+	if err := s.validateAPIKeyEnvironment(ctx, req.ProjectID, req.EnvironmentID); err != nil {
+		return nil, err
+	}
 	if req.OrgID != "" {
 		if err := s.organizations().CanCreateKey(ctx, accessActor(ctx), req.ProjectID, req.OrgID); err != nil {
 			return nil, accessError(err)
@@ -88,6 +91,9 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 	}
 	if err := domain.ValidateScopes(req.Scopes); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if err := validateEnvironmentKeyScopes(req.EnvironmentID, req.Scopes); err != nil {
+		return nil, err
 	}
 	// Prevent scope escalation: the caller cannot create a key with
 	// scopes broader than their own effective permissions.
@@ -180,6 +186,45 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 	}, nil
 }
 
+// validateAPIKeyEnvironment refuses a key bound to an environment that does
+// not exist in the key's project.
+func (s *Server) validateAPIKeyEnvironment(ctx context.Context, projectID, environmentID string) error {
+	if environmentID == "" {
+		return nil
+	}
+	scope, err := requestProjectScope(projectID)
+	if err != nil {
+		return err
+	}
+	env, err := s.environmentStore().GetEnvironment(ctx, scope, environmentID)
+	if err != nil {
+		if errors.Is(err, store.ErrEnvironmentNotFound) {
+			return huma.Error404NotFound("environment not found")
+		}
+		return internalError("failed to verify environment", err)
+	}
+	if env == nil || env.ID != environmentID || env.ProjectID != projectID {
+		return huma.Error404NotFound("environment not found")
+	}
+	return nil
+}
+
+// validateEnvironmentKeyScopes refuses project-wide administrative scopes on an
+// environment-bound key. Environment keys narrow access to one environment and
+// must not hold the scopes that administer the whole project.
+func validateEnvironmentKeyScopes(environmentID string, scopes []string) error {
+	if environmentID == "" {
+		return nil
+	}
+	for _, scope := range scopes {
+		switch scope {
+		case domain.ScopeAll, domain.ScopeAPIKeysManage, domain.ScopeRBACManage, domain.ScopeProjectsManage:
+			return huma.Error400BadRequest("scope " + scope + " is not allowed on an environment-bound key")
+		}
+	}
+	return nil
+}
+
 func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID string, requested *time.Time) (*time.Time, error) {
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
@@ -226,7 +271,7 @@ func (s *Server) handleListAPIKeys(ctx context.Context, input *ListAPIKeysInput)
 		fieldCount: len(keys),
 		fieldOrgID: input.OrgID,
 	})
-	return &ListAPIKeysOutput{Body: paginatedResult(keys, limit, func(k domain.APIKey) string { return rowCursor(k.CreatedAt, k.ID) })}, nil
+	return &ListAPIKeysOutput{Body: paginatedResult(redactedAPIKeys(keys), limit, func(k domain.APIKey) string { return rowCursor(k.CreatedAt, k.ID) })}, nil
 }
 
 // listAPIKeys reads the keys of the organization, or of the caller's project
@@ -535,6 +580,9 @@ func (s *Server) requireOrgAPIKeyListAccess(ctx context.Context, orgID string) e
 	}
 	if isInternalCaller(ctx) {
 		return nil
+	}
+	if environmentIDFromContext(ctx) != "" {
+		return huma.Error403Forbidden("listing organization api keys requires a project-wide key")
 	}
 	if actor := accessActor(ctx); actor.Kind == access.KindUser {
 		if err := s.organizations().CanManage(ctx, actor, orgID, domain.ScopeAPIKeysManage); err != nil {

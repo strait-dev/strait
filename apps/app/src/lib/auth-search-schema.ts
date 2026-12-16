@@ -1,29 +1,48 @@
 import * as z from "zod";
 
+const REDIRECT_SAFE_ORIGIN = "https://strait.invalid";
+const REDIRECT_ENCODED_FORBIDDEN = /%(?:0[0-9a-f]|1[0-9a-f]|7f|2f|5c)/i;
+
+function hasForbiddenRedirectChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f || value[i] === "\\") {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Validates that a redirect URL is a safe relative path.
- * Prevents open redirect attacks by rejecting absolute URLs,
- * protocol-relative URLs, and other dangerous patterns.
+ * Returns a same-origin relative path, or undefined when the value could
+ * navigate away from the dashboard. The URL parser strips ASCII tab, newline
+ * and carriage return characters, so "/\t/evil.example" would otherwise become
+ * protocol-relative "//evil.example".
  */
+export function safeRedirectPath(
+  value: string | undefined
+): string | undefined {
+  const path = value ?? "";
+  if (!path.startsWith("/") || path.startsWith("//")) {
+    return;
+  }
+  if (hasForbiddenRedirectChar(path) || REDIRECT_ENCODED_FORBIDDEN.test(path)) {
+    return;
+  }
+  try {
+    if (new URL(path, REDIRECT_SAFE_ORIGIN).origin !== REDIRECT_SAFE_ORIGIN) {
+      return;
+    }
+  } catch {
+    return;
+  }
+  return path;
+}
+
 const safeRedirect = z
   .string()
   .optional()
-  .transform((val) => {
-    if (!val) {
-      return;
-    }
-    // Only allow relative paths starting with /
-    // Reject absolute URLs, protocol-relative, and javascript: URIs
-    if (
-      !val.startsWith("/") ||
-      val.startsWith("//") ||
-      val.startsWith("/\\") ||
-      val.toLowerCase().includes("://")
-    ) {
-      return;
-    }
-    return val;
-  })
+  .transform((val) => safeRedirectPath(val))
   .catch(undefined);
 
 export const authSearchSchema = z.object({

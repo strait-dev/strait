@@ -214,7 +214,7 @@ WaitFails(s) ==
     /\ FailEnd(s)
     /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired>>
 
-\* repairWaitingStepsWithoutWait (internal/scheduler/reaper.go) and ReopenWaitingStepRun: a step
+\* repairWaitingStepsWithoutWait (internal/scheduler/reaper.go) and ReopenWaitingStepRun(s): a step
 \* that waits with neither an approval nor an event trigger loses its start time, and
 \* ReconcilePipelineRun starts it again, which writes its wait again.
 Repair(s) ==

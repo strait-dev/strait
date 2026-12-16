@@ -52,6 +52,7 @@ type QueueMetrics struct {
 	ExecutorDrainWakeDelivered    metric.Int64Counter
 	ExecutorDrainWakeCoalesced    metric.Int64Counter
 	ExecutorPolls                 metric.Int64Counter
+	HealthSampleFailures          metric.Int64Counter
 }
 
 var (
@@ -414,6 +415,14 @@ func initArchiveMetrics(meter metric.Meter, m *QueueMetrics) error {
 	)
 	if err != nil {
 		return fmt.Errorf("claim duration histogram: %w", err)
+	}
+	m.HealthSampleFailures, err = meter.Int64Counter(
+		"strait_queue_health_sample_failures_total",
+		metric.WithDescription("Queue health sampler failures by sample and stage; a non-zero rate means gauges may be stale"),
+		metric.WithUnit("1"),
+	)
+	if err != nil {
+		return fmt.Errorf("health sample failures counter: %w", err)
 	}
 	return nil
 }

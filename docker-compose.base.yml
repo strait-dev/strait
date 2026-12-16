@@ -25,8 +25,8 @@ x-strait-runtime-env: &strait-runtime-env
   DB_MIN_CONNS: ${DB_MIN_CONNS:-10}
   REDIS_POOL_SIZE: ${REDIS_POOL_SIZE:-30}
   REDIS_MIN_IDLE_CONNS: ${REDIS_MIN_IDLE_CONNS:-5}
-  GRPC_BIND_ADDR: ${GRPC_BIND_ADDR:-0.0.0.0}
-  GRPC_ALLOW_PLAINTEXT: ${GRPC_ALLOW_PLAINTEXT:-true}
+  GRPC_BIND_ADDR: ${GRPC_BIND_ADDR:-127.0.0.1}
+  GRPC_ALLOW_PLAINTEXT: ${GRPC_ALLOW_PLAINTEXT:-false}
   ALLOW_PRIVATE_ENDPOINTS: ${ALLOW_PRIVATE_ENDPOINTS:-false}
 
 services:
@@ -208,6 +208,7 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        umask 077
         printf '%s' "$${INTERNAL_SECRET}" > /tmp/strait_internal_secret
         exec /bin/prometheus \
           --config.file=/etc/prometheus/prometheus.yml \
@@ -220,6 +221,7 @@ services:
       - "9090:9090"
     volumes:
       - ./packages/configs/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./packages/monitoring:/etc/prometheus/rules:ro
       - prometheusdata:/prometheus
     depends_on:
       strait:

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -154,6 +156,44 @@ func TestHandleHealth_NoRegistry_NoSubsystems(t *testing.T) {
 // network position (it is a load-balancer health check) and must
 // never reveal "database vs redis vs clickhouse went down" to
 // fingerprinters.
+
+func TestHealthEndpoints_LockOutWrongInternalSecrets(t *testing.T) {
+	t.Parallel()
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	srv := NewServer(ServerDeps{
+		Config: &config.Config{
+			InternalSecret:      "real-health-secret",
+			JWTSigningKey:       testJWTSigningKey,
+			MaxBulkTriggerItems: 500,
+		},
+		Store:       &APIStoreMock{},
+		Queue:       &mockQueue{},
+		RedisClient: rdb,
+	})
+	closeOnCleanup(t, srv)
+
+	request := func(path, secret string) int {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+		r.RemoteAddr = "203.0.113.77:1234"
+		if secret != "" {
+			r.Header.Set("X-Internal-Secret", secret)
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	for range 10 {
+		require.Equal(t, http.StatusOK, request("/health", "wrong-secret"))
+	}
+	require.Equal(t, http.StatusTooManyRequests, request("/health", "wrong-secret"))
+	require.Equal(t, http.StatusTooManyRequests, request("/health/ready", "wrong-secret"))
+	require.Equal(t, http.StatusOK, request("/health", ""), "public probes stay available without a secret")
+	require.Equal(t, http.StatusOK, request("/health/ready", ""))
+}
 
 func TestHandleHealthReady_PublicHidesSubsystems(t *testing.T) {
 	t.Parallel()

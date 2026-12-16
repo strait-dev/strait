@@ -116,8 +116,6 @@ function RouteComponent() {
     const organizationId = session.user.defaultOrganizationId;
 
     posthog.identify(session.user.id, {
-      email: session.user.email,
-      name: session.user.name || undefined,
       organization_id: organizationId || undefined,
     });
 

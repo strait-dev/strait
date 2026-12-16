@@ -143,3 +143,142 @@ func TestScopedReadsByIDHoldTheProject(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrRunNotFound)
 	})
 }
+
+func TestPipelineAccessBatchReads(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	owner := scopedProject(newID())
+	other := scopedProject(newID())
+	ownerProjectID, otherProjectID := owner.ProjectID(), other.ProjectID()
+	ownerJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &ownerProjectID})
+	otherJob := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: &otherProjectID})
+	ownerPipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &ownerProjectID})
+	otherPipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &otherProjectID})
+	refs := []string{"first", "second"}
+	ownerSteps := make([]*domain.PipelineStep, 0, len(refs))
+	for _, ref := range refs {
+		ownerSteps = append(ownerSteps, testutil.MustCreatePipelineStep(t, ctx, q, ownerPipeline.ID,
+			&testutil.PipelineStepOpts{JobID: &ownerJob.ID, StepRef: &ref}))
+	}
+	otherStepRef := "other"
+	otherStep := testutil.MustCreatePipelineStep(t, ctx, q, otherPipeline.ID,
+		&testutil.PipelineStepOpts{JobID: &otherJob.ID, StepRef: &otherStepRef})
+
+	canary := &domain.CanaryDeployment{
+		PipelineID: ownerPipeline.ID, ProjectID: ownerProjectID,
+		SourceVersion: 1, TargetVersion: 2, TrafficPct: 25, Status: "active",
+	}
+	require.NoError(t, q.CreateCanaryDeployment(ctx, canary))
+	otherCanary := &domain.CanaryDeployment{
+		PipelineID: otherPipeline.ID, ProjectID: otherProjectID,
+		SourceVersion: 1, TargetVersion: 2, TrafficPct: 50, Status: "active",
+	}
+	require.NoError(t, q.CreateCanaryDeployment(ctx, otherCanary))
+
+	running := domain.WfStatusRunning
+	run := testutil.MustCreatePipelineRun(t, ctx, q, ownerPipeline.ID, &testutil.PipelineRunOpts{ProjectID: &ownerProjectID, Status: &running})
+	otherRun := testutil.MustCreatePipelineRun(t, ctx, q, otherPipeline.ID, &testutil.PipelineRunOpts{ProjectID: &otherProjectID, Status: &running})
+	stepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, ownerSteps[0].ID,
+		&testutil.PipelineStepRunOpts{StepRef: &refs[0]})
+	testutil.MustCreatePipelineStepRun(t, ctx, q, otherRun.ID, otherStep.ID,
+		&testutil.PipelineStepRunOpts{StepRef: &otherStepRef})
+
+	t.Run("DB-001 pipelines load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.GetPipelinesByIDsScoped(ctx, owner, []string{ownerPipeline.ID, otherPipeline.ID, ownerPipeline.ID, "", newID()})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		want, err := q.GetPipelineScoped(ctx, owner, ownerPipeline.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[ownerPipeline.ID])
+		empty, err := q.GetPipelinesByIDsScoped(ctx, owner, nil)
+		require.NoError(t, err)
+		assert.Empty(t, empty)
+		_, err = q.GetPipelinesByIDsScoped(ctx, store.ProjectScope{}, []string{ownerPipeline.ID})
+		assert.ErrorIs(t, err, store.ErrMissingScope)
+	})
+
+	t.Run("DB-001 jobs load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.GetJobsByIDsScoped(ctx, owner, []string{ownerJob.ID, otherJob.ID, ownerJob.ID, "", newID()})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		want, err := q.GetJobScoped(ctx, owner, ownerJob.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[ownerJob.ID])
+	})
+
+	t.Run("DB-001 version step sets load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.ListStepsByPipelineVersionsScoped(ctx, owner, []store.PipelineVersionRef{
+			{PipelineID: ownerPipeline.ID, Version: 1},
+			{PipelineID: otherPipeline.ID, Version: 1},
+			{PipelineID: ownerPipeline.ID, Version: 1},
+			{PipelineID: ownerPipeline.ID, Version: 7},
+		})
+		require.NoError(t, err)
+		want, err := q.ListStepsByPipelineVersionScoped(ctx, owner, ownerPipeline.ID, 1)
+		require.NoError(t, err)
+		key := store.PipelineVersionRef{PipelineID: ownerPipeline.ID, Version: 1}
+		require.Len(t, got[key], len(want))
+		for i := range want {
+			assert.Equal(t, want[i].ID, got[key][i].ID)
+		}
+		assert.Empty(t, got[store.PipelineVersionRef{PipelineID: otherPipeline.ID, Version: 1}])
+		assert.Empty(t, got[store.PipelineVersionRef{PipelineID: ownerPipeline.ID, Version: 7}])
+		_ = stepRun
+	})
+
+	t.Run("DB-001 latest canaries load in one scoped batch and match single reads", func(t *testing.T) {
+		got, err := q.GetLatestPipelineCanariesScoped(ctx, owner, []string{ownerPipeline.ID, otherPipeline.ID, ownerPipeline.ID, ""})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		want, err := q.GetLatestPipelineCanary(ctx, owner, ownerPipeline.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[ownerPipeline.ID])
+	})
+}
+
+func TestGetPipelineRunsByIDsBatch(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+
+	owner := scopedProject(newID())
+	other := scopedProject(newID())
+	ownerProjectID := owner.ProjectID()
+	otherProjectID := other.ProjectID()
+	ownerPipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &ownerProjectID})
+	otherPipeline := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &otherProjectID})
+	ownerRun := testutil.MustCreatePipelineRun(t, ctx, q, ownerPipeline.ID, &testutil.PipelineRunOpts{ProjectID: &ownerProjectID})
+	otherRun := testutil.MustCreatePipelineRun(t, ctx, q, otherPipeline.ID, &testutil.PipelineRunOpts{ProjectID: &otherProjectID})
+
+	t.Run("DB-001 unscoped batch read matches single reads and drops unknown ids", func(t *testing.T) {
+		runs, err := q.GetPipelineRunsByIDs(ctx, []string{ownerRun.ID, otherRun.ID, ownerRun.ID, "", newID()})
+		require.NoError(t, err)
+		require.Len(t, runs, 2)
+		for _, run := range []*domain.PipelineRun{ownerRun, otherRun} {
+			want, err := q.GetPipelineRun(ctx, run.ID)
+			require.NoError(t, err)
+			assert.Equal(t, want, runs[run.ID])
+		}
+		empty, err := q.GetPipelineRunsByIDs(ctx, nil)
+		require.NoError(t, err)
+		assert.Empty(t, empty)
+	})
+
+	t.Run("DB-002 scoped batch read returns only the project's runs and matches single reads", func(t *testing.T) {
+		runs, err := q.GetPipelineRunsByIDsScoped(ctx, owner, []string{ownerRun.ID, otherRun.ID, ownerRun.ID, newID()})
+		require.NoError(t, err)
+		require.Len(t, runs, 1)
+		want, err := q.GetPipelineRunScoped(ctx, owner, ownerRun.ID)
+		require.NoError(t, err)
+		assert.Equal(t, want, runs[ownerRun.ID])
+
+		empty, err := q.GetPipelineRunsByIDsScoped(ctx, owner, nil)
+		require.NoError(t, err)
+		assert.Empty(t, empty)
+
+		_, err = q.GetPipelineRunsByIDsScoped(ctx, store.ProjectScope{}, []string{ownerRun.ID})
+		assert.ErrorIs(t, err, store.ErrMissingScope)
+	})
+}

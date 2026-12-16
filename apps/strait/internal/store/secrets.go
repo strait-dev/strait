@@ -122,7 +122,7 @@ func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret
 		return fmt.Errorf("create secret: %w", err)
 	}
 	if secret.ID == "" {
-		secret.ID = uuid.Must(uuid.NewV7()).String()
+		secret.ID = domain.NewIDString()
 	}
 
 	err = q.db.QueryRow(ctx, `
@@ -292,12 +292,46 @@ func (q *Queries) DeleteJobSecret(ctx context.Context, scope TenantScope, id str
 	return nil
 }
 
+//nolint:gosec // SQL text, not a credential.
+const listJobSecretsByJobSQL = `
+	SELECT s.id::text, COALESCE(s.environment_id::text, ''), s.name, s.value_sealed, s.key_version, s.created_at, s.updated_at
+	FROM jobs j
+	JOIN secrets s ON s.project_id = j.project_id AND s.job_id = j.id
+	WHERE j.id = $1
+	  AND j.project_id = $2
+	  AND s.environment_id IS NOT DISTINCT FROM COALESCE(
+	    j.environment_id,
+	    NULLIF($3, '')::uuid,
+	    (SELECT e.id FROM environments e WHERE e.project_id = j.project_id AND e.slug = $4)
+	  )
+	ORDER BY s.name ASC, s.created_at ASC`
+
+func scanJobSecretsByJob(rows pgx.Rows, projectID, jobID string) ([]domain.JobSecret, []string, []domain.SealedValue, error) {
+	defer rows.Close()
+
+	var secrets []domain.JobSecret
+	var environmentIDs []string
+	var envelopes []domain.SealedValue
+	for rows.Next() {
+		secret := domain.JobSecret{ProjectID: projectID, JobID: jobID}
+		var envelope []byte
+		if err := rows.Scan(&secret.ID, &secret.Environment, &secret.SecretKey, &envelope, &secret.KeyVersion, &secret.CreatedAt, &secret.UpdatedAt); err != nil {
+			return nil, nil, nil, fmt.Errorf("list secrets by job scan: %w", err)
+		}
+		secrets = append(secrets, secret)
+		environmentIDs = append(environmentIDs, secret.Environment)
+		envelopes = append(envelopes, domain.NewSealedValue(envelope))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, fmt.Errorf("list secrets by job rows: %w", err)
+	}
+	return secrets, environmentIDs, envelopes, nil
+}
+
 // ListJobSecretsByJob opens the secrets one job's dispatch carries: those of
 // the job's environment, else of environment, else of the production one. A
 // value that cannot be opened fails the whole call, and so does a deleted
 // project, so a run never starts with some of its secrets missing.
-//
-//nolint:maintidx // One statement, its scan and the opening of the values.
 func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, jobID, environment string) ([]domain.JobSecret, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListJobSecretsByJob")
 	defer span.End()
@@ -310,42 +344,14 @@ func (q *Queries) ListJobSecretsByJob(ctx context.Context, scope ProjectScope, j
 		return nil, fmt.Errorf("list secrets by job: %w", err)
 	}
 
-	rows, err := q.db.Query(ctx, `
-		SELECT s.id::text, COALESCE(s.environment_id::text, ''), s.name, s.value_sealed, s.key_version, s.created_at, s.updated_at
-		FROM jobs j
-		JOIN secrets s ON s.project_id = j.project_id AND s.job_id = j.id
-		WHERE j.id = $1
-		  AND j.project_id = $2
-		  AND s.environment_id IS NOT DISTINCT FROM COALESCE(
-		    j.environment_id,
-		    NULLIF($3, '')::uuid,
-		    (SELECT e.id FROM environments e WHERE e.project_id = j.project_id AND e.slug = $4)
-		  )
-		ORDER BY s.name ASC, s.created_at ASC`,
-		jobID, projectID, environment, defaultSecretEnvironmentSlug,
-	)
+	rows, err := q.db.Query(ctx, listJobSecretsByJobSQL, jobID, projectID, environment, defaultSecretEnvironmentSlug)
 	if err != nil {
 		return nil, fmt.Errorf("list secrets by job: %w", err)
 	}
-	defer rows.Close()
-
-	var secrets []domain.JobSecret
-	var environmentIDs []string
-	var envelopes []domain.SealedValue
-	for rows.Next() {
-		secret := domain.JobSecret{ProjectID: projectID, JobID: jobID}
-		var envelope []byte
-		if err := rows.Scan(&secret.ID, &secret.Environment, &secret.SecretKey, &envelope, &secret.KeyVersion, &secret.CreatedAt, &secret.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("list secrets by job scan: %w", err)
-		}
-		secrets = append(secrets, secret)
-		environmentIDs = append(environmentIDs, secret.Environment)
-		envelopes = append(envelopes, domain.NewSealedValue(envelope))
+	secrets, environmentIDs, envelopes, err := scanJobSecretsByJob(rows, projectID, jobID)
+	if err != nil {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list secrets by job rows: %w", err)
-	}
-	rows.Close()
 
 	values, failed, err := q.openEnvironmentValues(ctx, projectID, environmentIDs, envelopes)
 	if err != nil {

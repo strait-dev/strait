@@ -128,10 +128,11 @@ func integrationPackages(plain, integration []goPackage) []string {
 // one of loadedDocs.
 // Packages more than one reader names.
 const (
-	apiPkg    = "strait/internal/api"
-	ciplanPkg = "strait/cmd/ciplan"
-	configPkg = "strait/internal/config"
-	straitPkg = "strait/cmd/strait"
+	apiPkg       = "strait/internal/api"
+	ciplanPkg    = "strait/cmd/ciplan"
+	configPkg    = "strait/internal/config"
+	straitPkg    = "strait/cmd/strait"
+	telemetryPkg = "strait/internal/telemetry"
 
 	docscheckPkg = "strait/internal/docscheck"
 )
@@ -160,7 +161,8 @@ var readers = []struct {
 }{
 	{func(p string) bool { return oneOf(p, importsDoc) }, []string{"strait/internal/depguardcheck"}},
 	{func(p string) bool { return oneOf(p, ciDoc, testingDoc) }, []string{ciplanPkg}},
-	{under(moduleRoot + "/monitoring/"), []string{docscheckPkg, "strait/internal/telemetry"}},
+	{under(moduleRoot + "/monitoring/"), []string{docscheckPkg, telemetryPkg}},
+	{under("packages/monitoring/"), []string{telemetryPkg}},
 	{under(moduleRoot + "/specs/"), []string{docscheckPkg, "strait/internal/domain"}},
 	{
 		func(p string) bool { return oneOf(p, moduleRoot+"/testdata/signing-vectors.json") },
@@ -170,7 +172,7 @@ var readers = []struct {
 	{func(p string) bool { return oneOf(p, ".env.example") }, []string{configPkg, straitPkg}},
 	{under("apps/docs/examples/"), []string{apiPkg}},
 	// The runbooks the alert rules link to.
-	{under("apps/docs/operations/", "apps/docs/guides/"), []string{"strait/internal/telemetry"}},
+	{under("apps/docs/operations/", "apps/docs/guides/"), []string{telemetryPkg}},
 	{func(p string) bool { return oneOf(p, "apps/docs/concepts/webhooks.mdx") }, []string{"strait/internal/webhook"}},
 	{
 		func(p string) bool { return oneOf(p, "apps/docs/configuration/environment-variables.mdx") },

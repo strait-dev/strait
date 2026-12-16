@@ -59,6 +59,7 @@ func NewOpsHandler(deps OpsHandlerDeps) *OpsHandler {
 	}
 	h := &OpsHandler{router: chi.NewRouter(), server: s}
 
+	h.router.Use(sanitizeRequestID)
 	h.router.Use(chimw.RequestID)
 	h.router.Use(s.securityHeaders)
 	h.router.Use(chimw.Recoverer)

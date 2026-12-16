@@ -68,7 +68,7 @@ func expectedAfter(g *stepGraph, from time.Time, took func(*domain.PipelineStep)
 		}
 	}
 	for _, i := range g.walk(slices.Clone(g.waits), false) {
-		for _, child := range g.children[i] {
+		for _, child := range g.children(i) {
 			finish[child] = max(finish[child], finish[i]+took(&g.steps[child]))
 		}
 	}

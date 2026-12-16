@@ -12,25 +12,148 @@ import (
 	"strait/internal/domain"
 )
 
-// The most entries each step adds to a run's metadata.
-const (
-	sentryMetadataEntries = 7
-	traceHeaderEntries    = 4
-)
-
 func sentryRunMetadata(ctx context.Context, route string, metadata map[string]string) map[string]string {
-	metadata = copyStringMapWithCapacity(metadata, sentryMetadataEntries)
-	if actorType := actorTypeFromContext(ctx); actorType != "" {
-		metadata[domain.RunMetadataSentryActorType] = actorType
+	_, hasTraceparent := metadata[domain.RunMetadataTraceParent]
+	values := contextTriggerRunMetadata(ctx, route, hasTraceparent)
+	out := make(map[string]string, len(metadata)+values.count(""))
+	maps.Copy(out, metadata)
+	values.apply(out, "")
+	return out
+}
+
+// triggerRunMetadata is the metadata every run of one trigger request starts
+// with. It holds values rather than a map so each run builds its own map
+// without sharing mutable state with another run.
+type triggerRunMetadata struct {
+	actorType     string
+	requestID     string
+	route         string
+	sentryTrace   string
+	sentryBaggage string
+	traceparent   string
+	tracestate    string
+}
+
+func contextTriggerRunMetadata(ctx context.Context, route string, hasTraceparent bool) triggerRunMetadata {
+	sentryTrace, sentryBaggage, traceparent := contextSentryTrace(ctx, hasTraceparent)
+	return triggerRunMetadata{
+		actorType:     actorTypeFromContext(ctx),
+		requestID:     requestIDFromContext(ctx),
+		route:         route,
+		sentryTrace:   sentryTrace,
+		sentryBaggage: sentryBaggage,
+		traceparent:   traceparent,
 	}
-	if requestID := requestIDFromContext(ctx); requestID != "" {
-		metadata[domain.RunMetadataSentryRequestID] = requestID
+}
+
+func newTriggerRunMetadata(ctx context.Context, input *TriggerJobInput, route string) triggerRunMetadata {
+	metadata := contextTriggerRunMetadata(ctx, route, false)
+	if input == nil {
+		return metadata
 	}
-	if route != "" {
-		metadata[domain.RunMetadataSentryRoute] = route
+	if input.Traceparent != "" {
+		metadata.traceparent = truncateTraceHeader(input.Traceparent, maxTraceparentLen)
+		if input.Tracestate != "" {
+			metadata.tracestate = truncateTraceHeader(input.Tracestate, maxTraceHeaderLen)
+		}
 	}
-	applyTraceContextMetadata(ctx, metadata)
+	if input.SentryTrace != "" {
+		metadata.sentryTrace = truncateTraceHeader(input.SentryTrace, maxTraceHeaderLen)
+		if input.Baggage != "" {
+			metadata.sentryBaggage = truncateTraceHeader(input.Baggage, maxTraceHeaderLen)
+		}
+	}
 	return metadata
+}
+
+func (m triggerRunMetadata) count(dependencyKey string) int {
+	entries := 0
+	if m.actorType != "" {
+		entries++
+	}
+	if m.requestID != "" {
+		entries++
+	}
+	if m.route != "" {
+		entries++
+	}
+	if m.sentryTrace != "" {
+		entries++
+	}
+	if m.sentryBaggage != "" {
+		entries++
+	}
+	if m.traceparent != "" {
+		entries++
+	}
+	if m.tracestate != "" {
+		entries++
+	}
+	if dependencyKey != "" {
+		entries++
+	}
+	return entries
+}
+
+func (m triggerRunMetadata) apply(metadata map[string]string, dependencyKey string) {
+	if m.actorType != "" {
+		metadata[domain.RunMetadataSentryActorType] = m.actorType
+	}
+	if m.requestID != "" {
+		metadata[domain.RunMetadataSentryRequestID] = m.requestID
+	}
+	if m.route != "" {
+		metadata[domain.RunMetadataSentryRoute] = m.route
+	}
+	if m.sentryTrace != "" {
+		metadata[domain.RunMetadataSentryTrace] = m.sentryTrace
+	}
+	if m.sentryBaggage != "" {
+		metadata[domain.RunMetadataSentryBaggage] = m.sentryBaggage
+	}
+	if m.traceparent != "" {
+		metadata[domain.RunMetadataTraceParent] = m.traceparent
+	}
+	if m.tracestate != "" {
+		metadata[domain.RunMetadataTraceState] = m.tracestate
+	}
+	if dependencyKey != "" {
+		metadata[dependencyKeyMetadata] = dependencyKey
+	}
+}
+
+// newMap builds the run metadata map for one run. The returned map is owned by
+// that run, so the caller may hand it to runs.NewRun without another copy.
+func (m triggerRunMetadata) newMap(dependencyKey string) map[string]string {
+	entries := m.count(dependencyKey)
+	if entries == 0 {
+		return nil
+	}
+	metadata := make(map[string]string, entries)
+	m.apply(metadata, dependencyKey)
+	return metadata
+}
+
+// contextSentryTrace reads the trace fields of the request's sentry and
+// OpenTelemetry scopes. A traceparent already in the metadata wins over the
+// span's, so hasTraceparent skips it.
+func contextSentryTrace(ctx context.Context, hasTraceparent bool) (sentryTrace, sentryBaggage, traceparent string) {
+	if hub := sentry.GetHubFromContext(ctx); hub != nil {
+		sentryTrace = hub.GetTraceparent()
+		sentryBaggage = hub.GetBaggage()
+	}
+	if hasTraceparent {
+		return sentryTrace, sentryBaggage, ""
+	}
+	sc := trace.SpanContextFromContext(ctx)
+	if !validRunTraceSpanContext(sc) {
+		return sentryTrace, sentryBaggage, ""
+	}
+	flags := "00"
+	if sc.TraceFlags().IsSampled() {
+		flags = "01"
+	}
+	return sentryTrace, sentryBaggage, apiTraceparent(sc, flags)
 }
 
 // Caps for trace headers persisted in run metadata. validateTriggerTraceHeaders
@@ -65,11 +188,25 @@ func validateTriggerTraceHeaders(input *TriggerJobInput) error {
 	return nil
 }
 
+//nolint:cyclop,gocyclo // each trace field is applied in header precedence order
 func applyRunTraceHeaderMetadata(metadata map[string]string, traceparent, tracestate, sentryTrace, baggage string) map[string]string {
 	if traceparent == "" && tracestate == "" && sentryTrace == "" && baggage == "" {
 		return metadata
 	}
-	metadata = copyStringMapWithCapacity(metadata, traceHeaderEntries)
+	entries := 0
+	if traceparent != "" {
+		entries++
+		if tracestate != "" {
+			entries++
+		}
+	}
+	if sentryTrace != "" {
+		entries++
+		if baggage != "" {
+			entries++
+		}
+	}
+	metadata = copyStringMapWithCapacity(metadata, entries)
 	if traceparent != "" {
 		metadata[domain.RunMetadataTraceParent] = truncateTraceHeader(traceparent, maxTraceparentLen)
 		if tracestate != "" {
@@ -95,26 +232,17 @@ func applyTraceContextMetadata(ctx context.Context, metadata map[string]string) 
 	if metadata == nil {
 		return
 	}
-	if hub := sentry.GetHubFromContext(ctx); hub != nil {
-		if traceparent := hub.GetTraceparent(); traceparent != "" {
-			metadata[domain.RunMetadataSentryTrace] = traceparent
-		}
-		if baggage := hub.GetBaggage(); baggage != "" {
-			metadata[domain.RunMetadataSentryBaggage] = baggage
-		}
+	_, hasTraceparent := metadata[domain.RunMetadataTraceParent]
+	sentryTrace, sentryBaggage, traceparent := contextSentryTrace(ctx, hasTraceparent)
+	if sentryTrace != "" {
+		metadata[domain.RunMetadataSentryTrace] = sentryTrace
 	}
-	if _, ok := metadata[domain.RunMetadataTraceParent]; ok {
-		return
+	if sentryBaggage != "" {
+		metadata[domain.RunMetadataSentryBaggage] = sentryBaggage
 	}
-	sc := trace.SpanContextFromContext(ctx)
-	if !validRunTraceSpanContext(sc) {
-		return
+	if traceparent != "" {
+		metadata[domain.RunMetadataTraceParent] = traceparent
 	}
-	flags := "00"
-	if sc.TraceFlags().IsSampled() {
-		flags = "01"
-	}
-	metadata[domain.RunMetadataTraceParent] = apiTraceparent(sc, flags)
 }
 
 func apiTraceparent(sc trace.SpanContext, flags string) string {

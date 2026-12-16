@@ -21,13 +21,12 @@ var errWorkerStreamPanicked = &streamCloseError{
 
 // The names of the goroutines of a stream in logs. They are constants, because an open stream keeps them.
 const (
-	loopRegistration  = "grpc worker stream registration receive"
-	loopSend          = "grpc worker stream send"
-	loopReceive       = "grpc worker stream receive"
-	loopResult        = "grpc worker stream result"
-	loopStepSave      = "grpc worker stream step save"
-	loopKeyRevocation = "grpc worker stream api key revocation listener"
-	loopKeyExpiry     = "grpc worker stream api key expiry listener"
+	loopRegistration = "grpc worker stream registration receive"
+	loopSend         = "grpc worker stream send"
+	loopReceive      = "grpc worker stream receive"
+	loopResult       = "grpc worker stream result"
+	loopStepSave     = "grpc worker stream step save"
+	loopKeyWatch     = "grpc worker stream api key watcher"
 )
 
 // loopGroup starts the goroutines of a worker stream.

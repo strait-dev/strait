@@ -1,3 +1,4 @@
+//nolint:testifylint // handler assertions run inside HTTP handlers
 package api
 
 import (
@@ -7,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -27,7 +29,7 @@ func TestSecurityHeaders_REST131(t *testing.T) {
 			"X-Content-Type-Options":            "nosniff",
 			"X-Frame-Options":                   "DENY",
 			"X-XSS-Protection":                  "0",
-			"Content-Security-Policy":           "default-src 'none'",
+			"Content-Security-Policy":           "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 			"Referrer-Policy":                   "no-referrer",
 			"Permissions-Policy":                "camera=(), microphone=(), geolocation=(), payment=()",
 			"X-Permitted-Cross-Domain-Policies": "none",
@@ -118,6 +120,22 @@ func TestSecurityHeaders_StripsServerHeaderOnImplicitWrite(t *testing.T) {
 		rec.Header().Get("Server"))
 }
 
+func TestSecurityHeaders_StripsFingerprintingHeaders(t *testing.T) {
+	t.Parallel()
+	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Powered-By", "Express")
+		w.Header().Set("X-Aspnet-Version", "4.0")
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	require.Empty(t, rec.Header().Get("X-Powered-By"))
+	require.Empty(t, rec.Header().Get("X-Aspnet-Version"))
+}
+
 func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {
 	t.Parallel()
 	handler := (&Server{}).securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -136,6 +154,95 @@ func TestSecurityHeaders_StripsServerHeaderOnFlush(t *testing.T) {
 		rec.Header().Get("Server"))
 	require.True(t,
 		rec.Flushed)
+}
+
+func TestSecurityHeaders_ReleasesWriterAfterPanic(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	first := httptest.NewRecorder()
+	panicking := srv.securityHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	}))
+	func() {
+		defer func() {
+			require.NotNil(t, recover())
+		}()
+		panicking.ServeHTTP(first, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	}()
+
+	second := httptest.NewRecorder()
+	handler := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		unwrapper, ok := w.(interface {
+			Unwrap() http.ResponseWriter
+		})
+		assert.True(t, ok)
+		assert.NotSame(t, first, unwrapper.Unwrap())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	handler.ServeHTTP(second, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	require.Equal(t, http.StatusNoContent, second.Code)
+	assert.Equal(t, "nosniff", second.Header().Get("X-Content-Type-Options"))
+}
+
+func TestSecurityHeadersWriterTracksStatusAndBytes(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	handler := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ww, ok := w.(chimw.WrapResponseWriter)
+		require.True(t, ok)
+		w.WriteHeader(http.StatusCreated)
+		n, err := w.Write([]byte("abc"))
+		require.NoError(t, err)
+		require.Equal(t, 3, n)
+		require.Equal(t, http.StatusCreated, ww.Status())
+		require.Equal(t, 3, ww.BytesWritten())
+	}))
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusCreated, rec.Code)
+	require.Equal(t, "abc", rec.Body.String())
+}
+
+func TestSecurityHeadersWriterReleasesTrackingStateAfterRequest(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	handler := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("failed"))
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	next := srv.securityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		ww, ok := w.(chimw.WrapResponseWriter)
+		require.True(t, ok)
+		require.Equal(t, 0, ww.Status())
+		require.Equal(t, 0, ww.BytesWritten())
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	rec := httptest.NewRecorder()
+	next.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusNoContent, rec.Code)
+}
+
+func TestRequestLoggerReusesSecurityHeadersWriter(t *testing.T) {
+	t.Parallel()
+
+	srv := &Server{}
+	var reused bool
+	handler := srv.securityHeaders(srv.requestLogger(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, reused = w.(*serverHeaderStripper)
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
+	require.True(t, reused)
+	require.Equal(t, http.StatusNoContent, rec.Code)
 }
 
 func TestRequestIsHTTPS(t *testing.T) {
@@ -171,6 +278,17 @@ func TestRequestIsHTTPS(t *testing.T) {
 		{"X-Forwarded-Proto http from trusted proxy", withProxy, func() *http.Request {
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			r.Header.Set("X-Forwarded-Proto", "http")
+			return r
+		}(), false},
+		{"X-Forwarded-Proto rightmost of several lines", withProxy, func() *http.Request {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			r.Header.Add("X-Forwarded-Proto", "https")
+			r.Header.Add("X-Forwarded-Proto", "http")
+			return r
+		}(), false},
+		{"X-Forwarded-Proto rightmost of comma list", withProxy, func() *http.Request {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+			r.Header.Set("X-Forwarded-Proto", "https, http")
 			return r
 		}(), false},
 	}

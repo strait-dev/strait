@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"sync"
+
+	"strait/internal/domain"
 )
 
 // The request transaction opened by rlsTxMiddleware ends in a commit or a
@@ -16,8 +18,12 @@ type txCompletionHooks struct {
 	afterCommit   []func(context.Context)
 	afterRollback []func(context.Context)
 	afterEnd      []func()
-	ended         bool
-	commitOnError bool
+	// afterEndAudits hands audit events over without allocating a closure per
+	// event; server is the server that submits them at the end.
+	afterEndAudits []*domain.AuditEvent
+	server         *Server
+	ended          bool
+	commitOnError  bool
 }
 
 // rollsBackRequestTx reports whether the request transaction is rolled back
@@ -62,12 +68,10 @@ func registerTxCompletionHooks(ctx context.Context, afterCommit, afterRollback f
 	return true
 }
 
-// afterRequestTx runs fn once the request transaction has ended, however it
-// ended, after the other completion hooks. By then the request has given its
-// connection back, so fn may wait for work that needs one. It reports false when
-// ctx holds no request transaction that is still open, and the caller runs fn
-// itself.
-func afterRequestTx(ctx context.Context, fn func()) bool {
+// afterRequestTxAudit queues ev to be submitted once the request transaction
+// has ended, after the other completion hooks. It reports false when ctx holds
+// no request transaction that is still open, and the caller submits ev itself.
+func (s *Server) afterRequestTxAudit(ctx context.Context, ev *domain.AuditEvent) bool {
 	hooks, ok := ctx.Value(ctxTxCompletionHooksKey).(*txCompletionHooks)
 	if !ok || hooks == nil {
 		return false
@@ -77,7 +81,8 @@ func afterRequestTx(ctx context.Context, fn func()) bool {
 	if hooks.ended {
 		return false
 	}
-	hooks.afterEnd = append(hooks.afterEnd, fn)
+	hooks.server = s
+	hooks.afterEndAudits = append(hooks.afterEndAudits, ev)
 	return true
 }
 
@@ -85,11 +90,19 @@ func afterRequestTx(ctx context.Context, fn func()) bool {
 func (h *txCompletionHooks) runEnd() {
 	h.mu.Lock()
 	waiting := h.afterEnd
+	audits := h.afterEndAudits
+	server := h.server
 	h.afterEnd = nil
+	h.afterEndAudits = nil
 	h.ended = true
 	h.mu.Unlock()
 	for _, fn := range waiting {
 		fn()
+	}
+	if server != nil {
+		for _, ev := range audits {
+			server.submitAuditEvent(ev)
+		}
 	}
 }
 

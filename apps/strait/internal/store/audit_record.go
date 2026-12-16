@@ -2,17 +2,18 @@ package store
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -177,51 +178,72 @@ func (e *recordEntry) event() domain.AuditEvent {
 // hash is the entry_hash the entry's fields call for: the SHA-256 of
 // recordCanonical over the entry's fields, written field by field so the
 // canonical text is never built.
+const maxPooledRecordHashBuffer = 4096
+
+var recordHashBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, 0, 1024)
+		return &buf
+	},
+}
+
+func takeRecordHashBuffer() *[]byte {
+	buf, ok := recordHashBufferPool.Get().(*[]byte)
+	if !ok {
+		panic("store: record hash buffer pool holds an unexpected value")
+	}
+	return buf
+}
+
 func (e *recordEntry) hash() string {
-	size := len(recordCanonicalPrefix) + 24*24 + len(e.ID) + len(e.ProjectID) + len(e.EnvironmentID) +
-		len(e.Kind) + len(e.Action) + len(e.RunID) + len(e.ActionID) + len(e.SubjectType) + len(e.SubjectID) +
-		len(e.ActorType) + len(e.ActorID) + len(e.ReasonCode) + len(e.Data) + len(e.DataHash) + len(e.PrevHash) +
-		len(e.RemoteIP) + len(e.UserAgent) + len(e.RequestID) + len(e.TraceID)
-	buf := make([]byte, 0, size)
+	pooled := takeRecordHashBuffer()
+	buf := (*pooled)[:0]
 	buf = append(buf, recordCanonicalPrefix...)
-	text := func(field string) {
-		buf = appendCanonicalLength(buf, len(field))
-		buf = append(buf, field...)
-	}
-	count := func(n int64) {
-		var digits [20]byte
-		d := strconv.AppendInt(digits[:0], n, 10)
-		buf = appendCanonicalLength(buf, len(d))
-		buf = append(buf, d...)
-	}
-	text(e.ID)
-	text(e.ProjectID)
-	text(e.EnvironmentID)
-	count(e.Seq)
-	text(e.Kind)
-	text(e.Action)
-	text(e.RunID)
-	text(e.ActionID)
-	text(e.SubjectType)
-	text(e.SubjectID)
-	text(e.ActorType)
-	text(e.ActorID)
-	text(e.ReasonCode)
-	text(e.Data)
-	text(e.DataHash)
-	text(e.PrevHash)
-	count(int64(e.KeyEpoch))
-	count(int64(e.SchemaVersion))
-	text(e.RemoteIP)
-	text(e.UserAgent)
-	text(e.RequestID)
-	text(e.TraceID)
+	buf = appendCanonicalField(buf, e.ID)
+	buf = appendCanonicalField(buf, e.ProjectID)
+	buf = appendCanonicalField(buf, e.EnvironmentID)
+	buf = appendCanonicalInt(buf, e.Seq)
+	buf = appendCanonicalField(buf, e.Kind)
+	buf = appendCanonicalField(buf, e.Action)
+	buf = appendCanonicalField(buf, e.RunID)
+	buf = appendCanonicalField(buf, e.ActionID)
+	buf = appendCanonicalField(buf, e.SubjectType)
+	buf = appendCanonicalField(buf, e.SubjectID)
+	buf = appendCanonicalField(buf, e.ActorType)
+	buf = appendCanonicalField(buf, e.ActorID)
+	buf = appendCanonicalField(buf, e.ReasonCode)
+	buf = appendCanonicalField(buf, e.Data)
+	buf = appendCanonicalField(buf, e.DataHash)
+	buf = appendCanonicalField(buf, e.PrevHash)
+	buf = appendCanonicalInt(buf, int64(e.KeyEpoch))
+	buf = appendCanonicalInt(buf, int64(e.SchemaVersion))
+	buf = appendCanonicalField(buf, e.RemoteIP)
+	buf = appendCanonicalField(buf, e.UserAgent)
+	buf = appendCanonicalField(buf, e.RequestID)
+	buf = appendCanonicalField(buf, e.TraceID)
 	var stamp [40]byte
 	created := e.CreatedAt.UTC().AppendFormat(stamp[:0], time.RFC3339Nano)
-	buf = appendCanonicalLength(buf, len(created))
-	buf = append(buf, created...)
+	buf = appendCanonicalField(buf, string(created))
 	sum := sha256.Sum256(buf)
-	return hex.EncodeToString(sum[:])
+	if cap(buf) <= maxPooledRecordHashBuffer {
+		*pooled = buf[:0]
+		recordHashBufferPool.Put(pooled)
+	}
+	var out [sha256.Size * 2]byte
+	hex.Encode(out[:], sum[:])
+	return string(out[:])
+}
+
+func appendCanonicalField(b []byte, field string) []byte {
+	b = appendCanonicalLength(b, len(field))
+	return append(b, field...)
+}
+
+func appendCanonicalInt(b []byte, n int64) []byte {
+	var digits [20]byte
+	d := strconv.AppendInt(digits[:0], n, 10)
+	b = appendCanonicalLength(b, len(d))
+	return append(b, d...)
 }
 
 // appendCanonicalLength appends the "\n<length>:" that precedes each field of
@@ -234,6 +256,8 @@ func appendCanonicalLength(b []byte, length int) []byte {
 
 // recordCanonical length-delimits the fields, so a value that contains the
 // delimiter cannot pass for two values.
+//
+//nolint:unparam // the canonical helper keeps the prefix visible at every call site
 func recordCanonical(prefix string, fields ...string) string {
 	var b strings.Builder
 	b.WriteString(prefix)
@@ -246,20 +270,102 @@ func recordCanonical(prefix string, fields ...string) string {
 	return b.String()
 }
 
+// recordHMACScratch is the reusable state of recordMACBytes and recordMAC.
+// Its buffers are allocated once per pool entry so slices passed to the
+// hash.Hash interface do not escape on every call.
+type recordHMACScratch struct {
+	hash  hash.Hash
+	key   [sha256.BlockSize]byte
+	pad   [sha256.BlockSize]byte
+	inner [sha256.Size]byte
+	outer [sha256.BlockSize + sha256.Size]byte
+	stamp [sha256.BlockSize]byte
+}
+
+const (
+	recordHMACIPadByte = 0x36
+	recordHMACOPadByte = 0x5c
+)
+
+var recordHMACPool = sync.Pool{New: func() any { return &recordHMACScratch{hash: sha256.New()} }}
+
+func takeRecordHMACScratch() *recordHMACScratch {
+	s, ok := recordHMACPool.Get().(*recordHMACScratch)
+	if !ok {
+		panic("store: record HMAC pool holds an unexpected value")
+	}
+	return s
+}
+
+func recordMACBegin(key []byte) *recordHMACScratch {
+	s := takeRecordHMACScratch()
+	clear(s.key[:])
+	if len(key) > sha256.BlockSize {
+		sum := sha256.Sum256(key)
+		copy(s.key[:], sum[:])
+	} else {
+		copy(s.key[:], key)
+	}
+	for i := range s.key {
+		s.pad[i] = s.key[i] ^ recordHMACIPadByte
+	}
+	s.hash.Reset()
+	_, _ = s.hash.Write(s.pad[:])
+	return s
+}
+
+func recordMACEnd(s *recordHMACScratch) string {
+	s.hash.Sum(s.inner[:0])
+	s.hash.Reset()
+	for i := range s.key {
+		s.pad[i] = s.key[i] ^ recordHMACOPadByte
+	}
+	copy(s.outer[:sha256.BlockSize], s.pad[:])
+	copy(s.outer[sha256.BlockSize:], s.inner[:])
+	sum := sha256.Sum256(s.outer[:])
+	recordHMACPool.Put(s)
+	var out [sha256.Size * 2]byte
+	hex.Encode(out[:], sum[:])
+	return string(out[:])
+}
+
+func recordMACWriteString(s *recordHMACScratch, value string) {
+	for value != "" {
+		n := copy(s.stamp[:], value)
+		_, _ = s.hash.Write(s.stamp[:n])
+		value = value[n:]
+	}
+}
+
+func recordMACBytes(key, message []byte) string {
+	s := recordMACBegin(key)
+	_, _ = s.hash.Write(message)
+	return recordMACEnd(s)
+}
+
 func recordMAC(key []byte, message string) string {
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(message))
-	return hex.EncodeToString(mac.Sum(nil))
+	s := recordMACBegin(key)
+	recordMACWriteString(s, message)
+	return recordMACEnd(s)
 }
 
 // recordSignature is the signature of an entry with the given hash.
 func recordSignature(key []byte, entryHash string) string {
-	return recordMAC(key, recordCanonical(recordSignaturePrefix, entryHash))
+	var buf [160]byte
+	message := append(buf[:0], recordSignaturePrefix...)
+	message = appendCanonicalField(message, entryHash)
+	return recordMACBytes(key, message)
 }
 
 // recordCheckpointSignature binds a checkpoint to its chain, kind and place.
 func recordCheckpointSignature(key []byte, projectID, kind string, seq int64, entryHash string) string {
-	return recordMAC(key, recordCanonical(recordCheckpointPrefix, projectID, kind, strconv.FormatInt(seq, 10), entryHash))
+	var buf [256]byte
+	message := append(buf[:0], recordCheckpointPrefix...)
+	message = appendCanonicalField(message, projectID)
+	message = appendCanonicalField(message, kind)
+	message = appendCanonicalInt(message, seq)
+	message = appendCanonicalField(message, entryHash)
+	return recordMACBytes(key, message)
 }
 
 // SetRecordClock replaces the clock that stamps new entries. Tests use it to
@@ -431,34 +537,40 @@ func (q *Queries) prepareRecordEntry(ev *domain.AuditEvent) (recordEntry, error)
 	if ev == nil {
 		return recordEntry{}, errors.New("event is nil")
 	}
-	id := ev.ID
-	if id == "" {
+	var parsedID uuid.UUID
+	if ev.ID == "" {
 		generated, err := uuid.NewV7()
 		if err != nil {
 			return recordEntry{}, fmt.Errorf("record entry id: %w", err)
 		}
-		id = generated.String()
+		parsedID = generated
+	} else {
+		parsed, err := uuid.Parse(ev.ID)
+		if err != nil {
+			return recordEntry{}, fmt.Errorf("record entry id: %w", err)
+		}
+		parsedID = parsed
 	}
-	parsedID, err := uuid.Parse(id)
-	if err != nil {
-		return recordEntry{}, fmt.Errorf("record entry id: %w", err)
-	}
+	id := canonicalUUIDText(ev.ID, parsedID)
 	environmentID := ""
 	if ev.EnvironmentID != "" {
 		parsed, err := uuid.Parse(ev.EnvironmentID)
 		if err != nil {
 			return recordEntry{}, fmt.Errorf("record entry environment id: %w", err)
 		}
-		environmentID = parsed.String()
+		environmentID = canonicalUUIDText(ev.EnvironmentID, parsed)
 	}
 	// The canonical form is the one the head rows come back under. An id that is
 	// not a uuid is left for the database to refuse.
 	projectKey := auditProjectKey(ev.ProjectID)
 	if parsed, err := uuid.Parse(projectKey); err == nil {
-		projectKey = parsed.String()
+		projectKey = canonicalUUIDText(projectKey, parsed)
 	}
 
-	var hasher func([]byte) string
+	var (
+		hasher func([]byte) string
+		err    error
+	)
 	if len(ev.HiddenFields) > 0 {
 		if hasher, err = q.hiddenValueHasher(auditProjectID(projectKey)); err != nil {
 			return recordEntry{}, err
@@ -470,7 +582,7 @@ func (q *Queries) prepareRecordEntry(ev *domain.AuditEvent) (recordEntry, error)
 	}
 
 	entry := recordEntry{
-		ID:            parsedID.String(),
+		ID:            id,
 		ProjectID:     projectKey,
 		EnvironmentID: environmentID,
 		Kind:          recordKindAuditEvent,
@@ -489,10 +601,41 @@ func (q *Queries) prepareRecordEntry(ev *domain.AuditEvent) (recordEntry, error)
 	}
 	if ev.ResourceType == recordSubjectRun {
 		if parsed, err := uuid.Parse(ev.ResourceID); err == nil {
-			entry.RunID = parsed.String()
+			entry.RunID = canonicalUUIDText(ev.ResourceID, parsed)
 		}
 	}
 	return entry, nil
+}
+
+// canonicalUUIDText returns raw when it is already the canonical lowercase form
+// of parsed, and parsed's canonical text otherwise, avoiding a formatting
+// allocation for the common case of an id that arrived canonical.
+func canonicalUUIDText(raw string, parsed uuid.UUID) string {
+	if isCanonicalUUIDText(raw) {
+		return raw
+	}
+	return parsed.String()
+}
+
+//nolint:mnd // 36 is the UUID text length and the hyphens sit at fixed positions
+func isCanonicalUUIDText(raw string) bool {
+	if len(raw) != 36 {
+		return false
+	}
+	for i := range len(raw) {
+		c := raw[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // appendRecordEntries adds the events to the ends of their projects' chains, in

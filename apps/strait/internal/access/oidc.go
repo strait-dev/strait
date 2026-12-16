@@ -78,6 +78,9 @@ func AuthenticateMachine(ctx context.Context, mappings MachineMappingStore, toke
 	if err != nil {
 		return Actor{}, refused
 	}
+	// Resolve mappings under the project being authenticated so forced RLS can
+	// see them before serveAuthenticated applies the final request scope.
+	ctx = store.ProjectScopedContext(ctx, projectID)
 	configured, err := mappings.ListOIDCClaimMappings(ctx, scope)
 	if err != nil {
 		return Actor{}, denyCause(ErrUnavailable, "unable to verify project access", err)

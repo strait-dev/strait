@@ -67,19 +67,68 @@ func (r *Relay) ExportPending(ctx context.Context) error {
 	return err
 }
 
+// exportRowKind says which analytics record an event builds.
+type exportRowKind uint8
+
+const (
+	exportRowNone exportRowKind = iota
+	exportRowFinishedRun
+	exportRowPipelineRun
+	exportRowWait
+	exportRowApproval
+	exportRowClosedWait
+	exportRowStep
+)
+
+// exportRowExtra holds the decoded payload of the row kinds that need one. It
+// is allocated only for those kinds, so a batch of run events carries none.
+type exportRowExtra struct {
+	approval approvalPayload
+	closed   closedWaitPayload
+	step     pipelineStepPayload
+}
+
 // exportRow is the analytics row an event calls for: what has to be read before
-// it can be built, and how it is built.
+// it can be built, and the values it builds from. It holds values instead of a
+// closure so a batch allocates no closure per event.
 type exportRow struct {
-	// finishedRunID is a run that ended: its details are read, and its timeline
-	// goes with its row. jobID is that run's job.
-	finishedRunID, jobID string
+	kind  exportRowKind
+	event *batchEvent
 	// waitID is an event wait to read.
 	waitID string
 	// stepRunID is a step run whose error is read.
 	stepRunID string
-	// record builds the row from what was read, and reports false when that
-	// leaves nothing to write.
-	record func(exportReads) (any, bool)
+	// extra holds the decoded payload of an approval, closed wait or step row.
+	extra *exportRowExtra
+}
+
+// record builds the row from what was read, and reports false when that leaves
+// nothing to write.
+func (r exportRow) record(read exportReads) (any, bool) {
+	switch r.kind {
+	case exportRowFinishedRun:
+		return analyticsRecord(r.event.event, *r.event.run, runDetail(read.details, r.event.event.ProjectID, r.event.run.RunID)), true
+	case exportRowPipelineRun:
+		return pipelineRunRecord(r.event.event, *r.event.pipeline), true
+	case exportRowWait:
+		wait, ok := read.wait(r.event.event.ProjectID, r.waitID)
+		if !ok {
+			return nil, false
+		}
+		return waitRecord(r.waitID, wait), true
+	case exportRowApproval:
+		return approvalRecord(r.event.event, r.extra.approval), true
+	case exportRowClosedWait:
+		wait, ok := read.wait(r.event.event.ProjectID, r.waitID)
+		if !ok {
+			return nil, false
+		}
+		return closedWaitRecord(r.event.event, r.extra.closed, wait)
+	case exportRowStep:
+		return stepRecord(r.event.event, r.extra.step, read.stepErrors[r.extra.step.StepRunID]), true
+	default:
+		return nil, false
+	}
 }
 
 // exportReads is what a batch read for its rows.
@@ -101,40 +150,22 @@ func (read exportReads) wait(projectID, id string) (store.OutboxEventWait, bool)
 // and the export builds the row of every other. A row can still come to nothing
 // once the export has read what it needs, so those events are left to it.
 func (e *batchEvent) exportRow() (exportRow, bool) {
-	// The builders capture e and not copies of its parts: the publishing pass
-	// asks only whether there is a row.
 	switch {
 	case e.finished():
-		return exportRow{finishedRunID: e.run.RunID, jobID: e.run.JobID, record: func(read exportReads) (any, bool) {
-			return analyticsRecord(e.event, *e.run, runDetail(read.details, e.event.ProjectID, e.run.RunID)), true
-		}}, true
+		return exportRow{kind: exportRowFinishedRun, event: e}, true
 	case e.pipeline != nil && e.pipeline.ended():
-		return exportRow{record: func(exportReads) (any, bool) { return pipelineRunRecord(e.event, *e.pipeline), true }}, true
+		return exportRow{kind: exportRowPipelineRun, event: e}, true
 	case e.waitID != "":
-		return exportRow{waitID: e.waitID, record: func(read exportReads) (any, bool) {
-			wait, ok := read.wait(e.event.ProjectID, e.waitID)
-			if !ok {
-				return nil, false
-			}
-			return waitRecord(e.waitID, wait), true
-		}}, true
+		return exportRow{kind: exportRowWait, event: e, waitID: e.waitID}, true
 	}
 	if approval, ok := decodeApproval(e.event); ok {
-		return exportRow{record: func(exportReads) (any, bool) { return approvalRecord(e.event, approval), true }}, true
+		return exportRow{kind: exportRowApproval, event: e, extra: &exportRowExtra{approval: approval}}, true
 	}
 	if closed, ok := decodeClosedWait(e.event); ok {
-		return exportRow{waitID: closed.TriggerID, record: func(read exportReads) (any, bool) {
-			wait, ok := read.wait(e.event.ProjectID, closed.TriggerID)
-			if !ok {
-				return nil, false
-			}
-			return closedWaitRecord(e.event, closed, wait)
-		}}, true
+		return exportRow{kind: exportRowClosedWait, event: e, waitID: closed.TriggerID, extra: &exportRowExtra{closed: closed}}, true
 	}
 	if step, ok := decodeRanStep(e.event); ok {
-		row := exportRow{record: func(read exportReads) (any, bool) {
-			return stepRecord(e.event, step, read.stepErrors[step.StepRunID]), true
-		}}
+		row := exportRow{kind: exportRowStep, event: e, extra: &exportRowExtra{step: step}}
 		if step.State != domain.StepCompleted {
 			row.stepRunID = step.StepRunID
 		}
@@ -229,7 +260,7 @@ func (batch *exportBatch) add(ctx context.Context, tx Store, events []store.Outb
 
 	for i := range events {
 		event, row := events[i], rows[i]
-		if row.record != nil {
+		if row.kind != exportRowNone {
 			if record, ok := row.record(read); ok {
 				batch.insert(event, record)
 			}
@@ -237,8 +268,8 @@ func (batch *exportBatch) add(ctx context.Context, tx Store, events []store.Outb
 		// Without a detail the run is gone, or is not this project's: its
 		// timeline is not read. With one, the event is done once the timeline
 		// is in.
-		if row.finishedRunID != "" && runDetail(read.details, event.ProjectID, row.finishedRunID).ProjectID != "" {
-			batch.addTimeline(event, row.finishedRunID, row.jobID)
+		if row.kind == exportRowFinishedRun && runDetail(read.details, event.ProjectID, row.event.run.RunID).ProjectID != "" {
+			batch.addTimeline(event, row.event.run.RunID, row.event.run.JobID)
 			continue
 		}
 		batch.done = append(batch.done, event.ID)
@@ -264,10 +295,9 @@ func decodeExportRows(events []store.OutboxEvent) ([]exportRow, exportIDs) {
 			continue
 		}
 		rows[i] = row
-		if row.finishedRunID != "" {
-			ids.runs = append(ids.runs, row.finishedRunID)
-		}
-		if row.waitID != "" {
+		if row.kind == exportRowFinishedRun {
+			ids.runs = append(ids.runs, row.event.run.RunID)
+		} else if row.waitID != "" {
 			ids.waits = append(ids.waits, row.waitID)
 		}
 		if row.stepRunID != "" {

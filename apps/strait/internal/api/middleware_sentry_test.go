@@ -1,3 +1,4 @@
+//nolint:testifylint // handler assertions run inside HTTP handlers
 package api
 
 import (
@@ -89,6 +90,68 @@ func TestHTTPSentryScope_AnonymousRequestKeepsRouteAndMethod(t *testing.T) {
 		event.Tags["route"])
 	require.Empty(t, event.
 		User.ID)
+}
+
+func TestHTTPSentryScope_EnrichmentPreservesBaseAndAddsActorTags(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/runs/run-1", nil)
+	routeCtx := chi.NewRouteContext()
+	routeCtx.RoutePatterns = []string{"/v1", "/runs/{runID}"}
+	ctx := context.WithValue(req.Context(), chi.RouteCtxKey, routeCtx)
+	ctx = context.WithValue(ctx, ctxProjectIDKey, "proj-1")
+	ctx = context.WithValue(ctx, ctxOrgIDKey, "org-1")
+	ctx = context.WithValue(ctx, ctxEnvironmentIDKey, "env-1")
+	ctx = context.WithValue(ctx, ctxActorIDKey, "user-1")
+	ctx = context.WithValue(ctx, ctxActorTypeKey, "user")
+	ctx = context.WithValue(ctx, ctxRequestIDKey, "req-1")
+	ctx = context.WithValue(ctx, ctxRunIDKey, "run-9")
+	scope := sentry.NewScope()
+	hub := sentry.NewHub(nil, scope)
+	ctx = sentry.SetHubOnContext(ctx, hub)
+	req = req.WithContext(ctx)
+
+	srv := &Server{}
+	srv.enrichHTTPSentryScope(req)
+
+	event := scope.ApplyToEvent(&sentry.Event{}, nil, nil)
+	require.NotNil(t, event)
+	wantTags := map[string]string{
+		"project_id":     "proj-1",
+		"org_id":         "org-1",
+		"environment_id": "env-1",
+		"run_id":         "run-9",
+		"actor_id":       "user-1",
+		"actor_type":     "user",
+	}
+	for key, want := range wantTags {
+		require.Equal(t, want, event.Tags[key])
+	}
+	require.Equal(t, "user-1", event.User.ID)
+	require.Equal(t, "user", event.User.Data["actor_type"])
+	require.Equal(t, "proj-1", event.User.Data["project_id"])
+}
+
+func TestSentryScopeReusesAuditRequestState(t *testing.T) {
+	t.Parallel()
+
+	state := &auditRequestContext{Context: t.Context()}
+	ctx := context.WithValue(t.Context(), ctxAuditRequestStateKey, state)
+	hub := sentry.NewHub(nil, sentry.NewScope())
+	ctx = sentry.SetHubOnContext(ctx, hub)
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/stats", nil)
+
+	srv := &Server{}
+	called := false
+	handler := srv.sentryScope(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		called = true
+		require.True(t, state.sentryHTTPApplied.Load())
+		require.True(t, sentryHTTPApplied(r.Context()))
+		_, legacy := r.Context().Value(ctxSentryHTTPAppliedKey).(bool)
+		require.False(t, legacy)
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+	require.True(t, called)
 }
 
 func TestSentryHTTPMiddlewareCreatesIsolatedHub(t *testing.T) {

@@ -116,6 +116,103 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 			RunMetadataSentryBaggage])
 }
 
+func TestNewTriggerRunMetadataIsIndependentAcrossRunsFromOneBase(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC)
+	ctx := context.WithValue(context.Background(), ctxActorTypeKey, "api_key")
+	ctx = context.WithValue(ctx, ctxRequestIDKey, "req-1")
+	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:trigger")
+	job := &domain.Job{
+		ID:                 "job-1",
+		ProjectID:          "project-1",
+		Tags:               map[string]string{"team": "platform"},
+		DefaultRunMetadata: map[string]string{"retention": "short"},
+		TimeoutSecs:        30,
+	}
+	input := &TriggerJobInput{
+		Traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00",
+		Tracestate:  "vendor=value",
+		SentryTrace: "abc-def-1",
+		Baggage:     "tenant=project-1",
+	}
+	base := newTriggerRunBase(ctx, input, bulkTriggerJobRoute, now)
+	req := TriggerRequest{Tags: map[string]string{"tier": "gold"}}
+	srv := &Server{config: &config.Config{}}
+
+	first, err := srv.newTriggerRun(base, &triggerRequestState{
+		job: job, req: req, payload: json.RawMessage(`{"dependency_key":"dep-1"}`),
+	})
+	require.NoError(t, err)
+	second, err := srv.newTriggerRun(base, &triggerRequestState{
+		job: job, req: req, payload: json.RawMessage(`{"dependency_key":"dep-2"}`),
+	})
+	require.NoError(t, err)
+
+	for _, run := range []*domain.JobRun{first, second} {
+		require.Equal(t, "short", run.Metadata["retention"])
+		require.Equal(t, bulkTriggerJobRoute, run.Metadata[domain.RunMetadataSentryRoute])
+		require.Equal(t, "api_key", run.Metadata[domain.RunMetadataSentryActorType])
+		require.Equal(t, "req-1", run.Metadata[domain.RunMetadataSentryRequestID])
+		require.Equal(t, input.Traceparent, run.Metadata[domain.RunMetadataTraceParent])
+		require.Equal(t, input.Tracestate, run.Metadata[domain.RunMetadataTraceState])
+		require.Equal(t, input.SentryTrace, run.Metadata[domain.RunMetadataSentryTrace])
+		require.Equal(t, input.Baggage, run.Metadata[domain.RunMetadataSentryBaggage])
+		require.Equal(t, map[string]string{"team": "platform", "tier": "gold"}, run.Tags)
+	}
+	require.Equal(t, "dep-1", first.Metadata[dependencyKeyMetadata])
+	require.Equal(t, "dep-2", second.Metadata[dependencyKeyMetadata])
+
+	first.Metadata["retention"] = "changed"
+	first.Metadata[dependencyKeyMetadata] = "changed"
+	first.Tags["team"], first.Tags["tier"] = "changed", "changed"
+	assert.Equal(t, "short", second.Metadata["retention"])
+	assert.Equal(t, "dep-2", second.Metadata[dependencyKeyMetadata])
+	assert.Equal(t, map[string]string{"team": "platform", "tier": "gold"}, second.Tags)
+	assert.Equal(t, "short", job.DefaultRunMetadata["retention"])
+	assert.Equal(t, "platform", job.Tags["team"])
+	assert.Equal(t, map[string]string{"tier": "gold"}, req.Tags)
+}
+
+func TestNewTriggerRunEmptyRequestMetadata(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 6, 9, 12, 0, 0, 0, time.UTC)
+	srv := &Server{config: &config.Config{}}
+	job := &domain.Job{ID: "job-1", ProjectID: "project-1"}
+	state := &triggerRequestState{job: job, payload: json.RawMessage(`{}`)}
+
+	for name, tt := range map[string]struct {
+		ctx  context.Context //nolint:containedctx // table case carries the request context to compare metadata
+		want map[string]string
+	}{
+		"background request": {
+			ctx: context.Background(),
+			want: map[string]string{
+				domain.RunMetadataSentryRoute: triggerJobRoute,
+			},
+		},
+		"scoped request": {
+			ctx: func() context.Context {
+				ctx := context.WithValue(context.Background(), ctxActorTypeKey, "api_key")
+				return context.WithValue(ctx, ctxRequestIDKey, "req-1")
+			}(),
+			want: map[string]string{
+				domain.RunMetadataSentryActorType: "api_key",
+				domain.RunMetadataSentryRequestID: "req-1",
+				domain.RunMetadataSentryRoute:     triggerJobRoute,
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run, err := srv.newTriggerRun(newTriggerRunBase(tt.ctx, &TriggerJobInput{}, triggerJobRoute, now), state)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, run.Metadata)
+		})
+	}
+}
+
 func TestExtractDependencyKey(t *testing.T) {
 	t.Parallel()
 

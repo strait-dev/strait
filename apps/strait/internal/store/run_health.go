@@ -42,9 +42,8 @@ func (q *Queries) GetJobHealthStatsScoped(ctx context.Context, scope ProjectScop
 	return q.getJobHealthStats(ctx, jobID, since, projectID)
 }
 
-// getJobHealthStats reads the rollup of a job. A projectID holds the job to that project; without
-// one the project is the job's own.
-func (q *Queries) getJobHealthStats(ctx context.Context, jobID string, since time.Time, projectID string) (*JobHealthStats, error) {
+//nolint:gocritic // unnamed results are clear from the signature.
+func jobHealthStatsQuery(jobID string, since time.Time, projectID string) (string, []any) {
 	hourFrom, fineFrom := jobStatsEdges(since, time.Now())
 	projectOfJob := "(SELECT project_id FROM jobs WHERE id = $1)"
 	args := []any{
@@ -57,23 +56,29 @@ func (q *Queries) getJobHealthStats(ctx context.Context, jobID string, since tim
 		live = " AND " + liveProject("$6")
 		args = append(args, projectID)
 	}
-	rows, err := q.db.Query(ctx, `
+	query := `
 		SELECT 1::bigint, s.outcome, s.latency_bin, SUM(s.runs)::bigint, SUM(s.duration_secs_sum),
 			MIN(s.duration_secs_min), MAX(s.duration_secs_max)
 		FROM (
 			SELECT outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max
 			FROM run_stats
-			WHERE project_id = `+projectOfJob+` AND job_id = $1
-				AND span_secs = $4 AND bucket >= $2`+live+`
+			WHERE project_id = ` + projectOfJob + ` AND job_id = $1
+				AND span_secs = $4 AND bucket >= $2` + live + `
 			UNION ALL
 			SELECT outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max
 			FROM run_stats
-			WHERE project_id = `+projectOfJob+` AND job_id = $1
-				AND span_secs = $5 AND bucket >= $3 AND bucket < $2`+live+`
+			WHERE project_id = ` + projectOfJob + ` AND job_id = $1
+				AND span_secs = $5 AND bucket >= $3 AND bucket < $2` + live + `
 		) s
-		GROUP BY s.outcome, s.latency_bin`,
-		args...,
-	)
+		GROUP BY s.outcome, s.latency_bin`
+	return query, args
+}
+
+// getJobHealthStats reads the rollup of a job. A projectID holds the job to that project; without
+// one the project is the job's own.
+func (q *Queries) getJobHealthStats(ctx context.Context, jobID string, since time.Time, projectID string) (*JobHealthStats, error) {
+	query, args := jobHealthStatsQuery(jobID, since, projectID)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("get job health stats: %w", err)
 	}

@@ -3,6 +3,8 @@ package telemetry
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +26,10 @@ func AddSentryBreadcrumb(ctx context.Context, category, message string, data map
 	if sentryOff.Load() {
 		return
 	}
+	hub := sentry.GetHubFromContext(ctx)
+	if hub == nil {
+		return
+	}
 	bc := &sentry.Breadcrumb{
 		Type:      "default",
 		Category:  category,
@@ -35,10 +41,7 @@ func AddSentryBreadcrumb(ctx context.Context, category, message string, data map
 	if bc == nil {
 		return
 	}
-	if hub := sentry.GetHubFromContext(ctx); hub != nil {
-		hub.AddBreadcrumb(bc, nil)
-		return
-	}
+	hub.AddBreadcrumb(bc, nil)
 }
 
 type SentryPGXTracer struct{}
@@ -146,14 +149,41 @@ func sanitizeBreadcrumbData(data map[string]any) map[string]any {
 	if len(data) == 0 {
 		return nil
 	}
-	out := make(map[string]any, len(data))
-	for key, value := range data {
+	clean, _ := sanitizeBreadcrumbMap(data, 0)
+	return clean
+}
+
+// sanitizeBreadcrumbMap copies values only when a key is dropped or a value
+// changes, so a clean map pays no allocation.
+func sanitizeBreadcrumbMap(values map[string]any, depth int) (map[string]any, bool) {
+	if len(values) == 0 {
+		return nil, true
+	}
+	if depth > maxSentrySanitizeDepth {
+		return map[string]any{}, true
+	}
+	var out map[string]any
+	for key, value := range values {
 		if shouldDropBreadcrumbDataKey(key) {
+			if out == nil {
+				out = maps.Clone(values)
+			}
+			delete(out, key)
 			continue
 		}
-		out[key] = sanitizeSentryBreadcrumbValue(key, value, 0)
+		clean, changed := sanitizeBreadcrumbValue(key, value, depth+1)
+		if !changed {
+			continue
+		}
+		if out == nil {
+			out = maps.Clone(values)
+		}
+		out[key] = clean
 	}
-	return out
+	if out != nil {
+		return out, true
+	}
+	return values, false
 }
 
 func sanitizeSentryBreadcrumb(breadcrumb *sentry.Breadcrumb) *sentry.Breadcrumb {
@@ -168,32 +198,77 @@ func sanitizeSentryBreadcrumb(breadcrumb *sentry.Breadcrumb) *sentry.Breadcrumb 
 	return breadcrumb
 }
 
-func sanitizeSentryBreadcrumbValue(key string, value any, depth int) any {
-	switch v := sanitizeSentryValue(key, value, depth).(type) {
+// sanitizeBreadcrumbValue sanitizes one breadcrumb value. The second result is
+// false when the value is already clean, so the caller can keep its map.
+//
+//nolint:gocognit,gocyclo,cyclop,maintidx // one branch per value kind keeps the clean path allocation-free
+func sanitizeBreadcrumbValue(key string, value any, depth int) (any, bool) {
+	if depth > maxSentrySanitizeDepth {
+		return "[TRUNCATED]", true
+	}
+	switch v := value.(type) {
 	case string:
-		return truncateBreadcrumbValue(v, maxBreadcrumbMessageBytes)
-	case map[string]any:
-		return truncateBreadcrumbMap(v)
-	case []any:
-		out := make([]any, 0, len(v))
-		for _, item := range v {
-			out = append(out, sanitizeSentryBreadcrumbValue(key, item, depth+1))
+		sanitized := truncateBreadcrumbValue(SanitizeValue(key, v), maxBreadcrumbMessageBytes)
+		if sanitized == v {
+			return value, false
 		}
-		return out
+		return sanitized, true
+	case map[string]any:
+		clean, changed := sanitizeBreadcrumbMap(v, depth)
+		if !changed {
+			return value, false
+		}
+		if clean == nil {
+			clean = map[string]any{}
+		}
+		return clean, true
+	case []any:
+		limit := min(len(v), maxSentrySanitizeItems)
+		changed := len(v) > limit
+		var out []any
+		for i := range limit {
+			clean, itemChanged := sanitizeBreadcrumbValue(key, v[i], depth+1)
+			if !itemChanged {
+				continue
+			}
+			if out == nil {
+				out = slices.Clone(v[:limit])
+			}
+			out[i] = clean
+			changed = true
+		}
+		if !changed {
+			return value, false
+		}
+		if out == nil {
+			out = slices.Clone(v[:limit])
+		}
+		return out, true
+	case []string:
+		limit := min(len(v), maxSentrySanitizeItems)
+		out := make([]any, 0, limit)
+		changed := len(v) > limit
+		for i := range limit {
+			clean, itemChanged := sanitizeBreadcrumbValue(key, v[i], depth+1)
+			if itemChanged {
+				changed = true
+			}
+			out = append(out, clean)
+		}
+		if !changed {
+			// Keep the existing []any shape for string slices.
+			return out, true
+		}
+		return out, true
 	default:
-		return v
+		return value, false
 	}
 }
 
-func truncateBreadcrumbMap(values map[string]any) map[string]any {
-	if len(values) == 0 {
-		return nil
-	}
-	out := make(map[string]any, len(values))
-	for key, value := range values {
-		out[key] = sanitizeSentryBreadcrumbValue(key, value, 0)
-	}
-	return out
+// sanitizeSentryBreadcrumbValue is the value-level entry point used by tests.
+func sanitizeSentryBreadcrumbValue(key string, value any, depth int) any {
+	clean, _ := sanitizeBreadcrumbValue(key, value, depth)
+	return clean
 }
 
 func truncateBreadcrumbValue(value string, maxBytes int) string {

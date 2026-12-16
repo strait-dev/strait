@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -27,7 +26,7 @@ func (q *Queries) CreateJobGroup(ctx context.Context, scope ProjectScope, group 
 	}
 
 	if group.ID == "" {
-		group.ID = uuid.Must(uuid.NewV7()).String()
+		group.ID = domain.NewIDString()
 	}
 
 	query := `

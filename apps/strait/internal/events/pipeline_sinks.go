@@ -6,7 +6,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/samber/lo"
 
 	"strait/internal/clickhouse"
@@ -81,17 +80,17 @@ type pipelineWebhookPayload struct {
 // decodePipelineRun reads a pipeline run, or its undo, entering a state, in a project. It
 // reports false for any other event, a deletion included.
 func decodePipelineRun(event store.OutboxEvent) (pipelineRunPayload, bool) {
-	var run pipelineRunPayload
 	switch event.Topic {
 	case topicPipelineRunCreated, topicPipelineRunStateChanged, topicPipelineRunUndoChanged:
 	default:
-		return run, false
+		return pipelineRunPayload{}, false
 	}
-	if event.ProjectID == uuid.Nil.String() {
-		return run, false
+	if event.ProjectID == nilUUID {
+		return pipelineRunPayload{}, false
 	}
+	var run pipelineRunPayload
 	if err := json.Unmarshal(event.Payload, &run); err != nil || run.PipelineRunID == "" {
-		return run, false
+		return pipelineRunPayload{}, false
 	}
 	run.undoChange = event.Topic == topicPipelineRunUndoChanged
 	return run, true
@@ -184,17 +183,17 @@ func pipelineRunRecord(event store.OutboxEvent, run pipelineRunPayload) clickhou
 // decodeRanStep reads a step that ran reaching a final state. A step that never
 // started, a skipped one among them, has no duration to report.
 func decodeRanStep(event store.OutboxEvent) (pipelineStepPayload, bool) {
-	var step pipelineStepPayload
 	switch event.Topic {
 	case topicStepRunCreated, topicStepRunStateChanged:
 	default:
-		return step, false
+		return pipelineStepPayload{}, false
 	}
-	if event.ProjectID == uuid.Nil.String() {
-		return step, false
+	if event.ProjectID == nilUUID {
+		return pipelineStepPayload{}, false
 	}
+	var step pipelineStepPayload
 	if err := json.Unmarshal(event.Payload, &step); err != nil || step.StepRunID == "" {
-		return step, false
+		return pipelineStepPayload{}, false
 	}
 	return step, step.State.IsTerminal() && step.StartedAt != nil
 }

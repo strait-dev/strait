@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
@@ -68,7 +67,7 @@ func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env
 	}
 
 	if env.ID == "" {
-		env.ID = uuid.Must(uuid.NewV7()).String()
+		env.ID = domain.NewIDString()
 	}
 	// Sealed before the transaction, so no transaction waits on a key store.
 	variables, err := q.sealVariables(ctx, projectID, env)
@@ -209,7 +208,7 @@ func (q *Queries) writeVariables(ctx context.Context, projectID, environmentID s
 				key_version = EXCLUDED.key_version,
 				rotated_at = NOW(),
 				updated_at = NOW()`,
-			uuid.Must(uuid.NewV7()).String(), projectID, environmentID, v.name, v.envelope, v.keyVersion,
+			domain.NewIDString(), projectID, environmentID, v.name, v.envelope, v.keyVersion,
 		); err != nil {
 			return fmt.Errorf("write variable %s: %w", v.name, err)
 		}

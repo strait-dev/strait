@@ -27,6 +27,12 @@ type dispatchPrefetch struct {
 	adaptiveStats *store.JobHealthStats
 }
 
+// endpointDispatchBatchReader is the store's one-round-trip endpoint setup read.
+// Stores that do not implement it keep the separate concurrent reads.
+type endpointDispatchBatchReader interface {
+	ReadEndpointDispatch(ctx context.Context, endpointKey string, now time.Time, projectID, jobID string, since time.Time) (store.EndpointDispatchRead, error)
+}
+
 func (e *Executor) prefetchDispatchGuards(
 	ctx context.Context,
 	job *domain.Job,
@@ -47,6 +53,14 @@ func (e *Executor) prefetchDispatchGuards(
 		return cached
 	}
 
+	adaptive := e.shouldLoadAdaptiveTimeoutStats(policy)
+	if reader, ok := e.store.(endpointDispatchBatchReader); ok {
+		if result, ok := e.readEndpointDispatchGuards(ctx, reader, endpointKey, job, now, adaptive); ok {
+			e.cacheAllowedEndpointGuards(endpointKey, now, result)
+			return result
+		}
+	}
+
 	var result dispatchPrefetch
 	reads := make([]func(), 0, 3)
 	reads = append(reads, func() {
@@ -56,21 +70,87 @@ func (e *Executor) prefetchDispatchGuards(
 			now,
 		)
 	}, func() { e.prefetchEndpointHealth(ctx, endpointKey, &result) })
-	if e.shouldLoadAdaptiveTimeoutStats(policy) {
+	if adaptive {
 		reads = append(reads, func() {
 			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
 		})
 	}
 	readTogether(ctx, reads)
-	if !result.healthProbe && result.circuitErr == nil && result.healthErr == nil {
-		e.endpointGuardCache.SetAllowed(endpointKey, now, dispatch.GuardState{
-			CircuitAllowed: result.circuitAllowed,
-			CircuitRetryAt: result.circuitRetryAt,
-			HealthScore:    result.healthScore,
-			HealthAllowed:  result.healthAllowed,
-		})
-	}
+	e.cacheAllowedEndpointGuards(endpointKey, now, result)
 	return result
+}
+
+// readEndpointDispatchGuards reads circuit, endpoint health and, when no health
+// cache is configured, the adaptive job window in one store round trip. It
+// reports false when the batched read is unavailable or fails, so the caller
+// can run the single reads and keep each one's error handling.
+func (e *Executor) readEndpointDispatchGuards(
+	ctx context.Context,
+	reader endpointDispatchBatchReader,
+	endpointKey string,
+	job *domain.Job,
+	now time.Time,
+	adaptive bool,
+) (dispatchPrefetch, bool) {
+	var (
+		jobID string
+		since time.Time
+	)
+	if adaptive && e.jobHealthCache == nil {
+		jobID = job.ID
+		since = now.Add(-24 * time.Hour)
+	}
+	read, err := reader.ReadEndpointDispatch(ctx, endpointKey, now, job.ProjectID, jobID, since)
+	if err != nil {
+		return dispatchPrefetch{}, false
+	}
+	result := dispatchPrefetch{
+		circuitAllowed: read.CircuitAllowed,
+		circuitRetryAt: read.CircuitRetryAt,
+	}
+	result.healthScore, result.healthAllowed = healthScoreDecision(endpointKey, read.HealthScore)
+	if !result.healthAllowed {
+		claimed, claimErr := e.healthScorer.ClaimProbe(ctx, endpointKey)
+		switch {
+		case claimErr != nil:
+			result.healthErr = claimErr
+		case claimed:
+			result.healthAllowed = true
+			result.healthProbe = true
+		}
+	}
+	if adaptive {
+		if jobID != "" {
+			result.adaptiveStats = read.JobHealth
+		} else {
+			result.adaptiveStats, _ = e.getJobHealthStats(ctx, job.ProjectID, job.ID, now)
+		}
+	}
+	return result, true
+}
+
+func healthScoreDecision(endpointKey string, score *domain.EndpointHealthScore) (*domain.EndpointHealthScore, bool) {
+	if score == nil {
+		return &domain.EndpointHealthScore{
+			EndpointURL:  endpointKey,
+			HealthScore:  100.0,
+			SuccessRate:  1.0,
+			LatencyScore: 1.0,
+		}, true
+	}
+	return score, score.HealthScore >= healthScoreUnhealthy
+}
+
+func (e *Executor) cacheAllowedEndpointGuards(endpointKey string, now time.Time, result dispatchPrefetch) {
+	if result.healthProbe || result.circuitErr != nil || result.healthErr != nil {
+		return
+	}
+	e.endpointGuardCache.SetAllowed(endpointKey, now, dispatch.GuardState{
+		CircuitAllowed: result.circuitAllowed,
+		CircuitRetryAt: result.circuitRetryAt,
+		HealthScore:    result.healthScore,
+		HealthAllowed:  result.healthAllowed,
+	})
 }
 
 // readTogether runs the reads of one dispatch at the same time and returns when all have

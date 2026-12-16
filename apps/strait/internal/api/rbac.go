@@ -272,6 +272,12 @@ var errAuditDetailsMarshal = errors.New("audit event details marshal failed")
 // inserts can construct the event up front, pass it into the tx via
 // record.Append, and have the whole unit roll back together.
 func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) (*domain.AuditEvent, error) {
+	return s.buildAuditEventForProject(ctx, "", action, resourceType, resourceID, details)
+}
+
+// buildAuditEventForProject is buildAuditEvent with an explicit project id for
+// a caller that knows it without putting it on the request context.
+func (s *Server) buildAuditEventForProject(ctx context.Context, projectID, action, resourceType, resourceID string, details map[string]any) (*domain.AuditEvent, error) {
 	if s.config == nil {
 		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
@@ -287,7 +293,7 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 		slog.Warn("failed to marshal audit event details", "action", action, fieldError, err)
 		return nil, errAuditDetailsMarshal
 	}
-	return s.auditEventFromContext(ctx, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
+	return s.auditEventFromContext(ctx, projectID, actorID, actorType, action, resourceType, resourceID, detailsJSON), nil
 }
 
 // buildOrDropAuditEvent builds the event for a caller that cannot return an
@@ -296,7 +302,11 @@ func (s *Server) buildAuditEvent(ctx context.Context, action, resourceType, reso
 // cannot be marshaled are counted here as a drop with a reason of their own,
 // so a dashboard tells a marshal bug from a store outage.
 func (s *Server) buildOrDropAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) *domain.AuditEvent {
-	ev, err := s.buildAuditEvent(ctx, action, resourceType, resourceID, details)
+	return s.buildOrDropAuditEventForProject(ctx, "", action, resourceType, resourceID, details)
+}
+
+func (s *Server) buildOrDropAuditEventForProject(ctx context.Context, projectID, action, resourceType, resourceID string, details map[string]any) *domain.AuditEvent {
+	ev, err := s.buildAuditEventForProject(ctx, projectID, action, resourceType, resourceID, details)
 	if err != nil {
 		if s.metrics != nil && s.metrics.AuditEventsDropped != nil {
 			s.metrics.AuditEventsDropped.Add(ctx, 1,
@@ -310,6 +320,14 @@ func (s *Server) buildOrDropAuditEvent(ctx context.Context, action, resourceType
 func (s *Server) emitAuditEvent(ctx context.Context, action, resourceType, resourceID string, details map[string]any) {
 	ev := s.buildOrDropAuditEvent(ctx, action, resourceType, resourceID, details)
 	if ev == nil {
+		return
+	}
+	// An event for another project cannot ride on a request transaction pinned
+	// to the caller's project: the chain head and row level security belong to
+	// the caller's project. Hand it to the committer after the request ends so
+	// it lands in the target project's chain.
+	if scopedProject, ok := store.ScopedProject(ctx); ok && ev.ProjectID != "" && ev.ProjectID != scopedProject {
+		s.dispatchAuditEventAsync(ctx, ev)
 		return
 	}
 	if err := record.Append(ctx, s.auditStore(), ev); err != nil {
@@ -343,6 +361,9 @@ type (
 )
 
 func (s *Server) handleCreateRole(ctx context.Context, input *CreateRoleInput) (*CreateRoleOutput, error) {
+	if err := requireProjectWideScope(ctx, "role management"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	if err := domain.ValidateScopes(req.Permissions); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
@@ -376,6 +397,9 @@ type ListRolesInput struct {
 type ListRolesOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListRoles(ctx context.Context, input *ListRolesInput) (*ListRolesOutput, error) {
+	if err := requireProjectWideScope(ctx, "role management"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
@@ -399,6 +423,9 @@ type GetRoleInput struct {
 type GetRoleOutput struct{ Body any }
 
 func (s *Server) handleGetRole(ctx context.Context, input *GetRoleInput) (*GetRoleOutput, error) {
+	if err := requireProjectWideScope(ctx, "role management"); err != nil {
+		return nil, err
+	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err
@@ -457,6 +484,9 @@ type UpdateRoleInput struct {
 type UpdateRoleOutput struct{ Body *domain.ProjectRole }
 
 func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (*UpdateRoleOutput, error) {
+	if err := requireProjectWideScope(ctx, "role management"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	if err := domain.ValidateScopes(req.Permissions); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
@@ -522,6 +552,9 @@ type DeleteRoleInput struct {
 }
 
 func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (*struct{}, error) {
+	if err := requireProjectWideScope(ctx, "role management"); err != nil {
+		return nil, err
+	}
 	scope, err := requestProjectScope(projectIDFromContext(ctx))
 	if err != nil {
 		return nil, err
@@ -571,6 +604,9 @@ type (
 )
 
 func (s *Server) handleAssignMember(ctx context.Context, input *AssignMemberInput) (*AssignMemberOutput, error) {
+	if err := requireProjectWideScope(ctx, "member management"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	// Prevent self-assignment: callers cannot assign roles to themselves.
 	caller := actorFromContext(ctx)
@@ -616,6 +652,9 @@ type SelfGrantRoleInput struct{ Body selfGrantRoleRequest }
 // handleSelfGrantRole gives the calling organization owner a role in the
 // project. The grant and its audit event commit together.
 func (s *Server) handleSelfGrantRole(ctx context.Context, input *SelfGrantRoleInput) (*AssignMemberOutput, error) {
+	if err := requireProjectWideScope(ctx, "member management"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	scope, err := requestProjectScope(projectID)
 	if err != nil {
@@ -656,6 +695,9 @@ type (
 )
 
 func (s *Server) handleBulkAssignMembers(ctx context.Context, input *BulkAssignMembersInput) (*BulkAssignMembersOutput, error) {
+	if err := requireProjectWideScope(ctx, "member management"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	projectID := projectIDFromContext(ctx)
 	actor := actorFromContext(ctx)
@@ -786,6 +828,9 @@ type ListMembersInput struct {
 type ListMembersOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListMembers(ctx context.Context, input *ListMembersInput) (*ListMembersOutput, error) {
+	if err := requireProjectWideScope(ctx, "member management"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
@@ -807,6 +852,9 @@ type RemoveMemberInput struct {
 }
 
 func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInput) (*struct{}, error) {
+	if err := requireProjectWideScope(ctx, "member management"); err != nil {
+		return nil, err
+	}
 	userID := input.UserID
 	projectID := projectIDFromContext(ctx)
 	scope, err := requestProjectScope(projectID)
@@ -847,6 +895,9 @@ type (
 )
 
 func (s *Server) handleSeedSystemRoles(ctx context.Context, _ *SeedSystemRolesInput) (*SeedSystemRolesOutput, error) {
+	if err := requireProjectWideScope(ctx, "role management"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
@@ -891,6 +942,9 @@ type (
 )
 
 func (s *Server) handleCreateResourcePolicy(ctx context.Context, input *CreateResourcePolicyInput) (*CreateResourcePolicyOutput, error) {
+	if err := requireProjectWideScope(ctx, "resource policies"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
@@ -921,6 +975,9 @@ type ListResourcePoliciesInput struct {
 type ListResourcePoliciesOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListResourcePolicies(ctx context.Context, input *ListResourcePoliciesInput) (*ListResourcePoliciesOutput, error) {
+	if err := requireProjectWideScope(ctx, "resource policies"); err != nil {
+		return nil, err
+	}
 	if input.ResourceType == "" || input.ResourceID == "" {
 		return nil, huma.Error400BadRequest("resource_type and resource_id are required")
 	}
@@ -944,6 +1001,9 @@ type DeleteResourcePolicyInput struct {
 }
 
 func (s *Server) handleDeleteResourcePolicy(ctx context.Context, input *DeleteResourcePolicyInput) (*struct{}, error) {
+	if err := requireProjectWideScope(ctx, "resource policies"); err != nil {
+		return nil, err
+	}
 	projectID, userID, err := s.policyStore().DeleteResourcePolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrResourcePolicyNotFound) {
@@ -973,6 +1033,9 @@ type (
 )
 
 func (s *Server) handleCreateTagPolicy(ctx context.Context, input *CreateTagPolicyInput) (*CreateTagPolicyOutput, error) {
+	if err := requireProjectWideScope(ctx, "tag policies"); err != nil {
+		return nil, err
+	}
 	req := input.Body
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
@@ -1006,6 +1069,9 @@ type ListTagPoliciesInput struct {
 type ListTagPoliciesOutput struct{ Body PaginatedResponse }
 
 func (s *Server) handleListTagPolicies(ctx context.Context, input *ListTagPoliciesInput) (*ListTagPoliciesOutput, error) {
+	if err := requireProjectWideScope(ctx, "tag policies"); err != nil {
+		return nil, err
+	}
 	projectID := projectIDFromContext(ctx)
 	if projectID == "" {
 		return nil, huma.Error400BadRequest("project_id is required")
@@ -1030,6 +1096,9 @@ type DeleteTagPolicyInput struct {
 }
 
 func (s *Server) handleDeleteTagPolicy(ctx context.Context, input *DeleteTagPolicyInput) (*struct{}, error) {
+	if err := requireProjectWideScope(ctx, "tag policies"); err != nil {
+		return nil, err
+	}
 	projectID, userID, err := s.policyStore().DeleteTagPolicy(ctx, projectIDFromContext(ctx), input.PolicyID)
 	if err != nil {
 		if errors.Is(err, store.ErrTagPolicyNotFound) {

@@ -15,9 +15,9 @@ const (
 )
 
 // streamRuns holds the runs one worker may publish log lines for, so a line
-// needs no query. It lives on the worker's registration, and a reconnect under
-// the same worker ID keeps it. The zero value is ready to use, and a nil
-// streamRuns knows nothing.
+// needs no query. It lives on the worker's registration; a reconnect under the
+// same worker ID and key keeps it, while a rotated key starts fresh. The zero
+// value is ready to use, and a nil streamRuns knows nothing.
 type streamRuns struct {
 	mu sync.Mutex
 	// assigned maps a run dispatched from this node to its assignment.

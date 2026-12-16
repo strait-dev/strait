@@ -6,8 +6,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/google/uuid"
-
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -57,7 +55,7 @@ type waitNotifyPayload struct {
 // decodeNewWait returns the id of the event wait a project's event says was
 // created.
 func decodeNewWait(event store.OutboxEvent) (string, bool) {
-	if event.Topic != topicEventWaitCreated || event.ProjectID == uuid.Nil.String() {
+	if event.Topic != topicEventWaitCreated || event.ProjectID == nilUUID {
 		return "", false
 	}
 	return event.AggregateID, event.AggregateID != ""
@@ -65,29 +63,29 @@ func decodeNewWait(event store.OutboxEvent) (string, bool) {
 
 // decodeClosedWait reads a project's wait being answered or running out of time.
 func decodeClosedWait(event store.OutboxEvent) (closedWaitPayload, bool) {
-	var closed closedWaitPayload
-	if event.Topic != topicEventWaitChanged || event.ProjectID == uuid.Nil.String() {
-		return closed, false
+	if event.Topic != topicEventWaitChanged || event.ProjectID == nilUUID {
+		return closedWaitPayload{}, false
 	}
+	var closed closedWaitPayload
 	if err := json.Unmarshal(event.Payload, &closed); err != nil || closed.TriggerID == "" {
-		return closed, false
+		return closedWaitPayload{}, false
 	}
 	return closed, closed.State == domain.EventTriggerStatusReceived || closed.State == domain.EventTriggerStatusTimedOut
 }
 
 // decodeApproval reads the approval of a pipeline step being requested or ended, in a project.
 func decodeApproval(event store.OutboxEvent) (approvalPayload, bool) {
-	var approval approvalPayload
 	switch event.Topic {
 	case store.TopicApprovalCreated, store.TopicApprovalStateChanged:
 	default:
-		return approval, false
+		return approvalPayload{}, false
 	}
-	if event.ProjectID == uuid.Nil.String() {
-		return approval, false
+	if event.ProjectID == nilUUID {
+		return approvalPayload{}, false
 	}
+	var approval approvalPayload
 	if err := json.Unmarshal(event.Payload, &approval); err != nil || approval.ApprovalID == "" || approval.StepRunID == "" {
-		return approval, false
+		return approvalPayload{}, false
 	}
 	return approval, true
 }

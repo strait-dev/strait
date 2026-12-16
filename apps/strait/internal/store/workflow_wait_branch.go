@@ -19,7 +19,7 @@ import (
 // a statement that began before an opening committed cannot see the opening's rows, so the resolver checks the
 // branch again rather than trusting the journal row alone.
 //
-// Which branch lost is read by workflow_branch_lost (migration 000103), the function the save that decides a
+// Which branch lost is read by workflow_branch_lost (migration 000106), the function the save that decides a
 // group uses too, so the opening of a wait and the decision cannot read a branch path two ways.
 
 // branchCanceledError is the error of a journal row under a branch that lost.

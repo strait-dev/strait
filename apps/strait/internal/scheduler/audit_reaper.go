@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -268,7 +267,7 @@ func (r *Reaper) reclaimAuditRow(
 	// signed chain, mark it reclaimed, and delete the DLQ row in one
 	// transaction. The store method is the single replay primitive used
 	// by both admin and scheduler paths.
-	newEventID := uuid.Must(uuid.NewV7()).String()
+	newEventID := domain.NewIDString()
 	insertCtx, insertCancel := context.WithTimeout(ctx, auditDLQPerEventReclaimTimeout)
 	_, replayed, writeErr := r.store.ReplayAuditEventDeadletter(insertCtx, dlqID, ev.ProjectID, newEventID)
 	insertCancel()

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -231,7 +230,7 @@ func (s *Server) handleReplayDeadletter(ctx context.Context, input *ReplayDeadle
 
 	// Structural tenant isolation: the atomic replay is scoped by project_id, so
 	// an admin of project A asking for project B's row gets a 404, never a leak.
-	newEventID := uuid.Must(uuid.NewV7()).String()
+	newEventID := domain.NewIDString()
 	newEvent, replayed, replayErr := replayer.ReplayAuditEventDeadletter(ctx, input.ID, projectID, newEventID)
 	if replayErr != nil {
 		return nil, internalError("failed to replay deadletter into audit chain", fmt.Errorf("deadletter %s: %w", input.ID, replayErr))

@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
@@ -25,11 +25,11 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	defer span.End()
 
 	if job.ID == "" {
-		job.ID = uuid.Must(uuid.NewV7()).String()
+		job.ID = domain.NewIDString()
 	}
 	job.Version = 1
 
-	job.VersionID = uuid.Must(uuid.NewV7()).String()
+	job.VersionID = domain.NewIDString()
 	if job.VersionPolicy == "" {
 		job.VersionPolicy = domain.VersionPolicyPin
 	}
@@ -139,10 +139,27 @@ func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 		if violatesUnique(err, jobSlugUniqueIndex) {
 			return fmt.Errorf("job with slug %q already exists: %w", job.Slug, refusedAs(ErrJobSlugConflict, err))
 		}
-		return fmt.Errorf("create job: %w", err)
+		return fmt.Errorf("create job: %w", jobReferenceError(err))
 	}
 
 	return nil
+}
+
+// jobReferenceError maps the composite foreign keys of jobs to the sentinel of
+// the configuration row they could not find in the job's project.
+func jobReferenceError(err error) error {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pgErr.Code != sqlStateForeignKeyViolation {
+		return err
+	}
+	switch pgErr.ConstraintName {
+	case "jobs_group_project_fkey":
+		return refusedAs(ErrJobGroupNotFound, err)
+	case "jobs_environment_project_fkey":
+		return refusedAs(ErrEnvironmentNotFound, err)
+	default:
+		return err
+	}
 }
 
 // CreateJobWithCronScheduleLimit serializes org-wide cron schedule quota
@@ -320,7 +337,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 			fmt.Errorf("update job environment_id: %w", ErrScopeMismatch))
 	}
 
-	newVersionID := uuid.Must(uuid.NewV7()).String()
+	newVersionID := domain.NewIDString()
 	if job.Queue == "" {
 		job.Queue = defaultJobQueueName
 	}
@@ -437,7 +454,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 		newVersionID,
 		dbscan.NilIfEmptyString(job.UpdatedBy),
 		string(job.VersionPolicy),
-		uuid.Must(uuid.NewV7()).String(),
+		domain.NewIDString(),
 		job.BackwardsCompatible,
 		dbscan.NilIfZeroInt(job.MaxConcurrencyPerKey),
 		marshalJSONBOrDefault(job.DefaultRunMetadata, "{}"),
@@ -464,7 +481,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 		if errors.Is(err, pgx.ErrNoRows) {
 			return q.refusedJobUpdate(ctx, projectID, environmentID, job.ID, ErrJobVersionConflict)
 		}
-		return fmt.Errorf("update job: %w", err)
+		return fmt.Errorf("update job: %w", jobReferenceError(err))
 	}
 
 	return nil

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
@@ -85,7 +84,7 @@ func (q *Queries) CreateDeploymentVersion(ctx context.Context, deployment *domai
 	defer span.End()
 
 	if deployment.ID == "" {
-		deployment.ID = uuid.Must(uuid.NewV7()).String()
+		deployment.ID = domain.NewIDString()
 	}
 	if deployment.Status == "" {
 		deployment.Status = domain.DeploymentVersionStatusDraft

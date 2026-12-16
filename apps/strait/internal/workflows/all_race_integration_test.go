@@ -213,7 +213,7 @@ func TestConform_RaceAndAllDecisions(t *testing.T) {
 	})
 }
 
-// TestBranchSQL holds the functions of migration 000103 to the Go code they stand for.
+// TestBranchSQL holds the functions of migration 000106 to the Go code they stand for.
 func TestBranchSQL(t *testing.T) {
 	b := newBranchDB(t)
 	cases := []struct {

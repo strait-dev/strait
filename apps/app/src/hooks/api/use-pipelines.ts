@@ -22,10 +22,7 @@ import {
   runWithSentryReport,
 } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveProjectAccess,
-  requireActiveProjectAdmin,
-} from "@/middlewares/require-access";
+import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 export type CreatePipelineInput = {
   name: string;
@@ -71,7 +68,7 @@ const fetchPipelines = createServerFn({ method: "GET" })
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<PaginatedResponse<Pipeline>> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "pipelines:read");
     return await runWithSentryReport(
       apiEffect<PaginatedResponse<Pipeline>>("/v1/pipelines", {
         params: {
@@ -87,7 +84,7 @@ const fetchPipeline = createServerFn({ method: "GET" })
   .inputValidator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "pipelines:read");
     return await runWithSentryReport(
       apiEffect<Pipeline>(apiPath`/v1/pipelines/${data.id}`)
     );
@@ -99,7 +96,7 @@ const fetchPipelineSteps = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PipelineStep[]> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "pipelines:read");
       const resp = await runWithFallback(
         apiEffect<PaginatedResponse<PipelineVersionSummary>>(
           apiPath`/v1/pipelines/${data.pipelineId}/versions`,
@@ -133,7 +130,7 @@ const fetchPipelineRuns = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<PipelineRun>> => {
-      await requireActiveProjectAccess(context);
+      await requireActiveProjectScope(context, "pipelines:read");
       return await runWithSentryReport(
         apiEffect<PaginatedResponse<PipelineRun>>(
           apiPath`/v1/pipelines/${data.pipelineId}/runs`,
@@ -155,7 +152,7 @@ const triggerPipelineFn = createServerFn({ method: "POST" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PipelineRun> => {
-      await requireActiveProjectAdmin(context);
+      await requireActiveProjectScope(context, "pipelines:trigger");
       return await runWithSentryReport(
         apiEffect<PipelineRun>(
           apiPath`/v1/pipelines/${data.pipelineId}/trigger`,
@@ -172,7 +169,10 @@ const createPipelineFn = createServerFn({ method: "POST" })
   .inputValidator((data: CreatePipelineInput) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
-    const projectId = await requireActiveProjectAdmin(context);
+    const projectId = await requireActiveProjectScope(
+      context,
+      "pipelines:write"
+    );
     const response = await runWithSentryReport(
       apiEffect<Pipeline & { steps?: PipelineStep[] }>("/v1/pipelines", {
         method: "POST",
@@ -199,7 +199,7 @@ const updatePipelineFn = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string; enabled?: boolean }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "pipelines:write");
     const { id, ...body } = data;
     return await runWithSentryReport(
       apiEffect<Pipeline>(apiPath`/v1/pipelines/${id}`, {
@@ -213,7 +213,7 @@ const deletePipelineFn = createServerFn({ method: "POST" })
   .inputValidator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectAdmin(context);
+    await requireActiveProjectScope(context, "pipelines:write");
     return await runWithSentryReport(
       apiEffect<void>(apiPath`/v1/pipelines/${data.id}`, {
         method: "DELETE",
