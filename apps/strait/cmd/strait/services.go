@@ -1216,7 +1216,8 @@ func newWorkflowSaver(queries *store.Queries) *workflows.Saver {
 }
 
 // newWorkflows builds the code-first workflows service on queries, and the replays of their dead letters. An
-// endpoint address passes the outbound guard of the deployment at registration, as at every call. A new run, from a
+// endpoint address passes the outbound guard of the deployment at registration, as at every call, and must be https
+// when ENDPOINT_REQUIRE_TLS is on. A new run, from a
 // trigger or a replay, is counted once on the usage meter and gets its ready event in the transaction that creates
 // it (runs).
 func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.PgQueQueue) (*workflows.Service, api.WorkflowReplayer, error) {
@@ -1227,7 +1228,7 @@ func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.Pg
 	}
 	service, err := workflows.New(workflows.Config{
 		Store:      queries,
-		CheckURL:   httputil.AllowPrivate(cfg.AllowPrivateEndpoints).Validate,
+		CheckURL:   httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS).Validate,
 		RunCreated: created,
 	})
 	if err != nil {

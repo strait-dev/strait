@@ -345,3 +345,37 @@ func TestEngineRunCallOpensInOneRead(t *testing.T) {
 	require.Len(t, db.ended, 2)
 	assert.Equal(t, domain.RunStateQueued, move.To, "a system error tries the call again")
 }
+
+// With ENDPOINT_REQUIRE_TLS on, a run whose endpoint is http fails for good without a request: the call would send
+// the run token and the signature over plaintext. An https endpoint is still called.
+func TestEngineRunCallRequiresTLS(t *testing.T) {
+	t.Parallel()
+	const runID = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59"
+	db := &fakeCallStore{
+		run: store.WorkflowCallRun{
+			RunID: runID, ProjectID: "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a61", Workflow: "checkout", CodeVersion: "v1",
+			State: domain.RunStateRunning, Attempt: 1, MaxAttempts: 3, Claim: 4, Mode: domain.ExecutionModeHTTP, EndpointID: "ep",
+		},
+		secrets: store.WorkflowSigningSecrets{URL: "http://example.com/api/strait", Current: straitcrypto.NewSecret([]byte("whsec_x"))},
+	}
+	var calls int
+	client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		calls++
+		return answer(http.StatusOK, nil, `{"protocol":"1.0","outcome":"continue","met":1}`), nil
+	})}
+	engine, err := NewEngine(db, EngineConfig{RunTokenKey: "key", Client: client, RequireTLS: true})
+	require.NoError(t, err)
+
+	move, err := engine.RunCall(t.Context(), runID, 4)
+	require.NoError(t, err)
+	assert.Equal(t, 0, calls, "no request to an http endpoint")
+	assert.Equal(t, domain.RunStateFailed, move.To)
+	assert.Equal(t, domain.FailureReasonNonRetryable, move.Reason)
+	assert.Equal(t, errEndpointNotHTTPS, move.Error)
+
+	db.secrets.URL = "https://example.com/api/strait"
+	move, err = engine.RunCall(t.Context(), runID, 4)
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Equal(t, domain.RunStateQueued, move.To)
+}

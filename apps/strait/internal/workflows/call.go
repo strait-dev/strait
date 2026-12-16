@@ -20,6 +20,7 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
 )
 
@@ -165,8 +166,10 @@ type Engine struct {
 	db          CallStore
 	client      *http.Client
 	runTokenKey string
-	now         func() time.Time
-	random      func() float64
+	// requireTLS refuses an endpoint that is not https at the call, as ENDPOINT_REQUIRE_TLS does for jobs.
+	requireTLS bool
+	now        func() time.Time
+	random     func() float64
 	// workers sends the calls of runs served by workers. Nil leaves them to their lease.
 	workers dispatch.WorkflowWorkers
 }
@@ -176,6 +179,9 @@ type EngineConfig struct {
 	RunTokenKey string
 	// AllowPrivateEndpoints lets local development call private addresses.
 	AllowPrivateEndpoints bool
+	// RequireTLS is ENDPOINT_REQUIRE_TLS: a run whose endpoint is not https fails without a call, even when the
+	// endpoint was registered before the setting.
+	RequireTLS bool
 	// Client replaces the guarded client, in tests only. It must have a transport of its own.
 	Client *http.Client
 	Now    func() time.Time
@@ -204,6 +210,7 @@ func NewEngine(db CallStore, cfg EngineConfig) (*Engine, error) {
 		db:          db,
 		client:      client,
 		runTokenKey: cfg.RunTokenKey,
+		requireTLS:  cfg.RequireTLS,
 		now:         cfg.Now,
 		random:      cfg.Random,
 		workers:     cfg.Workers,
@@ -216,6 +223,9 @@ func NewEngine(db CallStore, cfg EngineConfig) (*Engine, error) {
 	}
 	return e, nil
 }
+
+// errEndpointNotHTTPS ends a run whose endpoint is http while ENDPOINT_REQUIRE_TLS is on.
+const errEndpointNotHTTPS = "the endpoint URL must use https when ENDPOINT_REQUIRE_TLS is enabled"
 
 // ErrNotHTTPCall is a run whose version runs on a worker: the gateway assigns its calls.
 var ErrNotHTTPCall = errors.New("the workflow run is not called over HTTP")
@@ -432,6 +442,12 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 		return CallEnd{Failure: fmt.Errorf("open the endpoint: %w", open.EndpointErr), FailureReason: domain.FailureReasonSystemError}
 	}
 	secrets := open.Endpoint
+	if e.requireTLS && !httputil.URLIsHTTPS(secrets.URL) {
+		// The call would carry the run token and the signature over plaintext; no retry can change the address.
+		return CallEnd{Final: &store.WorkflowCallMove{
+			To: domain.RunStateFailed, Reason: domain.FailureReasonNonRetryable, Error: errEndpointNotHTTPS,
+		}}
+	}
 	now := e.now()
 	token, err := SignCallToken(e.runTokenKey, CallToken{
 		Subject: run.RunID, Attempt: run.Attempt, Claim: run.Claim,

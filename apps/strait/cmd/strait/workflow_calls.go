@@ -14,7 +14,8 @@ import (
 // saves, and claimed workflow runs are left to their lease.
 func setWorkflowEngine(exec *worker.Executor, cfg *config.Config, db workflows.CallStore, calls dispatch.WorkflowWorkers) {
 	engine, err := workflows.NewEngine(db, workflows.EngineConfig{
-		RunTokenKey: cfg.JWTSigningKey, AllowPrivateEndpoints: cfg.AllowPrivateEndpoints, Workers: calls,
+		RunTokenKey: cfg.JWTSigningKey, AllowPrivateEndpoints: cfg.AllowPrivateEndpoints, RequireTLS: cfg.EndpointRequireTLS,
+		Workers: calls,
 	})
 	if err != nil {
 		slog.Warn("workflow calls are off", "error", err)
