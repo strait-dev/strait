@@ -281,9 +281,16 @@ func TestWorkerFleetClientsConnectHoldAndLeave(t *testing.T) {
 		Ramp: 200 * time.Millisecond, Heartbeat: 100 * time.Millisecond, Slots: 1, Work: time.Millisecond, ProbeEvery: 10,
 	}))
 	require.NoError(t, controller.AwaitOpen(ctx, workers))
+	// The last probed worker starts at the end of the ramp, so its first heartbeat can reach the
+	// controller after every worker is open: the wait covers it too.
+	probed := map[string]bool{}
 	require.Eventually(t, func() bool {
+		for _, b := range controller.TakeBeats() {
+			probed[b.Worker] = true
+		}
 		total := controller.Total()
-		return total.Open == workers && total.Results == workers && gateway.beats.Load() >= 2*workers
+		return total.Open == workers && total.Results == workers && gateway.beats.Load() >= 2*workers &&
+			len(probed) == workers/10
 	}, 20*time.Second, 20*time.Millisecond)
 
 	require.NoError(t, controller.Stop(ctx))
@@ -305,7 +312,6 @@ func TestWorkerFleetClientsConnectHoldAndLeave(t *testing.T) {
 		assert.WithinDuration(t, time.Now(), time.Unix(0, a.At), time.Minute)
 	}
 	assert.Len(t, seen, workers, "every worker got its own assignment")
-	probed := map[string]bool{}
 	for _, b := range controller.TakeBeats() {
 		probed[b.Worker] = true
 	}
