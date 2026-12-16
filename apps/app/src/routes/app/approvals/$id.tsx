@@ -82,7 +82,8 @@ export const Route = createFileRoute("/app/approvals/$id")({
   head: () => ({ meta: seo({ title: "Approval" }) }),
   pendingComponent: DetailPageSkeleton,
   errorComponent: ErrorComponent,
-  notFoundComponent: ApprovalNotFound,
+  // Inline: the route splitter cannot export a component the page also uses.
+  notFoundComponent: () => <ApprovalNotFound />,
   component: ApprovalPage,
 });
 
