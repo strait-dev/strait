@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -20,7 +21,6 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
-	"strait/internal/httputil"
 	"strait/internal/store"
 )
 
@@ -226,6 +226,12 @@ func NewEngine(db CallStore, cfg EngineConfig) (*Engine, error) {
 
 // errEndpointNotHTTPS ends a run whose endpoint is http while ENDPOINT_REQUIRE_TLS is on.
 const errEndpointNotHTTPS = "the endpoint URL must use https when ENDPOINT_REQUIRE_TLS is enabled"
+
+// endpointIsHTTPS is httputil.URLIsHTTPS, which this package may not import: an https URL with a host.
+func endpointIsHTTPS(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	return err == nil && u.Scheme == "https" && u.Host != ""
+}
 
 // ErrNotHTTPCall is a run whose version runs on a worker: the gateway assigns its calls.
 var ErrNotHTTPCall = errors.New("the workflow run is not called over HTTP")
@@ -442,7 +448,7 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 		return CallEnd{Failure: fmt.Errorf("open the endpoint: %w", open.EndpointErr), FailureReason: domain.FailureReasonSystemError}
 	}
 	secrets := open.Endpoint
-	if e.requireTLS && !httputil.URLIsHTTPS(secrets.URL) {
+	if e.requireTLS && !endpointIsHTTPS(secrets.URL) {
 		// The call would carry the run token and the signature over plaintext; no retry can change the address.
 		return CallEnd{Final: &store.WorkflowCallMove{
 			To: domain.RunStateFailed, Reason: domain.FailureReasonNonRetryable, Error: errEndpointNotHTTPS,
