@@ -116,16 +116,18 @@ const deleteWebhookFn = createServerFn({ method: "POST" })
     );
   });
 
+// The API returns a saved subscription's URL as scheme and host only, so the
+// test goes by id: Strait sends it to the stored URL with the stored secret.
 const testWebhookFn = createServerFn({ method: "POST" })
-  .validator((data: { url: string; secret?: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<WebhookDelivery> => {
     await requireActiveProjectScope(context, "webhooks:write");
     return await runWithSentryReport(
-      apiEffect<WebhookDelivery>("/v1/webhooks/test", {
-        method: "POST",
-        body: data,
-      })
+      apiEffect<WebhookDelivery>(
+        apiPath`/v1/webhooks/subscriptions/${data.id}/test`,
+        { method: "POST" }
+      )
     );
   });
 
@@ -237,8 +239,8 @@ export const useTestWebhook = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["webhooks", "test"],
-    mutationFn: (webhookUrl: string) =>
-      testWebhookFn({ data: { url: webhookUrl } }),
+    mutationFn: (subscriptionId: string) =>
+      testWebhookFn({ data: { id: subscriptionId } }),
     onSuccess: () => {
       getPostHog()?.capture("webhook_tested");
     },

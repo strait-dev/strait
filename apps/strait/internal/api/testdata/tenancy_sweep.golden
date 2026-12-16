@@ -392,6 +392,8 @@ POST /v1/webhooks/deliveries/{id}/retry | key | 404 delivery not found
 POST /v1/webhooks/deliveries/{id}/retry | internal | 404 delivery not found
 POST /v1/webhooks/subscriptions/{id}/rotate-secret | key | 404 webhook subscription not found
 POST /v1/webhooks/subscriptions/{id}/rotate-secret | internal | 404 webhook subscription not found
+POST /v1/webhooks/subscriptions/{id}/test | key | 404 webhook subscription not found
+POST /v1/webhooks/subscriptions/{id}/test | internal | 404 webhook subscription not found
 POST /v1/workflow-runs/{runID}/cancel | key | 404 run not found
 POST /v1/workflow-runs/{runID}/cancel | internal | 404 run not found
 POST /v1/workflow-runs/{runID}/pause | key | 404 run not found

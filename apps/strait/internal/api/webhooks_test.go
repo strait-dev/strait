@@ -278,3 +278,20 @@ func TestHandleReplayWebhookDelivery_NotFound(t *testing.T) {
 		w.Code,
 	)
 }
+
+func TestWebhookSubscriptionTestRunsOutsideTheRequestTx_EVT356(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		"/v1/webhooks/subscriptions/sub_1/test":          true,
+		"/v1/webhooks/test":                              true,
+		"/v1/webhooks/subscriptions//test":               false,
+		"/v1/webhooks/subscriptions/sub_1/x/test":        false,
+		"/v1/webhooks/subscriptions/sub_1/rotate-secret": false,
+		"/v1/webhooks/subscriptions/test":                false,
+	} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil)
+		require.Equal(t, want, bypassRLSTxBuffer(r), "EVT-356 %s", path)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/webhooks/subscriptions/sub_1/test", nil)
+	require.False(t, bypassRLSTxBuffer(r), "EVT-356 only the POST that sends the test skips the transaction")
+}

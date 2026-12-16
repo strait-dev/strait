@@ -35,7 +35,14 @@ Expected result: the response includes a subscription and one-time signing secre
 
 ## 2. Verify Webhook Delivery
 
-Use the same URL and signing secret you configured:
+Send a test to the saved subscription. Strait posts it to the subscription's stored URL, signed with its signing secret:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions/$SUBSCRIPTION_ID/test" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+To try a URL before you save it, send the URL and secret instead:
 
 ```bash
 curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \

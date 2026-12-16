@@ -760,6 +760,12 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleRotateWebhookSecret)
 
+	RegisterTypedOp(api, OpMeta{
+		ID: "test-webhook-subscription", Method: http.MethodPost, Path: "/v1/webhooks/subscriptions/{id}/test",
+		Summary: "Test a webhook subscription", Description: "Sends a test payload to a saved subscription's stored URL, signed with its signing secret.",
+		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
+	}, s.handleTestWebhookSubscription)
+
 	// -- Notifications --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-notification-channel", Method: http.MethodPost, Path: "/v1/notification-channels",
