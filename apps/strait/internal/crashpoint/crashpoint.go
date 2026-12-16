@@ -135,6 +135,21 @@ const (
 	WaitTimersBeforeCommit Point = "timers.wait_before_commit"
 )
 
+// Kill points on the call of a code-first workflow run and the save of its steps.
+const (
+	// WorkflowBeforeCall fires after the engine read the run, its journal and its endpoint for a call it
+	// claimed, and signed the call, before the request goes out: the customer has seen nothing.
+	WorkflowBeforeCall Point = "workflows.before_call"
+	// WorkflowAfterAnswer fires after the customer's endpoint answered a call, and so after every step the call
+	// saved committed, before the end of the call is written: the run still holds the claim.
+	WorkflowAfterAnswer Point = "workflows.after_answer"
+	// WorkflowBeforeStepSave fires after a save of steps over HTTP was checked and before its rows are written:
+	// the customer ran the steps, and uploaded any large result, and nothing of the save is in the journal.
+	WorkflowBeforeStepSave Point = "workflows.before_step_save"
+	// WorkflowAfterStepSave fires after the rows of a save over HTTP committed and before the client is answered.
+	WorkflowAfterStepSave Point = "workflows.after_step_save"
+)
+
 // Kill points on the schedule fire path, both inside the fire transaction.
 const (
 	// SchedulerAfterScheduleAdvance fires after a batch with job fires moved its
@@ -201,6 +216,10 @@ func Names() []Point {
 		TimersBeforeWaitedRunTimeout,
 		TimersBeforeCommit,
 		WaitTimersBeforeCommit,
+		WorkflowBeforeCall,
+		WorkflowBeforeStepSave,
+		WorkflowAfterStepSave,
+		WorkflowAfterAnswer,
 		SchedulerAfterScheduleAdvance,
 		SchedulerBeforeFireCommit,
 		WebhookAfterClaim,
