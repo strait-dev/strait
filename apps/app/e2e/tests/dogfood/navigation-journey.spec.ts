@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../../fixtures";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Dogfood navigation, search, and filters journey", () => {
   test.describe.configure({ timeout: 240_000 });
@@ -30,7 +31,6 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     const webhook = await data.webhook("dogfood-nav-webhook", [
       "run.completed",
     ]);
-    const webhookUrl = api.fakeEndpoint("/echo?name=dogfood-nav-webhook");
     const dlq = await data.deadLetterRun("dogfood-nav-dlq");
 
     const eventKey = data.name("dogfood-nav-event");
@@ -112,9 +112,8 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
       await expect(page.getByText(eventKey)).toBeVisible({ timeout: 15_000 });
 
       await navigateViaSidebar(page, "Webhooks", "/app/webhooks");
-      await page.getByLabel("Search").fill("dogfood-nav-webhook");
-      expect(webhook.id).toBeTruthy();
-      await expect(page.getByText(webhookUrl)).toBeVisible({
+      await page.getByLabel("Search").fill(webhook.id);
+      await expect(webhookRow(page, webhook.id)).toBeVisible({
         timeout: 15_000,
       });
     } finally {

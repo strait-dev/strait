@@ -2,6 +2,7 @@ import type { ApiHelper } from "../../fixtures";
 import { expect, test } from "../../fixtures";
 import { gotoAndExpect } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Dogfood operations journeys", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -15,6 +16,7 @@ test.describe("Dogfood operations journeys", () => {
     let webhookId: string | null = null;
 
     try {
+      const existing = await webhookIds(api);
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Create webhook" }).click();
       await page.getByLabel("URL").fill(webhookUrl);
@@ -29,18 +31,19 @@ test.describe("Dogfood operations journeys", () => {
       ).toBeVisible({
         timeout: 15_000,
       });
-      webhookId = await waitForWebhookIdByUrl(api, webhookUrl);
+      const createdId = await waitForNewWebhookId(api, webhookUrl, existing);
+      webhookId = createdId;
 
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-      await page.getByLabel("Search").fill(webhookName);
-      const row = page.getByRole("row", { name: new RegExp(webhookName) });
+      await page.getByLabel("Search").fill(createdId);
+      const row = webhookRow(page, createdId);
       await expect(row).toBeVisible({ timeout: 15_000 });
       await expect(row).toContainText("run.completed");
 
       await row.getByRole("link", { name: /View webhook/ }).click();
       await expect(page).toHaveURL(new RegExp(`/app/webhooks/${webhookId}`));
       await expect(
-        page.locator("main").getByText(webhookUrl).first()
+        page.locator("main").getByText(api.shownURL(webhookUrl)).first()
       ).toBeVisible();
 
       await api.clearFakeEndpointRequests();
@@ -58,10 +61,8 @@ test.describe("Dogfood operations journeys", () => {
         .toMatchObject({ type: "webhook.test" });
 
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-      await page.getByLabel("Search").fill(webhookName);
-      const deleteRow = page.getByRole("row", {
-        name: new RegExp(webhookName),
-      });
+      await page.getByLabel("Search").fill(createdId);
+      const deleteRow = webhookRow(page, createdId);
       const deleteButton = deleteRow.getByRole("button", { name: "Delete" });
       await expect(deleteButton).toBeEnabled();
       await deleteButton.click();
@@ -71,10 +72,8 @@ test.describe("Dogfood operations journeys", () => {
         .click();
 
       await expect
-        .poll(
-          async () => (await api.listWebhooks({ search: webhookName })).data
-        )
-        .toHaveLength(0);
+        .poll(async () => (await webhookIds(api)).has(createdId))
+        .toBe(false);
       webhookId = null;
     } finally {
       if (webhookId) {
@@ -239,12 +238,25 @@ test.describe("Dogfood operations journeys", () => {
   });
 });
 
-async function waitForWebhookIdByUrl(api: ApiHelper, webhookUrl: string) {
+async function webhookIds(api: ApiHelper) {
+  const webhooks = await api.listWebhooks({ limit: 100 });
+  return new Set(webhooks.data.map((webhook) => webhook.id));
+}
+
+// The API returns the webhook URL as scheme and host only, which every
+// subscription on the fake endpoint shares, so the new subscription is the
+// one with that address that was not there before.
+async function waitForNewWebhookId(
+  api: ApiHelper,
+  webhookUrl: string,
+  existing: Set<string>
+) {
+  const shown = api.shownURL(webhookUrl);
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     const webhooks = await api.listWebhooks({ limit: 100 });
     const match = webhooks.data.find(
-      (webhook) => webhook.webhook_url === webhookUrl
+      (webhook) => webhook.webhook_url === shown && !existing.has(webhook.id)
     );
     if (match?.id) {
       return match.id;

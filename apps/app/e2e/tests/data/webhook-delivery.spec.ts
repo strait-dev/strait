@@ -1,6 +1,7 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { gotoAndExpect, selectTab } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 let api: ApiHelper;
 let data: TestDataFactory;
@@ -34,13 +35,15 @@ test.describe("Webhook data flows", () => {
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("main").getByRole("table")).toBeVisible();
 
-    await expect(page.getByText(webhookUrl).first()).toBeVisible();
+    await expect(webhookRow(page, webhookId)).toBeVisible();
     await page.goto(`/app/webhooks/${webhookId}`, {
       waitUntil: "domcontentloaded",
     });
 
     await expect(page).toHaveURL(new RegExp(`/app/webhooks/${webhookId}`));
-    await expect(page.getByText(webhookUrl).first()).toBeVisible();
+    await expect(
+      page.getByText(api.shownURL(webhookUrl)).first()
+    ).toBeVisible();
   });
 
   test("deleted webhook is removed from the list", async ({ page }) => {
@@ -55,7 +58,7 @@ test.describe("Webhook data flows", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(deleteUrl).first()
+      page.getByText(api.shownURL(deleteUrl)).first()
     );
     await selectTab(page, "Settings");
     await expect(page.getByText("Subscribed events")).toBeVisible();
@@ -66,6 +69,7 @@ test.describe("Webhook data flows", () => {
     }).toPass({ timeout: 15_000 });
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await expect(page.getByText(deleteUrl)).not.toBeVisible();
+    await expect(page.getByRole("main").getByRole("table")).toBeVisible();
+    await expect(webhookRow(page, webhook.id)).toHaveCount(0);
   });
 });

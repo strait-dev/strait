@@ -82,7 +82,7 @@ test.describe("Dogfood resource management", () => {
       .toMatchObject({
         name: editedName,
         description: editedDescription,
-        endpoint_url: editedEndpointUrl,
+        endpoint_url: api.shownURL(editedEndpointUrl),
         max_attempts: 4,
         timeout_secs: 12,
         retry_strategy: "fixed",
@@ -154,7 +154,7 @@ test.describe("Dogfood resource management", () => {
       .toMatchObject({
         name: editedName,
         description: editedDescription,
-        endpoint_url: editedEndpointUrl,
+        endpoint_url: api.shownURL(editedEndpointUrl),
         cron: "*/15 * * * *",
         max_attempts: 5,
         timeout_secs: 11,

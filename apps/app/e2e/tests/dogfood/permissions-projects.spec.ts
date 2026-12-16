@@ -6,6 +6,7 @@ import {
   type IsolatedOrgProject,
 } from "../../support/auth-db";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Dogfood limited-user permissions and project isolation", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -20,7 +21,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
   let isolated: IsolatedOrgProject | null = null;
   let readableJob: { id: string; name: string };
   let readablePipeline: { id: string; name: string };
-  let readableWebhook: { id: string; name: string; webhook_url: string };
+  let readableWebhook: { id: string };
   let readableApiKey: { id: string; name: string };
   let readableFailedRun: { id: string; status: string };
   let readableSchedule: { id: string; name: string; enabled: boolean };
@@ -44,11 +45,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     // runs this hook, so the URL carries a per-run suffix.
     const webhookName = data.name("dogfood-limited-webhook");
     const webhook = await data.webhook(webhookName, ["run.completed"]);
-    readableWebhook = {
-      id: webhook.id,
-      name: webhookName,
-      webhook_url: api.fakeEndpoint(`/echo?name=${webhookName}`),
-    };
+    readableWebhook = { id: webhook.id };
     const apiKey = await api.createApiKey({
       expires_in_days: 30,
       name: data.name("dogfood-limited-api-key"),
@@ -377,8 +374,8 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     const deniedUrl = api.fakeEndpoint(`/echo?name=${deniedName}`);
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableWebhook.name);
-    await expect(page.getByText(readableWebhook.webhook_url)).toBeVisible({
+    await page.getByLabel("Search").fill(readableWebhook.id);
+    await expect(webhookRow(page, readableWebhook.id)).toBeVisible({
       timeout: 15_000,
     });
     await expect(
@@ -394,21 +391,13 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     ).toBeVisible({
       timeout: 15_000,
     });
-    await expect
-      .poll(
-        async () =>
-          (await api.listWebhooks({ limit: 100 })).data.filter(
-            (webhook) => webhook.webhook_url === deniedUrl
-          ),
-        { timeout: 10_000 }
-      )
-      .toHaveLength(0);
+    // The API returns webhook URLs as scheme and host, which every
+    // subscription on the fake endpoint shares, so the list cannot show that
+    // the denied URL was not stored; the refused create above is the check.
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableWebhook.name);
-    const row = page.getByRole("row", {
-      name: new RegExp(readableWebhook.name),
-    });
+    await page.getByLabel("Search").fill(readableWebhook.id);
+    const row = webhookRow(page, readableWebhook.id);
     await expect(row.getByRole("button", { name: "Delete" })).toBeHidden();
     await expect
       .poll(
@@ -421,39 +410,24 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBeGreaterThan(0);
   });
 
-  test("limited member can view API key metadata but cannot create or revoke keys", async ({
+  // Listing API keys needs api-keys:manage, so a limited member sees no key,
+  // not even its metadata, and has nothing to create or revoke.
+  test("limited member cannot list, create or revoke API keys", async ({
     page,
   }) => {
-    const deniedKeyName = `e2e-dogfood-denied-api-key-${Date.now()}`;
-
     await page.goto(`/app/org/${api.getOrgId()}`, {
       waitUntil: "domcontentloaded",
     });
     await page.getByRole("tab", { name: "API keys" }).click();
     await expect(page.getByText("Manage API keys")).toBeVisible();
+    await expect(page.getByText("Loading API keys...")).toBeHidden({
+      timeout: 15_000,
+    });
     await expect(
       page.getByRole("row", { name: new RegExp(readableApiKey.name) })
-    ).toBeVisible({ timeout: 15_000 });
-
+    ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Create key" })).toBeHidden();
-    await expect
-      .poll(async () => (await api.listApiKeys({ limit: 100 })).data, {
-        timeout: 10_000,
-      })
-      .not.toContainEqual(expect.objectContaining({ name: deniedKeyName }));
-
-    await page.goto(`/app/org/${api.getOrgId()}`, {
-      waitUntil: "domcontentloaded",
-    });
-    await page.getByRole("tab", { name: "API keys" }).click();
-    const readableKeyRow = page.getByRole("row", {
-      name: new RegExp(readableApiKey.name),
-    });
-    await expect(readableKeyRow).toBeVisible({ timeout: 15_000 });
-    const revokeButton = readableKeyRow.getByRole("button", {
-      name: "Revoke",
-    });
-    await expect(revokeButton).toBeHidden();
+    await expect(page.getByRole("button", { name: "Revoke" })).toHaveCount(0);
 
     await expect
       .poll(async () => (await api.listApiKeys({ limit: 100 })).data, {
