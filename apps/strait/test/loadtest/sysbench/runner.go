@@ -370,6 +370,8 @@ func (e *env) outboxDelivery(ctx context.Context, res *result) {
 type target struct {
 	Project string
 	JobID   string
+	// Path is the trigger route in place of the job's, such as a workflow's.
+	Path string
 }
 
 // sample is one trigger that returned a run.
@@ -410,7 +412,11 @@ func (e *env) attack(targets []target, perSecond int, duration time.Duration, na
 	}
 	for api := range apis {
 		for _, t := range targets {
-			urls = append(urls, e.server.apiURL(api)+"/v1/jobs/"+t.JobID+"/trigger")
+			path := "/v1/jobs/" + t.JobID + "/trigger"
+			if t.Path != "" {
+				path = t.Path
+			}
+			urls = append(urls, e.server.apiURL(api)+path)
 		}
 	}
 	targeter := func(tgt *vegeta.Target) error {

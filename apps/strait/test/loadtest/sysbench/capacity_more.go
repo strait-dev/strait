@@ -35,6 +35,9 @@ func moreAreas() []area {
 		apiReadsArea(),
 		sseArea("11-sse-1000", "Live updates: 1,000 SSE streams", 1000, 2000, 4000, 8000),
 		sseArea("11-sse-10000", "Live updates: 10,000 SSE streams", 10000, 15000, 20000, 25000),
+		workflowsArea(),
+		workflowSavesArea(),
+		workflowStartsArea(),
 	}
 }
 
