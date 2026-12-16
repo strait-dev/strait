@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -82,9 +83,13 @@ func (w *workflowApp) stepsFlow(shape WorkflowShape) workflowclient.Workflow {
 			if err := w.gate.at(c.Context(), name); err != nil {
 				return nil, err
 			}
-			if _, err := w.app.EffectStep(c, name); err != nil {
+			effect := func(ctx context.Context) error { return w.gate.at(ctx, "effect:"+name) }
+			if _, err := w.app.StepThen(c, name, 0, effect); err != nil {
 				return nil, err
 			}
+		}
+		if err := w.gate.at(c.Context(), "end"); err != nil {
+			return nil, err
 		}
 		return map[string]any{"done": len(shape.Steps)}, nil
 	}
@@ -144,6 +149,18 @@ func killAt(t *testing.T, ctx context.Context, p *Process, point crashpoint.Poin
 		require.NoError(t, h.Resume())
 	}
 	require.NoError(t, p.Start(ctx))
+}
+
+// killDown SIGKILLs every process at once and leaves them down, unlike KillAll, which starts them again.
+func killDown(t *testing.T, procs ...*Process) {
+	t.Helper()
+	for _, p := range procs {
+		_, err := p.signal(syscall.SIGKILL)
+		require.NoError(t, err)
+	}
+	for _, p := range procs {
+		require.NoError(t, p.Kill())
+	}
 }
 
 // journalByName reads a run's journal by step name.
