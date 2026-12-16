@@ -197,6 +197,8 @@ func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.Job
 	// A caller's transaction cannot outlive a group that fails in it.
 	if s.effects != nil || heldTransaction(ctx) {
 		inSteps, alone = nil, runs
+	} else {
+		alone = s.releaseOutsideSteps(ctx, alone)
 	}
 	for _, project := range lo.PartitionBy(inSteps, func(run *domain.JobRun) string { return run.ProjectID }) {
 		for _, group := range lo.Chunk(project, handoffGroupLimit) {
@@ -212,6 +214,19 @@ func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.Job
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// releaseOutsideSteps is OnJobRunTerminal for the final runs of runs that ran no step and undo
+// nothing: all it does for such a run is release the runs that wait on its job, and one release
+// covers every run of a job. It returns the other runs.
+func (s *StepCallback) releaseOutsideSteps(ctx context.Context, runs []*domain.JobRun) []*domain.JobRun {
+	outside, rest := lo.FilterReject(runs, func(run *domain.JobRun, _ int) bool {
+		return run != nil && run.PipelineStepRunID == "" && run.Status.IsFinal() && !isCompensationJobRun(run)
+	})
+	for _, run := range lo.UniqBy(outside, func(run *domain.JobRun) string { return run.JobID }) {
+		s.tryReleaseDependencyRuns(ctx, run)
+	}
+	return rest
 }
 
 // OnEventReceived handles progression when an external event is received for a pipeline step.

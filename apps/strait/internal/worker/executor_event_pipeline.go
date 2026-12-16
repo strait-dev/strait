@@ -7,6 +7,7 @@ import (
 	"github.com/getsentry/sentry-go"
 
 	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 // Subscribe registers a run lifecycle event subscriber. Must be called before Run().
@@ -88,16 +89,37 @@ func (e *Executor) notifyPipelineCallback(ctx context.Context, run *domain.JobRu
 
 	// The job run is already terminal, so the step must follow even when a drain
 	// cancels ctx. Without this a SIGTERM leaves the step running with a
-	// finished job run until the reaper repairs it.
-	cbCtx := context.WithoutCancel(ctx)
-	if !e.callbackWG.Go(cbCtx, "pipeline callback", func() {
-		cbCtx, cancel := context.WithTimeout(cbCtx, pipelineCallbackTimeout)
-		defer cancel()
-		if err := e.pipelineCallback.OnJobRunTerminal(cbCtx, run); err != nil {
-			e.logger.Error("pipeline callback failed", "run_id", run.ID, "error", err)
-		}
-	}) {
-		e.logger.Error("pipeline callback dropped: after-run queue full",
+	// finished job run until its step_advance timer comes due.
+	if !e.handoffs.Add(context.WithoutCancel(ctx), run, e.handOff) {
+		e.logger.Error("pipeline callback dropped: after-run queue full; the step_advance timer hands it on",
 			"run_id", run.ID, "job_id", run.JobID, "project_id", run.ProjectID)
+	}
+}
+
+// handOff gives the pipeline engine a batch of finished runs. An engine that
+// takes them at once records them together; any other gets them one at a
+// time. A panic of the batch hands each run on alone, so that one run does not
+// lose the others: a step the batch recorded already is left as it is.
+func (e *Executor) handOff(ctx context.Context, runs []*domain.JobRun) {
+	if batch, ok := e.pipelineCallback.(pipelineBatchCallback); ok && len(runs) > 1 {
+		panicked := telemetry.RunRecovered("pipeline handoff batch", func() {
+			batchCtx, cancel := context.WithTimeout(ctx, pipelineCallbackTimeout)
+			defer cancel()
+			if err := batch.OnJobRunsTerminal(batchCtx, runs); err != nil {
+				e.logger.Error("pipeline callback failed", "runs", len(runs), "error", err)
+			}
+		})
+		if !panicked {
+			return
+		}
+	}
+	for _, run := range runs {
+		telemetry.RunRecovered("pipeline callback", func() {
+			runCtx, cancel := context.WithTimeout(ctx, pipelineCallbackTimeout)
+			defer cancel()
+			if err := e.pipelineCallback.OnJobRunTerminal(runCtx, run); err != nil {
+				e.logger.Error("pipeline callback failed", "run_id", run.ID, "error", err)
+			}
+		})
 	}
 }
