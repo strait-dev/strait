@@ -379,6 +379,37 @@ func TestWFL006_WorkflowInputAtAndOverEachLimitEndToEnd(t *testing.T) {
 	})
 }
 
+// A large workflow trigger holds the limits of the run it is about to create before it uploads the input, as a job
+// trigger takes its admission first: a project at its run quota is answered 429 and nothing is stored.
+func TestWFL254_ALargeWorkflowTriggerAtTheRunQuotaUploadsNothing(t *testing.T) {
+	a := newBigInputAPI(t)
+	trigger := func(payload string) *httptest.ResponseRecorder {
+		return a.send(http.MethodPost, "/v1/workflows/"+a.workflow+"/trigger", `{"payload":`+payload+`}`)
+	}
+	values := func() int {
+		return a.count(t, `SELECT count(*) FROM big_values WHERE project_id = $1`, a.project)
+	}
+	answered[WorkflowRunResponse](t, trigger(`{"small":true}`), http.StatusCreated)
+	// The quota lives in the project's settings row, which the admission lock takes.
+	_, err := a.db.Pool.Exec(t.Context(), `INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 1)
+		ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = 1`, a.project)
+	require.NoError(t, err)
+	a.srv.quotaCache = newQuotaCache(time.Minute, func(_ context.Context, projectID string) (*store.ProjectQuota, error) {
+		return &store.ProjectQuota{ProjectID: projectID, MaxQueuedRuns: 1}, nil
+	})
+	runs, objects, rows := a.workflowRuns(t), len(a.s3.Names()), values()
+
+	rec := trigger(inputOfSize(domain.InlineValueLimit + 1))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), "quota")
+	assert.Equal(t, runs, a.workflowRuns(t), "no run row")
+	assert.Len(t, a.s3.Names(), objects, "nothing is uploaded")
+	assert.Equal(t, rows, values(), "no value is reserved")
+
+	small := trigger(`{"small":true}`)
+	assert.Equal(t, http.StatusTooManyRequests, small.Code, "an inline input is held to the same quota")
+}
+
 // WFL-006: a server without object storage keeps the 256 KB limit of an inline input: one byte more is refused
 // with too_large and no run is created.
 func TestWFL006_WithoutObjectStorageALargeWorkflowInputIsRefused(t *testing.T) {

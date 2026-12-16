@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"strait/internal/domain"
+	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/workflows"
 )
@@ -140,11 +141,9 @@ func (s *Server) storeLargeWorkflowInput(ctx context.Context, r *http.Request, r
 	ref, _ := triggeredWorkflowRef(r)
 	trigger := workflowTriggerOf(ref, req, r.Header.Get("X-Idempotency-Key"), r.Header.Get("Idempotency-Key"))
 	trigger.Payload = document
-	checkCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectIDFromContext(ctx)), databaseAdmissionOperationTimeout)
-	runID, earlier, err := s.workflows.PrepareLargeTrigger(checkCtx, scope, trigger)
-	cancel()
+	runID, earlier, err := s.checkLargeWorkflowTrigger(ctx, scope, trigger)
 	if err != nil {
-		return nil, workflowAPIError(err)
+		return nil, err
 	}
 	if earlier != nil {
 		return &largeWorkflowInput{earlier: earlier}, nil
@@ -158,6 +157,44 @@ func (s *Server) storeLargeWorkflowInput(ctx context.Context, r *http.Request, r
 		return nil, valueAPIError(err, "failed to store payload")
 	}
 	return &largeWorkflowInput{document: document, ref: stored, runID: runID}, nil
+}
+
+// checkLargeWorkflowTrigger does the database work of a large trigger before its upload, in one bounded context: it
+// refuses what the trigger would refuse, returns the run an idempotency key already answers with, and holds the
+// limits the trigger holds when it creates the run (admitWorkflowRun), so a project at a run quota or over its daily
+// cost budget uploads nothing. The trigger holds the limits again in the transaction that creates the run; this
+// check only spares the upload.
+func (s *Server) checkLargeWorkflowTrigger(ctx context.Context, scope store.TenantScope, trigger *workflows.TriggerRequest) (string, *domain.WorkflowRun, error) {
+	projectID := projectIDFromContext(ctx)
+	checkCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)
+	defer cancel()
+	runID, earlier, err := s.workflows.PrepareLargeTrigger(checkCtx, scope, trigger)
+	if err != nil {
+		return "", nil, workflowAPIError(err)
+	}
+	if earlier != nil {
+		return "", earlier, nil
+	}
+	admit := s.admitWorkflowRun(trigger.Priority)
+	err = s.inSavepoint(checkCtx, nil, func(ctx context.Context, tx store.DBTX) error {
+		return admit(ctx, tx, projectID)
+	})
+	if err != nil {
+		return "", nil, s.workflowTriggerAPIError(err)
+	}
+	return runID, nil, nil
+}
+
+// workflowTriggerAPIError answers a refusal of a workflow trigger: a limit as every trigger answers it, a typed
+// error as it is, and a refusal of the workflows service with its protocol code.
+func (s *Server) workflowTriggerAPIError(err error) error {
+	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrAdmissionBusy) {
+		return s.triggerLimitAPIError(err, "failed to trigger workflow")
+	}
+	if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
+		return statusErr
+	}
+	return workflowAPIError(err)
 }
 
 // largeWorkflowInputError answers a large trigger that could not be read.

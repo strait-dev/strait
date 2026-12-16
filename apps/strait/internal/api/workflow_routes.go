@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"strait/internal/domain"
-	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/workflows"
 )
@@ -261,14 +260,8 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 		}
 		run, fresh, err = s.workflows.Trigger(ctx, scope, req)
 	}
-	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrAdmissionBusy) {
-		return nil, s.triggerLimitAPIError(err, "failed to trigger workflow")
-	}
-	if statusErr, ok := errors.AsType[huma.StatusError](err); ok {
-		return nil, statusErr
-	}
 	if err != nil {
-		return nil, workflowAPIError(err)
+		return nil, s.workflowTriggerAPIError(err)
 	}
 	s.emitAuditEventAsync(auditContextWithProject(ctx, run.ProjectID), domain.AuditActionWorkflowTriggered, "workflow",
 		run.WorkflowID, map[string]any{"run_id": run.ID, "workflow_id": run.WorkflowID, "created": fresh})
