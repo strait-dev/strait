@@ -72,8 +72,7 @@ func TestCheckSave_States_WFL029(t *testing.T) {
 	assert.Equal(t, CodeBadRequest, codeOf(checkSave(&SaveRequest{Steps: twice})))
 }
 
-// A step result is plain JSON of bounded depth and size; a value in object storage is not taken by this server
-// yet, and the call tells the client so with its inline limit (PROTO-035).
+// A step result is plain JSON of bounded depth and size; a larger one goes by reference (PROTO-035).
 func TestCheckSave_JSONHazards_PROTO035(t *testing.T) {
 	t.Parallel()
 	for name, result := range map[string]string{

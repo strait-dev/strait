@@ -136,7 +136,7 @@ var unscopedStatements = map[string][]string{
 		"MoveSchedules", "ProvisionProject", "RecordLateWorkerAnswer", "RecordWorkerAnswer", "RegisterWorker", "SetTriggerKeyRun",
 		"UpdateClaimedNotificationDelivery", "UpdateClaimedWebhookDeliveries",
 		"UpdateWebhookDelivery", "UpsertDebouncePending", "UpsertPipelinePolicy",
-		"OpenWorkflowWaits", "SaveWorkflowSteps",
+		"OpenWorkflowWaits", "SaveWorkflowSteps", "SaveWorkflowStepsTakingValues",
 	},
 	"keyed by the id of a row or of its parent, with no tenant filter of its own": {
 		"AdvanceLogDrain", "AreJobDependenciesSatisfied", "AwaitRunChild", "BatchUpdateHeartbeat",

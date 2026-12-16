@@ -38,13 +38,17 @@ type GroupOption func(*groupOptions)
 type groupOptions struct {
 	failFast bool
 	limit    int
+	limitSet bool
 }
 
 // FailFast ends the all with the first branch that fails. That failure is saved and decides.
 func FailFast() GroupOption { return func(o *groupOptions) { o.failFast = true } }
 
-// Concurrency runs at most n branches at once. A branch that waits keeps its place.
-func Concurrency(n int) GroupOption { return func(o *groupOptions) { o.limit = n } }
+// Concurrency runs at most n branches at once. A branch that waits keeps its place. n is at least 1: All
+// refuses a smaller one before it does anything, and an n of at least the number of branches starts all at once.
+func Concurrency(n int) GroupOption {
+	return func(o *groupOptions) { o.limit, o.limitSet = n, true }
+}
 
 // groupRun is an all or a race while its branches run. Its fields after the options are guarded by
 // the mutex of the call.
@@ -88,6 +92,18 @@ func (c *Context) All(name string, branches []Branch, opts ...GroupOption) ([]Se
 	var o groupOptions
 	for _, opt := range opts {
 		opt(&o)
+	}
+	if o.limitSet && o.limit < 1 {
+		return nil, invalidStep("the concurrency of a group is at least 1, not %d", o.limit)
+	}
+	if len(branches) == 0 {
+		// An all of no branches has nothing to run or decide, and an all that is not decided saves no row: it
+		// returns an empty list with no save. It still takes its counter, as a group with branches does.
+		if !validName(name) {
+			return nil, invalidStep("the group name %q is not valid", name)
+		}
+		c.next(name)
+		return []Settled{}, nil
 	}
 	end, err := c.runGroup(typeAll, name, branches, o)
 	switch {
@@ -217,6 +233,7 @@ func (c *Context) checkGroup(name string, branches []Branch) error {
 	}
 	most := min(c.cs.call.Limits.Branches, maxBranches)
 	if len(branches) == 0 || len(branches) > most {
+		// All answers a group of no branches itself; a race of none would have no winner.
 		return invalidStep("a group has 1 to %d branches", most)
 	}
 	seen := make(map[string]struct{}, len(branches))

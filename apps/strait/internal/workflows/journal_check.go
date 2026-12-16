@@ -119,10 +119,8 @@ func checkStep(step *StepWrite, field string, validJSON bool) *ProtocolError {
 	if err := checkPatched(step, field); err != nil {
 		return err
 	}
-	if step.ResultRef != nil {
-		// A value in object storage needs its reference row in the transaction that saves the step, which a
-		// group of saves does not have yet. The call says so with an inline limit of the most a row holds.
-		return refuse(CodeValueMissing, field+".result_ref", "this server takes step results inline only")
+	if err := checkResultRef(step, field); err != nil {
+		return err
 	}
 	if step.Wait != nil || step.Branches != nil {
 		return refuse(CodeBadRequest, field, "only a wait opens with wait or branches")
@@ -131,6 +129,28 @@ func checkStep(step *StepWrite, field string, validJSON bool) *ProtocolError {
 		return err
 	}
 	return checkStepValues(step, field, validJSON)
+}
+
+// checkResultRef holds the shape of a reference to a large result: a completed step has it in place of an inline
+// result, and only a value of at most 10 MiB has one. Whether the value exists and is the run's is for the save
+// statement, which takes it (value_missing when it cannot).
+func checkResultRef(step *StepWrite, field string) *ProtocolError {
+	ref := step.ResultRef
+	if ref == nil {
+		return nil
+	}
+	switch {
+	case step.State != StepCompleted:
+		return refuse(CodeBadRequest, field+".result_ref", "only a completed step has a result")
+	case step.Result != nil:
+		return refuse(CodeBadRequest, field+".result_ref", "a step has a result or a reference to it, not both")
+	case ref.Size > domain.MaxValueSize:
+		return refuse(CodeTooLarge, field+".result_ref", fmt.Sprintf("a value has at most %d bytes", domain.MaxValueSize))
+	}
+	if err := ref.Check(); err != nil {
+		return refuse(CodeBadRequest, field+".result_ref", err.Error())
+	}
+	return nil
 }
 
 func checkStepValues(step *StepWrite, field string, validJSON bool) *ProtocolError {

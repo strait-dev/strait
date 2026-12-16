@@ -216,3 +216,110 @@ func TestConform_ResolveWorkflowWaits_ChildResultTakesItsValue(t *testing.T) {
 
 	tracelog.Conform(t, &log, bigValueCopy)
 }
+
+// resultRefSave is a save of one completed step whose result is the value under ref.
+func resultRefSave(t *testing.T, project, run string, claim int64, name string, ref domain.ValueRef) store.WorkflowSave {
+	t.Helper()
+	encoded, err := json.Marshal(ref)
+	require.NoError(t, err)
+	return store.WorkflowSave{
+		RunID: run, ProjectID: project, Attempt: 1, Claim: claim, Met: -1, MaxSteps: 1000,
+		Steps: []store.WorkflowStepWrite{{
+			Key: domain.StepKey("", name, 0), Name: name, Type: "run", State: store.StepStateCompleted, Attempt: 1,
+			ResultRef: encoded,
+		}},
+	}
+}
+
+// A step whose result is a large value the run uploaded makes the run its owner in the transaction that writes the
+// journal row, so a sweep leaves the value alone while the journal refers to it, and a repeat of the save takes
+// nothing more (specs/bigvalue, Take; owner 2 is the run).
+func TestConform_SaveWorkflowSteps_ResultRefTakesItsValue(t *testing.T) {
+	t.Parallel()
+	j := newJournalDB(t)
+	run, claim := j.running(t, j.project, j.workflow, j.version, nil)
+	var log tracelog.Log
+	owners, refers, at := [2]string{"", run}, [2]bool{}, [2]string{"new", "new"}
+	var id string
+	see := func() tracelog.State { return valueState(t, j, id, owners, refers, at) }
+	log.See(see())
+	ref := storedValue(t, j, &log, j.project, run, &id, see)
+
+	t.Run("WFL-048 the save of a step result over 256 KB keeps the reference and takes the value", func(t *testing.T) {
+		answer, err := j.q.SaveWorkflowStepsTakingValues(t.Context(), resultRefSave(t, j.project, run, claim, "big", ref))
+		require.NoError(t, err)
+		require.Equal(t, store.WorkflowSaved, answer.Verdict)
+		require.Len(t, answer.Steps, 1)
+		assert.True(t, answer.Steps[0].Fresh)
+		refers[1], at[1] = true, "here"
+		require.NoError(t, log.Do("Take", func() (tracelog.State, error) { return see(), nil }, 2, 1))
+
+		var rowRef string
+		var inline *string
+		require.NoError(t, j.Pool.QueryRow(t.Context(), `
+			SELECT result_ref::text, result::text FROM workflow_run_steps WHERE run_id = $1 AND step_key = $2`,
+			run, domain.StepKey("", "big", 0)).Scan(&rowRef, &inline))
+		var stored domain.ValueRef
+		require.NoError(t, json.Unmarshal([]byte(rowRef), &stored))
+		assert.Equal(t, ref, stored, "the row keeps the key, size and hash of the value")
+		assert.Nil(t, inline)
+	})
+
+	t.Run("WFL-051 a repeat of the save gets the saved reference back", func(t *testing.T) {
+		answer, err := j.q.SaveWorkflowStepsTakingValues(t.Context(), resultRefSave(t, j.project, run, claim, "big", ref))
+		require.NoError(t, err)
+		require.Equal(t, store.WorkflowSaved, answer.Verdict)
+		assert.False(t, answer.Steps[0].Fresh)
+		var back domain.ValueRef
+		require.NoError(t, json.Unmarshal(answer.Steps[0].ResultRef, &back))
+		assert.Equal(t, ref, back)
+		log.See(see())
+	})
+
+	sweep(t, j, id)
+	log.See(see())
+	var state string
+	require.NoError(t, j.Pool.QueryRow(t.Context(), `SELECT state FROM big_values WHERE id = $1`, id).Scan(&state))
+	assert.Equal(t, "used", state, "the sweep leaves the result of a step alone")
+
+	tracelog.Conform(t, &log, bigValueCopy)
+}
+
+// A step result that names a value the run cannot use saves nothing and takes nothing: a key under which nothing
+// was stored, a value of another project or of another run of the same project, and a reference with another hash
+// than was stored.
+func TestSaveWorkflowSteps_ResultRefRefused_WFL048(t *testing.T) {
+	t.Parallel()
+	j := newJournalDB(t)
+	run, claim := j.running(t, j.project, j.workflow, j.version, nil)
+	otherRun, _ := j.running(t, j.project, j.workflow, j.version, nil)
+	otherProject, otherWorkflow, otherVersion := j.register(t)
+	foreignRun, _ := j.running(t, otherProject, otherWorkflow, otherVersion, nil)
+	var log tracelog.Log
+	var ownID, siblingID, foreignID string
+	own := storedValue(t, j, &log, j.project, run, &ownID, func() tracelog.State { return nil })
+	sibling := storedValue(t, j, &log, j.project, otherRun, &siblingID, func() tracelog.State { return nil })
+	foreign := storedValue(t, j, &log, otherProject, foreignRun, &foreignID, func() tracelog.State { return nil })
+	otherHash := own
+	otherHash.SHA256 = sibling.SHA256
+
+	for name, ref := range map[string]domain.ValueRef{
+		"WFL-048 a missing value is refused":                          {Key: store.BigValueKey(j.project, newID()), Size: 64, SHA256: own.SHA256},
+		"WFL-048 a value of another project is refused":               {Key: foreign.Key, Size: foreign.Size, SHA256: foreign.SHA256},
+		"WFL-048 a value of another project under this project's key": {Key: store.BigValueKey(j.project, foreignID), Size: 64, SHA256: foreign.SHA256},
+		"WFL-048 a value of another run of the project is refused":    sibling,
+		"WFL-048 a reference with another hash is refused":            otherHash,
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer, err := j.q.SaveWorkflowStepsTakingValues(t.Context(), resultRefSave(t, j.project, run, claim, "big", ref))
+			require.NoError(t, err)
+			assert.Equal(t, store.WorkflowValueMissing, answer.Verdict)
+			var rows, refs int
+			require.NoError(t, j.Pool.QueryRow(t.Context(), `
+				SELECT (SELECT count(*) FROM workflow_run_steps WHERE run_id = $1),
+					(SELECT count(*) FROM big_value_refs WHERE owner_id = $1)`, run).Scan(&rows, &refs))
+			assert.Zero(t, rows, "nothing is saved")
+			assert.Zero(t, refs, "nothing is taken")
+		})
+	}
+}
