@@ -33,7 +33,7 @@ func TestTriggerPrefetch_Person(t *testing.T) {
 		client, err := pubsub.NewRedisClient("redis://"+miniredis.RunT(t).Addr(), "", nil, pubsub.RedisPoolOptions{PoolSize: 8})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = client.Close() })
-		asInProduction(client)
+		asInProductionUnhurried(client)
 		log = &tripLog{}
 		client.AddHook(log)
 		ms = sessStore()
