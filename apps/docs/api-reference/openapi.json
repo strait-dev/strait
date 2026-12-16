@@ -6729,6 +6729,27 @@
             "type": "string"
           },
           "condition": {},
+          "cost_gate_default_action": {
+            "description": "What the cost gate does when nobody answers in time: approve starts the job, reject fails the step. Absent is reject. Needs cost_gate_threshold_microusd.",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "cost_gate_threshold_microusd": {
+            "description": "For a job step: when the estimated cost of its job, in millionths of a US dollar, is over this, the step waits for an approval before its job starts. 0 or absent is no gate.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cost_gate_timeout_secs": {
+            "description": "Seconds the approval of the cost gate waits for an answer before cost_gate_default_action applies. 0 or absent is 3600. Needs cost_gate_threshold_microusd.",
+            "format": "int64",
+            "maximum": 2592000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "depends_on": {
             "items": {
               "type": "string"
@@ -14547,7 +14568,7 @@
     },
     "/sdk/v1/runs/{runID}/wait-for-event": {
       "post": {
-        "description": "Pauses the run until an external event with the specified key is received.",
+        "description": "Pauses the run until an external event with the specified key is received. A key that starts with spawn-await: belongs to the server and is refused with 400.",
         "operationId": "sdk-wait-for-event",
         "parameters": [
           {
@@ -19465,7 +19486,7 @@
     },
     "/v1/approvals": {
       "get": {
-        "description": "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
+        "description": "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one, and so does an owner or admin of the organization, whatever their project role. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
         "operationId": "list-approvals",
         "parameters": [
           {
@@ -23833,7 +23854,7 @@
     },
     "/v1/events/dispatch": {
       "post": {
-        "description": "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and nothing is stored or started.",
+        "description": "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. An event_key that starts with spawn-await: belongs to the server and is refused with 400. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and nothing is stored or started.",
         "operationId": "dispatch-event",
         "requestBody": {
           "content": {
@@ -23957,7 +23978,7 @@
     },
     "/v1/events/prefix/{prefix}/send": {
       "post": {
-        "description": "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. A project at its stored_events limit gets 429 and stores nothing.",
+        "description": "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.",
         "operationId": "send-event-by-prefix",
         "parameters": [
           {
@@ -24526,7 +24547,7 @@
     },
     "/v1/events/{eventKey}/send": {
       "post": {
-        "description": "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and the event is not stored.",
+        "description": "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits. A key that starts with spawn-await: belongs to the server and is refused with 400. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and the event is not stored.",
         "operationId": "send-event",
         "parameters": [
           {
