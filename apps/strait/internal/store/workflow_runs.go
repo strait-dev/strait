@@ -148,7 +148,7 @@ func (q *Queries) WorkflowTriggerTarget(ctx context.Context, scope TenantScope, 
 		if err != nil {
 			return err
 		}
-		holder, err := tq.workflowTriggerKeyRun(ctx, projectID, target.workflowID, key)
+		holder, err := tq.getWorkflowTriggerKeyRun(ctx, projectID, target.workflowID, key)
 		if err != nil {
 			return err
 		}
@@ -161,10 +161,10 @@ func (q *Queries) WorkflowTriggerTarget(ctx context.Context, scope TenantScope, 
 	return out, nil
 }
 
-// workflowTriggerKeyRun returns the run the key of a workflow answers with, as claimWorkflowTriggerKey would find it,
+// getWorkflowTriggerKeyRun returns the run the key of a workflow answers with, as claimWorkflowTriggerKey would find it,
 // or nil when the key is free or empty. It takes no lock: a trigger that claims the key later may still find another
 // run, and the claim decides.
-func (q *Queries) workflowTriggerKeyRun(ctx context.Context, projectID, workflowID, key string) (*domain.WorkflowRun, error) {
+func (q *Queries) getWorkflowTriggerKeyRun(ctx context.Context, projectID, workflowID, key string) (*domain.WorkflowRun, error) {
 	if key == "" {
 		return nil, nil //nolint:nilnil // No key holds no run; the caller tests for nil.
 	}
