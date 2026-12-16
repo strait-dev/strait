@@ -294,16 +294,24 @@ func (q *Queries) sweepRunIDs(ctx context.Context, where string, weight sweepWei
 	return ids, nil
 }
 
-// deleteRunSideRows deletes the rows of sweepRunSideTables for runs that are
-// deleted without runDeleteSQL.
+// deleteRunSideRows deletes the rows of sweepRunSideTables, and the cleanup links, for runs
+// that are deleted without runDeleteSQL.
 func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
 	for _, table := range sweepRunSideTables {
 		if _, err := q.db.Exec(ctx, `DELETE FROM `+table+` WHERE run_id = ANY($1::uuid[])`, ids); err != nil {
 			return fmt.Errorf("delete %s of runs: %w", table, err)
 		}
 	}
+	if _, err := q.db.Exec(ctx, workflowCleanupLinksDeleteSQL, ids); err != nil {
+		return fmt.Errorf("delete workflow_cleanups of runs: %w", err)
+	}
 	return nil
 }
+
+// workflowCleanupLinksDeleteSQL deletes the links of workflow runs and their cleanup runs that name a deleted run on
+// either side. The table has no run_id, so it is not one of sweepRunSideTables.
+const workflowCleanupLinksDeleteSQL = `DELETE FROM workflow_cleanups
+WHERE parent_run_id = ANY($1::uuid[]) OR cleanup_run_id = ANY($1::uuid[])`
 
 // sweepRunSideTables are the tables whose rows hang off a run by run_id with no foreign key, so a delete of the run
 // deletes them itself. The journal of a workflow run is one: it is partitioned and has no foreign key.

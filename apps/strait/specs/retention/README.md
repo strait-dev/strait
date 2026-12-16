@@ -52,7 +52,8 @@ The broken configurations remove one guard each:
 
 One key, one run and six ticks of time, with a key window of two ticks and an engine window of
 three. Of the child rows only the journal is modelled, as whether the run has rows and where they
-sit; the batch size and the analytics export check are outside the model. A job's
+sit; the other child tables (`sweepRunSideTables`, and `workflow_cleanups`, whose row goes with the
+parent or the cleanup run) are deleted by the same statement and follow `JournalWithRun`; the batch size and the analytics export check are outside the model. A job's
 payload deduplication and rate limit windows are floors of the same shape as the key window and are
 not modelled separately.
 
