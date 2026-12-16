@@ -67,7 +67,7 @@ export type EventStorage = {
 const fetchEventStorage = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }): Promise<EventStorage> => {
-    await requireActiveProjectAccess(context);
+    await requireActiveProjectScope(context, "jobs:read");
     return await runWithSentryReport(
       apiEffect<EventStorage>("/v1/events/storage")
     );
