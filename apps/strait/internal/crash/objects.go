@@ -6,10 +6,8 @@ import (
 	"crypto/md5" //nolint:gosec // the ETag of S3 is the MD5 of the object; nothing is secured with it
 	"encoding/hex"
 	"io"
-	"maps"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,13 +40,6 @@ func (o *ObjectStore) Env() map[string]string {
 		"BLOB_S3_BUCKET": o.bucket, "BLOB_S3_ENDPOINT": o.server.URL, "BLOB_S3_REGION": "us-east-1",
 		"AWS_ACCESS_KEY_ID": "crash", "AWS_SECRET_ACCESS_KEY": "crash-secret",
 	}
-}
-
-// Keys is the key of every object in the bucket.
-func (o *ObjectStore) Keys() []string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return slices.Sorted(maps.Keys(o.objects))
 }
 
 // Puts is how many objects were written.
