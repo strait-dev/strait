@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"strait/internal/dispatch/workertask"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -468,6 +469,10 @@ func TestWorkerMessageRoundTrip(t *testing.T) {
 		}
 		require.NoError(t, validateWorkerMessage(resultMessage(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1}), now))
 		require.Error(t, validateWorkerMessage(resultMessage(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: "made-up"}), now))
+		// A worker that names a status only the server gives is judged, not dropped: judgeResult fails the run.
+		for _, status := range []string{workertask.StatusDeclared, workertask.StatusReference} {
+			require.NoError(t, validateWorkerMessage(resultMessage(&workerv1.TaskResult{RunId: "r", AssignmentId: "a", Attempt: 1, Status: status}), now))
+		}
 	})
 }
 
