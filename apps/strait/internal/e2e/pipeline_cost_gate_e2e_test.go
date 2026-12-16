@@ -16,9 +16,11 @@ import (
 	"strait/internal/approvals"
 	"strait/internal/domain"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tracelog/pipetrace"
 )
 
-// costGateRig is a project with one job and a person who may answer its approvals.
+// costGateRig is a project with one job and a person who may answer its approvals. Every
+// pipeline run it makes is checked against specs/pipelinerun when the test ends.
 type costGateRig struct {
 	*pipelineRig
 
@@ -30,6 +32,7 @@ const costGateApprover = "cost-approver@example.com"
 func newCostGateRig(t *testing.T) *costGateRig {
 	t.Helper()
 	mustCleanWf(t)
+	pipetrace.Watch(t, testEnv.DB.Pool)
 	rig := &costGateRig{pipelineRig: newPipelineRig(t), projectID: testutil.ID("proj-cost-gate-" + newID())}
 	rig.jobID = asString(t, wfCreateJob(t, rig.srv, rig.projectID, "Spend", "cost-gate-job-"+newID()), "id")
 	_, err := testEnv.DB.Pool.Exec(context.Background(), `
