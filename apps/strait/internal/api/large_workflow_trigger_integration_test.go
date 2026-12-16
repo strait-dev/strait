@@ -232,8 +232,16 @@ func (a *bigInputAPI) runOnce(t *testing.T, runID string) json.RawMessage {
 // stored. The client gets the same bytes in every case.
 func TestWFL006_WorkflowInputAtAndOverEachLimitEndToEnd(t *testing.T) {
 	a := newBigInputAPI(t)
+	// A trigger the database admission control sheds is answered 429 with Retry-After, and a client sends it again,
+	// as the real client does: a loaded test database sheds a 10 MB trigger now and then.
 	trigger := func(input string) *httptest.ResponseRecorder {
-		return a.send(http.MethodPost, "/v1/workflows/"+a.workflow+"/trigger", `{"payload":`+input+`}`)
+		for attempt := 1; ; attempt++ {
+			rec := a.send(http.MethodPost, "/v1/workflows/"+a.workflow+"/trigger", `{"payload":`+input+`}`)
+			if rec.Code != http.StatusTooManyRequests || attempt == 5 {
+				return rec
+			}
+			time.Sleep(time.Second)
+		}
 	}
 	want := func(input string) map[string]any {
 		sum := sha256.Sum256([]byte(input))
