@@ -1,11 +1,14 @@
 package workflows
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -330,4 +333,83 @@ func stringEnd(raw []byte, start int) int {
 		}
 	}
 	return len(raw)
+}
+
+// serverEventKeyMessage refuses an event key that only the server writes: a run waits on spawn-await:<child> for
+// a child it started, and a wait of customer code on such a key could end with the child of another run (EVT-355).
+const serverEventKeyMessage = "an event key that starts with " + domain.SpawnAwaitEventKeyPrefix + " is the server's"
+
+// errUnstorableJSON is JSON that jsonb refuses though it is valid JSON.
+var errUnstorableJSON = errors.New("holds a NUL, half of a surrogate pair or a number out of range")
+
+// checkJSONB refuses a value that a jsonb column cannot hold: the filter of an event wait, or the input of an
+// invoke, which is the payload of the child run. Unlike a step result, which is json and kept as sent, such a value
+// would fail the statement that writes it, and the client would send the same save again for ever.
+func checkJSONB(raw json.RawMessage) error {
+	if err := checkJSON(raw); err != nil {
+		return err
+	}
+	if hasUnstorableEscape(raw) {
+		return errUnstorableJSON
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return errUnstorableJSON
+		}
+		if n, ok := tok.(json.Number); ok {
+			if _, err := n.Float64(); err != nil {
+				return errUnstorableJSON
+			}
+		}
+	}
+}
+
+// hasUnstorableEscape finds an escape inside a string of raw, valid JSON, that jsonb refuses: \u0000, a high
+// surrogate with no low one after it, or a low one with no high one before it.
+func hasUnstorableEscape(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !inString {
+			inString = c == '"'
+			continue
+		}
+		switch c {
+		case '"':
+			inString = false
+		case '\\':
+			if raw[i+1] != 'u' {
+				i++
+				continue
+			}
+			code := escapedUnit(raw, i)
+			switch {
+			case code == 0:
+				return true
+			case code >= 0xD800 && code <= 0xDBFF:
+				if next := i + 6; next+6 > len(raw) || raw[next] != '\\' || raw[next+1] != 'u' ||
+					escapedUnit(raw, next) < 0xDC00 || escapedUnit(raw, next) > 0xDFFF {
+					return true
+				}
+				i += 11
+			case code >= 0xDC00 && code <= 0xDFFF:
+				return true
+			default:
+				i += 5
+			}
+		}
+	}
+	return false
+}
+
+// escapedUnit reads the four hex digits of the \u escape at raw[at] of valid JSON.
+func escapedUnit(raw []byte, at int) uint64 {
+	code, _ := strconv.ParseUint(string(raw[at+2:at+6]), 16, 16)
+	return code
 }
