@@ -27,7 +27,12 @@ CONSTANTS
   WaitForUpload,    \* no value is due while object storage can still take its upload
   NoTag,            \* object storage deletes nothing on its own
   SweepsRun,        \* a sweep runs again and again
-  TakeOnCopy        \* a copy of a reference takes the value as Take does; FALSE: it writes the key alone
+  TakeOnCopy,       \* a copy of a reference takes the value as Take does; FALSE: it writes the key alone
+  \* The input of an invoke: the parent run uploads it, the opening writes its reference into the wait, and a
+  \* timer starts the child later, perhaps much later. None for both leaves the invoke out.
+  InvokeParent,     \* the owner that opens the invoke
+  InvokeChild,      \* the owner the start creates, which takes the value from the parent
+  TakeAtOpen        \* the opening makes the parent an owner of the value; FALSE: it writes the reference alone
 
 None == 0
 
@@ -41,13 +46,15 @@ VARIABLES
   got,      \* values whose uploader holds the reference
   refs,     \* owner -> the value it refers to, or None
   copies,   \* owner -> the value it refers to without a row of big_value_refs, or None
+  pending,  \* the value whose reference the open invoke wait holds for its child, or None
   owner,    \* owner -> "new", "here" or "deleted"
   sweep,    \* sweeper -> [at, value, free]; free: the value had no owner when it was read
   crashes
 
-vars == <<row, due, object, flight, put, landed, got, refs, owner, sweep, crashes, copies>>
+vars == <<row, due, object, flight, put, landed, got, refs, owner, sweep, crashes, copies, pending>>
 upload == <<flight, put, landed, got>>
-people == <<refs, owner, copies>>
+people == <<refs, owner, copies, pending>>
+Invokers == {InvokeParent, InvokeChild} \ {None}
 
 Key(v) == IF OwnKey THEN v ELSE 1
 Free(v) == \A o \in Owners : refs[o] # v
@@ -64,6 +71,7 @@ Init ==
   /\ refs = [o \in Owners |-> None]
   /\ copies = [o \in Owners |-> None]
   /\ owner = [o \in Owners |-> "new"]
+  /\ pending = None
   /\ sweep = [s \in Sweepers |-> Idle]
   /\ crashes = 0
 
@@ -115,6 +123,7 @@ MarkStored(v) ==
 \* reference comes from the uploader or from another owner.
 Take(o, v) ==
   /\ owner[o] = "new"
+  /\ o \notin Invokers
   /\ v \in got \/ ~Free(v)
   /\ row[v] \in {"stored", "used"} \/ ~TakeChecks
   /\ IF o \in CopyOwners /\ ~TakeOnCopy
@@ -128,7 +137,7 @@ Take(o, v) ==
           /\ row' = [row EXCEPT ![v] = IF @ \in {"stored", "used"} THEN "used" ELSE @]
           /\ due' = [due EXCEPT ![v] = IF row[v] \in {"stored", "used"} THEN FALSE ELSE @]
           /\ UNCHANGED copies
-  /\ UNCHANGED <<object, upload, sweep, crashes>>
+  /\ UNCHANGED <<object, upload, sweep, crashes, pending>>
 
 \* The statement that deletes the owner drops its reference and asks for a sweep.
 \* sweep_after is now, or upload_ends_at when that is later: Lapse is either.
@@ -138,7 +147,42 @@ DeleteOwner(o) ==
   /\ refs' = [refs EXCEPT ![o] = None]
   /\ copies' = [copies EXCEPT ![o] = None]
   /\ row' = IF refs[o] = None THEN row ELSE [row EXCEPT ![refs[o]] = IF @ = "used" THEN "stored" ELSE @]
+  \* The waits of a run go with it, and a child that has not started never starts.
+  /\ pending' = IF o = InvokeParent THEN None ELSE pending
   /\ UNCHANGED <<due, object, upload, sweep, crashes>>
+
+\* store.OpenWorkflowWaits: the save that opens an invoke whose input_ref names a value the parent uploaded
+\* (workflowOpenPlan.takeInvokeInputs, then the write of the wait with the reference in its invoke column). With
+\* TakeAtOpen the parent takes the value in that transaction, all or none, before anything is written.
+OpenInvoke(v) ==
+  /\ InvokeParent # None
+  /\ owner[InvokeParent] = "new"
+  /\ v \in got
+  /\ row[v] \in {"stored", "used"} \/ ~TakeChecks
+  /\ owner' = [owner EXCEPT ![InvokeParent] = "here"]
+  /\ pending' = v
+  /\ IF TakeAtOpen
+     THEN /\ refs' = [refs EXCEPT ![InvokeParent] = v]
+          /\ row' = [row EXCEPT ![v] = IF @ \in {"stored", "used"} THEN "used" ELSE @]
+          /\ due' = [due EXCEPT ![v] = IF row[v] \in {"stored", "used"} THEN FALSE ELSE @]
+     ELSE UNCHANGED <<refs, row, due>>
+  /\ UNCHANGED <<object, upload, sweep, crashes, copies>>
+
+\* store.StartWorkflowChildAdmitted, from the timer of the wait: the parent row is locked, and the insert of the
+\* child takes the value from the parent (insertJobChild through attachRunPayload, insertWorkflowChild through
+\* attachWorkflowPayload). A value that is not there fails the start, and the child never gets its input.
+StartChild ==
+  /\ InvokeChild # None
+  /\ pending # None
+  /\ owner[InvokeParent] = "here"
+  /\ owner[InvokeChild] = "new"
+  /\ row[pending] \in {"stored", "used"} \/ ~TakeChecks
+  /\ refs' = [refs EXCEPT ![InvokeChild] = pending]
+  /\ owner' = [owner EXCEPT ![InvokeChild] = "here"]
+  /\ row' = [row EXCEPT ![pending] = IF @ \in {"stored", "used"} THEN "used" ELSE @]
+  /\ due' = [due EXCEPT ![pending] = IF row[pending] \in {"stored", "used"} THEN FALSE ELSE @]
+  /\ pending' = None
+  /\ UNCHANGED <<object, upload, sweep, crashes, copies>>
 
 \* sweep_after passes: the grace of a value without an owner, or a sweep's lease.
 Lapse(v) ==
@@ -208,6 +252,8 @@ Next ==
   \/ \E v \in Values :
        \/ Reserve(v) \/ Land(v) \/ UploadEnds(v) \/ PutCrash(v) \/ MarkStored(v) \/ Lapse(v) \/ TagDeletes(v)
        \/ \E o \in Owners : Take(o, v)
+       \/ OpenInvoke(v)
+  \/ StartChild
   \/ \E o \in Owners : DeleteOwner(o)
   \/ \E s \in Sweepers : SweepStep(s) \/ SweepCrash(s)
 
@@ -224,6 +270,7 @@ TypeOK ==
   /\ refs \in [Owners -> Values \cup {None}]
   /\ owner \in [Owners -> {"new", "here", "deleted"}]
   /\ copies \in [Owners -> Values \cup {None}]
+  /\ pending \in Values \cup {None}
   /\ crashes \in 0..Crashes
 
 \* An owner refers to a value that is there, holds its bytes, and stays there.
@@ -233,6 +280,13 @@ ReferenceHasItsObject ==
          /\ object[Key(refs[o])] = refs[o]
          /\ row[refs[o]] \in {"stored", "used"}
     /\ copies[o] # None => object[Key(copies[o])] = copies[o]
+
+\* The input an open invoke holds for its child is there until the child starts and takes it, however long the timer
+\* of the start takes (WFL-006).
+InvokeInputHasItsObject ==
+  pending # None =>
+    /\ row[pending] \in {"stored", "used"}
+    /\ object[Key(pending)] = pending
 
 \* A value that can be read has its object.
 ReadableHasItsObject == \A v \in Values : row[v] \in {"stored", "used"} => object[Key(v)] = v

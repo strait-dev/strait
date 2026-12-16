@@ -3,9 +3,11 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -115,6 +117,143 @@ func TestGrantedAppRole(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, dropped)
 		assert.False(t, exists(t, name))
+	})
+
+	// The journal days are made and dropped by the server's role, so they are tested here, in a database of their
+	// own: the drop looks at every day.
+	journalDay := func(d time.Time) string { return "workflow_run_steps_p" + d.Format("20060102") }
+	journalRunOn := func(d time.Time) string { return domain.RetentionCutoffID(d.Add(time.Hour)).String() }
+	journalPartitionOf := func(t *testing.T, runID string) string {
+		t.Helper()
+		var name string
+		require.NoError(t, ownerPool.QueryRow(ctx,
+			`SELECT DISTINCT tableoid::regclass::text FROM workflow_run_steps WHERE run_id = $1`, runID).Scan(&name))
+		return name
+	}
+	saveStep := func(t *testing.T, runID string) {
+		t.Helper()
+		_, err := platformPool.Exec(ctx, journalRowSQL, runID, uuid.NewString())
+		require.NoError(t, err)
+	}
+
+	t.Run("WFL-244 a step lands in the day partition of its run id, made ahead of time", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(1, 0, 0)
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 1))
+		require.True(t, exists(t, journalDay(d)))
+		require.True(t, exists(t, journalDay(d.AddDate(0, 0, 1))))
+
+		run, next := journalRunOn(d), journalRunOn(d.AddDate(0, 0, 1))
+		saveStep(t, run)
+		saveStep(t, next)
+		assert.Equal(t, journalDay(d), journalPartitionOf(t, run))
+		assert.Equal(t, journalDay(d.AddDate(0, 0, 1)), journalPartitionOf(t, next))
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 1), "a second pass changes nothing")
+	})
+
+	t.Run("WFL-244 a day whose rows already sit in the default partition is not made", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(2, 0, 0)
+		run := journalRunOn(d)
+		saveStep(t, run)
+		require.Equal(t, "workflow_run_steps_default", journalPartitionOf(t, run))
+
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 0))
+		assert.False(t, exists(t, journalDay(d)))
+		assert.Equal(t, "workflow_run_steps_default", journalPartitionOf(t, run), "the row stays where it was")
+	})
+
+	t.Run("WFL-245 only an empty day that ended before the cutoff is dropped", func(t *testing.T) {
+		d := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 2))
+		full := journalRunOn(d.AddDate(0, 0, 1))
+		saveStep(t, full)
+
+		// The cutoff is the end of the second day: the first is empty and ended, the second holds a row, the
+		// third has not ended, and every day the migration made is later.
+		dropped, err := q.DropEmptyWorkflowJournalPartitions(ctx, system, d.AddDate(0, 0, 2))
+		require.NoError(t, err)
+		assert.Equal(t, 1, dropped)
+		assert.False(t, exists(t, journalDay(d)), "an empty day that ended is dropped")
+		assert.True(t, exists(t, journalDay(d.AddDate(0, 0, 1))), "a day with a row stays")
+		assert.True(t, exists(t, journalDay(d.AddDate(0, 0, 2))), "a day that has not ended stays")
+
+		_, err = platformPool.Exec(ctx, `DELETE FROM workflow_run_steps WHERE run_id = $1`, full)
+		require.NoError(t, err)
+		dropped, err = q.DropEmptyWorkflowJournalPartitions(ctx, system, d.AddDate(0, 0, 2))
+		require.NoError(t, err)
+		assert.Equal(t, 1, dropped)
+		assert.False(t, exists(t, journalDay(d.AddDate(0, 0, 1))), "the day goes once its last row is deleted")
+	})
+
+	// A day is made under an ACCESS EXCLUSIVE lock of the parent, and every save queues behind a lock that is waited
+	// for: the make must give up in time when a long transaction holds the parent, or the saves wait as long as it.
+	holdParent := func(t *testing.T, table string) func() {
+		t.Helper()
+		tx, err := ownerPool.Begin(ctx)
+		require.NoError(t, err)
+		// Released at the end of the test too, so a failed check leaves no lock that holds every later one.
+		var once sync.Once
+		release := func() { once.Do(func() { assert.NoError(t, tx.Rollback(context.WithoutCancel(ctx))) }) }
+		t.Cleanup(release)
+		_, err = tx.Exec(ctx, "LOCK TABLE "+table+" IN ACCESS SHARE MODE")
+		require.NoError(t, err)
+		return release
+	}
+
+	t.Run("WFL-245 a reader of another day does not stop the drop of an empty day", func(t *testing.T) {
+		d := time.Date(2002, 1, 1, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 0))
+		require.True(t, exists(t, journalDay(d)))
+		// A long read of today's day, which the drop of a day of 2002 has no need to wait for.
+		release := holdParent(t, journalDay(time.Now().UTC()))
+		defer release()
+
+		_, err := q.DropEmptyWorkflowJournalPartitions(ctx, system, d.AddDate(0, 0, 1))
+		require.NoError(t, err)
+		assert.False(t, exists(t, journalDay(d)), "the empty day is dropped while another day is read")
+	})
+
+	t.Run("WFL-252 a held journal lock makes the day wait in time and saves go on", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(3, 0, 0)
+		release := holdParent(t, "workflow_run_steps")
+
+		ensureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		started := time.Now()
+		ensured := make(chan error, 1)
+		go func() { ensured <- q.EnsureWorkflowJournalPartitions(ensureCtx, system, d, 0) }()
+
+		// A save that comes while the make waits for the lock queues behind it no longer than the make waits.
+		time.Sleep(200 * time.Millisecond)
+		saveCtx, cancelSave := context.WithTimeout(ctx, 5*time.Second)
+		defer cancelSave()
+		_, err := platformPool.Exec(saveCtx, journalRowSQL,
+			domain.RetentionCutoffID(time.Now().UTC().Add(time.Minute)).String(), uuid.NewString())
+		require.NoError(t, err, "a save is not held behind the make")
+
+		require.NoError(t, <-ensured, "a lock not had in time is no error")
+		assert.Less(t, time.Since(started), 10*time.Second, "the make gives up on the lock in time")
+		assert.False(t, exists(t, journalDay(d)), "the day is left for the next pass")
+
+		release()
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 0))
+		assert.True(t, exists(t, journalDay(d)), "the next pass makes the day")
+	})
+
+	t.Run("WFL-252 a held outbox lock makes the day wait in time", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(3, 1, 0)
+		name := "event_outbox_p" + d.Format("20060102")
+		release := holdParent(t, "event_outbox")
+
+		ensureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		started := time.Now()
+		require.NoError(t, q.EnsureOutboxPartitions(ensureCtx, system, d, 0))
+		assert.Less(t, time.Since(started), 10*time.Second, "the make gives up on the lock in time")
+		assert.False(t, exists(t, name), "the day is left for the next pass")
+
+		release()
+		require.NoError(t, q.EnsureOutboxPartitions(ctx, system, d, 0))
+		assert.True(t, exists(t, name), "the next pass makes the day")
 	})
 
 	t.Run("it rebuilds the indexes maintenance names", func(t *testing.T) {

@@ -196,17 +196,28 @@ func (m *modelRun) reclaim() {
 // endCall ends the call of the claim with end, through the engine and the store, as the engine ends a call.
 func (m *modelRun) endCall(end workflows.CallEnd) store.WorkflowCallMove {
 	m.f.t.Helper()
-	q := mustStore(m.f.t)
-	engine, err := workflows.NewEngine(q, workflows.EngineConfig{
+	run, err := mustStore(m.f.t).GetWorkflowCallRun(m.f.ctx, m.id)
+	require.NoError(m.f.t, err)
+	return m.endCallOf(run, end)
+}
+
+// endCallOf ends the call that read run when it started with end, as endCall does.
+func (m *modelRun) endCallOf(run *store.WorkflowCallRun, end workflows.CallEnd) store.WorkflowCallMove {
+	m.f.t.Helper()
+	move, err := m.endCallOfErr(run, end)
+	require.NoError(m.f.t, err)
+	return move
+}
+
+func (m *modelRun) endCallOfErr(run *store.WorkflowCallRun, end workflows.CallEnd) (store.WorkflowCallMove, error) {
+	engine, err := workflows.NewEngine(mustStore(m.f.t), workflows.EngineConfig{
 		RunTokenKey: "a key of the tests of code versions, long enough",
 		Client:      &http.Client{Transport: http.DefaultTransport},
 	})
-	require.NoError(m.f.t, err)
-	run, err := q.GetWorkflowCallRun(m.f.ctx, m.id)
-	require.NoError(m.f.t, err)
-	move, err := engine.End(m.f.ctx, m.f.scope, run, end)
-	require.NoError(m.f.t, err)
-	return move
+	if err != nil {
+		return store.WorkflowCallMove{}, err
+	}
+	return engine.End(m.f.ctx, m.f.scope, run, end)
 }
 
 func versionGoneEnd(code string) workflows.CallEnd {
@@ -677,6 +688,30 @@ func (f *versionFixture) holdRuns(n int, code string) []string {
 	return ids
 }
 
+// newReleaseRecorder records against specs/workflowrelease: count runs, all queued, and one registration, idle.
+func newReleaseRecorder(count int) *wftrace.Recorder {
+	state, held, pausedBy, calling, seen := map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}
+	for i := 1; i <= count; i++ {
+		n := strconv.Itoa(i)
+		state[n], held[n], pausedBy[n], calling[n], seen[n] = "queued", false, "none", false, "hold"
+	}
+	return wftrace.New(wftrace.Vars{},
+		wftrace.Set("state", state), wftrace.Set("held", held), wftrace.Set("pausedBy", pausedBy),
+		wftrace.Set("pc", map[string]any{"1": "idle"}), wftrace.Set("kills", 0), wftrace.Set("pauses", 0),
+		wftrace.Set("policy", "hold"), wftrace.Set("wide", map[string]any{"1": false}),
+		wftrace.Set("calling", calling), wftrace.Set("seen", seen), wftrace.Set("last", 0))
+}
+
+// recordHeld records the call of run n that read hold and ended with version_gone under hold, as holdRuns leaves
+// the run.
+func recordHeld(t *testing.T, rec *wftrace.Recorder, n int) {
+	t.Helper()
+	key := strconv.Itoa(n)
+	record(t, rec, "CallStart", []any{n}, wftrace.SetKey("calling", key, true), wftrace.SetKey("seen", key, "hold"))
+	record(t, rec, "Gone", []any{n}, wftrace.SetKey("calling", key, false),
+		wftrace.SetKey("state", key, "paused"), wftrace.SetKey("held", key, true), wftrace.SetKey("pausedBy", key, "hold"))
+}
+
 // One registration releases every held run of its version, in batches of their own transactions: it may be the
 // last registration, and a held run that it leaves stays paused until a person resumes it.
 func TestConform_WFL239_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) {
@@ -732,18 +767,12 @@ func TestConform_WFL239_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) 
 		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
 		ids := f.holdRuns(3, "v1")
 		model := map[string]string{}
-		rec := wftrace.New(wftrace.Vars{},
-			wftrace.Set("state", map[string]any{"1": "queued", "2": "queued", "3": "queued"}),
-			wftrace.Set("held", map[string]any{"1": false, "2": false, "3": false}),
-			wftrace.Set("pausedBy", map[string]any{"1": "none", "2": "none", "3": "none"}),
-			wftrace.Set("pc", map[string]any{"1": "idle"}), wftrace.Set("kills", 0), wftrace.Set("pauses", 0))
+		rec := newReleaseRecorder(len(ids))
 		for i, id := range ids {
-			n := strconv.Itoa(i + 1)
-			model[id] = n
-			record(t, rec, "Gone", []any{i + 1},
-				wftrace.SetKey("state", n, "paused"), wftrace.SetKey("held", n, true), wftrace.SetKey("pausedBy", n, "hold"))
+			model[id] = strconv.Itoa(i + 1)
+			recordHeld(t, rec, i+1)
 		}
-		record(t, rec, "Start", []any{1}, wftrace.SetKey("pc", "1", "loop"))
+		record(t, rec, "Start", []any{1}, wftrace.SetKey("pc", "1", "loop"), wftrace.Set("last", 1))
 
 		q := mustStore(t)
 		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
@@ -792,6 +821,90 @@ func TestConform_WFL239_ReleaseHeldWorkflowRunsReleasesEveryBatch(t *testing.T) 
 	})
 }
 
+// A change of the policy from hold to move_on releases every run the hold policy paused, those of a version that
+// never comes back too: the release by version leaves them, and no registration would release them.
+func TestConform_WFL250_MoveOnReleasesTheRunsHeldOnEveryVersion(t *testing.T) {
+	mustClean(t, context.Background())
+
+	t.Run("WFL-250 the release by version leaves the runs of a gone version, the release by workflow takes them", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		f.holdRuns(2, "v1")
+		f.holdRuns(1, "v2")
+		q := mustStore(t)
+		released, err := q.ReleaseHeldWorkflowRuns(f.ctx, f.scope, f.versions["v2"])
+		require.NoError(t, err)
+		assert.Equal(t, 1, released, "a registration of v2 brings back only v2")
+
+		_, err = testDB.Pool.Exec(f.ctx, `UPDATE workflows SET version_gone_policy = 'move_on' WHERE id = $1`, f.workflow)
+		require.NoError(t, err)
+		released, err = q.ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, f.workflow)
+		require.NoError(t, err)
+		assert.Equal(t, 2, released, "under move_on the runs of v1 are released too")
+		var paused, held, queued int
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `
+			SELECT count(*) FILTER (WHERE r.state = 'paused'), count(*) FILTER (WHERE a.version_held),
+				count(*) FILTER (WHERE r.state = 'queued' AND r.version_id = $2)
+			FROM runs r JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+			WHERE r.definition_id = $1`, f.workflow, f.versions["v1"]).Scan(&paused, &held, &queued))
+		assert.Zero(t, paused)
+		assert.Zero(t, held)
+		assert.Equal(t, 2, queued, "a released run keeps its pin; its next call moves it on")
+	})
+
+	t.Run("WFL-250 the release by workflow leaves a pause by a person and the runs of another project", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1", "v2")
+		f.holdRuns(1, "v1")
+		person := f.holdRuns(1, "v1")[0]
+		_, err := testDB.Pool.Exec(f.ctx, `UPDATE run_attempts SET version_held = false WHERE run_id = $1`, person)
+		require.NoError(t, err)
+		other := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
+		other.holdRuns(1, "v1")
+		released, err := mustStore(t).ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, other.workflow)
+		require.NoError(t, err)
+		assert.Zero(t, released, "a workflow of another project is not found in this one")
+		released, err = mustStore(t).ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, f.workflow)
+		require.NoError(t, err)
+		assert.Equal(t, 1, released)
+		var state string
+		require.NoError(t, testDB.Pool.QueryRow(f.ctx, `SELECT state FROM runs WHERE id = $1`, person).Scan(&state))
+		assert.Equal(t, "paused", state, "a pause by a person stays")
+	})
+
+	// Recorded against specs/workflowrelease (WorkflowReleaseMoveOnConform.cfg): two runs held on v1, which no
+	// registration brings back, one on v2, and one registration that sets move_on, in batches of two.
+	t.Run("WFL-250 the release of a registration that sets move_on conforms to the model of the release", func(t *testing.T) {
+		store.SetReleaseBatchSizeForTest(t, 2)
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1", "v2")
+		ids := append(f.holdRuns(2, "v1"), f.holdRuns(1, "v2")...)
+		model := map[string]string{}
+		rec := newReleaseRecorder(len(ids))
+		for i, id := range ids {
+			model[id] = strconv.Itoa(i + 1)
+			recordHeld(t, rec, i+1)
+		}
+		_, err := testDB.Pool.Exec(f.ctx, `UPDATE workflows SET version_gone_policy = 'move_on' WHERE id = $1`, f.workflow)
+		require.NoError(t, err)
+		record(t, rec, "Start", []any{1}, wftrace.SetKey("pc", "1", "loop"), wftrace.Set("policy", "move_on"),
+			wftrace.SetKey("wide", "1", true), wftrace.Set("last", 1))
+
+		q := mustStore(t)
+		q.SetWorkflowQueuedAnnouncer(store.WorkflowAnnounceFunc(func(_ context.Context, _ store.DBTX, runs []*domain.JobRun) error {
+			changes := make([]wftrace.Change, 0, 1+3*len(runs))
+			changes = append(changes, wftrace.SetKey("pc", "1", lo.Ternary(len(runs) == 2, "loop", "done")))
+			for _, run := range runs {
+				n := model[run.ID]
+				changes = append(changes, wftrace.SetKey("state", n, "queued"), wftrace.SetKey("held", n, false),
+					wftrace.SetKey("pausedBy", n, "none"))
+			}
+			return rec.Record("Batch", []any{1}, changes...)
+		}))
+		released, err := q.ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, f.workflow)
+		require.NoError(t, err)
+		assert.Equal(t, 3, released)
+		conformRelease(t, rec, "WorkflowReleaseMoveOnConform.cfg")
+	})
+}
+
 // Every registration looks for the held runs of each workflow it names, an unchanged registration too. The look
 // must find the paused runs of the workflow through idx_runs_live, not walk the history of the workflow through
 // idx_runs_definition_created.
@@ -819,4 +932,104 @@ func TestWorkflowHeldRunsReadNoHistory_WFL240(t *testing.T) {
 	assert.Contains(t, plan, "idx_runs_live", plan)
 	assert.NotContains(t, plan, "idx_runs_definition_created", plan)
 	assert.NotContains(t, plan, "Seq Scan on runs", plan)
+}
+
+// A call reads the version-gone policy with its run when it starts. A registration that changes the policy while
+// the call is out must not leave the end of the call deciding with the old copy: under move_on a hold would last
+// until a person, since the release of that registration found nothing held.
+func TestConform_WFL253_AVersionGoneEndReadsThePolicyAgain(t *testing.T) {
+	mustClean(t, context.Background())
+
+	callRun := func(t *testing.T, m *modelRun) *store.WorkflowCallRun {
+		t.Helper()
+		run, err := mustStore(t).GetWorkflowCallRun(m.f.ctx, m.id)
+		require.NoError(t, err)
+		return run
+	}
+	setPolicy := func(t *testing.T, f *versionFixture, policy domain.VersionGonePolicy) {
+		t.Helper()
+		_, err := testDB.Pool.Exec(f.ctx, `UPDATE workflows SET version_gone_policy = $2 WHERE id = $1`, f.workflow, string(policy))
+		require.NoError(t, err)
+	}
+
+	// Recorded against specs/workflowrelease (WorkflowReleaseLateGoneConform.cfg): one run on a version that never
+	// comes back, whose call read hold, and one registration that sets move_on while the call is out.
+	t.Run("WFL-253 a call that read hold and ends after a change to move_on does not hold its run", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1")
+		m := f.start("v1")
+		rec := newReleaseRecorder(1)
+		run := callRun(t, m)
+		require.Equal(t, domain.VersionGoneHold, run.VersionGone)
+		record(t, rec, "CallStart", []any{1}, wftrace.SetKey("calling", "1", true), wftrace.SetKey("seen", "1", "hold"))
+
+		setPolicy(t, f, domain.VersionGoneMoveOn)
+		record(t, rec, "Start", []any{1}, wftrace.SetKey("pc", "1", "loop"), wftrace.Set("policy", "move_on"),
+			wftrace.SetKey("wide", "1", true), wftrace.Set("last", 1))
+		released, err := mustStore(t).ReleaseHeldRunsOfWorkflow(f.ctx, f.scope, f.workflow)
+		require.NoError(t, err)
+		require.Zero(t, released, "the call is out, so no run is held yet")
+		record(t, rec, "Batch", []any{1}, wftrace.SetKey("pc", "1", "done"))
+
+		move := m.endCallOf(run, versionGoneEnd("v9"))
+		assert.Equal(t, domain.RunStateQueued, move.To)
+		row := m.read()
+		assert.Equal(t, "queued", row.state, "the run moves on at its next call")
+		assert.False(t, row.versionHeld)
+		assert.Zero(t, row.alerts, "a run that is not held writes no alert")
+		record(t, rec, "Gone", []any{1}, wftrace.SetKey("calling", "1", false),
+			wftrace.SetKey("state", "1", lo.Ternary(row.state == "paused", "paused", "queued")),
+			wftrace.SetKey("held", "1", row.versionHeld),
+			wftrace.SetKey("pausedBy", "1", lo.Ternary(row.versionHeld, "hold", "none")))
+		conformRelease(t, rec, "WorkflowReleaseLateGoneConform.cfg")
+	})
+
+	t.Run("WFL-253 a call that read move_on and ends after a change back to hold holds its run", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneMoveOn, "v1")
+		m := f.start("v1")
+		run := callRun(t, m)
+		require.Equal(t, domain.VersionGoneMoveOn, run.VersionGone)
+		setPolicy(t, f, domain.VersionGoneHold)
+
+		move := m.endCallOf(run, versionGoneEnd("v9"))
+		assert.Equal(t, domain.RunStatePaused, move.To)
+		row := m.read()
+		assert.Equal(t, "paused", row.state)
+		assert.True(t, row.versionHeld, "the hold the workflow has now applies")
+		assert.Equal(t, 1, row.alerts)
+	})
+
+	t.Run("WFL-253 an end waits for a registration that is changing the policy and decides with its policy", func(t *testing.T) {
+		f := newVersionFixture(t, domain.VersionGoneHold, "v1")
+		m := f.start("v1")
+		run := callRun(t, m)
+
+		// The registration holds the workflow row, as registerWorkflowsTx does until it commits.
+		tx, err := testDB.Pool.Begin(f.ctx)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(f.ctx)) })
+		_, err = tx.Exec(f.ctx, `SELECT 1 FROM workflows WHERE id = $1 FOR NO KEY UPDATE`, f.workflow)
+		require.NoError(t, err)
+		_, err = tx.Exec(f.ctx, `UPDATE workflows SET version_gone_policy = 'move_on' WHERE id = $1`, f.workflow)
+		require.NoError(t, err)
+
+		type ended struct {
+			move store.WorkflowCallMove
+			err  error
+		}
+		done := make(chan ended, 1)
+		go func() {
+			move, err := m.endCallOfErr(run, versionGoneEnd("v9"))
+			done <- ended{move: move, err: err}
+		}()
+		select {
+		case e := <-done:
+			t.Fatalf("the end did not wait for the registration: %+v", e)
+		case <-time.After(300 * time.Millisecond):
+		}
+		require.NoError(t, tx.Commit(f.ctx))
+		e := <-done
+		require.NoError(t, e.err)
+		assert.Equal(t, domain.RunStateQueued, e.move.To, "the end reads the policy the registration committed")
+		assert.False(t, m.read().versionHeld)
+	})
 }

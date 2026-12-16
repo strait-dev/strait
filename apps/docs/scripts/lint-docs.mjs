@@ -570,6 +570,12 @@ const REQUEST_EXAMPLE_REQUIRED_FIELDS = {
   ],
   "requests/dispatch-event.json": ["source", "project_id", "payload"],
   "requests/bulk-dlq-replay.json": ["run_ids"],
+  "requests/create-pipeline-cost-gate.json": [
+    "project_id",
+    "name",
+    "slug",
+    "steps",
+  ],
 };
 const TASK_GUIDE_FILES = [
   "guides/dashboard.mdx",

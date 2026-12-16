@@ -36,13 +36,57 @@ func (p *workflowOpenPlan) openInvoke(ctx context.Context, q *Queries, wait *wor
 		// The same answer for a target of another project, so a run learns nothing about other projects.
 		return nil, failedWait(ErrorTypeTargetNotFound, "this project has no "+target.Kind+" "+strconv.Quote(target.Slug)), nil
 	}
+	// The child runs the version found here, so its input schema is known now: an input it does not accept is
+	// refused with the save, as a trigger with that input is. An input by reference was read before the transaction,
+	// which never waits on object storage; the reference names its size and hash, so it is the bytes read.
+	if target.Kind == InvokeWorkflow && p.open.CheckInput != nil {
+		input, checked := target.Input, true
+		if target.InputRef != nil {
+			input, checked = target.RefInput, target.RefInput != nil
+		}
+		if checked {
+			if err := p.open.CheckInput(target.VersionID, target.inputSchema, input); err != nil {
+				return nil, nil, &InvokeInputRefusedError{Field: target.InputField, Err: err}
+			}
+		}
+	}
 	encoded, err := json.Marshal(target)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode invoke target: %w", err)
 	}
 	child := uuid.Must(uuid.NewV7()).String()
-	wait.child, wait.invoke = &child, encoded
+	wait.child, wait.invoke, wait.inputRef = &child, encoded, target.InputRef
 	return wait, nil, nil
+}
+
+// takeInvokeInputs makes the run the owner of the input of each invoke the opening writes, before anything is
+// written, so the value stays until the child starts and takes it too, however long that takes (specs/bigvalue,
+// InvokeInput). The run must have uploaded the value or own it already, in its own project, and the reference must
+// have the size and hash that were stored. It reports false, and has written nothing, when one cannot be taken: the
+// opening is refused as a save of a result that names such a value is (value_missing). The run and its attempt are
+// locked before the values, the order of a save (specs/lockorder).
+func (p *workflowOpenPlan) takeInvokeInputs(ctx context.Context, q *Queries) (bool, error) {
+	var refs []domain.ValueRef
+	for i := range p.waits {
+		if p.waits[i].inputRef != nil {
+			refs = append(refs, *p.waits[i].inputRef)
+		}
+	}
+	if len(refs) == 0 {
+		return true, nil
+	}
+	run := RunValueOwner(p.projectID, p.open.RunID)
+	err := TakeBigValues(ctx, q.db, run, []ValueOwner{run}, refs...)
+	if errors.Is(err, ErrBlobNotFound) || errors.Is(err, ErrInvalidValueOwner) {
+		return false, nil
+	}
+	if _, wrong := errors.AsType[*BigValueIntegrityError](err); wrong {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("take the input of an invoke: %w", err)
+	}
+	return true, nil
 }
 
 // failedWait is a wait that failed at its opening with an error of Strait.
@@ -58,8 +102,8 @@ func failedWait(errorType, message string) *workflowWaitMet {
 // version it names, and fills in its ids. A disabled or archived target is not found.
 func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environmentID *string, target *WorkflowInvokeTarget) (bool, error) {
 	var (
-		definition, version *string
-		err                 error
+		definition, version, schema *string
+		err                         error
 	)
 	switch target.Kind {
 	case InvokeJob:
@@ -69,19 +113,19 @@ func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environ
 			return false, nil
 		}
 		err = q.db.QueryRow(ctx, `
-			SELECT j.id::text, v.version_id::text FROM jobs j
+			SELECT j.id::text, v.version_id::text, NULL::text FROM jobs j
 			LEFT JOIN job_versions v ON v.job_id = j.id AND v.version = $4
 			WHERE j.project_id = $1::uuid AND j.slug = $2 AND j.environment_id IS NOT DISTINCT FROM $3::uuid AND j.enabled
 			  AND ($4 = 0 OR v.job_id IS NOT NULL)`,
-			projectID, target.Slug, environmentID, number).Scan(&definition, &version)
+			projectID, target.Slug, environmentID, number).Scan(&definition, &version, &schema)
 	case InvokeWorkflow:
 		err = q.db.QueryRow(ctx, `
-			SELECT w.id::text, v.id::text FROM workflows w
+			SELECT w.id::text, v.id::text, v.input_schema::text FROM workflows w
 			JOIN workflow_versions v ON v.workflow_id = w.id
 				AND (($4 = '' AND v.id = w.current_version_id) OR ($4 <> '' AND v.code_version = $4))
 			WHERE w.project_id = $1::uuid AND w.slug = $2 AND w.environment_id IS NOT DISTINCT FROM $3::uuid
 			  AND w.enabled AND w.archived_at IS NULL`,
-			projectID, target.Slug, environmentID, target.Version).Scan(&definition, &version)
+			projectID, target.Slug, environmentID, target.Version).Scan(&definition, &version, &schema)
 	default:
 		return false, nil
 	}
@@ -93,6 +137,9 @@ func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environ
 	}
 	target.DefinitionID = deref(definition)
 	target.VersionID = deref(version)
+	if schema != nil && *schema != jsonNull {
+		target.inputSchema = json.RawMessage(*schema)
+	}
 	return true, nil
 }
 
@@ -290,6 +337,16 @@ type workflowChild struct {
 	deadlineOf            WorkflowChildDeadline
 }
 
+// inputRef is a copy of the reference to the input of the child, or nil for an inline input. The child takes the
+// value from its parent, which took it at the opening (specs/bigvalue, TakeOnCopy).
+func (c workflowChild) inputRef() *domain.ValueRef {
+	if c.target.InputRef == nil {
+		return nil
+	}
+	ref := *c.target.InputRef
+	return &ref
+}
+
 // WorkflowChildDeadline is the deadline of a child from its parent's deadline, the timeout of the invoke (0 for
 // none) and the time of the start (specs/deadline, rule 3). The workflows module owns the rule.
 type WorkflowChildDeadline func(parent *time.Time, own time.Duration, now time.Time) *time.Time
@@ -315,7 +372,7 @@ func (c workflowChild) childDeadline(now time.Time) *time.Time {
 func (q *Queries) insertJobChild(ctx context.Context, c workflowChild) error {
 	now := time.Now()
 	run := &domain.JobRun{
-		ID: c.id, JobID: c.target.DefinitionID, ProjectID: c.projectID, Payload: c.target.Input,
+		ID: c.id, JobID: c.target.DefinitionID, ProjectID: c.projectID, Payload: c.target.Input, PayloadRef: c.inputRef(),
 		ParentRunID: c.parent, LineageDepth: c.depth, TriggeredBy: domain.TriggerSpawn, NextRetryAt: &now,
 		IdempotencyKey: "invoke:" + c.id,
 	}
@@ -365,14 +422,16 @@ func (q *Queries) insertWorkflowChild(ctx context.Context, c workflowChild) erro
 	if err != nil {
 		return err
 	}
-	if !inserted {
-		var exists bool
-		if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND kind = 'workflow')`, c.id).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return errInvokeTargetGone
-		}
+	if inserted {
+		child := &domain.WorkflowRun{ID: c.id, ProjectID: c.projectID, PayloadRef: c.inputRef()}
+		return attachWorkflowPayload(ctx, q.db, child, c.parent)
+	}
+	var exists bool
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND kind = 'workflow')`, c.id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return errInvokeTargetGone
 	}
 	return nil
 }

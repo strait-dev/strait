@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/groupcommit"
 	"strait/internal/store"
@@ -53,6 +54,10 @@ type Saver struct {
 	now      func() time.Time
 	random   func() float64
 	filter   EventFilter
+	// schemas checks the input of an invoke of a workflow against the input schema of the child's version.
+	schemas *domain.WorkflowInputSchemas
+	// values reads the input of an invoke of a workflow sent by reference, for that check.
+	values ValueLoader
 }
 
 const (
@@ -112,12 +117,33 @@ func NewSaver(db SaveStore) *Saver {
 		cleanups: newRunFlagCache(policyCacheSize),
 		now:      time.Now,
 		random:   rand.Float64,
+		schemas:  domain.NewWorkflowInputSchemas(0),
 	}
 }
 
 // Save checks a save, writes it, and answers with the rows as they are now. A *ProtocolError is a refusal and
-// saved nothing; any other error says nothing about the rows, and the client sends the same save again.
+// saved nothing; any other error says nothing about the rows, and the client sends the same save again. Each save
+// is counted by its outcome.
 func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
+	reply, err := s.save(ctx, caller, req)
+	recordSave(ctx, err)
+	return reply, err
+}
+
+// ReadSteps answers GET steps: with seen, the waits that resolved after it; otherwise the page of the journal after
+// the key after, or the first page when after is empty. A cursor that is no key is a bad request.
+func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen *int) (*StepsPage, error) {
+	scope, err := store.NewProjectScope(caller.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if seen != nil {
+		return s.readResolved(ctx, scope, caller.RunID, *seen)
+	}
+	return s.readJournalPage(ctx, scope, caller.RunID, after)
+}
+
+func (s *Saver) save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
 	if err := checkSave(req); err != nil {
 		return nil, err
 	}
@@ -131,6 +157,7 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 	if err != nil {
 		return nil, err
 	}
+	crashpoint.Hit(crashpoint.WorkflowBeforeStepSave)
 	var answer store.WorkflowSaveAnswer
 	if namesValues(save) {
 		// A save that names large values goes alone: the take of a value it cannot have rolls back its
@@ -148,20 +175,8 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 	if refusal := refusalOf(answer.Verdict); refusal != nil {
 		return nil, refusal
 	}
+	crashpoint.Hit(crashpoint.WorkflowAfterStepSave)
 	return s.reply(ctx, caller, req, save, answer)
-}
-
-// ReadSteps answers GET steps: with seen, the waits that resolved after it; otherwise the page of the journal after
-// the key after, or the first page when after is empty. A cursor that is no key is a bad request.
-func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen *int) (*StepsPage, error) {
-	scope, err := store.NewProjectScope(caller.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	if seen != nil {
-		return s.readResolved(ctx, scope, caller.RunID, *seen)
-	}
-	return s.readJournalPage(ctx, scope, caller.RunID, after)
 }
 
 // saveInGroup writes a save in the statement of a group, or alone when the statement of its group failed.

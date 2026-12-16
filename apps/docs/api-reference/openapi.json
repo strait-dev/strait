@@ -6729,6 +6729,27 @@
             "type": "string"
           },
           "condition": {},
+          "cost_gate_default_action": {
+            "description": "What the cost gate does when nobody answers in time: approve starts the job, reject fails the step. Absent is reject. Needs cost_gate_threshold_microusd.",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "type": "string"
+          },
+          "cost_gate_threshold_microusd": {
+            "description": "For a job step: when the estimated cost of its job, in millionths of a US dollar, is over this, the step waits for an approval before its job starts. 0 or absent is no gate.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cost_gate_timeout_secs": {
+            "description": "Seconds the approval of the cost gate waits for an answer before cost_gate_default_action applies. 0 or absent is 3600. Needs cost_gate_threshold_microusd.",
+            "format": "int64",
+            "maximum": 2592000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "depends_on": {
             "items": {
               "type": "string"
@@ -7423,6 +7444,14 @@
           "timeout_ms": {
             "format": "int64",
             "type": "integer"
+          },
+          "version_gone_policy": {
+            "description": "What a run does when the code of its version no longer answers: move_on pins it to the version that answers, hold pauses it until its version is back. Absent keeps the workflow's policy, which is move_on for a new workflow.",
+            "enum": [
+              "move_on",
+              "hold"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -7446,6 +7475,14 @@
             ],
             "type": "string"
           },
+          "version_gone_policy": {
+            "description": "The policy of the workflow after the registration.",
+            "enum": [
+              "move_on",
+              "hold"
+            ],
+            "type": "string"
+          },
           "workflow_id": {
             "type": "string"
           }
@@ -7454,7 +7491,8 @@
           "slug",
           "workflow_id",
           "status",
-          "current"
+          "current",
+          "version_gone_policy"
         ],
         "type": "object"
       },
@@ -9890,7 +9928,7 @@
             "type": "string"
           },
           "payload": {
-            "description": "The input of the run, at most 256 KiB of JSON. It must match the input schema of the current version."
+            "description": "The input of the run, at most 10 MiB of JSON. An input over 256 KiB is kept in object storage, and a server without object storage refuses it with too_large. It must match the input schema of the current version."
           },
           "priority": {
             "format": "int64",
@@ -11340,6 +11378,75 @@
         ],
         "type": "object"
       },
+      "WorkflowResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/WorkflowResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "archived_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "current_version": {
+            "$ref": "#/components/schemas/WorkflowVersionResponse",
+            "description": "Absent only while the project is purged"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "max_concurrency": {
+            "description": "0 or absent for no limit",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_concurrency_per_key": {
+            "description": "0 or absent for no limit",
+            "format": "int64",
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version_gone_policy": {
+            "description": "What a run does when the code of its version no longer answers",
+            "enum": [
+              "move_on",
+              "hold"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "enabled",
+          "version_gone_policy",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "WorkflowRunControlBody": {
         "additionalProperties": false,
         "properties": {
@@ -11543,6 +11650,49 @@
         },
         "required": [
           "steps"
+        ],
+        "type": "object"
+      },
+      "WorkflowVersionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code_version": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "http calls the registered url; worker sends the call to a worker of the queue",
+            "enum": [
+              "http",
+              "worker"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "queue": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code_version",
+          "name",
+          "mode",
+          "created_at"
         ],
         "type": "object"
       }
@@ -14547,7 +14697,7 @@
     },
     "/sdk/v1/runs/{runID}/wait-for-event": {
       "post": {
-        "description": "Pauses the run until an external event with the specified key is received.",
+        "description": "Pauses the run until an external event with the specified key is received. A key that starts with spawn-await: belongs to the server and is refused with 400.",
         "operationId": "sdk-wait-for-event",
         "parameters": [
           {
@@ -19465,7 +19615,7 @@
     },
     "/v1/approvals": {
       "get": {
-        "description": "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
+        "description": "Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one, and so does an owner or admin of the organization, whatever their project role. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.",
         "operationId": "list-approvals",
         "parameters": [
           {
@@ -23833,7 +23983,7 @@
     },
     "/v1/events/dispatch": {
       "post": {
-        "description": "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and nothing is stored or started.",
+        "description": "Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. An event_key that starts with spawn-await: belongs to the server and is refused with 400. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and nothing is stored or started.",
         "operationId": "dispatch-event",
         "requestBody": {
           "content": {
@@ -23957,7 +24107,7 @@
     },
     "/v1/events/prefix/{prefix}/send": {
       "post": {
-        "description": "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. A project at its stored_events limit gets 429 and stores nothing.",
+        "description": "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.",
         "operationId": "send-event-by-prefix",
         "parameters": [
           {
@@ -24526,7 +24676,7 @@
     },
     "/v1/events/{eventKey}/send": {
       "post": {
-        "description": "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and the event is not stored.",
+        "description": "Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits. A key that starts with spawn-await: belongs to the server and is refused with 400. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and the event is not stored.",
         "operationId": "send-event",
         "parameters": [
           {
@@ -46315,6 +46465,115 @@
         "summary": "Replay a dead letter of a workflow run",
         "tags": [
           "Runs"
+        ]
+      }
+    },
+    "/v1/workflows/{workflowID}": {
+      "get": {
+        "description": "Returns a code-first workflow, named by its id or its slug, with its settings and the code version new runs start on. Needs workflows:read.",
+        "operationId": "get-workflow",
+        "parameters": [
+          {
+            "description": "The id of the workflow, or its slug in the environment of the key",
+            "in": "path",
+            "name": "workflowID",
+            "required": true,
+            "schema": {
+              "description": "The id of the workflow, or its slug in the environment of the key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get a workflow",
+        "tags": [
+          "Workflows"
         ]
       }
     },

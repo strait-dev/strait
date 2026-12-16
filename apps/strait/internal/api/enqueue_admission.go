@@ -57,10 +57,14 @@ func isEventSendRequest(r *http.Request) bool {
 }
 
 // usesTriggerPool reports whether r runs on the trigger pool: a trigger of a job or a
-// pipeline, single or bulk, or an event send. It reads the path alone, because the
-// request is admitted before it is routed.
+// pipeline, single or bulk, a trigger of a workflow, or an event send. A workflow trigger
+// with a large input stores it and holds the run limits under the same mark. It reads the
+// path alone, because the request is admitted before it is routed.
 func usesTriggerPool(r *http.Request) bool {
 	if _, job := triggeredJobID(r); job {
+		return true
+	}
+	if _, workflow := triggeredWorkflowRef(r); workflow {
 		return true
 	}
 	return isPipelineTriggerRequest(r) || isEventSendRequest(r)

@@ -387,6 +387,11 @@ message WorkflowDefinition {
   int64 budget_ms = 6;
   int64 timeout_ms = 7;
   int64 run_timeout_ms = 8;
+  // What a run does when the code of its version no longer answers: move_on or hold. Unset keeps the
+  // workflow's policy, which is move_on for a new workflow. It is a setting of the workflow, not part of the
+  // definition, so changing it under a known code version is no conflict. Only a key with workflows:write
+  // changes it.
+  string version_gone_policy = 9;
 }
 
 message WorkflowRegistered {
@@ -397,6 +402,8 @@ message WorkflowRegistered {
   // True when new runs start on this code version.
   bool current = 4;
   WorkflowError error = 5;
+  // The workflow's policy after the registration: move_on or hold. Unset when error is set.
+  string version_gone_policy = 6;
 }
 
 // WorkflowCall is what a call of a workflow run needs besides the fields of its assignment.

@@ -64,6 +64,28 @@ alert AS (
 )
 SELECT EXISTS (SELECT 1 FROM pinned), COALESCE((SELECT versions_gone FROM counted), 1)`
 
+// workflowVersionGonePolicySQL reads the version-gone policy of a run's workflow with a share lock of the workflow
+// row. A registration that changes the policy takes the row FOR NO KEY UPDATE, which the share lock excludes, so
+// the end of a call and the change are serialized: an end that commits first is a held run the release of the
+// registration finds, and an end that waited reads the new policy. The end holds the lock of the run already; a
+// registration locks no run in its transaction and releases held runs only after it committed, so the two never
+// wait for each other in a cycle.
+const workflowVersionGonePolicySQL = `
+SELECT w.version_gone_policy FROM runs r
+JOIN workflows w ON w.id = r.definition_id AND w.project_id = r.project_id
+WHERE r.id = $1::uuid AND r.kind = 'workflow'
+FOR SHARE OF w`
+
+// lockWorkflowVersionGonePolicy returns the version-gone policy of the run's workflow as it stands now, under a
+// share lock of the workflow until the end of the transaction.
+func (q *Queries) lockWorkflowVersionGonePolicy(ctx context.Context, runID string) (domain.VersionGonePolicy, error) {
+	var policy string
+	if err := q.db.QueryRow(ctx, workflowVersionGonePolicySQL, runID).Scan(&policy); err != nil {
+		return "", fmt.Errorf("read version gone policy: %w", err)
+	}
+	return domain.VersionGonePolicy(policy), nil
+}
+
 // applyWorkflowVersionGone writes the version_gone part of move before the move itself, in the transaction that
 // ends the call, and sets when the run is due. A move without that part writes nothing.
 func (q *Queries) applyWorkflowVersionGone(ctx context.Context, end WorkflowCallEnd, move *WorkflowCallMove) error {
@@ -104,6 +126,19 @@ JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
 WHERE r.definition_id = (SELECT v.workflow_id FROM workflow_versions v WHERE v.id = $2::uuid)
   AND r.index_state = 'paused'
   AND r.project_id = $1::uuid AND r.version_id = $2::uuid AND r.kind = 'workflow' AND r.state = 'paused'
+  AND a.version_held
+ORDER BY r.id
+LIMIT $3
+FOR NO KEY UPDATE OF r`
+
+// workflowHeldRunsOfWorkflowSQL is workflowHeldRunsSQL for every version of a workflow: under move_on no run of
+// the workflow stays held, whatever its version, since the policy that held it no longer applies.
+const workflowHeldRunsOfWorkflowSQL = `
+SELECT r.id::text, r.attempt FROM runs r
+JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+WHERE r.definition_id = $2::uuid
+  AND r.index_state = 'paused'
+  AND r.project_id = $1::uuid AND r.kind = 'workflow' AND r.state = 'paused'
   AND a.version_held
 ORDER BY r.id
 LIMIT $3
@@ -162,34 +197,57 @@ func (q *Queries) RunInTxAnnouncingWorkflows(ctx context.Context, fn func(contex
 func (q *Queries) ReleaseHeldWorkflowRuns(ctx context.Context, scope ProjectScope, versionID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReleaseHeldWorkflowRuns")
 	defer span.End()
+	released, err := q.releaseHeld(ctx, scope, workflowHeldRunsSQL, versionID)
+	if err != nil {
+		return released, fmt.Errorf("release held workflow runs: %w", err)
+	}
+	return released, nil
+}
 
+// ReleaseHeldRunsOfWorkflow is ReleaseHeldWorkflowRuns for every version of a workflow whose policy is move_on,
+// as a registration that changed the policy from hold leaves it: the runs held before the change are queued, and
+// their next call moves them to the version that answers. A registration of a move_on workflow runs it every
+// time, so a run that a call held while the change committed, and a release that failed, wait only for the next
+// registration.
+func (q *Queries) ReleaseHeldRunsOfWorkflow(ctx context.Context, scope ProjectScope, workflowID string) (int, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReleaseHeldRunsOfWorkflow")
+	defer span.End()
+	released, err := q.releaseHeld(ctx, scope, workflowHeldRunsOfWorkflowSQL, workflowID)
+	if err != nil {
+		return released, fmt.Errorf("release held runs of workflow: %w", err)
+	}
+	return released, nil
+}
+
+// releaseHeld takes batches of the held runs that heldSQL finds for target until one comes back short.
+func (q *Queries) releaseHeld(ctx context.Context, scope ProjectScope, heldSQL, target string) (int, error) {
 	bound, _, _, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return 0, fmt.Errorf("release held workflow runs: %w", err)
+		return 0, err
 	}
 	released := 0
 	for {
-		queued, full, err := bound.releaseHeldBatch(ctx, q.workflowQueued, scope, versionID)
+		queued, full, err := bound.releaseHeldBatch(ctx, q.workflowQueued, scope, heldSQL, target)
 		released += queued
 		if err != nil {
-			return released, fmt.Errorf("release held workflow runs: %w", err)
+			return released, err
 		}
 		if !full {
 			return released, nil
 		}
 		if err := ctx.Err(); err != nil {
-			return released, fmt.Errorf("release held workflow runs: %w", err)
+			return released, err
 		}
 	}
 }
 
-// releaseHeldBatch releases at most releaseBatchSize held runs of the version in one transaction. full reports
-// that it locked that many, so more may wait. It clears version_held on every run it locked, also on one it could
-// not queue, so no later batch finds the same run and the release ends.
-func (q *Queries) releaseHeldBatch(ctx context.Context, announce WorkflowQueuedAnnouncer, scope ProjectScope, versionID string) (released int, full bool, err error) {
+// releaseHeldBatch releases at most releaseBatchSize held runs that heldSQL finds for target in one transaction.
+// full reports that it locked that many, so more may wait. It clears version_held on every run it locked, also on
+// one it could not queue, so no later batch finds the same run and the release ends.
+func (q *Queries) releaseHeldBatch(ctx context.Context, announce WorkflowQueuedAnnouncer, scope ProjectScope, heldSQL, target string) (released int, full bool, err error) {
 	err = q.runInTxAnnouncing(ctx, announce, func(ctx context.Context, tx *Queries) error {
 		released, full = 0, false
-		held, err := tx.lockHeldWorkflowRuns(ctx, scope, versionID)
+		held, err := tx.lockHeldWorkflowRuns(ctx, scope, heldSQL, target)
 		if err != nil {
 			return err
 		}
@@ -222,12 +280,12 @@ type heldWorkflowRun struct {
 	attempt int
 }
 
-func (q *Queries) lockHeldWorkflowRuns(ctx context.Context, scope ProjectScope, versionID string) ([]heldWorkflowRun, error) {
+func (q *Queries) lockHeldWorkflowRuns(ctx context.Context, scope ProjectScope, heldSQL, target string) ([]heldWorkflowRun, error) {
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.db.Query(ctx, workflowHeldRunsSQL, projectID, versionID, releaseBatchSize)
+	rows, err := q.db.Query(ctx, heldSQL, projectID, target, releaseBatchSize)
 	if err != nil {
 		return nil, err
 	}

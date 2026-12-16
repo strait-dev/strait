@@ -106,6 +106,12 @@ const EVENTS = [
     label: "Approval canceled",
     description: "Fired when the run of an approval ended first",
   },
+  {
+    value: "workflow_run.version_held",
+    label: "Workflow run held",
+    description:
+      "Fired when a workflow run is paused because its code version is gone",
+  },
 ] as const;
 
 const createWebhookSchema = z.object({

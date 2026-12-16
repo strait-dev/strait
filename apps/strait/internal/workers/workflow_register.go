@@ -127,6 +127,7 @@ func checkWorkerDefinitions(defs []*workerv1.WorkflowDefinition, answer []*worke
 		definition, err := domain.NewWorkflowDefinition(field, &domain.WorkflowDefinitionInput{
 			Slug: def.GetSlug(), Name: def.GetName(), Description: def.GetDescription(), InputSchema: def.GetInputSchemaJson(),
 			Retry: def.GetRetryJson(), BudgetMS: def.GetBudgetMs(), TimeoutMS: def.GetTimeoutMs(), RunTimeoutMS: def.GetRunTimeoutMs(),
+			VersionGone: domain.VersionGonePolicy(def.GetVersionGonePolicy()),
 		})
 		if err != nil {
 			answer[i].Error = workflowFieldRefusal(err)
@@ -139,6 +140,7 @@ func checkWorkerDefinitions(defs []*workerv1.WorkflowDefinition, answer []*worke
 		seen[def.GetSlug()] = struct{}{}
 		registration.Workflows = append(registration.Workflows, store.RegisteredDefinition{
 			Slug: def.GetSlug(), Definition: definition, Hash: definition.Hash(),
+			VersionGone: domain.VersionGonePolicy(def.GetVersionGonePolicy()),
 		})
 		places = append(places, i)
 	}
@@ -189,6 +191,7 @@ func answerStored(workflows []store.RegisteredWorkflow, places []int, answer []*
 		}
 		entry := answer[places[i]]
 		entry.WorkflowId, entry.Status, entry.Current = w.WorkflowID, status, w.Current
+		entry.VersionGonePolicy = string(w.VersionGone)
 	}
 }
 
@@ -238,5 +241,7 @@ func (s *workerService) matchWorkerWorkflows(ctx context.Context, scope store.Te
 			continue
 		}
 		entry.WorkflowId, entry.Status, entry.Current = w.WorkflowID, workflowStatusUnchanged, w.Current
+		// A key that may not register changes no setting: the answer has the policy the workflow keeps.
+		entry.VersionGonePolicy = string(w.VersionGone)
 	}
 }

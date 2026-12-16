@@ -447,14 +447,25 @@ func runProjectLock(project string) string {
 
 const runProjectLive = "NOT EXISTS (SELECT 1 FROM run_project WHERE deleted_at IS NOT NULL)"
 
+// goneWorkflowRun says that runDeleteSQL deletes a workflow run. It names no row of the table it guards.
+const goneWorkflowRun = `EXISTS (SELECT 1 FROM gone w WHERE w.kind = 'workflow')`
+
 // runDeleteSQL deletes the runs doomed selects, with every row that hangs off them, and
-// publishes run.deleted for each. doomed is a SELECT of ids from runs that locks the rows.
+// publishes run.deleted for each. The link of a workflow run and its cleanup run goes with
+// either run: it reads nothing once one of them is gone. doomed is a SELECT of ids from runs that locks the rows.
 // Ready-event rows stay for SweepReadyEvents. It leaves a pipeline run alone: its steps hang off it,
 // and its event is not run.deleted.
 func runDeleteSQL(doomed string) string {
 	var side strings.Builder
 	for _, table := range sweepRunSideTables {
 		side.WriteString("gone_" + table + " AS (DELETE FROM " + table + " x USING gone g WHERE x.run_id = g.id),\n")
+	}
+	// Only a workflow run has a journal, a pause or a cleanup link. The condition that a workflow run goes names no
+	// row of the table, so it is a one-time filter above the scans: a batch of job runs reads no partition of the
+	// journal, where a join with gone alone would scan each one.
+	for _, table := range workflowRunSideTables {
+		side.WriteString("gone_" + table + " AS (DELETE FROM " + table +
+			" x USING gone g WHERE x.run_id = g.id AND g.kind = 'workflow' AND " + goneWorkflowRun + "),\n")
 	}
 	return `
 WITH doomed AS (` + doomed + `),
@@ -464,6 +475,10 @@ gone AS (
 gone_attempts AS (DELETE FROM run_attempts x USING gone g WHERE x.run_id = g.id),
 gone_slots AS (DELETE FROM run_slots x USING gone g WHERE x.run_id = g.id),
 gone_events AS (DELETE FROM run_events x USING gone g WHERE x.run_id = g.id),
+gone_cleanups AS (
+	DELETE FROM workflow_cleanups x USING gone g
+	WHERE (x.parent_run_id = g.id OR x.cleanup_run_id = g.id) AND g.kind = 'workflow' AND ` + goneWorkflowRun + `
+),
 ` + side.String() + releaseBigValues("gone", ValueOwnerRun) + deleteApprovalsOf("gone") + `run_outbox AS (
 	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
 	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,

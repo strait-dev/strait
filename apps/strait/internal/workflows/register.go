@@ -127,6 +127,8 @@ type RegisteredWorkflow struct {
 	// Status is created for a new code version, and unchanged for a known one.
 	Status  string
 	Current bool
+	// VersionGone is the policy of the workflow after the registration.
+	VersionGone domain.VersionGonePolicy
 }
 
 // Register stores the workflows of one build at one endpoint: all of them, or none and an *Error.
@@ -220,7 +222,9 @@ func checkDefinitions(inputs []domain.WorkflowDefinitionInput) ([]store.Register
 			return nil, badRequest(field+".slug", "is listed twice")
 		}
 		seen[inputs[i].Slug] = struct{}{}
-		definitions[i] = store.RegisteredDefinition{Slug: inputs[i].Slug, Definition: def, Hash: def.Hash()}
+		definitions[i] = store.RegisteredDefinition{
+			Slug: inputs[i].Slug, Definition: def, Hash: def.Hash(), VersionGone: inputs[i].VersionGone,
+		}
 	}
 	return definitions, nil
 }
@@ -275,7 +279,9 @@ func replyEntries(workflows []store.RegisteredWorkflow) []RegisteredWorkflow {
 		if w.Created {
 			status = "created"
 		}
-		entries[i] = RegisteredWorkflow{Slug: w.Slug, WorkflowID: w.WorkflowID, Status: status, Current: w.Current}
+		entries[i] = RegisteredWorkflow{
+			Slug: w.Slug, WorkflowID: w.WorkflowID, Status: status, Current: w.Current, VersionGone: w.VersionGone,
+		}
 	}
 	return entries
 }

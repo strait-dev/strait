@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	straitcrypto "strait/internal/crypto"
+	"strait/internal/workflows"
 )
 
 // WorkflowStepRoutes answers the step routes of workflow runs. The workflows module implements them, with the
@@ -21,9 +22,23 @@ type WorkflowStepRoutes interface {
 
 const workflowStepsPath = "/runs/{runID}/steps"
 
+// projectLimitedRoutes is step routes that count each request in the rate limit of the run's project once they
+// have read the call token. *workflows.StepRoutes is one.
+type projectLimitedRoutes interface {
+	SetProjectLimit(limit workflows.ProjectLimit)
+}
+
+var _ projectLimitedRoutes = (*workflows.StepRoutes)(nil)
+
 // SetWorkflowStepRoutes serves the step routes of workflow runs. It is called before the server serves; without
-// it those routes answer 503.
-func (s *Server) SetWorkflowStepRoutes(routes WorkflowStepRoutes) { s.workflowSteps = routes }
+// it those routes answer 503. Routes that read the project from their token are given the project's rate limit,
+// which the other SDK routes take from projectRateLimit after runTokenAuth.
+func (s *Server) SetWorkflowStepRoutes(routes WorkflowStepRoutes) {
+	if limited, ok := routes.(projectLimitedRoutes); ok {
+		limited.SetProjectLimit(s.limitWorkflowStep)
+	}
+	s.workflowSteps = routes
+}
 
 // mountWorkflowStepRoutes adds the step routes under /sdk/v1. They do not use runTokenAuth: the token of a call
 // names the project, the environment and the claim, and the save statement checks all three against the attempt

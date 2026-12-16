@@ -1,0 +1,263 @@
+---
+title: "Workflow Protocol"
+description: "The messages between Strait and the code of a code-first workflow: the signed call, the journal, step saves, step types, outcomes and error codes."
+icon: "network-wired"
+---
+
+This page is for the author of the code that answers workflow calls, or for reading a failed call in your logs. No published Strait SDK implements it yet, so today that code is your own. To write a workflow, start with [Code-first Workflows](/concepts/durable-workflows).
+
+The protocol is version `1.0`. "Client" is the code on your side: the HTTP handler at the address you register (called `serve()` in the planned SDKs), or a [private worker](/guides/private-workers). The JSON schemas, test vectors and limits are in the Strait repository under `apps/strait/protocol/workflow/v1/`.
+
+## Transports
+
+| Message | HTTP | Worker stream |
+|---|---|---|
+| Call | `POST` to your registered address | `TaskAssignment.workflow_call` |
+| Save | `POST /sdk/v1/runs/{runID}/steps` | `StepSave`, answered by `StepSaveReply` |
+| Read the journal | `GET /sdk/v1/runs/{runID}/steps` | the same HTTP route |
+| Large value | `POST /sdk/v1/runs/{runID}/values` and `GET /sdk/v1/runs/{runID}/values/{valueID}` | the same HTTP routes |
+| Outcome | the answer to the call | `TaskResult.workflow_outcome` |
+| Register | `POST /v1/workflows/register` | `WorkerRegistration.workflows` |
+
+Rules for both:
+
+- An int64 is a JSON number, at most 2^53 - 1. A time is RFC 3339 in UTC with milliseconds. A hash is lower case hex.
+- A large value is `{key, size, sha256}`.
+- The run id is the public one, `run_...`.
+- A reader ignores a field it does not know. Names are case sensitive.
+- JSON that is not valid UTF-8, holds NaN, or nests deeper than 100 is refused.
+- The client takes the address of the Strait API from its own configuration, never from a call.
+
+## Signed Calls
+
+An HTTP call carries these headers:
+
+| Header | Meaning |
+|---|---|
+| `Content-Type` | `application/vnd.strait.workflow-call+json` |
+| `X-Run-Id` | The run id that is signed |
+| `X-Strait-Timestamp` | Unix seconds when Strait signed. Every send signs again |
+| `X-Strait-Signature` | `v1=<hex of HMAC-SHA256(secret, timestamp + "." + run_id + "." + body)>` with the current secret |
+| `X-Strait-Signature-Previous` | The same with the previous secret, for 24 hours after a rotation |
+| `X-Run-Token` | The bearer token for the routes under `/sdk/v1`. Never log it |
+| `Strait-Deadline`, `Strait-Idempotency-Key` | Copies of body fields, for people and proxies |
+| `Traceparent` | The trace of the run |
+
+Before it runs any of your code, the client:
+
+1. Reads the raw body, at most 4 MiB, without parsing it.
+2. Checks the timestamp against its own clock: at most 300 seconds either way, or `stale_signature`.
+3. Computes the MAC with each secret it holds and compares it with each signature header in constant time. One match is enough. No match, a missing header, or no secret: `invalid_signature`.
+4. Parses the body. A header that differs from the body is `invalid_signature`.
+5. Checks the protocol version, the body, the duplicate rule, the workflow and the code version.
+
+A captured call cannot do much when sent again. The signature is fresh for 300 seconds. The handler remembers each `(run_id, claim)` pair for 10 minutes and answers `duplicate_call`. Every save is checked against the claim, so a stale call cannot save over a newer one. Outside of development, the address must use HTTPS.
+
+The worker stream is not signed for each message: TLS and the API key authenticate the stream.
+
+## The Call
+
+| Field | Meaning |
+|---|---|
+| `protocol` | `1.0` |
+| `run_id`, `workflow`, `code_version` | What to run. The code version is the one the run is pinned to |
+| `claim` | The number of this claim of the run. It only grows |
+| `attempt` | The try of the run. It grows only after a call that failed with nothing saved |
+| `idempotency_key` | The same in every call of the run |
+| `budget_ms` | How long the call may start new steps |
+| `timeout_ms` | When Strait gives up on the call |
+| `deadline` | When the run ends. Absent without a run timeout |
+| `input` or `input_ref` | The input |
+| `journal`, `steps`, `next` | The first page of rows, the number of rows in all, and where the next page starts |
+| `seen` | The number of the last resolved wait that the journal holds |
+| `limits` | `inline_bytes`, `steps` and `branches` for this project |
+| `cleanup` | Set for a cleanup call |
+
+`budget_ms` and `timeout_ms` count from the moment the client has the call, so the clocks need not agree. When the budget is used up, the client starts no new step, lets running steps finish and save, and answers `continue`.
+
+The run token works until `timeout_ms` plus 60 seconds and names the run and the claim.
+
+A call holds up to 1 MiB of journal rows. When `next` is set, the client reads `GET /sdk/v1/runs/{runID}/steps?after=<next>` until there is no `next`, and reads the whole journal before it starts the function.
+
+## The Journal
+
+The journal has one row for each step the code reached. The order of rows means nothing.
+
+A step is named by its branch path, its name, and a counter: 0 for the first step with that name in that branch, then 1, and so on. The key is computed from the three:
+
+```text
+key  = first 16 bytes of SHA-256(part("strait.workflow.step-key.v1") + part(branch) + part(name) + part(counter))
+part = length in bytes as 8 bytes, big endian, then the bytes in UTF-8
+```
+
+The counter is decimal ASCII. On the wire a key is 32 lower case hex digits. With an empty branch, the step `charge` with counter 0 has the key `a2ce069adc25bc9f24f52fac9f28df67`.
+
+The branch path is empty outside of groups. Inside, each enclosing group adds a segment `<group name>:<counter of the group>:<label>`, joined by `/`. In a name or label, `%` is written `%25`, `/` is `%2F` and `:` is `%3A`. The label is the index for a list of branches and the key for an object.
+
+A name has 1 to 255 code points and no control characters, and is not normalized.
+
+Your code gets `<idempotency_key of the run>_<step key in hex>` to pass to the systems it calls. It is the same for every try of the step.
+
+A row has `branch`, `name`, `counter`, `type`, `state`, `attempt`, and then `result`, `result_ref` or `error`. Other fields: `order` for a `defer`, `decided_by` for a group, `timed_out` for an event wait, `child` for an invoke.
+
+| State | The client |
+|---|---|
+| `completed` | Returns the result and does not run the step |
+| `failed` | Throws the error and does not run the step |
+| `running` | A try failed. The next try may start after `retry_in_ms` |
+| `waiting` | The wait is open. This branch is blocked |
+
+An error has `type`, `message`, `retry` (absent means true), `retry_after_ms`, `data`, `reason` and `cut`. `type`, `message` and `data` have at most 64 KiB together. Above that the client drops `data`, then cuts the message, and sets `cut`. Types that start with `strait.` belong to Strait.
+
+Only a save of a client adds a row. Strait changes rows, for example when a wait resolves, and never adds one.
+
+## Code That Changed
+
+Before a client runs any new step in a call, it walks the function over the whole journal, in every branch, until each branch stands at a step without a row, at an open step, or at its end.
+
+- It counts `met`, the rows the code asked for. The rows under a decided group count as met with it.
+- A row with the same key and another `type` means the code changed.
+- When `met` is not the number of rows, the code changed: some row has no place in the code.
+- A step that moved past another step with another name is not a change. Names decide, not the order.
+
+A client that finds a change answers `code_changed` and runs nothing. Strait checks too: the first save of a call carries `met`, and the outcome carries it again. A run that ends this way goes to the dead letter queue with the reason `code_changed`, with no retry and no cleanup run. See [Workflow Versions](/concepts/workflow-versions).
+
+## Saving Steps
+
+The client sends a save, waits for the answer, and only then goes on in that branch.
+
+A request has `met` (first save of a call only), `seen` and `steps`. Over HTTP it sends `Authorization: Bearer <run token>` and `Strait-Protocol: 1.0`.
+
+- 1 to 100 steps, at most 1 MiB. All are saved or none.
+- A request holds waits that open, or steps that ended, never both.
+- The first save of a call goes alone.
+- At most 8 saves wait for an answer at once.
+
+Strait saves in one transaction: it locks the open attempt of the run, checks the run, the claim and the lease, checks `met` and the number of rows, and writes the rows. A save renews the lease.
+
+The answer has `saved`, one entry for each step: `fresh`, `state` and the rest of the row as it is now. The client goes on with this row, not with what it sent. The answer also has `resolved` and `seen` (waits that resolved since the client's `seen`), `more` when there are more to read, and `pause`.
+
+| Case | Answer | The client |
+|---|---|---|
+| Saved | 200, `fresh: true` | Goes on |
+| The same step again, after a lost answer | 200 with the saved row | Goes on with the saved row |
+| A failed try with tries left | 200, `running`, `attempt`, `retry_in_ms` | Tries again after the delay, or ends with `waiting` when every branch is blocked |
+| A failed try, the last one or `retry: false` | 200, `failed` | Throws the error into the function |
+| Another call has the run | 409 `claim_lost` | Ends with `stopped` |
+| The run was canceled or ended | 410 `run_ended` | Ends with `stopped` |
+| A pause was asked for | 200, `pause: true`, the step is saved | Starts nothing new and ends with `continue` |
+| The code changed | 409 `code_changed`, nothing saved | Ends with `code_changed` |
+| The journal is full | 409 `too_many_steps`, nothing saved | Ends with `failed`, `strait.too_many_steps` |
+| Too many saves | 429 `rate_limited`, `retry_after_ms` | Sends the same save again |
+| 500, 503, no answer in 10 seconds, connection lost | | Sends the same save again |
+
+A save is sent again with the same bytes, after 100 ms, doubling up to 5 seconds with jitter, never before `retry_after_ms`, until `timeout_ms`. Then the call ends with `stopped`. The first save that commits wins.
+
+## Step Types
+
+A `run` step is saved when it ended. A step that waits is saved when it opens, in state `waiting`, and resolves in Strait.
+
+| Type | Opened with | Resolves when | Result |
+|---|---|---|---|
+| `run` | Nothing. Saved `completed` or `failed` | At once | What the function returned |
+| `sleep` | `wait.ms`, 0 to 30 days | The time passed | None |
+| `sleep_until` | `wait.until`, which may be in the past | The time came | None |
+| `wait_for_event` | `wait.event`, `filter`, `timeout_ms` | An event matches, or the timeout | The payload. On a timeout the row is `completed` with `timed_out` and the code gets `null` |
+| `invoke` | `wait.invoke` (`kind`, `slug`, `version`), `input`, `timeout_ms` | The child run ends | The output of the child, or `failed` with its error or `strait.child_failed` |
+| `select` | A wait for each label | The first wait resolves | `decided_by` and that result |
+| `race` | Saved by the client when the first branch ended | At once | `decided_by` and the result or error |
+| `all` | Saved only with fail fast, when a branch failed | At once | `decided_by` and the error |
+| `patched` | Saved `completed` when the code takes the new way | At once | None |
+| `defer` | Saved `completed` when a cleanup is registered | At once | Strait gives it `order` |
+| `cleanup` | Saved when a cleanup ended, only in a cleanup call | At once | None |
+
+An invoke of a pipeline is refused with `unsupported_step_type`: a workflow invokes a job or another workflow. `action` and `approval` are reserved. Any type Strait does not know is refused with `unsupported_step_type`, and nothing is saved.
+
+The waits are described in [Workflow Waits](/concepts/workflow-waits), and `patched` in [Workflow Versions](/concepts/workflow-versions).
+
+## How a Call Ends
+
+Over HTTP the outcome is status 200 with `Content-Type: application/vnd.strait.workflow-outcome+json`.
+
+| Outcome | When | What Strait does |
+|---|---|---|
+| `completed` | The function returned `output` or `output_ref` | Ends the run |
+| `failed` | The function threw. `step` is set when it threw the error of a failed step | Ends the run, or counts a failed call |
+| `waiting` | Every branch is blocked. `blocked` lists their keys | Waits until one resolves |
+| `continue` | The budget is used up, or a pause was asked for | Queues or pauses the run |
+| `code_changed` | The code changed | Moves the run to the dead letter queue with reason `code_changed` |
+| `stopped` | The client was told to stop, or saves failed until the timeout | Nothing when the claim is gone |
+
+A refusal means no code ran. It has the header `Strait-Refusal: <code>`.
+
+| Refusal | Status | Strait tries again |
+|---|---|---|
+| `invalid_signature` | 401 | No. The run fails |
+| `stale_signature` | 401 | Yes, signed again |
+| `invalid_call` | 400 | No |
+| `protocol_unsupported` | 400 | No |
+| `unknown_workflow` | 404 | Yes, a deploy may be under way |
+| `duplicate_call` | 409 | Yes, with a new claim |
+| `version_gone` | 410 | Yes. See [Workflow Versions](/concepts/workflow-versions#a-version-that-is-gone) |
+
+An answer without that header that is not a valid outcome is treated as an endpoint that cannot be reached. An answer over 1 MiB is a failed call.
+
+Strait counts failed calls in a row. A call that failed adds 1, and a call that saved at least one row sets the count back to 0. At `max_attempts` the run goes to the dead letter queue. Waits, pauses, progress and `version_gone` never count.
+
+## Error Codes
+
+The routes under `/sdk/v1/runs/{runID}/steps` answer `{"error": {"code", "message"}, "request_id"}`. A message never holds a value of yours.
+
+| Code | Status | Send again | The client ends with |
+|---|---|---|---|
+| `bad_request` | 400 | No | `failed`, `strait.protocol_error` |
+| `upgrade_required`, `server_older` | 400 | No | `failed`, `strait.protocol_error` |
+| `authentication_required` | 401 | No | `stopped` |
+| `forbidden` | 403 | No | `stopped` |
+| `not_found` | 404 | No | `stopped` |
+| `claim_lost` | 409 | No | `stopped` |
+| `code_changed` | 409 | No | `code_changed` |
+| `too_many_steps` | 409 | No | `failed`, `strait.too_many_steps` |
+| `run_ended` | 410 | No | `stopped` |
+| `too_large` | 413 | No | `failed`, `strait.protocol_error` |
+| `value_missing` | 422 | After one new upload | `failed`, `strait.value_unavailable` |
+| `unsupported_step_type` | 422 | No | `failed`, `strait.unsupported_step_type` |
+| `rate_limited` | 429 | Yes | |
+| `internal_error` | 500 | Yes | |
+| `service_unavailable` | 503 | Yes | |
+
+For a code it does not know, the client goes by the status: 401, 403, 404, 409 and 410 end with `stopped`; 408, 425, 429 and 5xx are sent again; others end with `failed`, `strait.protocol_error`.
+
+## Error Types
+
+| Type | When | Can your code catch it |
+|---|---|---|
+| `strait.branch_canceled` | Another branch decided the group | Yes |
+| `strait.target_not_found` | An invoke of something this project does not have | Yes |
+| `strait.depth_exceeded` | An invoke deeper than 10 | Yes |
+| `strait.quota_exceeded` | The child of an invoke stayed at a run quota of the project until the step's timeout or the run's deadline | Yes |
+| `strait.wait_too_long` | A sleep of more than 30 days | Yes |
+| `strait.child_failed` | The child failed without a typed error | Yes |
+| `strait.value_too_large` | A result over 10 MiB | Yes, not tried again |
+| `strait.value_limit` | The run may upload no more | Yes, not tried again |
+| `strait.not_json` | A result that cannot become JSON | Yes, not tried again |
+| `strait.invalid_step` | A name or argument against the rules | Yes, not tried again |
+| `strait.value_unavailable` | A value is gone, has another hash, or there is no object storage | No, the run ends |
+| `strait.too_many_steps` | The journal is full | No, the run ends |
+| `strait.unsupported_step_type` | Strait does not know this step type | No, the run ends |
+| `strait.protocol_error` | Strait refused a message | No, the run ends |
+| `strait.cleanup_failed` | A cleanup used up its tries | No, the cleanup run fails |
+
+## Versions of the Protocol
+
+Strait speaks the current version and the one before it. Each side names its version: `protocol` in a call, an outcome and a registration, and `Strait-Protocol` on the routes.
+
+- A new optional field or a new step type keeps the version.
+- Any other change needs a new version.
+- A client that is too old gets 400 `upgrade_required`. A client newer than Strait gets 400 `server_older`. Both answers name `minimum_version` and `maximum_version`.
+
+## Next
+
+- [Workflow Limits](/reference/workflow-limits)
+- [Workflows API](/api-reference/workflows)
+- [Code-first Workflows](/concepts/durable-workflows)

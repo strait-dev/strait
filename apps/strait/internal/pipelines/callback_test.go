@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -902,5 +903,29 @@ func TestStepCallback_OnJobRunsTerminal(t *testing.T) {
 	t.Run("a pass that ended nothing is not an error", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, newTestCallback(&mockCallbackStore{}).OnJobRunsTerminal(context.Background(), nil))
+	})
+
+	t.Run("PIPE-254 the runs of one job outside a step release its dependents once", func(t *testing.T) {
+		t.Parallel()
+		var mu sync.Mutex
+		listed := map[string]int{}
+		ms := &mockCallbackStore{
+			listDependentsByDependencyJobFn: func(_ context.Context, jobID string) ([]domain.JobDependency, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				listed[jobID]++
+				return nil, nil
+			},
+		}
+		runs := []*domain.JobRun{
+			{ID: "jr-1", JobID: "job-a", Status: domain.RunStateCompleted},
+			{ID: "jr-2", JobID: "job-a", Status: domain.RunStateFailed},
+			{ID: "jr-3", JobID: "job-b", Status: domain.RunStateCompleted},
+			{ID: "jr-4", JobID: "job-c", Status: domain.RunStateRunning},
+		}
+
+		require.NoError(t, newTestCallback(ms).OnJobRunsTerminal(context.Background(), runs))
+
+		assert.Equal(t, map[string]int{"job-a": 1, "job-b": 1}, listed, "a run that has not ended releases nothing")
 	})
 }

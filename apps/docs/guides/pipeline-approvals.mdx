@@ -86,6 +86,38 @@ If `approval_timeout_secs` is set and no one acts in time:
 Set timeouts for production pipelines. An approval that waits forever is a pipeline that never finishes.
 </Tip>
 
+## Cost Gates
+
+A cost gate holds a job step before its job starts when the job is expected to cost more than you allow. Strait estimates the cost of the job from its recent completed runs. When the estimate is over the limit, the step waits for an [approval](/concepts/approvals) that anyone with `pipelines:write` may answer, and it is in the same list as the approvals of approval steps. Approved, the job starts. Rejected, the step fails and the pipeline follows its failure handling. A job with no estimate passes the gate.
+
+The request body fixture lives at `apps/docs/examples/requests/create-pipeline-cost-gate.json`:
+
+```json
+{
+  "step_ref": "train",
+  "job_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e11",
+  "depends_on": ["prepare"],
+  "cost_gate_threshold_microusd": 5000000,
+  "cost_gate_timeout_secs": 7200,
+  "cost_gate_default_action": "reject"
+}
+```
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/pipelines" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data @apps/docs/examples/requests/create-pipeline-cost-gate.json | jq '.steps[] | {step_ref, cost_gate_threshold_microusd}'
+```
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `cost_gate_threshold_microusd` | int | No | The most the job may be expected to cost without an approval, in millionths of a US dollar. `0` or absent is no gate. Only a job step takes one. |
+| `cost_gate_timeout_secs` | int | No | Seconds the approval waits for an answer, at most 2592000. Absent is 3600. Needs a threshold. |
+| `cost_gate_default_action` | string | No | What happens when nobody answers in time: `approve` starts the job, `reject` fails the step. Absent is `reject`. Needs a threshold. |
+
+The same fields work in an update of the pipeline and in a draft. A negative value, an unknown action, a timeout or an action without a threshold, and a gate on a step that runs no job answer `400`.
+
 ## Notifications
 
 Every enabled notification channel of the environment is told when the step starts to wait, once more when half of the timeout has passed, and when the approval ends. To receive the same changes as webhooks, [subscribe to the approval events](/concepts/webhook-subscriptions).

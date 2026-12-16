@@ -19,7 +19,11 @@ Registration and trigger:
   with another definition is `CodeCodeVersionConflict`. An old version becomes current again only with
   `Activate`. A new endpoint with no secret gets one, returned once in `RegisterReply.SigningSecret`. Changing the
   address or the secret of an endpoint or workflow that exists needs `MayChangeTargets`, which the API sets from
-  the secrets:write permission.
+  the secrets:write permission. A workflow may name its `VersionGone` policy (`move_on` or `hold`); one that names
+  none keeps the workflow's. The policy is a setting of the workflow, not part of the definition or its hash, so
+  changing it under a known code version is no conflict. Each reply entry names the policy after the registration.
+- `Get(ctx, scope, workflowID, slug)` returns one workflow with its settings and current version, by id or slug as
+  a trigger names it, or `CodeNotFound`. It carries no secret.
 - `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated
   idempotency key within 24 hours returns the first run with fresh false. The payload is checked against the input
   schema of the version. `TriggerRequest.Admit` holds the project's limits first in the transaction that creates
@@ -104,6 +108,11 @@ the store directly, with the same definition checks from `internal/domain`.
 - The timer of an invoke starts a child only under the run limits of a trigger (`WaitTimers.AdmitChildren`): the
   batch takes the admission lock of the invokes' projects before it locks any run. At a limit the timer fires again
   1 s doubling to 60 s, and the step fails with `strait.quota_exceeded` only once the invoke's timeout passed.
+- The inline input of an invoke of a workflow is checked against the input schema of the version the child will
+  run, in the save's transaction (`store.WorkflowWaitOpening.CheckInput`): a refusal answers `bad_request` at
+  `wait.input` and writes nothing. An `input_ref` is read before the transaction (`Saver.SetValueLoader`), its
+  bytes checked against the reference's size and sha256, and held to the schema the same way; a value the run does
+  not have answers `value_missing` at `wait.input_ref`. One save reads at most 32 MiB of referenced inputs.
 - A call that went out is charged once, in the transaction that ends it (`callCharge`); `RefuseCall` and
   `DeferCall` end a claim its admission stopped, with no call and no charge.
 - A run keeps its version: a new code version changes only the runs triggered after it.
@@ -135,7 +144,21 @@ the store directly, with the same definition checks from `internal/domain`.
   the value in the transaction that writes the row (`specs/bigvalue`, Take). A value the run did not upload and does
   not own, of another project, or with another size or hash saves nothing and is refused `value_missing`; a
   reference over 10 MiB is refused `too_large`. A replay gets the reference in its journal and the client reads the
-  value through the value routes. The input of an invoke still goes inline only.
+  value through the value routes.
+- An input over the inline limit goes to object storage (WFL-006). A trigger with one is read, checked
+  (`PrepareLargeTrigger`: the workflow, its state, the input schema, then the idempotency key) and its input uploaded
+  as a value of the run it is about to create, before the request begins its transaction
+  (`api.serveLargeWorkflowTrigger`). A repeat whose key already answers with a run returns that run and uploads
+  nothing, as a job trigger does; a repeat that loses the key to a concurrent trigger after its upload leaves the
+  value without an owner, and the sweep deletes it. The transaction of the trigger makes the run the owner
+  (`store.attachWorkflowPayload`). The call carries `input_ref`, which the client reads from the value routes. The
+  input of an invoke may be an `input_ref` the parent uploaded: the opening makes the parent the owner, all or none,
+  before the wait is written (`value_missing` otherwise), and the start of the child makes the child an owner too, so
+  the value stays however late the child starts
+  (`specs/bigvalue`, invariant InvokeInputHasItsObject). A cleanup run owns the input of its parent as well (migration
+  000117). Over 10 MiB, or over 256 KiB on a server without object storage, the trigger answers `too_large`.
+- A run without an idempotency key is called with its public id as its key, the same in every call; its cleanup run
+  takes the same key.
 
 ## Testing
 

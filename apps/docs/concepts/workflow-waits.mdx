@@ -1,0 +1,60 @@
+---
+title: "Workflow Waits"
+description: "Sleeps, event waits, child runs and groups of branches in a code-first workflow, and how Strait resolves each."
+icon: "hourglass"
+---
+
+A step that waits is saved when it opens, with the state `waiting`. Strait resolves it later: a timer fires, an event arrives, or a child run ends. While every branch of a run waits, the run is `waiting` and no call is open. When a wait resolves, Strait queues the run, and the next call gets the result in its journal.
+
+When a wait opens and is already done, such as a sleep until a time that has passed or an event that arrived first, the answer to the save has the final row and the function goes on in the same call.
+
+## Step Types That Wait
+
+| Type | Opened with | Resolves when | Result |
+|---|---|---|---|
+| `sleep` | a duration, 0 to 30 days | the time has passed | none |
+| `sleep_until` | a time. A time in the past resolves at once | the time has come | none |
+| `wait_for_event` | an event key, an optional filter and an optional timeout | a matching event, or the timeout | the event payload. On a timeout the step completes with `timed_out` and the function gets `null` |
+| `invoke` | a target (`job` or `workflow`, its slug and optionally a version), the input, an optional timeout | the child run ends | the output of the child, or the child's error |
+| `select` | one wait for each label | the first of them resolves | the label in `decided_by`, and the result of that wait |
+
+A sleep or a timeout longer than 30 days fails the step with `strait.wait_too_long`.
+
+## Events
+
+An event wait resolves with an event sent to its key, `POST /v1/events/{eventKey}/send`, or dispatched by an [event source](/concepts/event-sources).
+
+- When the wait opens, Strait first looks for an event that is already stored: the oldest one with the key that fits the filter, stored after the run was created, and not yet used by this run. The look and the open are one transaction, so no event falls between them.
+- A run uses each event once. Two waits of one run on the same key take two events, oldest first.
+- On a timeout, a stored event that fits still wins over the timeout.
+- Events sent to a key have no dedupe key. A source dispatch drops a repeat of its `dedupe_key` for 24 hours.
+- A project stores at most 1,000,000 events by default. At the limit, new events of the project are refused with `429` and no stored event is lost. `GET /v1/events/storage` shows the count.
+
+## Child Runs
+
+`invoke` starts a child run of a job or a workflow of the same project. The child is created in the transaction of the save that opens the wait, once for its step key, so a call that saves the step again does not start a second child.
+
+- A workflow does not invoke a pipeline in this release: the save is refused with `unsupported_step_type` and no child starts.
+- A target that does not exist, or that belongs to another project, fails the step with `strait.target_not_found`.
+- The input of a child workflow must match the input schema of the version the child runs, as the input of a trigger must. The save is refused with `bad_request` at the input and no child starts. An input sent by reference, as `input_ref`, is read and checked the same way; a reference to a value the run did not upload, that is gone, or whose bytes do not have its size and SHA-256 is refused with `value_missing` at `input_ref`.
+- An invoke deeper than 10 levels fails with `strait.depth_exceeded`.
+- A child counts against the run quotas of the project. At a quota the child waits, and Strait tries again after 1 second, doubling to 60 seconds. The step fails with `strait.quota_exceeded` only when its timeout or the run's deadline passes. The quota is never passed.
+- The deadline of the child is the earlier of the parent's deadline and its own run timeout.
+- A child that fails with a typed error gives that error to the step. Without one the step fails with `strait.child_failed`.
+- When the parent ends, its open waits close and its running children are canceled.
+
+## Groups of Branches
+
+| Group | What decides it | What the function gets |
+|---|---|---|
+| `all` | every branch ends. With `failFast`, the first failure | a list in item order, each `{ ok: value }` or `{ error }`. With `failFast`, the first error |
+| `race` | the first branch that ends, also when it failed | the result or the error of that branch, and its label in `decided_by` |
+| `select` | the first wait that resolves. Its branches are only waits, and Strait decides | the result of that wait, and its label in `decided_by` |
+
+A group has at most 200 branches by default. When a race or a select is decided, or an `all` with `failFast` fails, Strait closes the open waits of the other branches in the same transaction, as failed with `strait.branch_canceled`, and cancels their child runs. A step of a losing branch that ends later is still saved, so its work is in the journal. A cancel of the run ends it at once, and no branch of a select fires for it.
+
+## Next
+
+- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflow Protocol](/reference/workflow-protocol#step-types)
+- [Workflow Limits](/reference/workflow-limits)

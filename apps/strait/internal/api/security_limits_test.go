@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,6 +114,8 @@ func TestSecurityPayloadCaps(t *testing.T) {
 				JWTSigningKey:       testJWTSigningKey,
 				MaxBulkTriggerItems: 500,
 				MaxRequestBodySize:  16 * 1024 * 1024,
+				// A payload at the cap takes longer than the default request timeout under -race -cover.
+				RequestTimeout: 10 * time.Minute,
 			},
 			Store: ms,
 			Queue: mq,

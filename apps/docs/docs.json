@@ -85,6 +85,11 @@
                   "operations/large-value-cleanup",
                   "operations/webhook-delivery-backlog",
                   "operations/worker-fleet-scaling",
+                  "operations/workflow-stuck-runs",
+                  "operations/workflow-code-changed",
+                  "operations/workflow-save-refusals",
+                  "operations/workflow-journal-growth",
+                  "operations/workflow-held-runs",
                   "concepts/debug-bundles"
                 ]
               },
@@ -114,6 +119,15 @@
                   "concepts/runs",
                   "concepts/pipelines",
                   "concepts/projects"
+                ]
+              },
+              {
+                "group": "Code-first Workflows",
+                "pages": [
+                  "concepts/durable-workflows",
+                  "concepts/workflow-waits",
+                  "concepts/workflow-versions",
+                  "concepts/workflow-lifecycle"
                 ]
               },
               {
@@ -208,6 +222,8 @@
                   "architecture",
                   "reference/worker-protocol",
                   "reference/protocol-compat",
+                  "reference/workflow-protocol",
+                  "reference/workflow-limits",
                   "glossary",
                   "faq"
                 ]
@@ -258,6 +274,7 @@
                   "api-reference/runs",
                   "api-reference/webhooks",
                   "api-reference/event-sources",
+                  "api-reference/workflows",
                   "api-reference/workers",
                   "api-reference/projects",
                   "api-reference/usage",
@@ -326,10 +343,6 @@
     {
       "source": "/concepts/workflows",
       "destination": "/concepts/pipelines"
-    },
-    {
-      "source": "/concepts/durable-workflows",
-      "destination": "/concepts/durable-pipelines"
     },
     {
       "source": "/concepts/workflow-simulator",

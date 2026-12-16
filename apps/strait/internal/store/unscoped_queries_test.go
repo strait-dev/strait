@@ -188,7 +188,7 @@ var unscopedStatements = map[string][]string{
 		"PruneSLOEvaluationsBefore", "PurgeDeadAPIKeys", "PurgeQuarantinedOutboxOlderThan", "QueueStats",
 		"QueuedRunsUpTo", "ReadyRetries", "RecoverStaleWorkerTasks",
 		"RecoverStaleWorkerTasksExcept", "RecoverStaleWorkerTasksExceptRefs", "ReleaseDueRetries",
-		"ResetStuckWebhookDeliveries", "ScheduleStepRepairs", "TakeDueTimers", "WakeSnoozedRuns",
+		"ResetStuckWebhookDeliveries", "SampleWorkflowHealth", "ScheduleStepRepairs", "TakeDueTimers", "WakeSnoozedRuns",
 		"ArmEventMatches", "GetEventPayload", "ListEventCandidates", "NextWaitsOfEvents", "ReceiveEvents",
 	},
 	"looked up by a secret before the caller has a project": {

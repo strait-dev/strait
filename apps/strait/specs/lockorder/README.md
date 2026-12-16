@@ -126,8 +126,13 @@ checks, so each stands for an actor that is there and adds no new one:
 | the save of steps (store.SaveWorkflowSteps, workflowSaveSQL) | the open attempts of the round, `ORDER BY a.run_id`, then step rows of those runs; never a run | `beat` |
 | the end of a call (store.EndWorkflowCall, lockWorkflowCall) | the run, then, while its claim holds the run, its open attempt (workflowCallLockSQL), both before the move | `single` |
 | the pause request (store.RequestWorkflowPause) | the run, then its attempt | `single` |
-| the end with version_gone (applyWorkflowVersionGone) | inside the end of the call: the run, then its attempt | `single` |
+| the end with version_gone (applyWorkflowVersionGone) | inside the end of the call: the run, then its attempt, then a share lock of its workflow row (store.lockWorkflowVersionGonePolicy) | `single` |
 | the release of held runs (store.ReleaseHeldWorkflowRuns) | the paused runs of a version by id (workflowHeldRunsSQL), then the attempt of each, in id order | `set` |
+
+The workflow row the end with version_gone locks last is a row no actor of the model takes: a registration
+(store.RegisterWorkflows) locks its workflow rows `FOR NO KEY UPDATE` and no run or attempt in its transaction, and
+releases held runs only after it committed, so the end, which waits for the workflow while it holds the run, and the
+registration never wait for each other in a cycle.
 
 A save holds attempts only, and every writer that holds an attempt and waits takes attempts in run id order, so a
 save can wait behind a move but never in a cycle with one. The fix of the end race in

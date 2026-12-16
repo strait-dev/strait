@@ -138,5 +138,23 @@
     "job": 1,
     "run": "^(TestDUR051_OneOfThreeEnginesKilled|TestDUR053_RollingReplaceOfEveryEngine|TestDUR055_EngineAddedUnderLoad|TestTRIG035_TwoScheduleLeadersMakeOneRun|TestTickerLeaderKill)$",
     "seconds": 185
+  },
+  {
+    "name": "workflows-waits",
+    "job": 4,
+    "run": "^(TestWorkflowSleepCrash|TestWorkflowDeployWhileWaiting|TestWorkflowManyWaitingRuns|TestWorkflowPostgresFailover|TestWorkflowBigResultCrash)$",
+    "seconds": 145
+  },
+  {
+    "name": "workflows-kills",
+    "job": 5,
+    "run": "^(TestWorkflowKillAfterEveryJournalPoint|TestWorkflowKillPoints|TestWorkflowProcessFaults|TestWorkflowRecordingIsChecked)$",
+    "seconds": 145
+  },
+  {
+    "name": "workflows-kill-every-second",
+    "job": 6,
+    "run": "^TestWorkflowKillEverySecond$",
+    "seconds": 160
   }
 ]

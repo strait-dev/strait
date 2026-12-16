@@ -232,6 +232,8 @@ GET /v1/workers/{workerID} | key | 404 worker not found
 GET /v1/workers/{workerID} | internal | 404 worker not found
 GET /v1/workers/{workerID}/tasks | key | 404 worker not found
 GET /v1/workers/{workerID}/tasks | internal | 404 worker not found
+GET /v1/workflows/{workflowID} | key | 404 workflow not found
+GET /v1/workflows/{workflowID} | internal | 404 workflow not found
 PATCH /v1/environments/{envID} | key | 404 environment not found
 PATCH /v1/environments/{envID} | internal | 404 environment not found
 PATCH /v1/event-sources/{sourceID} | key | 404 event source not found

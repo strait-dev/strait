@@ -48,6 +48,7 @@ The note is kept with the decision. It is not part of the audit log or of a webh
 - A held action takes the answer of a person, never of an API key.
 - A person cannot approve what they asked for, or what a run does for them. They can reject it. The setting `allow_self_approval` lifts this.
 - An approval no route matches waits for the admins of the project.
+- An owner or admin of the organization sees the approvals in the dashboard and answers them as an admin of the project does, under the same rules. A removal from the organization, or a lower organization role, takes effect at once. This holds whatever role they also have in the project, a viewer included.
 
 ## Choose who decides
 

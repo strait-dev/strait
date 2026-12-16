@@ -497,6 +497,8 @@ var platformAccess = map[string]int{
 	"internal/store/workflow_call.go GetWorkflowRetryPolicy":  1,
 	"internal/store/workflow_journal.go SaveWorkflowSteps":    1,
 	"internal/store/workflow_lease.go ListStaleWorkflowCalls": 1,
+	// The health sample of the metrics counts the workflow runs of every project and names none.
+	"internal/store/workflow_health.go SampleWorkflowHealth": 1,
 
 	// The timer drivers of workflow waits and of the children of closed invokes, one transaction each.
 	"internal/workflows/wait_timers.go FireTaken": 2,

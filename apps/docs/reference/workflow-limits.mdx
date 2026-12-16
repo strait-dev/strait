@@ -1,0 +1,71 @@
+---
+title: "Workflow Limits"
+description: "The size, count and time limits of code-first workflows: values, steps, branches, waits, calls, saves and registration."
+icon: "gauge"
+---
+
+These limits hold for every [code-first workflow](/concepts/durable-workflows). 1 KiB is 1,024 bytes. The machine readable list is `apps/strait/protocol/workflow/v1/limits.json` in the Strait repository.
+
+## Values
+
+| Limit | Value | Notes |
+|---|---|---|
+| Inline result, start value | 32 KiB | A larger step result is uploaded and saved as a reference |
+| Inline result, most | 256 KiB | No result, input or output is taken inline above this. Without object storage this is the largest value |
+| One value | 10 MiB | A larger result fails the step with `strait.value_too_large` |
+| One error | 64 KiB | `type`, `message` and `data` together. The client drops `data`, then cuts the message |
+| Trigger payload | 256 KiB | A larger payload answers `413` `too_large` |
+| JSON depth | 100 | A value that nests deeper is refused |
+
+## Steps and Branches
+
+| Limit | Value | Notes |
+|---|---|---|
+| Steps of one run | 1,000 | A project setting. A save past it answers `too_many_steps` and the run fails |
+| Branches of one `all`, `race` or `select` | 200 | A project setting |
+| Depth of `invoke` | 10 | A deeper invoke fails the step with `strait.depth_exceeded` |
+| Step name, label, workflow slug | 255 characters | |
+| Branch path | 2,048 bytes | |
+| Event key | 512 characters | |
+| Code version | 128 characters | Holds a git hash or an image tag |
+
+## Times
+
+| Limit | Value | Notes |
+|---|---|---|
+| Sleep, event timeout, invoke timeout | 30 days | A longer sleep fails the step with `strait.wait_too_long` |
+| Budget of a call | 20 seconds over HTTP, 5 minutes on a worker | Start values. The client starts no new step after it |
+| Timeout of a call | 60 seconds over HTTP, 15 minutes on a worker | Start values, 1 second to 24 hours |
+| Cleanup run | 5 minutes | |
+| Run token | Call timeout plus 60 seconds | |
+| Start window (`ttl_secs`) | 0 to 30 days | An unstarted run ends `expired` |
+| Signature age | 300 seconds either way | |
+| Both signatures after a rotation | 24 hours | |
+| Memory of seen claims | 10 minutes, 10,000 claims | |
+| Wait for one save answer | 10 seconds | Then the client sends the save again |
+| Version gone on a worker | 60 seconds | No connected worker served the run's version this long |
+
+## Calls and Saves
+
+| Limit | Value |
+|---|---|
+| Body of a call | 4 MiB |
+| One page of the journal | 1 MiB of rows, always at least one row |
+| Resolved rows in one save answer | 1 MiB |
+| One outcome | 1 MiB |
+| One save | 1 MiB and 100 steps |
+| Saves without an answer in one call | 8 |
+| First delay of a save sent again | 100 ms, doubling to 5 seconds |
+
+## Registration
+
+| Limit | Value |
+|---|---|
+| Workflows in one registration | 100 |
+| Registrations | 600 a minute for each API key |
+| Signing secret | At least 32 characters |
+
+## Next
+
+- [Workflow Protocol](/reference/workflow-protocol)
+- [Workflows API](/api-reference/workflows)

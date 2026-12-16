@@ -33,6 +33,10 @@ const (
 	WebhookEventApprovalRejected  = "approval.rejected"
 	WebhookEventApprovalExpired   = "approval.expired"
 	WebhookEventApprovalCanceled  = "approval.canceled"
+
+	// WebhookEventWorkflowRunVersionHeld is a workflow run the hold policy paused because no endpoint or worker
+	// runs its code version any more. It waits for that version to be registered again, or for a person.
+	WebhookEventWorkflowRunVersionHeld = "workflow_run.version_held"
 )
 
 const (

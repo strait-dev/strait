@@ -1,0 +1,55 @@
+---
+title: "Held Workflow Runs"
+description: "Resume code-first workflow runs that are paused because their code version is gone."
+icon: "circle-pause"
+---
+
+Use this runbook when `StraitWorkflowRunsHeld` fires: a run has been held for more than 30 minutes. A run is held when the code version it is pinned to no longer answers, and its workflow has the `hold` policy. The run is paused with its journal, and the event `workflow_run.version_held` was sent to webhook subscriptions and notification channels of the project. See [Workflow Versions](/concepts/workflow-versions).
+
+## Prerequisites
+
+- The code version the runs need, from the event or the run
+- The workflow's policy, from `GET /v1/workflows/{workflowID}`
+- A way to deploy that code version
+- An API key with `runs:write`
+
+## 1. List the Held Runs
+
+```sql
+SELECT r.id, r.project_id, r.updated_at
+FROM runs r
+JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt
+WHERE r.kind = 'workflow'
+  AND r.index_state = 'paused'
+  AND r.state = 'paused'
+  AND a.version_held
+ORDER BY r.updated_at
+LIMIT 50;
+```
+
+Expected result: the held runs and their projects.
+
+## 2. Bring the Version Back
+
+1. Deploy the code version the runs are pinned to, at the registered address or on a worker.
+2. Resume each run with `POST /v1/workflow-runs/{runID}/resume`.
+
+Expected result: the runs are queued, called on their version, and `strait_workflow_runs_held` falls.
+
+## 3. When the Version Cannot Come Back
+
+Cancel each run with `POST /v1/workflow-runs/{runID}/cancel`, and trigger the work again on the current version. A canceled run's cleanups run in a cleanup run.
+
+Expected result: no held runs are left.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| A resumed run is held again | The deployed code does not answer for that version. Check the `code_version` it registers |
+| Runs are held after every deploy | Old instances stop before open runs end. Keep the old version up until its runs end, or register the workflow with `version_gone_policy: "move_on"` |
+
+## Next
+
+- [Workflow Versions](/concepts/workflow-versions)
+- [Webhook Subscriptions](/concepts/webhook-subscriptions)

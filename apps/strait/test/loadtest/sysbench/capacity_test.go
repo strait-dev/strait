@@ -442,7 +442,7 @@ func TestAreas(t *testing.T) {
 		for _, a := range areas {
 			names = append(names, a.Name)
 		}
-		for _, prefix := range []string{"01-", "02-", "03-", "04-", "05-", "06-", "07-", "08-", "09-", "10-", "11-", "12-"} {
+		for _, prefix := range []string{"01-", "02-", "03-", "04-", "05-", "06-", "07-", "08-", "09-", "10-", "11-", "12-", "13-"} {
 			assert.True(t, slices.ContainsFunc(names, func(n string) bool { return strings.HasPrefix(n, prefix) }), "no area %s", prefix)
 		}
 	})
@@ -1175,4 +1175,20 @@ func TestSendUntilResolved(t *testing.T) {
 			assert.Equal(t, tc.sends, sends)
 		})
 	}
+}
+
+func TestWorkflowShapeSaves(t *testing.T) {
+	t.Parallel()
+
+	t.Run("LOAD-043 a run with a sleep saves its steps, the sleep and the step after it", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, 12, workflowShape{steps: 10, nap: time.Second}.saves())
+	})
+
+	t.Run("LOAD-043 a run with no sleep saves only its steps", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, 50, workflowShape{steps: 50}.saves())
+	})
 }

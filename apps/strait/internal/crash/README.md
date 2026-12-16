@@ -114,6 +114,23 @@ processes were given.
   reaches fails the loop after `PointTimeout`.
 - `KillAll(ctx, procs)` and `KillsFromEnv(tb, def)` (`STRAIT_CRASH_KILLS`).
 
+**Code-first workflows** (`workflow.go`, `workflow_trace.go`, `objects.go`)
+
+- `StartWorkflowApp(ctx, codeVersion, ...WorkflowSpec)` serves workflows with the real client of the protocol
+  (`internal/workflowclient`) on a port of its own and registers them at the API. `Trigger(ctx, slug, key, payload)`
+  triggers a run (`Stack.TriggerWorkflow` by workflow id) and retries with its key. `Stop()` kills the app as a
+  customer's process dies, `Restart(ctx)` serves again on the same port, and `Register(ctx)` registers again.
+- Steps: `EffectStep`, `SlowStep`, `StepThen` (a hook after the effect, before the save) and `ResultStep` count each try
+  by the step's key (`StepRuns`, `RunStepRuns`) and make the effect once per key (`Effects`, `RunEffects`), as a
+  customer that dedupes by key does. `SleepStep` sleeps. `Calls()`, `CallsOf(run)` and `WaitCalls` are the calls
+  the app received, with their claim, code version and idempotency key.
+- `WorkflowJournal`, `WorkflowRunState` and `WaitWorkflowRun` read runs; `describeWorkflowRun` is for failures.
+- `WatchWorkflows(t, shapes)` logs every committed move of a workflow run and every journal write in the database,
+  with triggers in the schema `tracelog`, so the recording goes on across kills, and checks each run of the
+  workflows in `shapes` against `specs/workflowcall` when the test ends (rule 3 of the TLA+ gate of P5). The model
+  is written for the shape of the run: its steps in order and its one wait.
+- `StartObjectStore(tb)` is a bucket that speaks the part of S3 the value store uses; `Env()` points processes at it.
+
 **Chains** (`chain.go`): `CreateChain(ctx, name, steps)` creates one job and a pipeline of steps
 that each depend on the one before, and `ChainStepRef(i)` names step i. Run alone, the calls of a
 chain reach the endpoint in step order, so `Endpoint.Calls()` gives the handoffs.
@@ -217,6 +234,10 @@ database.
 
 ## Invariants and gotchas
 
+- A workflow recording pins every call on the line of each claim: the earlier calls over, each stopped after its
+  last save. A save of an old claim after the next claim then matches no step of `specs/workflowcall`, and a long
+  run stays inside the checker's limit. A run of a workflow with more than one wait is not checked (the model has one).
+- `KillAll` starts the processes again. A test that needs them down for a while kills each with `Kill`.
 - Row level security is armed to raise on a statement that reaches a tenant table with neither a
   project nor the platform scope (`testutil.TripUnscopedAccess`), and `Stop` fails the test when
   one did. An empty result would otherwise pass for nothing to do. A policy is only evaluated on a

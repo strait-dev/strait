@@ -59,6 +59,8 @@ type RegisteredDefinition struct {
 	Definition domain.WorkflowDefinition
 	// Hash names the definition: the same hash is the same definition.
 	Hash [32]byte
+	// VersionGone is the policy to set on the workflow, or empty to keep its own. It is not in Hash.
+	VersionGone domain.VersionGonePolicy
 }
 
 func (r *WorkflowRegistration) mode() domain.ExecutionMode {
@@ -79,6 +81,8 @@ type RegisteredWorkflow struct {
 	Moved bool
 	// Activated reports that the registration made the version current, or took the workflow out of the archive.
 	Activated bool
+	// VersionGone is the policy of the workflow after the registration.
+	VersionGone domain.VersionGonePolicy
 }
 
 // WorkflowsRegistered is the outcome of a registration. Workflows is in the order of the request.
@@ -137,16 +141,23 @@ func registrationProject(scope TenantScope) ProjectScope {
 }
 
 // releaseHeldAfterRegistration queues the runs that the hold policy paused because their code version was gone,
-// for each version the registration names: the version answers again. It runs after the registration committed
-// and does not fail it, since the answer may carry a signing secret that is shown once; a release that fails is
-// logged, and the next registration, which repeats this one, releases the runs.
+// for each version the registration names: the version answers again. For a workflow whose policy is move_on after
+// the registration it queues every held run of the workflow, whatever its version: a change from hold to move_on
+// releases the runs the old policy held, and they move on at their next call. It runs after the registration
+// committed and does not fail it, since the answer may carry a signing secret that is shown once; a release that
+// fails is logged, and the next registration, which repeats this one, releases the runs.
 func (q *Queries) releaseHeldAfterRegistration(ctx context.Context, project ProjectScope, workflows []RegisteredWorkflow) {
 	for i := range workflows {
-		if workflows[i].VersionID == "" {
-			continue
-		}
-		if _, err := q.ReleaseHeldWorkflowRuns(ctx, project, workflows[i].VersionID); err != nil {
-			slog.WarnContext(ctx, "release held workflow runs", "version_id", workflows[i].VersionID, "error", err)
+		w := &workflows[i]
+		switch {
+		case w.VersionGone == domain.VersionGoneMoveOn && w.WorkflowID != "":
+			if _, err := q.ReleaseHeldRunsOfWorkflow(ctx, project, w.WorkflowID); err != nil {
+				slog.WarnContext(ctx, "release held runs of workflow", "workflow_id", w.WorkflowID, "error", err)
+			}
+		case w.VersionID != "":
+			if _, err := q.ReleaseHeldWorkflowRuns(ctx, project, w.VersionID); err != nil {
+				slog.WarnContext(ctx, "release held workflow runs", "version_id", w.VersionID, "error", err)
+			}
 		}
 	}
 }
@@ -196,8 +207,9 @@ func matchStoredRegistrations(reg *WorkflowRegistration, stored []storedRegistra
 		}
 		out.Workflows[i] = RegisteredWorkflow{
 			Slug: w.Slug, WorkflowID: s.workflowID, VersionID: s.versionID, Current: s.versionID == s.currentID,
+			VersionGone: s.versionGone,
 		}
-		if s.moves(reg) || (reg.Activate && (s.versionID != s.currentID || s.archived)) {
+		if s.moves(reg) || (reg.Activate && (s.versionID != s.currentID || s.archived)) || effectivePolicy(w, s) != s.versionGone {
 			complete = false
 		}
 	}
@@ -209,6 +221,7 @@ func matchStoredRegistrations(reg *WorkflowRegistration, stored []storedRegistra
 type storedRegistration struct {
 	workflowID, currentID  string
 	archived               bool
+	versionGone            domain.VersionGonePolicy
 	versionID              string
 	hash                   []byte
 	mode, currentMode      domain.ExecutionMode
@@ -238,7 +251,7 @@ func (q *Queries) getStoredRegistrations(ctx context.Context, projectID, environ
 	}
 	args := sqlArgs{projectID, slugs, reg.CodeVersion}
 	rows, err := q.db.Query(ctx, `
-		SELECT a.ord, w.id::text, COALESCE(w.current_version_id::text, ''), w.archived_at IS NOT NULL,
+		SELECT a.ord, w.id::text, COALESCE(w.current_version_id::text, ''), w.archived_at IS NOT NULL, w.version_gone_policy,
 			COALESCE(v.id::text, ''), v.definition_hash, COALESCE(v.dispatch_mode, ''), COALESCE(e.url, ''), COALESCE(v.queue_name, ''),
 			COALESCE(c.dispatch_mode, ''), COALESCE(ce.url, '')
 		FROM unnest($2::text[]) WITH ORDINALITY AS a(slug, ord)
@@ -255,7 +268,7 @@ func (q *Queries) getStoredRegistrations(ctx context.Context, projectID, environ
 	for rows.Next() {
 		var ord int
 		var s storedRegistration
-		if err := rows.Scan(&ord, &s.workflowID, &s.currentID, &s.archived, &s.versionID, &s.hash, &s.mode, &s.url, &s.queue,
+		if err := rows.Scan(&ord, &s.workflowID, &s.currentID, &s.archived, &s.versionGone, &s.versionID, &s.hash, &s.mode, &s.url, &s.queue,
 			&s.currentMode, &s.currentURL); err != nil {
 			return nil, fmt.Errorf("read registered workflows: %w", err)
 		}
@@ -304,7 +317,42 @@ func (q *Queries) registerWorkflowsTx(ctx context.Context, projectID, environmen
 	if err := q.setCurrentWorkflowVersions(ctx, projectID, out); err != nil {
 		return WorkflowsRegistered{}, err
 	}
+	if err := q.setWorkflowPolicies(ctx, projectID, reg, stored, out); err != nil {
+		return WorkflowsRegistered{}, err
+	}
 	return *out, nil
+}
+
+// setWorkflowPolicies sets the version-gone policy each workflow of the registration names, where it differs,
+// and fills the policy of every entry of out. A run reads the policy when its version is found gone, so the
+// change holds for the runs that are open as well as the new ones.
+func (q *Queries) setWorkflowPolicies(ctx context.Context, projectID string, reg *WorkflowRegistration, stored []storedRegistration, out *WorkflowsRegistered) error {
+	var workflows, policies []string
+	for i := range reg.Workflows {
+		policy := effectivePolicy(&reg.Workflows[i], &stored[i])
+		out.Workflows[i].VersionGone = policy
+		if policy != stored[i].versionGone {
+			workflows, policies = append(workflows, stored[i].workflowID), append(policies, string(policy))
+		}
+	}
+	if len(workflows) == 0 {
+		return nil
+	}
+	if _, err := q.db.Exec(ctx, `UPDATE workflows w
+		SET version_gone_policy = a.policy, updated_at = now()
+		FROM unnest($2::uuid[], $3::text[]) AS a(workflow_id, policy)
+		WHERE w.project_id = $1 AND w.id = a.workflow_id`, projectID, workflows, policies); err != nil {
+		return fmt.Errorf("set version gone policies: %w", err)
+	}
+	return nil
+}
+
+// effectivePolicy is the policy a workflow has after a registration: the one it names, else its own.
+func effectivePolicy(w *RegisteredDefinition, s *storedRegistration) domain.VersionGonePolicy {
+	if w.VersionGone != "" {
+		return w.VersionGone
+	}
+	return s.versionGone
 }
 
 // refuseStoredRegistrations returns the refusal of the first workflow of reg that the stored rows do not

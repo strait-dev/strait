@@ -749,7 +749,7 @@ func startAPIServer(deps apiServerDeps) {
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
 	})
-	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(newWorkflowSaver(queries), cfg.JWTSigningKey))
+	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(newWorkflowSaver(queries, deps.values), cfg.JWTSigningKey))
 	srv.SetWorkflowReplays(deps.workflowReplays)
 	registerAPIMetrics(deps.metrics, srv)
 
@@ -923,7 +923,7 @@ func profilingManagementAddr(cfg *config.Config) string {
 
 // startGRPCServer starts the gRPC server for the Worker streaming API. On SIGTERM
 // it tells connected workers to leave, so they reconnect to other replicas.
-func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, extra ...workers.ServerOption) (*workers.Server, error) {
+func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries, pub pubsub.Publisher, rdb *redis.Client, q queue.Queue, version string, decryptor workers.SecretDecryptor, values *bigvalue.Values, extra ...workers.ServerOption) (*workers.Server, error) {
 	if !cfg.GRPCEnabled {
 		return nil, nil //nolint:nilnil // no server and no error means the worker plane is off
 	}
@@ -945,7 +945,7 @@ func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries
 		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		workers.WithVersion(version),
 		workers.WithSecretDecryptor(decryptor),
-		workers.WithStepSaver(newWorkflowSaver(queries)),
+		workers.WithStepSaver(newWorkflowSaver(queries, values)),
 	}
 	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
 		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
@@ -1192,6 +1192,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 			})),
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithWorkflowLeases(workflows.NewLeaseSweep(queries)),
+		scheduler.WithWorkflowHealth(queries),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
 			PipelineCallback: deps.timer.stepCallback,
@@ -1208,10 +1209,16 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 }
 
 // newWorkflowSaver builds the saver of workflow steps, which evaluates the filters of event waits as the timers
-// of waits and the delivery of events do.
-func newWorkflowSaver(queries *store.Queries) *workflows.Saver {
+// of waits and the delivery of events do, and reads the input of an invoke sent by reference from values, to hold
+// it to the child's input schema. Nil values read nothing.
+func newWorkflowSaver(queries *store.Queries, values *bigvalue.Values) *workflows.Saver {
 	saver := workflows.NewSaver(queries)
 	saver.SetEventFilter(eventfilter.Eval)
+	if values.Configured() {
+		saver.SetValueLoader(func(ctx context.Context, projectID, runID string, ref domain.ValueRef) ([]byte, error) {
+			return values.Load(ctx, bigvalue.Run(projectID, runID), ref)
+		})
+	}
 	return saver
 }
 
@@ -1301,7 +1308,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 			Interval:    24 * time.Hour,
 			MonthsAhead: 2,
 			Logger:      slog.Default(),
-		}).WithAdvisoryLocker(queries).Job(),
+		}).WithAdvisoryLocker(queries).WithWorkflowJournal(queries).Job(),
 		scheduler.NewDLQAgeOut(queries, scheduler.DLQAgeOutConfig{
 			Interval:   24 * time.Hour,
 			Retention:  30 * 24 * time.Hour,

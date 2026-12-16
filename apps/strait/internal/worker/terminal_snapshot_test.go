@@ -35,7 +35,7 @@ func newSnapshotExecutor(t *testing.T) (exec *Executor, captured <-chan *domain.
 
 func awaitTerminalRun(t *testing.T, exec *Executor, ch <-chan *domain.JobRun) *domain.JobRun {
 	t.Helper()
-	require.NoError(t, exec.callbackWG.Wait(t.Context()))
+	require.NoError(t, exec.handoffs.Wait(t.Context()))
 	select {
 	case run := <-ch:
 		return run

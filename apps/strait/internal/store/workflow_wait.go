@@ -62,7 +62,22 @@ type WorkflowWaitOpening struct {
 	Met      int
 	MaxSteps int
 	Steps    []WorkflowWaitStep
+	// CheckInput, when set, checks the input of an invoke of a workflow, inline or the RefInput of its reference,
+	// against the input schema of the version the opening pins the child to, in the transaction of the opening, so the check and the pin see the
+	// same version. A refusal refuses the whole save with an *InvokeInputRefusedError, and nothing is saved.
+	CheckInput func(versionID string, schema, input json.RawMessage) error
 }
+
+// InvokeInputRefusedError is the refusal of an opening whose invoke of a workflow has an input that the input
+// schema of the child's version does not accept. Field names the input in the save.
+type InvokeInputRefusedError struct {
+	Field string
+	Err   error
+}
+
+func (e *InvokeInputRefusedError) Error() string { return e.Field + ": " + e.Err.Error() }
+
+func (e *InvokeInputRefusedError) Unwrap() error { return e.Err }
 
 // WorkflowWaitStep is one step that waits: one wait, or one for each branch of a select.
 type WorkflowWaitStep struct {
@@ -98,11 +113,22 @@ type WorkflowInvokeTarget struct {
 	Slug    string          `json:"slug"`
 	Version string          `json:"version,omitempty"`
 	Input   json.RawMessage `json:"input,omitempty"`
+	// InputRef is an input over the inline limit that the parent uploaded, in place of Input. The opening makes the
+	// parent its owner, and the start of the child makes the child an owner too (specs/bigvalue, InvokeInput).
+	InputRef *domain.ValueRef `json:"input_ref,omitempty"`
 	// TimeoutMs bounds the child: its deadline is the earlier of this and the parent's.
 	TimeoutMs int64 `json:"timeout_ms,omitempty"`
 	// DefinitionID is the job, pipeline or workflow the open found, and VersionID its version when one is named.
 	DefinitionID string `json:"definition_id,omitempty"`
 	VersionID    string `json:"version_id,omitempty"`
+	// InputField names the input in the save, for a refusal of it.
+	InputField string `json:"-"`
+	// RefInput is the value InputRef names, read and checked against its size and hash before the opening's
+	// transaction, so the input schema of the child's version can be checked in it without object storage. Nil when
+	// the caller read nothing, and then a referenced input is not checked.
+	RefInput json.RawMessage `json:"-"`
+	// inputSchema is the input schema of the workflow version the open found.
+	inputSchema json.RawMessage
 }
 
 // The kinds an invoke may start.
@@ -213,6 +239,9 @@ func (q *Queries) openWorkflowWaits(ctx context.Context, projectID string, open 
 	}
 	if len(plan.journal) == 0 {
 		return answer, nil
+	}
+	if taken, err := plan.takeInvokeInputs(ctx, q); err != nil || !taken {
+		return WorkflowSaveAnswer{Verdict: WorkflowValueMissing}, err
 	}
 	if err := q.writeWorkflowOpening(ctx, &plan); err != nil {
 		return WorkflowSaveAnswer{}, err
@@ -463,6 +492,7 @@ type workflowWaitInsert struct {
 	due                    *time.Time
 	child                  *string
 	invoke                 json.RawMessage
+	inputRef               *domain.ValueRef
 	matched                *string
 }
 

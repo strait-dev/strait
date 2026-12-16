@@ -124,7 +124,7 @@ func TestStartGRPCServer_RequiresPubsubWhenEnabled(t *testing.T) {
 		GRPCEnabled: true,
 	}
 
-	srv, err := startGRPCServer(nil, cfg, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(nil, cfg, nil, nil, nil, nil, "test", nil, nil)
 	require.Error(t, err)
 	require.Nil(t, srv)
 	require.Contains(t, err.Error(), "no pubsub publisher is configured")
@@ -172,7 +172,7 @@ func TestStartGRPCServer_DisabledReturnsNil(t *testing.T) {
 		GRPCEnabled: false,
 	}
 
-	srv, err := startGRPCServer(nil, cfg, nil, nil, nil, nil, "test", nil)
+	srv, err := startGRPCServer(nil, cfg, nil, nil, nil, nil, "test", nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, srv)
 }

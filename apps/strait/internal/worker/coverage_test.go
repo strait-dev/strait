@@ -62,7 +62,7 @@ func TestNotifyPipelineCallback_Success(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-99", JobID: "job-1"}
 
 	e.notifyPipelineCallback(context.Background(), run)
-	require.NoError(t, e.callbackWG.Wait(context.Background()))
+	require.NoError(t, e.handoffs.Wait(context.Background()))
 	require.EqualValues(t, 1, cb.calls.Load())
 	require.Equal(t,
 		"run-99", capturedRunID,
@@ -81,7 +81,7 @@ func TestNotifyPipelineCallback_Error(t *testing.T) {
 
 	// Should not panic, should log error.
 	e.notifyPipelineCallback(context.Background(), run)
-	require.NoError(t, e.callbackWG.Wait(context.Background()))
+	require.NoError(t, e.handoffs.Wait(context.Background()))
 	require.EqualValues(t, 1, cb.calls.Load())
 }
 

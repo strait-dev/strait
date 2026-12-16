@@ -30,6 +30,8 @@ type appRoleAPI struct {
 	db    *testutil.TestDB
 	admin *store.Queries
 	srv   *Server
+	// pool is the pool of the server's own path, under the application role.
+	pool *pgxpool.Pool
 }
 
 func newAppRoleAPI(t *testing.T) appRoleAPI {
@@ -38,16 +40,7 @@ func newAppRoleAPI(t *testing.T) appRoleAPI {
 	db := getTriggerLimitTestDB(t)
 	require.NoError(t, db.CleanTables(ctx))
 
-	cfg, err := pgxpool.ParseConfig(db.ConnStr)
-	require.NoError(t, err)
-	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		_, err := conn.Exec(ctx, `SET ROLE strait_app`)
-		return err
-	}
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
+	pool := appRolePool(t, db.ConnStr)
 	scoped := store.NewScopedPool(pool, pool, false)
 	queries, runs := store.NewWithContextRouting(scoped), newTriggerLimitPgQueQueue(t, db)
 	engine := pipelines.NewPipelineEngine(queries, runs, slog.Default())
@@ -61,7 +54,22 @@ func newAppRoleAPI(t *testing.T) appRoleAPI {
 	})
 	closeOnCleanup(t, srv)
 
-	return appRoleAPI{db: db, admin: store.New(db.Pool), srv: srv}
+	return appRoleAPI{db: db, admin: store.New(db.Pool), srv: srv, pool: pool}
+}
+
+// appRolePool is a pool on connStr whose sessions run as the application role, as the server's are.
+func appRolePool(t *testing.T, connStr string) *pgxpool.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(connStr)
+	require.NoError(t, err)
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `SET ROLE strait_app`)
+		return err
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool
 }
 
 // internal sends a request with the internal secret. An empty projectID names no

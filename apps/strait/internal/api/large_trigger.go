@@ -109,7 +109,12 @@ func (s *Server) storeLargePayloads(single, bulk func(http.Handler) http.Handler
 		}
 		serveSingle := single(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.serveLargeTrigger(w, r, next) }))
 		serveBulk := bulk(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.serveLargeBulkTrigger(w, r, next) }))
+		serveWorkflow := single(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.serveLargeWorkflowTrigger(w, r, next) }))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if s.mayHoldLargeWorkflowInput(r) {
+				serveWorkflow.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), triggerRateCountedKey{}, true)))
+				return
+			}
 			if !s.mayHoldLargePayload(r) {
 				next.ServeHTTP(w, r)
 				return
@@ -256,9 +261,19 @@ func (p *largePayload) standInFor(req TriggerRequest) TriggerRequest {
 
 // readLargeTrigger reads a trigger that may hold the largest payload beside what any request may send.
 func (s *Server) readLargeTrigger(w http.ResponseWriter, r *http.Request) ([]byte, error) {
+	body, err := s.readLargeBody(w, r)
+	if tooLarge, ok := errors.AsType[*domain.PayloadTooLargeError](err); ok {
+		return nil, payloadTooLarge(tooLarge)
+	}
+	return body, err
+}
+
+// readLargeBody reads a request that may hold the largest value beside what any request may send. A larger
+// one is a *domain.PayloadTooLargeError.
+func (s *Server) readLargeBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	limit := domain.MaxValueSize + s.maxRequestBodySize
 	if r.ContentLength > limit {
-		return nil, payloadTooLarge(&domain.PayloadTooLargeError{Size: r.ContentLength, Limit: domain.MaxValueSize})
+		return nil, &domain.PayloadTooLargeError{Size: r.ContentLength, Limit: domain.MaxValueSize}
 	}
 	// The read deadline of the server is for small requests. A writer without deadlines keeps it.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(largeTriggerTimeout))
@@ -268,7 +283,7 @@ func (s *Server) readLargeTrigger(w http.ResponseWriter, r *http.Request) ([]byt
 	}
 	_, err := body.ReadFrom(http.MaxBytesReader(w, r.Body, limit))
 	if tooLarge, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		return nil, payloadTooLarge(&domain.PayloadTooLargeError{Size: tooLarge.Limit, Limit: domain.MaxValueSize})
+		return nil, &domain.PayloadTooLargeError{Size: tooLarge.Limit, Limit: domain.MaxValueSize}
 	}
 	if err != nil {
 		return nil, huma.Error400BadRequest("failed to read request body")
