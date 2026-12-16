@@ -290,22 +290,31 @@ func parseEventWait(wire *WaitWire, field string) (store.WorkflowWaitSpec, *Prot
 	if strings.HasPrefix(wire.Event, domain.SpawnAwaitEventKeyPrefix) {
 		return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".event", serverEventKeyMessage)
 	}
-	spec := store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: wire.Event}
-	if wire.Filter != nil && string(wire.Filter) != "null" {
-		if len(wire.Filter) == 0 || wire.Filter[0] != '{' {
-			return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".filter", "is an object")
-		}
-		if err := checkJSONB(wire.Filter); err != nil {
-			return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".filter", err.Error())
-		}
-		spec.Filter = wire.Filter
+	filter, err := eventFilter(wire.Filter, field+".filter")
+	if err != nil {
+		return store.WorkflowWaitSpec{}, err
 	}
+	spec := store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: wire.Event, Filter: filter}
 	timeout, err := waitTimeout(wire.TimeoutMs, field)
 	if err != nil {
 		return store.WorkflowWaitSpec{}, err
 	}
 	spec.Timeout = timeout
 	return spec, nil
+}
+
+// eventFilter checks the filter of an event wait: absent, null, or an object jsonb can hold.
+func eventFilter(filter json.RawMessage, field string) (json.RawMessage, *ProtocolError) {
+	if filter == nil || string(filter) == "null" {
+		return nil, nil
+	}
+	if len(filter) == 0 || filter[0] != '{' {
+		return nil, refuse(CodeBadRequest, field, "is an object")
+	}
+	if err := checkJSONB(filter); err != nil {
+		return nil, refuse(CodeBadRequest, field, err.Error())
+	}
+	return filter, nil
 }
 
 func parseInvoke(wire *WaitWire, field string) (store.WorkflowWaitSpec, *ProtocolError) {

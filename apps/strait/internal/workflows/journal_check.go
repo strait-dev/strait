@@ -370,46 +370,57 @@ func checkJSONB(raw json.RawMessage) error {
 	}
 }
 
+// escapeLen is the length of one \uXXXX escape.
+const escapeLen = 6
+
 // hasUnstorableEscape finds an escape inside a string of raw, valid JSON, that jsonb refuses: \u0000, a high
 // surrogate with no low one after it, or a low one with no high one before it.
 func hasUnstorableEscape(raw []byte) bool {
 	inString := false
 	for i := 0; i < len(raw); i++ {
 		c := raw[i]
-		if !inString {
+		switch {
+		case !inString:
 			inString = c == '"'
-			continue
-		}
-		switch c {
-		case '"':
+		case c == '"':
 			inString = false
-		case '\\':
-			if raw[i+1] != 'u' {
-				i++
-				continue
-			}
-			code := escapedUnit(raw, i)
-			switch {
-			case code == 0:
+		case c == '\\':
+			skip, unstorable := escapeAt(raw, i)
+			if unstorable {
 				return true
-			case code >= 0xD800 && code <= 0xDBFF:
-				if next := i + 6; next+6 > len(raw) || raw[next] != '\\' || raw[next+1] != 'u' ||
-					escapedUnit(raw, next) < 0xDC00 || escapedUnit(raw, next) > 0xDFFF {
-					return true
-				}
-				i += 11
-			case code >= 0xDC00 && code <= 0xDFFF:
-				return true
-			default:
-				i += 5
 			}
+			i += skip
 		}
 	}
 	return false
 }
 
+// escapeAt reads the escape at raw[at] of valid JSON and returns how many bytes after its backslash it takes,
+// and whether jsonb refuses it.
+func escapeAt(raw []byte, at int) (int, bool) {
+	if raw[at+1] != 'u' {
+		return 1, false
+	}
+	code := escapedUnit(raw, at)
+	switch {
+	case code == 0, code >= 0xDC00 && code <= 0xDFFF:
+		return 0, true
+	case code >= 0xD800 && code <= 0xDBFF:
+		next := at + escapeLen
+		if next+escapeLen > len(raw) || raw[next] != '\\' || raw[next+1] != 'u' {
+			return 0, true
+		}
+		if low := escapedUnit(raw, next); low < 0xDC00 || low > 0xDFFF {
+			return 0, true
+		}
+		return 2*escapeLen - 1, false
+	default:
+		return escapeLen - 1, false
+	}
+}
+
 // escapedUnit reads the four hex digits of the \u escape at raw[at] of valid JSON.
 func escapedUnit(raw []byte, at int) uint64 {
-	code, _ := strconv.ParseUint(string(raw[at+2:at+6]), 16, 16)
+	code, _ := strconv.ParseUint(string(raw[at+2:at+escapeLen]), 16, 16)
 	return code
 }

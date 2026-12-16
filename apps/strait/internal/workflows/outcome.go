@@ -388,7 +388,7 @@ func declaredOf(e *StepError) *domain.DeclaredError {
 		Type: e.Type, Message: e.Message, Retry: e.Retry, RetryAfterMs: e.RetryAfterMs, Data: e.Data,
 	})
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // an error jsonb cannot store is not declared: the call ends as a dead letter instead
 	}
 	return declared
 }

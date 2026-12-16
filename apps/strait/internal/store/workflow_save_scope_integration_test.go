@@ -31,8 +31,10 @@ func TestConform_SaveWorkflowSteps_EnvironmentAndTaskOfTheCaller_WFL027(t *testi
 	}{
 		{`UPDATE run_attempts SET environment_id = $2 WHERE run_id = $1`, []any{run, env}},
 		{`INSERT INTO workers (id, project_id) VALUES ($1, $2)`, []any{worker, j.project}},
-		{`INSERT INTO worker_tasks (id, worker_id, run_id, project_id) VALUES ($1, $2, $3, $4), ($5, $2, $6, $4)`,
-			[]any{task, worker, run, j.project, otherTask, other}},
+		{
+			`INSERT INTO worker_tasks (id, worker_id, run_id, project_id) VALUES ($1, $2, $3, $4), ($5, $2, $6, $4)`,
+			[]any{task, worker, run, j.project, otherTask, other},
+		},
 	} {
 		_, err := j.Pool.Exec(t.Context(), query.sql, query.args...)
 		require.NoError(t, err, query.sql)

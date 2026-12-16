@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
-	straitcrypto "strait/internal/crypto"
 	"strait/internal/ratelimit"
 	"strait/internal/usage"
 	"strait/internal/workflows"
@@ -62,8 +61,7 @@ func newStepLimitFixture(t *testing.T, limits string, cfg *config.Config) *stepL
 func callTokenOf(t *testing.T, runID, projectID string) string {
 	t.Helper()
 	now := time.Now()
-	claims := workflows.CallToken{RunTokenClaims: straitcrypto.RunTokenClaims{Attempt: 1, Claim: 1}, ProjectID: projectID, EnvironmentID: "env"}
-	claims.Subject = runID
+	claims := workflows.CallToken{Attempt: 1, Claim: 1, ProjectID: projectID, EnvironmentID: "env", Subject: runID}
 	token, err := workflows.SignCallToken(testSigningKey, claims, now, now.Add(time.Minute))
 	require.NoError(t, err)
 	return token

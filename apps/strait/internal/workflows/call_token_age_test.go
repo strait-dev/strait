@@ -34,12 +34,15 @@ func TestStepRoutes_OldCallTokens_ACC086(t *testing.T) {
 		want  int
 	}{
 		{"ACC-086 a call token that expired a second ago is refused", func(t *testing.T) string {
+			t.Helper()
 			return sign(t, httpKey, now.Add(-time.Hour), now.Add(-time.Second))
 		}, http.StatusUnauthorized},
 		{"ACC-086 a call token that expires in a second works", func(t *testing.T) string {
+			t.Helper()
 			return sign(t, httpKey, now, now.Add(time.Second+500*time.Millisecond))
 		}, http.StatusOK},
 		{"ACC-086 a call token with no expiry is refused", func(t *testing.T) string {
+			t.Helper()
 			open := claims
 			open.Issuer, open.Workflow, open.IssuedAt = domain.RunTokenIssuer, true, jwt.NewNumericDate(now)
 			token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, open).SignedString([]byte(httpKey))
@@ -47,9 +50,11 @@ func TestStepRoutes_OldCallTokens_ACC086(t *testing.T) {
 			return token
 		}, http.StatusUnauthorized},
 		{"ACC-086 a call token signed with another key is refused", func(t *testing.T) string {
+			t.Helper()
 			return sign(t, "another signing key of 32 bytes!!", now, now.Add(time.Hour))
 		}, http.StatusUnauthorized},
 		{"ACC-086 a call token signed with none is refused", func(t *testing.T) string {
+			t.Helper()
 			open := claims
 			open.Issuer, open.Workflow, open.ExpiresAt = domain.RunTokenIssuer, true, jwt.NewNumericDate(now.Add(time.Hour))
 			token, err := jwt.NewWithClaims(jwt.SigningMethodNone, open).SignedString(jwt.UnsafeAllowNoneSignatureType)

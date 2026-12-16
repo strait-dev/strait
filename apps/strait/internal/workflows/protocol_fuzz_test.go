@@ -161,8 +161,9 @@ func (f *fuzzSaveStore) take() ([]store.WorkflowSave, []store.WorkflowWaitOpenin
 // checkStored fails the test for a row the statement could not write or a key that is not the step's.
 func checkStored(t *testing.T, row string, saves []store.WorkflowSave, opens []store.WorkflowWaitOpening) {
 	t.Helper()
-	for _, save := range saves {
-		for i, step := range save.Steps {
+	for si := range saves {
+		for i := range saves[si].Steps {
+			step := &saves[si].Steps[i]
 			for name, text := range map[string]string{
 				"branch": step.Branch, "name": step.Name, "type": step.Type, "state": step.State, "decided_by": step.DecidedBy,
 			} {
@@ -180,8 +181,9 @@ func checkStored(t *testing.T, row string, saves []store.WorkflowSave, opens []s
 			}
 		}
 	}
-	for _, open := range opens {
-		for i, step := range open.Steps {
+	for oi := range opens {
+		for i := range opens[oi].Steps {
+			step := &opens[oi].Steps[i]
 			if !textStorable(step.Branch) || !textStorable(step.Name) || !textStorable(step.Type) {
 				t.Fatalf("%s: wait %d: a text field cannot be stored: %+v", row, i, step)
 			}
@@ -278,10 +280,11 @@ func FuzzStreamSave(f *testing.F) {
 			continue
 		}
 		msg := &workerv1.StepSave{RunId: httpRun, AssignmentId: uuid.NewString(), ClaimGeneration: 3}
-		for _, s := range req.Steps {
+		for i := range req.Steps {
+			s := &req.Steps[i]
 			msg.Steps = append(msg.Steps, &workerv1.StepWrite{
-				Branch: s.Branch, Name: s.Name, Counter: int32(s.Counter), Type: s.Type, State: s.State, //nolint:gosec // seeds are small
-				Attempt: int32(s.Attempt), ResultJson: s.Result, DecidedBy: s.DecidedBy, //nolint:gosec // seeds are small
+				Branch: s.Branch, Name: s.Name, Counter: int32(s.Counter), Type: s.Type, State: s.State,
+				Attempt: int32(s.Attempt), ResultJson: s.Result, DecidedBy: s.DecidedBy,
 			})
 		}
 		raw, err := proto.Marshal(msg)
