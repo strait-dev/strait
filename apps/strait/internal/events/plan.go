@@ -31,6 +31,8 @@ type batchEvent struct {
 	stage *pipelineStepPayload
 	// waitID is set for an event wait being created.
 	waitID string
+	// held is set for a workflow run the hold policy paused.
+	held *versionHeldPayload
 	// stale is set for an event that makes a cached value stale.
 	stale *staleEntry
 
@@ -74,16 +76,29 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 		if news, ok := decodeApprovalNews(event); ok {
 			e.approval = &news
 		}
+	default:
+		e.decodeStepEvent()
+	}
+	return e
+}
+
+// decodeStepEvent decodes the events that one step of a run writes: a pipeline step that changed state, an event
+// wait that opened, and a workflow run held at a code version that is gone.
+func (e *batchEvent) decodeStepEvent() {
+	switch e.event.Topic {
 	case topicStepRunStateChanged:
-		if step, ok := decodeStage(event); ok {
+		if step, ok := decodeStage(e.event); ok {
 			e.stage = &step
 		}
 	case topicEventWaitCreated:
-		if id, ok := decodeNewWait(event); ok {
+		if id, ok := decodeNewWait(e.event); ok {
 			e.waitID = id
 		}
+	case store.TopicWorkflowRunVersionHeld:
+		if held, ok := decodeVersionHeld(e.event); ok {
+			e.held = &held
+		}
 	}
-	return e
 }
 
 func (e *batchEvent) aggregate() aggregateKey {
@@ -104,7 +119,7 @@ func (e *batchEvent) finished() bool {
 // mayDeliver reports whether a subscription, a channel or a log drain could ask
 // for the event.
 func (e *batchEvent) mayDeliver() bool {
-	if e.approval != nil || e.stage != nil {
+	if e.approval != nil || e.stage != nil || e.held != nil {
 		return true
 	}
 	if e.pipeline != nil {
@@ -202,6 +217,8 @@ func (r *Relay) buildRows(
 		return r.buildStage(e, stages[e.stage.StepRunID], due)
 	case e.waitID != "":
 		return r.buildWait(e, waits[e.waitID], due)
+	case e.held != nil:
+		return r.buildVersionHeld(e, due)
 	default:
 		return nil
 	}
@@ -228,25 +245,30 @@ func matchTargets(ctx context.Context, tx Store, events []*batchEvent) error {
 	channels := lo.GroupBy(targets.Channels, func(t store.OutboxChannelTarget) string { return t.ProjectID })
 	drained := lo.Keyify(targets.LogDrainProjects)
 	for _, e := range events {
-		if !e.mayDeliver() {
-			continue
+		if e.mayDeliver() {
+			project := e.event.ProjectID
+			_, logDrained := drained[project]
+			e.matchProjectTargets(hooks[project], channels[project], logDrained)
 		}
-		if e.pipeline != nil {
-			e.hooks = pipelineHooks(hooks[e.event.ProjectID], *e.pipeline)
-			continue
-		}
-		if e.approval != nil {
-			e.hooks = approvalHooks(hooks[e.event.ProjectID], e.approval.eventType)
-			continue
-		}
-		if e.stage != nil {
-			e.channels = channels[e.event.ProjectID]
-			continue
-		}
-		_, logDrained := drained[e.event.ProjectID]
-		e.matchRunTargets(hooks[e.event.ProjectID], channels[e.event.ProjectID], logDrained)
 	}
 	return nil
+}
+
+// matchProjectTargets gives an event the targets of its project that ask for it.
+func (e *batchEvent) matchProjectTargets(hooks []store.OutboxWebhookTarget, channels []store.OutboxChannelTarget, drained bool) {
+	switch {
+	case e.pipeline != nil:
+		e.hooks = pipelineHooks(hooks, *e.pipeline)
+	case e.approval != nil:
+		e.hooks = approvalHooks(hooks, e.approval.eventType)
+	case e.stage != nil:
+		e.channels = channels
+	case e.held != nil:
+		e.hooks = approvalHooks(hooks, domain.WebhookEventWorkflowRunVersionHeld)
+		e.channels = channels
+	default:
+		e.matchRunTargets(hooks, channels, drained)
+	}
 }
 
 // matchRunTargets gives a run event the targets of its project that ask for it.

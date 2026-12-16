@@ -24,7 +24,7 @@ curl http://localhost:8080/metrics \
 
 When Strait runs as [separate processes](/guides/deployment#process-modes), scrape every one of them. An `engine` and a `gateway` serve `/metrics` on `OPS_PORT` (`8081`), with the same secret. The queue, scheduler, webhook, and database watchdog series come from the engines, and the `strait_grpc_worker_*` series from the gateways.
 
-Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, and audit events.
+Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, code-first workflows, and audit events.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
@@ -59,6 +59,29 @@ Other changes to account for:
 - `strait_queue_health_sample_failures_total{sample,stage}` counts failed queue health samples; a
   non-zero rate means the queue gauges may hold their last value.
 - No metric carries a project, job, run, pipeline, step, or webhook host label. Use traces and logs to find the one behind a series.
+
+### Workflow runs
+
+These series watch [code-first workflows](/concepts/durable-workflows). The `Strait - Workflows` dashboard (`workflows.json`) shows them.
+
+| Series | Meaning |
+| --- | --- |
+| `strait_workflow_runs_stuck{reason}` | Open workflow runs that made no progress for 15 minutes. `reason` is `queued` (ready and not claimed), `lease` (a call whose lease ran out), `no_wait` (waiting with no open wait), or `overdue_wait` (a wait past its due time) |
+| `strait_workflow_runs_held` | Runs paused because their code version is gone and the workflow holds them |
+| `strait_workflow_runs_held_oldest_seconds` | How long the oldest held run has been paused |
+| `strait_workflow_journal_rows`, `strait_workflow_journal_bytes` | Rows and bytes on disk of the step journal, all projects together |
+| `strait_workflow_step_saves_total{outcome}` | Step saves by outcome: `saved`, `error`, or the refusal code, such as `claim_lost`, `code_changed` or `too_many_steps` |
+| `strait_workflow_runs_code_changed_total` | Runs that ended `code_changed` |
+
+The gauges come from a sample the engine that holds the housekeeping lock takes once a minute. An engine reports them only while its sample is less than 5 minutes old, so take the `max` across engines.
+
+| Alert | Runbook |
+| --- | --- |
+| `StraitWorkflowRunsStuck` | [Stuck Workflow Runs](/operations/workflow-stuck-runs) |
+| `StraitWorkflowCodeChanged` | [Workflow Code Changed](/operations/workflow-code-changed) |
+| `StraitWorkflowSaveRefusals` | [Workflow Save Refusals](/operations/workflow-save-refusals) |
+| `StraitWorkflowJournalGrowth` | [Workflow Journal Growth](/operations/workflow-journal-growth) |
+| `StraitWorkflowRunsHeld` | [Held Workflow Runs](/operations/workflow-held-runs) |
 
 ## OpenTelemetry traces
 

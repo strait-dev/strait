@@ -1,0 +1,88 @@
+---
+title: "Workflow Versions"
+description: "How a code-first workflow run keeps its code version through deploys, what code_changed means, and the hold policy for a version that is gone."
+icon: "git-branch"
+---
+
+Each deploy of your code registers its workflows under a code version: a name you give to the build, 1 to 128 characters, such as a git hash or an image tag. A run is pinned to the code version that is current when it is triggered, and every call of the run asks for that version.
+
+## Registration
+
+- A new code version becomes current. New runs start on it. Runs that exist keep their version.
+- The same version with the same definition changes nothing and answers `unchanged`.
+- The same version with another definition (name, description, input schema, retry or times) is refused with `409 code_version_conflict`. Give each build its own version.
+- A known version becomes current again only with `activate: true`. An old instance that restarts and registers does not roll back a deploy.
+- A workflow missing from a registration is not removed.
+
+The routes are in [Workflows API](/api-reference/workflows).
+
+## Code That Changed Under a Run
+
+Before a call runs any new step, the function walks over the whole journal of the run. The SDK counts the saved steps the code reached. Names decide, not the order: a step that moved before another one is not a change.
+
+The run ends with `code_changed` when:
+
+- a saved step has the same key as a step of the code but another type, or
+- the code returns and has not reached every saved step: some saved step has no place in the code any more.
+
+Strait checks the count too, at the first save of each call and when a call completes. A run that ends `code_changed` goes to the dead letter queue at once, with the failure reason `code_changed`. It is not retried, and its cleanup functions do not run, because the code that registered them is gone.
+
+The alert `StraitWorkflowCodeChanged` fires when a run ends this way. See the [runbook](/operations/workflow-code-changed).
+
+### Change Code Safely
+
+Wrap a new way of doing a step in `patched(id)`. It returns `true` for a run that reaches it for the first time, and saves a marker. It returns `false` for a run that already saved steps past that point before the change: such a run began on the old code and keeps the old way.
+
+```typescript
+if (await step.patched("charge-in-cents")) {
+  await step.run("charge", () => chargeInCents(order));
+} else {
+  await step.run("charge", () => charge(order));
+}
+```
+
+Remove the old branch only once no run that began before the change is still open.
+
+### Replay a Dead Letter
+
+`POST /v1/workflows/runs/{runID}/replay` starts a new run of the workflow from the start, with the same input, on its current version. The new run names the dead letter in `replay_of_run_id`, and the dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and `created: false`. The new run counts against the run quotas of the project, so a replay at a quota answers `429`.
+
+## A Version That Is Gone
+
+A call can reach code that runs another version, during a deploy or after an instance of the old version stopped. `serve()` then refuses the call with `version_gone` and names the version it runs. A run on a [worker](/guides/private-workers) meets the same rule when no connected worker has served its version for 60 seconds while a worker of another version of the workflow has been connected as long.
+
+The workflow's policy decides what happens:
+
+| Policy | The named version is registered for the workflow | Otherwise |
+|---|---|---|
+| `move_on` (the default) | The run is pinned to that version and called again at once. The check of code that changed protects it. | The run keeps its version and is called again after 1 second, doubling up to 60 seconds. |
+| `hold` | The run is paused, and Strait writes the event `workflow_run.version_held`. | The same pause. |
+
+With no worker of the workflow connected at all, a worker run stays `queued` under either policy, because no other version is there to move to.
+
+A failed call is not counted for any of these: a run is never dead lettered because its version is gone.
+
+### Held Runs
+
+A held run stays `paused` until one of these:
+
+- A registration brings its code version back. Strait queues every run held on that version in the transaction of the registration.
+- A person resumes it with `POST /v1/workflow-runs/{runID}/resume`. It is called again on its version, and is held again if the version is still gone.
+- A person cancels it with `POST /v1/workflow-runs/{runID}/cancel`.
+
+The event `workflow_run.version_held` is delivered to every [webhook subscription](/concepts/webhook-subscriptions) that names it and to every [notification channel](/concepts/notifications) of the project. The alert `StraitWorkflowRunsHeld` fires when a run has been held for more than 30 minutes. See the [runbook](/operations/workflow-held-runs).
+
+### Set the Policy
+
+The policy belongs to the workflow. In this release neither the registration nor another route sets it, so a workflow uses `move_on` unless an operator of a self-hosted install sets `hold` in the database:
+
+```sql
+UPDATE workflows SET version_gone_policy = 'hold'
+WHERE project_id = '<project id>' AND slug = '<workflow slug>';
+```
+
+## Next
+
+- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflow Lifecycle](/concepts/workflow-lifecycle)
+- [Workflow Protocol](/reference/workflow-protocol#code-that-changed)

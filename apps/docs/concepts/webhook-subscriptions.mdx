@@ -82,6 +82,7 @@ A `secret` field in the request body is ignored. Server-side generation guarante
 | `approval.rejected` | An approval is rejected. |
 | `approval.expired` | Nobody answered an approval in time. |
 | `approval.canceled` | The run of an approval ended before anybody answered. |
+| `workflow_run.version_held` | A [code-first workflow](/concepts/workflow-versions#held-runs) run is paused because the code version it is pinned to is gone and its workflow holds such runs. |
 
 A subscription must name at least one of these types. Any other value is rejected with `400`, and an empty list with `422`.
 
@@ -135,6 +136,20 @@ An approval delivery names the approval, its run and what waits: a held action i
   "state": "rejected",
   "reason_code": "too_risky",
   "expires_at": "2026-03-22T10:00:00Z",
+  "timestamp": "2026-03-15T10:00:00Z"
+}
+```
+
+A `workflow_run.version_held` delivery names the run, its workflow, and the version and code version the run is pinned to. Deploy that code version and resume the run, or cancel it. See [Held Workflow Runs](/operations/workflow-held-runs).
+
+```json
+{
+  "type": "workflow_run.version_held",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+  "run_id": "019b2f6e-b24d-7f6e-9a7b-2c3d4e5f6071",
+  "workflow_id": "019b2f6e-d46f-7b80-9c9d-4e5f60718293",
+  "version_id": "019b2f6e-e570-7c91-8dae-5f60718293a4",
+  "code_version": "3f2c9e1",
   "timestamp": "2026-03-15T10:00:00Z"
 }
 ```

@@ -1,0 +1,151 @@
+---
+title: "Workflows API"
+description: "Register code-first workflows from a deploy, trigger and replay their runs, and pause, resume or cancel a run."
+icon: "code-branch"
+---
+
+Use these routes for [code-first workflows](/concepts/durable-workflows). An SDK calls the register route when your code starts. You call the trigger route to start a run.
+
+The full schemas are in the [OpenAPI document](/api-reference/overview). A server built without the workflows service answers `503` on these routes.
+
+## Prerequisites
+
+```bash
+export STRAIT_BASE_URL=http://localhost:8080
+export STRAIT_API_KEY=strait_replace_with_your_key
+```
+
+## Register Workflows
+
+`POST /v1/workflows/register` registers the workflows of one build, named by its `code_version`, and the address where `serve()` answers. It needs `workflows:write`. Changing the address or the signing secret of an endpoint or workflow that exists also needs `secrets:write`. A key may register 600 times a minute, so a deploy of many instances fits.
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/workflows/register" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{
+    "protocol": "1.0",
+    "code_version": "3f2c9e1",
+    "url": "https://app.example.com/api/strait",
+    "workflows": [
+      {
+        "slug": "send-invoice",
+        "name": "Send invoice",
+        "input_schema": {"type": "object", "required": ["order_id"]},
+        "run_timeout_ms": 3600000
+      }
+    ]
+  }' | jq
+```
+
+Expected result: `200` with one entry for each workflow.
+
+```json
+{
+  "protocol": "1.0",
+  "signing_secret": "shown once when Strait made the secret",
+  "workflows": [
+    {"slug": "send-invoice", "workflow_id": "0f9d...", "status": "created", "current": true}
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `code_version` | The name of this build, 1 to 128 characters, such as a git hash |
+| `url` | Where `serve()` answers. It must pass the address guard, at registration and at every call |
+| `signing_secret` | 32 to 4,096 bytes. Without one, a new endpoint gets a secret from Strait, shown once. A new secret starts a 24 hour rotation |
+| `activate` | Make a known code version current again, for a rollback |
+| `workflows` | 1 to 100 workflows, registered all or none |
+| `workflows[].input_schema` | A JSON Schema of the input. Absent accepts any input |
+| `workflows[].retry` | The retry policy and `max_attempts` of the run |
+| `workflows[].budget_ms`, `timeout_ms`, `run_timeout_ms` | The budget and timeout of each call, and the deadline of the run |
+
+Rules:
+
+- A new code version becomes current, and new runs start on it.
+- The same code version with the same definition answers `unchanged`. With another definition it answers `409` `code_version_conflict`. The address is not part of the definition.
+- A known version becomes current again only with `activate: true`, so an old instance that restarts does not roll back a deploy.
+- A workflow missing from a request is not removed.
+
+A [private worker](/guides/private-workers) registers its workflows when it connects, instead of calling this route.
+
+## Trigger a Workflow
+
+`POST /v1/workflows/{workflowID}/trigger` creates a run, pinned to the current code version. `workflowID` is the id or the slug of the workflow. It needs `workflows:trigger`.
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/workflows/send-invoice/trigger" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  --data '{"payload": {"order_id": "ord_123"}, "idempotency_key": "invoice-ord_123"}' | jq
+```
+
+Expected result: `201` with the run.
+
+```json
+{
+  "id": "run_01h455vb4pex5vsknk084sn02q",
+  "workflow_id": "0f9d...",
+  "version_id": "7a1b...",
+  "code_version": "3f2c9e1",
+  "state": "queued",
+  "idempotency_key": "invoice-ord_123",
+  "created_at": "2026-12-16T10:00:00.000Z",
+  "created": true
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `payload` | The input, at most 256 KiB of JSON. It must match the input schema of the current version |
+| `idempotency_key` | A trigger with a key used in the last 24 hours, or by a run still open, answers that run with `created: false`. The `Idempotency-Key` and `X-Idempotency-Key` headers work too |
+| `priority` | 0 to 10 |
+| `concurrency_key` | Groups runs for the concurrency limits of the project |
+| `ttl_secs` | The start window, 0 to 2,592,000. A run not started by then ends `expired` with no call. 0 means none |
+
+| Status | When |
+|---|---|
+| `400` | The payload does not match the input schema |
+| `404` | The workflow belongs to another project or environment |
+| `409` | The workflow is disabled or archived |
+| `413` | The payload is over 256 KiB (`too_large`) |
+| `429` | A run quota or the daily budget of the project is reached |
+
+## Replay a Dead Letter
+
+`POST /v1/workflows/runs/{runID}/replay` starts a new run of the workflow from the start, with the same input, on its current version. It needs `workflows:trigger`.
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/workflows/runs/$RUN_ID/replay" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+Expected result: `200` with `run_id`, `replay_of_run_id` and `created`. The dead letter does not change. A repeat of the request answers the same run with `created: false`. A replay at a run quota answers `429`.
+
+## Pause, Resume and Cancel a Run
+
+These routes need `runs:write`. The routes under `/v1/runs` answer `409` for a workflow run: use these instead.
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/workflow-runs/$RUN_ID/pause" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+| Route | What it does |
+|---|---|
+| `POST /v1/workflow-runs/{runID}/pause` | A queued or waiting run is paused at once. A running run is paused when its call ends, after the step in flight is saved, and the answer has `pause_requested: true` |
+| `POST /v1/workflow-runs/{runID}/resume` | A paused run goes back to its wait when no wait resolved meanwhile, and to the queue otherwise |
+| `POST /v1/workflow-runs/{runID}/cancel` | Ends the run at once, and the runs it started. `children_canceled` counts them. A call under way is refused at its next save. Cleanups run afterward in a cleanup run. The optional body `{"reason": "..."}` is stored as the run's error |
+
+Expected result: `200` with `run`, `pause_requested` and `children_canceled`. See [Workflow Lifecycle](/concepts/workflow-lifecycle).
+
+## Read a Run
+
+A workflow run is a run of kind `workflow`. Read it with `GET /v1/runs/{runID}`, and list runs with `GET /v1/runs`. See [Runs API](/api-reference/runs).
+
+## Next
+
+- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflow Protocol](/reference/workflow-protocol)
+- [Workflow Limits](/reference/workflow-limits)

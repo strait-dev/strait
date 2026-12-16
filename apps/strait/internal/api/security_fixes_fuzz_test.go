@@ -331,6 +331,8 @@ func FuzzWebhookEventTypes(f *testing.F) {
 			domain.WebhookEventApprovalRejected:  true,
 			domain.WebhookEventApprovalExpired:   true,
 			domain.WebhookEventApprovalCanceled:  true,
+
+			domain.WebhookEventWorkflowRunVersionHeld: true,
 		}
 		assert.False(t, isValid &&
 			!knownTypes[eventType])

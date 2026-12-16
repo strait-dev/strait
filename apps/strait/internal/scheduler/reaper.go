@@ -160,6 +160,11 @@ type Reaper struct {
 	rotationWebhookClient      *http.Client
 	rotationSecretDecryptor    SecretDecryptor
 	workflowLeases             WorkflowLeaseSweeper
+	workflowHealth             WorkflowHealthSampler
+	// workflowHealthLast keeps the last sample for the gauges, and workflowHealthAt is when the housekeeping pass
+	// took it.
+	workflowHealthLast *workflowHealthSample
+	workflowHealthAt   time.Time
 }
 
 // WorkflowLeaseSweeper ends the calls of workflow runs whose lease ran out. A workflow run has no job, so the job
@@ -407,6 +412,7 @@ func (r *Reaper) keepHouse(ctx context.Context) {
 	r.reapOldEventTriggers(ctx)
 	r.monitorDLQDepth(ctx)
 	r.monitorQueueDepth(ctx)
+	r.monitorWorkflows(ctx)
 	r.purgeDeadAPIKeys(ctx)
 	r.reclaimAuditDeadletter(ctx)
 	r.reapDeadletter(ctx)

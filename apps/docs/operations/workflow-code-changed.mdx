@@ -1,0 +1,52 @@
+---
+title: "Workflow Code Changed"
+description: "Respond when code-first workflow runs end code_changed because a deploy changed their steps."
+icon: "code-compare"
+---
+
+Use this runbook when `StraitWorkflowCodeChanged` fires: a run of a [code-first workflow](/concepts/durable-workflows) ended `code_changed` in the last 15 minutes. The code that runs the run's version no longer has the steps in its journal, so the run went to the dead letter queue with no retry and no cleanup run.
+
+This is almost always a deploy that changed a workflow under the same code version, or changed the steps of a version that still has open runs.
+
+## Prerequisites
+
+- The time of the last deploy of the workflow's code
+- An API key with `runs:read` and `workflows:trigger`
+
+## 1. Find the Runs
+
+```bash
+curl -sS "$STRAIT_BASE_URL/v1/runs?status=dead_letter&limit=50" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  | jq '.data[] | select(.failure_reason == "code_changed") | {id, created_at, finished_at}'
+```
+
+Expected result: the dead letters with `failure_reason` `code_changed`. Read each with `GET /v1/runs/{runID}/events` to see the call that ended it.
+
+## 2. Find the Change
+
+1. Compare the code of that version with the code that answered. A step renamed, removed, or changed to another step type is a change. A step that moved past another step is not.
+2. Check that each deploy registers a new code version. Code deployed under a code version that is already registered answers for runs that began on the old code.
+
+Expected result: the change and the deploy that shipped it.
+
+## 3. Fix and Replay
+
+1. Put the old steps back behind `patched`, so runs that began before the change take the old way. See [Workflow Versions](/concepts/workflow-versions).
+2. Deploy with a new code version.
+3. Replay each dead letter with `POST /v1/workflows/runs/{runID}/replay`. A replay starts from the start, on the current version, so its steps run again with the same idempotency keys.
+
+Expected result: no new `code_changed` ends, and the replayed runs complete.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| Runs end `code_changed` with no deploy | Two builds answer at the same address under one code version. Give each build its own code version |
+| The replay ends `code_changed` too | The current version also differs from the code that answers. Register the code that runs |
+| A step must not run twice | Check that the step passes its idempotency key to the system it calls before you replay |
+
+## Next
+
+- [Workflow Versions](/concepts/workflow-versions)
+- [Workflow Protocol](/reference/workflow-protocol#code-that-changed)
