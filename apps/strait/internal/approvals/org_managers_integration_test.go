@@ -143,6 +143,60 @@ func TestOrgManagers(t *testing.T) {
 		assert.Equal(t, approvals.StateRejected, state(t, a))
 	})
 
+	t.Run("APPR-021 an owner or admin of another organization decides nothing here, though it decides there", func(t *testing.T) {
+		for _, role := range []domain.OrgRole{domain.OrgRoleOwner, domain.OrgRoleAdmin} {
+			mine, theirs := newWorld(t), newWorld(t)
+			mine.inOrg(t)
+			other := theirs.inOrg(t)
+			orgMember(t, other, "stranger", role)
+			a := mine.step(t, nil)
+			at := theirs.step(t, nil)
+
+			_, err := theirs.s.Decide(t.Context(), theirs.scope, theirs.user("stranger"), approve(at))
+			require.NoError(t, err, "%s decides in its own organization", role)
+
+			waiting, err := mine.inbox(t, "stranger", 0, "")
+			require.NoError(t, err, role)
+			assert.Empty(t, waiting, role)
+			seen, err := mine.s.List(t.Context(), mine.scope, mine.user("stranger"), approvals.Filter{})
+			require.NoError(t, err, role)
+			assert.Empty(t, seen, role)
+			_, err = mine.s.Decide(t.Context(), mine.scope, mine.user("stranger"), approve(a))
+			require.Error(t, err, role)
+			_, err = mine.s.Decide(t.Context(), mine.scope, mine.user("stranger"), reject(a))
+			require.Error(t, err, role)
+			assert.Equal(t, approvals.StatePending, state(t, a), role)
+			assert.Zero(t, decisions(t, a), role)
+		}
+	})
+
+	t.Run("APPR-024 an owner or admin of the organization, or an admin of the project, who requested may not approve", func(t *testing.T) {
+		for _, who := range []struct {
+			name, person string
+			role         domain.OrgRole
+		}{
+			{name: "organization owner", person: "boss", role: domain.OrgRoleOwner},
+			{name: "organization admin", person: "boss", role: domain.OrgRoleAdmin},
+			{name: "project admin", person: "root"},
+		} {
+			w := newWorld(t)
+			org := w.inOrg(t)
+			if who.role != "" {
+				orgMember(t, org, who.person, who.role)
+			}
+			own := w.step(t, func(r *approvals.StepRequest) { r.RequestedBy = who.person })
+			_, err := w.s.Decide(t.Context(), w.scope, w.user(who.person), approve(own))
+			require.ErrorIs(t, err, approvals.ErrNotApprover, who.name)
+			assert.Equal(t, approvals.StatePending, state(t, own), who.name)
+			assert.Zero(t, decisions(t, own), who.name)
+
+			orgMember(t, org, "deputy", domain.OrgRoleAdmin)
+			_, err = w.s.Decide(t.Context(), w.scope, w.user("deputy"), approve(own))
+			require.NoError(t, err, "another admin still decides: %s", who.name)
+			assert.Equal(t, approvals.StateApproved, state(t, own), who.name)
+		}
+	})
+
 	t.Run("APPR-020 a removal from the organization takes the right away at once", func(t *testing.T) {
 		w := newWorld(t)
 		org := w.inOrg(t)
