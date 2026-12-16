@@ -280,7 +280,8 @@ type decider struct {
 	policy stepPolicy
 	now    time.Time
 	random float64
-	// gone is the policy of the workflow when the code of the run's version is gone.
+	// gone is the policy of the workflow when the code of the run's version is gone, as the call read it when it
+	// started. The store reads it again under the lock of the run for a version_gone end (goneFor).
 	gone domain.VersionGonePolicy
 }
 
@@ -339,7 +340,7 @@ func (d decider) decideOutcome(state store.WorkflowCallState) store.WorkflowCall
 	case OutcomeCodeChanged:
 		return codeChangedMove("the code of the workflow no longer matches the saved steps")
 	case OutcomeVersionGone:
-		return d.versionGone(o.CodeVersion)
+		return d.versionGone(state, o.CodeVersion)
 	default:
 		// Stopped: the client gave up, and the claim is still current.
 		return d.failedCall(state, domain.FailureReasonJobError, "the call stopped: "+o.Message)
@@ -438,7 +439,7 @@ func (d decider) decideRefusal(state store.WorkflowCallState) store.WorkflowCall
 			Error: "the endpoint refused the call: " + r.Refusal,
 		}
 	case RefusalVersionGone:
-		return d.versionGone(r.CodeVersion)
+		return d.versionGone(state, r.CodeVersion)
 	default:
 		return d.failedCall(state, domain.FailureReasonUnreachable, "the endpoint refused the call: "+r.Refusal)
 	}

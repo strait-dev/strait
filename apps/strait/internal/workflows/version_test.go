@@ -73,6 +73,22 @@ func TestVersionGone(t *testing.T) {
 		assert.Nil(t, move.DueAt)
 	})
 
+	t.Run("WFL-253 the policy the store read under the lock wins over the one the call read", func(t *testing.T) {
+		t.Parallel()
+		state := last
+		state.VersionGone = domain.VersionGoneMoveOn
+		move := goneDecider(domain.VersionGoneHold, ends["refusal over HTTP"]).decide(state)
+		assert.Equal(t, domain.RunStateQueued, move.To, "a change to move_on while the call ran holds nothing")
+		require.NotNil(t, move.VersionGone)
+		assert.False(t, move.VersionGone.Hold)
+
+		state.VersionGone = domain.VersionGoneHold
+		move = goneDecider(domain.VersionGoneMoveOn, ends["outcome of a worker"]).decide(state)
+		assert.Equal(t, domain.RunStatePaused, move.To, "a change back to hold holds the run")
+		require.NotNil(t, move.VersionGone)
+		assert.True(t, move.VersionGone.Hold)
+	})
+
 	t.Run("a call that no longer holds the run moves nothing", func(t *testing.T) {
 		t.Parallel()
 		state := last

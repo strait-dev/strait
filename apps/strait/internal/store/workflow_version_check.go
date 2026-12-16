@@ -64,6 +64,28 @@ alert AS (
 )
 SELECT EXISTS (SELECT 1 FROM pinned), COALESCE((SELECT versions_gone FROM counted), 1)`
 
+// workflowVersionGonePolicySQL reads the version-gone policy of a run's workflow with a share lock of the workflow
+// row. A registration that changes the policy takes the row FOR NO KEY UPDATE, which the share lock excludes, so
+// the end of a call and the change are serialized: an end that commits first is a held run the release of the
+// registration finds, and an end that waited reads the new policy. The end holds the lock of the run already; a
+// registration locks no run in its transaction and releases held runs only after it committed, so the two never
+// wait for each other in a cycle.
+const workflowVersionGonePolicySQL = `
+SELECT w.version_gone_policy FROM runs r
+JOIN workflows w ON w.id = r.definition_id AND w.project_id = r.project_id
+WHERE r.id = $1::uuid AND r.kind = 'workflow'
+FOR SHARE OF w`
+
+// lockWorkflowVersionGonePolicy returns the version-gone policy of the run's workflow as it stands now, under a
+// share lock of the workflow until the end of the transaction.
+func (q *Queries) lockWorkflowVersionGonePolicy(ctx context.Context, runID string) (domain.VersionGonePolicy, error) {
+	var policy string
+	if err := q.db.QueryRow(ctx, workflowVersionGonePolicySQL, runID).Scan(&policy); err != nil {
+		return "", fmt.Errorf("read version gone policy: %w", err)
+	}
+	return domain.VersionGonePolicy(policy), nil
+}
+
 // applyWorkflowVersionGone writes the version_gone part of move before the move itself, in the transaction that
 // ends the call, and sets when the run is due. A move without that part writes nothing.
 func (q *Queries) applyWorkflowVersionGone(ctx context.Context, end WorkflowCallEnd, move *WorkflowCallMove) error {

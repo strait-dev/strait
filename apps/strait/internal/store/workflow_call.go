@@ -141,6 +141,11 @@ type WorkflowCallState struct {
 	Steps map[uuid.UUID]JournalStepState
 	// Rows is the number of rows of the journal, read only when the end asks for it.
 	Rows int
+	// VersionGone is the policy of the workflow when the code of the run's version is gone, read under the lock
+	// of the run and a share lock of the workflow. It is read only for an end whose first decision was a
+	// version_gone move, which is then decided again with it; empty otherwise, and the decider keeps the policy
+	// the call read when it started.
+	VersionGone domain.VersionGonePolicy
 }
 
 // JournalStepState is the state of one row, and when a running one may try again.
@@ -295,6 +300,15 @@ func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, p
 		return WorkflowCallMove{}, err
 	}
 	move := decide(state)
+	if move.VersionGone != nil && state.Held {
+		// The policy the call read when it started may have changed since: a registration that set move_on after
+		// it released no run, as this one was not held yet, so a hold now would last until a person or a later
+		// registration lets it go.
+		if state.VersionGone, err = q.lockWorkflowVersionGonePolicy(ctx, end.RunID); err != nil {
+			return WorkflowCallMove{}, err
+		}
+		move = decide(state)
+	}
 	if move.To == "" || !state.Held {
 		move.To = ""
 		return move, q.releaseCleanupAtCallEnd(ctx, end, state.State)

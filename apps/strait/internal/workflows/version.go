@@ -33,8 +33,8 @@ func VersionGoneDelay(gone int) time.Duration {
 // failed call: no attempt is spent and nothing ends the run (rule 7). With hold the run is paused with an alert
 // until a person or a registration of its version lets it go on. Otherwise the store pins the run to the named
 // version when that one is registered, and calls it at once; the check of the journal then protects the run.
-func (d decider) versionGone(codeVersion string) store.WorkflowCallMove {
-	if d.gone == domain.VersionGoneHold {
+func (d decider) versionGone(state store.WorkflowCallState, codeVersion string) store.WorkflowCallMove {
+	if d.goneFor(state) == domain.VersionGoneHold {
 		return store.WorkflowCallMove{
 			To:          domain.RunStatePaused,
 			VersionGone: &store.WorkflowVersionGone{CodeVersion: codeVersion, Hold: true},
@@ -52,6 +52,16 @@ func (d decider) versionGone(codeVersion string) store.WorkflowCallMove {
 	}
 }
 
+// goneFor is the policy a version_gone end decides with: the one the store read under the lock of the run when it
+// did, else the one the call read when it started. A registration may change the policy while the call runs, and a
+// run held on the old copy under move_on would wait for a person (specs/workflowrelease, NoHeldUnderMoveOn).
+func (d decider) goneFor(state store.WorkflowCallState) domain.VersionGonePolicy {
+	if state.VersionGone != "" {
+		return state.VersionGone
+	}
+	return d.gone
+}
+
 // unserved decides the end of a call that reached no worker. It spends no attempt. A version gone for a minute
 // is answered as the version_gone of an HTTP call. Otherwise the run waits, 1 s doubling to 60 s on the count of
 // version_gone answers in a row, and keeps its version: the store pins it to no other, since none is named. With
@@ -59,7 +69,7 @@ func (d decider) versionGone(codeVersion string) store.WorkflowCallMove {
 // (protocol, section 8). A pause asked for meanwhile wins, and a paused run waits for no time.
 func (d decider) unserved(state store.WorkflowCallState, u Unserved) store.WorkflowCallMove {
 	if u.Gone {
-		return d.pausable(state, d.versionGone(u.Other))
+		return d.pausable(state, d.versionGone(state, u.Other))
 	}
 	now := d.now
 	move := d.pausable(state, store.WorkflowCallMove{
