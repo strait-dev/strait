@@ -62,8 +62,8 @@ type WorkflowWaitOpening struct {
 	Met      int
 	MaxSteps int
 	Steps    []WorkflowWaitStep
-	// CheckInput, when set, checks the inline input of an invoke of a workflow against the input schema of the
-	// version the opening pins the child to, in the transaction of the opening, so the check and the pin see the
+	// CheckInput, when set, checks the input of an invoke of a workflow, inline or the RefInput of its reference,
+	// against the input schema of the version the opening pins the child to, in the transaction of the opening, so the check and the pin see the
 	// same version. A refusal refuses the whole save with an *InvokeInputRefusedError, and nothing is saved.
 	CheckInput func(versionID string, schema, input json.RawMessage) error
 }
@@ -123,6 +123,10 @@ type WorkflowInvokeTarget struct {
 	VersionID    string `json:"version_id,omitempty"`
 	// InputField names the input in the save, for a refusal of it.
 	InputField string `json:"-"`
+	// RefInput is the value InputRef names, read and checked against its size and hash before the opening's
+	// transaction, so the input schema of the child's version can be checked in it without object storage. Nil when
+	// the caller read nothing, and then a referenced input is not checked.
+	RefInput json.RawMessage `json:"-"`
 	// inputSchema is the input schema of the workflow version the open found.
 	inputSchema json.RawMessage
 }

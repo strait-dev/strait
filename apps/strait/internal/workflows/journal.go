@@ -56,6 +56,8 @@ type Saver struct {
 	filter   EventFilter
 	// schemas checks the input of an invoke of a workflow against the input schema of the child's version.
 	schemas *domain.WorkflowInputSchemas
+	// values reads the input of an invoke of a workflow sent by reference, for that check.
+	values ValueLoader
 }
 
 const (

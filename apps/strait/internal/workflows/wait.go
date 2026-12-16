@@ -422,6 +422,9 @@ func (s *Saver) openWaits(ctx context.Context, caller Caller, req *SaveRequest) 
 	if err := checkFilters(s.filter, &open); err != nil {
 		return nil, err
 	}
+	if err := s.loadInputRefs(ctx, caller, &open); err != nil {
+		return nil, err
+	}
 	open.CheckInput = s.schemas.Check
 	answer, err := waits.OpenWorkflowWaits(ctx, open, fitsWith(s.filter))
 	if refused, ok := errors.AsType[*store.InvokeInputRefusedError](err); ok && errors.Is(refused.Err, domain.ErrWorkflowInputInvalid) {

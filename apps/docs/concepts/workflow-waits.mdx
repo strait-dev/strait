@@ -36,7 +36,7 @@ An event wait resolves with an event sent to its key, `POST /v1/events/{eventKey
 
 - A workflow does not invoke a pipeline in this release: the save is refused with `unsupported_step_type` and no child starts.
 - A target that does not exist, or that belongs to another project, fails the step with `strait.target_not_found`.
-- The inline input of a child workflow must match the input schema of the version the child runs, as the input of a trigger must. The save is refused with `bad_request` at the input and no child starts. An input sent by reference, as `input_ref`, is not checked.
+- The input of a child workflow must match the input schema of the version the child runs, as the input of a trigger must. The save is refused with `bad_request` at the input and no child starts. An input sent by reference, as `input_ref`, is read and checked the same way; a reference to a value the run did not upload, that is gone, or whose bytes do not have its size and SHA-256 is refused with `value_missing` at `input_ref`.
 - An invoke deeper than 10 levels fails with `strait.depth_exceeded`.
 - A child counts against the run quotas of the project. At a quota the child waits, and Strait tries again after 1 second, doubling to 60 seconds. The step fails with `strait.quota_exceeded` only when its timeout or the run's deadline passes. The quota is never passed.
 - The deadline of the child is the earlier of the parent's deadline and its own run timeout.

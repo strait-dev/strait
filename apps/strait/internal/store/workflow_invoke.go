@@ -37,11 +37,17 @@ func (p *workflowOpenPlan) openInvoke(ctx context.Context, q *Queries, wait *wor
 		return nil, failedWait(ErrorTypeTargetNotFound, "this project has no "+target.Kind+" "+strconv.Quote(target.Slug)), nil
 	}
 	// The child runs the version found here, so its input schema is known now: an input it does not accept is
-	// refused with the save, as a trigger with that input is. An input by reference is in object storage, which a
-	// transaction does not wait for, so it is not checked.
-	if target.Kind == InvokeWorkflow && target.InputRef == nil && p.open.CheckInput != nil {
-		if err := p.open.CheckInput(target.VersionID, target.inputSchema, target.Input); err != nil {
-			return nil, nil, &InvokeInputRefusedError{Field: target.InputField, Err: err}
+	// refused with the save, as a trigger with that input is. An input by reference was read before the transaction,
+	// which never waits on object storage; the reference names its size and hash, so it is the bytes read.
+	if target.Kind == InvokeWorkflow && p.open.CheckInput != nil {
+		input, checked := target.Input, true
+		if target.InputRef != nil {
+			input, checked = target.RefInput, target.RefInput != nil
+		}
+		if checked {
+			if err := p.open.CheckInput(target.VersionID, target.inputSchema, input); err != nil {
+				return nil, nil, &InvokeInputRefusedError{Field: target.InputField, Err: err}
+			}
 		}
 	}
 	encoded, err := json.Marshal(target)
