@@ -140,15 +140,21 @@
     "seconds": 185
   },
   {
-    "name": "workflows-kills",
-    "job": 5,
-    "run": "^(TestWorkflowKillAfterEveryJournalPoint|TestWorkflowKillPoints|TestWorkflowKillEverySecond|TestWorkflowProcessFaults|TestWorkflowRecordingIsChecked)$",
-    "seconds": 300
-  },
-  {
     "name": "workflows-waits",
     "job": 4,
     "run": "^(TestWorkflowSleepCrash|TestWorkflowDeployWhileWaiting|TestWorkflowManyWaitingRuns|TestWorkflowPostgresFailover|TestWorkflowBigResultCrash)$",
-    "seconds": 300
+    "seconds": 145
+  },
+  {
+    "name": "workflows-kills",
+    "job": 5,
+    "run": "^(TestWorkflowKillAfterEveryJournalPoint|TestWorkflowKillPoints|TestWorkflowProcessFaults|TestWorkflowRecordingIsChecked)$",
+    "seconds": 145
+  },
+  {
+    "name": "workflows-kill-every-second",
+    "job": 6,
+    "run": "^TestWorkflowKillEverySecond$",
+    "seconds": 160
   }
 ]
