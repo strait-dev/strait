@@ -113,7 +113,8 @@ func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, pipelineRuns i
 	_, err = db.Pool.Exec(ctx, `ANALYZE`)
 	require.NoError(tb, err)
 
-	serve := func(pool *pgxpool.Pool) *Server {
+	// patience is how long a request may wait on the pool before the backpressure gate sheds it.
+	serve := func(pool *pgxpool.Pool, patience time.Duration) *Server {
 		meters, err := usage.New(usage.Options{Store: usage.PGStore{}, DB: pool})
 		require.NoError(tb, err)
 		srv := NewServer(ServerDeps{
@@ -121,10 +122,10 @@ func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, pipelineRuns i
 				InternalSecret:                       "test-secret-value",
 				JWTSigningKey:                        testJWTSigningKey,
 				DBBackpressureSampleInterval:         100 * time.Millisecond,
-				DBBackpressureAcquireWaitThreshold:   50 * time.Millisecond,
+				DBBackpressureAcquireWaitThreshold:   patience * 2 / 3,
 				DBBackpressureOccupancyThreshold:     0.9,
 				DBBackpressureReadOccupancyThreshold: 0.85,
-				DBBackpressureMaxWait:                75 * time.Millisecond,
+				DBBackpressureMaxWait:                patience,
 			},
 			Store: store.NewWithContextRouting(pool),
 			Queue: queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{
@@ -147,7 +148,7 @@ func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, pipelineRuns i
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	require.NoError(tb, err)
 	tb.Cleanup(pool.Close)
-	h.srv = serve(pool)
+	h.srv = serve(pool, 75*time.Millisecond)
 
 	h.roundTrip = &testutil.RoundTrips{ScopedOnly: true}
 	countConfig, err := pgxpool.ParseConfig(db.ConnStr)
@@ -157,7 +158,9 @@ func newDashboardReadHarness(tb testing.TB, poolSize, runsPerJob, pipelineRuns i
 	countPool, err := pgxpool.NewWithConfig(ctx, countConfig)
 	require.NoError(tb, err)
 	tb.Cleanup(countPool.Close)
-	h.counted = serve(countPool)
+	// The counted server measures round trips one request at a time, so it never sheds: a pool
+	// that is slow under the race detector must not turn a count into a 429.
+	h.counted = serve(countPool, 10*time.Second)
 	return h
 }
 
