@@ -303,7 +303,7 @@ func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
 			return fmt.Errorf("delete %s of runs: %w", table, err)
 		}
 	}
-	// run-kinds: workflow. Only a workflow run has a journal, a pause or a cleanup link.
+	// Only a workflow run has a journal, a pause or a cleanup link.
 	rows, err := q.db.Query(ctx, `SELECT id::text FROM runs WHERE id = ANY($1::uuid[]) AND kind = 'workflow'`, ids)
 	if err != nil {
 		return fmt.Errorf("find workflow runs: %w", err)
