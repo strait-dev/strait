@@ -47,7 +47,7 @@ func signedTokenOf(t *testing.T, db CallStore, runID string, claim int64) *CallT
 
 // The token of a cleanup call says so, and the token of any other call does not: the flag is signed, so the client
 // cannot drop it to save a step of the parent (specs/workflowcleanup, NoNewStep).
-func TestCallTokenCarriesTheCleanupFlag(t *testing.T) {
+func TestCallTokenCarriesTheCleanupFlag_WFL237(t *testing.T) {
 	t.Parallel()
 	const runID = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59"
 	run := store.WorkflowCallRun{
@@ -67,7 +67,7 @@ func TestCallTokenCarriesTheCleanupFlag(t *testing.T) {
 
 // A cleanup call saves its cleanups and nothing else, and only a cleanup call saves a cleanup over HTTP. A worker
 // stream carries no flag, so its saves are left to the stream.
-func TestCheckCleanupSave(t *testing.T) {
+func TestCheckCleanupSave_WFL237(t *testing.T) {
 	t.Parallel()
 	save := func(types ...string) *SaveRequest {
 		req := &SaveRequest{}
@@ -117,7 +117,7 @@ func (f *cleanupKindStore) IsWorkflowCleanupRun(_ context.Context, _ store.Tenan
 
 // A save on a worker stream has no call token: it takes the cleanup flag of its run, read once for each run, so a
 // cleanup run on a worker saves only its cleanups and a run of its own saves none (specs/workflowcleanup, NoNewStep).
-func TestSaveStream_TakesTheCleanupFlagOfTheRun(t *testing.T) {
+func TestSaveStream_TakesTheCleanupFlagOfTheRun_WFL237(t *testing.T) {
 	t.Parallel()
 	const (
 		cleanupRun = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a80"

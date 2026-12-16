@@ -44,5 +44,5 @@ Bounds: runs, registrations, the batch size, kills and pauses by a person, as li
 | `WorkflowReleaseConform.cfg` | 3 runs, 1 registration, batches of 2; the configuration of the recorded test | holds |
 | `WorkflowReleaseBroken.cfg` | a registration releases one batch and ends | breaks `NoHeldAfterRelease` |
 
-`TestConform_ReleaseHeldWorkflowRunsReleasesEveryBatch` records a release of three runs in batches of two and checks
+`TestConform_WFL239_ReleaseHeldWorkflowRunsReleasesEveryBatch` records a release of three runs in batches of two and checks
 it with `WorkflowReleaseConform.cfg`.

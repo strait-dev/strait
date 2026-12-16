@@ -159,7 +159,7 @@ func TestConform_WorkflowCleanupsAfterTheRunFails(t *testing.T) { // WFL-145, WF
 	assert.False(t, nested, "a cleanup run has no cleanup run")
 }
 
-func TestConform_WorkflowCleanupsAfterACancel(t *testing.T) { // WFL-146, WFL-152
+func TestConform_WFL152_WorkflowCleanupsAfterACancel(t *testing.T) { // WFL-146
 	ctx := context.Background()
 	q := mustStore(t)
 
@@ -271,7 +271,7 @@ func TestConform_WorkflowNoCleanupForAnUnreachedDefer(t *testing.T) { // WFL-153
 	rec.conform()
 }
 
-func TestConform_WorkflowDeferIsSavedOnce(t *testing.T) { // WFL-154, WFL-151
+func TestConform_WFL154_WorkflowDeferIsSavedOnce(t *testing.T) { // WFL-151
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -329,7 +329,7 @@ func TestConform_WorkflowDeferIsSavedOnce(t *testing.T) { // WFL-154, WFL-151
 	rec.conform()
 }
 
-func TestConform_WorkflowDeferOrderAcrossBranches(t *testing.T) { // WFL-156
+func TestConform_WFL156_WorkflowDeferOrderAcrossBranches(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

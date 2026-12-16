@@ -26,7 +26,7 @@ func storeEvents(t *testing.T, project string, n int) {
 // The events of a project are counted by the statements that store and delete them, and a project at its
 // stored_events limit gets a 429 kind of refusal while one under it does not. Nothing stored is deleted to make
 // room.
-func TestIntegration_StoredEventsLimitRefusesNewEventsAndKeepsStoredOnes(t *testing.T) {
+func TestIntegration_StoredEventsLimitRefusesNewEventsAndKeepsStoredOnes_EVT354(t *testing.T) {
 	project, other := uuid.NewString(), uuid.NewString()
 	svc := newService(t, `{"default":{"stored_events":3},"projects":{"`+other+`":{"stored_events":"unlimited"}}}`, nil)
 	ctx := t.Context()
@@ -68,7 +68,7 @@ func TestIntegration_StoredEventsLimitRefusesNewEventsAndKeepsStoredOnes(t *test
 }
 
 // Without config the built-in limit of 1,000,000 applies.
-func TestIntegration_StoredEventsHasABuiltInLimit(t *testing.T) {
+func TestIntegration_StoredEventsHasABuiltInLimit_EVT354(t *testing.T) {
 	svc := newService(t, "", nil)
 	events, err := svc.StoredEvents(t.Context(), nil, uuid.NewString())
 	require.NoError(t, err)

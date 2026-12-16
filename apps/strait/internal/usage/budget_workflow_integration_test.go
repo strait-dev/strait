@@ -103,7 +103,7 @@ func reservations(t *testing.T, runID string) int {
 // The cost budgets of a workflow run hold at each call as a job run's hold at its claim (decision of the founder,
 // 2026-12-15): specs/budgets, BudgetsWorkflow, with BudgetsBrokenWorkflowAdmit (NoOverspend),
 // BudgetsBrokenWorkflowSettle (CallSettledOnce) and BudgetsBrokenWorkflowHold (HeldRunKept).
-func TestBudgetsWorkflowCalls(t *testing.T) {
+func TestBudgetsWorkflowCalls_USE165(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("a call reserves under its workflow and is charged once per claim", func(t *testing.T) {
@@ -229,7 +229,7 @@ func (a *announcer) PrepareRoutes(_ context.Context, keys []string) error {
 // A workflow run a budget releases gets its ready event in the transaction that queues it, as one a registration
 // releases does, not from the reconciler later (specs/budgets, HeldRunKept). A route not set up rolls the
 // transaction back, is set up with no transaction held, and the release runs again.
-func TestBudgetsReleaseAWorkflowRunWithItsReadyEvent(t *testing.T) {
+func TestBudgetsReleaseAWorkflowRunWithItsReadyEvent_USE165(t *testing.T) {
 	ctx := context.Background()
 	held := func(t *testing.T, cold int) (budgetFixture, *workflowRun, *usage.Budgets, *announcer) {
 		t.Helper()
@@ -270,7 +270,7 @@ func TestBudgetsReleaseAWorkflowRunWithItsReadyEvent(t *testing.T) {
 
 // A reservation or a hold names a workflow that exists, and exactly one definition: the keys and checks of 000111,
 // validated by 000112.
-func TestCostRowsOfAWorkflowNameAnExistingWorkflow(t *testing.T) {
+func TestCostRowsOfAWorkflowNameAnExistingWorkflow_USE165(t *testing.T) {
 	ctx := context.Background()
 	f := newBudgetFixture(t)
 	run := f.workflowRun(t)

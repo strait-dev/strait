@@ -19,7 +19,7 @@ import (
 // A cleanup call reads its parent's journal page by page and saves its cleanups, and nothing else: a save of a step
 // of the parent, as a replay that ran on past the parent's journal would send, is refused and changes no row
 // (specs/workflowcleanup, NoNewStep).
-func TestConform_CleanupCallSavesNoNewStep(t *testing.T) {
+func TestConform_WFL237_CleanupCallSavesNoNewStep(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

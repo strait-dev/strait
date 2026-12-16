@@ -54,7 +54,7 @@ func completedSave(name string) *SaveRequest {
 // A save that finds the queue of the group full is refused rate_limited with a retry delay of 50 to 100 ms, spread
 // at random so the refused clients do not come back together, and nothing of it is written. Over HTTP the refusal is
 // a 429 with Retry-After.
-func TestSaver_FullQueueAnswersRateLimited(t *testing.T) {
+func TestSaver_FullQueueAnswersRateLimited_DUR449(t *testing.T) {
 	t.Parallel()
 	held := &heldSaveStore{started: make(chan struct{}), release: make(chan struct{})}
 	s := NewSaver(held)
@@ -107,7 +107,7 @@ func postBody(t *testing.T, h http.Handler, body io.Reader, length int64) *httpt
 
 // One project cannot fill the queue of the Saver and get the saves of another refused: a project over its share of
 // the queue is answered rate_limited, and a save of another project still gets in.
-func TestSaver_OneProjectCannotFillTheQueue(t *testing.T) {
+func TestSaver_OneProjectCannotFillTheQueue_DUR449(t *testing.T) {
 	t.Parallel()
 	held := &heldSaveStore{started: make(chan struct{}), release: make(chan struct{})}
 	s := NewSaver(held)

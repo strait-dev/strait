@@ -42,7 +42,7 @@ func eventSenderContext(t *testing.T, projectID string) context.Context {
 
 // A project at its stored_events limit gets 429 with the kind of the limit and its reason from every public
 // route that stores an event, and nothing is stored. Under the limit the event is stored.
-func TestStoredEventsLimit_SendRoutesAnswer429AtTheLimit(t *testing.T) {
+func TestStoredEventsLimit_SendRoutesAnswer429AtTheLimit_EVT354(t *testing.T) {
 	t.Parallel()
 
 	project := uuid.NewString()
@@ -93,7 +93,7 @@ func assertStoredEventsRefusal(t *testing.T, err error) {
 }
 
 // The storage route says null for a project whose limit config lifted.
-func TestStoredEventsLimit_StorageRouteWithoutALimit(t *testing.T) {
+func TestStoredEventsLimit_StorageRouteWithoutALimit_EVT354(t *testing.T) {
 	t.Parallel()
 
 	srv := newTestServer(t, &APIStoreMock{}, nil, nil)

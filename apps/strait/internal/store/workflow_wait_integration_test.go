@@ -299,7 +299,7 @@ func TestConform_AnOpenWaitOfALostBranchClosesBeforeItTakesAResult(t *testing.T)
 // transaction under the lock of the parent: a start that is repeated, as after a kill, finds the child and
 // starts no second one. The child names its parent and is due at once. Recorded against specs/workflowwait: one
 // wait for a child, started by StartKid after the opening, once.
-func TestConform_WFL088_WFL093_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t *testing.T) {
+func TestConform_WFL088_WFL093_WFL241_AnInvokeStartsOneChildWithTheIdItsWaitFixed(t *testing.T) {
 	w := newWorkflowWaits(t)
 	shape := waitShape{kind: []string{"child"}, dur: []string{"Never"}, after: []string{"{}"}}
 	rec := shape.recorder()
