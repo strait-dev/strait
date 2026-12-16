@@ -308,8 +308,10 @@ func TestE2E_PipelineForceCompleteStep(t *testing.T) {
 	ctx := context.Background()
 
 	projectID := testutil.ID("proj-wf-force-complete-" + newID())
+	// An approval step is decided, never forced (security_policy_regressions_test.go); a step that waits for an
+	// event is the one an operator forces.
 	wf := wfCreatePipeline(t, srv, projectID, "Force Complete Pipeline", "wf-force-complete-"+newID(), []map[string]any{
-		{"step_ref": "A", "step_type": "approval", "approval_approvers": []string{"approver@example.com"}},
+		{"step_ref": "A", "step_type": "wait_for_event", "event_key": "force-complete:" + newID(), "event_timeout_secs": 60},
 	})
 
 	triggered := wfTriggerPipeline(t, srv, asString(t, wf, "id"), projectID, nil, nil)
@@ -319,7 +321,7 @@ func TestE2E_PipelineForceCompleteStep(t *testing.T) {
 	require.Equal(t, http.
 		StatusOK,
 		forceResp.
-			Code)
+			Code, forceResp.Body.String())
 
 	stepRuns, err := testStore.ListStepRunsByPipelineRun(ctx, runID, 10000, nil)
 	require.NoError(t, err)
