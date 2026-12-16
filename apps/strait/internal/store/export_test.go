@@ -41,3 +41,9 @@ func SetReleaseBatchSizeForTest(t interface{ Cleanup(fn func()) }, size int) {
 
 // WorkflowHeldRunsSQLForTest is the statement that finds the held runs of a version, for a test of its plan.
 const WorkflowHeldRunsSQLForTest = workflowHeldRunsSQL
+
+// DeleteRunSideRowsForTest deletes the rows that hang off runs, as the purge of a project does before it deletes
+// the runs. Test-only.
+func DeleteRunSideRowsForTest(ctx context.Context, q *Queries, ids []string) error {
+	return q.deleteRunSideRows(ctx, ids)
+}

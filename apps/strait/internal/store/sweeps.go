@@ -294,31 +294,55 @@ func (q *Queries) sweepRunIDs(ctx context.Context, where string, weight sweepWei
 	return ids, nil
 }
 
-// deleteRunSideRows deletes the rows of sweepRunSideTables, and the cleanup links, for runs
-// that are deleted without runDeleteSQL.
+// deleteRunSideRows deletes the rows of sweepRunSideTables and workflowRunSideTables, and the cleanup links, for runs
+// that are deleted without runDeleteSQL. The runs still exist: the rows only a workflow run has are looked for only
+// for the ids that are workflow runs.
 func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
 	for _, table := range sweepRunSideTables {
 		if _, err := q.db.Exec(ctx, `DELETE FROM `+table+` WHERE run_id = ANY($1::uuid[])`, ids); err != nil {
 			return fmt.Errorf("delete %s of runs: %w", table, err)
 		}
 	}
-	if _, err := q.db.Exec(ctx, workflowCleanupLinksDeleteSQL, ids); err != nil {
+	// run-kinds: workflow. Only a workflow run has a journal, a pause or a cleanup link.
+	rows, err := q.db.Query(ctx, `SELECT id::text FROM runs WHERE id = ANY($1::uuid[]) AND kind = 'workflow'`, ids)
+	if err != nil {
+		return fmt.Errorf("find workflow runs: %w", err)
+	}
+	workflowIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("find workflow runs: %w", err)
+	}
+	// A batch of job runs reads no partition of the journal.
+	if len(workflowIDs) == 0 {
+		return nil
+	}
+	for _, table := range workflowRunSideTables {
+		if _, err := q.db.Exec(ctx, `DELETE FROM `+table+` WHERE run_id = ANY($1::uuid[])`, workflowIDs); err != nil {
+			return fmt.Errorf("delete %s of runs: %w", table, err)
+		}
+	}
+	if _, err := q.db.Exec(ctx, workflowCleanupLinksDeleteSQL, workflowIDs); err != nil {
 		return fmt.Errorf("delete workflow_cleanups of runs: %w", err)
 	}
 	return nil
 }
 
-// workflowCleanupLinksDeleteSQL deletes the links of workflow runs and their cleanup runs that name a deleted run on
-// either side. The table has no run_id, so it is not one of sweepRunSideTables.
+// workflowCleanupLinksDeleteSQL deletes the links of workflow runs and their cleanup runs that name a deleted
+// workflow run on either side. The table has no run_id, so it is not one of workflowRunSideTables.
 const workflowCleanupLinksDeleteSQL = `DELETE FROM workflow_cleanups
 WHERE parent_run_id = ANY($1::uuid[]) OR cleanup_run_id = ANY($1::uuid[])`
 
 // sweepRunSideTables are the tables whose rows hang off a run by run_id with no foreign key, so a delete of the run
-// deletes them itself. The journal of a workflow run is one: it is partitioned and has no foreign key.
+// deletes them itself.
 var sweepRunSideTables = []string{
 	"run_checkpoints", "run_child_waits", "run_iterations", "run_outputs", "run_resource_snapshots", "run_state",
-	"run_timeline_counts", "worker_tasks", "workflow_run_steps", "workflow_run_pauses",
+	"run_timeline_counts", "worker_tasks",
 }
+
+// workflowRunSideTables are the tables of sweepRunSideTables that only a workflow run has rows in. The journal is
+// one: it is partitioned by day and has no foreign key. A delete looks in them only for the workflow runs it
+// deletes, so a batch of job runs reads no partition of the journal.
+var workflowRunSideTables = []string{"workflow_run_steps", "workflow_run_pauses"}
 
 // AnalyticsExportLagging reports whether an event written before the given time
 // is still waiting to be exported. The export reads parts of a run from its row,
