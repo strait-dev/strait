@@ -132,6 +132,10 @@ func appendRunTokenPayload(dst []byte, claims RunTokenClaims, issuedAt, expiresA
 	intField("attempt", int64(claims.Attempt), true)
 	intField("claim", claims.Claim, true)
 	stringField("assignment_id", claims.AssignmentID)
+	if claims.Workflow {
+		key("wf")
+		dst = append(dst, "true"...)
+	}
 	dst = append(dst, '}')
 	return dst
 }
@@ -256,6 +260,10 @@ func parseRunTokenClaims(payload []byte, now time.Time) (*RunTokenClaims, error)
 	if err != nil {
 		return nil, err
 	}
+	workflow, err := runTokenBool(root, "wf")
+	if err != nil {
+		return nil, err
+	}
 	return &RunTokenClaims{
 		Issuer:       issuer,
 		Subject:      subject,
@@ -267,6 +275,7 @@ func parseRunTokenClaims(payload []byte, now time.Time) (*RunTokenClaims, error)
 		Attempt:      int(attempt),
 		Claim:        claim,
 		AssignmentID: assignmentID,
+		Workflow:     workflow,
 	}, nil
 }
 
@@ -279,6 +288,21 @@ func runTokenString(root gjson.Result, name string) (string, error) {
 		return "", malformedRunToken(name + " is not a string")
 	}
 	return result.Str, nil
+}
+
+func runTokenBool(root gjson.Result, name string) (bool, error) {
+	result := root.Get(name)
+	if !result.Exists() {
+		return false, nil
+	}
+	switch result.Type {
+	case gjson.True:
+		return true, nil
+	case gjson.False:
+		return false, nil
+	default:
+		return false, malformedRunToken(name + " is not a boolean")
+	}
 }
 
 func runTokenInt(root gjson.Result, name string) (int64, error) {
