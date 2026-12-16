@@ -313,8 +313,8 @@ func parseInvoke(wire *WaitWire, field string) (store.WorkflowWaitSpec, *Protoco
 	if err := checkInvokeTarget(target, field+".invoke"); err != nil {
 		return store.WorkflowWaitSpec{}, err
 	}
-	if wire.InputRef != nil {
-		return store.WorkflowWaitSpec{}, refuse(CodeValueMissing, field+".input_ref", "this server takes the input of an invoke inline only")
+	if err := checkInputRef(wire, field); err != nil {
+		return store.WorkflowWaitSpec{}, err
 	}
 	if len(wire.Input) > MaxInlineResult {
 		return store.WorkflowWaitSpec{}, refuse(CodeTooLarge, field+".input",
@@ -325,8 +325,28 @@ func parseInvoke(wire *WaitWire, field string) (store.WorkflowWaitSpec, *Protoco
 		return store.WorkflowWaitSpec{}, err
 	}
 	return store.WorkflowWaitSpec{Kind: store.WorkflowWaitInvoke, Invoke: &store.WorkflowInvokeTarget{
-		Kind: target.Kind, Slug: target.Slug, Version: target.Version, Input: wire.Input, TimeoutMs: timeout.Milliseconds(),
+		Kind: target.Kind, Slug: target.Slug, Version: target.Version, Input: wire.Input, InputRef: wire.InputRef,
+		TimeoutMs: timeout.Milliseconds(),
 	}}, nil
+}
+
+// checkInputRef holds the shape of a reference to the input of an invoke, which the client uploaded because the input
+// is over the inline limit: an input or a reference, not both, and a value of at most 10 MiB. Whether the value
+// exists and is the run's is for the opening, which takes it (value_missing when it cannot).
+func checkInputRef(wire *WaitWire, field string) *ProtocolError {
+	ref := wire.InputRef
+	switch {
+	case ref == nil:
+		return nil
+	case wire.Input != nil:
+		return refuse(CodeBadRequest, field+".input_ref", "an invoke has an input or a reference to it, not both")
+	case ref.Size > domain.MaxValueSize:
+		return refuse(CodeTooLarge, field+".input_ref", fmt.Sprintf("a value has at most %d bytes", domain.MaxValueSize))
+	}
+	if err := ref.Check(); err != nil {
+		return refuse(CodeBadRequest, field+".input_ref", err.Error())
+	}
+	return nil
 }
 
 // checkInvokeTarget checks what an invoke names. A pipeline run is started by the pipeline engine, which cannot

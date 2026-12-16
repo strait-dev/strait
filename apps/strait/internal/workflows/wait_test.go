@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -179,8 +180,43 @@ func TestInvoke_BadTargetsAreRefused(t *testing.T) {
 		"no slug":   {wait: `{"invoke":{"kind":"job","slug":""}}`, code: CodeBadRequest},
 		"long slug": {wait: `{"invoke":{"kind":"job","slug":"` + strings.Repeat("s", maxSlugRunes+1) + `"}}`, code: CodeBadRequest},
 		"filter":    {wait: `{"invoke":{"kind":"job","slug":"s"},"filter":{}}`, code: CodeBadRequest},
-		"input_ref": {wait: `{"invoke":{"kind":"job","slug":"s"},"input_ref":{"id":"v"}}`, code: CodeValueMissing},
+		"input_ref": {wait: `{"invoke":{"kind":"job","slug":"s"},"input_ref":{"id":"v"}}`, code: CodeBadRequest},
 		"too large": {wait: `{"invoke":{"kind":"job","slug":"s"},"input":` + big + `}`, code: CodeTooLarge},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := parseWait(domain.StepTypeInvoke, json.RawMessage(tc.wait), "wait")
+			assert.Equal(t, tc.code, refusedCode(t, err))
+		})
+	}
+}
+
+// WFL-006: the input of an invoke over the inline limit travels as a reference the client uploaded. The shape is
+// checked here; whether the run may use the value is for the opening, which takes it.
+func TestInvoke_WFL006_InputRefShape(t *testing.T) {
+	t.Parallel()
+	sum := strings.Repeat("ab", 32)
+	ref := func(size int64) string {
+		return `{"key":"values/p/v","size":` + strconv.FormatInt(size, 10) + `,"sha256":"` + sum + `"}`
+	}
+	t.Run("WFL-006 a reference is the input of the child", func(t *testing.T) {
+		t.Parallel()
+		spec, err := parseWait(domain.StepTypeInvoke,
+			json.RawMessage(`{"invoke":{"kind":"workflow","slug":"w"},"input_ref":`+ref(300_000)+`}`), "wait")
+		require.Nil(t, err)
+		require.NotNil(t, spec.Invoke.InputRef)
+		assert.Equal(t, domain.ValueRef{Key: "values/p/v", Size: 300_000, SHA256: sum}, *spec.Invoke.InputRef)
+		assert.Nil(t, spec.Invoke.Input)
+	})
+	cases := map[string]struct {
+		wait string
+		code string
+	}{
+		"WFL-006 an input and its reference":    {wait: `{"invoke":{"kind":"job","slug":"s"},"input":1,"input_ref":` + ref(10) + `}`, code: CodeBadRequest},
+		"WFL-006 a value over 10 MiB":           {wait: `{"invoke":{"kind":"job","slug":"s"},"input_ref":` + ref(domain.MaxValueSize+1) + `}`, code: CodeTooLarge},
+		"WFL-006 a reference without a hash":    {wait: `{"invoke":{"kind":"job","slug":"s"},"input_ref":{"key":"k","size":1}}`, code: CodeBadRequest},
+		"WFL-006 a reference of an empty value": {wait: `{"invoke":{"kind":"job","slug":"s"},"input_ref":` + ref(0) + `}`, code: CodeBadRequest},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

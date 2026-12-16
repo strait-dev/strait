@@ -26,12 +26,20 @@ type WorkflowTrigger struct {
 	// WorkflowID or Slug names the workflow. An id is looked up in every environment the scope
 	// reaches, a slug in the environment of the scope only, as a registration writes it.
 	WorkflowID, Slug string
-	Payload          json.RawMessage
-	IdempotencyKey   string
-	Priority         int
-	ConcurrencyKey   string
-	TriggeredBy      string
-	CreatedBy        string
+	// Payload is the input of the run. With PayloadRef it is the document that object storage holds, which
+	// CheckInput checks, and the row keeps only the reference.
+	Payload json.RawMessage
+	// PayloadRef is an input over the inline limit, which the caller stored as a value of the run RunID before
+	// the transaction. The run takes it in the transaction that creates it (specs/bigvalue, Take). A trigger that
+	// creates no run leaves the value without an owner, and the sweep deletes it.
+	PayloadRef *domain.ValueRef
+	// RunID is the id of the run to create, set with PayloadRef. Empty makes a new one.
+	RunID          string
+	IdempotencyKey string
+	Priority       int
+	ConcurrencyKey string
+	TriggeredBy    string
+	CreatedBy      string
 	// StartWithin is the start window: a run that has not started by then ends expired with no
 	// call. Zero means none.
 	StartWithin time.Duration
@@ -100,12 +108,38 @@ func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentI
 	if err := insertWorkflowRun(ctx, q.db, run, in.StartWithin, target.runTimeout); err != nil {
 		return nil, false, err
 	}
+	if err := attachWorkflowPayload(ctx, q.db, run, ""); err != nil {
+		return nil, false, err
+	}
 	if created != nil {
 		if err := created(ctx, q.db, run); err != nil {
 			return nil, false, err
 		}
 	}
 	return run, true, nil
+}
+
+// WorkflowTriggerTarget reads the current version of the workflow a trigger names and the input schema of that
+// version (nil for none), with the answers of TriggerWorkflow: ErrWorkflowNotFound and ErrWorkflowDisabled. It writes
+// nothing. A trigger with a large input reads it before the upload, so a trigger that is refused anyway stores no
+// value; the transaction of the trigger checks all of it again.
+func (q *Queries) WorkflowTriggerTarget(ctx context.Context, scope TenantScope, workflowID, slug string) (versionID string, schema json.RawMessage, err error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.WorkflowTriggerTarget")
+	defer span.End()
+
+	q, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return "", nil, fmt.Errorf("read workflow trigger target: %w", err)
+	}
+	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
+		target, err := tq.lockWorkflowForTrigger(ctx, projectID, environmentID, &WorkflowTrigger{WorkflowID: workflowID, Slug: slug})
+		versionID, schema = target.versionID, target.inputSchema
+		return err
+	})
+	if err != nil {
+		return "", nil, fmt.Errorf("read workflow trigger target: %w", err)
+	}
+	return versionID, schema, nil
 }
 
 // workflowTriggerKeyHolder claims the idempotency key of a trigger for runID, and returns the run that already holds
@@ -133,13 +167,34 @@ type workflowForTrigger struct {
 }
 
 func (t *workflowForTrigger) newRun(projectID string, in *WorkflowTrigger) *domain.WorkflowRun {
+	id := in.RunID
+	if id == "" {
+		id = uuid.Must(uuid.NewV7()).String()
+	}
+	payload := in.Payload
+	var payloadRef *domain.ValueRef
+	if in.PayloadRef != nil {
+		ref := *in.PayloadRef
+		payload, payloadRef = nil, &ref
+	}
 	return &domain.WorkflowRun{
-		ID: uuid.Must(uuid.NewV7()).String(), ProjectID: projectID, EnvironmentID: t.environmentID, WorkflowID: t.workflowID,
+		ID: id, ProjectID: projectID, EnvironmentID: t.environmentID, WorkflowID: t.workflowID,
 		VersionID: t.versionID, CodeVersion: t.codeVersion, State: domain.RunStateQueued, Attempt: 1,
 		MaxAttempts: t.maxAttempts, DispatchMode: t.mode, QueueName: t.queue, Priority: in.Priority,
-		ConcurrencyKey: in.ConcurrencyKey, IdempotencyKey: in.IdempotencyKey, Payload: in.Payload,
+		ConcurrencyKey: in.ConcurrencyKey, IdempotencyKey: in.IdempotencyKey, Payload: payload, PayloadRef: payloadRef,
 		TriggeredBy: in.TriggeredBy, CreatedBy: in.CreatedBy,
 	}
+}
+
+// attachWorkflowPayload makes a workflow run that tx just created the owner of the value it has as its input, and
+// writes the reference into its row. The value was uploaded for the run itself, or belongs to from: the parent of an
+// invoked child. A run with an inline input takes no statement.
+func attachWorkflowPayload(ctx context.Context, tx DBTX, run *domain.WorkflowRun, from string) error {
+	if run.PayloadRef == nil {
+		return nil
+	}
+	ref := *run.PayloadRef
+	return attachRunPayload(ctx, tx, &domain.JobRun{ID: run.ID, ProjectID: run.ProjectID, ParentRunID: from, PayloadRef: &ref})
 }
 
 // lockWorkflowForTrigger reads the workflow of a trigger with its current version, and holds the
@@ -274,19 +329,20 @@ func (q *Queries) GetWorkflowRun(ctx context.Context, scope TenantScope, runID s
 func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, runID string) (*domain.WorkflowRun, error) {
 	args := sqlArgs{runID, projectID}
 	var run domain.WorkflowRun
-	var payload []byte
+	var payload, payloadRef []byte
 	err := q.db.QueryRow(ctx, `
 		SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), r.definition_id::text, r.version_id::text,
 			v.code_version, r.state, r.attempt, r.max_attempts, r.dispatch_mode, r.queue_name, r.priority,
 			COALESCE(r.concurrency_key, ''), COALESCE(r.idempotency_key, ''), r.payload, r.triggered_by, COALESCE(r.created_by, ''),
-			r.expires_at, r.deadline_at, r.created_at
+			r.expires_at, r.deadline_at, r.created_at, r.payload_ref
 		FROM runs r
 		JOIN workflow_versions v ON v.id = r.version_id AND v.project_id = r.project_id
 		WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow' AND `+liveProject("$2")+
 		inEnvironment(&args, "r.environment_id", environmentID), args...,
 	).Scan(&run.ID, &run.ProjectID, &run.EnvironmentID, &run.WorkflowID, &run.VersionID, &run.CodeVersion, &run.State,
 		&run.Attempt, &run.MaxAttempts, &run.DispatchMode, &run.QueueName, &run.Priority, &run.ConcurrencyKey,
-		&run.IdempotencyKey, &payload, &run.TriggeredBy, &run.CreatedBy, &run.ExpiresAt, &run.DeadlineAt, &run.CreatedAt)
+		&run.IdempotencyKey, &payload, &run.TriggeredBy, &run.CreatedBy, &run.ExpiresAt, &run.DeadlineAt, &run.CreatedAt,
+		&payloadRef)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrRunNotFound
 	}
@@ -295,6 +351,13 @@ func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, 
 	}
 	if payload != nil {
 		run.Payload = payload
+	}
+	if payloadRef != nil {
+		var ref domain.ValueRef
+		if err := json.Unmarshal(payloadRef, &ref); err != nil {
+			return nil, fmt.Errorf("get workflow run: read payload_ref: %w", err)
+		}
+		run.PayloadRef = &ref
 	}
 	return &run, nil
 }

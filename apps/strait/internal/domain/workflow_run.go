@@ -25,9 +25,11 @@ type WorkflowRun struct {
 	ConcurrencyKey string
 	IdempotencyKey string
 	Payload        json.RawMessage
-	TriggeredBy    string
-	CreatedBy      string
-	ScheduledAt    *time.Time
+	// PayloadRef is the input when it is kept in object storage, in place of Payload.
+	PayloadRef  *ValueRef
+	TriggeredBy string
+	CreatedBy   string
+	ScheduledAt *time.Time
 	// ExpiresAt is the start window: a run still queued then ends expired, with no call.
 	ExpiresAt *time.Time
 	// DeadlineAt is when the run times out, from the run timeout of its version.

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/google/uuid"
 
 	"strait/internal/domain"
 	"strait/internal/runs"
@@ -120,7 +119,7 @@ func (s *Server) handleRegisterWorkflows(ctx context.Context, input *RegisterWor
 
 // TriggerWorkflowRequest is the body of a trigger.
 type TriggerWorkflowRequest struct {
-	Payload        json.RawMessage `json:"payload,omitempty" doc:"The input of the run, at most 256 KiB of JSON. It must match the input schema of the current version."`
+	Payload        json.RawMessage `json:"payload,omitempty" doc:"The input of the run, at most 10 MiB of JSON. An input over 256 KiB is kept in object storage, and a server without object storage refuses it with too_large. It must match the input schema of the current version."`
 	IdempotencyKey string          `json:"idempotency_key,omitempty" maxLength:"255" doc:"A trigger with a key used in the last 24 hours, or by a run still open, returns that run."`
 	Priority       int             `json:"priority,omitempty" minimum:"0" maximum:"10"`
 	ConcurrencyKey string          `json:"concurrency_key,omitempty" maxLength:"256"`
@@ -163,16 +162,12 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	if err != nil {
 		return nil, err
 	}
-	req := &workflows.TriggerRequest{
-		Payload: input.Body.Payload, Priority: input.Body.Priority, ConcurrencyKey: input.Body.ConcurrencyKey,
-		StartWithin: time.Duration(input.Body.TTLSecs) * time.Second, CreatedBy: actorFromContext(ctx),
-		IdempotencyKey: firstNonEmpty(input.Body.IdempotencyKey, input.XIdempotencyKey, input.IdempotencyKeyAlt),
-	}
+	req := workflowTriggerOf(input.WorkflowID, &input.Body, input.XIdempotencyKey, input.IdempotencyKeyAlt)
+	req.CreatedBy = actorFromContext(ctx)
 	req.Admit = s.admitWorkflowRun(req.Priority)
-	if _, err := uuid.Parse(input.WorkflowID); err == nil {
-		req.WorkflowID = input.WorkflowID
-	} else {
-		req.Slug = input.WorkflowID
+	if large := largeWorkflowInputOf(ctx); large != nil {
+		ref := large.ref
+		req.Payload, req.PayloadRef, req.RunID = large.document, &ref, large.runID
 	}
 	run, fresh, err := s.workflows.Trigger(ctx, scope, req)
 	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrAdmissionBusy) {
