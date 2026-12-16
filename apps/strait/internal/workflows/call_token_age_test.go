@@ -39,7 +39,10 @@ func TestStepRoutes_OldCallTokens_ACC086(t *testing.T) {
 		}, http.StatusUnauthorized},
 		{"ACC-086 a call token that expires in a second works", func(t *testing.T) string {
 			t.Helper()
-			return sign(t, httpKey, now, now.Add(time.Second+500*time.Millisecond))
+			// Signed when the subtest runs, not when the test began: a parallel subtest may wait for a free slot
+			// longer than the token lives.
+			signed := time.Now()
+			return sign(t, httpKey, signed, signed.Add(time.Second+500*time.Millisecond))
 		}, http.StatusOK},
 		{"ACC-086 a call token with no expiry is refused", func(t *testing.T) string {
 			t.Helper()
