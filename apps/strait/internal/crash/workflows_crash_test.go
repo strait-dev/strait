@@ -203,17 +203,6 @@ func waitCompleted(t *testing.T, ctx context.Context, s *Stack, runID string) {
 	require.Equal(t, "completed", state, "%s", s.describeWorkflowRun(ctx, runID))
 }
 
-// stepRunsOf is how often the step functions of a run ran, by name. A key names one step of one run.
-func stepRunsOf(t *testing.T, w *workflowApp, keys map[string]string) map[string]int {
-	t.Helper()
-	runs := w.app.StepRuns()
-	out := make(map[string]int, len(keys))
-	for name, key := range keys {
-		out[name] = runs[key]
-	}
-	return out
-}
-
 // TestWorkflowKillPoints kills one process at each kill point of a workflow call and the save of its steps, with
 // the processes that could take the run over paused, and checks what the next owner does.
 func TestWorkflowKillPoints(t *testing.T) {

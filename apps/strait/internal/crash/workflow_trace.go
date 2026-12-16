@@ -5,9 +5,11 @@ package crash
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"strait/internal/testutil/tracelog"
-	"strait/internal/testutil/tracelog/wftrace"
 )
 
 // The recording of code-first workflow runs for rule 3 of the TLA+ gate of P5: every crash test of workflows
@@ -74,6 +75,9 @@ type WorkflowShape struct {
 // process dies (Crash) before the lease of its call runs out.
 const workflowHidden = 4
 
+// retracesPerLine is how many saved steps a new call takes between two lines of the recording.
+const retracesPerLine = 3
+
 // WatchWorkflows logs every move of a workflow run from now on, and checks each run of the workflows in shapes
 // against specs/workflowcall when the test ends, before the stack stops. A run of another workflow is not
 // checked.
@@ -94,6 +98,22 @@ func (s *Stack) WatchWorkflows(t *testing.T, shapes map[string]WorkflowShape) {
 	t.Cleanup(func() { s.checkWorkflowRuns(t, mark, shapes) })
 }
 
+// The run and journal row states the move log names.
+const (
+	stateQueued    = "queued"
+	stateRunning   = "running"
+	stateWaiting   = "waiting"
+	stateCompleted = "completed"
+)
+
+// The values of the model's call of one claim: not sent yet, the call of the current claim, or ended. A wait
+// that no call opened yet is none as well.
+const (
+	callNone = "none"
+	callLive = "live"
+	callOver = "over"
+)
+
 // workflowMove is one logged write: of the run when step is empty, else of its journal row.
 type workflowMove struct {
 	tx, step, state string
@@ -101,40 +121,16 @@ type workflowMove struct {
 	created         bool
 }
 
+// loggedRun is the move log of one workflow run, in order.
+type loggedRun struct {
+	id, slug string
+	moves    []workflowMove
+}
+
 func (s *Stack) checkWorkflowRuns(t *testing.T, mark int64, shapes map[string]WorkflowShape) {
 	t.Helper()
-	ctx := context.Background()
-	rows, err := s.DB.Query(ctx, `
-		SELECT m.run_id, w.slug, m.tx::text, coalesce(m.step, ''), m.state, m.claim, m.created
-		FROM tracelog.workflow_moves m
-		JOIN runs r ON r.id::text = m.run_id
-		JOIN workflows w ON w.id = r.definition_id
-		WHERE m.run_id IN (SELECT run_id FROM tracelog.workflow_moves WHERE seq > $1 AND created)
-		ORDER BY m.run_id, m.seq`, mark)
+	runs, err := s.readWorkflowMoves(context.Background(), mark)
 	if err != nil {
-		t.Errorf("read the workflow move log: %v", err)
-		return
-	}
-	type logged struct {
-		id, slug string
-		moves    []workflowMove
-	}
-	var runs []logged
-	for rows.Next() {
-		var id, slug string
-		var m workflowMove
-		if err := rows.Scan(&id, &slug, &m.tx, &m.step, &m.state, &m.claim, &m.created); err != nil {
-			t.Errorf("read the workflow move log: %v", err)
-			rows.Close()
-			return
-		}
-		if len(runs) == 0 || runs[len(runs)-1].id != id {
-			runs = append(runs, logged{id: id, slug: slug})
-		}
-		runs[len(runs)-1].moves = append(runs[len(runs)-1].moves, m)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		t.Errorf("read the workflow move log: %v", err)
 		return
 	}
@@ -146,98 +142,268 @@ func (s *Stack) checkWorkflowRuns(t *testing.T, mark int64, shapes map[string]Wo
 			continue
 		}
 		checked++
-		rec, model, err := workflowRecording(t.TempDir(), shape, run.moves)
+		log, model, err := workflowRecording(t.TempDir(), shape, run.moves)
 		if err != nil {
 			t.Errorf("workflow run %s of %s: %v", run.id, run.slug, err)
 			continue
 		}
 		before := t.Failed()
-		tracelog.Conform(t, rec.Log(), model)
+		tracelog.Conform(t, log, model)
 		if !before && t.Failed() {
-			lines, _ := rec.Log().JSONLines()
+			lines, _ := log.JSONLines()
 			t.Logf("workflow run %s of %s does not conform to specs/workflowcall:\n%s", run.id, run.slug, lines)
 		}
 	}
+}
+
+// readWorkflowMoves reads the moves of every workflow run created after mark.
+func (s *Stack) readWorkflowMoves(ctx context.Context, mark int64) ([]loggedRun, error) {
+	rows, err := s.DB.Query(ctx, `
+		SELECT m.run_id, w.slug, m.tx::text, coalesce(m.step, ''), m.state, m.claim, m.created
+		FROM tracelog.workflow_moves m
+		JOIN runs r ON r.id::text = m.run_id
+		JOIN workflows w ON w.id = r.definition_id
+		WHERE m.run_id IN (SELECT run_id FROM tracelog.workflow_moves WHERE seq > $1 AND created)
+		ORDER BY m.run_id, m.seq`, mark)
+	if err != nil {
+		return nil, fmt.Errorf("query the moves: %w", err)
+	}
+	defer rows.Close()
+	var runs []loggedRun
+	for rows.Next() {
+		var id, slug string
+		var m workflowMove
+		if err := rows.Scan(&id, &slug, &m.tx, &m.step, &m.state, &m.claim, &m.created); err != nil {
+			return nil, fmt.Errorf("scan a move: %w", err)
+		}
+		if len(runs) == 0 || runs[len(runs)-1].id != id {
+			runs = append(runs, loggedRun{id: id, slug: slug})
+		}
+		runs[len(runs)-1].moves = append(runs[len(runs)-1].moves, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the moves: %w", err)
+	}
+	return runs, nil
 }
 
 // workflowRecording turns the logged moves of one run into a recording of specs/workflowcall, and writes the
 // model for its shape and bounds to dir. One line is the state after one transaction. The model's claim
 // numbers count the claims of the run, 1 for the first: the n-th move from queued to running is claim n, and a
 // journal row names the claim of the call that saved it through the claim number of that move.
-func workflowRecording(dir string, shape WorkflowShape, moves []workflowMove) (*wftrace.Recorder, tracelog.Model, error) {
-	if len(moves) == 0 || !moves[0].created || moves[0].step != "" || moves[0].state != "queued" {
+//
+// The line of a claim also pins every call (call, pos, snap, used, res). The new call is at its first step with
+// the journal it was sent. Every earlier call is over, stopped right after the last step it saved, or at the wait
+// it opened: a call of an old claim can still run in the customer's process, but nothing it does after the next
+// claim may show, since its saves are refused and its end moves nothing. So a save of an old claim after that
+// line is no step of the model, and the checker does not follow each old call through every step it could still
+// take, which grows past its limit on a long run. Pinning one way the hidden steps went only takes behaviours
+// away: a run that conforms with the pins conforms without them.
+func workflowRecording(dir string, shape WorkflowShape, moves []workflowMove) (*tracelog.Log, tracelog.Model, error) {
+	if len(moves) == 0 || !moves[0].created || moves[0].step != "" || moves[0].state != stateQueued {
 		return nil, tracelog.Model{}, fmt.Errorf("the first move is not the insert of a queued run: %+v", moves)
 	}
-	claims := 0
-	for _, m := range moves {
-		if m.step == "" && m.state == "running" {
-			claims++
-		}
-	}
-	// Each claim may be lost to one fault, and each call may lose one more; the bounds only need to hold the run.
-	maxClaims := claims + 1
-	resolved := maxClaims + 1
-	index := make(map[string]int, len(shape.Steps))
-	for i, name := range shape.Steps {
-		index["/"+name+"/0"] = i + 1
-	}
-	waitPos := 0
-	if shape.Wait != "" {
-		waitPos = index["/"+shape.Wait+"/0"]
-	}
-	start := []wftrace.Change{wftrace.Run("queued"), wftrace.Set("claim", 0), wftrace.Set("wait", "none")}
-	for i := range shape.Steps {
-		start = append(start, wftrace.Step(strconv.Itoa(i+1), 0))
-	}
-	rec := wftrace.New(wftrace.Vars{}, start...)
-
-	modelClaim := map[int64]int{}
-	state, claim := "queued", 0
-	var changes []wftrace.Change
+	r := newRecording(shape, moves)
 	for i, m := range moves[1:] {
-		switch {
-		case m.step == "":
-			if m.state == "running" && state == "queued" {
-				claim++
-				modelClaim[m.claim] = claim
-				changes = append(changes, wftrace.Set("claim", claim))
-			}
-			state = m.state
-			changes = append(changes, wftrace.Run(m.state))
-		default:
-			pos, ok := index[m.step]
-			if !ok {
-				return nil, tracelog.Model{}, fmt.Errorf("the journal row %s is no step of the shape %v", m.step, shape.Steps)
-			}
-			key := strconv.Itoa(pos)
-			switch {
-			case pos == waitPos && m.state == "waiting":
-				changes = append(changes, wftrace.Set("wait", "open"))
-			case pos == waitPos && m.state == "completed":
-				changes = append(changes, wftrace.Set("wait", "resolved"), wftrace.Step(key, resolved))
-			case m.state == "completed":
-				by, ok := modelClaim[m.claim]
-				if !ok {
-					return nil, tracelog.Model{}, fmt.Errorf("the step %s was saved by claim %d, which no move to running took", m.step, m.claim)
-				}
-				changes = append(changes, wftrace.Step(key, by))
-			default:
-				return nil, tracelog.Model{}, fmt.Errorf("the journal row %s is %s, which the model has no state for", m.step, m.state)
-			}
+		if err := r.apply(m); err != nil {
+			return nil, tracelog.Model{}, err
 		}
 		// One line for each transaction: the state after its last write.
-		if last := i+2 == len(moves); last || moves[i+2].tx != m.tx {
-			if err := rec.See(changes...); err != nil {
-				return nil, tracelog.Model{}, err
-			}
-			changes = nil
+		if next := i + 2; next < len(moves) && moves[next].tx == m.tx {
+			continue
 		}
+		r.see()
 	}
-	model, err := workflowModel(dir, len(shape.Steps), waitPos, maxClaims)
+	model, err := workflowModel(dir, r.n, r.waitPos, r.maxClaims)
 	if err != nil {
 		return nil, tracelog.Model{}, err
 	}
-	return rec, model, nil
+	return &r.log, model, nil
+}
+
+// recording is what workflowRecording knows of the calls of a run: the journal, by step from 1, as the model
+// writes it, the journal each call was sent, and which calls opened the wait.
+type recording struct {
+	steps                        []string
+	n, maxClaims, claim, waitPos int
+	journal                      []int
+	sent                         map[int][]int
+	opened                       map[int]bool
+	// index is the model step of each journal row, by its branch, name and counter.
+	index map[string]int
+	// modelClaim is the model claim of each claim generation of the run.
+	modelClaim map[int64]int
+	run        string
+	state      tracelog.State
+	// pin is set from a claim to the end of its transaction, whose line pins every call.
+	pin bool
+	log tracelog.Log
+}
+
+func newRecording(shape WorkflowShape, moves []workflowMove) *recording {
+	claims := 0
+	for _, m := range moves {
+		if m.step == "" && m.state == stateRunning {
+			claims++
+		}
+	}
+	n := len(shape.Steps)
+	r := &recording{
+		steps: shape.Steps, n: n,
+		// Each claim may be lost to one fault, and each call may lose one more; the bounds only need to hold the run.
+		maxClaims: claims + 1,
+		journal:   make([]int, n+1), sent: map[int][]int{}, opened: map[int]bool{},
+		index: make(map[string]int, n), modelClaim: map[int64]int{}, run: stateQueued,
+	}
+	for i, name := range shape.Steps {
+		r.index["/"+name+"/0"] = i + 1
+	}
+	if shape.Wait != "" {
+		r.waitPos = r.index["/"+shape.Wait+"/0"]
+	}
+	r.state = tracelog.State{"run": stateQueued, "claim": 0, "wait": callNone, "journal": r.journalState()}
+	r.log.See(r.state)
+	return r
+}
+
+// apply takes one logged write into the state.
+func (r *recording) apply(m workflowMove) error {
+	if m.step == "" {
+		r.applyRun(m)
+		return nil
+	}
+	if err := r.applyStep(m); err != nil {
+		return err
+	}
+	r.state["journal"] = r.journalState()
+	return nil
+}
+
+func (r *recording) applyRun(m workflowMove) {
+	if m.state == stateRunning && r.run == stateQueued {
+		r.claim++
+		r.modelClaim[m.claim] = r.claim
+		r.sent[r.claim] = slices.Clone(r.journal)
+		r.state["claim"] = r.claim
+		r.pin = true
+	}
+	r.run = m.state
+	r.state["run"] = m.state
+}
+
+func (r *recording) applyStep(m workflowMove) error {
+	pos, ok := r.index[m.step]
+	if !ok {
+		return fmt.Errorf("the journal row %s is no step of the shape %v", m.step, r.steps)
+	}
+	switch {
+	case pos == r.waitPos && m.state == stateWaiting:
+		r.state["wait"] = "open"
+		r.opened[r.claim] = true
+	case pos == r.waitPos && m.state == stateCompleted:
+		r.state["wait"] = "resolved"
+		// The model writes a resolved wait in the journal as one past the last claim.
+		r.journal[pos] = r.maxClaims + 1
+	case m.state == stateCompleted:
+		by, ok := r.modelClaim[m.claim]
+		if !ok {
+			return fmt.Errorf("the step %s was saved by claim %d, which no move to running took", m.step, m.claim)
+		}
+		r.journal[pos] = by
+	default:
+		return fmt.Errorf("the journal row %s is %s, which the model has no state for", m.step, m.state)
+	}
+	return nil
+}
+
+// see writes the line of the transaction that ends here.
+func (r *recording) see() {
+	if !r.pin {
+		r.log.See(maps.Clone(r.state))
+		return
+	}
+	r.pin = false
+	line := maps.Clone(r.state)
+	maps.Copy(line, r.calls())
+	r.log.See(line)
+	// The new call takes the saved result of each step before it saves one: the same state again, once for
+	// every few saved steps, gives the checker room for those steps in a few hidden ones at a time.
+	saved := 0
+	for _, v := range r.journal[1:] {
+		if v != 0 {
+			saved++
+		}
+	}
+	for range (saved + retracesPerLine - 1) / retracesPerLine {
+		r.log.See(maps.Clone(r.state))
+	}
+}
+
+func (r *recording) journalState() map[string]any {
+	out := make(map[string]any, r.n)
+	for s := 1; s <= r.n; s++ {
+		out[strconv.Itoa(s)] = r.journal[s]
+	}
+	return out
+}
+
+// callState is the pinned state of one call of the model.
+type callState struct {
+	status     string
+	pos        int
+	snap, used map[string]any
+}
+
+// calls is the state of every call at the claim of r.claim: the earlier ones over, each where it stopped.
+func (r *recording) calls() tracelog.State {
+	call, pos, snap, used, res := map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}, map[string]any{}
+	for c := 1; c <= r.maxClaims; c++ {
+		key := strconv.Itoa(c)
+		cs := r.call(c)
+		call[key], pos[key], snap[key], used[key], res[key] = cs.status, cs.pos, cs.snap, cs.used, false
+	}
+	return tracelog.State{"call": call, "pos": pos, "snap": snap, "used": used, "res": res}
+}
+
+// call is the state of call c at the claim of r.claim: where it is, and the journal it read and used.
+func (r *recording) call(c int) callState {
+	cs := callState{pos: 1, snap: make(map[string]any, r.n), used: make(map[string]any, r.n)}
+	switch {
+	case c < r.claim:
+		cs.status, cs.pos = callOver, r.stoppedAt(c)
+	case c == r.claim:
+		cs.status = callLive
+	default:
+		cs.status = callNone
+	}
+	for s := 1; s <= r.n; s++ {
+		key := strconv.Itoa(s)
+		switch {
+		case cs.status == callNone:
+			cs.snap[key], cs.used[key] = 0, 0
+		case cs.status == callLive:
+			cs.snap[key], cs.used[key] = r.journal[s], 0
+		case s < cs.pos:
+			cs.snap[key], cs.used[key] = r.journal[s], r.journal[s]
+		default:
+			cs.snap[key], cs.used[key] = r.sent[c][s], 0
+		}
+	}
+	return cs
+}
+
+// stoppedAt is where the earlier call c stopped: the step after the last one it saved, or the wait it opened.
+func (r *recording) stoppedAt(c int) int {
+	p := 1
+	for s := 1; s <= r.n; s++ {
+		if r.journal[s] == c {
+			p = s + 1
+		}
+	}
+	if r.opened[c] && p < r.waitPos {
+		p = r.waitPos
+	}
+	return p
 }
 
 // workflowModel writes specs/workflowcall for a workflow of n steps whose wait is at waitPos (0 for none) to

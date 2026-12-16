@@ -259,9 +259,9 @@ func TestWorkflowKillEverySecond(t *testing.T) {
 	defer cancel()
 	s, w := startWorkflowStack(t, ctx, Config{}, map[string]WorkflowShape{"thirty": thirtySteps},
 		func(w *workflowApp) []WorkflowSpec {
-			return []WorkflowSpec{{Slug: "thirty", Code: w.slowFlow(thirtySteps, 500*time.Millisecond)}}
+			return []WorkflowSpec{{Slug: "thirty", Code: w.slowFlow(thirtySteps, time.Second)}}
 		})
-	var runs []string
+	runs := make([]string, 0, 3)
 	for i := range 3 {
 		run, err := w.app.Trigger(ctx, "thirty", fmt.Sprintf("thirty-%d", i), nil)
 		require.NoError(t, err)
@@ -270,9 +270,16 @@ func TestWorkflowKillEverySecond(t *testing.T) {
 	stats, err := RunKills(ctx, KillPlan{Kills: 60, Targets: s.Processes(), MinGap: time.Second, MaxGap: time.Second})
 	require.NoError(t, err, "%s", stats)
 	t.Logf("kills: %s", stats)
+	open := 0
+	for _, run := range runs {
+		if state, _, err := s.WorkflowRunState(ctx, run); err == nil && state != "completed" {
+			open++
+		}
+	}
 
 	t.Run("WFL-226 a kill every second for a minute during 30-step runs: each run completes and saves each step once", func(t *testing.T) {
 		assert.Zero(t, stats.Unexpected, "processes exited without a kill: %s", stats)
+		assert.Positive(t, open, "the minute of kills ended with runs still going")
 		for _, run := range runs {
 			waitCompleted(t, ctx, s, run)
 			journal := journalByName(t, ctx, s, run)

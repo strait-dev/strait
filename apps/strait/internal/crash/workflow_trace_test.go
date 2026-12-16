@@ -5,6 +5,7 @@ package crash
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,29 @@ func TestWorkflowRecordingIsChecked(t *testing.T) {
 		return moves
 	}
 	created := workflowMove{tx: "0", state: "queued", claim: 0, created: true}
+	// A 30-step run that five claims make, as a kill every second leaves it: the first saves one step, the
+	// second three, the third seven, the fourth none and the fifth the rest.
+	var long []workflowMove
+	long = append(long, created)
+	seq := 0
+	next := func(moves ...workflowMove) {
+		seq++
+		long = append(long, tx(strconv.Itoa(seq), moves...)...)
+	}
+	saves := map[int64][]int{1: {1}, 2: {2, 3, 4}, 3: {5, 6, 7, 8, 9, 10, 11}, 4: nil}
+	for i := 12; i <= 30; i++ {
+		saves[5] = append(saves[5], i)
+	}
+	for claim := int64(1); claim <= 5; claim++ {
+		next(run("running", claim*2))
+		for _, n := range saves[claim] {
+			next(step(thirtySteps.Steps[n-1], "completed", claim*2))
+		}
+		if claim < 5 {
+			next(run("queued", claim*2))
+		}
+	}
+	next(run("completed", 10))
 	cases := []struct {
 		name    string
 		moves   []workflowMove
@@ -53,14 +77,21 @@ func TestWorkflowRecordingIsChecked(t *testing.T) {
 				tx("1", run("running", 1)), tx("2", step("a", "completed", 1))...), tx("3", step("b", "completed", 1))...),
 				tx("4", run("completed", 1))...)...),
 		},
+		{name: "WFL-226 a 30-step run that five claims make conforms", moves: long, allowed: true},
 	}
+	shapes := map[string]WorkflowShape{"WFL-226 a 30-step run that five claims make conforms": thirtySteps}
+
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			rec, model, err := workflowRecording(dir, workflowSteps, tc.moves)
+			shape, ok := shapes[tc.name]
+			if !ok {
+				shape = workflowSteps
+			}
+			log, model, err := workflowRecording(dir, shape, tc.moves)
 			require.NoError(t, err)
-			err = tracelog.Check(context.Background(), dir, rec.Log(), model)
+			err = tracelog.Check(context.Background(), dir, log, model)
 			if errorsIsNoChecker(err) {
 				t.Skip(err)
 			}

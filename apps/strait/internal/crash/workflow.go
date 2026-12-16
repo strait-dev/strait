@@ -73,10 +73,16 @@ type WorkflowApp struct {
 // registration answers.
 const workflowSecret = "crash-harness-workflow-signing-secret-0123456789"
 
+// How often the harness looks again for what a test waits on: the app's own state, or a row in the database.
+const (
+	appPollEvery = 20 * time.Millisecond
+	runPollEvery = 50 * time.Millisecond
+)
+
 // StartWorkflowApp serves specs under codeVersion on a port of its own and registers them at the API. The app
 // stops with the stack.
 func (s *Stack) StartWorkflowApp(ctx context.Context, codeVersion string, specs ...WorkflowSpec) (*WorkflowApp, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("workflow app: listen: %w", err)
 	}
@@ -103,104 +109,10 @@ func (a *WorkflowApp) URL() string { return "http://127.0.0.1:" + strconv.Itoa(a
 // CodeVersion is the code version the app registered.
 func (a *WorkflowApp) CodeVersion() string { return a.codeVersion }
 
-func (a *WorkflowApp) handler() http.Handler {
-	workflows := make(map[string]workflowclient.Workflow, len(a.specs))
-	for _, spec := range a.specs {
-		workflows[spec.Slug] = spec.Code
-	}
-	h := workflowclient.NewHandler(workflowclient.Options{
-		Secrets: []string{a.secret}, API: a.stack.apiURL(), CodeVersion: a.codeVersion, Workflows: workflows,
-	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		var call struct {
-			RunID          string `json:"run_id"`
-			Claim          int64  `json:"claim"`
-			CodeVersion    string `json:"code_version"`
-			IdempotencyKey string `json:"idempotency_key"`
-		}
-		if json.Unmarshal(body, &call) == nil && call.RunID != "" {
-			// A call names the run by its public id; the harness reads runs by their row id.
-			if id, err := domain.ParseID(domain.IDPrefixRun, call.RunID); err == nil {
-				call.RunID = id.String()
-			}
-			a.mu.Lock()
-			a.calls = append(a.calls, WorkflowCall{
-				RunID: call.RunID, Claim: call.Claim, CodeVersion: call.CodeVersion, IdempotencyKey: call.IdempotencyKey, At: time.Now(),
-			})
-			a.mu.Unlock()
-		}
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		rec := &statusRecorder{ResponseWriter: w}
-		h.ServeHTTP(rec, r)
-		if call.RunID != "" && rec.status < http.StatusMultipleChoices {
-			a.mu.Lock()
-			a.answered[call.RunID]++
-			a.mu.Unlock()
-		}
-	})
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (r *statusRecorder) WriteHeader(status int) {
-	if r.status == 0 {
-		r.status = status
-	}
-	r.ResponseWriter.WriteHeader(status)
-}
-
-func (r *statusRecorder) Write(b []byte) (int, error) {
-	if r.status == 0 {
-		r.status = http.StatusOK
-	}
-	n, err := r.ResponseWriter.Write(b)
-	if err != nil {
-		return n, fmt.Errorf("write the answer: %w", err)
-	}
-	return n, nil
-}
-
-func (a *WorkflowApp) serve(ln net.Listener) {
-	srv := httptest.NewUnstartedServer(a.handler())
-	_ = srv.Listener.Close()
-	srv.Listener = ln
-	srv.Start()
-	a.mu.Lock()
-	a.server = srv
-	a.stopped = false
-	a.mu.Unlock()
-}
-
 // Register registers the app's workflows at the API again, as a deploy of its build does at start. It retries
 // while no API process answers.
 func (a *WorkflowApp) Register(ctx context.Context) error {
-	workflows := make([]map[string]any, 0, len(a.specs))
-	for _, spec := range a.specs {
-		attempts := spec.MaxAttempts
-		if attempts == 0 {
-			attempts = 50
-		}
-		timeout := spec.TimeoutMS
-		if timeout == 0 {
-			timeout = 20_000
-		}
-		workflows = append(workflows, map[string]any{
-			"slug": spec.Slug, "timeout_ms": timeout,
-			"retry": map[string]any{"max_attempts": attempts, "max_delay_secs": 2},
-		})
-	}
-	body := map[string]any{
-		"protocol": workflowclient.Version, "code_version": a.codeVersion, "url": a.URL(),
-		"signing_secret": a.secret, "workflows": workflows, "sdk": map[string]any{"name": "crash", "version": "1"},
-	}
+	body := a.registration()
 	backoff := firstTriggerBackoff
 	for {
 		var out struct {
@@ -252,9 +164,9 @@ func (a *WorkflowApp) Stop() {
 // remembers no claim it served before.
 func (a *WorkflowApp) Restart(ctx context.Context) error {
 	var ln net.Listener
-	err := pollFor(ctx, 20*time.Millisecond, func() bool {
+	err := pollFor(ctx, appPollEvery, func() bool {
 		var err error
-		ln, err = net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(a.port))
+		ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(a.port))
 		return err == nil
 	})
 	if err != nil {
@@ -335,7 +247,7 @@ func (a *WorkflowApp) CallsOf(runID string) []WorkflowCall {
 
 // WaitCalls waits until the app received n calls of runID.
 func (a *WorkflowApp) WaitCalls(ctx context.Context, runID string, n int) error {
-	return pollFor(ctx, 20*time.Millisecond, func() bool { return len(a.CallsOf(runID)) >= n })
+	return pollFor(ctx, appPollEvery, func() bool { return len(a.CallsOf(runID)) >= n })
 }
 
 // Trigger triggers one run of the app's workflow slug, as TriggerWorkflow does.
@@ -419,7 +331,7 @@ func (s *Stack) WorkflowRunState(ctx context.Context, runID string) (state strin
 // WaitWorkflowRun waits until a workflow run is in one of states, and returns the state it found.
 func (s *Stack) WaitWorkflowRun(ctx context.Context, runID string, states ...string) (string, error) {
 	var last string
-	err := pollFor(ctx, 50*time.Millisecond, func() bool {
+	err := pollFor(ctx, runPollEvery, func() bool {
 		state, _, err := s.WorkflowRunState(ctx, runID)
 		if err != nil {
 			return false
@@ -454,6 +366,15 @@ func (a *WorkflowApp) SlowStep(c *workflowclient.Context, name string, d time.Du
 // StepThen is SlowStep whose function calls after once its effect is made, before it returns the result: a
 // test holds the code there to kill a process between the effect and its save.
 func (a *WorkflowApp) StepThen(c *workflowclient.Context, name string, d time.Duration, after func(context.Context) error) (jsontext.Value, error) {
+	return a.step(c, name, `{"step":"`+name+`"}`, d, after)
+}
+
+// ResultStep is EffectStep with the result given.
+func (a *WorkflowApp) ResultStep(c *workflowclient.Context, name, result string) (jsontext.Value, error) {
+	return a.step(c, name, result, 0, nil)
+}
+
+func (a *WorkflowApp) step(c *workflowclient.Context, name, result string, d time.Duration, after func(context.Context) error) (jsontext.Value, error) {
 	run := c.RunID()
 	if id, err := domain.ParseID(domain.IDPrefixRun, run); err == nil {
 		run = id.String()
@@ -468,16 +389,117 @@ func (a *WorkflowApp) StepThen(c *workflowclient.Context, name string, d time.Du
 		if err := sleepCtx(ctx, d); err != nil {
 			return nil, err
 		}
-		result, err := a.StepEffect(step, `{"step":"`+name+`"}`)
+		out, err := a.StepEffect(step, result)
 		if err == nil && after != nil {
 			err = after(ctx)
 		}
-		return result, err
+		return out, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("step %s: %w", name, err)
 	}
 	return v, nil
+}
+
+func (a *WorkflowApp) handler() http.Handler {
+	workflows := make(map[string]workflowclient.Workflow, len(a.specs))
+	for _, spec := range a.specs {
+		workflows[spec.Slug] = spec.Code
+	}
+	h := workflowclient.NewHandler(workflowclient.Options{
+		Secrets: []string{a.secret}, API: a.stack.apiURL(), CodeVersion: a.codeVersion, Workflows: workflows,
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var call struct {
+			RunID          string `json:"run_id"`
+			Claim          int64  `json:"claim"`
+			CodeVersion    string `json:"code_version"`
+			IdempotencyKey string `json:"idempotency_key"`
+		}
+		if json.Unmarshal(body, &call) == nil && call.RunID != "" {
+			// A call names the run by its public id; the harness reads runs by their row id.
+			if id, err := domain.ParseID(domain.IDPrefixRun, call.RunID); err == nil {
+				call.RunID = id.String()
+			}
+			a.mu.Lock()
+			a.calls = append(a.calls, WorkflowCall{
+				RunID: call.RunID, Claim: call.Claim, CodeVersion: call.CodeVersion, IdempotencyKey: call.IdempotencyKey, At: time.Now(),
+			})
+			a.mu.Unlock()
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		rec := &statusRecorder{ResponseWriter: w}
+		h.ServeHTTP(rec, r)
+		if call.RunID != "" && rec.status < http.StatusMultipleChoices {
+			a.mu.Lock()
+			a.answered[call.RunID]++
+			a.mu.Unlock()
+		}
+	})
+}
+
+// statusRecorder keeps the status of the answer it writes.
+type statusRecorder struct {
+	http.ResponseWriter
+
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(status int) {
+	if r.status == 0 {
+		r.status = status
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(b)
+	if err != nil {
+		return n, fmt.Errorf("write the answer: %w", err)
+	}
+	return n, nil
+}
+
+func (a *WorkflowApp) serve(ln net.Listener) {
+	srv := httptest.NewUnstartedServer(a.handler())
+	_ = srv.Listener.Close()
+	srv.Listener = ln
+	srv.Start()
+	a.mu.Lock()
+	a.server = srv
+	a.stopped = false
+	a.mu.Unlock()
+}
+
+// registration is the body of the app's registration.
+func (a *WorkflowApp) registration() map[string]any {
+	workflows := make([]map[string]any, 0, len(a.specs))
+	for _, spec := range a.specs {
+		attempts := spec.MaxAttempts
+		if attempts == 0 {
+			attempts = 50
+		}
+		timeout := spec.TimeoutMS
+		if timeout == 0 {
+			timeout = 20_000
+		}
+		workflows = append(workflows, map[string]any{
+			"slug": spec.Slug, "timeout_ms": timeout,
+			"retry": map[string]any{"max_attempts": attempts, "max_delay_secs": 2},
+		})
+	}
+	return map[string]any{
+		"protocol": workflowclient.Version, "code_version": a.codeVersion, "url": a.URL(),
+		"signing_secret": a.secret, "workflows": workflows, "sdk": map[string]any{"name": "crash", "version": "1"},
+	}
 }
 
 // pollFor calls done every interval until it reports true or ctx ends.

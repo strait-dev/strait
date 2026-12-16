@@ -124,7 +124,6 @@ func TestWorkflowSleepCrash(t *testing.T) {
 		require.NoError(t, err)
 		_, err = s.DB.Exec(ctx, `UPDATE timers SET fire_at = now() + interval '2 seconds' WHERE subject_id = $1`, wait.id)
 		require.NoError(t, err)
-		wait = readSleepWait(t, ctx, s, run)
 		require.NoError(t, sleepCtx(ctx, 4*time.Second))
 		state, _, err := s.WorkflowRunState(ctx, run)
 		require.NoError(t, err)
