@@ -396,9 +396,9 @@ func TestWorkflowClientErrorCodesMatchErrorsJSON(t *testing.T) {
 		assert.Equal(t, r.Status, refusalStatus[r.Code], r.Code)
 	}
 	types := []string{
-		TypeBranchCanceled, TypeTargetNotFound, TypeDepthExceeded, TypeWaitTooLong, TypeChildFailed, TypeValueTooLarge,
-		TypeValueLimit, TypeValueUnavailable, TypeNotJSON, TypeInvalidStep, TypeTooManySteps, TypeUnsupportedStepType,
-		TypeProtocolError, TypeCleanupFailed,
+		TypeBranchCanceled, TypeTargetNotFound, TypeDepthExceeded, TypeQuotaExceeded, TypeWaitTooLong, TypeChildFailed,
+		TypeValueTooLarge, TypeValueLimit, TypeValueUnavailable, TypeNotJSON, TypeInvalidStep, TypeTooManySteps,
+		TypeUnsupportedStepType, TypeProtocolError, TypeCleanupFailed,
 	}
 	listed := make([]string, len(file.Types))
 	for i, ty := range file.Types {

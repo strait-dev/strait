@@ -219,6 +219,12 @@
       "when": "An invoke would start a run at depth 11"
     },
     {
+      "type": "strait.quota_exceeded",
+      "reason": "non_retryable",
+      "set_by": "strait",
+      "when": "The child of an invoke found its project at a run quota until the invoke's timeout or the run's deadline passed"
+    },
+    {
       "type": "strait.wait_too_long",
       "reason": "non_retryable",
       "set_by": "strait",

@@ -12,6 +12,7 @@ const (
 	TypeBranchCanceled      = "strait.branch_canceled"
 	TypeTargetNotFound      = "strait.target_not_found"
 	TypeDepthExceeded       = "strait.depth_exceeded"
+	TypeQuotaExceeded       = "strait.quota_exceeded"
 	TypeWaitTooLong         = "strait.wait_too_long"
 	TypeChildFailed         = "strait.child_failed"
 	TypeValueTooLarge       = "strait.value_too_large"
