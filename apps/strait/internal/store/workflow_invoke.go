@@ -36,6 +36,14 @@ func (p *workflowOpenPlan) openInvoke(ctx context.Context, q *Queries, wait *wor
 		// The same answer for a target of another project, so a run learns nothing about other projects.
 		return nil, failedWait(ErrorTypeTargetNotFound, "this project has no "+target.Kind+" "+strconv.Quote(target.Slug)), nil
 	}
+	// The child runs the version found here, so its input schema is known now: an input it does not accept is
+	// refused with the save, as a trigger with that input is. An input by reference is in object storage, which a
+	// transaction does not wait for, so it is not checked.
+	if target.Kind == InvokeWorkflow && target.InputRef == nil && p.open.CheckInput != nil {
+		if err := p.open.CheckInput(target.VersionID, target.inputSchema, target.Input); err != nil {
+			return nil, nil, &InvokeInputRefusedError{Field: target.InputField, Err: err}
+		}
+	}
 	encoded, err := json.Marshal(target)
 	if err != nil {
 		return nil, nil, fmt.Errorf("encode invoke target: %w", err)
@@ -88,8 +96,8 @@ func failedWait(errorType, message string) *workflowWaitMet {
 // version it names, and fills in its ids. A disabled or archived target is not found.
 func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environmentID *string, target *WorkflowInvokeTarget) (bool, error) {
 	var (
-		definition, version *string
-		err                 error
+		definition, version, schema *string
+		err                         error
 	)
 	switch target.Kind {
 	case InvokeJob:
@@ -99,19 +107,19 @@ func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environ
 			return false, nil
 		}
 		err = q.db.QueryRow(ctx, `
-			SELECT j.id::text, v.version_id::text FROM jobs j
+			SELECT j.id::text, v.version_id::text, NULL::text FROM jobs j
 			LEFT JOIN job_versions v ON v.job_id = j.id AND v.version = $4
 			WHERE j.project_id = $1::uuid AND j.slug = $2 AND j.environment_id IS NOT DISTINCT FROM $3::uuid AND j.enabled
 			  AND ($4 = 0 OR v.job_id IS NOT NULL)`,
-			projectID, target.Slug, environmentID, number).Scan(&definition, &version)
+			projectID, target.Slug, environmentID, number).Scan(&definition, &version, &schema)
 	case InvokeWorkflow:
 		err = q.db.QueryRow(ctx, `
-			SELECT w.id::text, v.id::text FROM workflows w
+			SELECT w.id::text, v.id::text, v.input_schema::text FROM workflows w
 			JOIN workflow_versions v ON v.workflow_id = w.id
 				AND (($4 = '' AND v.id = w.current_version_id) OR ($4 <> '' AND v.code_version = $4))
 			WHERE w.project_id = $1::uuid AND w.slug = $2 AND w.environment_id IS NOT DISTINCT FROM $3::uuid
 			  AND w.enabled AND w.archived_at IS NULL`,
-			projectID, target.Slug, environmentID, target.Version).Scan(&definition, &version)
+			projectID, target.Slug, environmentID, target.Version).Scan(&definition, &version, &schema)
 	default:
 		return false, nil
 	}
@@ -123,6 +131,9 @@ func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environ
 	}
 	target.DefinitionID = deref(definition)
 	target.VersionID = deref(version)
+	if schema != nil && *schema != jsonNull {
+		target.inputSchema = json.RawMessage(*schema)
+	}
 	return true, nil
 }
 

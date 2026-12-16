@@ -54,6 +54,8 @@ type Saver struct {
 	now      func() time.Time
 	random   func() float64
 	filter   EventFilter
+	// schemas checks the input of an invoke of a workflow against the input schema of the child's version.
+	schemas *domain.WorkflowInputSchemas
 }
 
 const (
@@ -113,6 +115,7 @@ func NewSaver(db SaveStore) *Saver {
 		cleanups: newRunFlagCache(policyCacheSize),
 		now:      time.Now,
 		random:   rand.Float64,
+		schemas:  domain.NewWorkflowInputSchemas(0),
 	}
 }
 

@@ -347,7 +347,7 @@ func parseInvoke(wire *WaitWire, field string) (store.WorkflowWaitSpec, *Protoco
 	}
 	return store.WorkflowWaitSpec{Kind: store.WorkflowWaitInvoke, Invoke: &store.WorkflowInvokeTarget{
 		Kind: target.Kind, Slug: target.Slug, Version: target.Version, Input: wire.Input, InputRef: wire.InputRef,
-		TimeoutMs: timeout.Milliseconds(),
+		TimeoutMs: timeout.Milliseconds(), InputField: field + ".input",
 	}}, nil
 }
 
@@ -422,7 +422,12 @@ func (s *Saver) openWaits(ctx context.Context, caller Caller, req *SaveRequest) 
 	if err := checkFilters(s.filter, &open); err != nil {
 		return nil, err
 	}
+	open.CheckInput = s.schemas.Check
 	answer, err := waits.OpenWorkflowWaits(ctx, open, fitsWith(s.filter))
+	if refused, ok := errors.AsType[*store.InvokeInputRefusedError](err); ok && errors.Is(refused.Err, domain.ErrWorkflowInputInvalid) {
+		// The input of a child workflow is held to its input schema, as the input of a trigger is.
+		return nil, refuse(CodeBadRequest, refused.Field, refused.Err.Error())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("open workflow waits: %w", err)
 	}

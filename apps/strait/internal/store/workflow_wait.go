@@ -62,7 +62,22 @@ type WorkflowWaitOpening struct {
 	Met      int
 	MaxSteps int
 	Steps    []WorkflowWaitStep
+	// CheckInput, when set, checks the inline input of an invoke of a workflow against the input schema of the
+	// version the opening pins the child to, in the transaction of the opening, so the check and the pin see the
+	// same version. A refusal refuses the whole save with an *InvokeInputRefusedError, and nothing is saved.
+	CheckInput func(versionID string, schema, input json.RawMessage) error
 }
+
+// InvokeInputRefusedError is the refusal of an opening whose invoke of a workflow has an input that the input
+// schema of the child's version does not accept. Field names the input in the save.
+type InvokeInputRefusedError struct {
+	Field string
+	Err   error
+}
+
+func (e *InvokeInputRefusedError) Error() string { return e.Field + ": " + e.Err.Error() }
+
+func (e *InvokeInputRefusedError) Unwrap() error { return e.Err }
 
 // WorkflowWaitStep is one step that waits: one wait, or one for each branch of a select.
 type WorkflowWaitStep struct {
@@ -106,6 +121,10 @@ type WorkflowInvokeTarget struct {
 	// DefinitionID is the job, pipeline or workflow the open found, and VersionID its version when one is named.
 	DefinitionID string `json:"definition_id,omitempty"`
 	VersionID    string `json:"version_id,omitempty"`
+	// InputField names the input in the save, for a refusal of it.
+	InputField string `json:"-"`
+	// inputSchema is the input schema of the workflow version the open found.
+	inputSchema json.RawMessage
 }
 
 // The kinds an invoke may start.

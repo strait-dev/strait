@@ -159,6 +159,7 @@ func TestInvoke_WFL088_WFL089_WFL090_Targets(t *testing.T) {
 	assert.Equal(t, store.WorkflowWaitInvoke, spec.Kind)
 	assert.Equal(t, store.WorkflowInvokeTarget{
 		Kind: store.InvokeJob, Slug: "send-mail", Version: "3", Input: json.RawMessage(`{"to":"a"}`), TimeoutMs: 1000,
+		InputField: "wait.input",
 	}, *spec.Invoke)
 
 	spec, err = parseWait(domain.StepTypeInvoke, json.RawMessage(`{"invoke":{"kind":"workflow","slug":"w"}}`), "wait")
