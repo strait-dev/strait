@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,19 +16,6 @@ import (
 
 	"strait/internal/domain"
 )
-
-// placeholderRE matches every pgx parameter placeholder ($1, $2, …) so
-// tests can strip placeholders out of a captured SQL template before
-// checking that a user-controlled string doesn't appear as a literal.
-// This handles the false-positive case where a short user key like "2"
-// would be a substring of "$2" and trigger a spurious leak alarm.
-var placeholderRE = regexp.MustCompile(`\$\d+`)
-
-// stripPlaceholders replaces every `$N` in sql with a single space so
-// leak-checks over the result never match placeholder digits.
-func stripPlaceholders(sql string) string {
-	return placeholderRE.ReplaceAllString(sql, " ")
-}
 
 // High-value fuzz targets surfaced by the test coverage audit.
 //
@@ -50,12 +36,13 @@ func stripPlaceholders(sql string) string {
 
 // fuzzCaptureDB is a mockDBTX variant that records the SQL + args passed
 // to Exec / Query / QueryRow and always returns a sentinel error so
-// callers short-circuit before trying to read rows. Tests can inspect
-// the last call via the captured fields.
+// callers short-circuit before trying to read rows. sql and args are the
+// last call; statements is the SQL of every call, in order.
 type fuzzCaptureDB struct {
-	sentinel error
-	sql      string
-	args     []any
+	sentinel   error
+	sql        string
+	args       []any
+	statements []string
 }
 
 func newFuzzCaptureDB() *fuzzCaptureDB {
@@ -63,21 +50,24 @@ func newFuzzCaptureDB() *fuzzCaptureDB {
 }
 
 func (c *fuzzCaptureDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.sql = sql
-	c.args = args
+	c.record(sql, args)
 	return pgconn.CommandTag{}, c.sentinel
 }
 
 func (c *fuzzCaptureDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.sql = sql
-	c.args = args
+	c.record(sql, args)
 	return nil, c.sentinel
 }
 
 func (c *fuzzCaptureDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	c.record(sql, args)
+	return fuzzErrRow{err: c.sentinel}
+}
+
+func (c *fuzzCaptureDB) record(sql string, args []any) {
 	c.sql = sql
 	c.args = args
-	return fuzzErrRow{err: c.sentinel}
+	c.statements = append(c.statements, sql)
 }
 
 type fuzzErrRow struct{ err error }
@@ -125,6 +115,24 @@ func (t *fuzzCaptureTx) QueryRow(ctx context.Context, sql string, args ...any) p
 func (t *fuzzCaptureTx) Commit(context.Context) error { return nil }
 
 func (t *fuzzCaptureTx) Rollback(context.Context) error { return nil }
+
+// requireSameSQL fails when the SQL that run sends for input differs from the SQL it sends for a
+// fixed key. A value bound as a parameter cannot change the text of a statement, and a value
+// concatenated into it does, so this holds however the input overlaps text the SQL always has
+// (such as the literal 'event-key:'), which a substring check cannot tell apart. Every statement is
+// compared, not only the last.
+func requireSameSQL(t *testing.T, input string, run func(db *fuzzCaptureDB, input string)) {
+	t.Helper()
+	baseline := "fuzz-baseline-key-a"
+	if input == baseline {
+		baseline = "fuzz-baseline-key-b"
+	}
+	want, got := newFuzzCaptureDB(), newFuzzCaptureDB()
+	run(want, baseline)
+	run(got, input)
+	require.NotEmpty(t, want.statements)
+	require.Equal(t, want.statements, got.statements)
+}
 
 // argsContain returns true if any of the captured args equals s.
 func argsContain(args []any, s string) bool {
@@ -186,19 +194,11 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 					!strings.Contains(cap1.sql,
 						"? $"))
 
-			// The key must NOT appear as a literal in the query string.
-
-			// Strip all placeholders ($1, $2, …) then assert the key
-			// does not appear as a literal. Short keys are still
-			// skipped to avoid coinciding with SQL keywords like "id",
-			// "as", or column names in the SELECT list that are outside
-			// the caller's control.
-			if len(key) >= 8 {
-				stripped := stripPlaceholders(cap1.sql)
-				require.NotContains(t,
-					stripped, key,
-				)
-			}
+			// The key must not reach the query string as a literal.
+			requireSameSQL(t, key, func(db *fuzzCaptureDB, key string) {
+				_, _ = New(db).ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID),
+					RunListFilter{MetadataKey: &key, Limit: 10})
+			})
 			require.True(t,
 				argsContain(cap1.
 					args, key))
@@ -218,17 +218,14 @@ func FuzzListRunsByProject_MetadataFilter_NoInjection(f *testing.F) {
 					!strings.Contains(cap2.sql,
 						"->> $"))
 
-			stripped := stripPlaceholders(cap2.sql)
-			require.False(t,
-				len(key) >= 8 &&
-					strings.Contains(stripped,
-						key),
-			)
-			require.False(t,
-				len(value) >= 8 &&
-					strings.Contains(stripped,
-						value,
-					))
+			requireSameSQL(t, key, func(db *fuzzCaptureDB, key string) {
+				_, _ = New(db).ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID),
+					RunListFilter{MetadataKey: &key, MetadataValue: &mv, Limit: 10})
+			})
+			requireSameSQL(t, value, func(db *fuzzCaptureDB, value string) {
+				_, _ = New(db).ListRunsByProjectScoped(context.Background(), scopedProject(unitScopeProjectID),
+					RunListFilter{MetadataKey: &mk, MetadataValue: &value, Limit: 10})
+			})
 			require.True(t,
 				argsContain(cap2.
 					args, key))
@@ -267,17 +264,11 @@ func FuzzTryAcquireIdempotencyKey_KeyPassthrough(f *testing.F) {
 		// The first call the store makes locks the key and inserts its row.
 		// The key must be in args exactly as provided.
 
-		// Assert the key is not concatenated into the SQL. Strip
-		// placeholders first so short keys that coincide with
-		// placeholder digits aren't false positives. Only keys >= 8
-		// chars are checked to avoid colliding with SQL keywords in
-		// the captured INSERT template ("key", "id", "status", etc.).
-		if len(key) >= 8 {
-			stripped := stripPlaceholders(capture.sql)
-			require.NotContains(t,
-				stripped, key,
-			)
-		}
+		// The key is not concatenated into any statement.
+		requireSameSQL(t, key, func(db *fuzzCaptureDB, key string) {
+			_, _, _, _, _ = New(&fuzzCaptureTxBeginner{capture: db}).TryAcquireIdempotencyKey(
+				context.Background(), scopedProject(unitScopeProjectID), key, "", time.Hour)
+		})
 	})
 }
 
@@ -296,32 +287,27 @@ func FuzzCreateEventTrigger_EventKeyPassthrough(f *testing.F) {
 	f.Add("event@>contains")
 	f.Add(strings.Repeat("e", 2048))
 	f.Add("event_with_unicode_café")
+	f.Add("event-ke") // text the SQL always has: 'event-key:'
 
-	f.Fuzz(func(t *testing.T, eventKey string) {
-		capture := newFuzzCaptureDB()
-		q := New(capture)
-		expiresAt := time.Now().Add(time.Hour)
-		trigger := &domain.EventTrigger{
+	create := func(db *fuzzCaptureDB, eventKey string) {
+		_ = New(db).CreateEventTrigger(context.Background(), &domain.EventTrigger{
 			ID:          "trigger-fuzz",
 			EventKey:    eventKey,
 			ProjectID:   "proj-fuzz",
 			SourceType:  "webhook",
 			Status:      "waiting",
 			RequestedAt: time.Now(),
-			ExpiresAt:   expiresAt,
+			ExpiresAt:   time.Now().Add(time.Hour),
 			TimeoutSecs: 3600,
-		}
-		_ = q.CreateEventTrigger(context.Background(), trigger)
-		require.True(t,
-			argsContain(capture.
-				args, eventKey,
-			))
+		})
+	}
 
-		if len(eventKey) >= 8 {
-			stripped := stripPlaceholders(capture.sql)
-			require.NotContains(t,
-				stripped, eventKey)
-		}
+	f.Fuzz(func(t *testing.T, eventKey string) {
+		capture := newFuzzCaptureDB()
+		create(capture, eventKey)
+		require.True(t, argsContain(capture.args, eventKey))
+
+		requireSameSQL(t, eventKey, create)
 	})
 }
 
