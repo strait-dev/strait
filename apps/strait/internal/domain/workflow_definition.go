@@ -166,8 +166,9 @@ func compactObject(field string, raw json.RawMessage) (json.RawMessage, error) {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
-	if trimmed[0] != '{' || !json.Valid(trimmed) {
-		return nil, fieldError(field, "must be a JSON object")
+	// The column is json, which takes only UTF-8; json.Valid does not check the bytes inside a string.
+	if trimmed[0] != '{' || !json.Valid(trimmed) || !utf8.Valid(trimmed) {
+		return nil, fieldError(field, "must be a JSON object in UTF-8")
 	}
 	var out bytes.Buffer
 	if err := json.Compact(&out, trimmed); err != nil {
