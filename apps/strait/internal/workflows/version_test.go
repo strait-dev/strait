@@ -111,3 +111,39 @@ func TestCallCarriesPinnedVersion(t *testing.T) {
 		assert.Equal(t, "orders", call.Workflow)
 	})
 }
+
+// WFL-001: every call carries an idempotency key of 1 to 128 characters (call.json), the same in each call of the run.
+// A run triggered without a key gets its public id, and the header of the call copies the body.
+func TestCallIdempotencyKey_WFL001(t *testing.T) {
+	t.Parallel()
+	engine := &Engine{db: journalReader{}, now: time.Now, random: func() float64 { return 0.5 }}
+	body := func(t *testing.T, key string) (CallBody, *store.WorkflowCallRun) {
+		t.Helper()
+		run := &store.WorkflowCallRun{
+			RunID: uuid.Must(uuid.NewV7()).String(), ProjectID: uuid.NewString(), Workflow: "orders", CodeVersion: "v1",
+			Claim: 1, Attempt: 1, Mode: domain.ExecutionModeHTTP, IdempotencyKey: key,
+		}
+		scope, err := store.NewProjectScope(run.ProjectID)
+		require.NoError(t, err)
+		encoded, err := engine.Body(context.Background(), scope, run, time.Second, time.Minute)
+		require.NoError(t, err)
+		var call CallBody
+		require.NoError(t, json.Unmarshal(encoded, &call))
+		return call, run
+	}
+	t.Run("WFL-001 a run without a key is called with its public id", func(t *testing.T) {
+		t.Parallel()
+		call, run := body(t, "")
+		public, err := publicRunID(run.RunID)
+		require.NoError(t, err)
+		assert.Equal(t, public, call.IdempotencyKey)
+		assert.Equal(t, public, run.IdempotencyKey, "the header copies the key of the body")
+		again, _ := body(t, "")
+		assert.NotEqual(t, call.IdempotencyKey, again.IdempotencyKey, "each run has its own")
+	})
+	t.Run("WFL-001 a run with a key is called with it", func(t *testing.T) {
+		t.Parallel()
+		call, _ := body(t, "order-7")
+		assert.Equal(t, "order-7", call.IdempotencyKey)
+	})
+}

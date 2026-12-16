@@ -63,8 +63,12 @@ func (e *Engine) addCleanup(ctx context.Context, scope store.ProjectScope, run *
 	}
 	call.Cleanup = cleanup
 	if run.IdempotencyKey == "" {
-		run.IdempotencyKey = parent.IdempotencyKey
-		call.IdempotencyKey = parent.IdempotencyKey
+		key := parent.IdempotencyKey
+		if key == "" {
+			// The parent was triggered without a key: its calls used its public id (callBody).
+			key = cleanup.RunID
+		}
+		run.IdempotencyKey, call.IdempotencyKey = key, key
 	}
 	return nil
 }
