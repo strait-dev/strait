@@ -366,20 +366,31 @@ func (d decider) decideFailed(state store.WorkflowCallState, o *Outcome) store.W
 }
 
 // endFailed ends a run with the error that left its function. A type of the customer with retry false is a
-// failure the customer chose; everything else goes to the dead letter queue for a person.
+// failure the customer chose; everything else goes to the dead letter queue for a person. An error whose typed
+// form cannot be stored declares nothing, as on the job path, so it goes to the dead letter queue too.
 func endFailed(e *StepError) store.WorkflowCallMove {
 	declared := declaredOf(e)
-	if e.Type != "" && !strings.HasPrefix(e.Type, "strait.") && e.Retry != nil && !*e.Retry {
+	if declared != nil && !strings.HasPrefix(e.Type, "strait.") && e.Retry != nil && !*e.Retry {
 		return store.WorkflowCallMove{To: domain.RunStateFailed, Reason: domain.FailureReasonNonRetryable, Error: e.Message, Declared: declared}
 	}
 	return store.WorkflowCallMove{To: domain.RunStateDeadLetter, Reason: domain.FailureReasonJobError, Error: e.Message, Declared: declared}
 }
 
+// declaredOf is the typed error of a run's end, in the form the declared_error column takes, or nil when the error
+// has no type or that form cannot be stored. The protocol checks an error as JSON, and jsonb refuses more: the
+// escape of a NUL in the message or the data, half of a surrogate pair, a number without end. A move that carried
+// one would fail the end of the call on every try, and the run would be called again for ever.
 func declaredOf(e *StepError) *domain.DeclaredError {
 	if e == nil || e.Type == "" {
 		return nil
 	}
-	return &domain.DeclaredError{Type: e.Type, Message: e.Message, Retry: e.Retry, RetryAfterMs: e.RetryAfterMs, Data: e.Data}
+	declared, err := domain.NewDeclaredError(domain.DeclaredError{
+		Type: e.Type, Message: e.Message, Retry: e.Retry, RetryAfterMs: e.RetryAfterMs, Data: e.Data,
+	})
+	if err != nil {
+		return nil //nolint:nilerr // an error jsonb cannot store is not declared: the call ends as a dead letter instead
+	}
+	return declared
 }
 
 // decideWaiting sends to sleep a run whose every branch is blocked. It looks at the blocked rows again under the

@@ -1618,8 +1618,6 @@ func (s *Server) auditVerifyRateLimit(next http.Handler) http.Handler {
 }
 
 // projectRateLimit enforces per-API-key and per-project rate limits using Redis.
-//
-//nolint:gocognit // Rate limiting stays whole.
 func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.rateLimiter == nil {
@@ -1642,35 +1640,71 @@ func (s *Server) projectRateLimit(next http.Handler) http.Handler {
 			return
 		}
 
-		var tightest ratelimit.RateLimitResult
-		hasTightest := false
-		var tightestLimit int
-		first, second, count := s.applyConfigRateLimit(base, projectID)
-		for i := range count {
-			rl := first
-			if i == 1 {
-				rl = second
-			}
-			window := time.Duration(rl.windowSecs) * time.Second
-			result := s.rateLimiter.AllowOrLocal(ctx, rl.key, rl.limit, window)
-			if !hasTightest || result.Remaining < tightest.Remaining {
-				tightest, tightestLimit, hasTightest = result, rl.limit, true
-			}
-			if !result.Allowed {
-				w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(rl.limit))
-				w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(result.Remaining))
-				w.Header().Set(headerRetryAfter, strconv.Itoa(rl.windowSecs))
-				respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
-				return
-			}
+		count := s.countRateLimits(ctx, base, projectID)
+		if count.counted {
+			w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(count.limit))
+			w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(count.remaining))
 		}
-		if hasTightest {
-			w.Header().Set("X-Ratelimit-Limit", strconv.Itoa(tightestLimit))
-			w.Header().Set("X-Ratelimit-Remaining", strconv.Itoa(tightest.Remaining))
+		if count.refused {
+			w.Header().Set(headerRetryAfter, strconv.Itoa(count.windowSecs))
+			respondError(w, r, http.StatusTooManyRequests, "rate limit exceeded")
+			return
 		}
 
 		next.ServeHTTP(w, r)
 	})
+}
+
+// rateLimitCount is what counting a request in its rate limit buckets decided: the bucket that refused it, or
+// else the tightest bucket it was counted in.
+type rateLimitCount struct {
+	counted, refused             bool
+	limit, remaining, windowSecs int
+}
+
+// countRateLimits counts a request in the buckets of base and of the project's configured limit, and stops at the
+// first bucket that refuses it.
+func (s *Server) countRateLimits(ctx context.Context, base resolvedRateLimit, projectID string) rateLimitCount {
+	var count rateLimitCount
+	first, second, buckets := s.applyConfigRateLimit(base, projectID)
+	for i := range buckets {
+		rl := first
+		if i == 1 {
+			rl = second
+		}
+		result := s.rateLimiter.AllowOrLocal(ctx, rl.key, rl.limit, time.Duration(rl.windowSecs)*time.Second)
+		if !result.Allowed {
+			return rateLimitCount{counted: true, refused: true, limit: rl.limit, remaining: result.Remaining, windowSecs: rl.windowSecs}
+		}
+		if !count.counted || result.Remaining < count.remaining {
+			count = rateLimitCount{counted: true, limit: rl.limit, remaining: result.Remaining, windowSecs: rl.windowSecs}
+		}
+	}
+	return count
+}
+
+// limitWorkflowStep counts a request of the workflow step routes in the rate limit of the run's project, which
+// the call token names; the routes read the token in their handler, so this runs there and not as middleware.
+// Only the project's buckets count it: the per-IP fallback of resolveRateLimit is for callers without a
+// project, and a workflow endpoint saves for every run of its project from a few addresses. It returns how
+// long to wait when the request is refused, and an error when the plan cannot be read (refused, fail closed).
+func (s *Server) limitWorkflowStep(ctx context.Context, r *http.Request, projectID string) (time.Duration, error) {
+	if s.rateLimiter == nil || projectID == "" {
+		return 0, nil
+	}
+	base := s.resolveRateLimit(ctx, r, projectID, "")
+	if base.err != nil {
+		slog.ErrorContext(ctx, "rate limit plan lookup failed, failing closed", fieldError, base.err)
+		return 0, fmt.Errorf("rate limit plan of project: %w", base.err)
+	}
+	if !strings.HasPrefix(base.key, "rl:project:") {
+		base = resolvedRateLimit{}
+	}
+	count := s.countRateLimits(ctx, base, projectID)
+	if !count.refused {
+		return 0, nil
+	}
+	return time.Duration(max(count.windowSecs, 1)) * time.Second, nil
 }
 
 // applyConfigRateLimit returns the buckets a request is counted in, as the

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -202,8 +203,16 @@ func checkEventWait(w *SelectWait) error {
 	if n := utf8.RuneCountInString(*w.Event); n < 1 || n > domain.MaxWorkflowEventKeyLength || hasControl(*w.Event) {
 		return fmt.Errorf("has an event key of 1 to %d characters without control characters", domain.MaxWorkflowEventKeyLength)
 	}
+	if strings.HasPrefix(*w.Event, domain.SpawnAwaitEventKeyPrefix) {
+		return errors.New(serverEventKeyMessage)
+	}
 	if w.Filter != nil && !bytes.HasPrefix(bytes.TrimSpace(w.Filter), []byte("{")) {
 		return errors.New("has a filter that is an object")
+	}
+	if w.Filter != nil {
+		if err := checkJSONB(w.Filter); err != nil {
+			return fmt.Errorf("has a filter that %w", err)
+		}
 	}
 	return nil
 }
@@ -215,11 +224,16 @@ func checkInvokeWait(w *SelectWait) error {
 	if n := utf8.RuneCountInString(w.Invoke.Slug); n < 1 || n > domain.MaxWorkflowSlugLength || hasControl(w.Invoke.Slug) {
 		return fmt.Errorf("invokes a slug of 1 to %d characters", domain.MaxWorkflowSlugLength)
 	}
-	if len(w.Invoke.Version) > maxInvokeVersionLength {
+	if len(w.Invoke.Version) > maxInvokeVersionLength || !utf8.ValidString(w.Invoke.Version) || hasControl(w.Invoke.Version) {
 		return fmt.Errorf("invokes a version of at most %d characters", maxInvokeVersionLength)
 	}
 	if len(w.Input) > MaxInlineResult {
 		return fmt.Errorf("has an inline input of at most %d bytes", MaxInlineResult)
+	}
+	if len(w.Input) > 0 {
+		if err := checkJSONB(w.Input); err != nil {
+			return fmt.Errorf("has an input that %w", err)
+		}
 	}
 	return nil
 }

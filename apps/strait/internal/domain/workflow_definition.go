@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -110,8 +111,10 @@ func NewWorkflowDefinition(field string, in *WorkflowDefinitionInput) (WorkflowD
 	if err := CheckWorkflowName(field+".name", def.Name); err != nil {
 		return WorkflowDefinition{}, err
 	}
-	if !utf8.ValidString(def.Description) || utf8.RuneCountInString(def.Description) > MaxWorkflowDescriptionLength {
-		return WorkflowDefinition{}, fieldError(field+".description", "must be valid UTF-8 of at most %d characters", MaxWorkflowDescriptionLength)
+	// A worker registers with strings no JSON decoder cleaned, and a text column refuses a NUL.
+	if !utf8.ValidString(def.Description) || utf8.RuneCountInString(def.Description) > MaxWorkflowDescriptionLength ||
+		strings.ContainsRune(def.Description, 0) {
+		return WorkflowDefinition{}, fieldError(field+".description", "must be valid UTF-8 of at most %d characters, without NUL", MaxWorkflowDescriptionLength)
 	}
 	var err error
 	if def.InputSchema, err = workflowInputSchema(field+".input_schema", in.InputSchema); err != nil {
@@ -163,8 +166,9 @@ func compactObject(field string, raw json.RawMessage) (json.RawMessage, error) {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
-	if trimmed[0] != '{' || !json.Valid(trimmed) {
-		return nil, fieldError(field, "must be a JSON object")
+	// The column is json, which takes only UTF-8; json.Valid does not check the bytes inside a string.
+	if trimmed[0] != '{' || !json.Valid(trimmed) || !utf8.Valid(trimmed) {
+		return nil, fieldError(field, "must be a JSON object in UTF-8")
 	}
 	var out bytes.Buffer
 	if err := json.Compact(&out, trimmed); err != nil {

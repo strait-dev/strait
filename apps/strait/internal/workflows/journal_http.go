@@ -33,12 +33,22 @@ type StepRoutes struct {
 	steps    StepStore
 	tokenKey string
 	now      func() time.Time
+	limit    ProjectLimit
 }
+
+// ProjectLimit counts a request of the step routes in the rate limit of the run's project, once the call token has
+// named that project. It returns how long the caller waits when the request is refused, and an error when the
+// limit cannot be read, which refuses the request too.
+type ProjectLimit func(ctx context.Context, r *http.Request, projectID string) (time.Duration, error)
 
 // NewStepRoutes returns the step routes over steps, checking call tokens signed with tokenKey.
 func NewStepRoutes(steps StepStore, tokenKey string) *StepRoutes {
 	return &StepRoutes{steps: steps, tokenKey: tokenKey, now: time.Now}
 }
+
+// SetProjectLimit counts every request with a valid call token in limit before it reaches the store. The server
+// sets it when it mounts the routes; without it no request is counted.
+func (h *StepRoutes) SetProjectLimit(limit ProjectLimit) { h.limit = limit }
 
 // Save answers a save.
 func (h *StepRoutes) Save(w http.ResponseWriter, r *http.Request) {
@@ -137,7 +147,22 @@ func (h *StepRoutes) caller(w http.ResponseWriter, r *http.Request) (Caller, boo
 		writeProtocolError(w, r, refuse(CodeForbidden, "", "token does not match run ID"))
 		return Caller{}, false
 	}
-	return token.Caller(), true
+	caller := token.Caller()
+	if h.limit != nil {
+		wait, err := h.limit(r.Context(), r, caller.ProjectID)
+		if err != nil {
+			slog.ErrorContext(r.Context(), "workflow step rate limit", "error", err)
+			writeProtocolError(w, r, refuse(CodeUnavailable, "", "rate limit plan unavailable"))
+			return Caller{}, false
+		}
+		if wait > 0 {
+			refusal := refuse(CodeRateLimited, "", "the project is over its rate limit")
+			refusal.RetryAfterMs = wait.Milliseconds()
+			writeProtocolError(w, r, refusal)
+			return Caller{}, false
+		}
+	}
+	return caller, true
 }
 
 // CheckProtocolHeader admits a request of protocol 1.0 or one that names none. An older version is told to

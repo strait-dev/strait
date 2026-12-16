@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -406,7 +407,7 @@ func (q *Queries) moveWorkflowCall(ctx context.Context, scope ProjectScope, end 
 		fields[fieldResultRef] = move.ResultRef
 	}
 	if move.Error != "" {
-		fields[fieldError] = move.Error
+		fields[fieldError] = storableText(move.Error)
 	}
 	if move.Reason != domain.FailureReasonNone {
 		fields[fieldFailureReason] = move.Reason
@@ -445,4 +446,11 @@ func (q *Queries) GetWorkflowRetryPolicy(ctx context.Context, runID string) (jso
 		return nil, nil
 	}
 	return json.RawMessage(*retry), nil
+}
+
+// storableText is text a text column can hold: a NUL byte or a byte that is no UTF-8 is dropped. The error of a
+// call quotes what the endpoint answered, which may hold either; Postgres refuses both, and the end of the call
+// would fail on every try, so the run would be called again for ever and never reach its dead letter.
+func storableText(text string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(text, ""), "\x00", "")
 }

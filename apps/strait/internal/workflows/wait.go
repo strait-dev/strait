@@ -287,19 +287,34 @@ func parseEventWait(wire *WaitWire, field string) (store.WorkflowWaitSpec, *Prot
 		return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".event",
 			fmt.Sprintf("is 1 to %d characters without control characters", MaxEventKeyRunes))
 	}
-	spec := store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: wire.Event}
-	if wire.Filter != nil && string(wire.Filter) != "null" {
-		if len(wire.Filter) == 0 || wire.Filter[0] != '{' {
-			return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".filter", "is an object")
-		}
-		spec.Filter = wire.Filter
+	if strings.HasPrefix(wire.Event, domain.SpawnAwaitEventKeyPrefix) {
+		return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".event", serverEventKeyMessage)
 	}
+	filter, err := eventFilter(wire.Filter, field+".filter")
+	if err != nil {
+		return store.WorkflowWaitSpec{}, err
+	}
+	spec := store.WorkflowWaitSpec{Kind: store.WorkflowWaitEvent, EventKey: wire.Event, Filter: filter}
 	timeout, err := waitTimeout(wire.TimeoutMs, field)
 	if err != nil {
 		return store.WorkflowWaitSpec{}, err
 	}
 	spec.Timeout = timeout
 	return spec, nil
+}
+
+// eventFilter checks the filter of an event wait: absent, null, or an object jsonb can hold.
+func eventFilter(filter json.RawMessage, field string) (json.RawMessage, *ProtocolError) {
+	if filter == nil || string(filter) == "null" {
+		return nil, nil
+	}
+	if len(filter) == 0 || filter[0] != '{' {
+		return nil, refuse(CodeBadRequest, field, "is an object")
+	}
+	if err := checkJSONB(filter); err != nil {
+		return nil, refuse(CodeBadRequest, field, err.Error())
+	}
+	return filter, nil
 }
 
 func parseInvoke(wire *WaitWire, field string) (store.WorkflowWaitSpec, *ProtocolError) {
@@ -320,6 +335,12 @@ func parseInvoke(wire *WaitWire, field string) (store.WorkflowWaitSpec, *Protoco
 		return store.WorkflowWaitSpec{}, refuse(CodeTooLarge, field+".input",
 			fmt.Sprintf("an inline input has at most %d bytes", MaxInlineResult))
 	}
+	// The input is the payload of the child run.
+	if len(wire.Input) > 0 {
+		if err := checkJSONB(wire.Input); err != nil {
+			return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".input", err.Error())
+		}
+	}
 	timeout, err := waitTimeout(wire.TimeoutMs, field)
 	if err != nil {
 		return store.WorkflowWaitSpec{}, err
@@ -339,11 +360,11 @@ func checkInvokeTarget(target *InvokeWire, field string) *ProtocolError {
 	default:
 		return refuse(CodeBadRequest, field+".kind", "is job, pipeline or workflow")
 	}
-	if n := utf8.RuneCountInString(target.Slug); n < 1 || n > maxSlugRunes || !utf8.ValidString(target.Slug) {
-		return refuse(CodeBadRequest, field+".slug", "is 1 to 255 characters")
+	if n := utf8.RuneCountInString(target.Slug); n < 1 || n > maxSlugRunes || !utf8.ValidString(target.Slug) || hasControl(target.Slug) {
+		return refuse(CodeBadRequest, field+".slug", "is 1 to 255 characters without control characters")
 	}
-	if utf8.RuneCountInString(target.Version) > maxVersionRunes {
-		return refuse(CodeBadRequest, field+".version", "has at most 128 characters")
+	if utf8.RuneCountInString(target.Version) > maxVersionRunes || !utf8.ValidString(target.Version) || hasControl(target.Version) {
+		return refuse(CodeBadRequest, field+".version", "has at most 128 characters without control characters")
 	}
 	return nil
 }
