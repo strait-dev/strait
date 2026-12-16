@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -110,8 +111,10 @@ func NewWorkflowDefinition(field string, in *WorkflowDefinitionInput) (WorkflowD
 	if err := CheckWorkflowName(field+".name", def.Name); err != nil {
 		return WorkflowDefinition{}, err
 	}
-	if !utf8.ValidString(def.Description) || utf8.RuneCountInString(def.Description) > MaxWorkflowDescriptionLength {
-		return WorkflowDefinition{}, fieldError(field+".description", "must be valid UTF-8 of at most %d characters", MaxWorkflowDescriptionLength)
+	// A worker registers with strings no JSON decoder cleaned, and a text column refuses a NUL.
+	if !utf8.ValidString(def.Description) || utf8.RuneCountInString(def.Description) > MaxWorkflowDescriptionLength ||
+		strings.ContainsRune(def.Description, 0) {
+		return WorkflowDefinition{}, fieldError(field+".description", "must be valid UTF-8 of at most %d characters, without NUL", MaxWorkflowDescriptionLength)
 	}
 	var err error
 	if def.InputSchema, err = workflowInputSchema(field+".input_schema", in.InputSchema); err != nil {
