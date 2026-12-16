@@ -100,5 +100,4 @@ func TestReplayOfAResultInObjectStorage_WFL051(t *testing.T) {
 		require.Len(t, resolved.Steps, 1)
 		wantStep(t, resolved.Steps[0])
 	})
-
 }
