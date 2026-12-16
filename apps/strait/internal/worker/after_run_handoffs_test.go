@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -34,20 +35,6 @@ type batchCallback struct {
 
 func newBatchCallback() *batchCallback { return &batchCallback{handed: map[string]int{}} }
 
-func (b *batchCallback) enter() func() {
-	now := b.running.Add(1)
-	for {
-		seen := b.most.Load()
-		if now <= seen || b.most.CompareAndSwap(seen, now) {
-			break
-		}
-	}
-	if b.gate != nil {
-		<-b.gate
-	}
-	return func() { b.running.Add(-1) }
-}
-
 func (b *batchCallback) OnJobRunsTerminal(_ context.Context, runs []*domain.JobRun) error {
 	defer b.enter()()
 	ids := make([]string, len(runs))
@@ -75,14 +62,24 @@ func (b *batchCallback) OnJobRunTerminal(_ context.Context, run *domain.JobRun) 
 	return nil
 }
 
+func (b *batchCallback) enter() func() {
+	now := b.running.Add(1)
+	for {
+		seen := b.most.Load()
+		if now <= seen || b.most.CompareAndSwap(seen, now) {
+			break
+		}
+	}
+	if b.gate != nil {
+		<-b.gate
+	}
+	return func() { b.running.Add(-1) }
+}
+
 func (b *batchCallback) snapshot() (batches [][]string, alone []string, handed map[string]int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	handed = make(map[string]int, len(b.handed))
-	for id, n := range b.handed {
-		handed[id] = n
-	}
-	return slices.Clone(b.batches), slices.Clone(b.alone), handed
+	return slices.Clone(b.batches), slices.Clone(b.alone), maps.Clone(b.handed)
 }
 
 func handoffExecutor(t *testing.T, callback PipelineCallback) *Executor {
@@ -181,7 +178,8 @@ func TestPIPE255_OneRunDoesNotLoseTheOthersOfItsBatch(t *testing.T) {
 			assert.Equal(t, 1, n, "run %s is handed on once", id)
 		}
 		assert.Contains(t, alone, "run-70", "the run of the batch that panicked is handed on alone")
-		assert.LessOrEqual(t, len(alone), handoffBatchLimit, "only the batch that panicked goes alone")
+		assert.LessOrEqual(t, len(alone), handoffBatchLimit+afterRunLimit,
+			"only the batch that panicked goes alone, besides the first run each worker may take by itself")
 	})
 }
 

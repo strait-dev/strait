@@ -79,34 +79,8 @@ func handoffSize(run *domain.JobRun) int {
 // once, and run was not accepted.
 func (q *handoffQueue) Add(ctx context.Context, run *domain.JobRun, hand func(context.Context, []*domain.JobRun)) bool {
 	size := handoffSize(run)
-	var deadline *time.Timer
-	defer func() {
-		if deadline != nil {
-			deadline.Stop()
-		}
-	}()
-	for {
-		q.mu.Lock()
-		if q.fits(size) {
-			break
-		}
-		if ctx.Value(handoffWorker{}) != nil {
-			q.mu.Unlock()
-			return false
-		}
-		if deadline == nil {
-			deadline = time.NewTimer(handoffRoomWait)
-		}
-		if q.room == nil {
-			q.room = make(chan struct{})
-		}
-		room := q.room
-		q.mu.Unlock()
-		select {
-		case <-room:
-		case <-deadline.C:
-			return false
-		}
+	if !q.lockWithRoom(ctx, size) {
+		return false
 	}
 	defer q.mu.Unlock()
 	if q.pool == nil {
@@ -139,6 +113,64 @@ func (q *handoffQueue) Add(ctx context.Context, run *domain.JobRun, hand func(co
 	q.bytes -= size
 	q.settle(1)
 	return false
+}
+
+// Wait returns nil once every run given to Add was handed on, or the error of
+// ctx if that ends first. The handoffs then go on.
+func (q *handoffQueue) Wait(ctx context.Context) error {
+	q.mu.Lock()
+	if q.pending == 0 {
+		q.mu.Unlock()
+		return nil
+	}
+	if q.idle == nil {
+		q.idle = make(chan struct{})
+	}
+	idle := q.idle
+	q.mu.Unlock()
+
+	select {
+	case <-idle:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// lockWithRoom takes the lock once the queue has room for a run of size, and
+// reports true with the lock held. It reports false, without the lock, when no
+// room came within handoffRoomWait, and at once for a handoff worker, which
+// would wait for itself.
+func (q *handoffQueue) lockWithRoom(ctx context.Context, size int) bool {
+	var deadline *time.Timer
+	defer func() {
+		if deadline != nil {
+			deadline.Stop()
+		}
+	}()
+	for {
+		q.mu.Lock()
+		if q.fits(size) {
+			return true
+		}
+		if ctx.Value(handoffWorker{}) != nil {
+			q.mu.Unlock()
+			return false
+		}
+		if deadline == nil {
+			deadline = time.NewTimer(handoffRoomWait)
+		}
+		if q.room == nil {
+			q.room = make(chan struct{})
+		}
+		room := q.room
+		q.mu.Unlock()
+		select {
+		case <-room:
+		case <-deadline.C:
+			return false
+		}
+	}
 }
 
 // fits reports, under the lock, whether a run of size has room. One run fits an
@@ -197,27 +229,5 @@ func (q *handoffQueue) settle(n int) {
 	if q.pending == 0 && q.idle != nil {
 		close(q.idle)
 		q.idle = nil
-	}
-}
-
-// Wait returns nil once every run given to Add was handed on, or the error of
-// ctx if that ends first. The handoffs then go on.
-func (q *handoffQueue) Wait(ctx context.Context) error {
-	q.mu.Lock()
-	if q.pending == 0 {
-		q.mu.Unlock()
-		return nil
-	}
-	if q.idle == nil {
-		q.idle = make(chan struct{})
-	}
-	idle := q.idle
-	q.mu.Unlock()
-
-	select {
-	case <-idle:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 }

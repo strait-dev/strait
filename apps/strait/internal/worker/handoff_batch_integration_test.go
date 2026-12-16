@@ -41,6 +41,19 @@ type recordedHandoffs struct {
 	sizes []int
 }
 
+func (r *recordedHandoffs) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
+	r.note(1)
+	if len(r.kept([]*domain.JobRun{run})) == 0 {
+		return nil
+	}
+	return r.steps.OnJobRunTerminal(ctx, run)
+}
+
+func (r *recordedHandoffs) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
+	r.note(len(runs))
+	return r.steps.OnJobRunsTerminal(ctx, r.kept(runs))
+}
+
 func (r *recordedHandoffs) note(n int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -66,19 +79,6 @@ func (r *recordedHandoffs) biggest() int {
 func (r *recordedHandoffs) kept(runs []*domain.JobRun) []*domain.JobRun {
 	drop, _ := r.drop.Load().(string)
 	return slices.DeleteFunc(slices.Clone(runs), func(run *domain.JobRun) bool { return drop != "" && run.JobID == drop })
-}
-
-func (r *recordedHandoffs) OnJobRunTerminal(ctx context.Context, run *domain.JobRun) error {
-	r.note(1)
-	if len(r.kept([]*domain.JobRun{run})) == 0 {
-		return nil
-	}
-	return r.steps.OnJobRunTerminal(ctx, run)
-}
-
-func (r *recordedHandoffs) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
-	r.note(len(runs))
-	return r.steps.OnJobRunsTerminal(ctx, r.kept(runs))
 }
 
 // handoffFanIn is a pipeline of a root, handoffWidth children and a join, each

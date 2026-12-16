@@ -92,7 +92,7 @@ func TestRUNS400_WorkAfterARunIsBounded(t *testing.T) {
 			// runs may keep fewer than every worker busy.
 			busy := int64(afterRunLimit)
 			if strings.Contains(name, "pipeline") {
-				busy = int64(min(afterRunLimit, (runs+handoffBatchLimit-1)/handoffBatchLimit))
+				busy = min(afterRunLimit, (runs+handoffBatchLimit-1)/handoffBatchLimit)
 			}
 			require.Eventually(t, func() bool { return work.running.Load() >= busy }, 5*time.Second, time.Millisecond)
 			// More than the limit would show up here: every goroutine is ready to run.
