@@ -86,6 +86,10 @@ func TestRegistrationRefusals(t *testing.T) {
 		"an address that is not http": {edit: func(r *RegisterRequest) { r.URL = "ftp://shop.example.com" }, code: CodeBadRequest, field: "url"},
 		"a short secret":              {edit: func(r *RegisterRequest) { r.SigningSecret = "short" }, code: CodeBadRequest, field: "signing_secret"},
 		"a long sdk name":             {edit: func(r *RegisterRequest) { r.SDKName = strings.Repeat("n", 65) }, code: CodeBadRequest, field: "sdk"},
+		"WFL-247 an unknown version gone policy": {
+			edit: func(r *RegisterRequest) { r.Workflows[0].VersionGone = "wait" },
+			code: CodeBadRequest, field: "workflows[0].version_gone_policy",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

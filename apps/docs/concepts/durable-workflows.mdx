@@ -6,7 +6,11 @@ icon: "code"
 
 A code-first workflow is a function in your code that runs steps. Strait calls the function, and the function saves each step to Strait as it ends. When the function is called again, for example after a crash, a sleep or a deploy, it gets the saved steps back and skips them. Only the steps that never ended run again.
 
-Your code stays on your infrastructure. Strait calls it at an HTTP endpoint that an SDK's `serve()` answers, or sends the call to a [private worker](/guides/private-workers) over its stream. A [pipeline](/concepts/pipelines) is a graph you declare to Strait. A code-first workflow is code you deploy yourself.
+Your code stays on your infrastructure. Strait calls it at an HTTP endpoint you register, or sends the call to a [private worker](/guides/private-workers) over its stream. A [pipeline](/concepts/pipelines) is a graph you declare to Strait. A code-first workflow is code you deploy yourself.
+
+<Note>
+No published Strait SDK runs code-first workflows yet. Strait's side is complete: the routes, the signed calls and the step journal. Until an SDK ships, the code that answers a call implements the [Workflow Protocol](/reference/workflow-protocol) itself. Names such as `step.run`, `step.patched` and `serve()` on these pages are the SDK shape that is planned, not a package you can install today.
+</Note>
 
 ## How a Run Moves
 
@@ -20,7 +24,7 @@ A run is a row of the run list with the kind `workflow`. It has the [run states]
 
 ## Saved Steps
 
-A step is named by its name, the branch it runs in, and a counter for a name that occurs more than once. The SDK computes this key, and the same step has the same key in every call of the run.
+A step is named by its name, the branch it runs in, and a counter for a name that occurs more than once. The code that answers the call computes this key, as the [protocol](/reference/workflow-protocol#the-journal) says, and the same step has the same key in every call of the run.
 
 | Saved state | What the function does when it reaches the step |
 |---|---|
@@ -32,7 +36,7 @@ A step is named by its name, the branch it runs in, and a counter for a name tha
 Rules that follow from this:
 
 - A step result must be JSON. A result over the inline limit of the call is uploaded first and saved as a reference. See [Workflow Limits](/reference/workflow-limits).
-- A step may run more than once: a call can crash after the work and before the save. Pass the step key to the systems you call as an idempotency key. An SDK gives it to you as `<idempotency key of the run>_<step key>`.
+- A step may run more than once: a call can crash after the work and before the save. Pass the step key to the systems you call as an idempotency key. It is `<idempotency key of the run>_<step key>`.
 - The first save of a step wins. A late save from a call that lost the run is refused with `claim_lost`, and the saved result stays.
 - A failed try with tries left is saved as `running`, and the next try waits for its retry delay. The tries of a step are counted on the step. Calls that fail and save nothing are counted on the run, up to its `max_attempts`, and then the run goes to the dead letter queue.
 

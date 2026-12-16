@@ -192,3 +192,64 @@ func TestRegistrationOfAnotherAddressNeedsSecretsWrite(t *testing.T) {
 	moved.MayChangeTargets = true
 	assert.True(t, w.register(t, moved).Workflows[0].Current)
 }
+
+func TestRegistrationSetsTheVersionGonePolicy(t *testing.T) {
+	t.Parallel()
+	w := newRegisterWorld(t)
+	ctx := context.Background()
+	policy := func(t *testing.T) domain.VersionGonePolicy {
+		t.Helper()
+		got, err := w.service.Get(ctx, w.scope, "", "order")
+		require.NoError(t, err)
+		return got.VersionGone
+	}
+
+	t.Run("WFL-247 a new workflow moves on unless the registration says hold", func(t *testing.T) {
+		first := w.register(t, registration("v1"))
+		assert.Equal(t, domain.VersionGoneMoveOn, first.Workflows[0].VersionGone)
+		assert.Equal(t, domain.VersionGoneMoveOn, policy(t))
+	})
+
+	t.Run("WFL-247 the policy changes under a known code version without a conflict or a new version", func(t *testing.T) {
+		held := w.register(t, registration("v1", domain.WorkflowDefinitionInput{Slug: "order", VersionGone: domain.VersionGoneHold}))
+		assert.Equal(t, "unchanged", held.Workflows[0].Status)
+		assert.Equal(t, domain.VersionGoneHold, held.Workflows[0].VersionGone)
+		assert.Equal(t, domain.VersionGoneHold, policy(t))
+		assert.Equal(t, 1, w.count(t, `SELECT count(*) FROM workflow_versions WHERE project_id = $1`, w.project))
+	})
+
+	t.Run("WFL-247 a registration that names no policy keeps the one the workflow has", func(t *testing.T) {
+		again := w.register(t, registration("v2"))
+		assert.Equal(t, "created", again.Workflows[0].Status)
+		assert.Equal(t, domain.VersionGoneHold, again.Workflows[0].VersionGone)
+		assert.Equal(t, domain.VersionGoneHold, policy(t))
+	})
+
+	t.Run("WFL-247 a run reads the policy the last registration set", func(t *testing.T) {
+		w.register(t, registration("v2", domain.WorkflowDefinitionInput{Slug: "order", VersionGone: domain.VersionGoneMoveOn}))
+		run, _, err := w.service.Trigger(ctx, w.scope, &TriggerRequest{Slug: "order"})
+		require.NoError(t, err)
+		call, err := w.queries.GetWorkflowCallRun(ctx, run.ID)
+		require.NoError(t, err)
+		assert.Equal(t, domain.VersionGoneMoveOn, call.VersionGone)
+	})
+
+	t.Run("WFL-249 the read names the workflow by id or slug and shows its current version", func(t *testing.T) {
+		bySlug, err := w.service.Get(ctx, w.scope, "", "order")
+		require.NoError(t, err)
+		byID, err := w.service.Get(ctx, w.scope, bySlug.ID, "")
+		require.NoError(t, err)
+		assert.Equal(t, bySlug.ID, byID.ID)
+		assert.Equal(t, "v2", byID.Current.CodeVersion)
+		assert.Equal(t, domain.ExecutionModeHTTP, byID.Current.Target.Mode)
+		assert.Equal(t, "https://shop.example.com/api/strait", byID.Current.Target.URL)
+		assert.True(t, byID.Enabled)
+
+		other, err := store.NewProjectScope(w.newProject(t))
+		require.NoError(t, err)
+		_, err = w.service.Get(ctx, other, bySlug.ID, "")
+		assert.Equal(t, CodeNotFound, registerRefusal(t, err).Code, "a workflow of another project is not found")
+		_, err = w.service.Get(ctx, w.scope, "", "missing")
+		assert.Equal(t, CodeNotFound, registerRefusal(t, err).Code)
+	})
+}

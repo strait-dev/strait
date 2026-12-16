@@ -9,6 +9,7 @@ Use this runbook when `StraitWorkflowRunsHeld` fires: a run has been held for mo
 ## Prerequisites
 
 - The code version the runs need, from the event or the run
+- The workflow's policy, from `GET /v1/workflows/{workflowID}`
 - A way to deploy that code version
 - An API key with `runs:write`
 
@@ -46,7 +47,7 @@ Expected result: no held runs are left.
 | Problem | What to do |
 |---|---|
 | A resumed run is held again | The deployed code does not answer for that version. Check the `code_version` it registers |
-| Runs are held after every deploy | Old instances stop before open runs end. Keep the old version up until its runs end, or use the `move_on` policy |
+| Runs are held after every deploy | Old instances stop before open runs end. Keep the old version up until its runs end, or register the workflow with `version_gone_policy: "move_on"` |
 
 ## Next
 

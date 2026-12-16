@@ -4,9 +4,9 @@ description: "The messages between Strait and the code of a code-first workflow:
 icon: "network-wired"
 ---
 
-This page is for an SDK author, or for reading a failed call in your logs. To write a workflow, start with [Code-first Workflows](/concepts/durable-workflows).
+This page is for the author of the code that answers workflow calls, or for reading a failed call in your logs. No published Strait SDK implements it yet, so today that code is your own. To write a workflow, start with [Code-first Workflows](/concepts/durable-workflows).
 
-The protocol is version `1.0`. "Client" is the code on your side: `serve()` behind an HTTP endpoint, or a [private worker](/guides/private-workers). The JSON schemas, test vectors and limits are in the Strait repository under `apps/strait/protocol/workflow/v1/`.
+The protocol is version `1.0`. "Client" is the code on your side: the HTTP handler at the address you register (called `serve()` in the planned SDKs), or a [private worker](/guides/private-workers). The JSON schemas, test vectors and limits are in the Strait repository under `apps/strait/protocol/workflow/v1/`.
 
 ## Transports
 
@@ -43,7 +43,7 @@ An HTTP call carries these headers:
 | `Strait-Deadline`, `Strait-Idempotency-Key` | Copies of body fields, for people and proxies |
 | `Traceparent` | The trace of the run |
 
-Before it runs any of your code, `serve()`:
+Before it runs any of your code, the client:
 
 1. Reads the raw body, at most 4 MiB, without parsing it.
 2. Checks the timestamp against its own clock: at most 300 seconds either way, or `stale_signature`.

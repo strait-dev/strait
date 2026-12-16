@@ -53,6 +53,9 @@ type RegisterWorkflowsWorkflow struct {
 	BudgetMS     int64           `json:"budget_ms,omitempty"`
 	TimeoutMS    int64           `json:"timeout_ms,omitempty"`
 	RunTimeoutMS int64           `json:"run_timeout_ms,omitempty"`
+	// VersionGonePolicy is a setting of the workflow, not part of its definition: changing it under a known code
+	// version is no conflict.
+	VersionGonePolicy string `json:"version_gone_policy,omitempty" enum:"move_on,hold" doc:"What a run does when the code of its version no longer answers: move_on pins it to the version that answers, hold pauses it until its version is back. Absent keeps the workflow's policy, which is move_on for a new workflow."`
 }
 
 // RegisterWorkflowsInput is a registration.
@@ -74,6 +77,8 @@ type RegisteredWorkflowResponse struct {
 	WorkflowID string `json:"workflow_id"`
 	Status     string `json:"status" enum:"created,unchanged"`
 	Current    bool   `json:"current"`
+	// VersionGonePolicy is the policy of the workflow after the registration.
+	VersionGonePolicy string `json:"version_gone_policy" enum:"move_on,hold" doc:"The policy of the workflow after the registration."`
 }
 
 // RegisterWorkflowsOutput is the answer of a registration.
@@ -98,10 +103,12 @@ func (s *Server) handleRegisterWorkflows(ctx context.Context, input *RegisterWor
 	if body.SDK != nil {
 		req.SDKName, req.SDKVersion = body.SDK.Name, body.SDK.Version
 	}
-	for i, w := range body.Workflows {
+	for i := range body.Workflows {
+		w := &body.Workflows[i]
 		req.Workflows[i] = domain.WorkflowDefinitionInput{
 			Slug: w.Slug, Name: w.Name, Description: w.Description, InputSchema: w.InputSchema, Retry: w.Retry,
 			BudgetMS: w.BudgetMS, TimeoutMS: w.TimeoutMS, RunTimeoutMS: w.RunTimeoutMS,
+			VersionGone: domain.VersionGonePolicy(w.VersionGonePolicy),
 		}
 	}
 	reply, err := s.workflows.Register(ctx, scope, req)
@@ -113,9 +120,85 @@ func (s *Server) handleRegisterWorkflows(ctx context.Context, input *RegisterWor
 		Workflows: make([]RegisteredWorkflowResponse, len(reply.Workflows)),
 	}
 	for i, w := range reply.Workflows {
-		out.Workflows[i] = RegisteredWorkflowResponse{Slug: w.Slug, WorkflowID: w.WorkflowID, Status: w.Status, Current: w.Current}
+		out.Workflows[i] = RegisteredWorkflowResponse{
+			Slug: w.Slug, WorkflowID: w.WorkflowID, Status: w.Status, Current: w.Current,
+			VersionGonePolicy: string(w.VersionGone),
+		}
 	}
 	return &RegisterWorkflowsOutput{Body: out}, nil
+}
+
+// GetWorkflowInput names a workflow by its id or its slug.
+type GetWorkflowInput struct {
+	WorkflowID string `path:"workflowID" doc:"The id of the workflow, or its slug in the environment of the key"`
+}
+
+// WorkflowVersionResponse is the code version new runs of a workflow start on. It carries no secret.
+type WorkflowVersionResponse struct {
+	ID          string    `json:"id"`
+	CodeVersion string    `json:"code_version"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Mode        string    `json:"mode" enum:"http,worker" doc:"http calls the registered url; worker sends the call to a worker of the queue"`
+	URL         string    `json:"url,omitempty"`
+	Queue       string    `json:"queue,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// WorkflowResponse is a code-first workflow and its settings.
+type WorkflowResponse struct {
+	ID                   string                   `json:"id"`
+	Slug                 string                   `json:"slug"`
+	EnvironmentID        string                   `json:"environment_id,omitempty"`
+	Enabled              bool                     `json:"enabled"`
+	VersionGonePolicy    string                   `json:"version_gone_policy" enum:"move_on,hold" doc:"What a run does when the code of its version no longer answers"`
+	MaxConcurrency       int                      `json:"max_concurrency,omitempty" doc:"0 or absent for no limit"`
+	MaxConcurrencyPerKey int                      `json:"max_concurrency_per_key,omitempty" doc:"0 or absent for no limit"`
+	ArchivedAt           *time.Time               `json:"archived_at,omitempty"`
+	CreatedAt            time.Time                `json:"created_at"`
+	UpdatedAt            time.Time                `json:"updated_at"`
+	CurrentVersion       *WorkflowVersionResponse `json:"current_version,omitempty" doc:"Absent only while the project is purged"`
+}
+
+// GetWorkflowOutput is the answer of a read.
+type GetWorkflowOutput struct {
+	Body *WorkflowResponse
+}
+
+func (s *Server) handleGetWorkflow(ctx context.Context, input *GetWorkflowInput) (*GetWorkflowOutput, error) {
+	if s.workflows == nil {
+		return nil, huma.Error503ServiceUnavailable("workflows are not available")
+	}
+	scope, err := requestTenantScope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var id, slug string
+	if _, err := uuid.Parse(input.WorkflowID); err == nil {
+		id = input.WorkflowID
+	} else {
+		slug = input.WorkflowID
+	}
+	w, err := s.workflows.Get(ctx, scope, id, slug)
+	if err != nil {
+		return nil, workflowAPIError(err)
+	}
+	return &GetWorkflowOutput{Body: workflowResponse(w)}, nil
+}
+
+func workflowResponse(w *domain.Workflow) *WorkflowResponse {
+	out := &WorkflowResponse{
+		ID: w.ID, Slug: w.Slug, EnvironmentID: w.EnvironmentID, Enabled: w.Enabled, VersionGonePolicy: string(w.VersionGone),
+		MaxConcurrency: w.MaxConcurrency, MaxConcurrencyPerKey: w.MaxConcurrencyPerKey, ArchivedAt: w.ArchivedAt,
+		CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt,
+	}
+	if v := &w.Current; v.ID != "" {
+		out.CurrentVersion = &WorkflowVersionResponse{
+			ID: v.ID, CodeVersion: v.CodeVersion, Name: v.Definition.Name, Description: v.Definition.Description,
+			Mode: string(v.Target.Mode), URL: v.Target.URL, Queue: v.Target.Queue, CreatedAt: v.CreatedAt,
+		}
+	}
+	return out
 }
 
 // TriggerWorkflowRequest is the body of a trigger.
@@ -260,6 +343,12 @@ func registerWorkflowOps(api huma.API, s *Server) {
 		Summary: "Register workflows", Description: "Registers the code-first workflows of one build (its code_version) and the endpoint that runs them. A new code version becomes current; a known one with the same definition changes nothing, and with another definition answers 409 code_version_conflict. Changing the address or the secret of an endpoint or workflow that exists also needs secrets:write.",
 		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500, 503},
 	}, s.handleRegisterWorkflows)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-workflow", Method: http.MethodGet, Path: "/v1/workflows/{workflowID}",
+		Summary: "Get a workflow", Description: "Returns a code-first workflow, named by its id or its slug, with its settings and the code version new runs start on. Needs workflows:read.",
+		Tags: []string{tagWorkflows}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500, 503},
+	}, s.handleGetWorkflow)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "trigger-workflow", Method: http.MethodPost, Path: "/v1/workflows/{workflowID}/trigger",

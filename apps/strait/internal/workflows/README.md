@@ -19,7 +19,11 @@ Registration and trigger:
   with another definition is `CodeCodeVersionConflict`. An old version becomes current again only with
   `Activate`. A new endpoint with no secret gets one, returned once in `RegisterReply.SigningSecret`. Changing the
   address or the secret of an endpoint or workflow that exists needs `MayChangeTargets`, which the API sets from
-  the secrets:write permission.
+  the secrets:write permission. A workflow may name its `VersionGone` policy (`move_on` or `hold`); one that names
+  none keeps the workflow's. The policy is a setting of the workflow, not part of the definition or its hash, so
+  changing it under a known code version is no conflict. Each reply entry names the policy after the registration.
+- `Get(ctx, scope, workflowID, slug)` returns one workflow with its settings and current version, by id or slug as
+  a trigger names it, or `CodeNotFound`. It carries no secret.
 - `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated
   idempotency key within 24 hours returns the first run with fresh false. The payload is checked against the input
   schema of the version. `TriggerRequest.Admit` holds the project's limits first in the transaction that creates

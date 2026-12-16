@@ -28,10 +28,10 @@ Expected result: one or two outcomes that grew.
 | `error` | Strait failed to save, usually the database | See [Database Saturation](/operations/database-saturation) and [Database Pool Full](/operations/database-pool-full) |
 | `code_changed` | A deploy changed steps under open runs | See [Workflow Code Changed](/operations/workflow-code-changed) |
 | `too_many_steps` | Runs reach the step limit of the project | Check the workflow for a loop that never ends. See [Workflow Limits](/reference/workflow-limits) |
-| `bad_request`, `too_large` | The SDK sends saves Strait does not take | Check the SDK version against the [Workflow Protocol](/reference/workflow-protocol) |
+| `bad_request`, `too_large` | The client sends saves Strait does not take | Check the client against the [Workflow Protocol](/reference/workflow-protocol) |
 | `unsupported_step_type` | The code uses a step this Strait does not have, such as an invoke of a pipeline | Change the code, or upgrade Strait |
 | `value_missing` | A large value was not uploaded, or object storage lost it | Check object storage |
-| `rate_limited` | The project sends too many saves | The SDK sends them again. Lower the parallel branches of the workflow |
+| `rate_limited` | The project sends too many saves | The client sends them again. Lower the parallel branches of the workflow |
 | `authentication_required`, `forbidden`, `not_found` | Saves with a run token that is wrong or expired | Check proxies that change the `X-Run-Token` header, and the clock of the host |
 
 Expected result: the share of refused saves falls below 1 percent.

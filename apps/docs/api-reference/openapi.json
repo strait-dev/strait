@@ -7423,6 +7423,14 @@
           "timeout_ms": {
             "format": "int64",
             "type": "integer"
+          },
+          "version_gone_policy": {
+            "description": "What a run does when the code of its version no longer answers: move_on pins it to the version that answers, hold pauses it until its version is back. Absent keeps the workflow's policy, which is move_on for a new workflow.",
+            "enum": [
+              "move_on",
+              "hold"
+            ],
+            "type": "string"
           }
         },
         "required": [
@@ -7446,6 +7454,14 @@
             ],
             "type": "string"
           },
+          "version_gone_policy": {
+            "description": "The policy of the workflow after the registration.",
+            "enum": [
+              "move_on",
+              "hold"
+            ],
+            "type": "string"
+          },
           "workflow_id": {
             "type": "string"
           }
@@ -7454,7 +7470,8 @@
           "slug",
           "workflow_id",
           "status",
-          "current"
+          "current",
+          "version_gone_policy"
         ],
         "type": "object"
       },
@@ -11340,6 +11357,75 @@
         ],
         "type": "object"
       },
+      "WorkflowResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/WorkflowResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "archived_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "current_version": {
+            "$ref": "#/components/schemas/WorkflowVersionResponse",
+            "description": "Absent only while the project is purged"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "environment_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "max_concurrency": {
+            "description": "0 or absent for no limit",
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_concurrency_per_key": {
+            "description": "0 or absent for no limit",
+            "format": "int64",
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "version_gone_policy": {
+            "description": "What a run does when the code of its version no longer answers",
+            "enum": [
+              "move_on",
+              "hold"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "enabled",
+          "version_gone_policy",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "WorkflowRunControlBody": {
         "additionalProperties": false,
         "properties": {
@@ -11543,6 +11629,49 @@
         },
         "required": [
           "steps"
+        ],
+        "type": "object"
+      },
+      "WorkflowVersionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code_version": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "mode": {
+            "description": "http calls the registered url; worker sends the call to a worker of the queue",
+            "enum": [
+              "http",
+              "worker"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "queue": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code_version",
+          "name",
+          "mode",
+          "created_at"
         ],
         "type": "object"
       }
@@ -46205,6 +46334,115 @@
         "summary": "Replay a dead letter of a workflow run",
         "tags": [
           "Runs"
+        ]
+      }
+    },
+    "/v1/workflows/{workflowID}": {
+      "get": {
+        "description": "Returns a code-first workflow, named by its id or its slug, with its settings and the code version new runs start on. Needs workflows:read.",
+        "operationId": "get-workflow",
+        "parameters": [
+          {
+            "description": "The id of the workflow, or its slug in the environment of the key",
+            "in": "path",
+            "name": "workflowID",
+            "required": true,
+            "schema": {
+              "description": "The id of the workflow, or its slug in the environment of the key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get a workflow",
+        "tags": [
+          "Workflows"
         ]
       }
     },
