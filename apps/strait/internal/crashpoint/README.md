@@ -36,6 +36,7 @@ kill a process there.
 | `QueueBeforeEnqueueExisting` | `queue.before_enqueue_existing` | a run already moved back to `queued` (worker requeue, worker disconnect recovery, replay), ready event not sent |
 | `WorkerBeforeCompletionBatch` | `worker.before_completion_batch` | two or more finished runs gathered into one batch, statement not sent |
 | `WorkerAfterCompletionBatch` | `worker.after_completion_batch` | that batch committed, no caller answered |
+| `WorkerBeforeHandoffBatch` | `worker.before_handoff_batch` | a handoff worker took two or more finished runs, none handed on to its pipeline |
 | `SchedulerBeforeStaleMoves` | `scheduler.before_stale_moves` | the reaper decided where its stale runs go, statement not sent |
 | `SchedulerAfterStaleMoves` | `scheduler.after_stale_moves` | stale runs moved and the dead-letter queue trimmed; pipeline callbacks not done |
 | `PipelineAfterEventsReceived` | `pipeline.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |

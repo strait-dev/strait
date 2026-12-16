@@ -6,6 +6,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/telemetry"
 )
@@ -101,6 +102,9 @@ func (e *Executor) notifyPipelineCallback(ctx context.Context, run *domain.JobRu
 // time. A panic of the batch hands each run on alone, so that one run does not
 // lose the others: a step the batch recorded already is left as it is.
 func (e *Executor) handOff(ctx context.Context, runs []*domain.JobRun) {
+	if len(runs) > 1 {
+		crashpoint.Hit(crashpoint.WorkerBeforeHandoffBatch)
+	}
 	if batch, ok := e.pipelineCallback.(pipelineBatchCallback); ok && len(runs) > 1 {
 		panicked := telemetry.RunRecovered("pipeline handoff batch", func() {
 			batchCtx, cancel := context.WithTimeout(ctx, pipelineCallbackTimeout)
