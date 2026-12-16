@@ -36,9 +36,9 @@ func (j refJournal) ReadWorkflowJournal(context.Context, store.ProjectScope, str
 	return store.JournalPage{Rows: j.rows, Total: len(j.rows)}, nil
 }
 
-// A save cannot write a reference today (checkStep answers value_missing for result_ref), so the rows of this test
-// are what the journal holds for a value kept in object storage: the reference in result_ref and no result. A
-// wait whose child ended with an output in object storage writes such a row (childResult).
+// The rows of this test are what the journal holds for a value kept in object storage: the reference in result_ref
+// and no result. A save of a large step result and a wait whose child ended with an output in object storage both
+// write such a row.
 func TestReplayOfAResultInObjectStorage_WFL051(t *testing.T) {
 	t.Parallel()
 	ref := domain.ValueRef{Key: "s3://values/run/charge", Size: 300 << 10, SHA256: "ab12"}

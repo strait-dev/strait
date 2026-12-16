@@ -130,7 +130,7 @@ func TestLargeTriggerIntegration(t *testing.T) {
 		return a.withKey(key, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", body, headers...)
 	}
 
-	t.Run("RUNS-006 WFL-006 the run keeps the reference and gives the payload back", func(t *testing.T) {
+	t.Run("RUNS-006 the run keeps the reference and gives the payload back", func(t *testing.T) {
 		job := a.job(t, nil)
 		run := answered[triggerAnswer](t, trigger(job, body), http.StatusCreated)
 
