@@ -276,7 +276,8 @@ func redactString(v string, found *map[string]struct{}) (string, bool) {
 //nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
 func redactObject(v map[string]any, found *map[string]struct{}) (any, bool) {
 	keys := slices.Sorted(maps.Keys(v))
-	redactedKeys, reserved, keyChanged := redactObjectKeys(keys, found)
+	reserved := make(map[string]struct{}, len(keys))
+	redactedKeys, keyChanged := redactObjectKeys(keys, found, reserved)
 
 	var out map[string]any
 	if keyChanged {
@@ -309,13 +310,13 @@ func redactObject(v map[string]any, found *map[string]struct{}) (any, bool) {
 	return out, true
 }
 
-// redactObjectKeys redacts map keys and reserves the names that need no change,
+// redactObjectKeys redacts map keys and adds to reserved the names that need no change,
 // so a redacted key never overwrites one that was already safe.
 //
 //nolint:gocritic // found is allocated lazily by redactString.
-func redactObjectKeys(keys []string, found *map[string]struct{}) (redactedKeys map[string]string, reserved map[string]struct{}, keyChanged bool) {
-	redactedKeys = make(map[string]string, len(keys))
-	reserved = make(map[string]struct{}, len(keys))
+func redactObjectKeys(keys []string, found *map[string]struct{}, reserved map[string]struct{}) (map[string]string, bool) {
+	redactedKeys := make(map[string]string, len(keys))
+	keyChanged := false
 	for _, key := range keys {
 		rk, changed := redactString(key, found)
 		redactedKeys[key] = rk
@@ -325,7 +326,7 @@ func redactObjectKeys(keys []string, found *map[string]struct{}) (redactedKeys m
 		}
 		reserved[key] = struct{}{}
 	}
-	return redactedKeys, reserved, keyChanged
+	return redactedKeys, keyChanged
 }
 
 func collisionFreeKey(base string, reserved map[string]struct{}) string {
