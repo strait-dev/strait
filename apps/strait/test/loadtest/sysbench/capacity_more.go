@@ -161,12 +161,21 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 		return s, err
 	}
 	sent := time.Now()
+	reached := 0
 	resolved, sends, sendErr := sendUntilResolved(parked, func() (int, error) {
+		// A send stores events for the first 1,000 keys whose waits are open, and the waits close after the
+		// answer. The next send waits until they did, or it would reach the same keys again.
+		if err := c.waitOpenWaits(ctx, key, parked-reached); err != nil {
+			return 0, err
+		}
 		var answer struct {
-			Resolved int `json:"resolved"`
+			Resolved int `json:"resolved"` // the answer before the send stored events
+			Sent     int `json:"sent"`
 		}
 		_, err := e.client.do(ctx, http.MethodPost, "/v1/events/prefix/"+key+"/send", project, map[string]any{"payload": map[string]any{"go": true}}, &answer)
-		return answer.Resolved, err
+		n := max(answer.Resolved, answer.Sent)
+		reached += n
+		return n, err
 	})
 	s.val("send_ms", millis(time.Since(sent)))
 	s.val("sends", float64(sends))
@@ -197,6 +206,27 @@ func (c *cell) resumeBatch(ctx context.Context, project, jobID string, round, n 
 	s.val("never_resumed", float64(len(runs)-len(resume)))
 	s.Cost = end(s.Units)
 	return s, nil
+}
+
+// waitOpenWaits waits, for up to a minute, until at most left waits on keys with the prefix are open.
+func (c *cell) waitOpenWaits(ctx context.Context, prefix string, left int) error {
+	deadline := time.Now().Add(time.Minute)
+	for {
+		var open int
+		if err := c.query(ctx, func(conn *pgx.Conn) error {
+			return conn.QueryRow(ctx, statementMarker+` SELECT count(*)::int FROM run_waits WHERE event_key LIKE $1 AND status = 'waiting'`, prefix+"%").Scan(&open)
+		}); err != nil {
+			return err
+		}
+		if open <= left || !time.Now().Before(deadline) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // sendUntilResolved sends an event until want waits are resolved. One request
