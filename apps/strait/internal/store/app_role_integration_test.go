@@ -199,6 +199,19 @@ func TestGrantedAppRole(t *testing.T) {
 		return release
 	}
 
+	t.Run("WFL-245 a reader of another day does not stop the drop of an empty day", func(t *testing.T) {
+		d := time.Date(2002, 1, 1, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 0))
+		require.True(t, exists(t, journalDay(d)))
+		// A long read of today's day, which the drop of a day of 2002 has no need to wait for.
+		release := holdParent(t, journalDay(time.Now().UTC()))
+		defer release()
+
+		_, err := q.DropEmptyWorkflowJournalPartitions(ctx, system, d.AddDate(0, 0, 1))
+		require.NoError(t, err)
+		assert.False(t, exists(t, journalDay(d)), "the empty day is dropped while another day is read")
+	})
+
 	t.Run("WFL-252 a held journal lock makes the day wait in time and saves go on", func(t *testing.T) {
 		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(3, 0, 0)
 		release := holdParent(t, "workflow_run_steps")

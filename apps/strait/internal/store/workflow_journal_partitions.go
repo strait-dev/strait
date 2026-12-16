@@ -42,9 +42,12 @@ var journalDays = dayPartitions{
 // that hold no row, and returns how many it dropped.
 //
 // A drop locks the parent, so it takes the parent first and the day after it, in the order a save takes them: a
-// lock on the day alone would wait for a save that holds the parent, while the save waits for the day. The parent
-// lock is waited for at most journalDropLockWait, so saves stall no longer than that; a day that cannot be locked
-// in time is left for the next pass. A full day is skipped before any lock.
+// lock on the day alone would wait for a save that holds the parent, while the save waits for the day. It locks the
+// parent alone (LOCK TABLE ONLY): LOCK TABLE of a partitioned table also locks every partition, so the drop of one
+// day would wait for a reader of any other. DROP TABLE of a partition needs ACCESS EXCLUSIVE on the parent, and
+// DETACH PARTITION CONCURRENTLY cannot run in the transaction that checks the day is empty, so saves still wait for
+// the drop. The locks are waited for at most journalDropLockWait, so saves stall no longer than that; a day that
+// cannot be locked in time is left for the next pass. A full day is skipped before any lock.
 func (q *Queries) DropEmptyWorkflowJournalPartitions(ctx context.Context, system SystemScope, endedBefore time.Time) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DropEmptyWorkflowJournalPartitions")
 	defer span.End()
@@ -93,7 +96,7 @@ func (q *Queries) dropEmptyJournalDay(ctx context.Context, name, table string) (
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
 		if _, err := tx.db.Exec(ctx,
-			"LOCK TABLE public.workflow_run_steps, "+table+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+			"LOCK TABLE ONLY public.workflow_run_steps, "+table+" IN ACCESS EXCLUSIVE MODE"); err != nil {
 			return fmt.Errorf("lock journal partition: %w", err)
 		}
 		var full bool
