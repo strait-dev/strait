@@ -86,8 +86,9 @@ func (s *Service) Trigger(ctx context.Context, scope store.TenantScope, req *Tri
 // Trigger would refuse anyway: a bad request, a workflow the scope does not reach or that takes no run, and an input
 // its current version does not accept. It returns the id of the run to store the input for, or, when the idempotency
 // key of the trigger already answers with a run, that run and no id: Trigger would return it and store nothing, so
-// the input is not uploaded. The trigger itself checks all of it again, in its transaction.
-func (s *Service) PrepareLargeTrigger(ctx context.Context, scope store.TenantScope, req *TriggerRequest) (runID string, earlier *domain.WorkflowRun, err error) {
+// the input is not uploaded. The trigger itself checks all of it again, in its transaction. A positive lookup bounds
+// the read of the workflow only, not the checks of the input before it, which are work on a document of up to 10 MB.
+func (s *Service) PrepareLargeTrigger(ctx context.Context, scope store.TenantScope, req *TriggerRequest, lookup time.Duration) (runID string, earlier *domain.WorkflowRun, err error) {
 	payload, err := checkLargePayload(req.Payload)
 	if err != nil {
 		return "", nil, err
@@ -97,7 +98,12 @@ func (s *Service) PrepareLargeTrigger(ctx context.Context, scope store.TenantSco
 	if err := checkTrigger(&check); err != nil {
 		return "", nil, err
 	}
-	target, err := s.store.WorkflowTriggerTarget(ctx, scope, req.WorkflowID, req.Slug, req.IdempotencyKey)
+	lookupCtx, cancel := ctx, context.CancelFunc(func() {})
+	if lookup > 0 {
+		lookupCtx, cancel = context.WithTimeout(ctx, lookup)
+	}
+	target, err := s.store.WorkflowTriggerTarget(lookupCtx, scope, req.WorkflowID, req.Slug, req.IdempotencyKey)
+	cancel()
 	if err != nil {
 		return "", nil, triggerError(err)
 	}

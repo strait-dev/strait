@@ -166,17 +166,19 @@ func (s *Server) storeLargeWorkflowInput(ctx context.Context, r *http.Request, r
 // check only spares the upload.
 func (s *Server) checkLargeWorkflowTrigger(ctx context.Context, scope store.TenantScope, trigger *workflows.TriggerRequest) (string, *domain.WorkflowRun, error) {
 	projectID := projectIDFromContext(ctx)
-	checkCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectID), databaseAdmissionOperationTimeout)
-	defer cancel()
-	runID, earlier, err := s.workflows.PrepareLargeTrigger(checkCtx, scope, trigger)
+	scoped := store.ProjectScopedContext(ctx, projectID)
+	// Each database step gets the admission deadline of its own; the checks of the input between them do not spend it.
+	runID, earlier, err := s.workflows.PrepareLargeTrigger(scoped, scope, trigger, databaseAdmissionOperationTimeout)
 	if err != nil {
 		return "", nil, workflowAPIError(err)
 	}
 	if earlier != nil {
 		return "", earlier, nil
 	}
+	admitCtx, cancelAdmit := context.WithTimeout(scoped, databaseAdmissionOperationTimeout)
+	defer cancelAdmit()
 	admit := s.admitWorkflowRun(trigger.Priority)
-	err = s.inSavepoint(checkCtx, nil, func(ctx context.Context, tx store.DBTX) error {
+	err = s.inSavepoint(admitCtx, nil, func(ctx context.Context, tx store.DBTX) error {
 		return admit(ctx, tx, projectID)
 	})
 	if err != nil {
