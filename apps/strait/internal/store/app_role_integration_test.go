@@ -3,9 +3,11 @@
 package store_test
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -180,6 +182,65 @@ func TestGrantedAppRole(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, dropped)
 		assert.False(t, exists(t, journalDay(d.AddDate(0, 0, 1))), "the day goes once its last row is deleted")
+	})
+
+	// A day is made under an ACCESS EXCLUSIVE lock of the parent, and every save queues behind a lock that is waited
+	// for: the make must give up in time when a long transaction holds the parent, or the saves wait as long as it.
+	holdParent := func(t *testing.T, table string) func() {
+		t.Helper()
+		tx, err := ownerPool.Begin(ctx)
+		require.NoError(t, err)
+		// Released at the end of the test too, so a failed check leaves no lock that holds every later one.
+		var once sync.Once
+		release := func() { once.Do(func() { assert.NoError(t, tx.Rollback(context.WithoutCancel(ctx))) }) }
+		t.Cleanup(release)
+		_, err = tx.Exec(ctx, "LOCK TABLE "+table+" IN ACCESS SHARE MODE")
+		require.NoError(t, err)
+		return release
+	}
+
+	t.Run("WFL-252 a held journal lock makes the day wait in time and saves go on", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(3, 0, 0)
+		release := holdParent(t, "workflow_run_steps")
+
+		ensureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		started := time.Now()
+		ensured := make(chan error, 1)
+		go func() { ensured <- q.EnsureWorkflowJournalPartitions(ensureCtx, system, d, 0) }()
+
+		// A save that comes while the make waits for the lock queues behind it no longer than the make waits.
+		time.Sleep(200 * time.Millisecond)
+		saveCtx, cancelSave := context.WithTimeout(ctx, 5*time.Second)
+		defer cancelSave()
+		_, err := platformPool.Exec(saveCtx, journalRowSQL,
+			domain.RetentionCutoffID(time.Now().UTC().Add(time.Minute)).String(), uuid.NewString())
+		require.NoError(t, err, "a save is not held behind the make")
+
+		require.NoError(t, <-ensured, "a lock not had in time is no error")
+		assert.Less(t, time.Since(started), 10*time.Second, "the make gives up on the lock in time")
+		assert.False(t, exists(t, journalDay(d)), "the day is left for the next pass")
+
+		release()
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 0))
+		assert.True(t, exists(t, journalDay(d)), "the next pass makes the day")
+	})
+
+	t.Run("WFL-252 a held outbox lock makes the day wait in time", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(3, 1, 0)
+		name := "event_outbox_p" + d.Format("20060102")
+		release := holdParent(t, "event_outbox")
+
+		ensureCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		started := time.Now()
+		require.NoError(t, q.EnsureOutboxPartitions(ensureCtx, system, d, 0))
+		assert.Less(t, time.Since(started), 10*time.Second, "the make gives up on the lock in time")
+		assert.False(t, exists(t, name), "the day is left for the next pass")
+
+		release()
+		require.NoError(t, q.EnsureOutboxPartitions(ctx, system, d, 0))
+		assert.True(t, exists(t, name), "the next pass makes the day")
 	})
 
 	t.Run("it rebuilds the indexes maintenance names", func(t *testing.T) {

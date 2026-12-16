@@ -581,6 +581,11 @@ var outboxDays = dayPartitions{
 
 // ensureDayPartitions creates the day partitions of t from the day of from through days more. A day whose rows
 // already sit in the default partition is skipped: PostgreSQL cannot attach a partition over them.
+//
+// CREATE TABLE ... PARTITION OF takes an ACCESS EXCLUSIVE lock on the parent, and every write to the table queues
+// behind a lock that is waited for. The create waits at most partitionCreateLockWait, so writes stall no longer
+// than that behind it; a day whose lock is not had in time is left for the next pass, which runs well before the
+// day is needed.
 func (q *Queries) ensureDayPartitions(ctx context.Context, t dayPartitions, from time.Time, days int) error {
 	for i := range days + 1 {
 		day := outboxDay(from).AddDate(0, 0, i)
@@ -602,12 +607,32 @@ func (q *Queries) ensureDayPartitions(ctx context.Context, t dayPartitions, from
 		if blocked {
 			continue
 		}
-		if _, err := q.db.Exec(ctx, t.addDay, day.Format(time.DateOnly), lower, upper); err != nil {
+		if err := q.addDayPartition(ctx, t, day, lower, upper); err != nil {
 			return fmt.Errorf("create %s partition %s: %w", t.what, name, err)
 		}
 	}
 	return nil
 }
+
+// addDayPartition creates one day partition of t, waiting at most partitionCreateLockWait for the lock of the
+// parent. A lock not had in time is not an error: the day is left for the next pass.
+func (q *Queries) addDayPartition(ctx context.Context, t dayPartitions, day time.Time, lower, upper string) error {
+	err := q.withTx(ctx, func(tx *Queries) error {
+		if _, err := tx.db.Exec(ctx, "SET LOCAL lock_timeout = '"+partitionCreateLockWait+"'"); err != nil {
+			return fmt.Errorf("set lock timeout: %w", err)
+		}
+		_, err := tx.db.Exec(ctx, t.addDay, day.Format(time.DateOnly), lower, upper)
+		return err
+	})
+	if isLockTimeout(err) {
+		return nil
+	}
+	return err
+}
+
+// partitionCreateLockWait is the longest a partition create waits for the lock of its parent; writes to the parent
+// wait behind it that long.
+const partitionCreateLockWait = "1s"
 
 // outboxKeeps matches a row that must not be removed yet: one still to publish or
 // export, or one given up on after the cutoff.
