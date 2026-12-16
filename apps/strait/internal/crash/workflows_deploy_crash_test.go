@@ -150,6 +150,7 @@ func TestWorkflowManyWaitingRuns(t *testing.T) {
 	for i := range keys {
 		keys[i] = i
 	}
+	triggeredAt := time.Now()
 	runs, err := tick.Map(ctx, 16, "trigger", keys, func(ctx context.Context, i int) (string, error) {
 		return w.app.Trigger(ctx, "nap", fmt.Sprintf("waiting-%d", i), nil)
 	})
@@ -166,6 +167,9 @@ func TestWorkflowManyWaitingRuns(t *testing.T) {
 
 	// A kill while they wait loses nothing: the waits are rows and timers.
 	require.NoError(t, engines[0].Restart(ctx))
+	// The bound of waitCompleted counts from a nap's end, not from when the last run fell asleep: with many runs
+	// the triggers take minutes and no nap ends before the first one's.
+	require.NoError(t, sleepCtx(ctx, time.Until(triggeredAt.Add(nap))))
 	for _, run := range runs {
 		waitCompleted(t, ctx, s, run)
 	}
