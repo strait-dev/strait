@@ -804,8 +804,7 @@ func (s *Server) routes() chi.Router {
 	})
 
 	r.Route("/sdk/v1", func(r chi.Router) {
-		r.Use(requireJSONAccept)
-		r.Use(requireJSONContentType)
+		r.Use(requireSDKJSON)
 		r.Use(requestTimeoutMiddleware(requestTimeout))
 		s.mountWorkflowStepRoutes(r)
 		r.Route("/runs/{runID}", func(r chi.Router) {

@@ -154,3 +154,35 @@ func BenchmarkRequireJSONContentType(b *testing.B) {
 		})
 	}
 }
+
+// The SDK plane takes and answers JSON, but for the values of a run, whose upload and read carry the value's own
+// bytes: the JSON gate must leave those two routes to their handler and still refuse every other route.
+func TestSDKJSONGateLeavesRunValuesAlone(t *testing.T) {
+	t.Parallel()
+	const run = "/sdk/v1/runs/0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59"
+	reached := false
+	handler := requireSDKJSON(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	serve := func(method, path, contentType, accept string) int {
+		reached = false
+		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader("raw"))
+		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("Accept", accept)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	assert.Equal(t, http.StatusNoContent, serve(http.MethodPost, run+"/values", "application/octet-stream", "application/json"))
+	assert.True(t, reached)
+	assert.Equal(t, http.StatusNoContent, serve(http.MethodGet, run+"/values/val_1", "", "application/octet-stream"))
+	assert.True(t, reached)
+
+	assert.Equal(t, http.StatusUnsupportedMediaType, serve(http.MethodPost, run+"/log", "application/octet-stream", "application/json"))
+	assert.Equal(t, http.StatusUnsupportedMediaType, serve(http.MethodPost, run+"/values/val_1", "application/octet-stream", "application/json"))
+	assert.Equal(t, http.StatusNotAcceptable, serve(http.MethodGet, run+"/payload", "", "application/octet-stream"))
+	assert.Equal(t, http.StatusUnsupportedMediaType, serve(http.MethodPost, run+"/steps", "application/octet-stream", "application/json"))
+	assert.False(t, reached)
+}

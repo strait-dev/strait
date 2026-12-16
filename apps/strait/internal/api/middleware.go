@@ -137,6 +137,41 @@ func requireJSONContentType(next http.Handler) http.Handler {
 	})
 }
 
+// requireSDKJSON is requireJSONAccept and requireJSONContentType on the SDK plane, but for the values of a run:
+// an upload sends the value's own bytes and a read answers them, both as application/octet-stream.
+func requireSDKJSON(next http.Handler) http.Handler {
+	gated := requireJSONAccept(requireJSONContentType(next))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isSDKValueRoute(r.Method, r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		gated.ServeHTTP(w, r)
+	})
+}
+
+// isSDKValueRoute reports whether method and path are POST /sdk/v1/runs/{runID}/values or
+// GET /sdk/v1/runs/{runID}/values/{valueID}.
+func isSDKValueRoute(method, path string) bool {
+	rest, ok := strings.CutPrefix(path, "/sdk/v1/runs/")
+	if !ok {
+		return false
+	}
+	runID, tail, ok := strings.Cut(rest, "/")
+	if !ok || runID == "" {
+		return false
+	}
+	switch method {
+	case http.MethodPost:
+		return tail == "values"
+	case http.MethodGet:
+		valueID, ok := strings.CutPrefix(tail, "values/")
+		return ok && valueID != "" && !strings.Contains(valueID, "/")
+	default:
+		return false
+	}
+}
+
 // lacksJSONContentType reports whether a mutation names another content type, or
 // sends a body and names none.
 func lacksJSONContentType(r *http.Request) bool {

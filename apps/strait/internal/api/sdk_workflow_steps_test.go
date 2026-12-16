@@ -43,6 +43,8 @@ const testWorkflowRun = "0190f4d4-7c2a-7b7e-9a4e-6f1d2c3b4a59"
 func stepRequest(t *testing.T, srv *Server, method string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), method, "/sdk/v1/runs/"+testWorkflowRun+"/steps", strings.NewReader(`{}`))
+	// The SDK plane takes JSON only, as the workflow client sends it.
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	return rec
