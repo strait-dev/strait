@@ -27,7 +27,13 @@ const handoffBatchBound = 2 * time.Minute
 // TestPipelineKilledBeforeHandoffBatch kills the engine after a handoff worker took a batch
 // of finished first steps from its queue and before it handed any on. Each job run's end
 // committed with a step_advance timer for its step, so the timers start every second step,
-// once, and no customer call repeats.
+// once, and no call of a second step repeats.
+//
+// The kill ends the whole process, not only the handoff worker. The first steps are still
+// ending when it fires, so a first step whose call was answered and whose end had not
+// committed is called again by its lease retry, with the same key and one effect: the
+// at-least-once contract of DUR-029 and DUR-030. Only that repeat is allowed, and only for a
+// first step.
 func TestPipelineKilledBeforeHandoffBatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
@@ -73,6 +79,36 @@ func TestPipelineKilledBeforeHandoffBatch(t *testing.T) {
 		assert.Equal(t, handoffBatchRuns, rep.Finished)
 		assert.Empty(t, rep.NotCompleted)
 		assert.Empty(t, rep.RepeatedStepStarts, "no step starts twice")
-		assert.Empty(t, rep.Jobs.RepeatedCallKeys, "no customer call repeats")
+		t.Logf("calls repeated by a lease retry after the kill: %v", rep.Jobs.RepeatedCallKeys)
+		for key := range rep.Jobs.RepeatedCallKeys {
+			got := repeatedCall(ctx, t, s, key)
+			assert.Equal(t, ChainStepRef(0), got.step,
+				"job run %s: a call of a step the handoff or its timer started repeated", key)
+			assert.False(t, got.firstSucceeded,
+				"job run %s: called again after its first attempt was saved as succeeded", key)
+			assert.Equal(t, 1, got.succeeded, "job run %s: attempts saved as succeeded", key)
+			assert.Equal(t, 1, s.Endpoint.Effects()[key], "job run %s: effects at the endpoint", key)
+		}
 	})
+}
+
+// repeatedRun is what the database says about a job run whose call repeated.
+type repeatedRun struct {
+	step           string
+	succeeded      int
+	firstSucceeded bool
+}
+
+// repeatedCall reads the step of a job run, how many of its attempts were saved as succeeded,
+// and whether its first attempt was.
+func repeatedCall(ctx context.Context, t *testing.T, s *Stack, runID string) repeatedRun {
+	t.Helper()
+	var got repeatedRun
+	require.NoError(t, s.DB.QueryRow(ctx, `
+		SELECT coalesce((SELECT step_ref FROM pipeline_step_runs WHERE job_run_id = $1 LIMIT 1), ''),
+		       (SELECT count(*) FROM run_attempts WHERE run_id = $1 AND outcome = 'succeeded'),
+		       EXISTS (SELECT 1 FROM run_attempts
+		               WHERE run_id = $1 AND attempt_number = 1 AND outcome = 'succeeded')`,
+		runID).Scan(&got.step, &got.succeeded, &got.firstSucceeded))
+	return got
 }
