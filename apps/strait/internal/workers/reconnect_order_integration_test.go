@@ -134,8 +134,8 @@ func TestLateEndOfAStream(t *testing.T) {
 
 		second.requireStaysConnected(twoFlushes)
 		assert.Equal(t, workerRowState{GatewayID: "g1", Status: "active", Leased: true, Slots: 3, Jobs: []string{}}, r.workerRow("w1"))
-		assert.Equal(t, "assigned", r.tasks(sent[0].GetRunId())[0].Status, "the worker reported that it goes on with it")
-		assert.Equal(t, "failed", r.tasks(sent[1].GetRunId())[0].Status, "the worker did not report it")
+		assert.Equal(t, "assigned", r.tasks(sent[0].GetIdempotencyKey())[0].Status, "the worker reported that it goes on with it")
+		assert.Equal(t, "failed", r.tasks(sent[1].GetIdempotencyKey())[0].Status, "the worker did not report it")
 		second.answer(call)
 		got := awaitOutcome(t, out)
 		require.NoError(t, got.err)
