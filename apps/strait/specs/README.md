@@ -15,6 +15,7 @@ which function or statement each action stands for.
 | [projectturns](projectturns/README.md) | claims of the route every project shares: a batch held by one project's backlog, the look ahead for the runs of the others, and the turns they take |
 | [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
 | [parkorder](parkorder/README.md) | park locks taken by transactions that free slots of several jobs, one statement at a time |
+| [handoffbatch](handoffbatch/README.md) | finished job runs handed on to their pipelines in batches: the bounded queue, its workers, a batch that fails, the step_advance timer and kills |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
 | [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch, single moves, the end of an awaited child and the spawn counter, and the same with pipeline runs in `runs` |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |

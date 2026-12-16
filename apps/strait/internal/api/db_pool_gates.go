@@ -103,6 +103,19 @@ func (g *poolGates) of(r *http.Request) *poolGate {
 	}
 }
 
+// isWorkflowStepSave reports whether r saves steps of a workflow call: POST /sdk/v1/runs/{runID}/steps.
+func isWorkflowStepSave(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	run, ok := strings.CutPrefix(r.URL.Path, "/sdk/v1/runs/")
+	if !ok {
+		return false
+	}
+	run, ok = strings.CutSuffix(run, "/steps")
+	return ok && run != "" && !strings.Contains(run, "/")
+}
+
 // isAnalyticsRead reports whether r is routed through readFromAnalyticsPool.
 func isAnalyticsRead(r *http.Request) bool {
 	return isReadMethod(r.Method) && strings.HasPrefix(r.URL.Path, "/v1/analytics/")
@@ -150,6 +163,13 @@ func (s *Server) dbBackpressure(next http.Handler) http.Handler {
 			return
 		}
 		defer ticket.Release()
+		if isWorkflowStepSave(r) {
+			// A step save waits in the group commit of the Saver, whose one statement at a time holds one
+			// connection for a whole group and whose queue is bounded per project. A slot held through that wait
+			// would cap the saves at the slots of the pool, not at the database. The save was admitted above, so
+			// a full pool still refuses it; its slot goes back at once.
+			ticket.Release()
+		}
 		next.ServeHTTP(&dbAdmissionWriter{ResponseWriter: w, ticket: ticket}, r)
 	})
 }

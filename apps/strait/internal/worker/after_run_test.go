@@ -88,10 +88,16 @@ func TestRUNS400_WorkAfterARunIsBounded(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("a run could not finish while the work of earlier runs was blocked")
 			}
-			require.Eventually(t, func() bool { return work.running.Load() >= afterRunLimit }, 5*time.Second, time.Millisecond)
+			// A handoff worker takes up to handoffBatchLimit runs at once, so the queued
+			// runs may keep fewer than every worker busy.
+			busy := int64(afterRunLimit)
+			if strings.Contains(name, "pipeline") {
+				busy = min(afterRunLimit, (runs+handoffBatchLimit-1)/handoffBatchLimit)
+			}
+			require.Eventually(t, func() bool { return work.running.Load() >= busy }, 5*time.Second, time.Millisecond)
 			// More than the limit would show up here: every goroutine is ready to run.
 			time.Sleep(50 * time.Millisecond)
-			assert.Equal(t, int64(afterRunLimit), work.most.Load(), "never more at once than the limit")
+			assert.LessOrEqual(t, work.most.Load(), int64(afterRunLimit), "never more at once than the limit")
 
 			runCtx, stop := context.WithCancel(t.Context())
 			go exec.Run(runCtx)
@@ -113,7 +119,7 @@ func TestRUNS400_WorkAfterARunIsBounded(t *testing.T) {
 				t.Fatal("the shutdown did not return after the work ran")
 			}
 			assert.Equal(t, int64(runs), work.done.Load(), "nothing is dropped")
-			assert.Equal(t, int64(afterRunLimit), work.most.Load())
+			assert.LessOrEqual(t, work.most.Load(), int64(afterRunLimit))
 		})
 	}
 }
@@ -156,7 +162,7 @@ func TestRUNS401_ACallbackThatFinishesARunDoesNotDeadlock(t *testing.T) {
 	waited := make(chan struct{})
 	go func() {
 		defer close(waited)
-		assert.NoError(t, exec.callbackWG.Wait(context.Background()))
+		assert.NoError(t, exec.handoffs.Wait(context.Background()))
 		assert.NoError(t, exec.costRecordWG.Wait(context.Background()))
 	}()
 	select {
@@ -241,7 +247,7 @@ func TestRUNS402_APanicAfterARunIsLoggedAndEndsNothingElse(t *testing.T) {
 
 			assert.Contains(t, logs.String(), "after_run_test.go", "the stack names where the panic began")
 			assert.NotPanics(t, func() {
-				assert.NoError(t, exec.callbackWG.Wait(context.Background()))
+				assert.NoError(t, exec.handoffs.Wait(context.Background()))
 				assert.NoError(t, exec.costRecordWG.Wait(context.Background()))
 			})
 		})

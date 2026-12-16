@@ -100,6 +100,9 @@ type env struct {
 	rate int
 
 	runsTable string
+	// runsFilter leaves pipeline runs out of the counts where they share the table of runs with job runs, so a
+	// unit is a job run on every binary.
+	runsFilter string
 	// warmed is how many runs finished before the load that is measured. counts leaves them out.
 	warmed int
 	// clockAhead is how far the clock of the database is ahead of the generator's.
@@ -370,6 +373,8 @@ func (e *env) outboxDelivery(ctx context.Context, res *result) {
 type target struct {
 	Project string
 	JobID   string
+	// Path is the trigger route in place of the job's, such as a workflow's.
+	Path string
 }
 
 // sample is one trigger that returned a run.
@@ -410,7 +415,11 @@ func (e *env) attack(targets []target, perSecond int, duration time.Duration, na
 	}
 	for api := range apis {
 		for _, t := range targets {
-			urls = append(urls, e.server.apiURL(api)+"/v1/jobs/"+t.JobID+"/trigger")
+			path := "/v1/jobs/" + t.JobID + "/trigger"
+			if t.Path != "" {
+				path = t.Path
+			}
+			urls = append(urls, e.server.apiURL(api)+path)
 		}
 	}
 	targeter := func(tgt *vegeta.Target) error {
@@ -527,6 +536,16 @@ func (e *env) counts(ctx context.Context) (runCounts, error) {
 			_ = conn.Close(ctx)
 			return runCounts{}, fmt.Errorf("find the runs table: %w", err)
 		}
+		var kinds bool
+		if err := conn.QueryRow(ctx, statementMarker+`
+			SELECT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = 'runs' AND column_name = 'kind')`).Scan(&kinds); err != nil {
+			_ = conn.Close(ctx)
+			return runCounts{}, fmt.Errorf("find the kind of runs: %w", err)
+		}
+		if kinds && e.runsTable == "runs" {
+			e.runsFilter = ` WHERE kind <> 'pipeline'`
+		}
 		if serverMachine.remote() {
 			if e.clockAhead, err = clockOffset(ctx, conn); err != nil {
 				_ = conn.Close(ctx)
@@ -542,7 +561,7 @@ func (e *env) counts(ctx context.Context) (runCounts, error) {
 		count(*) FILTER (WHERE `+e.stateColumn+` = 'completed')::int,
 		min(finished_at) FILTER (WHERE `+e.stateColumn+` = 'completed'),
 		max(finished_at) FILTER (WHERE `+e.stateColumn+` = 'completed')
-		FROM `+e.runsTable).Scan(&c.Total, &c.Finished, &c.Completed, &first, &last)
+		FROM `+e.runsTable+e.runsFilter).Scan(&c.Total, &c.Finished, &c.Completed, &first, &last)
 	if err != nil {
 		return c, fmt.Errorf("count runs: %w", err)
 	}

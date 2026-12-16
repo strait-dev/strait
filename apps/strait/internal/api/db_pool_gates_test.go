@@ -302,3 +302,86 @@ func TestAnalyticsWaitFollowsAnOperatorWhoTurnedWaitingOff(t *testing.T) {
 	assert.Equal(t, analyticsMaxWait, poolGateWait(store.PoolAnalytics, &config.Config{DBBackpressureMaxWait: time.Millisecond}))
 	assert.Equal(t, time.Millisecond, poolGateWait(store.PoolAPI, &config.Config{DBBackpressureMaxWait: time.Millisecond}))
 }
+
+// A step save is admitted at the door as every write is, and gives its slot back while it waits for the group
+// commit of the Saver, which holds its own connection. Any other write keeps its slot to the end.
+func TestWorkflowStepSaveGivesItsSlotBack(t *testing.T) {
+	t.Parallel()
+
+	const save = "/sdk/v1/runs/run_01m9zdc7wpe9pvgk6vjgektsrq/steps"
+	for _, tc := range []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodPost, save, true},
+		{http.MethodGet, save, false},
+		{http.MethodPost, "/sdk/v1/runs//steps", false},
+		{http.MethodPost, "/sdk/v1/runs/run-1/steps/extra", false},
+		{http.MethodPost, "/sdk/v1/runs/run-1/a/steps", false},
+		{http.MethodPost, "/v1/runs/run-1/steps", false},
+		{http.MethodPost, "/sdk/v1/runs/run-1/complete", false},
+	} {
+		t.Run(fmt.Sprintf("DB-170 %s %s is a step save: %t", tc.method, tc.path, tc.want), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, isWorkflowStepSave(httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)))
+		})
+	}
+
+	// served starts a request to path on a pool of one connection and keeps its handler running while it serves
+	// a second write beside it, and returns the code of that second write.
+	served := func(t *testing.T, path string) (second int) {
+		t.Helper()
+		srv := &Server{dbGates: newPoolGates(t.Context(), ServerDeps{
+			Config:      &config.Config{DBBackpressureMaxWait: 20 * time.Millisecond},
+			PoolStatter: newMockPoolStatter(0, 1),
+		})}
+		t.Cleanup(srv.dbGates.stop)
+		inside, release := make(chan struct{}), make(chan struct{})
+		handler := srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == path {
+				close(inside)
+				<-release
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		first := httptest.NewRecorder()
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			handler.ServeHTTP(first, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, nil))
+		})
+		<-inside
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/jobs", nil))
+		close(release)
+		wg.Wait()
+		assert.Equal(t, http.StatusNoContent, first.Code)
+		return w.Code
+	}
+
+	t.Run("DB-170 a write beside a step save that waits is admitted", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, http.StatusNoContent, served(t, save))
+	})
+
+	t.Run("DB-170 a write beside another write that runs waits for its slot and is refused", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, http.StatusTooManyRequests, served(t, "/v1/jobs/"+gateJobID+"/cancel"))
+	})
+
+	t.Run("DB-170 a full pool still refuses a step save", func(t *testing.T) {
+		t.Parallel()
+		srv := &Server{dbGates: newPoolGates(t.Context(), ServerDeps{
+			Config:      &config.Config{DBBackpressureMaxWait: 20 * time.Millisecond},
+			PoolStatter: newMockPoolStatter(1, 1),
+		})}
+		t.Cleanup(srv.dbGates.stop)
+		ran := false
+		w := httptest.NewRecorder()
+		srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			ran = true
+			w.WriteHeader(http.StatusNoContent)
+		})).ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, save, nil))
+		assert.Equal(t, http.StatusTooManyRequests, w.Code)
+		assert.False(t, ran)
+	})
+}

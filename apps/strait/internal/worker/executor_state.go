@@ -92,7 +92,7 @@ type Executor struct {
 	drained                      chan struct{} // closed when a drain ended
 	drainedOnce                  sync.Once
 	background                   *tick.Scope  // the heartbeat and the event loop, opened by Run
-	callbackWG                   afterRunWork // the pipeline callbacks queued and in flight
+	handoffs                     handoffQueue // the finished runs waiting to be handed on to their pipelines, and in flight
 	pollInFlight                 atomic.Int64
 	runStarted                   atomic.Bool
 	drain                        *drainController

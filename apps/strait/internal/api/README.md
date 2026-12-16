@@ -88,7 +88,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    lock the project's bucket row until it commits; a bulk trigger that spends tokens (an item has a key, or
    a limit counts the runs of the job) reserves one for each item (`reserveBulkBeforeTx`) and gives back
    what it did not use once the transaction ended; the database admission gate (`db_admission_gate.go`) bounds requests by the size of the pool they run on
-   (API, trigger or analytics, `db_pool_gates.go`) and answers 429 with `Retry-After` past its line; then `rlsTxMiddleware` begins a transaction with the
+   (API, trigger or analytics, `db_pool_gates.go`) and answers 429 with `Retry-After` past its line (a step save of a workflow
+   gives its slot back once admitted, because it waits in the group commit of the Saver, which holds one connection for a
+   whole group and bounds its own queue: `isWorkflowStepSave`); then `rlsTxMiddleware` begins a transaction with the
    project set as the row level security scope (`store.BeginRequestTx`, which sends both with the first
    statement of the handler).
 

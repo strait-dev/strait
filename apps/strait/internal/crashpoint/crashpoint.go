@@ -69,6 +69,10 @@ const (
 	// WorkerAfterCompletionBatch fires after such a batch committed and before
 	// any of the callers waiting on it is answered.
 	WorkerAfterCompletionBatch Point = "worker.after_completion_batch"
+	// WorkerBeforeHandoffBatch fires when a handoff worker took two or more
+	// finished runs from its queue and has not handed them on to their
+	// pipelines.
+	WorkerBeforeHandoffBatch Point = "worker.before_handoff_batch"
 	// SchedulerBeforeStaleMoves fires after the reaper decided where its stale
 	// runs go and before the statement that moves them.
 	SchedulerBeforeStaleMoves Point = "scheduler.before_stale_moves"
@@ -204,6 +208,7 @@ func Names() []Point {
 		QueueBeforeEnqueueExisting,
 		WorkerBeforeCompletionBatch,
 		WorkerAfterCompletionBatch,
+		WorkerBeforeHandoffBatch,
 		SchedulerBeforeStaleMoves,
 		SchedulerAfterStaleMoves,
 		PipelineAfterEventsReceived,
