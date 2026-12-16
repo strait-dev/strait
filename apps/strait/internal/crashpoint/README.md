@@ -47,6 +47,10 @@ kill a process there.
 | `PipelineUndoEnded` | `pipeline.undo_ended` | in the undo timer's transaction: end of the undo recorded and held retries started, nothing committed |
 | `TimersBeforeCommit` | `timers.before_commit` | in a batch of pipeline timers' transaction: every timer applied, nothing committed |
 | `WaitTimersBeforeCommit` | `timers.wait_before_commit` | in a batch of workflow wait timers' transaction: waits judged and results read, waits not resolved, nothing committed |
+| `WorkflowBeforeCall` | `workflows.before_call` | a workflow call claimed, read and signed, its request not sent |
+| `WorkflowBeforeStepSave` | `workflows.before_step_save` | a save of workflow steps over HTTP checked (its large values uploaded), no row written |
+| `WorkflowAfterStepSave` | `workflows.after_step_save` | the rows of a save of workflow steps committed, the client not answered |
+| `WorkflowAfterAnswer` | `workflows.after_answer` | the endpoint answered a workflow call, the end of the call not written |
 | `SchedulerAfterScheduleAdvance` | `scheduler.after_schedule_advance` | inside the schedule fire transaction: schedules moved to their next times, no fire claimed or admitted |
 | `SchedulerBeforeFireCommit` | `scheduler.before_fire_commit` | inside the schedule fire transaction: fires claimed and runs written, not committed |
 | `WebhookAfterClaim` | `webhook.after_claim` | a claim leased webhook deliveries, no request started |

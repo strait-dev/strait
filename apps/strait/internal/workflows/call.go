@@ -18,6 +18,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 
+	"strait/internal/crashpoint"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
@@ -477,6 +478,7 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 	if err != nil {
 		return CallEnd{Failure: err, FailureReason: domain.FailureReasonSystemError}
 	}
+	crashpoint.Hit(crashpoint.WorkflowBeforeCall)
 	resp, err := e.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -486,7 +488,9 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 		return CallEnd{Failure: errors.New("the endpoint did not answer"), FailureReason: failureReasonTimeout}
 	}
 	defer resp.Body.Close()
-	return ReadAnswer(resp)
+	end := ReadAnswer(resp)
+	crashpoint.Hit(crashpoint.WorkflowAfterAnswer)
+	return end
 }
 
 func publicRunID(runID string) (string, error) {

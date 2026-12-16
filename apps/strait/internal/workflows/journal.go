@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/groupcommit"
 	"strait/internal/store"
@@ -131,6 +132,7 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 	if err != nil {
 		return nil, err
 	}
+	crashpoint.Hit(crashpoint.WorkflowBeforeStepSave)
 	var answer store.WorkflowSaveAnswer
 	if namesValues(save) {
 		// A save that names large values goes alone: the take of a value it cannot have rolls back its
@@ -148,6 +150,7 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 	if refusal := refusalOf(answer.Verdict); refusal != nil {
 		return nil, refusal
 	}
+	crashpoint.Hit(crashpoint.WorkflowAfterStepSave)
 	return s.reply(ctx, caller, req, save, answer)
 }
 
