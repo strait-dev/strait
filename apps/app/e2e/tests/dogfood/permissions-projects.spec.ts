@@ -374,7 +374,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     const deniedUrl = api.fakeEndpoint(`/echo?name=${deniedName}`);
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableWebhook.id);
+    await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));
     await expect(webhookRow(page, readableWebhook.id)).toBeVisible({
       timeout: 15_000,
     });
@@ -396,7 +396,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     // the denied URL was not stored; the refused create above is the check.
 
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableWebhook.id);
+    await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));
     const row = webhookRow(page, readableWebhook.id);
     await expect(row.getByRole("button", { name: "Delete" })).toBeHidden();
     await expect

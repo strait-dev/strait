@@ -35,7 +35,7 @@ test.describe("Dogfood operations journeys", () => {
       webhookId = createdId;
 
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-      await page.getByLabel("Search").fill(createdId);
+      await page.getByLabel("Search").fill(api.shownURL(webhookUrl));
       const row = webhookRow(page, createdId);
       await expect(row).toBeVisible({ timeout: 15_000 });
       await expect(row).toContainText("run.completed");
@@ -61,7 +61,7 @@ test.describe("Dogfood operations journeys", () => {
         .toMatchObject({ type: "webhook.test" });
 
       await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
-      await page.getByLabel("Search").fill(createdId);
+      await page.getByLabel("Search").fill(api.shownURL(webhookUrl));
       const deleteRow = webhookRow(page, createdId);
       const deleteButton = deleteRow.getByRole("button", { name: "Delete" });
       await expect(deleteButton).toBeEnabled();

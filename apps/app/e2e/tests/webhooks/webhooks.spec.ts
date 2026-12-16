@@ -50,7 +50,7 @@ test.describe("Webhooks", () => {
     await search.fill("no-such-webhook-endpoint");
     await expect(webhookRow(page)).toHaveCount(0);
 
-    await search.fill(webhookId);
+    await search.fill(api.shownURL(api.fakeEndpoint()));
     await expect(webhookRow(page)).toBeVisible();
 
     await search.clear();

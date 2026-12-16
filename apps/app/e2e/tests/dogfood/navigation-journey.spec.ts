@@ -112,7 +112,7 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
       await expect(page.getByText(eventKey)).toBeVisible({ timeout: 15_000 });
 
       await navigateViaSidebar(page, "Webhooks", "/app/webhooks");
-      await page.getByLabel("Search").fill(webhook.id);
+      await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));
       await expect(webhookRow(page, webhook.id)).toBeVisible({
         timeout: 15_000,
       });
