@@ -403,6 +403,11 @@ func (e *Engine) callBody(ctx context.Context, scope store.ProjectScope, open *s
 	if err := e.addCleanup(ctx, scope, run, &call); err != nil {
 		return CallBody{}, err
 	}
+	if run.IdempotencyKey == "" {
+		// A run triggered without a key still needs one that is the same in every call (call.json: 1 to 128
+		// characters). The run is changed too, because the header of the call copies the body.
+		run.IdempotencyKey, call.IdempotencyKey = publicID, publicID
+	}
 	return call, nil
 }
 
