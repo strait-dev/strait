@@ -230,7 +230,10 @@ const errEndpointNotHTTPS = "the endpoint URL must use https when ENDPOINT_REQUI
 // endpointIsHTTPS is httputil.URLIsHTTPS, which this package may not import: an https URL with a host.
 func endpointIsHTTPS(rawURL string) bool {
 	u, err := url.Parse(rawURL)
-	return err == nil && u.Scheme == "https" && u.Host != ""
+	if err != nil || u == nil {
+		return false
+	}
+	return u.Scheme == "https" && u.Host != ""
 }
 
 // ErrNotHTTPCall is a run whose version runs on a worker: the gateway assigns its calls.
