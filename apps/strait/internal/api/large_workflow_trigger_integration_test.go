@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -57,8 +58,10 @@ var bigValueOpenInvoke = tracelog.Model{
 type bigInputAPI struct {
 	appRoleAPI
 
-	s3      *blobfake.S3
-	queue   *queue.PgQueQueue
+	s3    *blobfake.S3
+	queue *queue.PgQueQueue
+	// trigger is the trigger pool of newBigInputAPIOn, nil without one.
+	trigger *pgxpool.Pool
 	engine  *workflows.Engine
 	project string
 	key     string
@@ -73,12 +76,23 @@ type bigInputAPI struct {
 
 func newBigInputAPI(t *testing.T) *bigInputAPI {
 	t.Helper()
+	return newBigInputAPIOn(t, false)
+}
+
+// newBigInputAPIOn is newBigInputAPI, with a trigger pool apart from the server's own pool when triggerPool is set,
+// as the API of a deployment with DB_TRIGGER_MAX_CONNS has. The trigger pool is in the field trigger.
+func newBigInputAPIOn(t *testing.T, triggerPool bool) *bigInputAPI {
+	t.Helper()
 	base := newAppRoleAPI(t)
 	a := &bigInputAPI{appRoleAPI: base, s3: blobfake.New(), project: testutil.ID("big-input")}
 	objects, err := bigvalue.NewS3Objects(a.s3, bigvalue.S3Options{Bucket: "values"})
 	require.NoError(t, err)
 	scoped, ok := base.srv.txPool.(*store.ScopedPool)
 	require.True(t, ok)
+	if triggerPool {
+		a.trigger = appRolePool(t, base.db.ConnStr)
+		scoped.WithTriggerPool(a.trigger)
+	}
 	values, err := bigvalue.New(scoped, objects, bigvalue.Options{})
 	require.NoError(t, err)
 	queries, ok := base.srv.store.(*store.Queries)

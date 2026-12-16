@@ -32,6 +32,11 @@ func TestUsesTriggerPool(t *testing.T) {
 		{http.MethodPost, "/v1/jobs/job-1/trigger", false},
 		{http.MethodPost, "/v1/jobs/" + gateJobID + "/trigger/bulk", true},
 		{http.MethodPost, "/v1/pipelines/wf-1/trigger", true},
+		{http.MethodPost, "/v1/workflows/" + gateJobID + "/trigger", true},
+		{http.MethodPost, "/v1/workflows/order-flow/trigger", true},
+		{http.MethodPost, "/v1/workflows/register", false},
+		{http.MethodGet, "/v1/workflows/order-flow", false},
+		{http.MethodGet, "/v1/workflows/order-flow/trigger", false},
 		{http.MethodPost, "/v1/events/order-1/send", true},
 		{http.MethodPost, "/v1/events/prefix/order/send", true},
 		{http.MethodPost, "/v1/events/dispatch", true},
@@ -49,6 +54,41 @@ func TestUsesTriggerPool(t *testing.T) {
 				marked = store.InTriggerContext(r.Context())
 			})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil))
 			assert.Equal(t, tc.want, marked)
+		})
+	}
+}
+
+// A workflow trigger is admitted by the gate of the trigger pool when the server has one, and by the gate of the API
+// pool when it has none, as a job trigger is.
+func TestWorkflowTriggerTakesTheTriggerGate(t *testing.T) {
+	t.Parallel()
+
+	const workflowTrigger = "/v1/workflows/order-flow/trigger"
+	full, free := newMockPoolStatter(10, 10), newMockPoolStatter(0, 10)
+	for _, tc := range []struct {
+		name         string
+		api, trigger PoolStatter
+		want         int
+	}{
+		{name: "DB-104 with a trigger pool a full trigger pool refuses a workflow trigger", api: free, trigger: full, want: http.StatusTooManyRequests},
+		{name: "DB-104 with a trigger pool a full API pool leaves a workflow trigger working", api: full, trigger: free, want: http.StatusNoContent},
+		{name: "DB-104 without a trigger pool a workflow trigger is admitted by the API pool", api: full, want: http.StatusTooManyRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			metrics, _ := newDBBackpressureMetricsHarness(t)
+			deps := ServerDeps{Config: &config.Config{DBBackpressureMaxWait: 20 * time.Millisecond}, PoolStatter: tc.api}
+			if tc.trigger != nil {
+				deps.TriggerPoolStatter = tc.trigger
+			}
+			srv := &Server{metrics: metrics, dbGates: newPoolGates(t.Context(), deps)}
+			t.Cleanup(srv.dbGates.stop)
+			handler := markTriggers(srv.dbBackpressure(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNoContent)
+			})))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, workflowTrigger, nil))
+			assert.Equal(t, tc.want, w.Code)
 		})
 	}
 }

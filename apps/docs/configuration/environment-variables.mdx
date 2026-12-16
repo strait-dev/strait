@@ -416,7 +416,7 @@ Use these when running connected workers.
 | `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. An `engine` or `all` process needs at least `3`. |
 | `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. |
 | `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests other than triggers and analytics. `0` takes its share of `DB_MAX_CONNS`. |
-| `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, and pipeline triggers, and event sends. `0` takes its share. |
+| `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, pipeline, and workflow triggers, and event sends. `0` takes its share. |
 | `DB_DISPATCH_MAX_CONNS` | `0` | Size of the pool for claims, heartbeats, and completions. `0` takes its share. |
 | `DB_TIMER_MAX_CONNS` | `0` | Size of the pool for what is due at a time: step timers, scheduled runs, and the fires of schedules. `0` takes its share. |
 | `DB_BACKGROUND_MAX_CONNS` | `0` | Size of the pool for the other loops of the scheduler, the event relay, and the delivery workers. `0` takes its share. |
