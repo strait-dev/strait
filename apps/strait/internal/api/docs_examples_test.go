@@ -30,6 +30,7 @@ func TestDocsRequestExamplesMatchRuntimeOpenAPI_REST147(t *testing.T) {
 		{file: "create-event-source.json", method: "post", path: "/v1/event-sources"},
 		{file: "dispatch-event.json", method: "post", path: "/v1/events/dispatch"},
 		{file: "bulk-dlq-replay.json", method: "post", path: "/v1/runs/bulk-dlq-replay"},
+		{file: "create-pipeline-cost-gate.json", method: "post", path: "/v1/pipelines"},
 	}
 
 	for _, tc := range cases {

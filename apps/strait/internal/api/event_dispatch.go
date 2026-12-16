@@ -92,7 +92,7 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	if req.EventKey != "" {
-		if msg := validateEventKey(req.EventKey); msg != "" {
+		if msg := validateCallerEventKey(req.EventKey); msg != "" {
 			return nil, huma.Error400BadRequest(msg)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -19,35 +20,38 @@ func pipelineStepsFromRequests(stepReqs []pipelineStepRequest) []domain.Pipeline
 	for i := range stepReqs {
 		stepReq := &stepReqs[i]
 		steps = append(steps, domain.PipelineStep{
-			JobID:                   stepReq.JobID,
-			StepRef:                 stepReq.StepRef,
-			DependsOn:               stepReq.DependsOn,
-			Condition:               stepReq.Condition,
-			OnFailure:               stepReq.OnFailure,
-			Payload:                 stepReq.Payload,
-			StepType:                stepReq.StepType,
-			ApprovalTimeoutSecs:     stepReq.ApprovalTimeoutSecs,
-			ApprovalApprovers:       stepReq.ApprovalApprovers,
-			RetryMaxAttempts:        stepReq.RetryMaxAttempts,
-			RetryBackoff:            stepReq.RetryBackoff,
-			RetryInitialDelaySecs:   stepReq.RetryInitialDelaySecs,
-			RetryMaxDelaySecs:       stepReq.RetryMaxDelaySecs,
-			TimeoutSecsOverride:     stepReq.TimeoutSecsOverride,
-			OutputTransform:         stepReq.OutputTransform,
-			SubPipelineID:           stepReq.SubPipelineID,
-			MaxNestingDepth:         stepReq.MaxNestingDepth,
-			EventKey:                stepReq.EventKey,
-			EventTimeoutSecs:        stepReq.EventTimeoutSecs,
-			EventNotifyURL:          stepReq.EventNotifyURL,
-			EventFilterExpr:         stepReq.EventFilterExpr,
-			EventEmitKey:            stepReq.EventEmitKey,
-			SleepDurationSecs:       stepReq.SleepDurationSecs,
-			ConcurrencyKey:          stepReq.ConcurrencyKey,
-			ResourceClass:           stepReq.ResourceClass,
-			ExpectedDurationSecs:    stepReq.ExpectedDurationSecs,
-			StageNotifications:      stepReq.StageNotifications,
-			CompensationJobID:       stepReq.CompensationJobID,
-			CompensationTimeoutSecs: stepReq.CompensationTimeoutSecs,
+			JobID:                     stepReq.JobID,
+			StepRef:                   stepReq.StepRef,
+			DependsOn:                 stepReq.DependsOn,
+			Condition:                 stepReq.Condition,
+			OnFailure:                 stepReq.OnFailure,
+			Payload:                   stepReq.Payload,
+			StepType:                  stepReq.StepType,
+			ApprovalTimeoutSecs:       stepReq.ApprovalTimeoutSecs,
+			ApprovalApprovers:         stepReq.ApprovalApprovers,
+			RetryMaxAttempts:          stepReq.RetryMaxAttempts,
+			RetryBackoff:              stepReq.RetryBackoff,
+			RetryInitialDelaySecs:     stepReq.RetryInitialDelaySecs,
+			RetryMaxDelaySecs:         stepReq.RetryMaxDelaySecs,
+			TimeoutSecsOverride:       stepReq.TimeoutSecsOverride,
+			OutputTransform:           stepReq.OutputTransform,
+			SubPipelineID:             stepReq.SubPipelineID,
+			MaxNestingDepth:           stepReq.MaxNestingDepth,
+			EventKey:                  stepReq.EventKey,
+			EventTimeoutSecs:          stepReq.EventTimeoutSecs,
+			EventNotifyURL:            stepReq.EventNotifyURL,
+			EventFilterExpr:           stepReq.EventFilterExpr,
+			EventEmitKey:              stepReq.EventEmitKey,
+			SleepDurationSecs:         stepReq.SleepDurationSecs,
+			ConcurrencyKey:            stepReq.ConcurrencyKey,
+			ResourceClass:             stepReq.ResourceClass,
+			CostGateThresholdMicrousd: stepReq.CostGateThresholdMicrousd,
+			CostGateTimeoutSecs:       stepReq.CostGateTimeoutSecs,
+			CostGateDefaultAction:     stepReq.CostGateDefaultAction,
+			ExpectedDurationSecs:      stepReq.ExpectedDurationSecs,
+			StageNotifications:        stepReq.StageNotifications,
+			CompensationJobID:         stepReq.CompensationJobID,
+			CompensationTimeoutSecs:   stepReq.CompensationTimeoutSecs,
 		})
 	}
 	return steps
@@ -221,7 +225,47 @@ func (s *Server) validatePipelineStepFields(ctx context.Context, step pipelineSt
 	if !isValidResourceClass(step.ResourceClass) {
 		return errors.New("resource_class must be one of small, medium, large")
 	}
+	if err := checkStepKeysAndGate(step, stepType); err != nil {
+		return fmt.Errorf("step %s: %w", step.StepRef, err)
+	}
 	return validatePipelineStepDependencies(step, knownRefs)
+}
+
+// checkStepKeysAndGate refuses an emitted event key of the server and a cost gate
+// the engine would misread.
+func checkStepKeysAndGate(step pipelineStepRequest, stepType domain.PipelineStepType) error {
+	if strings.HasPrefix(step.EventEmitKey, domain.SpawnAwaitEventKeyPrefix) {
+		return errors.New("event_emit_key: " + serverEventKeyReason)
+	}
+	return checkCostGate(step, stepType)
+}
+
+// The values the engine gives a cost gate's default action. Empty is reject.
+const (
+	costGateApprove = "approve"
+	costGateReject  = "reject"
+)
+
+// checkCostGate refuses a cost gate the engine would read in a way the caller did
+// not mean: on a step that runs no job, with a negative threshold or timeout, a
+// timeout past the longest wait, an action it does not know, or a timeout or an
+// action without a threshold, which the engine would ignore.
+func checkCostGate(step pipelineStepRequest, stepType domain.PipelineStepType) error {
+	switch {
+	case step.CostGateThresholdMicrousd < 0:
+		return errors.New("cost_gate_threshold_microusd must be >= 0")
+	case step.CostGateTimeoutSecs < 0:
+		return errors.New("cost_gate_timeout_secs must be >= 0")
+	case step.CostGateTimeoutSecs > domain.MaxEventTimeoutSecs:
+		return fmt.Errorf("cost_gate_timeout_secs must be <= %d", domain.MaxEventTimeoutSecs)
+	case step.CostGateDefaultAction != "" && step.CostGateDefaultAction != costGateApprove && step.CostGateDefaultAction != costGateReject:
+		return errors.New("cost_gate_default_action must be approve or reject")
+	case step.CostGateThresholdMicrousd == 0 && (step.CostGateTimeoutSecs != 0 || step.CostGateDefaultAction != ""):
+		return errors.New("cost_gate_timeout_secs and cost_gate_default_action need cost_gate_threshold_microusd")
+	case step.CostGateThresholdMicrousd > 0 && stepType != domain.PipelineStepTypeJob:
+		return errors.New("cost_gate_threshold_microusd: a cost gate is only allowed on a job step")
+	}
+	return nil
 }
 
 func isValidResourceClass(resourceClass string) bool {
@@ -283,6 +327,9 @@ func checkWaitStep(step pipelineStepRequest) error {
 	}
 	if len(step.EventKey) > maxEventKeyLength {
 		return errors.New("event_key must be at most 512 characters")
+	}
+	if strings.HasPrefix(step.EventKey, domain.SpawnAwaitEventKeyPrefix) {
+		return errors.New("event_key: " + serverEventKeyReason)
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
@@ -290,7 +291,9 @@ func (s *StepCallback) emitEvent(ctx context.Context, wc *wfCtx, f *finishedStep
 		return nil
 	}
 	key := renderStringTemplate(step.EventEmitKey, wc.run.Payload)
-	if key == "" || len(key) > maxEventKeyLen || slices.ContainsFunc([]byte(key), func(c byte) bool { return c < ' ' }) {
+	// A key of the server would end the wait of a run for its child: see domain.SpawnAwaitEventKeyPrefix.
+	if key == "" || len(key) > maxEventKeyLen || slices.ContainsFunc([]byte(key), func(c byte) bool { return c < ' ' }) ||
+		strings.HasPrefix(key, domain.SpawnAwaitEventKeyPrefix) {
 		s.logger.Error("emit event: the event key is not valid",
 			"pipeline_run_id", wc.run.ID, "step_ref", f.step.StepRef, "key_length", len(key))
 		return nil

@@ -195,7 +195,7 @@ func (s *Service) look(
 		if err != nil {
 			return nil, err
 		}
-		granted, err := s.reads.GetUserPermissionsScoped(ctx, project, actor.ID)
+		granted, err := s.reads.GetApproverPermissionsScoped(ctx, project, actor.ID)
 		if err != nil {
 			return nil, fmt.Errorf("read permissions: %w", err)
 		}
