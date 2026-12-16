@@ -28,7 +28,7 @@ Expected result: the projects that wrote most in the last day.
 
 ## 2. Check for Orphan Rows
 
-Rows whose run no longer exists are never read again:
+Retention deletes the journal rows of a run with the run. Rows whose run no longer exists are left only by runs deleted before that change, and are never read again:
 
 ```sql
 SELECT count(*) AS orphan_rows
@@ -36,9 +36,19 @@ FROM workflow_run_steps s
 WHERE NOT EXISTS (SELECT 1 FROM runs r WHERE r.id = s.run_id);
 ```
 
-Expected result: 0. A count that grows means the rows of deleted runs stay. Keep the count for a bug report, and delete them in small batches outside of peak hours.
+Expected result: 0, or a count that does not grow. Delete such rows in small batches outside of peak hours. A count that grows means some delete of runs misses the journal: keep the count and a run id for a bug report.
 
-## 3. Act
+## 3. Check the Default Partition
+
+The journal has one partition for each UTC day of run ids, which the daily partition job creates a week ahead, and a default partition for a run id no day covers. Rows pile up in the default partition when the job has not run:
+
+```sql
+SELECT count(*) FROM workflow_run_steps_default;
+```
+
+Expected result: few rows, from the days before the job made their partitions. A count that grows each day means the job is not making the days: search the engine logs for `ensure workflow journal partitions failed`, and see [Background Task Failures](/operations/background-task-failures). Rows already in the default partition stay there until their runs are deleted.
+
+## 4. Act
 
 1. A project with large results: results over the inline limit go to object storage. Check that object storage is set, or ask the owner to return smaller results. See [Workflow Limits](/reference/workflow-limits).
 2. A project with many steps for each run: check the workflow for a loop that runs steps without end.

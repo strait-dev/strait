@@ -115,7 +115,8 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    purges, revoked connections, stale buffers and the project delete alert.
 7. **Upkeep and alerts.** `SLOEvaluator` and `AnomalyMonitor` raise alerts, `StatsAggregator` writes the
    hourly totals, the index maintainer keeps the indexes healthy, `PartitionEnsurer` creates the next monthly
-   partitions of the enqueue outbox history and `PartitionReclaimer` drops old ones when
+   partitions of the enqueue outbox history and, with `WithWorkflowJournal`, the day partitions of the workflow
+   journal a week ahead, dropping empty days older than 45 days, and `PartitionReclaimer` drops old ones when
    `PARTITION_RECLAIM_ENABLED` is set, `PlanDriftMonitor` watches the plans of the hot queries, and
    `DLQAgeOut` masks old dead letters so they stop counting toward the caps. Each has one holder. So does
    `late_worker_results`, which `cmd/strait` builds: it applies the worker results whose engine died.

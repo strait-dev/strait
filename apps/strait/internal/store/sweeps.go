@@ -251,7 +251,9 @@ type sweepWeight struct {
 
 var (
 	sweepRunTimeline = sweepWeight{
-		rows:   `COALESCE((SELECT c.events FROM run_timeline_counts c WHERE c.run_id = r.id), 0)`,
+		// The journal of a workflow run goes with it, up to the step limit of a run, so it weighs too.
+		rows: `COALESCE((SELECT c.events FROM run_timeline_counts c WHERE c.run_id = r.id), 0)
+			+ CASE WHEN r.kind = 'workflow' THEN (SELECT count(*) FROM workflow_run_steps s WHERE s.run_id = r.id) ELSE 0 END`,
 		budget: sweepRunTimelineBudget,
 	}
 	sweepRunSteps = sweepWeight{
@@ -303,9 +305,11 @@ func (q *Queries) deleteRunSideRows(ctx context.Context, ids []string) error {
 	return nil
 }
 
+// sweepRunSideTables are the tables whose rows hang off a run by run_id with no foreign key, so a delete of the run
+// deletes them itself. The journal of a workflow run is one: it is partitioned and has no foreign key.
 var sweepRunSideTables = []string{
 	"run_checkpoints", "run_child_waits", "run_iterations", "run_outputs", "run_resource_snapshots", "run_state",
-	"run_timeline_counts", "worker_tasks",
+	"run_timeline_counts", "worker_tasks", "workflow_run_steps", "workflow_run_pauses",
 }
 
 // AnalyticsExportLagging reports whether an event written before the given time
