@@ -151,7 +151,7 @@ the store directly, with the same definition checks from `internal/domain`.
   before the wait is written (`value_missing` otherwise), and the start of the child makes the child an owner too, so
   the value stays however late the child starts
   (`specs/bigvalue`, invariant InvokeInputHasItsObject). A cleanup run owns the input of its parent as well (migration
-  990000). Over 10 MiB, or over 256 KiB on a server without object storage, the trigger answers `too_large`.
+  000117). Over 10 MiB, or over 256 KiB on a server without object storage, the trigger answers `too_large`.
 - A run without an idempotency key is called with its public id as its key, the same in every call; its cleanup run
   takes the same key.
 
