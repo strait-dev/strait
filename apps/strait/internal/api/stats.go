@@ -17,6 +17,10 @@ func (s *Server) handleStats(ctx context.Context, _ *StatsInput) (*StatsOutput, 
 	if err != nil {
 		return nil, internalError("failed to get stats", err)
 	}
+	// A store that has nothing to count may answer no stats at all: that is zero runs, not a 500.
+	if stats == nil {
+		return &StatsOutput{}, nil
+	}
 	return &StatsOutput{Body: *stats}, nil
 }
 
