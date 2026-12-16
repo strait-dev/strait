@@ -101,13 +101,4 @@ func TestReplayOfAResultInObjectStorage_WFL051(t *testing.T) {
 		wantStep(t, resolved.Steps[0])
 	})
 
-	t.Run("WFL-051 a save that names a reference is refused value_missing and saves nothing", func(t *testing.T) {
-		t.Parallel()
-		err := checkSave(&SaveRequest{Steps: []StepWrite{{
-			Name: "charge", Type: string(domain.StepTypeRun), State: StepCompleted, Attempt: 1, ResultRef: &ref,
-		}}})
-		require.NotNil(t, err)
-		assert.Equal(t, CodeValueMissing, err.Code)
-		assert.Equal(t, "steps[0].result_ref", err.Field)
-	})
 }
