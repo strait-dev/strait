@@ -165,11 +165,18 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	req := workflowTriggerOf(input.WorkflowID, &input.Body, input.XIdempotencyKey, input.IdempotencyKeyAlt)
 	req.CreatedBy = actorFromContext(ctx)
 	req.Admit = s.admitWorkflowRun(req.Priority)
-	if large := largeWorkflowInputOf(ctx); large != nil {
-		ref := large.ref
-		req.Payload, req.PayloadRef, req.RunID = large.document, &ref, large.runID
+	var run *domain.WorkflowRun
+	fresh := false
+	if large := largeWorkflowInputOf(ctx); large != nil && large.earlier != nil {
+		// The idempotency key answered with this run before the input was uploaded: the trigger writes nothing.
+		run = large.earlier
+	} else {
+		if large != nil {
+			ref := large.ref
+			req.Payload, req.PayloadRef, req.RunID = large.document, &ref, large.runID
+		}
+		run, fresh, err = s.workflows.Trigger(ctx, scope, req)
 	}
-	run, fresh, err := s.workflows.Trigger(ctx, scope, req)
 	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrAdmissionBusy) {
 		return nil, s.triggerLimitAPIError(err, "failed to trigger workflow")
 	}

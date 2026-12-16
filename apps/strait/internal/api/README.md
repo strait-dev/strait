@@ -105,7 +105,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    the handler would refuse, stores the payload, and hands on the request with a short stand-in that holds its
    hash. So the request waits for the caller and for object storage with no connection and no admission slot, and
    `largeTriggerSlots` bounds how many do that at a time. The run's id is made there, because it owns the value. A
-   request that creates no run leaves a value without an owner, which the sweep deletes after a day.
+   trigger whose idempotency key already answers with a run, of a job or a workflow (`large_workflow_trigger.go`),
+   stores nothing. A request that still creates no run leaves a value without an owner, which the sweep deletes
+   after a day.
 5. **Handler**: builds a scope from the request, calls the store and the owning module, and returns
    typed output. Writes that start runs go through `internal/runs` and `queue.EnqueueInTx`, so the
    run and its ready event commit together.

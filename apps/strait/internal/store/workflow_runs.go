@@ -119,27 +119,73 @@ func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentI
 	return run, true, nil
 }
 
-// WorkflowTriggerTarget reads the current version of the workflow a trigger names and the input schema of that
-// version (nil for none), with the answers of TriggerWorkflow: ErrWorkflowNotFound and ErrWorkflowDisabled. It writes
-// nothing. A trigger with a large input reads it before the upload, so a trigger that is refused anyway stores no
-// value; the transaction of the trigger checks all of it again.
-func (q *Queries) WorkflowTriggerTarget(ctx context.Context, scope TenantScope, workflowID, slug string) (versionID string, schema json.RawMessage, err error) {
+// WorkflowTriggerTarget is what a trigger with a large input reads before the upload.
+type WorkflowTriggerTarget struct {
+	// VersionID is the current version of the workflow, and InputSchema its input schema, nil for none.
+	VersionID   string
+	InputSchema json.RawMessage
+	// Holder is the run the idempotency key of the trigger answers with, or nil when the key is free or the trigger
+	// has none.
+	Holder *domain.WorkflowRun
+}
+
+// WorkflowTriggerTarget reads the current version of the workflow a trigger names, the input schema of that version
+// and the run its idempotency key answers with, with the answers of TriggerWorkflow: ErrWorkflowNotFound and
+// ErrWorkflowDisabled. It writes nothing and claims no key. A trigger with a large input reads it before the upload,
+// so a trigger that is refused anyway, or that only returns an earlier run, stores no value; the transaction of the
+// trigger checks all of it again.
+func (q *Queries) WorkflowTriggerTarget(ctx context.Context, scope TenantScope, workflowID, slug, key string) (WorkflowTriggerTarget, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.WorkflowTriggerTarget")
 	defer span.End()
 
 	q, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return "", nil, fmt.Errorf("read workflow trigger target: %w", err)
+		return WorkflowTriggerTarget{}, fmt.Errorf("read workflow trigger target: %w", err)
 	}
+	var out WorkflowTriggerTarget
 	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
 		target, err := tq.lockWorkflowForTrigger(ctx, projectID, environmentID, &WorkflowTrigger{WorkflowID: workflowID, Slug: slug})
-		versionID, schema = target.versionID, target.inputSchema
-		return err
+		if err != nil {
+			return err
+		}
+		holder, err := tq.workflowTriggerKeyRun(ctx, projectID, target.workflowID, key)
+		if err != nil {
+			return err
+		}
+		out = WorkflowTriggerTarget{VersionID: target.versionID, InputSchema: target.inputSchema, Holder: holder}
+		return nil
 	})
 	if err != nil {
-		return "", nil, fmt.Errorf("read workflow trigger target: %w", err)
+		return WorkflowTriggerTarget{}, fmt.Errorf("read workflow trigger target: %w", err)
 	}
-	return versionID, schema, nil
+	return out, nil
+}
+
+// workflowTriggerKeyRun returns the run the key of a workflow answers with, as claimWorkflowTriggerKey would find it,
+// or nil when the key is free or empty. It takes no lock: a trigger that claims the key later may still find another
+// run, and the claim decides.
+func (q *Queries) workflowTriggerKeyRun(ctx context.Context, projectID, workflowID, key string) (*domain.WorkflowRun, error) {
+	if key == "" {
+		return nil, nil //nolint:nilnil // No key holds no run; the caller tests for nil.
+	}
+	var holder string
+	// run-kinds: workflow. The key is scoped to a workflow, and a key names its run.
+	err := q.db.QueryRow(ctx, `
+		SELECT k.run_id FROM workflows d
+		JOIN trigger_keys k ON k.project_id = d.project_id AND k.scope_kind = $2::text AND k.scope_id = d.id
+		  AND k.key = $4::text AND k.environment_id IS NOT DISTINCT FROM d.environment_id
+		JOIN runs r ON r.id = k.run_id AND r.project_id = k.project_id
+		WHERE d.id = $3::uuid AND d.project_id = $1::uuid
+		  AND (k.expires_at > NOW() OR `+triggerKeyHeld+`)`,
+		projectID, string(TriggerKeyWorkflow), workflowID, key,
+	).Scan(&holder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil //nolint:nilnil // A free key holds no run; the caller tests for nil.
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find trigger key run: %w", err)
+	}
+	return q.getWorkflowRun(ctx, projectID, "", holder)
 }
 
 // workflowTriggerKeyHolder claims the idempotency key of a trigger for runID, and returns the run that already holds

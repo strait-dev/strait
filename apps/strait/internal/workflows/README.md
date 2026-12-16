@@ -137,13 +137,16 @@ the store directly, with the same definition checks from `internal/domain`.
   reference over 10 MiB is refused `too_large`. A replay gets the reference in its journal and the client reads the
   value through the value routes.
 - An input over the inline limit goes to object storage (WFL-006). A trigger with one is read, checked
-  (`PrepareLargeTrigger`: the workflow, its state and the input schema) and its input uploaded as a value of the run
-  it is about to create, before the request begins its transaction (`api.serveLargeWorkflowTrigger`); the
-  transaction of the trigger makes the run the owner (`store.attachWorkflowPayload`). The call carries `input_ref`,
-  which the client reads from the value routes. The input of an invoke may be an `input_ref` the parent uploaded:
-  the opening makes the parent the owner, all or none, before the wait is written (`value_missing` otherwise), and the
-  start of the child makes the child an owner too, so the value stays however late the child starts
-  (`specs/bigvalue`, `InvokeInputHasItsObject`). A cleanup run owns the input of its parent as well (migration
+  (`PrepareLargeTrigger`: the workflow, its state, the input schema, then the idempotency key) and its input uploaded
+  as a value of the run it is about to create, before the request begins its transaction
+  (`api.serveLargeWorkflowTrigger`). A repeat whose key already answers with a run returns that run and uploads
+  nothing, as a job trigger does; a repeat that loses the key to a concurrent trigger after its upload leaves the
+  value without an owner, and the sweep deletes it. The transaction of the trigger makes the run the owner
+  (`store.attachWorkflowPayload`). The call carries `input_ref`, which the client reads from the value routes. The
+  input of an invoke may be an `input_ref` the parent uploaded: the opening makes the parent the owner, all or none,
+  before the wait is written (`value_missing` otherwise), and the start of the child makes the child an owner too, so
+  the value stays however late the child starts
+  (`specs/bigvalue`, invariant InvokeInputHasItsObject). A cleanup run owns the input of its parent as well (migration
   990000). Over 10 MiB, or over 256 KiB on a server without object storage, the trigger answers `too_large`.
 - A run without an idempotency key is called with its public id as its key, the same in every call; its cleanup run
   takes the same key.

@@ -23,12 +23,17 @@ import (
 // A workflow input over the inline limit goes to object storage, as the payload of a job does (WFL-006): the
 // request is read, checked and its input uploaded as a value of the run it is about to create, before the request
 // begins its transaction, so it holds no database connection while it waits for the caller's bytes or for object
-// storage. The run takes the value in the transaction that creates it (specs/bigvalue, Take). A trigger that then
-// creates no run, such as one whose idempotency key returns an earlier run, leaves the value without an owner, and
-// the sweep deletes it.
+// storage. The run takes the value in the transaction that creates it (specs/bigvalue, Take). A trigger whose
+// idempotency key already answers with a run returns that run and uploads nothing, as a job trigger does. A trigger
+// that still creates no run, such as one that loses its key to a concurrent trigger after the upload, leaves the value
+// without an owner, and the sweep deletes it.
 
-// largeWorkflowInput is an input that was stored before the trigger began its transaction.
+// largeWorkflowInput is an input that was stored before the trigger began its transaction, or the earlier run the
+// trigger returns without storing it.
 type largeWorkflowInput struct {
+	// earlier is the run the idempotency key of the trigger answered with before the upload. The other fields are
+	// then empty: nothing was stored.
+	earlier *domain.WorkflowRun
 	// document is the input as the caller sent it, without the space around it.
 	document json.RawMessage
 	ref      domain.ValueRef
@@ -124,8 +129,9 @@ func (s *Server) serveLargeWorkflowTrigger(w http.ResponseWriter, r *http.Reques
 	next.ServeHTTP(w, large)
 }
 
-// storeLargeWorkflowInput refuses what the trigger would refuse anyway, so that nothing is stored for it, and then
-// uploads the input as a value of the run the trigger creates.
+// storeLargeWorkflowInput refuses what the trigger would refuse anyway, so that nothing is stored for it, returns the
+// run an idempotency key already answers with, and otherwise uploads the input as a value of the run the trigger
+// creates.
 func (s *Server) storeLargeWorkflowInput(ctx context.Context, r *http.Request, req *TriggerWorkflowRequest, document json.RawMessage) (*largeWorkflowInput, error) {
 	scope, err := requestTenantScope(ctx)
 	if err != nil {
@@ -135,10 +141,13 @@ func (s *Server) storeLargeWorkflowInput(ctx context.Context, r *http.Request, r
 	trigger := workflowTriggerOf(ref, req, r.Header.Get("X-Idempotency-Key"), r.Header.Get("Idempotency-Key"))
 	trigger.Payload = document
 	checkCtx, cancel := context.WithTimeout(store.ProjectScopedContext(ctx, projectIDFromContext(ctx)), databaseAdmissionOperationTimeout)
-	runID, err := s.workflows.PrepareLargeTrigger(checkCtx, scope, trigger)
+	runID, earlier, err := s.workflows.PrepareLargeTrigger(checkCtx, scope, trigger)
 	cancel()
 	if err != nil {
 		return nil, workflowAPIError(err)
+	}
+	if earlier != nil {
+		return &largeWorkflowInput{earlier: earlier}, nil
 	}
 	sum := sha256.Sum256(document)
 	putCtx, cancel := context.WithTimeout(ctx, largeTriggerTimeout)

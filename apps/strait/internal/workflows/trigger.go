@@ -84,26 +84,31 @@ func (s *Service) Trigger(ctx context.Context, scope store.TenantScope, req *Tri
 
 // PrepareLargeTrigger refuses, before its input is uploaded, a trigger whose input is over the inline limit and that
 // Trigger would refuse anyway: a bad request, a workflow the scope does not reach or that takes no run, and an input
-// its current version does not accept. It returns the id of the run to store the input for. The trigger itself
-// checks all of it again, in its transaction.
-func (s *Service) PrepareLargeTrigger(ctx context.Context, scope store.TenantScope, req *TriggerRequest) (runID string, err error) {
+// its current version does not accept. It returns the id of the run to store the input for, or, when the idempotency
+// key of the trigger already answers with a run, that run and no id: Trigger would return it and store nothing, so
+// the input is not uploaded. The trigger itself checks all of it again, in its transaction.
+func (s *Service) PrepareLargeTrigger(ctx context.Context, scope store.TenantScope, req *TriggerRequest) (runID string, earlier *domain.WorkflowRun, err error) {
 	payload, err := checkLargePayload(req.Payload)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	check := *req
 	check.Payload = nil
 	if err := checkTrigger(&check); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	versionID, schema, err := s.store.WorkflowTriggerTarget(ctx, scope, req.WorkflowID, req.Slug)
+	target, err := s.store.WorkflowTriggerTarget(ctx, scope, req.WorkflowID, req.Slug, req.IdempotencyKey)
 	if err != nil {
-		return "", triggerError(err)
+		return "", nil, triggerError(err)
 	}
-	if err := s.schemas.Check(versionID, schema, payload); err != nil {
-		return "", triggerError(err)
+	// The input is checked before the key, in the order of Trigger, so a repeat answers as Trigger would.
+	if err := s.schemas.Check(target.VersionID, target.InputSchema, payload); err != nil {
+		return "", nil, triggerError(err)
 	}
-	return uuid.Must(uuid.NewV7()).String(), nil
+	if target.Holder != nil {
+		return "", target.Holder, nil
+	}
+	return uuid.Must(uuid.NewV7()).String(), nil, nil
 }
 
 func checkTrigger(req *TriggerRequest) error {
