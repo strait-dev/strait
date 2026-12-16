@@ -100,7 +100,8 @@ func (q *Queries) openEnvironmentValues(
 	ctx context.Context, projectID string, environmentIDs []string, sealed []domain.SealedValue,
 ) (values []crypto.Secret, failed int, err error) {
 	if len(sealed) == 0 {
-		return nil, -1, nil
+		// Empty, not nil: a caller indexes the result by the positions of its own, equally empty, list.
+		return []crypto.Secret{}, -1, nil
 	}
 	if q.sealer == nil {
 		return nil, 0, fmt.Errorf("%w: %w", ErrValueNotOpened, ErrSealerNotConfigured)
