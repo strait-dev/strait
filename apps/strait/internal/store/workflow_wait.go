@@ -98,6 +98,9 @@ type WorkflowInvokeTarget struct {
 	Slug    string          `json:"slug"`
 	Version string          `json:"version,omitempty"`
 	Input   json.RawMessage `json:"input,omitempty"`
+	// InputRef is an input over the inline limit that the parent uploaded, in place of Input. The opening makes the
+	// parent its owner, and the start of the child makes the child an owner too (specs/bigvalue, InvokeInput).
+	InputRef *domain.ValueRef `json:"input_ref,omitempty"`
 	// TimeoutMs bounds the child: its deadline is the earlier of this and the parent's.
 	TimeoutMs int64 `json:"timeout_ms,omitempty"`
 	// DefinitionID is the job, pipeline or workflow the open found, and VersionID its version when one is named.
@@ -213,6 +216,9 @@ func (q *Queries) openWorkflowWaits(ctx context.Context, projectID string, open 
 	}
 	if len(plan.journal) == 0 {
 		return answer, nil
+	}
+	if taken, err := plan.takeInvokeInputs(ctx, q); err != nil || !taken {
+		return WorkflowSaveAnswer{Verdict: WorkflowValueMissing}, err
 	}
 	if err := q.writeWorkflowOpening(ctx, &plan); err != nil {
 		return WorkflowSaveAnswer{}, err
@@ -463,6 +469,7 @@ type workflowWaitInsert struct {
 	due                    *time.Time
 	child                  *string
 	invoke                 json.RawMessage
+	inputRef               *domain.ValueRef
 	matched                *string
 }
 

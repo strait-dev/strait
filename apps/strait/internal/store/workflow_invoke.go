@@ -41,8 +41,38 @@ func (p *workflowOpenPlan) openInvoke(ctx context.Context, q *Queries, wait *wor
 		return nil, nil, fmt.Errorf("encode invoke target: %w", err)
 	}
 	child := uuid.Must(uuid.NewV7()).String()
-	wait.child, wait.invoke = &child, encoded
+	wait.child, wait.invoke, wait.inputRef = &child, encoded, target.InputRef
 	return wait, nil, nil
+}
+
+// takeInvokeInputs makes the run the owner of the input of each invoke the opening writes, before anything is
+// written, so the value stays until the child starts and takes it too, however long that takes (specs/bigvalue,
+// InvokeInput). The run must have uploaded the value or own it already, in its own project, and the reference must
+// have the size and hash that were stored. It reports false, and has written nothing, when one cannot be taken: the
+// opening is refused as a save of a result that names such a value is (value_missing). The run and its attempt are
+// locked before the values, the order of a save (specs/lockorder).
+func (p *workflowOpenPlan) takeInvokeInputs(ctx context.Context, q *Queries) (bool, error) {
+	var refs []domain.ValueRef
+	for i := range p.waits {
+		if p.waits[i].inputRef != nil {
+			refs = append(refs, *p.waits[i].inputRef)
+		}
+	}
+	if len(refs) == 0 {
+		return true, nil
+	}
+	run := RunValueOwner(p.projectID, p.open.RunID)
+	err := TakeBigValues(ctx, q.db, run, []ValueOwner{run}, refs...)
+	if errors.Is(err, ErrBlobNotFound) || errors.Is(err, ErrInvalidValueOwner) {
+		return false, nil
+	}
+	if _, wrong := errors.AsType[*BigValueIntegrityError](err); wrong {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("take the input of an invoke: %w", err)
+	}
+	return true, nil
 }
 
 // failedWait is a wait that failed at its opening with an error of Strait.
@@ -290,6 +320,16 @@ type workflowChild struct {
 	deadlineOf            WorkflowChildDeadline
 }
 
+// inputRef is a copy of the reference to the input of the child, or nil for an inline input. The child takes the
+// value from its parent, which took it at the opening (specs/bigvalue, TakeOnCopy).
+func (c workflowChild) inputRef() *domain.ValueRef {
+	if c.target.InputRef == nil {
+		return nil
+	}
+	ref := *c.target.InputRef
+	return &ref
+}
+
 // WorkflowChildDeadline is the deadline of a child from its parent's deadline, the timeout of the invoke (0 for
 // none) and the time of the start (specs/deadline, rule 3). The workflows module owns the rule.
 type WorkflowChildDeadline func(parent *time.Time, own time.Duration, now time.Time) *time.Time
@@ -315,7 +355,7 @@ func (c workflowChild) childDeadline(now time.Time) *time.Time {
 func (q *Queries) insertJobChild(ctx context.Context, c workflowChild) error {
 	now := time.Now()
 	run := &domain.JobRun{
-		ID: c.id, JobID: c.target.DefinitionID, ProjectID: c.projectID, Payload: c.target.Input,
+		ID: c.id, JobID: c.target.DefinitionID, ProjectID: c.projectID, Payload: c.target.Input, PayloadRef: c.inputRef(),
 		ParentRunID: c.parent, LineageDepth: c.depth, TriggeredBy: domain.TriggerSpawn, NextRetryAt: &now,
 		IdempotencyKey: "invoke:" + c.id,
 	}
@@ -365,14 +405,16 @@ func (q *Queries) insertWorkflowChild(ctx context.Context, c workflowChild) erro
 	if err != nil {
 		return err
 	}
-	if !inserted {
-		var exists bool
-		if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND kind = 'workflow')`, c.id).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return errInvokeTargetGone
-		}
+	if inserted {
+		child := &domain.WorkflowRun{ID: c.id, ProjectID: c.projectID, PayloadRef: c.inputRef()}
+		return attachWorkflowPayload(ctx, q.db, child, c.parent)
+	}
+	var exists bool
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND kind = 'workflow')`, c.id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return errInvokeTargetGone
 	}
 	return nil
 }

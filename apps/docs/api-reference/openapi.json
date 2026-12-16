@@ -9928,7 +9928,7 @@
             "type": "string"
           },
           "payload": {
-            "description": "The input of the run, at most 256 KiB of JSON. It must match the input schema of the current version."
+            "description": "The input of the run, at most 10 MiB of JSON. An input over 256 KiB is kept in object storage, and a server without object storage refuses it with too_large. It must match the input schema of the current version."
           },
           "priority": {
             "format": "int64",
