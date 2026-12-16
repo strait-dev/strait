@@ -9,6 +9,7 @@ import (
 	"github.com/leonardomso/tick/pool"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -118,9 +119,11 @@ func (q *handoffQueue) Add(ctx context.Context, run *domain.JobRun, hand func(co
 	if q.workers >= afterRunLimit {
 		return true
 	}
-	// A worker started from inside a worker inherits its mark, which is what a
-	// worker queueing more runs needs anyway.
-	_, err := q.pool.TryGo(context.WithoutCancel(ctx), func(ctx context.Context) (tick.None, error) {
+	// The worker hands on the runs of other callers too, so it keeps no
+	// transaction or read scope of this one. A worker started from inside a
+	// worker inherits its mark, which is what a worker queueing more runs needs
+	// anyway.
+	_, err := q.pool.TryGo(store.ContextWithoutTx(context.WithoutCancel(ctx)), func(ctx context.Context) (tick.None, error) {
 		q.work(context.WithValue(ctx, handoffWorker{}, true))
 		return tick.None{}, nil
 	})
