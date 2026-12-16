@@ -24,6 +24,10 @@ func (refJournal) SaveWorkflowSteps(context.Context, []store.WorkflowSave) ([]st
 	return nil, nil
 }
 
+func (refJournal) SaveWorkflowStepsTakingValues(context.Context, store.WorkflowSave) (store.WorkflowSaveAnswer, error) {
+	return store.WorkflowSaveAnswer{}, nil
+}
+
 func (j refJournal) ReadResolvedWorkflowSteps(context.Context, store.ProjectScope, string, int, int) ([]store.JournalRow, bool, error) {
 	return j.rows, false, nil
 }
