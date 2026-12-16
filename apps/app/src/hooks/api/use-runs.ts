@@ -29,7 +29,7 @@ const runDetailRetryDelay = (attempt: number) =>
   Math.min(RUN_DETAIL_RETRY_BASE_MS * attempt, RUN_DETAIL_RETRY_MAX_MS);
 
 const fetchRuns = createServerFn({ method: "GET" })
-  .inputValidator(
+  .validator(
     (
       data: ListParams & {
         status?: string;
@@ -58,7 +58,7 @@ const fetchRuns = createServerFn({ method: "GET" })
   );
 
 const fetchRun = createServerFn({ method: "GET" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -71,9 +71,7 @@ const fetchRun = createServerFn({ method: "GET" })
   );
 
 const fetchRunEvents = createServerFn({ method: "GET" })
-  .inputValidator(
-    (data: { runId: string; limit?: number; cursor?: string }) => data
-  )
+  .validator((data: { runId: string; limit?: number; cursor?: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -103,7 +101,7 @@ const RUN_VALUE_HEADERS = [
 
 // Passes the bytes through, without holding them in memory here.
 const fetchRunValue = createServerFn({ method: "GET" })
-  .inputValidator((data: { runId: string; name: RunValueName }) => ({
+  .validator((data: { runId: string; name: RunValueName }) => ({
     runId: data.runId,
     name: data.name === "result" ? ("result" as const) : ("payload" as const),
   }))
@@ -126,7 +124,7 @@ const fetchRunValue = createServerFn({ method: "GET" })
   });
 
 const replayRunFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { runId: string }) => data)
+  .validator((data: { runId: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -141,7 +139,7 @@ const replayRunFn = createServerFn({ method: "POST" })
   );
 
 const cancelRunFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { runId: string }) => data)
+  .validator((data: { runId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
     await requireActiveProjectScope(context, "runs:write");

@@ -32,7 +32,7 @@ const toDate = (value: unknown) =>
   value instanceof Date ? value : new Date(String(value));
 
 const listMembersServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: { organizationId: string }) => data)
+  .validator((data: { organizationId: string }) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
     const organization = await (await getAuth()).api.getFullOrganization({
@@ -64,7 +64,7 @@ const listMembersServerFn = createServerFn({ method: "GET" })
   });
 
 const updateMemberRoleServerFn = createServerFn({ method: "POST" })
-  .inputValidator(
+  .validator(
     (data: { memberId: string; role: MemberRole; organizationId: string }) =>
       z
         .object({
@@ -99,7 +99,7 @@ const updateMemberRoleServerFn = createServerFn({ method: "POST" })
   });
 
 const removeMemberServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { memberIdOrEmail: string; organizationId: string }) =>
+  .validator((data: { memberIdOrEmail: string; organizationId: string }) =>
     z
       .object({
         memberIdOrEmail: z.string().min(1),
@@ -121,7 +121,7 @@ const removeMemberServerFn = createServerFn({ method: "POST" })
   });
 
 const leaveOrganizationServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { organizationId: string }) =>
+  .validator((data: { organizationId: string }) =>
     z.object({ organizationId: z.string().min(1) }).parse(data)
   )
   .middleware([authMiddleware])

@@ -65,7 +65,7 @@ type SetConfigInput = {
 
 /** Server function to update the anomaly detection thresholds. */
 const setAnomalyConfigServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: SetConfigInput) =>
+  .validator((data: SetConfigInput) =>
     z
       .object({
         warningThreshold: z.number().gt(1),

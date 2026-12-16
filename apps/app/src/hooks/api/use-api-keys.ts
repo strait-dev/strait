@@ -38,7 +38,7 @@ function validateApiKeyScopes(scopes: string[]): void {
 }
 
 const fetchApiKeys = createServerFn({ method: "GET" })
-  .inputValidator((data: ListParams) => data)
+  .validator((data: ListParams) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     await requireActiveProjectScope(context, "api-keys:manage");
@@ -50,7 +50,7 @@ const fetchApiKeys = createServerFn({ method: "GET" })
   });
 
 const createApiKeyFn = createServerFn({ method: "POST" })
-  .inputValidator(
+  .validator(
     (data: { name: string; scopes: string[]; expiresInDays?: number }) => data
   )
   .middleware([authMiddleware])
@@ -74,7 +74,7 @@ const createApiKeyFn = createServerFn({ method: "POST" })
   });
 
 const revokeApiKeyFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { keyId: string }) => data)
+  .validator((data: { keyId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     await requireActiveProjectScope(context, "api-keys:manage");

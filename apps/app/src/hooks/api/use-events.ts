@@ -12,7 +12,7 @@ import { authMiddleware } from "@/middlewares/auth";
 import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 const fetchEvents = createServerFn({ method: "GET" })
-  .inputValidator(
+  .validator(
     (
       data: ListParams & {
         status?: string;

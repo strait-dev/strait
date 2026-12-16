@@ -9,49 +9,49 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
-import { Route as AppLayoutRouteImport } from './routes/app/layout'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AppIndexRouteImport } from './routes/app/index'
-import { Route as InvitationIdRouteImport } from './routes/invitation/$id'
-import { Route as AppDashboardRouteImport } from './routes/app/dashboard'
-import { Route as AppAnalyticsRouteImport } from './routes/app/analytics'
-import { Route as authVerifyEmailRouteImport } from './routes/(auth)/verify-email'
-import { Route as authTwoFactorRouteImport } from './routes/(auth)/two-factor'
-import { Route as authSsoRouteImport } from './routes/(auth)/sso'
-import { Route as authSignupRouteImport } from './routes/(auth)/signup'
-import { Route as authResetPasswordRouteImport } from './routes/(auth)/reset-password'
-import { Route as authMagicLinkRouteImport } from './routes/(auth)/magic-link'
-import { Route as authLoginRouteImport } from './routes/(auth)/login'
-import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-password'
+import { Route as AppLayoutRouteImport } from './routes/app/layout'
+import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as authDeviceRouteImport } from './routes/(auth)/device'
-import { Route as AppWebhooksIndexRouteImport } from './routes/app/webhooks/index'
-import { Route as AppUsageIndexRouteImport } from './routes/app/usage/index'
-import { Route as AppSettingsIndexRouteImport } from './routes/app/settings/index'
-import { Route as AppSchedulesIndexRouteImport } from './routes/app/schedules/index'
-import { Route as AppRunsIndexRouteImport } from './routes/app/runs/index'
-import { Route as AppPipelinesIndexRouteImport } from './routes/app/pipelines/index'
-import { Route as AppLogsIndexRouteImport } from './routes/app/logs/index'
-import { Route as AppJobsIndexRouteImport } from './routes/app/jobs/index'
-import { Route as AppEventsIndexRouteImport } from './routes/app/events/index'
-import { Route as AppDlqIndexRouteImport } from './routes/app/dlq/index'
-import { Route as AppApprovalsIndexRouteImport } from './routes/app/approvals/index'
-import { Route as AppWebhooksNewRouteImport } from './routes/app/webhooks/new'
-import { Route as AppWebhooksIdRouteImport } from './routes/app/webhooks/$id'
-import { Route as AppSchedulesIdRouteImport } from './routes/app/schedules/$id'
-import { Route as AppRunsIdRouteImport } from './routes/app/runs/$id'
-import { Route as AppPipelinesIdRouteImport } from './routes/app/pipelines/$id'
-import { Route as AppOrgIdRouteImport } from './routes/app/org/$id'
-import { Route as AppJobsIdRouteImport } from './routes/app/jobs/$id'
-import { Route as AppApprovalsIdRouteImport } from './routes/app/approvals/$id'
-import { Route as ApiAuthJwksRouteImport } from './routes/api/auth/jwks'
-import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as authForgotPasswordRouteImport } from './routes/(auth)/forgot-password'
+import { Route as authLoginRouteImport } from './routes/(auth)/login'
+import { Route as authMagicLinkRouteImport } from './routes/(auth)/magic-link'
+import { Route as authResetPasswordRouteImport } from './routes/(auth)/reset-password'
+import { Route as authSignupRouteImport } from './routes/(auth)/signup'
+import { Route as authSsoRouteImport } from './routes/(auth)/sso'
+import { Route as authTwoFactorRouteImport } from './routes/(auth)/two-factor'
+import { Route as authVerifyEmailRouteImport } from './routes/(auth)/verify-email'
+import { Route as AppIndexRouteImport } from './routes/app/index'
+import { Route as AppAnalyticsRouteImport } from './routes/app/analytics'
+import { Route as AppDashboardRouteImport } from './routes/app/dashboard'
+import { Route as InvitationIdRouteImport } from './routes/invitation/$id'
 import { Route as authOauthConsentRouteImport } from './routes/(auth)/oauth/consent'
+import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiAuthJwksRouteImport } from './routes/api/auth/jwks'
+import { Route as AppApprovalsIndexRouteImport } from './routes/app/approvals/index'
+import { Route as AppApprovalsIdRouteImport } from './routes/app/approvals/$id'
+import { Route as AppDlqIndexRouteImport } from './routes/app/dlq/index'
+import { Route as AppEventsIndexRouteImport } from './routes/app/events/index'
+import { Route as AppJobsIndexRouteImport } from './routes/app/jobs/index'
+import { Route as AppJobsIdRouteImport } from './routes/app/jobs/$id'
+import { Route as AppLogsIndexRouteImport } from './routes/app/logs/index'
+import { Route as AppOrgIdRouteImport } from './routes/app/org/$id'
+import { Route as AppPipelinesIndexRouteImport } from './routes/app/pipelines/index'
+import { Route as AppPipelinesIdRouteImport } from './routes/app/pipelines/$id'
+import { Route as AppRunsIndexRouteImport } from './routes/app/runs/index'
+import { Route as AppRunsIdRouteImport } from './routes/app/runs/$id'
+import { Route as AppSchedulesIndexRouteImport } from './routes/app/schedules/index'
+import { Route as AppSchedulesIdRouteImport } from './routes/app/schedules/$id'
+import { Route as AppSettingsIndexRouteImport } from './routes/app/settings/index'
+import { Route as AppUsageIndexRouteImport } from './routes/app/usage/index'
+import { Route as AppWebhooksIndexRouteImport } from './routes/app/webhooks/index'
+import { Route as AppWebhooksIdRouteImport } from './routes/app/webhooks/$id'
+import { Route as AppWebhooksNewRouteImport } from './routes/app/webhooks/new'
 import { Route as AppProjectsProjectIdSettingsRouteImport } from './routes/app/projects/$projectId/settings'
 
-const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
-  id: '/sitemap.xml',
-  path: '/sitemap.xml',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppLayoutRoute = AppLayoutRouteImport.update({
@@ -59,69 +59,9 @@ const AppLayoutRoute = AppLayoutRouteImport.update({
   path: '/app',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppIndexRoute = AppIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const InvitationIdRoute = InvitationIdRouteImport.update({
-  id: '/invitation/$id',
-  path: '/invitation/$id',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppDashboardRoute = AppDashboardRouteImport.update({
-  id: '/dashboard',
-  path: '/dashboard',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
-  id: '/analytics',
-  path: '/analytics',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const authVerifyEmailRoute = authVerifyEmailRouteImport.update({
-  id: '/(auth)/verify-email',
-  path: '/verify-email',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authTwoFactorRoute = authTwoFactorRouteImport.update({
-  id: '/(auth)/two-factor',
-  path: '/two-factor',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authSsoRoute = authSsoRouteImport.update({
-  id: '/(auth)/sso',
-  path: '/sso',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authSignupRoute = authSignupRouteImport.update({
-  id: '/(auth)/signup',
-  path: '/signup',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authResetPasswordRoute = authResetPasswordRouteImport.update({
-  id: '/(auth)/reset-password',
-  path: '/reset-password',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authMagicLinkRoute = authMagicLinkRouteImport.update({
-  id: '/(auth)/magic-link',
-  path: '/magic-link',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authLoginRoute = authLoginRouteImport.update({
-  id: '/(auth)/login',
-  path: '/login',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const authForgotPasswordRoute = authForgotPasswordRouteImport.update({
-  id: '/(auth)/forgot-password',
-  path: '/forgot-password',
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const authDeviceRoute = authDeviceRouteImport.update({
@@ -129,104 +69,69 @@ const authDeviceRoute = authDeviceRouteImport.update({
   path: '/device',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppWebhooksIndexRoute = AppWebhooksIndexRouteImport.update({
-  id: '/webhooks/',
-  path: '/webhooks/',
+const authForgotPasswordRoute = authForgotPasswordRouteImport.update({
+  id: '/(auth)/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authLoginRoute = authLoginRouteImport.update({
+  id: '/(auth)/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authMagicLinkRoute = authMagicLinkRouteImport.update({
+  id: '/(auth)/magic-link',
+  path: '/magic-link',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authResetPasswordRoute = authResetPasswordRouteImport.update({
+  id: '/(auth)/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authSignupRoute = authSignupRouteImport.update({
+  id: '/(auth)/signup',
+  path: '/signup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authSsoRoute = authSsoRouteImport.update({
+  id: '/(auth)/sso',
+  path: '/sso',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authTwoFactorRoute = authTwoFactorRouteImport.update({
+  id: '/(auth)/two-factor',
+  path: '/two-factor',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const authVerifyEmailRoute = authVerifyEmailRouteImport.update({
+  id: '/(auth)/verify-email',
+  path: '/verify-email',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppIndexRoute = AppIndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => AppLayoutRoute,
 } as any)
-const AppUsageIndexRoute = AppUsageIndexRouteImport.update({
-  id: '/usage/',
-  path: '/usage/',
+const AppAnalyticsRoute = AppAnalyticsRouteImport.update({
+  id: '/analytics',
+  path: '/analytics',
   getParentRoute: () => AppLayoutRoute,
 } as any)
-const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
-  id: '/settings/',
-  path: '/settings/',
+const AppDashboardRoute = AppDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
   getParentRoute: () => AppLayoutRoute,
 } as any)
-const AppSchedulesIndexRoute = AppSchedulesIndexRouteImport.update({
-  id: '/schedules/',
-  path: '/schedules/',
-  getParentRoute: () => AppLayoutRoute,
+const InvitationIdRoute = InvitationIdRouteImport.update({
+  id: '/invitation/$id',
+  path: '/invitation/$id',
+  getParentRoute: () => rootRouteImport,
 } as any)
-const AppRunsIndexRoute = AppRunsIndexRouteImport.update({
-  id: '/runs/',
-  path: '/runs/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppPipelinesIndexRoute = AppPipelinesIndexRouteImport.update({
-  id: '/pipelines/',
-  path: '/pipelines/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppLogsIndexRoute = AppLogsIndexRouteImport.update({
-  id: '/logs/',
-  path: '/logs/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppJobsIndexRoute = AppJobsIndexRouteImport.update({
-  id: '/jobs/',
-  path: '/jobs/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppEventsIndexRoute = AppEventsIndexRouteImport.update({
-  id: '/events/',
-  path: '/events/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppDlqIndexRoute = AppDlqIndexRouteImport.update({
-  id: '/dlq/',
-  path: '/dlq/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppApprovalsIndexRoute = AppApprovalsIndexRouteImport.update({
-  id: '/approvals/',
-  path: '/approvals/',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppWebhooksNewRoute = AppWebhooksNewRouteImport.update({
-  id: '/webhooks/new',
-  path: '/webhooks/new',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppWebhooksIdRoute = AppWebhooksIdRouteImport.update({
-  id: '/webhooks/$id',
-  path: '/webhooks/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppSchedulesIdRoute = AppSchedulesIdRouteImport.update({
-  id: '/schedules/$id',
-  path: '/schedules/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppRunsIdRoute = AppRunsIdRouteImport.update({
-  id: '/runs/$id',
-  path: '/runs/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppPipelinesIdRoute = AppPipelinesIdRouteImport.update({
-  id: '/pipelines/$id',
-  path: '/pipelines/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppOrgIdRoute = AppOrgIdRouteImport.update({
-  id: '/org/$id',
-  path: '/org/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppJobsIdRoute = AppJobsIdRouteImport.update({
-  id: '/jobs/$id',
-  path: '/jobs/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const AppApprovalsIdRoute = AppApprovalsIdRouteImport.update({
-  id: '/approvals/$id',
-  path: '/approvals/$id',
-  getParentRoute: () => AppLayoutRoute,
-} as any)
-const ApiAuthJwksRoute = ApiAuthJwksRouteImport.update({
-  id: '/api/auth/jwks',
-  path: '/api/auth/jwks',
+const authOauthConsentRoute = authOauthConsentRouteImport.update({
+  id: '/(auth)/oauth/consent',
+  path: '/oauth/consent',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
@@ -234,10 +139,105 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
-const authOauthConsentRoute = authOauthConsentRouteImport.update({
-  id: '/(auth)/oauth/consent',
-  path: '/oauth/consent',
+const ApiAuthJwksRoute = ApiAuthJwksRouteImport.update({
+  id: '/api/auth/jwks',
+  path: '/api/auth/jwks',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppApprovalsIndexRoute = AppApprovalsIndexRouteImport.update({
+  id: '/approvals/',
+  path: '/approvals/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppApprovalsIdRoute = AppApprovalsIdRouteImport.update({
+  id: '/approvals/$id',
+  path: '/approvals/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppDlqIndexRoute = AppDlqIndexRouteImport.update({
+  id: '/dlq/',
+  path: '/dlq/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppEventsIndexRoute = AppEventsIndexRouteImport.update({
+  id: '/events/',
+  path: '/events/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppJobsIndexRoute = AppJobsIndexRouteImport.update({
+  id: '/jobs/',
+  path: '/jobs/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppJobsIdRoute = AppJobsIdRouteImport.update({
+  id: '/jobs/$id',
+  path: '/jobs/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppLogsIndexRoute = AppLogsIndexRouteImport.update({
+  id: '/logs/',
+  path: '/logs/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppOrgIdRoute = AppOrgIdRouteImport.update({
+  id: '/org/$id',
+  path: '/org/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppPipelinesIndexRoute = AppPipelinesIndexRouteImport.update({
+  id: '/pipelines/',
+  path: '/pipelines/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppPipelinesIdRoute = AppPipelinesIdRouteImport.update({
+  id: '/pipelines/$id',
+  path: '/pipelines/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppRunsIndexRoute = AppRunsIndexRouteImport.update({
+  id: '/runs/',
+  path: '/runs/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppRunsIdRoute = AppRunsIdRouteImport.update({
+  id: '/runs/$id',
+  path: '/runs/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppSchedulesIndexRoute = AppSchedulesIndexRouteImport.update({
+  id: '/schedules/',
+  path: '/schedules/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppSchedulesIdRoute = AppSchedulesIdRouteImport.update({
+  id: '/schedules/$id',
+  path: '/schedules/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppUsageIndexRoute = AppUsageIndexRouteImport.update({
+  id: '/usage/',
+  path: '/usage/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppWebhooksIndexRoute = AppWebhooksIndexRouteImport.update({
+  id: '/webhooks/',
+  path: '/webhooks/',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppWebhooksIdRoute = AppWebhooksIdRouteImport.update({
+  id: '/webhooks/$id',
+  path: '/webhooks/$id',
+  getParentRoute: () => AppLayoutRoute,
+} as any)
+const AppWebhooksNewRoute = AppWebhooksNewRouteImport.update({
+  id: '/webhooks/new',
+  path: '/webhooks/new',
+  getParentRoute: () => AppLayoutRoute,
 } as any)
 const AppProjectsProjectIdSettingsRoute =
   AppProjectsProjectIdSettingsRouteImport.update({
@@ -515,11 +515,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/sitemap.xml': {
-      id: '/sitemap.xml'
-      path: '/sitemap.xml'
-      fullPath: '/sitemap.xml'
-      preLoaderRoute: typeof SitemapDotxmlRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/app': {
@@ -529,95 +529,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppLayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app/': {
-      id: '/app/'
-      path: '/'
-      fullPath: '/app/'
-      preLoaderRoute: typeof AppIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/invitation/$id': {
-      id: '/invitation/$id'
-      path: '/invitation/$id'
-      fullPath: '/invitation/$id'
-      preLoaderRoute: typeof InvitationIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/app/dashboard': {
-      id: '/app/dashboard'
-      path: '/dashboard'
-      fullPath: '/app/dashboard'
-      preLoaderRoute: typeof AppDashboardRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/analytics': {
-      id: '/app/analytics'
-      path: '/analytics'
-      fullPath: '/app/analytics'
-      preLoaderRoute: typeof AppAnalyticsRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/(auth)/verify-email': {
-      id: '/(auth)/verify-email'
-      path: '/verify-email'
-      fullPath: '/verify-email'
-      preLoaderRoute: typeof authVerifyEmailRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/two-factor': {
-      id: '/(auth)/two-factor'
-      path: '/two-factor'
-      fullPath: '/two-factor'
-      preLoaderRoute: typeof authTwoFactorRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/sso': {
-      id: '/(auth)/sso'
-      path: '/sso'
-      fullPath: '/sso'
-      preLoaderRoute: typeof authSsoRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/signup': {
-      id: '/(auth)/signup'
-      path: '/signup'
-      fullPath: '/signup'
-      preLoaderRoute: typeof authSignupRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/reset-password': {
-      id: '/(auth)/reset-password'
-      path: '/reset-password'
-      fullPath: '/reset-password'
-      preLoaderRoute: typeof authResetPasswordRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/magic-link': {
-      id: '/(auth)/magic-link'
-      path: '/magic-link'
-      fullPath: '/magic-link'
-      preLoaderRoute: typeof authMagicLinkRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/login': {
-      id: '/(auth)/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof authLoginRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/(auth)/forgot-password': {
-      id: '/(auth)/forgot-password'
-      path: '/forgot-password'
-      fullPath: '/forgot-password'
-      preLoaderRoute: typeof authForgotPasswordRouteImport
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/(auth)/device': {
@@ -627,144 +543,95 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof authDeviceRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/app/webhooks/': {
-      id: '/app/webhooks/'
-      path: '/webhooks'
-      fullPath: '/app/webhooks/'
-      preLoaderRoute: typeof AppWebhooksIndexRouteImport
+    '/(auth)/forgot-password': {
+      id: '/(auth)/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/forgot-password'
+      preLoaderRoute: typeof authForgotPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/login': {
+      id: '/(auth)/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof authLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/magic-link': {
+      id: '/(auth)/magic-link'
+      path: '/magic-link'
+      fullPath: '/magic-link'
+      preLoaderRoute: typeof authMagicLinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/reset-password': {
+      id: '/(auth)/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof authResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/signup': {
+      id: '/(auth)/signup'
+      path: '/signup'
+      fullPath: '/signup'
+      preLoaderRoute: typeof authSignupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/sso': {
+      id: '/(auth)/sso'
+      path: '/sso'
+      fullPath: '/sso'
+      preLoaderRoute: typeof authSsoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/two-factor': {
+      id: '/(auth)/two-factor'
+      path: '/two-factor'
+      fullPath: '/two-factor'
+      preLoaderRoute: typeof authTwoFactorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/(auth)/verify-email': {
+      id: '/(auth)/verify-email'
+      path: '/verify-email'
+      fullPath: '/verify-email'
+      preLoaderRoute: typeof authVerifyEmailRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/app/': {
+      id: '/app/'
+      path: '/'
+      fullPath: '/app/'
+      preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppLayoutRoute
     }
-    '/app/usage/': {
-      id: '/app/usage/'
-      path: '/usage'
-      fullPath: '/app/usage/'
-      preLoaderRoute: typeof AppUsageIndexRouteImport
+    '/app/analytics': {
+      id: '/app/analytics'
+      path: '/analytics'
+      fullPath: '/app/analytics'
+      preLoaderRoute: typeof AppAnalyticsRouteImport
       parentRoute: typeof AppLayoutRoute
     }
-    '/app/settings/': {
-      id: '/app/settings/'
-      path: '/settings'
-      fullPath: '/app/settings/'
-      preLoaderRoute: typeof AppSettingsIndexRouteImport
+    '/app/dashboard': {
+      id: '/app/dashboard'
+      path: '/dashboard'
+      fullPath: '/app/dashboard'
+      preLoaderRoute: typeof AppDashboardRouteImport
       parentRoute: typeof AppLayoutRoute
     }
-    '/app/schedules/': {
-      id: '/app/schedules/'
-      path: '/schedules'
-      fullPath: '/app/schedules/'
-      preLoaderRoute: typeof AppSchedulesIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
+    '/invitation/$id': {
+      id: '/invitation/$id'
+      path: '/invitation/$id'
+      fullPath: '/invitation/$id'
+      preLoaderRoute: typeof InvitationIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/app/runs/': {
-      id: '/app/runs/'
-      path: '/runs'
-      fullPath: '/app/runs/'
-      preLoaderRoute: typeof AppRunsIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/pipelines/': {
-      id: '/app/pipelines/'
-      path: '/pipelines'
-      fullPath: '/app/pipelines/'
-      preLoaderRoute: typeof AppPipelinesIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/logs/': {
-      id: '/app/logs/'
-      path: '/logs'
-      fullPath: '/app/logs/'
-      preLoaderRoute: typeof AppLogsIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/jobs/': {
-      id: '/app/jobs/'
-      path: '/jobs'
-      fullPath: '/app/jobs/'
-      preLoaderRoute: typeof AppJobsIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/events/': {
-      id: '/app/events/'
-      path: '/events'
-      fullPath: '/app/events/'
-      preLoaderRoute: typeof AppEventsIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/dlq/': {
-      id: '/app/dlq/'
-      path: '/dlq'
-      fullPath: '/app/dlq/'
-      preLoaderRoute: typeof AppDlqIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/approvals/': {
-      id: '/app/approvals/'
-      path: '/approvals'
-      fullPath: '/app/approvals/'
-      preLoaderRoute: typeof AppApprovalsIndexRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/webhooks/new': {
-      id: '/app/webhooks/new'
-      path: '/webhooks/new'
-      fullPath: '/app/webhooks/new'
-      preLoaderRoute: typeof AppWebhooksNewRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/webhooks/$id': {
-      id: '/app/webhooks/$id'
-      path: '/webhooks/$id'
-      fullPath: '/app/webhooks/$id'
-      preLoaderRoute: typeof AppWebhooksIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/schedules/$id': {
-      id: '/app/schedules/$id'
-      path: '/schedules/$id'
-      fullPath: '/app/schedules/$id'
-      preLoaderRoute: typeof AppSchedulesIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/runs/$id': {
-      id: '/app/runs/$id'
-      path: '/runs/$id'
-      fullPath: '/app/runs/$id'
-      preLoaderRoute: typeof AppRunsIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/pipelines/$id': {
-      id: '/app/pipelines/$id'
-      path: '/pipelines/$id'
-      fullPath: '/app/pipelines/$id'
-      preLoaderRoute: typeof AppPipelinesIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/org/$id': {
-      id: '/app/org/$id'
-      path: '/org/$id'
-      fullPath: '/app/org/$id'
-      preLoaderRoute: typeof AppOrgIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/jobs/$id': {
-      id: '/app/jobs/$id'
-      path: '/jobs/$id'
-      fullPath: '/app/jobs/$id'
-      preLoaderRoute: typeof AppJobsIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/app/approvals/$id': {
-      id: '/app/approvals/$id'
-      path: '/approvals/$id'
-      fullPath: '/app/approvals/$id'
-      preLoaderRoute: typeof AppApprovalsIdRouteImport
-      parentRoute: typeof AppLayoutRoute
-    }
-    '/api/auth/jwks': {
-      id: '/api/auth/jwks'
-      path: '/api/auth/jwks'
-      fullPath: '/api/auth/jwks'
-      preLoaderRoute: typeof ApiAuthJwksRouteImport
+    '/(auth)/oauth/consent': {
+      id: '/(auth)/oauth/consent'
+      path: '/oauth/consent'
+      fullPath: '/oauth/consent'
+      preLoaderRoute: typeof authOauthConsentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/auth/$': {
@@ -774,12 +641,145 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/(auth)/oauth/consent': {
-      id: '/(auth)/oauth/consent'
-      path: '/oauth/consent'
-      fullPath: '/oauth/consent'
-      preLoaderRoute: typeof authOauthConsentRouteImport
+    '/api/auth/jwks': {
+      id: '/api/auth/jwks'
+      path: '/api/auth/jwks'
+      fullPath: '/api/auth/jwks'
+      preLoaderRoute: typeof ApiAuthJwksRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/app/approvals/': {
+      id: '/app/approvals/'
+      path: '/approvals'
+      fullPath: '/app/approvals/'
+      preLoaderRoute: typeof AppApprovalsIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/approvals/$id': {
+      id: '/app/approvals/$id'
+      path: '/approvals/$id'
+      fullPath: '/app/approvals/$id'
+      preLoaderRoute: typeof AppApprovalsIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/dlq/': {
+      id: '/app/dlq/'
+      path: '/dlq'
+      fullPath: '/app/dlq/'
+      preLoaderRoute: typeof AppDlqIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/events/': {
+      id: '/app/events/'
+      path: '/events'
+      fullPath: '/app/events/'
+      preLoaderRoute: typeof AppEventsIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/jobs/': {
+      id: '/app/jobs/'
+      path: '/jobs'
+      fullPath: '/app/jobs/'
+      preLoaderRoute: typeof AppJobsIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/jobs/$id': {
+      id: '/app/jobs/$id'
+      path: '/jobs/$id'
+      fullPath: '/app/jobs/$id'
+      preLoaderRoute: typeof AppJobsIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/logs/': {
+      id: '/app/logs/'
+      path: '/logs'
+      fullPath: '/app/logs/'
+      preLoaderRoute: typeof AppLogsIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/org/$id': {
+      id: '/app/org/$id'
+      path: '/org/$id'
+      fullPath: '/app/org/$id'
+      preLoaderRoute: typeof AppOrgIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/pipelines/': {
+      id: '/app/pipelines/'
+      path: '/pipelines'
+      fullPath: '/app/pipelines/'
+      preLoaderRoute: typeof AppPipelinesIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/pipelines/$id': {
+      id: '/app/pipelines/$id'
+      path: '/pipelines/$id'
+      fullPath: '/app/pipelines/$id'
+      preLoaderRoute: typeof AppPipelinesIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/runs/': {
+      id: '/app/runs/'
+      path: '/runs'
+      fullPath: '/app/runs/'
+      preLoaderRoute: typeof AppRunsIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/runs/$id': {
+      id: '/app/runs/$id'
+      path: '/runs/$id'
+      fullPath: '/app/runs/$id'
+      preLoaderRoute: typeof AppRunsIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/schedules/': {
+      id: '/app/schedules/'
+      path: '/schedules'
+      fullPath: '/app/schedules/'
+      preLoaderRoute: typeof AppSchedulesIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/schedules/$id': {
+      id: '/app/schedules/$id'
+      path: '/schedules/$id'
+      fullPath: '/app/schedules/$id'
+      preLoaderRoute: typeof AppSchedulesIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/settings/': {
+      id: '/app/settings/'
+      path: '/settings'
+      fullPath: '/app/settings/'
+      preLoaderRoute: typeof AppSettingsIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/usage/': {
+      id: '/app/usage/'
+      path: '/usage'
+      fullPath: '/app/usage/'
+      preLoaderRoute: typeof AppUsageIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/webhooks/': {
+      id: '/app/webhooks/'
+      path: '/webhooks'
+      fullPath: '/app/webhooks/'
+      preLoaderRoute: typeof AppWebhooksIndexRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/webhooks/$id': {
+      id: '/app/webhooks/$id'
+      path: '/webhooks/$id'
+      fullPath: '/app/webhooks/$id'
+      preLoaderRoute: typeof AppWebhooksIdRouteImport
+      parentRoute: typeof AppLayoutRoute
+    }
+    '/app/webhooks/new': {
+      id: '/app/webhooks/new'
+      path: '/webhooks/new'
+      fullPath: '/app/webhooks/new'
+      preLoaderRoute: typeof AppWebhooksNewRouteImport
+      parentRoute: typeof AppLayoutRoute
     }
     '/app/projects/$projectId/settings': {
       id: '/app/projects/$projectId/settings'

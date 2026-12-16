@@ -46,7 +46,7 @@ function normalizeWebhookSubscriptions(
 }
 
 const fetchWebhookSubscriptions = createServerFn({ method: "GET" })
-  .inputValidator((data: ListParams) => data)
+  .validator((data: ListParams) => data)
   .middleware([authMiddleware])
   .handler(
     async ({
@@ -64,7 +64,7 @@ const fetchWebhookSubscriptions = createServerFn({ method: "GET" })
   );
 
 const fetchWebhookDeliveries = createServerFn({ method: "GET" })
-  .inputValidator((data: ListParams & { webhookId?: string }) => data)
+  .validator((data: ListParams & { webhookId?: string }) => data)
   .middleware([authMiddleware])
   .handler(
     async ({ context, data }): Promise<PaginatedResponse<WebhookDelivery>> => {
@@ -85,9 +85,7 @@ const fetchWebhookDeliveries = createServerFn({ method: "GET" })
   );
 
 const createWebhookFn = createServerFn({ method: "POST" })
-  .inputValidator(
-    (data: { webhook_url: string; event_types: string[] }) => data
-  )
+  .validator((data: { webhook_url: string; event_types: string[] }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<CreateWebhookResult> => {
     const projectId = await requireActiveProjectScope(
@@ -107,7 +105,7 @@ const createWebhookFn = createServerFn({ method: "POST" })
   });
 
 const deleteWebhookFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
     await requireActiveProjectScope(context, "webhooks:write");
@@ -119,7 +117,7 @@ const deleteWebhookFn = createServerFn({ method: "POST" })
   });
 
 const testWebhookFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { url: string; secret?: string }) => data)
+  .validator((data: { url: string; secret?: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<WebhookDelivery> => {
     await requireActiveProjectScope(context, "webhooks:write");

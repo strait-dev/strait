@@ -21,7 +21,7 @@ import { authMiddleware } from "@/middlewares/auth";
 import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
 
 const fetchDlqRuns = createServerFn({ method: "GET" })
-  .inputValidator((data: ListParams & { search?: string }) => data)
+  .validator((data: ListParams & { search?: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -40,7 +40,7 @@ const fetchDlqRuns = createServerFn({ method: "GET" })
   );
 
 const replayDlqRunFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { runId: string }) => data)
+  .validator((data: { runId: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -55,7 +55,7 @@ const replayDlqRunFn = createServerFn({ method: "POST" })
   );
 
 const purgeDlqRunFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { runId: string }) => data)
+  .validator((data: { runId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
     await requireActiveProjectScope(context, "dlq:purge");
@@ -67,7 +67,7 @@ const purgeDlqRunFn = createServerFn({ method: "POST" })
   });
 
 const bulkReplayDlqFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { run_ids: string[] }) => data)
+  .validator((data: { run_ids: string[] }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics

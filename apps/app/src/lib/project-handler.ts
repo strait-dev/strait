@@ -40,7 +40,7 @@ export async function ensureProjectTable(pool: {
 
 /** Create a new project under an organization. */
 export const createProjectServerFn = createServerFn({ method: "POST" })
-  .inputValidator(
+  .validator(
     (data: { organizationId: string; name: string; description?: string }) =>
       z
         .object({
@@ -101,7 +101,7 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
 
 /** List projects for an organization. */
 export const listProjectsServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: { organizationId: string }) =>
+  .validator((data: { organizationId: string }) =>
     z.object({ organizationId: z.string().min(1) }).parse(data)
   )
   .middleware([authMiddleware])
@@ -125,7 +125,7 @@ export const listProjectsServerFn = createServerFn({ method: "GET" })
 
 /** Set the active project for the current user. */
 export const setActiveProjectServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { projectId: string }) =>
+  .validator((data: { projectId: string }) =>
     z.object({ projectId: z.string().min(1) }).parse(data)
   )
   .middleware([authMiddleware])

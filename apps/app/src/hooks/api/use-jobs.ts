@@ -55,9 +55,7 @@ function slugFromName(name: string) {
 }
 
 export const fetchJobs = createServerFn({ method: "GET" })
-  .inputValidator(
-    (data: ListParams & { status?: string; search?: string }) => data
-  )
+  .validator((data: ListParams & { status?: string; search?: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -77,7 +75,7 @@ export const fetchJobs = createServerFn({ method: "GET" })
   );
 
 const fetchJob = createServerFn({ method: "GET" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -90,7 +88,7 @@ const fetchJob = createServerFn({ method: "GET" })
   );
 
 export const triggerJobFn = createServerFn({ method: "POST" })
-  .inputValidator(
+  .validator(
     (data: { id: string; payload?: unknown; priority?: number }) => data
   )
   .middleware([authMiddleware])
@@ -108,7 +106,7 @@ export const triggerJobFn = createServerFn({ method: "POST" })
   );
 
 const createJobFn = createServerFn({ method: "POST" })
-  .inputValidator((data: CreateJobInput) => data)
+  .validator((data: CreateJobInput) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -139,7 +137,7 @@ const createJobFn = createServerFn({ method: "POST" })
   );
 
 const updateJobFn = createServerFn({ method: "POST" })
-  .inputValidator((data: UpdateJobInput) => data)
+  .validator((data: UpdateJobInput) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -153,7 +151,7 @@ const updateJobFn = createServerFn({ method: "POST" })
   );
 
 export const deleteJobFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
     await requireActiveProjectScope(context, "jobs:write");
@@ -163,7 +161,7 @@ export const deleteJobFn = createServerFn({ method: "POST" })
   });
 
 const fetchJobHealth = createServerFn({ method: "GET" })
-  .inputValidator((data: { id: string; window?: string }) => data)
+  .validator((data: { id: string; window?: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<JobHealthResponse> => {
     await requireActiveProjectScope(context, "jobs:read");
@@ -175,7 +173,7 @@ const fetchJobHealth = createServerFn({ method: "GET" })
   });
 
 export const pauseJobFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string; reason?: string }) => data)
+  .validator((data: { id: string; reason?: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -191,7 +189,7 @@ export const pauseJobFn = createServerFn({ method: "POST" })
   );
 
 export const resumeJobFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
