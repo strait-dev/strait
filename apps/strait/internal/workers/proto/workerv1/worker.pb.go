@@ -2393,11 +2393,16 @@ type WorkflowDefinition struct {
 	// The retry policy of the steps and of calls that save nothing.
 	RetryJson []byte `protobuf:"bytes,5,opt,name=retry_json,json=retryJson,proto3" json:"retry_json,omitempty"`
 	// Unset means the default of the server.
-	BudgetMs      int64 `protobuf:"varint,6,opt,name=budget_ms,json=budgetMs,proto3" json:"budget_ms,omitempty"`
-	TimeoutMs     int64 `protobuf:"varint,7,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
-	RunTimeoutMs  int64 `protobuf:"varint,8,opt,name=run_timeout_ms,json=runTimeoutMs,proto3" json:"run_timeout_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BudgetMs     int64 `protobuf:"varint,6,opt,name=budget_ms,json=budgetMs,proto3" json:"budget_ms,omitempty"`
+	TimeoutMs    int64 `protobuf:"varint,7,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
+	RunTimeoutMs int64 `protobuf:"varint,8,opt,name=run_timeout_ms,json=runTimeoutMs,proto3" json:"run_timeout_ms,omitempty"`
+	// What a run does when the code of its version no longer answers: move_on or hold. Unset keeps the
+	// workflow's policy, which is move_on for a new workflow. It is a setting of the workflow, not part of the
+	// definition, so changing it under a known code version is no conflict. Only a key with workflows:write
+	// changes it.
+	VersionGonePolicy string `protobuf:"bytes,9,opt,name=version_gone_policy,json=versionGonePolicy,proto3" json:"version_gone_policy,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *WorkflowDefinition) Reset() {
@@ -2486,6 +2491,13 @@ func (x *WorkflowDefinition) GetRunTimeoutMs() int64 {
 	return 0
 }
 
+func (x *WorkflowDefinition) GetVersionGonePolicy() string {
+	if x != nil {
+		return x.VersionGonePolicy
+	}
+	return ""
+}
+
 type WorkflowRegistered struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Slug       string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
@@ -2493,10 +2505,12 @@ type WorkflowRegistered struct {
 	// created | unchanged. Unset when error is set, and then the worker gets no call of this workflow.
 	Status string `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
 	// True when new runs start on this code version.
-	Current       bool           `protobuf:"varint,4,opt,name=current,proto3" json:"current,omitempty"`
-	Error         *WorkflowError `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Current bool           `protobuf:"varint,4,opt,name=current,proto3" json:"current,omitempty"`
+	Error   *WorkflowError `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	// The workflow's policy after the registration: move_on or hold. Unset when error is set.
+	VersionGonePolicy string `protobuf:"bytes,6,opt,name=version_gone_policy,json=versionGonePolicy,proto3" json:"version_gone_policy,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *WorkflowRegistered) Reset() {
@@ -2562,6 +2576,13 @@ func (x *WorkflowRegistered) GetError() *WorkflowError {
 		return x.Error
 	}
 	return nil
+}
+
+func (x *WorkflowRegistered) GetVersionGonePolicy() string {
+	if x != nil {
+		return x.VersionGonePolicy
+	}
+	return ""
 }
 
 // WorkflowCall is what a call of a workflow run needs besides the fields of its assignment.
@@ -4130,7 +4151,7 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\rassignment_id\x18\x05 \x01(\tR\fassignmentId\x12$\n" +
 	"\x0eretry_after_ms\x18\x06 \x01(\x03R\fretryAfterMs\x12'\n" +
 	"\x0fminimum_version\x18\a \x01(\tR\x0eminimumVersion\x12'\n" +
-	"\x0fmaximum_version\x18\b \x01(\tR\x0emaximumVersion\"\x8b\x02\n" +
+	"\x0fmaximum_version\x18\b \x01(\tR\x0emaximumVersion\"\xbb\x02\n" +
 	"\x12WorkflowDefinition\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -4141,14 +4162,16 @@ const file_worker_v1_worker_proto_rawDesc = "" +
 	"\tbudget_ms\x18\x06 \x01(\x03R\bbudgetMs\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\a \x01(\x03R\ttimeoutMs\x12$\n" +
-	"\x0erun_timeout_ms\x18\b \x01(\x03R\frunTimeoutMs\"\xb2\x01\n" +
+	"\x0erun_timeout_ms\x18\b \x01(\x03R\frunTimeoutMs\x12.\n" +
+	"\x13version_gone_policy\x18\t \x01(\tR\x11versionGonePolicy\"\xe2\x01\n" +
 	"\x12WorkflowRegistered\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1f\n" +
 	"\vworkflow_id\x18\x02 \x01(\tR\n" +
 	"workflowId\x12\x16\n" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12\x18\n" +
 	"\acurrent\x18\x04 \x01(\bR\acurrent\x125\n" +
-	"\x05error\x18\x05 \x01(\v2\x1f.strait.worker.v1.WorkflowErrorR\x05error\"\xce\x02\n" +
+	"\x05error\x18\x05 \x01(\v2\x1f.strait.worker.v1.WorkflowErrorR\x05error\x12.\n" +
+	"\x13version_gone_policy\x18\x06 \x01(\tR\x11versionGonePolicy\"\xce\x02\n" +
 	"\fWorkflowCall\x12\x1a\n" +
 	"\bworkflow\x18\x01 \x01(\tR\bworkflow\x12!\n" +
 	"\fcode_version\x18\x02 \x01(\tR\vcodeVersion\x12\x1b\n" +

@@ -59,7 +59,7 @@ var (
 		"publishPipelineLocked", "lockPipelineGraph", "createCanaryDeployment",
 		"holdEventKey",
 		"registerWorkflowsTx", "lockWorkflowsForRegistration", "registerWorkflowEndpoint", "insertWorkflowVersions",
-		"moveWorkflowVersions", "setCurrentWorkflowVersions", "lockWorkflowForTrigger", "triggerWorkflowTx", "workflowTriggerKeyHolder",
+		"moveWorkflowVersions", "setCurrentWorkflowVersions", "setWorkflowPolicies", "lockWorkflowForTrigger", "triggerWorkflowTx", "workflowTriggerKeyHolder",
 		"lockWorkflowCall", "moveWorkflowCall", "endWorkflowCallInTx", "settleWorkflowCall",
 		"openWorkflowWaits", "lockWorkflowWaitRun", "holdWorkflowEventKeys",
 		"lockWorkflowControl", "pauseWorkflowRunNow", "workflowRunNotCanceled",

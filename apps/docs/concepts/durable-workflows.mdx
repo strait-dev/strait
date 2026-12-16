@@ -1,0 +1,71 @@
+---
+title: "Code-first Workflows"
+description: "Write a workflow as one function in your own code. Strait calls it, saves each step, and calls it again after a crash, a wait or a deploy."
+icon: "code"
+---
+
+A code-first workflow is a function in your code that runs steps. Strait calls the function, and the function saves each step to Strait as it ends. When the function is called again, for example after a crash, a sleep or a deploy, it gets the saved steps back and skips them. Only the steps that never ended run again.
+
+Your code stays on your infrastructure. Strait calls it at an HTTP endpoint you register, or sends the call to a [private worker](/guides/private-workers) over its stream. A [pipeline](/concepts/pipelines) is a graph you declare to Strait. A code-first workflow is code you deploy yourself.
+
+<Note>
+No published Strait SDK runs code-first workflows yet. Strait's side is complete: the routes, the signed calls and the step journal. Until an SDK ships, the code that answers a call implements the [Workflow Protocol](/reference/workflow-protocol) itself. Names such as `step.run`, `step.patched` and `serve()` on these pages are the SDK shape that is planned, not a package you can install today.
+</Note>
+
+## How a Run Moves
+
+1. **Register.** Each deploy of your code registers its workflows under a code version, such as a git hash. See [Workflows API](/api-reference/workflows).
+2. **Trigger.** `POST /v1/workflows/{workflowID}/trigger` creates a run. The run is pinned to the code version that is current at that moment.
+3. **Call.** Strait claims the run and calls your code with the input and the steps saved so far, called the journal.
+4. **Save.** Each step that ends is saved with `POST /sdk/v1/runs/{runID}/steps` before the function goes on. A save is checked against the claim of the call, so only one call of a run can save at a time.
+5. **End the call.** The function returns, throws, or stops because every branch waits. Strait moves the run: `completed`, `failed`, `waiting`, or `queued` for the next call.
+
+A run is a row of the run list with the kind `workflow`. It has the [run states](/concepts/runs#run-states) of every run, and the dashboard and `GET /v1/runs/{runID}` show it as any other run.
+
+## Saved Steps
+
+A step is named by its name, the branch it runs in, and a counter for a name that occurs more than once. The code that answers the call computes this key, as the [protocol](/reference/workflow-protocol#the-journal) says, and the same step has the same key in every call of the run.
+
+| Saved state | What the function does when it reaches the step |
+|---|---|
+| `completed` | Returns the saved result. The step does not run again. |
+| `failed` | Throws the saved error. The step does not run again. |
+| `running` | A try failed and another try is due. It runs the step again after `retry_in_ms`. |
+| `waiting` | A wait is open. The branch stops here until the wait resolves. |
+
+Rules that follow from this:
+
+- A step result must be JSON. A result over the inline limit of the call is uploaded first and saved as a reference. See [Workflow Limits](/reference/workflow-limits).
+- A step may run more than once: a call can crash after the work and before the save. Pass the step key to the systems you call as an idempotency key. It is `<idempotency key of the run>_<step key>`.
+- The first save of a step wins. A late save from a call that lost the run is refused with `claim_lost`, and the saved result stays.
+- A failed try with tries left is saved as `running`, and the next try waits for its retry delay. The tries of a step are counted on the step. Calls that fail and save nothing are counted on the run, up to its `max_attempts`, and then the run goes to the dead letter queue.
+
+## Waits and Groups
+
+A step can wait: a sleep, an event, a child run, or the first of several waits. A wait is saved when it opens and resolves in Strait, so the run uses no compute while it waits. Steps can also run in parallel branches with `all` and `race`. See [Workflow Waits](/concepts/workflow-waits).
+
+A workflow does not invoke a pipeline in this release. A step that invokes a pipeline is refused with `unsupported_step_type`, and no child run starts. Invoke a job or another workflow instead.
+
+## Versions
+
+A run keeps the code version it started on. A deploy changes only the runs triggered after it. When the code of a running workflow changes its steps under a run, the run ends with `code_changed`. When the version a run is pinned to no longer answers, the run moves to the version that answers, or waits for it. See [Workflow Versions](/concepts/workflow-versions).
+
+## Control and Cleanup
+
+A run can be paused, resumed and canceled, can have a deadline and a start window, and can register cleanup functions that run when it ends. See [Workflow Lifecycle](/concepts/workflow-lifecycle).
+
+## Monitoring
+
+The metrics and alerts of workflow runs are in [Observability](/operations/observability#workflow-runs). Each alert has a runbook:
+
+- [Stuck workflow runs](/operations/workflow-stuck-runs)
+- [Runs that ended code_changed](/operations/workflow-code-changed)
+- [Refused step saves](/operations/workflow-save-refusals)
+- [Journal growth](/operations/workflow-journal-growth)
+- [Held runs](/operations/workflow-held-runs)
+
+## Next
+
+- [Workflow Protocol](/reference/workflow-protocol): the messages, for an SDK author or a debugging session
+- [Workflows API](/api-reference/workflows): register, trigger, replay, pause, resume and cancel
+- [Workflow Limits](/reference/workflow-limits)

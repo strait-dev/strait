@@ -211,6 +211,15 @@ created by Strait v1 is refused.
   `pg_advisory_lock` outside `lock_session.go`, the relay and timer listeners, and the files it names.
 - **Sweeps are bounded.** Every background delete is a bounded statement in a short transaction of its own and
   takes no queue-style locks (`sweeps.go`; `specs/retention`).
+- **A run's rows without a foreign key go with it.** `sweepRunSideTables` lists the tables that hang off a run by
+  `run_id` with no foreign key, among them the workflow journal `workflow_run_steps` and `workflow_run_pauses`;
+  `runDeleteSQL` and the project purge delete their rows with the run. A new such table goes in the list, or its
+  rows outlive their run. The journal rows of a workflow run also weigh in the retention batch.
+- **The workflow journal has a partition for each UTC day of run ids.** `EnsureWorkflowJournalPartitions` makes
+  the coming days, and skips a day whose run ids already have rows in the default partition;
+  `DropEmptyWorkflowJournalPartitions` drops an old day only when it is empty, locking the parent before the day as
+  a save does, with a lock timeout of one second (`workflow_journal_partitions.go`). Both run as the server's role
+  through the `SECURITY DEFINER` functions of the journal migration, which `strait_grant_app_role` grants.
 - **Lists page by keyset** on a unique last column (`keyset.go`), never by timestamp alone.
 - **Ids are UUIDv7 `uuid` columns; `""` in Go is `NULL`** (`dbscan.NilIfEmptyString`). A malformed id in a path is
   answered 404 by the router before any statement runs; one that reaches a statement from a query, a header or a

@@ -746,6 +746,7 @@ func (s *Server) routes() chi.Router {
 		r.Route("/workflows", func(r chi.Router) {
 			r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsWrite), rateLimit(workflowRegisterRateLimit, time.Minute)).Post("/register", TypedHandler(s, http.StatusOK, s.handleRegisterWorkflows))
 			r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsTrigger), triggerLimit).Post("/{workflowID}/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerWorkflow))
+			r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsRead)).Get("/{workflowID}", TypedHandler(s, http.StatusOK, s.handleGetWorkflow))
 		})
 
 		r.Route("/approvals", func(r chi.Router) {

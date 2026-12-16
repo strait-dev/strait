@@ -89,6 +89,9 @@ type WorkflowDefinitionInput struct {
 	Retry       json.RawMessage
 	// BudgetMS, TimeoutMS and RunTimeoutMS are 0 for the default of the server.
 	BudgetMS, TimeoutMS, RunTimeoutMS int64
+	// VersionGone is the policy the registration sets for the workflow, or empty to keep the one it has. It is
+	// a setting of the workflow and not part of the definition, so it changes no hash.
+	VersionGone VersionGonePolicy
 }
 
 // workflowRetry is the retry policy of a workflow: the policy of a job and the number of tries.
@@ -101,7 +104,7 @@ type workflowRetry struct {
 // NewWorkflowDefinition checks one workflow of a registration and returns its definition. field
 // is the place of the workflow in the request, such as workflows[2], for the error.
 func NewWorkflowDefinition(field string, in *WorkflowDefinitionInput) (WorkflowDefinition, error) {
-	if err := CheckWorkflowName(field+".slug", in.Slug); err != nil {
+	if err := checkWorkflowSettings(field, in); err != nil {
 		return WorkflowDefinition{}, err
 	}
 	def := WorkflowDefinition{Name: in.Name, Description: in.Description, MaxAttempts: DefaultWorkflowAttempts}
@@ -132,6 +135,18 @@ func NewWorkflowDefinition(field string, in *WorkflowDefinitionInput) (WorkflowD
 		return WorkflowDefinition{}, err
 	}
 	return def, nil
+}
+
+// checkWorkflowSettings checks the slug and the version gone policy of one workflow, the fields a
+// registration carries that are not part of its definition.
+func checkWorkflowSettings(field string, in *WorkflowDefinitionInput) error {
+	if err := CheckWorkflowName(field+".slug", in.Slug); err != nil {
+		return err
+	}
+	if in.VersionGone != "" && !in.VersionGone.Valid() {
+		return fieldError(field+".version_gone_policy", "must be move_on or hold")
+	}
+	return nil
 }
 
 // workflowInputSchema returns the compact input schema of a definition, or nil for none, once it

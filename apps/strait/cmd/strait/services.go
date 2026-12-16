@@ -1192,6 +1192,7 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 			})),
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithWorkflowLeases(workflows.NewLeaseSweep(queries)),
+		scheduler.WithWorkflowHealth(queries),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
 			PipelineCallback: deps.timer.stepCallback,
@@ -1301,7 +1302,7 @@ func baseSchedulerOptions(deps workerRuntimeDeps) []scheduler.SchedulerOption {
 			Interval:    24 * time.Hour,
 			MonthsAhead: 2,
 			Logger:      slog.Default(),
-		}).WithAdvisoryLocker(queries).Job(),
+		}).WithAdvisoryLocker(queries).WithWorkflowJournal(queries).Job(),
 		scheduler.NewDLQAgeOut(queries, scheduler.DLQAgeOutConfig{
 			Interval:   24 * time.Hour,
 			Retention:  30 * 24 * time.Hour,

@@ -117,6 +117,71 @@ func TestGrantedAppRole(t *testing.T) {
 		assert.False(t, exists(t, name))
 	})
 
+	// The journal days are made and dropped by the server's role, so they are tested here, in a database of their
+	// own: the drop looks at every day.
+	journalDay := func(d time.Time) string { return "workflow_run_steps_p" + d.Format("20060102") }
+	journalRunOn := func(d time.Time) string { return domain.RetentionCutoffID(d.Add(time.Hour)).String() }
+	journalPartitionOf := func(t *testing.T, runID string) string {
+		t.Helper()
+		var name string
+		require.NoError(t, ownerPool.QueryRow(ctx,
+			`SELECT DISTINCT tableoid::regclass::text FROM workflow_run_steps WHERE run_id = $1`, runID).Scan(&name))
+		return name
+	}
+	saveStep := func(t *testing.T, runID string) {
+		t.Helper()
+		_, err := platformPool.Exec(ctx, journalRowSQL, runID, uuid.NewString())
+		require.NoError(t, err)
+	}
+
+	t.Run("WFL-244 a step lands in the day partition of its run id, made ahead of time", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(1, 0, 0)
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 1))
+		require.True(t, exists(t, journalDay(d)))
+		require.True(t, exists(t, journalDay(d.AddDate(0, 0, 1))))
+
+		run, next := journalRunOn(d), journalRunOn(d.AddDate(0, 0, 1))
+		saveStep(t, run)
+		saveStep(t, next)
+		assert.Equal(t, journalDay(d), journalPartitionOf(t, run))
+		assert.Equal(t, journalDay(d.AddDate(0, 0, 1)), journalPartitionOf(t, next))
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 1), "a second pass changes nothing")
+	})
+
+	t.Run("WFL-244 a day whose rows already sit in the default partition is not made", func(t *testing.T) {
+		d := time.Now().UTC().Truncate(24*time.Hour).AddDate(2, 0, 0)
+		run := journalRunOn(d)
+		saveStep(t, run)
+		require.Equal(t, "workflow_run_steps_default", journalPartitionOf(t, run))
+
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 0))
+		assert.False(t, exists(t, journalDay(d)))
+		assert.Equal(t, "workflow_run_steps_default", journalPartitionOf(t, run), "the row stays where it was")
+	})
+
+	t.Run("WFL-245 only an empty day that ended before the cutoff is dropped", func(t *testing.T) {
+		d := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 2))
+		full := journalRunOn(d.AddDate(0, 0, 1))
+		saveStep(t, full)
+
+		// The cutoff is the end of the second day: the first is empty and ended, the second holds a row, the
+		// third has not ended, and every day the migration made is later.
+		dropped, err := q.DropEmptyWorkflowJournalPartitions(ctx, system, d.AddDate(0, 0, 2))
+		require.NoError(t, err)
+		assert.Equal(t, 1, dropped)
+		assert.False(t, exists(t, journalDay(d)), "an empty day that ended is dropped")
+		assert.True(t, exists(t, journalDay(d.AddDate(0, 0, 1))), "a day with a row stays")
+		assert.True(t, exists(t, journalDay(d.AddDate(0, 0, 2))), "a day that has not ended stays")
+
+		_, err = platformPool.Exec(ctx, `DELETE FROM workflow_run_steps WHERE run_id = $1`, full)
+		require.NoError(t, err)
+		dropped, err = q.DropEmptyWorkflowJournalPartitions(ctx, system, d.AddDate(0, 0, 2))
+		require.NoError(t, err)
+		assert.Equal(t, 1, dropped)
+		assert.False(t, exists(t, journalDay(d.AddDate(0, 0, 1))), "the day goes once its last row is deleted")
+	})
+
 	t.Run("it rebuilds the indexes maintenance names", func(t *testing.T) {
 		for _, index := range []string{
 			"idx_runs_live", "idx_webhook_deliveries_pending", "idx_runs_wake_due",

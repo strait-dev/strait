@@ -117,8 +117,28 @@ func NewSaver(db SaveStore) *Saver {
 }
 
 // Save checks a save, writes it, and answers with the rows as they are now. A *ProtocolError is a refusal and
-// saved nothing; any other error says nothing about the rows, and the client sends the same save again.
+// saved nothing; any other error says nothing about the rows, and the client sends the same save again. Each save
+// is counted by its outcome.
 func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
+	reply, err := s.save(ctx, caller, req)
+	recordSave(ctx, err)
+	return reply, err
+}
+
+// ReadSteps answers GET steps: with seen, the waits that resolved after it; otherwise the page of the journal after
+// the key after, or the first page when after is empty. A cursor that is no key is a bad request.
+func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen *int) (*StepsPage, error) {
+	scope, err := store.NewProjectScope(caller.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if seen != nil {
+		return s.readResolved(ctx, scope, caller.RunID, *seen)
+	}
+	return s.readJournalPage(ctx, scope, caller.RunID, after)
+}
+
+func (s *Saver) save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
 	if err := checkSave(req); err != nil {
 		return nil, err
 	}
@@ -152,19 +172,6 @@ func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 	}
 	crashpoint.Hit(crashpoint.WorkflowAfterStepSave)
 	return s.reply(ctx, caller, req, save, answer)
-}
-
-// ReadSteps answers GET steps: with seen, the waits that resolved after it; otherwise the page of the journal after
-// the key after, or the first page when after is empty. A cursor that is no key is a bad request.
-func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen *int) (*StepsPage, error) {
-	scope, err := store.NewProjectScope(caller.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	if seen != nil {
-		return s.readResolved(ctx, scope, caller.RunID, *seen)
-	}
-	return s.readJournalPage(ctx, scope, caller.RunID, after)
 }
 
 // saveInGroup writes a save in the statement of a group, or alone when the statement of its group failed.

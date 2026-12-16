@@ -610,6 +610,101 @@ groups:
             could not make progress. Use the scheduler/pipeline dashboard
             and pipeline debugger to identify blocked dependencies.
 
+  - name: strait.workflows
+    interval: 30s
+    rules:
+      - alert: StraitWorkflowRunsStuck
+        # The gauge counts a run only after it has not moved for 15 minutes past the time it should have, so a
+        # backoff, a lease sweep or a timer that is a little late never fires this.
+        expr: max by (reason) (strait_workflow_runs_stuck) > 0
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: "Workflow runs are stuck ({{ $labels.reason }})"
+          runbook_url: https://docs.strait.dev/operations/workflow-stuck-runs
+          description: |
+            At least one code-first workflow run has not moved for 15 minutes past
+            the time it should have, for 10 minutes more. The reason label says
+            which loop did not move it: queued (no claim), lease (the lease sweep),
+            no_wait (a waiting run that nothing can wake) or overdue_wait (a timer
+            that did not fire).
+
+      - alert: StraitWorkflowCodeChanged
+        # A run that ends code_changed is lost to its deploy until a person replays it, so one is enough. The first
+        # one of a process creates its series, and increase() sees no change in a series that starts at 1.
+        expr: |
+          sum(increase(strait_workflow_runs_code_changed_total[15m])) > 0
+          or sum(strait_workflow_runs_code_changed_total unless strait_workflow_runs_code_changed_total offset 15m) > 0
+        for: 0m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Workflow runs ended in the dead letter queue as code_changed
+          runbook_url: https://docs.strait.dev/operations/workflow-code-changed
+          description: |
+            A deploy changed the steps of a workflow under runs that had already
+            saved steps, and the runs ended in the dead letter queue with the reason
+            code_changed. They do not retry. Fix the code or patch it, then replay
+            them.
+
+      - alert: StraitWorkflowSaveRefusals
+        # claim_lost and run_ended are the answers of an ordinary race: a call that lost its run, or a save after
+        # a cancel. Every other refusal is a bug in the code, a limit, or an overloaded server.
+        expr: |
+          sum(rate(strait_workflow_step_saves_total{outcome!~"saved|claim_lost|run_ended"}[10m])) > 0.1
+          and sum(rate(strait_workflow_step_saves_total{outcome!~"saved|claim_lost|run_ended"}[10m]))
+            > 0.01 * sum(rate(strait_workflow_step_saves_total[10m]))
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Strait refuses step saves of workflow calls
+          runbook_url: https://docs.strait.dev/operations/workflow-save-refusals
+          description: |
+            More than one step save in ten seconds, and more than 1 in 100 of all
+            step saves, was refused or failed for 10 minutes. The outcome label of
+            strait_workflow_step_saves_total names the refusal code.
+
+      - alert: StraitWorkflowJournalGrowth
+        expr: |
+          max(strait_workflow_journal_bytes) > 1073741824
+          and max(strait_workflow_journal_bytes) > 1.2 * max(strait_workflow_journal_bytes offset 1d)
+        for: 1h
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: The journal of workflow runs grew by more than 20% in a day
+          runbook_url: https://docs.strait.dev/operations/workflow-journal-growth
+          description: |
+            The journal of workflow runs is larger than 1 GiB and grew by more than
+            20% in the last day. Each saved step is a row, kept as long as its run.
+            Check which workflows save the most steps and the run retention.
+
+      - alert: StraitWorkflowRunsHeld
+        expr: max(strait_workflow_runs_held_oldest_seconds) > 1800
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Workflow runs wait for a code version that no longer answers
+          runbook_url: https://docs.strait.dev/operations/workflow-held-runs
+          description: |
+            A workflow with the hold policy has a run paused for more than 30
+            minutes because no endpoint or worker runs its code version. It waits
+            until that version is registered again, or a person resumes or cancels
+            it.
+
   - name: strait.execution
     interval: 30s
     rules:

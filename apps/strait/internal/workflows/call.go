@@ -282,6 +282,7 @@ func (e *Engine) End(ctx context.Context, scope store.ProjectScope, run *store.W
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
 	}
+	recordCallEnd(ctx, move)
 	return move, nil
 }
 

@@ -4,7 +4,8 @@
 
 Retention never deletes an unfinished run, a trigger that repeats an idempotency key inside its
 window never starts a second run, and an unfinished run keeps the row that deduplicates its ready
-event.
+event. A deleted run leaves no journal row behind, and dropping a day partition of the journal never
+takes a step of a run that still exists.
 
 ## What each action stands for
 
@@ -16,6 +17,8 @@ event.
 | `Delete` | `store.DeleteRetainedRuns`: the rule is applied by the statement that locks the runs |
 | `Trigger` | a trigger with the same key: `store.GetRunByIdempotencyKey`, else a new run |
 | `SweepEngine` | `store.SweepReadyEvents` |
+| `Save` | a step save of a workflow run (`store.SaveWorkflowSteps`), into the day partition of the run id or the default one |
+| `DropDay` | `store.DropEmptyWorkflowJournalPartitions`, from the daily `scheduler.PartitionEnsurer` |
 
 ## Run
 
@@ -26,6 +29,8 @@ everystate Retention.tla                                       # exit 0
 everystate -config RetentionBroken.cfg Retention.tla           # exit 12, OneRunPerKeyWindow
 everystate -config RetentionBrokenNoRecheck.cfg Retention.tla  # exit 12, OnlyFinishedRunsDeleted
 everystate -config RetentionBrokenReplayInPlace.cfg Retention.tla # exit 13, RunMovesLegal
+everystate -config RetentionBrokenJournalLeft.cfg Retention.tla  # exit 12, NoOrphanJournal
+everystate -config RetentionBrokenDropFullDay.cfg Retention.tla  # exit 12, NoStepLost
 ```
 
 The broken configurations remove one guard each:
@@ -38,11 +43,16 @@ The broken configurations remove one guard each:
   in depth and the main configuration passes without it.
 - `RetentionBrokenReplayInPlace.cfg` switches the in-place replay on and checks `RunMovesLegal`:
   `dead_letter` to `queued` is not an edge of `runMoves`.
+- `RetentionBrokenJournalLeft.cfg` deletes the run without its journal rows, as `runDeleteSQL` did
+  before `workflow_run_steps` was one of `sweepRunSideTables`: the rows of a deleted run stay.
+- `RetentionBrokenDropFullDay.cfg` drops a day partition without checking that it is empty, and takes
+  the saved steps of a run that is still open.
 
 ## Bounds and limits
 
 One key, one run and six ticks of time, with a key window of two ticks and an engine window of
-three. Child rows, the batch size and the analytics export check are outside the model. A job's
+three. Of the child rows only the journal is modelled, as whether the run has rows and where they
+sit; the batch size and the analytics export check are outside the model. A job's
 payload deduplication and rate limit windows are floors of the same shape as the key window and are
 not modelled separately.
 

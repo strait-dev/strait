@@ -562,9 +562,29 @@ func (q *Queries) EnsureOutboxPartitions(ctx context.Context, system SystemScope
 	if err := bindSystemScope(system); err != nil {
 		return fmt.Errorf("create outbox partitions: %w", err)
 	}
+	return q.ensureDayPartitions(ctx, outboxDays, from, days)
+}
+
+// dayPartitions names a table partitioned by UTC day of a uuidv7 key: the prefix of its day partitions, the query
+// that says whether its default partition holds a row of a key range, the function that adds a day, and a name for
+// errors.
+type dayPartitions struct {
+	prefix, defaultHasRows, addDay, what string
+}
+
+var outboxDays = dayPartitions{
+	prefix:         outboxPartitionPrefix,
+	defaultHasRows: `SELECT EXISTS (SELECT 1 FROM event_outbox_default WHERE id >= $1 AND id < $2)`,
+	addDay:         `SELECT event_outbox_add_partition($1::date, $2::uuid, $3::uuid)`,
+	what:           "outbox",
+}
+
+// ensureDayPartitions creates the day partitions of t from the day of from through days more. A day whose rows
+// already sit in the default partition is skipped: PostgreSQL cannot attach a partition over them.
+func (q *Queries) ensureDayPartitions(ctx context.Context, t dayPartitions, from time.Time, days int) error {
 	for i := range days + 1 {
 		day := outboxDay(from).AddDate(0, 0, i)
-		name := outboxPartitionPrefix + day.Format("20060102")
+		name := t.prefix + day.Format("20060102")
 		exists, err := q.PartitionExists(ctx, name)
 		if err != nil {
 			return err
@@ -576,17 +596,14 @@ func (q *Queries) EnsureOutboxPartitions(ctx context.Context, system SystemScope
 		upper := domain.RetentionCutoffID(day.AddDate(0, 0, 1)).String()
 
 		var blocked bool
-		if err := q.db.QueryRow(ctx,
-			`SELECT EXISTS (SELECT 1 FROM event_outbox_default WHERE id >= $1 AND id < $2)`, lower, upper,
-		).Scan(&blocked); err != nil {
-			return fmt.Errorf("check default outbox partition: %w", err)
+		if err := q.db.QueryRow(ctx, t.defaultHasRows, lower, upper).Scan(&blocked); err != nil {
+			return fmt.Errorf("check default %s partition: %w", t.what, err)
 		}
 		if blocked {
 			continue
 		}
-		if _, err := q.db.Exec(ctx, `SELECT event_outbox_add_partition($1::date, $2::uuid, $3::uuid)`,
-			day.Format(time.DateOnly), lower, upper); err != nil {
-			return fmt.Errorf("create outbox partition %s: %w", name, err)
+		if _, err := q.db.Exec(ctx, t.addDay, day.Format(time.DateOnly), lower, upper); err != nil {
+			return fmt.Errorf("create %s partition %s: %w", t.what, name, err)
 		}
 	}
 	return nil

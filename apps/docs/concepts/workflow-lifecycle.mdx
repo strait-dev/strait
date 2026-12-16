@@ -1,0 +1,58 @@
+---
+title: "Workflow Lifecycle"
+description: "Pause, resume and cancel a code-first workflow run, give it a deadline and a start window, and run cleanup code when it ends."
+icon: "rotate"
+---
+
+A [code-first workflow](/concepts/durable-workflows) run has the [run states](/concepts/runs#run-states) of every run. This page covers what you can do to a run while it is open, the times that end it, and the cleanup code that runs after it.
+
+## Pause, Resume and Cancel
+
+Use the routes under `/v1/workflow-runs/{runID}`, with an API key that has `runs:write`. The routes under `/v1/runs` answer `409` for a workflow run. See [Workflows API](/api-reference/workflows#pause-resume-and-cancel-a-run).
+
+| Action | Run that is queued or waiting | Run that is running |
+|---|---|---|
+| Pause | Paused at once | Keeps running until its call ends, so the step in flight is saved, then paused. The answer has `pause_requested: true` |
+| Resume | Back to its wait when no wait resolved meanwhile, and to the queue otherwise | A pause that was asked for and not yet applied stays asked for |
+| Cancel | Ends at once | Ends at once. The call is refused with `run_ended` at its next save, and the step in flight is not saved |
+
+A cancel also ends the runs the run started with `invoke`, and the answer counts them in `children_canceled`. A wait of a canceled run does not resolve, and no branch of a `select` fires.
+
+A paused run keeps its journal and its open waits. A wait that resolves while the run is paused is kept, and the run goes to the queue when it is resumed.
+
+## Deadlines
+
+`run_timeout_ms` in the registration gives each run a deadline, fixed when the run is created. Every call of the run carries it, and the timeout of a call never passes it. When the deadline passes, the run ends `timed_out` and its open waits close.
+
+A child run that a step starts with `invoke` gets the earlier of two deadlines: the one of its parent, and the one its own run timeout gives.
+
+## Start Window
+
+`ttl_secs` on a trigger sets a start window, from 0 to 30 days. A run that no call has started by then ends `expired`, and your code is never called. 0 means no window. A run that started once is never expired.
+
+## Cleanup
+
+A workflow can register cleanup code with `defer`. The registration is a saved step of type `defer`, numbered in the order the code reached it.
+
+When the run ends in any way but `code_changed`, Strait creates one cleanup run. It is due when the lease of the last call of the run ends, so it does not overlap that call.
+
+1. The call of the cleanup run carries the journal of the ended run.
+2. Your code walks the workflow over that journal, runs none of its steps, and collects the cleanup functions.
+3. It runs them from the highest order down, each with the idempotency key of its `defer` step, and saves each as a step of type `cleanup`.
+4. A cleanup that fails for good does not stop the next one. When any failed, the cleanup run ends `failed` with `strait.cleanup_failed`. The run whose cleanups they were keeps its own end.
+
+A cleanup function may not run steps, and the call of a cleanup run can save only `cleanup` steps. A cleanup run has a run timeout of 5 minutes.
+
+A run that ends `code_changed` gets no cleanup run: its journal no longer fits the code, so the cleanup functions cannot be found. See [Workflow Versions](/concepts/workflow-versions).
+
+## Failed Calls and Dead Letters
+
+Strait counts calls in a row that failed with nothing saved: a crash, a timeout, an endpoint that cannot be reached, or a bad answer. A call that saved at least one step sets the count back to 0. At `max_attempts` of the retry policy, the run goes to the dead letter queue. Waits, pauses and progress never count.
+
+Replay a dead letter with `POST /v1/workflows/runs/{runID}/replay`. The new run starts from the start, with the same input, on the current version.
+
+## Next
+
+- [Workflow Waits](/concepts/workflow-waits)
+- [Workflow Versions](/concepts/workflow-versions)
+- [Workflows API](/api-reference/workflows)

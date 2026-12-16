@@ -17,6 +17,7 @@ Dashboards:
 - `data-plane.json` - Postgres, replication, ClickHouse exporter, Redis pub/sub, notifications, and log drains
 - `cache-coherence.json` - cache hit/miss mix, fail-open rate, cachebus lag, and CAS rejects
 - `audit-events.json` - audit pipeline, SIEM forwarding, retention, export caps, and chain verification
+- `workflows.json` - code-first workflow runs: stuck and held runs, step saves and refusals, `code_changed` ends, and journal size
 
 ## Alert rules
 
@@ -54,7 +55,7 @@ cd apps/strait/monitoring/grafana
 ```
 
 The script starts a disposable Grafana container, loads the provisioning files,
-checks the Prometheus datasource, and verifies that all nine dashboards are
+checks the Prometheus datasource, and verifies that all ten dashboards are
 available through Grafana's API with datasource and interval variables.
 
 To compare the dashboards and alert rules against a live Strait metrics scrape:

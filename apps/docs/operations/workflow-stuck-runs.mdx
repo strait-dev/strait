@@ -1,0 +1,62 @@
+---
+title: "Stuck Workflow Runs"
+description: "Find and move code-first workflow runs that made no progress for 15 minutes."
+icon: "hourglass"
+---
+
+Use this runbook when `StraitWorkflowRunsStuck` fires: at least one open [code-first workflow](/concepts/durable-workflows) run made no progress for 15 minutes. The alert names the `reason`.
+
+| Reason | What it means |
+|---|---|
+| `queued` | The run is ready and no engine claimed it |
+| `lease` | A call holds the run, and its lease ran out without a heartbeat or a save |
+| `no_wait` | The run is `waiting`, and it has no open wait to wake it |
+| `overdue_wait` | A wait of the run is past its due time and did not resolve |
+
+## Prerequisites
+
+- Read access to the Strait database
+- The `Strait - Workflows` dashboard
+- An API key with `runs:read` and `runs:write`
+
+## 1. List the Runs
+
+```sql
+SELECT id, project_id, state, updated_at, next_retry_at
+FROM runs
+WHERE kind = 'workflow'
+  AND index_state IN ('active', 'waiting')
+  AND updated_at < now() - interval '15 minutes'
+ORDER BY updated_at
+LIMIT 50;
+```
+
+Expected result: the runs behind the alert, with their project.
+
+## 2. Check the Reason
+
+1. `queued`: check that an engine runs and holds the queue, as in [Queue Backlog](/operations/queue-backlog). A run of a workflow served by a [private worker](/guides/private-workers) stays queued while no worker that serves its code version is connected.
+2. `lease`: the lease sweep should take the run back within a minute. When it does not, check [Background Task Failures](/operations/background-task-failures) for the lease sweep.
+3. `no_wait`: a wait closed without moving the run. Read the run's events with `GET /v1/runs/{runID}/events` and keep the run id for a bug report.
+4. `overdue_wait`: the timer that resolves the wait did not fire. Check that the timer loop runs, in [Background Task Failures](/operations/background-task-failures).
+
+Expected result: one cause for each reason.
+
+## 3. Move the Runs
+
+After the cause is fixed, the runs move on their own. A run that stays stuck can be canceled with `POST /v1/workflow-runs/{runID}/cancel` and started again with a new trigger. Its cleanups run in a cleanup run.
+
+Expected result: `strait_workflow_runs_stuck` goes back to 0 for the reason.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| Only `queued` runs of one workflow | No worker or endpoint serves its code version. Deploy it, or see [Held Workflow Runs](/operations/workflow-held-runs) |
+| `lease` runs on every engine | The engines cannot reach the database or the queue. See [Database Saturation](/operations/database-saturation) |
+| The gauges show no data | No engine took a sample in 5 minutes. Check the housekeeping lock in [Leader Gap](/operations/leader-gap) |
+
+## Next
+
+- [Workflow Lifecycle](/concepts/workflow-lifecycle)
+- [Observability](/operations/observability#workflow-runs)

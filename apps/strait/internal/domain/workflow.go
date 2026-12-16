@@ -46,8 +46,8 @@ var versionGonePolicies = []VersionGonePolicy{VersionGoneMoveOn, VersionGoneHold
 // Valid reports whether p is one of the policies.
 func (p VersionGonePolicy) Valid() bool { return slices.Contains(versionGonePolicies, p) }
 
-// Workflow is a code-first workflow. Registrations make it; a person only sets the fields of
-// WorkflowSettings.
+// Workflow is a code-first workflow. Registrations make it; of the fields of WorkflowSettings, a registration
+// sets only VersionGone, and only when it names one.
 type Workflow struct {
 	WorkflowSettings
 
