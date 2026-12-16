@@ -30,6 +30,15 @@ const (
 	fakeBroken = "broken"
 )
 
+// fakeEnv is the environment of a fake server of that kind. startServer passes a process only the
+// environment it is given, so under go test -cover the copy of the test binary has no GOCOVERDIR
+// and the runtime prints a warning as it exits, after the last line the fake writes. A folder of
+// its own keeps the last line of the log the fake's.
+func fakeEnv(t *testing.T, kind string) map[string]string {
+	t.Helper()
+	return map[string]string{fakeServerEnv: kind, "GOCOVERDIR": t.TempDir()}
+}
+
 func TestMain(m *testing.M) {
 	if kind := os.Getenv(fakeServerEnv); kind != "" {
 		os.Exit(fakeServer(kind, os.Getenv("MODE")))
@@ -138,7 +147,7 @@ func TestStartServer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			srv, err := startServer(t.Context(), self, "fake", "db", t.TempDir(), shape, map[string]string{fakeServerEnv: tc.kind})
+			srv, err := startServer(t.Context(), self, "fake", "db", t.TempDir(), shape, fakeEnv(t, tc.kind))
 			require.NoError(t, err)
 			t.Cleanup(srv.stop)
 
@@ -168,7 +177,7 @@ func TestStartServer(t *testing.T) {
 
 		logs := t.TempDir()
 
-		_, err := startServer(t.Context(), self, "fake", "db", logs, shape, map[string]string{fakeServerEnv: fakeBroken})
+		_, err := startServer(t.Context(), self, "fake", "db", logs, shape, fakeEnv(t, fakeBroken))
 
 		require.ErrorContains(t, err, "no database")
 		assert.Contains(t, tail(filepath.Join(logs, "fake-db.log"), 1), "stopped", "the api process is not left running")
@@ -179,7 +188,7 @@ func TestStartServer(t *testing.T) {
 
 		two, err := parseTopology("api=2,engine=1")
 		require.NoError(t, err)
-		srv, err := startServer(t.Context(), self, "fake", "db", t.TempDir(), two, map[string]string{fakeServerEnv: fakeToday})
+		srv, err := startServer(t.Context(), self, "fake", "db", t.TempDir(), two, fakeEnv(t, fakeToday))
 		require.NoError(t, err)
 		t.Cleanup(srv.stop)
 
@@ -191,7 +200,7 @@ func TestStartServer(t *testing.T) {
 	t.Run("LOAD-039 stop returns once every process has exited", func(t *testing.T) {
 		t.Parallel()
 
-		srv, err := startServer(t.Context(), self, "fake", "db", t.TempDir(), singleProcess, map[string]string{fakeServerEnv: fakeToday})
+		srv, err := startServer(t.Context(), self, "fake", "db", t.TempDir(), singleProcess, fakeEnv(t, fakeToday))
 		require.NoError(t, err)
 
 		began := time.Now()
