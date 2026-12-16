@@ -43,6 +43,7 @@ func TestWaitsSurviveACrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
 	s := Start(t, Config{Processes: []ProcessSpec{{Name: "api", Mode: ModeAPI}, {Name: "engine-1", Mode: ModeEngine}}})
+	watchPipelines(t, s)
 	engine := s.Process("engine-1")
 
 	start := func(t *testing.T, name string, first map[string]any) (runID string) {

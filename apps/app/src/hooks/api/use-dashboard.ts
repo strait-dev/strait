@@ -18,7 +18,7 @@ const fetchStats = createServerFn({ method: "GET" })
   });
 
 const fetchAnalytics = createServerFn({ method: "GET" })
-  .inputValidator((data: { periodHours?: number }) => data)
+  .validator((data: { periodHours?: number }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     await requireActiveProjectScope(context, "stats:read");

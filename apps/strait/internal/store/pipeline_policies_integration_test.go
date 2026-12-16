@@ -12,7 +12,8 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestUpsertPipelinePolicy(t *testing.T) {
+func TestConform_UpsertPipelinePolicy(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -49,7 +50,8 @@ func TestUpsertPipelinePolicy(t *testing.T) {
 	)
 }
 
-func TestUpsertPipelinePolicy_Update(t *testing.T) {
+func TestConform_UpsertPipelinePolicy_Update(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -124,7 +126,8 @@ func TestUpsertPipelinePolicy_Update(t *testing.T) {
 	)
 }
 
-func TestGetPipelinePolicyByProject_NotFound(t *testing.T) {
+func TestConform_GetPipelinePolicyByProject_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

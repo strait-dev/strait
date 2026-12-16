@@ -77,7 +77,7 @@ function microUsdToCents(value: number) {
 }
 
 const fetchCostTrends = createServerFn({ method: "GET" })
-  .inputValidator((data: AnalyticsWindow) => data)
+  .validator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<CostTrendPoint[]> => {
     await requireActiveProjectScope(context, "stats:read");
@@ -94,7 +94,7 @@ const fetchCostTrends = createServerFn({ method: "GET" })
   });
 
 const fetchTopCosts = createServerFn({ method: "GET" })
-  .inputValidator((data: AnalyticsWindow) => data)
+  .validator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<TopCostEntry[]> => {
     await requireActiveProjectScope(context, "stats:read");
@@ -110,7 +110,7 @@ const fetchTopCosts = createServerFn({ method: "GET" })
   });
 
 const fetchPerformance = createServerFn({ method: "GET" })
-  .inputValidator((data: AnalyticsWindow) => data)
+  .validator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<PerformancePoint[]> => {
     await requireActiveProjectScope(context, "stats:read");

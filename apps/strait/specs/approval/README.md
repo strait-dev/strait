@@ -7,6 +7,15 @@ The code is `internal/approvals` with its SQL in `internal/store` (`approvals*.g
 step the run is the pipeline run, and it hears of the end when the step ends in the same transaction
 (`pipelines.StepCallback.ApprovalRuns`).
 
+Checked against the code of `v2` (8fdd35dd9) on 2026-12-15: every rule below holds in `DecideApproval`,
+`EndApprovals`, `CancelApprovalsOfRuns`, `CancelApprovalOfStep` and `EscalateApprovals`. Each move of `state` is
+checked against [common/ApprovalFSM.tla](../common/README.md) (`ApprovalMovesLegal`), whose table a Go test derives
+from those statements.
+
+## Bounds
+
+2 people, times 0 to 3 (escalation at 1, expiry at 2), 2 faults (lost replies, restarts), one approval, one run.
+
 ## Promises
 
 1. An approval ends once, as `approved`, `rejected`, `expired` or `canceled`, and its end never changes (`OneEnd`). It always ends
@@ -47,7 +56,7 @@ step the run is the pipeline run, and it hears of the end when the step ends in 
 |---|---|
 | `Decide` | `approvals.Service.Decide`, whose one statement is `store.Queries.DecideApproval` |
 | `Answer` | `approvals.Service.Decide` again, when `DecideApproval` changed no row: it reads `store.Queries.GetApprovalCase` and answers from the rules |
-| `Expire`, `Escalate` | `approvals.Service.FireTimers` with `store.Queries.EndApprovals` and `EscalateApprovals`, called for the timer driver by `approvals.Service.FireTaken` |
+| `Expire`, `Escalate` | `approvals.Service.FireTimers` with `store.Queries.EndApprovals` and `EscalateApprovals`, called for the timer driver by `approvals.Service.FireTaken`; `planTimers` ends an approval as `expired`, or as `approved` when its policy approves on a timeout (`AutoApprove`) |
 | `Cancel` | `approvals.Requester.CancelRuns` with `store.Queries.CancelApprovalsOfRuns`, and `CancelStep` for a step an operator moves on |
 | `Rest`, `RestLost`, `Restart` | no code: the rest of an end in a later transaction, and a mark in memory, exist only in Broken configurations |
 | `Revoke` | a change of `project_member_roles`, `project_roles` or `approval_routes`; `store.Queries.HoldApprovalRights` makes it wait for a decision or come before it |
@@ -58,7 +67,8 @@ step the run is the pipeline run, and it hears of the end when the step ends in 
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `Approval.cfg`, `ApprovalLive.cfg` | the design: 2 people, 2 faults | hold, 897 states |
+| `Approval.cfg`, `ApprovalLive.cfg` | the code: 2 people, 2 faults | hold, 897 states |
+| `ApprovalAutoApprove.cfg` | the same, with a timeout that approves | holds, 897 states |
 | `ApprovalBroken.cfg` | the Record entry, the event and the wake come after the commit | breaks `RecordWithEnd` |
 | `ApprovalBrokenNoStateCheck.cfg` | a decision does not check the state | breaks `OneEnd` |
 | `ApprovalBrokenLateTimer.cfg` | a decision does not check the time | breaks `NoLateDecision` |

@@ -22,7 +22,7 @@ and `internal/store/bigvalue.go`.
 | `Land` | object storage stores the bytes, also for a process that is dead, and perhaps once more |
 | `UploadEnds` | `big_values.upload_ends_at` passes |
 | `MarkStored` | `Values.markStored` |
-| `Take` | `store.TakeBigValues`, in the transaction that writes the reference: `Values.Use`, `store.TakeRunResult`, `attachRunPayload` |
+| `Take` | `store.TakeBigValues`, in the transaction that writes the reference: `Values.Use`, `store.TakeRunResult`, `attachRunPayload`, and `store.SaveWorkflowStepsTakingValues`, the transaction that saves a step whose `result_ref` names a value its run uploaded (the run is the owner; a value it cannot take saves nothing, `value_missing`) |
 | `DeleteOwner` | `releaseBigValues` in the statement that deletes runs, `store.ReleaseBigValues`, `purgeBigValues` |
 | `Lapse` | `big_values.sweep_after` passes |
 | `SweepRead`, `SweepClaim` | `store.ClaimDueBigValues`: the read without a lock, then the lock and the look for owners |
@@ -30,6 +30,7 @@ and `internal/store/bigvalue.go`.
 | `SweepForget` | `Values.forget` |
 | `PutCrash`, `SweepCrash` | the process dies, or loses the answer |
 | `TagDeletes` | a lifecycle rule of the bucket; only in a Broken configuration |
+| `Take` of a `CopyOwners` owner | `store.takeWorkflowOutput` in `store.EndWorkflowCall`, the transaction that writes `runs.result_ref` from the `output_ref` of a workflow call, and `store.takeWaitResults` in `store.ResolveWorkflowWaits`, the transaction that writes the `result_ref` of a child into the journal row of its parent: both call `TakeBigValues` (TakeOnCopy). With TakeOnCopy false, as the code was, the key is written into `copies` and no row of `big_value_refs` |
 
 ## Configurations
 
@@ -46,6 +47,8 @@ and `internal/store/bigvalue.go`.
 | `BigValueBrokenNoReservation.cfg` | no row before the upload | breaks `EveryObjectIsKnown` |
 | `BigValueBrokenLateUpload.cfg` | a delete does not wait for the end of the upload | breaks `EveryObjectIsKnown` |
 | `BigValueBrokenNoSweep.cfg` | the sweep stops | breaks `NoOrphanForEver` |
+| `BigValueCopy.cfg` | the code: owner 2 copies a reference and takes the value (`TakeOnCopy`); `TestConform_EndWorkflowCall_OutputTakesItsValue`, `TestConform_ResolveWorkflowWaits_ChildResultTakesItsValue` and `TestConform_SaveWorkflowSteps_ResultRefTakesItsValue` conform to it | hold |
+| `BigValueBrokenCopy.cfg` | owner 2 copies a reference as the code did before the fix | breaks `ReferenceHasItsObject`: the sweep finds no owner and deletes the object the copy names |
 
 ## Not in the model
 

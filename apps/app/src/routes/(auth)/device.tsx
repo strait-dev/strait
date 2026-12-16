@@ -27,7 +27,7 @@ type ApproveResponse = {
 
 const approveDeviceCode = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .inputValidator(
+  .validator(
     z.object({
       userCode: z.string().min(1),
     })

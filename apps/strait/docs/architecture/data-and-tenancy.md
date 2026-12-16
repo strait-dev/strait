@@ -142,6 +142,8 @@ bound key.
 | `webhook_subscriptions` | environment | caller's | A customer endpoint. A bound key is refused, so every one is the project's today. |
 | `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
 | `pipelines` | environment | caller's | A pipeline pinned by the key that created it. |
+| `workflows` | environment | caller's | A code-first workflow, made by the registration of a key bound to the environment, or of none. |
+| `workflow_endpoints` | environment | caller's | The address that runs workflows, registered by the same key. |
 | `batch_buffer` | environment | job's | Triggers waiting for one job. |
 | `batch_operations` | environment | job's | A bulk request on one job. |
 | `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
@@ -169,6 +171,8 @@ bound key.
 | `timers` | environment | run's | A deadline of one run, pipeline step, approval or event wait. |
 | `webhook_deliveries` | environment | run's | A delivery about one run, else its event wait, job or subscription. |
 | `worker_tasks` | environment | run's | One run handed to a worker. |
+| `workflow_cleanups` | environment | run's | The cleanup run of an ended workflow run, which has its parent's environment. |
+| `workflow_run_waits` | environment | run's | The environment of the workflow run that waits. |
 | `approval_decisions` | environment | parent's | The approval it answers. |
 | `event_export_dead` | environment | parent's | The outbox event that could not be exported. |
 | `event_outbox` | environment | parent's | The environment of the change; `NULL` for a change to the project. |
@@ -178,6 +182,7 @@ bound key.
 | `pipeline_dead_letters` | environment | parent's | The pipeline run of the failed step. |
 | `pipeline_simulations` | environment | parent's | The pipeline. |
 | `pipeline_versions` | environment | parent's | The pipeline. |
+| `workflow_versions` | environment | parent's | The workflow. |
 | `approval_settings` | project | none | Approval rules of the project. |
 | `audit_events_deadletter` | project | none | Entries on their way into the project Record. |
 | `audit_signing_keys` | project | none | The Record is one chain per project. |
@@ -205,6 +210,9 @@ bound key.
 | `usage_leases` | project | none | Metered allowance of the project. |
 | `pipeline_policies` | project | none | Pipeline policy of the project. |
 | `pipeline_undo_waits` | project | none | The run whose undo a held pipeline run waits for; the run has the environment. |
+| `workflow_run_steps` | project | none | The saved steps of a workflow run; the run has the environment. |
+| `workflow_run_pauses` | project | none | A paused workflow run; the run has the environment. |
+| `project_event_counts` | project | none | How many events the project keeps stored, for its stored-events limit. |
 
 An index of a table with `project_id` leads with it, and an index of an environment-level table
 leads with `(project_id, environment_id)`. A list that a project-wide caller pages in time order

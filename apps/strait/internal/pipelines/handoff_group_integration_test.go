@@ -67,7 +67,7 @@ func (s *timerStack) refuseStep(t *testing.T) {
 	})
 }
 
-func TestHandoffGroup(t *testing.T) {
+func TestConform_HandoffGroup(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-196 step ends that queue behind one another are recorded together and the join starts once", func(t *testing.T) {
@@ -152,7 +152,7 @@ func (s *timerStack) endWithin(wg *tasks.Group, ctx context.Context, step *domai
 	}
 }
 
-func TestHandoffGroupDoesNotHoldOthers(t *testing.T) {
+func TestConform_HandoffGroupDoesNotHoldOthers(t *testing.T) {
 	ctx := context.Background()
 	const limit = 3 * time.Second
 
@@ -222,7 +222,7 @@ func TestHandoffGroupDoesNotHoldOthers(t *testing.T) {
 }
 
 // A reaper pass hands over every run it ended in one call.
-func TestRunsEndedByOnePass(t *testing.T) {
+func TestConform_RunsEndedByOnePass(t *testing.T) {
 	ctx := context.Background()
 	const width, pipelines = 30, 2
 

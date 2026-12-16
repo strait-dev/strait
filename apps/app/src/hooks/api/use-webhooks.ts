@@ -46,7 +46,7 @@ function normalizeWebhookSubscriptions(
 }
 
 const fetchWebhookSubscriptions = createServerFn({ method: "GET" })
-  .inputValidator((data: ListParams) => data)
+  .validator((data: ListParams) => data)
   .middleware([authMiddleware])
   .handler(
     async ({
@@ -64,7 +64,7 @@ const fetchWebhookSubscriptions = createServerFn({ method: "GET" })
   );
 
 const fetchWebhookDeliveries = createServerFn({ method: "GET" })
-  .inputValidator((data: ListParams & { webhookId?: string }) => data)
+  .validator((data: ListParams & { webhookId?: string }) => data)
   .middleware([authMiddleware])
   .handler(
     async ({ context, data }): Promise<PaginatedResponse<WebhookDelivery>> => {
@@ -85,9 +85,7 @@ const fetchWebhookDeliveries = createServerFn({ method: "GET" })
   );
 
 const createWebhookFn = createServerFn({ method: "POST" })
-  .inputValidator(
-    (data: { webhook_url: string; event_types: string[] }) => data
-  )
+  .validator((data: { webhook_url: string; event_types: string[] }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<CreateWebhookResult> => {
     const projectId = await requireActiveProjectScope(
@@ -107,7 +105,7 @@ const createWebhookFn = createServerFn({ method: "POST" })
   });
 
 const deleteWebhookFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
     await requireActiveProjectScope(context, "webhooks:write");
@@ -118,16 +116,18 @@ const deleteWebhookFn = createServerFn({ method: "POST" })
     );
   });
 
+// The API returns a saved subscription's URL as scheme and host only, so the
+// test goes by id: Strait sends it to the stored URL with the stored secret.
 const testWebhookFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { url: string; secret?: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<WebhookDelivery> => {
     await requireActiveProjectScope(context, "webhooks:write");
     return await runWithSentryReport(
-      apiEffect<WebhookDelivery>("/v1/webhooks/test", {
-        method: "POST",
-        body: data,
-      })
+      apiEffect<WebhookDelivery>(
+        apiPath`/v1/webhooks/subscriptions/${data.id}/test`,
+        { method: "POST" }
+      )
     );
   });
 
@@ -239,8 +239,8 @@ export const useTestWebhook = () => {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: ["webhooks", "test"],
-    mutationFn: (webhookUrl: string) =>
-      testWebhookFn({ data: { url: webhookUrl } }),
+    mutationFn: (subscriptionId: string) =>
+      testWebhookFn({ data: { id: subscriptionId } }),
     onSuccess: () => {
       getPostHog()?.capture("webhook_tested");
     },

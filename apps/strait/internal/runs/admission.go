@@ -2,6 +2,7 @@ package runs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -95,6 +96,24 @@ func (a Admission) Guard(ctx context.Context, job *domain.Job, quota *store.Proj
 	return fn(ctx, nil)
 }
 
+// GuardProject holds the project's run quotas for a run that has no job, such as a workflow run, inside tx, the
+// transaction that inserts the run: it takes the project's admission lock that job triggers and schedule fires take,
+// then counts, so the run counts once against the quotas as a job run does (specs/admission, WorkflowAdmits). A
+// project without run quotas takes no lock.
+func (a Admission) GuardProject(ctx context.Context, tx store.DBTX, projectID string, quota *store.ProjectQuota) error {
+	if !hasRunQuota(quota) {
+		return nil
+	}
+	project := &domain.Job{ProjectID: projectID}
+	if err := store.SetAdmissionTimeouts(ctx, tx); err != nil {
+		return err
+	}
+	if err := lockAdmissionRows(ctx, tx, project, quota); err != nil {
+		return err
+	}
+	return a.checkRunQuotas(ctx, tx, project, quota)
+}
+
 // NeedsTransaction reports whether a count limit applies to the job.
 func NeedsTransaction(job *domain.Job, quota *store.ProjectQuota) bool {
 	return hasRateLimit(job) || hasRunQuota(quota)
@@ -152,6 +171,45 @@ func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID stri
 		return a.Store.CountRunsForJobSince(ctx, jobID, since)
 	}
 	return store.New(tx).CountRunsForJobSince(ctx, jobID, since)
+}
+
+// ProjectQuotaReader reads the quotas of a project, in tx.
+type ProjectQuotaReader func(ctx context.Context, tx store.DBTX, projectID string) (*store.ProjectQuota, error)
+
+// TxProjectQuotas reads the quotas of a project from its settings, in the transaction of the caller.
+func TxProjectQuotas(ctx context.Context, tx store.DBTX, projectID string) (*store.ProjectQuota, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return store.New(tx).GetProjectQuota(ctx, scope)
+}
+
+// AdmitChild returns the limits a workflow step holds for the child run it starts, as a trigger does for a run
+// (decision of the founder, 2026-12-15): the project's daily cost budget, and its run quotas counted in tx under
+// the project's admission lock and settings row. The caller took the admission lock before it locked any run, so
+// this takes no lock timeout and waits for nothing a trigger holds while it waits for a run (specs/lockorder,
+// ChildStartAdmitsFirst). A child carries no priority of its own, and the job rate limit is the trigger's alone.
+// At a limit it reports false: the child waits and is tried again, and the quota is never passed
+// (specs/admission, ChildDecide).
+func (a Admission) AdmitChild(quotas ProjectQuotaReader) store.WorkflowChildAdmit {
+	return func(ctx context.Context, tx store.DBTX, projectID string) (bool, error) {
+		quota, err := quotas(ctx, tx, projectID)
+		if err != nil {
+			return false, fmt.Errorf("read project quota: %w", err)
+		}
+		err = a.CheckCostBudget(ctx, projectID, quota)
+		if err == nil && hasRunQuota(quota) {
+			project := &domain.Job{ProjectID: projectID}
+			if err = lockAdmissionRows(ctx, tx, project, quota); err == nil {
+				err = a.checkRunQuotas(ctx, tx, project, quota)
+			}
+		}
+		if errors.Is(err, ErrLimitReached) {
+			return false, nil
+		}
+		return err == nil, err
+	}
 }
 
 // guardInTx locks the counted rows, checks the limits and calls fn in tx. nested

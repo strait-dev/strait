@@ -133,7 +133,7 @@ const NO_SUCH_ORGANIZATION = new Set([
 ]);
 
 const getOrganizationServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: { organizationId: string }) => data)
+  .validator((data: { organizationId: string }) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
     const organization = await (await getAuth()).api
@@ -156,7 +156,7 @@ const getOrganizationServerFn = createServerFn({ method: "GET" })
   });
 
 const createOrganizationServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { name: string; slug?: string | null }) => data)
+  .validator((data: { name: string; slug?: string | null }) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
     const slug =
@@ -179,7 +179,7 @@ const createOrganizationServerFn = createServerFn({ method: "POST" })
   });
 
 const updateOrganizationServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: UpdateOrganizationParams) => data)
+  .validator((data: UpdateOrganizationParams) => data)
   .handler(async ({ data }) => {
     const headers = getRequestHeaders();
     const organizationId = data.organizationId ?? data.id;

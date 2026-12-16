@@ -35,7 +35,8 @@ const (
 )
 
 // RunAdmission is the per-run limit seam. The executor calls AdmitRun after it
-// has resolved the job and before it starts the run. A nil RunAdmission admits
+// has resolved the job and before it starts the run, and for each claim of a
+// workflow run before its call, with a nil job. A nil RunAdmission admits
 // every run.
 //
 // AdmitRun returns a release function that the executor calls when the run

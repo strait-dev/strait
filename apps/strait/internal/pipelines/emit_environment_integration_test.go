@@ -37,7 +37,7 @@ func (s *timerStack) jobIn(t *testing.T, environmentID string) string {
 	return job.ID
 }
 
-func TestListPipelineEnvironmentIDs(t *testing.T) {
+func TestConform_ListPipelineEnvironmentIDs(t *testing.T) {
 	ctx := context.Background()
 	s := newTimerStack(t)
 	scope, err := store.NewProjectScope(s.project)
@@ -92,7 +92,7 @@ func TestListPipelineEnvironmentIDs(t *testing.T) {
 }
 
 // An event_emit_key step wakes the waits of its own environment and no other.
-func TestEmitEventEnvironment(t *testing.T) {
+func TestConform_EmitEventEnvironment(t *testing.T) {
 	ctx := context.Background()
 
 	// holdingRun starts a pipeline that waits for key, next to a job step that
@@ -165,7 +165,7 @@ func TestEmitEventEnvironment(t *testing.T) {
 }
 
 // A wait records the environment its pipeline sits in when it is created.
-func TestWaitRecordsEnvironment(t *testing.T) {
+func TestConform_WaitRecordsEnvironment(t *testing.T) {
 	ctx := context.Background()
 	recorded := func(t *testing.T, s *timerStack, run *domain.PipelineRun, ref string) string {
 		t.Helper()
@@ -213,7 +213,7 @@ func TestWaitRecordsEnvironment(t *testing.T) {
 }
 
 // A wait of a job run is held to the environment recorded on it.
-func TestEmitEventEnvironmentJobRunWait(t *testing.T) {
+func TestConform_EmitEventEnvironmentJobRunWait(t *testing.T) {
 	ctx := context.Background()
 	waitingRun := func(t *testing.T, s *timerStack, key, env string) *domain.EventTrigger {
 		t.Helper()
@@ -271,7 +271,7 @@ func TestEmitEventEnvironmentJobRunWait(t *testing.T) {
 }
 
 // A wait that sits in no environment is resolved only by a step that sits in none.
-func TestEmitEventEnvironmentNone(t *testing.T) {
+func TestConform_EmitEventEnvironmentNone(t *testing.T) {
 	ctx := context.Background()
 	// A pipeline with two environments sits in none.
 	s := newTimerStack(t)

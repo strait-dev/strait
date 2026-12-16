@@ -76,6 +76,9 @@ const (
 	AuditActionJobBulkTriggered = "job.bulk_triggered"
 	AuditActionJobsExported     = "jobs.exported"
 
+	// Workflows.
+	AuditActionWorkflowTriggered = "workflow.triggered"
+
 	// Job groups.
 	AuditActionJobGroupCreated    = "job_group.created"
 	AuditActionJobGroupUpdated    = "job_group.updated"
@@ -292,6 +295,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionJobTriggered:                    {},
 	AuditActionJobBulkTriggered:                {},
 	AuditActionJobsExported:                    {},
+	AuditActionWorkflowTriggered:               {},
 	AuditActionJobGroupCreated:                 {},
 	AuditActionJobGroupUpdated:                 {},
 	AuditActionJobGroupDeleted:                 {},

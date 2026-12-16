@@ -54,11 +54,14 @@ func dueDelay(t time.Time) pgtype.Interval {
 }
 
 // dueDelayOf is dueDelay for the optional times of a move field or a run.
-// It reads a nil time and a nil *time.Time as no due time.
+// It reads a nil time and a nil *time.Time as no due time, and a
+// time.Duration as the delay itself, which no process clock touches.
 func dueDelayOf(value any) (pgtype.Interval, error) {
 	switch typed := value.(type) {
 	case nil:
 		return pgtype.Interval{}, nil
+	case time.Duration:
+		return pgtype.Interval{Microseconds: typed.Microseconds(), Valid: true}, nil
 	case time.Time:
 		return dueDelay(typed), nil
 	case *time.Time:

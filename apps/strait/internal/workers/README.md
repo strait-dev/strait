@@ -24,6 +24,12 @@ A `gateway` has no executor: engines own the runs and send through it.
   `NewGatewayID` names it, anew in every process.
 - `LocalFirst`: the dispatcher of an `all` process. It sends to its own streams, and through a `Sender`
   when none of them takes the run.
+- `WorkflowDispatch` on each of the three: the call of a workflow run, sent as the `workflow_call` of its assignment
+  only to a worker that listed the workflow in the code version of the run (`Route.Workflow`,
+  `Route.CodeVersion`; the rows carry `workers.code_version` and `workers.workflow_slugs`). It takes the
+  reservation, task row, wait and cancel of a job's call. The gateway signs a call token in place of a run
+  token and sends no HMAC. A `workflow_outcome` of a result is stored as the outcome document of an HTTP call
+  (`judgeWorkflowResult`), which the workflow engine reads with `workflows.ParseOutcome`.
 - `LiveWorkers`: the workers of every gateway, read from the database. It is the `Selector` of a
   `Sender` and tells the executor which queues to claim from. See
   [the choice of a worker](#the-choice-of-a-worker).
@@ -77,7 +83,9 @@ API key, and appends to the Record.
    assignment, then goes to the dispatch that waits for it, or to the `WorkerRunResultFinalizer` when
    none does.
 4. **End.** A stream ends when the worker leaves, its key is revoked or expires, its connection token ends
-   with no refresh, an operator disconnects it, it breaks a bound, or the process drains. Cleanup requeues its open assignments and marks the worker offline.
+   with no refresh, an operator disconnects it, it breaks a bound, or the process drains. Cleanup requeues its open assignments and marks the worker offline. The run of a workflow call is requeued by the same statement under rule 5 of
+   `specs/workflowcall`: a call whose claim saved a step goes back on the same attempt, and only an empty call
+   spends one (`store.RequeueOpenWorkerTasks`).
 5. **Sweep.** Every node closes its silent streams and recovers the assignments of workers that no live
    node holds. One `engine` or `all` process at a time finalizes the late results.
 
@@ -391,6 +399,13 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - A stream that is refused leaves no `worker.connected` event, and a `worker.disconnected` one only when
   it replaced a connected stream of the same worker.
 
+- A `step_save` is handed to the `StepSaver` of `WithStepSaver` with the worker, project and environment of
+  the stream's registration, never of the message, and its `StepSaveReply` is queued on the same stream. The
+  save statement checks the assignment against `worker_tasks` of this worker. The save runs beside the
+  receive loop (`startStepSave`), at most 8 at once for a stream and 32 for the node; a save that finds no
+  room is answered `rate_limited` with `retry_after_ms` and nothing is written. A `TaskResult` waits for the
+  saves of its run that are being written, for at most 10 seconds. A reply that does not fit the send queue
+  is dropped: the worker sends the save again and gets the saved rows.
 - `credits` and `tool_catalog` are part of the protocol, but nothing handles them yet: a registered
   worker may send them, and they are ignored and counted against one of the stream's message rates. A
   message this build does not know is refused, and a stream that keeps sending one closes.
@@ -398,7 +413,9 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 
 ## Testing
 
-Unit tests over fakes, and integration tests (`-tags integration`) against Postgres and Redis.
+Unit tests over fakes, and integration tests (`-tags integration`) against Postgres and Redis. The routing of a
+workflow call to the worker of its code version is recorded for `specs/gatewayroute` and checked by
+`TestConform_WorkflowRoute_DISP008`.
 The crash harness drives the stream from a fake worker (`crash.WorkerClient`). `TestGatewayLoad` in
 `test/loadtest` holds 10,000 workers on one gateway ([numbers](../../docs/perf/gateway.md)). The scenario ID
 prefixes are `WRK` and, for the messages, `PROTO`.

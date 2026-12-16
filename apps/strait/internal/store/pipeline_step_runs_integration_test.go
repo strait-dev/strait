@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -16,7 +17,8 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestListRunningStepRunsByPipelineRun(t *testing.T) {
+func TestConform_ListRunningStepRunsByPipelineRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -45,7 +47,8 @@ func TestListRunningStepRunsByPipelineRun(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func TestListStepRunStatusesByPipelineRun(t *testing.T) {
+func TestConform_ListStepRunStatusesByPipelineRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -67,7 +70,8 @@ func TestListStepRunStatusesByPipelineRun(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func TestListStepRunsByPipelineRun_CursorMovesForward(t *testing.T) {
+func TestConform_ListStepRunsByPipelineRun_CursorMovesForward(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -121,7 +125,8 @@ func TestListStepRunsByPipelineRun_CursorMovesForward(t *testing.T) {
 			ID != third.ID)
 }
 
-func TestUpdateStepRunStatusFrom(t *testing.T) {
+func TestConform_UpdateStepRunStatusFrom(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -216,7 +221,8 @@ func TestUpdateStepRunStatusFrom(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestCountNonTerminalStepRuns(t *testing.T) {
+func TestConform_CountNonTerminalStepRuns(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -233,7 +239,8 @@ func TestCountNonTerminalStepRuns(t *testing.T) {
 	require.Equal(t, 0, zeroCount)
 }
 
-func TestListFailedStepRunRefs(t *testing.T) {
+func TestConform_ListFailedStepRunRefs(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -253,7 +260,8 @@ func TestListFailedStepRunRefs(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func TestCancelNonTerminalStepRuns(t *testing.T) {
+func TestConform_CancelNonTerminalStepRuns(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -271,7 +279,8 @@ func TestCancelNonTerminalStepRuns(t *testing.T) {
 	require.EqualValues(t, 0, affected2)
 }
 
-func TestSkipStepRunsByRefs(t *testing.T) {
+func TestConform_SkipStepRunsByRefs(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -296,7 +305,32 @@ func TestSkipStepRunsByRefs(t *testing.T) {
 	require.EqualValues(t, 0, zero)
 }
 
-func TestGetStepOutputs(t *testing.T) {
+// A dependent that started (an operator completed the step between it and the failed one) keeps
+// running: skip_dependents skips only the steps that have not started, as the step table allows.
+func TestConform_SkipStepRunsByRefsLeavesStartedSteps(t *testing.T) {
+	watchPipelines(t)
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	t.Run("PIPE-085 skip_dependents leaves a running dependent and skips the waiting ones", func(t *testing.T) {
+		_, wfRun, running := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-skip-started"), domain.StepRunning)
+		waiting := mustAddDependent(t, ctx, running, "approve", 0)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE pipeline_step_runs SET started_at = NOW() WHERE id = $1`, waiting)
+		require.NoError(t, err)
+		pending := mustAddDependent(t, ctx, running, "later", 1)
+
+		affected, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{running.StepRef, "approve", "later"}, time.Now().UTC())
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, affected)
+		assert.Equal(t, domain.StepRunning, stepRunStatus(t, ctx, q, running.ID))
+		assert.Equal(t, domain.StepSkipped, stepRunStatus(t, ctx, q, waiting))
+		assert.Equal(t, domain.StepSkipped, stepRunStatus(t, ctx, q, pending))
+	})
+}
+
+func TestConform_GetStepOutputs(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -325,7 +359,8 @@ func TestGetStepOutputs(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func TestListRunnableStepRunsByPipelineRun(t *testing.T) {
+func TestConform_ListRunnableStepRunsByPipelineRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -365,7 +400,8 @@ func TestListRunnableStepRunsByPipelineRun(t *testing.T) {
 	require.Empty(t, empty)
 }
 
-func TestListOrphanedStepRuns_Empty(t *testing.T) {
+func TestConform_ListOrphanedStepRuns_Empty(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -375,7 +411,8 @@ func TestListOrphanedStepRuns_Empty(t *testing.T) {
 	require.Empty(t, orphans)
 }
 
-func TestGetPipelineStepRun_NotFound(t *testing.T) {
+func TestConform_GetPipelineStepRun_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -385,7 +422,8 @@ func TestGetPipelineStepRun_NotFound(t *testing.T) {
 		ErrPipelineStepRunNotFound)
 }
 
-func TestIncrementStepRunAttempt_NotFound(t *testing.T) {
+func TestConform_IncrementStepRunAttempt_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -396,7 +434,8 @@ func TestIncrementStepRunAttempt_NotFound(t *testing.T) {
 		ErrPipelineStepRunNotFound)
 }
 
-func TestGetStepRunByPipelineRunAndRef_LookupAndNotFound(t *testing.T) {
+func TestConform_GetStepRunByPipelineRunAndRef_LookupAndNotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

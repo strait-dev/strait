@@ -411,6 +411,8 @@ func (s *Server) routes() chi.Router {
 			})
 		})
 
+		s.mountWorkflowReplayRoutes(r)
+		s.mountWorkflowRunControlRoutes(r)
 		r.Route("/runs", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListRuns))
 			r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/dlq", TypedHandler(s, http.StatusOK, s.handleListDeadLetterRuns))
@@ -472,6 +474,7 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeWebhooksRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWebhookSubscriptions))
 				r.With(s.requirePermission(domain.ScopeWebhooksWrite)).Delete("/{id}", TypedHandler(s, http.StatusNoContent, s.handleDeleteWebhookSubscription))
 				r.With(s.requirePermission(domain.ScopeWebhooksWrite)).Post("/{id}/rotate-secret", TypedHandler(s, http.StatusOK, s.handleRotateWebhookSecret))
+				r.With(s.requirePermission(domain.ScopeWebhooksWrite), s.idempotencyMiddleware, rateLimit(webhookTestRateLimit, time.Minute)).Post("/{id}/test", TypedHandler(s, http.StatusOK, s.handleTestWebhookSubscription))
 			})
 		})
 
@@ -723,6 +726,7 @@ func (s *Server) routes() chi.Router {
 		r.Route("/events", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListEventTriggers))
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/stats", TypedHandler(s, http.StatusOK, s.handleGetEventTriggerStats))
+			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/storage", TypedHandler(s, http.StatusOK, s.handleGetEventStorage))
 			r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/purge", TypedHandler(s, http.StatusOK, s.handlePurgeEventTriggers))
 			r.Route("/prefix/{prefix}", func(r chi.Router) {
 				r.With(s.requireAnyPermission(domain.ScopeJobsTrigger, domain.ScopePipelinesTrigger), s.idempotencyMiddleware, rateLimit(triggerRateLimitRequests, triggerRateLimitWindow)).Post("/send", TypedHandler(s, http.StatusOK, s.handleSendEventByPrefix))
@@ -737,6 +741,11 @@ func (s *Server) routes() chi.Router {
 		r.Route("/pipeline-dead-letters", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListPipelineDeadLetters))
 			r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/{deadLetterID}/replay", TypedHandler(s, http.StatusOK, s.handleReplayPipelineDeadLetter))
+		})
+
+		r.Route("/workflows", func(r chi.Router) {
+			r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsWrite), rateLimit(workflowRegisterRateLimit, time.Minute)).Post("/register", TypedHandler(s, http.StatusOK, s.handleRegisterWorkflows))
+			r.With(s.requireProjectContext, s.requirePermission(domain.ScopeWorkflowsTrigger), triggerLimit).Post("/{workflowID}/trigger", TypedHandler(s, http.StatusCreated, s.handleTriggerWorkflow))
 		})
 
 		r.Route("/approvals", func(r chi.Router) {
@@ -796,9 +805,9 @@ func (s *Server) routes() chi.Router {
 	})
 
 	r.Route("/sdk/v1", func(r chi.Router) {
-		r.Use(requireJSONAccept)
-		r.Use(requireJSONContentType)
+		r.Use(requireSDKJSON)
 		r.Use(requestTimeoutMiddleware(requestTimeout))
+		s.mountWorkflowStepRoutes(r)
 		r.Route("/runs/{runID}", func(r chi.Router) {
 			r.Use(s.runTokenAuth) // must be inside {runID} group so chi.URLParam("runID") is populated
 			r.Use(s.sdkResponseHeaders)

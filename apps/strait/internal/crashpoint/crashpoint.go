@@ -126,9 +126,13 @@ const (
 	// TimersBeforeWaitedRunTimeout fires after an expired event wait is marked timed
 	// out and before the run it holds is ended.
 	TimersBeforeWaitedRunTimeout Point = "timers.before_waited_run_timeout"
-	// TimersBeforeCommit fires in the transaction of a timer batch, after every
-	// timer in it took effect and before the commit.
+	// TimersBeforeCommit fires in the transaction of a batch of pipeline timers, after
+	// every timer in it took effect and before the commit.
 	TimersBeforeCommit Point = "timers.before_commit"
+	// WaitTimersBeforeCommit fires in the transaction of a batch of workflow wait timers,
+	// after the waits were judged and their results read, before they are resolved and
+	// committed.
+	WaitTimersBeforeCommit Point = "timers.wait_before_commit"
 )
 
 // Kill points on the schedule fire path, both inside the fire transaction.
@@ -196,6 +200,7 @@ func Names() []Point {
 		PipelineUndoEnded,
 		TimersBeforeWaitedRunTimeout,
 		TimersBeforeCommit,
+		WaitTimersBeforeCommit,
 		SchedulerAfterScheduleAdvance,
 		SchedulerBeforeFireCommit,
 		WebhookAfterClaim,

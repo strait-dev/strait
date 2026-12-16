@@ -6,6 +6,7 @@ package workertask
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"strait/internal/domain"
 )
@@ -83,4 +84,27 @@ func (r Result) FailureMessage() string {
 	default:
 		return fmt.Sprintf("worker reported terminal status %q without error message", r.Status)
 	}
+}
+
+// WorkflowCall is one call of a workflow run that a worker makes. The workflow engine builds it; the worker
+// plane sends it to a connected worker that serves Workflow in CodeVersion, as TaskAssignment.workflow_call,
+// and returns what the worker answered. The answer of a worker that ended the call has the outcome in Output:
+// the JSON document an HTTP call answers with (schema outcome), with the output of the run in it.
+type WorkflowCall struct {
+	// Run names the run and its claim: ID, ProjectID, QueueName, Attempt, ClaimGeneration, Payload or
+	// PayloadRef, DeadlineAt and Metadata.
+	Run *domain.JobRun
+	// EnvironmentID is the environment of the run. A worker bound to another one does not get the call.
+	EnvironmentID         string
+	Workflow, CodeVersion string
+	// IdempotencyKey is the same on every call of the run.
+	IdempotencyKey string
+	// Timeout is how long the engine waits for the answer, which the call token outlives by its grace.
+	Timeout time.Duration
+	// MaxSteps is the most rows the journal of the run may hold, which the call token carries.
+	MaxSteps int
+	// Cleanup marks the call of a cleanup run, which the call token carries: it saves only steps of type cleanup.
+	Cleanup bool
+	// Call is the encoded workerv1.WorkflowCall.
+	Call []byte
 }

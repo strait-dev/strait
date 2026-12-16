@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -192,6 +193,31 @@ func TestWorkflowProtocolVectors(t *testing.T) {
 			got, met := replay(c.Code, c.Journal)
 			assert.Equal(t, c.Want, got, c.Name)
 			assert.Equal(t, c.Met, met, c.Name)
+		}
+	})
+
+	t.Run("WFL-231 the calls and saves of flows.json keep their schemas", func(t *testing.T) {
+		t.Parallel()
+		var file struct {
+			Call  map[string]json.RawMessage
+			Cases []struct {
+				Name string
+				Call map[string]json.RawMessage
+				Want struct{ Saves []json.RawMessage }
+			}
+		}
+		load(t, "testdata/vectors/flows.json", &file)
+		require.NotEmpty(t, file.Cases)
+		closed := compile(t, true)
+		for _, c := range file.Cases {
+			call := maps.Clone(file.Call)
+			maps.Copy(call, c.Call)
+			body, err := json.Marshal(call)
+			require.NoError(t, err)
+			require.NoError(t, closed["call"].Validate(parse(t, body)), c.Name)
+			for i, save := range c.Want.Saves {
+				require.NoError(t, closed["save-request"].Validate(parse(t, save)), "%s, save %d", c.Name, i+1)
+			}
 		}
 	})
 

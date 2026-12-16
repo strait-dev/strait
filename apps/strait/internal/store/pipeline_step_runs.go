@@ -860,6 +860,9 @@ const cancelStepRunsSQL = `
 		WHERE pipeline_run_id = $1
 		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`
 
+// SkipStepRunsByRefs skips the named steps that have not started or that wait. A step that runs
+// keeps running: running to skipped is no move of the step table, and its job run would go on with
+// no step to end. It is reached when an operator completed a step between it and the failed one.
 func (q *Queries) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SkipStepRunsByRefs")
 	defer span.End()
@@ -873,7 +876,7 @@ func (q *Queries) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, 
 		SET status = 'skipped', advanced = true, finished_at = $3
 		WHERE pipeline_run_id = $1
 		  AND step_ref = ANY($2)
-		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`
+		  AND status IN ('pending', 'waiting')`
 	tag, err := q.db.Exec(ctx, query, pipelineRunID, refs, finishedAt)
 	if err != nil {
 		return 0, fmt.Errorf("skip step runs by refs: %w", err)

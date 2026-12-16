@@ -86,7 +86,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "INSERT INTO workers")
 				require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1", &leaseUntil, 1, "registration-1", ""}, args)
+				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1", &leaseUntil, 1, "registration-1", "", "", []string(nil)}, args)
 				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			},
 		}

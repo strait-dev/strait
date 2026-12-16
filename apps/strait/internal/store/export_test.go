@@ -30,3 +30,14 @@ func SetRecordHeadLockTimeoutForTest(bound string) (previous string) {
 	previous, recordHeadLockTimeout = recordHeadLockTimeout, bound
 	return previous
 }
+
+// SetReleaseBatchSizeForTest makes each transaction of a release of held workflow runs move at most size runs
+// for the rest of the test. Tests that use it must not run in parallel.
+func SetReleaseBatchSizeForTest(t interface{ Cleanup(fn func()) }, size int) {
+	was := releaseBatchSize
+	releaseBatchSize = size
+	t.Cleanup(func() { releaseBatchSize = was })
+}
+
+// WorkflowHeldRunsSQLForTest is the statement that finds the held runs of a version, for a test of its plan.
+const WorkflowHeldRunsSQLForTest = workflowHeldRunsSQL

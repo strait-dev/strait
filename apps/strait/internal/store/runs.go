@@ -79,6 +79,8 @@ type RunTokenState struct {
 	Attempt         int
 	ClaimGeneration int64
 	ProjectID       string
+	// Kind is the kind of the run. The SDK plane keeps a workflow run to the routes of the workflow protocol.
+	Kind domain.RunKind
 }
 
 // GetRunTokenState returns what a run token is checked against, or ErrRunNotFound.
@@ -88,8 +90,8 @@ func (q *Queries) GetRunTokenState(ctx context.Context, id string) (RunTokenStat
 
 	var run RunTokenState
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-	err := q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation, project_id FROM runs WHERE id = $1`, id).
-		Scan(&run.State, &run.Attempt, &run.ClaimGeneration, &run.ProjectID)
+	err := q.db.QueryRow(ctx, `SELECT state, attempt, ready_generation, project_id, kind FROM runs WHERE id = $1`, id).
+		Scan(&run.State, &run.Attempt, &run.ClaimGeneration, &run.ProjectID, &run.Kind)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return RunTokenState{}, ErrRunNotFound
@@ -398,7 +400,7 @@ func (f RunListFilter) stateTerm(args *sqlArgs, project string) string {
 	case len(states) == 0:
 		return ""
 	case len(states) == 1 && states[0] == domain.RunStateRunning:
-		return "r.state = 'running' AND r.id IN (SELECT s.run_id FROM " + projectSlots + slotsIn("= "+project) + ")"
+		return "r.state = 'running' AND r.id IN (SELECT s.run_id FROM " + projectSlots("= "+project) + ")"
 	case len(states) == 1:
 		return "r.state = " + args.add(string(states[0])) + " AND r.index_state = " + args.add(runIndexState(states[0]))
 	}
@@ -462,7 +464,9 @@ func (q *Queries) ListRunsByProjectScoped(ctx context.Context, scope TenantScope
 
 // ListStaleRuns lists running runs whose attempt stopped heartbeating for threshold, or for the
 // lease its claim gave it, oldest heartbeat first. It reads the open attempts through their
-// partial index and judges each by heartbeat_at, which no index covers. A worker-mode run is
+// partial index and judges each by heartbeat_at, which no index covers. A workflow run is not
+// listed: it has no job whose rules could judge it, and ListStaleWorkflowCalls lists it for the
+// sweep of workflow calls, which keeps its pause request (specs/workflowcall). A worker-mode run is
 // listed only when no worker task is open for its attempt: with an open task the worker gateway
 // recovers it, and without one (the process died between the claim and the assignment) nothing
 // else would. Each run carries its claim generation, so the caller can fence its writes on the
@@ -472,12 +476,10 @@ func (q *Queries) ListStaleRuns(ctx context.Context, threshold time.Duration) ([
 	defer span.End()
 
 	// state-ok: the open attempts are read through their own partial index, and each names its run.
-	//
-	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	query := `/* action=reaper */ SELECT ` + RunColumns("r", "a.heartbeat_at") + `, r.ready_generation
 		FROM runs r
 		JOIN run_attempts a ON a.run_id = r.id AND a.attempt_number = r.attempt AND a.outcome IS NULL
-		WHERE r.state = 'running'
+		WHERE r.state = 'running' AND r.kind <> 'workflow'
 		  AND (a.heartbeat_at < now() - $1::interval OR a.heartbeat_at < now() - a.lease_duration)
 		  AND (r.dispatch_mode <> 'worker' OR NOT EXISTS (
 		    SELECT 1 FROM worker_tasks wt

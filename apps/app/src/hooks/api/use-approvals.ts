@@ -42,7 +42,7 @@ const NOTE_MAX_LENGTH = 2000;
 // dashboard's secret alone answers no approval.
 
 const listApprovalsFn = createServerFn({ method: "GET" })
-  .inputValidator((data: ListApprovalsSearch) => data)
+  .validator((data: ListApprovalsSearch) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<PaginatedResponse<Approval>> => {
     await requireActiveProjectAccess(context);
@@ -60,7 +60,7 @@ const listApprovalsFn = createServerFn({ method: "GET" })
   });
 
 const getApprovalFn = createServerFn({ method: "GET" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Approval> => {
     await requireActiveProjectAccess(context);
@@ -72,7 +72,7 @@ const getApprovalFn = createServerFn({ method: "GET" })
   });
 
 const decideApprovalFn = createServerFn({ method: "POST" })
-  .inputValidator((data: ApprovalAnswer & { id: string }) =>
+  .validator((data: ApprovalAnswer & { id: string }) =>
     z
       .object({
         id: z.string().min(1),

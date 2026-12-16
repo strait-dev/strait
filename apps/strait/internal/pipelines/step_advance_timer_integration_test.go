@@ -17,7 +17,7 @@ import (
 // timer. A process killed between that commit and the step transition leaves the timer, so the
 // next timer leader moves the step within the timer's grace instead of waiting for the repair
 // sweep to find it.
-func TestJobRunEndSchedulesStepAdvance(t *testing.T) {
+func TestConform_JobRunEndSchedulesStepAdvance(t *testing.T) {
 	ctx := context.Background()
 
 	startedStep := func(t *testing.T, s *timerStack) (*domain.PipelineStepRun, *domain.PipelineRun) {

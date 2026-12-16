@@ -110,7 +110,7 @@ func (s *timerStack) countRows(t *testing.T, query string, args ...any) int {
 	return n
 }
 
-func TestEventWakesEveryWaitOnItsKey(t *testing.T) {
+func TestConform_EventWakesEveryWaitOnItsKey(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-105 one event wakes the waits of two pipeline runs and of a job run on its key", func(t *testing.T) {
@@ -186,7 +186,7 @@ func TestEventWakesEveryWaitOnItsKey(t *testing.T) {
 	})
 }
 
-func TestEarlyEvents(t *testing.T) {
+func TestConform_EarlyEvents(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-105 an event that came after the run started ends a wait opened later", func(t *testing.T) {
@@ -271,7 +271,7 @@ func TestEarlyEvents(t *testing.T) {
 	})
 }
 
-func TestEventReach(t *testing.T) {
+func TestConform_EventReach(t *testing.T) {
 	s := newTimerStack(t)
 	env, elsewhere := s.environment(t, "a"), s.environment(t, "b")
 	start := func(t *testing.T) (pipeline *domain.PipelineRun, job *domain.JobRun, key string) {
@@ -317,7 +317,7 @@ func TestEventReach(t *testing.T) {
 }
 
 // An event, a timeout and a cancel that race for one wait have one winner.
-func TestEventWaitHasOneWinner(t *testing.T) {
+func TestConform_EventWaitHasOneWinner(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("DUR-083 a timeout that finds a stored event ends the wait with the event", func(t *testing.T) {
@@ -378,7 +378,7 @@ func TestEventWaitHasOneWinner(t *testing.T) {
 
 // A wait that opens while an event on its key is sent is either found by the delivery of the event,
 // or finds the event itself.
-func TestEventSentWhileItsWaitOpens(t *testing.T) {
+func TestConform_EventSentWhileItsWaitOpens(t *testing.T) {
 	ctx := context.Background()
 	s := newTimerStack(t)
 
@@ -449,7 +449,7 @@ func TestEventSentWhileItsWaitOpens(t *testing.T) {
 	})
 }
 
-func TestLongWaitHoldsNothing(t *testing.T) {
+func TestConform_LongWaitHoldsNothing(t *testing.T) {
 	s := newTimerStack(t)
 	run := s.run(t, waitStep("wait", "quiet"), domain.PipelineStep{StepRef: "nap", StepType: domain.PipelineStepTypeSleep, SleepDurationSecs: 86400})
 

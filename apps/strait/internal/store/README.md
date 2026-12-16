@@ -99,6 +99,11 @@ created by Strait v1 is refused.
 - `Cooldown` coalesces writes that repeat on every request into one per id, value and window, in
   one process: an API key's `last_used_at` here, and the known actor the API writes. `Claim` before
   the write and `Forget` when it fails.
+- **A lost worker's workflow run follows rule 5 of `specs/workflowcall`.** `RequeueOpenWorkerTasks` and the stale
+  sweep requeue it with the job runs: on the same attempt when its claim saved a step, on the next when the call
+  was empty, and an empty call with no attempt left stays running for the reaper. `ServedWorkflowVersions` tells
+  the workflow engine whether a live worker serves a code version; `workers.code_version_since` dates the
+  version a worker runs, so the run moves only to a version a live worker has served for the whole minute.
 - **A missing record is a typed error.** A getter of one record by its id returns its `Err...NotFound`. A
   lookup that asks whether a record has something (a checkpoint, an event wait, an open worker task) returns
   nil and no error. `nil_id_integration_test.go` lists both kinds with the nil UUID; add a new getter there.

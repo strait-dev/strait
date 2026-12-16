@@ -44,6 +44,8 @@ npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/Lo
 | `single` | `moveRun` of a run no parent awaits: the run it updates, then the attempt its effects close, or the one a claim opened while it waited for the run. |
 | `ends` | the statement that ends a child its parent awaits (`runChildEndEffect`, `end_awaited_child`): with the guard, `runChildEndCounters` takes the parent's counter, then the child, then the parent in the function, then the child's attempt; without it the child, then the counter and the parent inside the function. |
 | `spawn` | `store.CountChildRunsForUpdate`: the counter of the parent, then the parent. |
+| `trigger` | a trigger of a child of a run (`api.insertChildRun` under `runs.Admission.Guard`): the project's admission lock, then the counter of the parent and the parent. |
+| `childstart` | the timer batch that starts the child of a workflow invoke (`workflows.fireWaitTimers`): `store.LockProjectsAdmission` for the projects of its invokes, then `LockWorkflowRuns` and `StartWorkflowChild` on the parents. |
 
 ## What the guards are for
 
@@ -54,6 +56,7 @@ npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/Lo
 | `BeatOrdered` | the heartbeat batch takes attempts in plan order | `LockOrderBrokenBeat.cfg` |
 | `LoneBeatHoldsOne` | the statement that takes no explicit lock is used for two runs, whose update takes attempts in plan order | `LockOrderBrokenLone.cfg` |
 | `EndLocksParentFirst` | the end of a child holds the child and waits for its parent, which a bulk move of both holds while it waits for the child (RUNS-269) | `LockOrderBrokenChildEnd.cfg` |
+| `ChildStartAdmitsFirst` | the timer batch holds the parent of an invoke and waits for the admission lock, which a trigger of a child of that parent holds while it waits for the parent (found by J2) | `LockOrderBrokenChildStart.cfg` |
 
 ## The writers of pipeline runs
 
@@ -108,7 +111,29 @@ The heartbeat statement (`runHeartbeatSQL`) keeps `BeatOrdered` by locking its a
 `ORDER BY a.run_id` in a materialized step and updating what that step returns. That lock is a
 write-ahead log record for each attempt on top of the update. A plain update cannot be given the
 order, because the plan decides which row it takes first, so only a statement that writes one
-attempt (`beatRuns` with one id) skips the lock.
+attempt (`beatRuns` with one id) skips the lock. An attempt of a workflow call whose lease was renewed
+less than a third of it ago fails the condition of the statement and is neither locked nor written;
+the attempts left are still locked in run id order, so the order holds.
+
+## The writers of workflow runs
+
+Checked against the engine branch (v2-p5-p3-engine) and the versions branch (v2-p5-wf-versions). Their names live
+on those branches, so they are written without code marks until they merge. Each takes the order the model already
+checks, so each stands for an actor that is there and adds no new one:
+
+| Writer | Locks | Actor |
+|---|---|---|
+| the save of steps (store.SaveWorkflowSteps, workflowSaveSQL) | the open attempts of the round, `ORDER BY a.run_id`, then step rows of those runs; never a run | `beat` |
+| the end of a call (store.EndWorkflowCall, lockWorkflowCall) | the run, then, while its claim holds the run, its open attempt (workflowCallLockSQL), both before the move | `single` |
+| the pause request (store.RequestWorkflowPause) | the run, then its attempt | `single` |
+| the end with version_gone (applyWorkflowVersionGone) | inside the end of the call: the run, then its attempt | `single` |
+| the release of held runs (store.ReleaseHeldWorkflowRuns) | the paused runs of a version by id (workflowHeldRunsSQL), then the attempt of each, in id order | `set` |
+
+A save holds attempts only, and every writer that holds an attempt and waits takes attempts in run id order, so a
+save can wait behind a move but never in a cycle with one. The fix of the end race in
+[workflowall-tools](../workflowall-tools/README.md) (workflowCallLockSQL locks the attempt after the run) keeps the
+order of `single`. `workflow_run_steps` is partitioned and has no foreign key to `runs`, so an insert takes no lock
+on a run.
 
 ## Left out
 

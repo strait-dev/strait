@@ -28,6 +28,16 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   (key claim, backpressure, admission, ready event) in round trips that grow with the projects and
   routes, not the runs, and creates all of them or none. `CheckRunRoutes` asks the route question
   without writing.
+- **Workflow runs:** `AnnounceWorkflowRunInTx` sends the ready event of a workflow run in the transaction
+  that created it. The run goes to the route of the HTTP jobs and the claim takes it as it takes a job run,
+  with its `Kind` set so the executor hands it to the workflow engine. A run of a workflow served by workers
+  gets its event on the worker route of its workflow and queue, which `DequeueNForWorkerQueues` claims.
+  `runDefinition` (`pgque_claim.go`) reads the limits of a run from its job or its workflow, so the
+  `max_concurrency` and `max_concurrency_per_key` of a workflow park and release its runs on the path of a
+  job's (`queue_release_parked` and `release_parked_on_slot_free` read both, migration
+  `000113_worker_workflow_routes`). A workflow has no pause or disabled flag here. `WorkflowQueued` is the
+  announcer the store gets for the runs a resume or a release of held runs queues: it sends under
+  `DeferRouteSetup`, and the store rolls back, calls its `PrepareRoutes` and runs the transaction again.
 - **Claim:** `Dequeue`, `DequeueN`, `DequeueNByProject`, `DequeueNForWorkerQueues`. A returned run is
   `running`, with an open attempt and a slot.
 - **Admission before the transaction:** `AdmitEnqueue` (with `WithAdmittedEnqueue` on the context) takes

@@ -105,6 +105,9 @@ func TestJobKillBetweenSlotReleaseAndParkedSend(t *testing.T) {
 			if !tc.commitFirst {
 				require.NoError(t, owner.Kill())
 			}
+			// The endpoint holds every call from here on, so the worker cannot run the
+			// released run to its end, releasing the next one, before it is killed.
+			gate.Hold()
 			if tc.loseBackend {
 				for _, pid := range blocked {
 					_, err := s.DB.Exec(ctx, `SELECT pg_terminate_backend($1)`, pid)
@@ -132,8 +135,9 @@ func TestJobKillBetweenSlotReleaseAndParkedSend(t *testing.T) {
 			case tc.loseBackend:
 				assert.Equal(t, rolledBack, after)
 			case tc.commitFirst:
-				// The dead worker may have claimed the released run, so the slot
-				// is free or already taken again.
+				// The dead worker may have claimed the released run, but its call
+				// was held, so the run did not finish and release the last one. The
+				// slot is free or already taken again.
 				assert.Equal(t, "completed", after.Running)
 				assert.Equal(t, 1, after.Waiting, "one parked run was released")
 			default:
@@ -141,6 +145,7 @@ func TestJobKillBetweenSlotReleaseAndParkedSend(t *testing.T) {
 				assert.Contains(t, []parkedState{finished, rolledBack}, after)
 			}
 
+			gate.Release()
 			require.NoError(t, survivor.Resume())
 			rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
 			require.NoError(t, err)

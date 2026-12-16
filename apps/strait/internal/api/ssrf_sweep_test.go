@@ -11,10 +11,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/httputil"
 	"strait/internal/store"
+	"strait/internal/workflows"
 )
 
 // ssrfSweepUnsafeURLs is the set every customer-URL field must refuse. Hosts
@@ -55,9 +58,25 @@ func newSSRFSweepServer(t *testing.T, mutate func(*config.Config)) (*Server, *se
 	if mutate != nil {
 		mutate(cfg)
 	}
-	srv := NewServer(ServerDeps{Config: cfg, Store: st.APIStoreMock, Queue: &mockQueue{}, PubSub: &mockPublisher{}})
+	srv := NewServer(ServerDeps{
+		Config: cfg, Store: st.APIStoreMock, Queue: &mockQueue{}, PubSub: &mockPublisher{},
+		Workflows: newSweepWorkflows(t, cfg),
+	})
 	closeOnCleanup(t, srv)
 	return srv, st
+}
+
+// newSweepWorkflows is the workflows module with the SSRF guard production gives it, so a sweep reaches the
+// checks of the workflow routes instead of their 503. Its store has no database: a request the module does not
+// refuse before it writes fails with a 500, which every sweep counts as a finding.
+func newSweepWorkflows(t *testing.T, cfg *config.Config) *workflows.Service {
+	t.Helper()
+	service, err := workflows.New(workflows.Config{
+		Store:    store.New(nil),
+		CheckURL: httputil.AllowPrivate(cfg.AllowPrivateEndpoints).Validate,
+	})
+	require.NoError(t, err)
+	return service
 }
 
 // ssrfSweepServe serves req with a one second deadline. A route that calls the

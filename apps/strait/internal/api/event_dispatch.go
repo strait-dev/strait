@@ -126,6 +126,11 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		dedupeKey, window = eventDispatchSignatureKeyName+replayKey, eventSourceReplayTTL(source.SignatureAlgorithm)
 	}
 
+	// A project at its stored_events limit takes no new event, so nothing of this one is stored or started.
+	if err := s.admitStoredEvent(ctx, source.ProjectID); err != nil {
+		s.releaseEventSourceSignatureReplay(ctx, source.ProjectID, replayKey)
+		return nil, err
+	}
 	d := &eventDispatch{
 		source:   source,
 		scope:    scope,

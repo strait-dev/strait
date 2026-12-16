@@ -61,7 +61,7 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
 - `WithHandoffGroups` turns on group commit of step ends. `cmd/strait` turns it on.
 - `SimulatePipeline` (`simulator.go`) plays a run in memory on a clock of its own. It decides with the functions
   the engine uses (the step graph, conditions, parallel limit, failure policies, the undo order), and
-  `TestSimulatorAgreesWithTheEngine_PIPE166_PIPE168` holds the two together. A change to one of those rules in
+  `TestConform_SimulatorAgreesWithTheEngine_PIPE166_PIPE168` holds the two together. A change to one of those rules in
   the engine belongs in the shared function. `SimulationResult.Shared` is the part a share may show.
 - `RunTestSuite` (`test_suites.go`) plays each test of a suite on the simulator, with mocks as the answers of
   the steps. Nothing is stored or called, and `MaxSuiteTests` and `MaxSuiteTime` bound it.

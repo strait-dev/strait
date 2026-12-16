@@ -88,7 +88,7 @@ const consentSearchSchema = z
 
 const fetchClientInfo = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .inputValidator(z.object({ clientId: z.string().min(1) }))
+  .validator(z.object({ clientId: z.string().min(1) }))
   .handler(async ({ data }) => {
     try {
       const client = await ((await getAuth()).api as any).getOAuthClientPublic({
@@ -122,7 +122,7 @@ function clientInfoQueryOptions(clientId: string) {
 
 const submitConsent = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .inputValidator(
+  .validator(
     z.object({
       accept: z.boolean(),
       scope: z.string().optional(),

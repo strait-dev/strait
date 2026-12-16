@@ -56,8 +56,14 @@ var schemaNaturalKeys = map[string]string{
 	"timers":                    "kind,subject_id",
 	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
-	"pipeline_run_labels":       "pipeline_run_id,label_key",
-	"pipeline_undo_waits":       "run_id",
+	"workflow_run_steps":        "run_id,step_key",
+	"workflow_run_pauses":       "run_id",
+	// One cleanup run for each parent.
+	"workflow_cleanups": "parent_run_id",
+	// One row for each project and slot, which spreads the sends of a project.
+	"project_event_counts": "project_id,slot",
+	"pipeline_run_labels":  "pipeline_run_id,label_key",
+	"pipeline_undo_waits":  "run_id",
 }
 
 // Tables whose id is not a uuid, with the type it has instead.

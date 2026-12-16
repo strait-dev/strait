@@ -33,9 +33,11 @@ type Executor struct {
 	// chooses itself.
 	endpointGuard      httputil.Guard
 	endpointRequireTLS bool
-	pollInterval       time.Duration
-	wakePollGap        time.Duration
-	wakePollGapMax     time.Duration
+	// workflowCalls makes the calls of workflow runs. Nil leaves a claimed workflow run to its lease.
+	workflowCalls  WorkflowCaller
+	pollInterval   time.Duration
+	wakePollGap    time.Duration
+	wakePollGapMax time.Duration
 	// lastClaimed is how many runs the last poll claimed.
 	lastClaimed                  atomic.Int64
 	heartbeat                    *HeartbeatSender

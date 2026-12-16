@@ -61,7 +61,7 @@ const fetchOAuthConsents = createServerFn({ method: "GET" })
   });
 
 const revokeOAuthConsentFn = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ consentId: z.string().min(1) }))
+  .validator(z.object({ consentId: z.string().min(1) }))
   .middleware([authMiddleware])
   .handler(async ({ data }) => {
     await (await getAuth()).api.deleteOAuthConsent({

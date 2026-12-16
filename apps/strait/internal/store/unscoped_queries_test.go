@@ -59,6 +59,7 @@ var unscopedReads = map[string][]string{
 		"GetWorkerProjectByID", "GetWorkerTask", "GetPipelineRunWithCacheVersion", "GetPipelineRunsByIDs", "GetPipelineRunsByParent",
 		"GetPipelineStepCompletionSummary", "GetPipelineStepRun",
 		"GetPipelineVersion", "GetPipelineVersionByVersionID", "ListActivePipelineVersions",
+		"GetWorkflowCallRun", "OpenWorkflowCall", "GetWorkflowRetryPolicy", "ListWorkflowChildrenToCancel", "ListWorkflowEventCandidates",
 		"ListBatchBufferItems", "ListDependentsByDependencyJob", "ListEvents", "ListEventsAsc", "ListEventsByRunFiltered",
 		"ListFailedStepRunRefs", "ListJobDependencies",
 		"ListJobSLOs", "ListJobSLOsByJobIDs", "ListRunCheckpoints", "ListRunOutputs",
@@ -80,7 +81,7 @@ var unscopedReads = map[string][]string{
 		"ListFlushableBatches", "ListOrgsWithExecutingRuns", "ListOrphanedStepRuns",
 		"ListPendingRunWebhookDeliveries", "ListPendingWebhookRetries", "ListQueueDepthByJob",
 		"ListReceivedEventTriggersWithStaleSteps",
-		"ListStaleRuns", "ListStalledPipelineRuns",
+		"ListStaleRuns", "ListStaleWorkflowCalls", "ListStalledPipelineRuns",
 		"ListWaitingStepRunsWithoutWait",
 	},
 	// Platform paths: the secret is what finds the tenant.
@@ -119,6 +120,7 @@ var unscopedStatements = map[string][]string{
 		"SetAuditExportRowCap", "SetProjectContext", "StreamAuditEvents",
 		"SumProjectDailyCostMicrousd", "TakeOverWorkerTasks", "TryAcquireCronFire", "UpdateEventSource",
 		"UpdateLogDrain", "UserHasProjectAccess", "VerifyAuditChain", "VerifyAuditChainIncremental",
+		"RearmWorkflowTimer",
 	},
 	"writes records that name their own project": {
 		"AppendAuditEvents", "AppendAuditEventsUnannounced", "AppendAuditEventsWithCommit", "AssignMemberRole", "ClaimCronFires",
@@ -135,6 +137,7 @@ var unscopedStatements = map[string][]string{
 		"MoveSchedules", "ProvisionProject", "RecordLateWorkerAnswer", "RecordWorkerAnswer", "RegisterWorker", "SetTriggerKeyRun",
 		"UpdateClaimedNotificationDelivery", "UpdateClaimedWebhookDeliveries",
 		"UpdateWebhookDelivery", "UpsertDebouncePending", "UpsertPipelinePolicy",
+		"OpenWorkflowWaits", "SaveWorkflowSteps", "SaveWorkflowStepsTakingValues",
 	},
 	"keyed by the id of a row or of its parent, with no tenant filter of its own": {
 		"AdvanceLogDrain", "AreJobDependenciesSatisfied", "AwaitRunChild", "BatchUpdateHeartbeat",
@@ -161,12 +164,16 @@ var unscopedStatements = map[string][]string{
 		"ResetWorkerTaskFinalizingToResultReceived", "ResolveStepRuns", "ResumeFromReceivedWait",
 		"RetryStepAdvances", "ScheduleRetry", "SkipStepRunsByRefs", "SnoozeRunWithLock", "StartStepRuns",
 		"SumRunCostMicrousd", "TakeTimers", "TimeOutEventWaits", "TouchAPIKeyLastUsed",
-		"TrimRecordChain", "UpdateEventTriggerNotifyStatus", "UpdateEventTriggerStatus",
+		"TrimRecordChain", "UpdateEventTriggerNotifyStatus",
 		"UpdateEventTriggerStatusFrom", "UpdateHeartbeat", "UpdateRunMetadata", "UpdateRunStatus",
 		"UpdateRunStatusForActiveRun", "UpdateRunStatusForActiveRunTrimmed", "UpdateRunStatusReturningOld",
 		"UpdateRunStatusTrimmed", "UpdateStepRunStatus", "UpdateStepRunStatusFrom", "UpdateWorkerTaskStatus",
 		"PublishPipeline", "PublishPipelineDraft", "UpdatePipeline", "UpdatePipelineRunStatus", "UpsertRunOutput",
 		"UpsertRunState",
+		"CloseLostWorkflowWaits", "CloseWorkflowWaitsOfEndedRuns", "LockWorkflowRuns", "NextWorkflowEventWaits",
+		"PassWorkflowEventKeys", "ReadOpenEventWaitsOfRuns", "ReadOpenWorkflowWaits", "ReadWorkflowChildEnds",
+		"RearmWorkflowWaitTimers", "ReleaseWorkflowCleanup", "ResolveWorkflowSteps", "ResolveWorkflowWaits",
+		"RunsOfWorkflowWaits", "StartWorkflowChild", "StartWorkflowChildAdmitted", "LockWorkflowChildAdmission",
 	},
 	"works across projects for a background loop and takes no SystemScope": {
 		"ActivateDueRuns", "ActivateScheduledRuns", "AggregateCostStatsHourly", "AggregateHourlyStats",
@@ -199,7 +206,7 @@ var unscopedStatements = map[string][]string{
 	},
 	"runs the caller's statements, or sets the session up for them": {
 		"AcquireConn", "CheckPoolScope", "ContextReadingFrom", "ContextWithTx", "ContextWithTxEnd", "Defer",
-		"EnterPlatformScope", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
+		"EnterPlatformScope", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
 		"SetAdmissionTimeouts", "WithSavepoint", "WithTx", "WithTxQueries",
 	},
 }

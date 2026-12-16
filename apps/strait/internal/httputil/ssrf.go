@@ -136,7 +136,10 @@ func (g Guard) WithRequireTLS(require bool) Guard {
 // host. It performs no DNS lookup or destination policy check.
 func URLIsHTTPS(rawURL string) bool {
 	u, err := url.Parse(rawURL)
-	return err == nil && u.Scheme == schemeHTTPS && u.Host != ""
+	if err != nil || u == nil {
+		return false
+	}
+	return u.Scheme == schemeHTTPS && u.Host != ""
 }
 
 const schemeHTTPS = "https"

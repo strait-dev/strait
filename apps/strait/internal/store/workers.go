@@ -58,9 +58,11 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	query := `
 		INSERT INTO workers AS w (id, project_id, queue_name, hostname, version, status, environment_id, protocol_version,
-		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, api_key_id, last_seen_at, registered_at)
+		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, api_key_id,
+		                          code_version, workflow_slugs, code_version_since, last_seen_at, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
-		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid, NULLIF($16::text, '')::uuid, NOW(), NOW())
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid,
+		        NULLIF($16::text, '')::uuid, NULLIF($17::text, ''), COALESCE($18::text[], '{}'), transaction_timestamp(), NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
 		SET queue_name       = EXCLUDED.queue_name,
 		    hostname         = EXCLUDED.hostname,
@@ -75,6 +77,10 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    gateway_id       = EXCLUDED.gateway_id,
 		    registration_id  = EXCLUDED.registration_id,
 		    api_key_id       = COALESCE(EXCLUDED.api_key_id, w.api_key_id),
+		    code_version     = EXCLUDED.code_version,
+		    workflow_slugs   = EXCLUDED.workflow_slugs,
+		    code_version_since = CASE WHEN w.code_version IS NOT DISTINCT FROM EXCLUDED.code_version
+		                              THEN COALESCE(w.code_version_since, w.registered_at) ELSE NOW() END,
 		    stream_lease_expires_at = COALESCE(EXCLUDED.stream_lease_expires_at, w.stream_lease_expires_at),
 		    last_seen_at     = NOW()
 		WHERE (EXCLUDED.environment_id IS NULL
@@ -97,6 +103,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
 		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried, w.RegistrationID, w.APIKeyID,
+		w.CodeVersion, w.WorkflowSlugs,
 	)
 	if err != nil {
 		return fmt.Errorf("register worker: %w", err)
@@ -240,7 +247,9 @@ const openTaskClaim = `COALESCE((wt.call ->> 'claim')::bigint, 0) AS claim`
 // requeueLostWorkerRunsSQL builds the statement that gives up open worker tasks. open_tasks
 // selects (id, run_id, attempt, claim) of the tasks, the last one with openTaskClaim. A running run with
 // attempts left goes back to the queue with the attempt spent; one on its last attempt keeps running with
-// no open task, and the reaper ends it. So does one whose policy has a time window or a limit on the time
+// no open task, and the reaper ends it. A workflow run follows rule 5 of specs/workflowcall: a call whose
+// claim saved a step goes back on the same attempt, and only an empty call spends one, counted from the last
+// attempt that saved. So does one whose policy has a time window or a limit on the time
 // spent retrying: those are decided in Go, and the reaper moves the run by them. A task of an earlier
 // attempt, or of an earlier claim of the same attempt, is only closed: the run belongs to another worker by
 // now. reason is the placeholder of the error recorded on the run. It returns the number of tasks and the
@@ -257,22 +266,32 @@ func requeueLostWorkerRunsSQL(openTasks, reason string) string {
 	return `
 WITH open_tasks AS (` + openTasks + `),
 candidates AS (
-	SELECT r.id FROM runs r
-	JOIN jobs j ON j.id = r.definition_id AND j.project_id = r.project_id
-	WHERE (r.id, r.attempt) IN (SELECT run_id, attempt FROM open_tasks) AND r.state = 'running' AND r.attempt < r.max_attempts
+	SELECT r.id, r.kind = 'workflow' AND w.saved AS kept FROM runs r
+	LEFT JOIN jobs j ON r.kind <> 'workflow' AND j.id = r.definition_id AND j.project_id = r.project_id
+	LEFT JOIN LATERAL (
+		SELECT EXISTS (SELECT 1 FROM workflow_run_steps s WHERE s.run_id = r.id AND s.saved_claim = r.ready_generation) AS saved,
+		       COALESCE((SELECT max(p.attempt_number) FROM run_attempts p WHERE p.run_id = r.id AND p.saved_steps), 0) AS last_saved
+	) w ON r.kind = 'workflow'
+	WHERE (r.id, r.attempt) IN (SELECT run_id, attempt FROM open_tasks) AND r.state = 'running'
 	  AND EXISTS (SELECT 1 FROM open_tasks o WHERE o.run_id = r.id AND o.attempt = r.attempt
 	              AND (o.claim = 0 OR o.claim = r.ready_generation))
-	  AND COALESCE(j.retry_policy -> 'retry_on' ? 'crash', true)
-	  AND NOT COALESCE(j.retry_policy ?| '{window_cron,give_up_after_secs}', false)
+	  AND CASE WHEN r.kind = 'workflow'
+	           -- workflowcall rule 5: a call whose claim saved a step goes back on its attempt; an empty call
+	           -- spends one, and the last one the run may make is left for the reaper.
+	           THEN w.saved OR r.attempt - GREATEST(w.last_saved, 1) + 1 < r.max_attempts
+	           ELSE j.id IS NOT NULL AND r.attempt < r.max_attempts
+	                AND COALESCE(j.retry_policy -> 'retry_on' ? 'crash', true)
+	                AND NOT COALESCE(j.retry_policy ?| '{window_cron,give_up_after_secs}', false)
+	      END
 	ORDER BY r.id
 	FOR UPDATE OF r
 ),
 moved AS (
 	UPDATE runs r SET
-		state = 'queued', attempt = r.attempt + 1, ready_generation = r.ready_generation + 1,
+		state = 'queued', attempt = r.attempt + CASE WHEN c.kept THEN 0 ELSE 1 END, ready_generation = r.ready_generation + 1,
 		queued_at = now(), started_at = NULL, finished_at = NULL, next_retry_at = NULL,
-		retrying_since = COALESCE(r.retrying_since, r.started_at, now()),
-		error = NULLIF(` + reason + `::text, ''), declared_error = NULL
+		retrying_since = CASE WHEN c.kept THEN r.retrying_since ELSE COALESCE(r.retrying_since, r.started_at, now()) END,
+		error = CASE WHEN c.kept THEN r.error ELSE NULLIF(` + reason + `::text, '') END, declared_error = NULL
 	FROM candidates c
 	WHERE r.id = c.id
 	RETURNING old.state AS from_state, r.*

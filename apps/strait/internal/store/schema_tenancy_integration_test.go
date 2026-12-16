@@ -27,6 +27,7 @@ var schemaEnvironment = map[string]string{
 	"api_keys": "caller's", "approval_routes": "caller's", "deployment_versions": "caller's", "events": "caller's", "jobs": "caller's", "log_drains": "caller's",
 	"notification_channels": "caller's", "secrets": "caller's", "webhook_subscriptions": "caller's",
 	"workers": "caller's", "pipelines": "caller's",
+	"workflow_endpoints": "caller's", "workflows": "caller's",
 
 	"batch_buffer": "job's", "batch_operations": "job's", "canary_deployments": "job's", "debounce_pending": "job's",
 	"enqueue_outbox": "job's", "enqueue_outbox_history": "job's", "job_memory": "job's", "job_slos": "job's",
@@ -36,12 +37,13 @@ var schemaEnvironment = map[string]string{
 	"approvals": "run's", "billing_cost_events": "run's", "cost_holds": "run's", "cost_reservations": "run's", "run_waits": "run's",
 	"log_drain_feed": "run's", "run_attempts": "run's", "run_cost_owed": "run's",
 	"run_parked": "run's", "run_slots": "run's", "timers": "run's", "webhook_deliveries": "run's",
-	"worker_tasks": "run's",
+	"worker_tasks": "run's", "workflow_cleanups": "run's", "workflow_run_waits": "run's",
 
 	"approval_decisions": "parent's", "event_export_dead": "parent's", "event_outbox": "parent's", "log_drain_cursors": "parent's",
 	"notification_deliveries": "parent's", "record_entries": "parent's", "pipeline_dead_letters": "parent's",
 	"pipeline_simulations": "parent's",
 	"pipeline_versions":    "parent's",
+	"workflow_versions":    "parent's",
 }
 
 // schemaProjectLevel is the tables whose rows belong to the whole project.
@@ -51,6 +53,7 @@ var schemaProjectLevel = []string{
 	"project_member_roles", "project_rate_limits", "project_roles", "project_settings", "project_tombstones",
 	"record_checkpoints", "record_heads", "record_legal_holds", "resource_policies", "tag_policies",
 	"usage_daily", "usage_leases", "pipeline_policies", "pipeline_undo_waits",
+	"workflow_run_steps", "workflow_run_pauses", "project_event_counts",
 }
 
 // schemaProjectOptional is the tables where a row may name no project.

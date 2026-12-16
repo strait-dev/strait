@@ -3,7 +3,7 @@
 One code-first workflow run from its first call to its end: calls that save steps, one wait for an event, a pause, a
 cancel, crashes, lost replies, lost leases and the cleanup run. The workflow of the model is step 1, a wait, step 3.
 
-The model came before the code (P5-18). Ticket P5-20 fills in the Go names of the table below.
+The model came before the code (P5-18). The table below names the code of each action.
 
 ## Promises
 
@@ -17,7 +17,10 @@ The model came before the code (P5-18). Ticket P5-20 fills in the Go names of th
    (`CompleteIsWhole`).
 7. The cleanup run follows an end (`CleanupOnlyAtEnd`, `CleanupRuns`) and never runs beside a call that holds its lease
    (`CleanupAlone`, `NoStepInCleanup`).
-8. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
+8. A pause request is never lost: when the lease of its call runs out, the sweep pauses the run (`PauseNotLost`).
+   The engine alone ends a call: the job routes of the SDK plane refuse a workflow run and the token of its call
+   (`ScopedToken`), so no run is completed past the journal (`CompleteIsWhole`).
+9. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
 
 ## Rules the code must follow
 
@@ -36,15 +39,23 @@ The model came before the code (P5-18). Ticket P5-20 fills in the Go names of th
 
 ## What each action stands for
 
-| Action | Code to write |
-|---|---|
-| `Claim`, `Retrace`, `Work` | an engine claims the run and sends the call; the client takes a saved result, or runs the step |
-| `Save`, `SaveReplyLost`, `Refused` | the save statement; its reply is lost and the client sends it again; `claim_lost` |
-| `Check`, `LateWrite` | the same save as a read and a later write; only in a Broken configuration |
-| `OpenWait`, `Event`, `Hear`, `Suspend` | the wait is opened, resolved, told to a live call, and the call ends as `waiting` |
-| `Complete`, `Continue`, `YieldPaused`, `Dropped` | the other ends of a call |
-| `Crash`, `LeaseOut` | a process dies; the sweep of leases |
-| `Pause`, `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due |
+| Action | Code | Go and SQL |
+|---|---|---|
+| `Claim` | an engine claims the run and sends the call | `queue.pgQueClaimSQL` with `workflowClaimable`, then `workflows.Engine.RunCall` |
+| `Retrace`, `Work` | the client takes a saved result, or runs the step | the SDK, not the server |
+| `Save`, `SaveReplyLost` | the save statement; its reply is lost and the client sends it again | `store.SaveWorkflowSteps`, `workflowSaveSQL`, from `workflows.Saver.Save` and `Saver.SaveStreamSteps` |
+| `Refused` | `claim_lost` or `run_ended` | `workflowSaveSQL`, answered by `Saver.Save` |
+| `Check`, `LateWrite` | the same save as a read and a later write; only in a Broken configuration | none |
+| `OpenWait` | the wait is opened | `workflowSaveSQL` writing a `waiting` row |
+| `Event` | the wait is resolved | `store.ResolveWorkflowSteps`, `workflowResolveSQL` |
+| `Hear` | the resolved wait is told to a live call | the save reply (`waits_resolved`) and `Saver.ReadSteps` |
+| `Suspend`, `Complete`, `Continue` | the call ends as `waiting`, the run ends, or the run goes back to the queue | `workflows.Engine.End` and its decider, `store.EndWorkflowCall` with `workflowCallLockSQL` |
+| `YieldPaused`, `Dropped` | the other ends of a call | `store.EndWorkflowCall` |
+| `Crash`, `LeaseOut` | a process dies; the sweep of leases ends its call as a failed one, or pauses the run when a pause was asked for (SweepPauses) | `workflows.LeaseSweep.SweepWorkflowLeases` from the reaper, `store.Queries.ListStaleWorkflowCalls` and `store.Queries.EndStaleWorkflowCall` (`workflowStaleLockSQL`, then the end of the call) |
+| `Pause` | a pause of a running run is a flag | `store.RequestWorkflowPause`, `workflowPauseRequestSQL` |
+| `Resume`, `Cancel`, `StartCleanup` | the API calls, and the cleanup run that becomes due; the cancel closes the attempt in its transaction | `store.Queries.CancelWorkflowRun` and the routes of P5-25 |
+| `SDKEnd` | a token on a job route of the SDK plane (`/complete`, `/fail`, `/continue`, `/heartbeat` and the rest) ends the run past the engine; only in a Broken configuration | refused by `api.Server.admitRunToken` with `workflowRunTokenScope`; without it, the handlers of `internal/api/sdk.go` and `store.UpdateRunStatusForActiveRunScoped` |
+| `LeaseEnds` | the lease of the attempt a cancel closed ends: the call reported its end, or time passed | the trigger `workflow_run_cleanup` makes the cleanup run due then |
 
 A run that is `paused` with `open` stands for "running, pause asked for".
 
@@ -52,8 +63,8 @@ A run that is `paused` with `open` stands for "running, pause asked for".
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowCall.cfg` | the design: 5 calls, 3 faults, 1 pause, cancel | holds, 516,285 states |
-| `WorkflowCallLive.cfg` | 6 calls, 2 faults | every run ends, every cancel gets its cleanup, 104,957 states |
+| `WorkflowCall.cfg` | the code: 5 calls, 3 faults, 1 pause, cancel | holds, 561,279 distinct states |
+| `WorkflowCallLive.cfg` | 6 calls, 2 faults | every run ends, every cancel gets its cleanup, 128,114 states |
 | `WorkflowCallBroken.cfg` | no claim check | breaks `NoStaleSave` |
 | `WorkflowCallBrokenUnlocked.cfg` | the check and the write are not one locked step | breaks `NoStaleSave` |
 | `WorkflowCallBrokenOwnResult.cfg` | the client keeps its own result, and no claim check | breaks `SamePast` |
@@ -61,6 +72,8 @@ A run that is `paused` with `open` stands for "running, pause asked for".
 | `WorkflowCallBrokenPauseFences.cfg` | a pause ends the claim, as `releasesRunClaim` does today | breaks `PauseKeepsStep` |
 | `WorkflowCallBrokenCountAll.cfg` | every lost call counts | breaks `ProgressSurvives` |
 | `WorkflowCallBrokenEarlyCleanup.cfg` | the cleanup run starts with the cancel | breaks `CleanupAlone` |
+| `WorkflowCallBrokenSDKScope.cfg` | the job routes of the SDK plane take the token of a call (2 calls, 1 fault) | breaks `CompleteIsWhole`: Claim, SDKEnd |
+| `WorkflowCallBrokenSweepPause.cfg` | the lease sweep moves a run with a pause request to `queued`, and the next claim starts without it (the code before `EndStaleWorkflowCall`) | breaks `PauseNotLost`: Claim, Pause (a request), LeaseOut |
 
 ## Left out
 

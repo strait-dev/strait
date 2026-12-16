@@ -1,0 +1,1268 @@
+{
+  "description": "Whole calls of serve(): a function, the call Strait sends, how a scripted Strait answers the saves, and what the client must do. A client runs code with its own SDK, serves a signed call, and answers saves with a fake Strait that follows strait below. Read README.md for the meaning of each field.",
+  "call": {
+    "protocol": "1.0",
+    "run_id": "run_01h455vb4pex5vsknk084sn02q",
+    "workflow": "flow",
+    "code_version": "v1",
+    "claim": 1,
+    "attempt": 1,
+    "idempotency_key": "ik_flow",
+    "budget_ms": 20000,
+    "timeout_ms": 60000,
+    "journal": [],
+    "steps": 0,
+    "limits": { "inline_bytes": 32768, "steps": 1000, "branches": 200 }
+  },
+  "cases": [
+    {
+      "name": "a full run, first call: a step is saved, then the wait for an event opens",
+      "code": [
+        { "op": "run", "name": "charge", "result": { "charge_id": "ch_1" } },
+        {
+          "op": "event",
+          "name": "shipped",
+          "event": "order.shipped:ord_123",
+          "timeout_ms": 604800000
+        }
+      ],
+      "want": {
+        "outcome": "waiting",
+        "met": 2,
+        "blocked": [{ "name": "shipped" }],
+        "ran": ["charge"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "completed",
+                "result": { "charge_id": "ch_1" }
+              }
+            ]
+          },
+          {
+            "steps": [
+              {
+                "name": "shipped",
+                "type": "wait_for_event",
+                "state": "waiting",
+                "wait": {
+                  "event": "order.shipped:ord_123",
+                  "timeout_ms": 604800000
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "WFL-012 a full run, second call: saved steps return their results and do not run again",
+      "call": {
+        "journal": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": { "charge_id": "ch_1" }
+          },
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "completed",
+            "result": { "tracking": "t1" }
+          }
+        ],
+        "steps": 2,
+        "seen": 1
+      },
+      "code": [
+        { "op": "run", "name": "charge", "result": { "charge_id": "ch_2" } },
+        {
+          "op": "event",
+          "name": "shipped",
+          "event": "order.shipped:ord_123",
+          "timeout_ms": 604800000
+        },
+        { "op": "run", "name": "email", "result": true },
+        { "op": "return", "value": { "ok": true } }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 3,
+        "output": { "ok": true },
+        "ran": ["email"],
+        "saves": [
+          {
+            "met": 2,
+            "seen": 1,
+            "steps": [
+              {
+                "name": "email",
+                "type": "run",
+                "state": "completed",
+                "result": true
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the result of a saved step is what the code gets, not what the function would return",
+      "call": {
+        "journal": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "completed",
+            "result": { "charge_id": "ch_1" }
+          }
+        ],
+        "steps": 1
+      },
+      "code": [
+        { "op": "run", "name": "charge", "result": { "charge_id": "ch_2" } }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": { "charge_id": "ch_1" },
+        "ran": [],
+        "saves": []
+      }
+    },
+    {
+      "name": "a failed try with tries left and no delay is tried again in the same call",
+      "strait": { "tries": { "charge": 3 } },
+      "code": [
+        {
+          "op": "run",
+          "name": "charge",
+          "error": { "message": "card network down" },
+          "fail_tries": 1,
+          "result": "ok"
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": "ok",
+        "ran": ["charge", "charge"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "failed",
+                "error": { "message": "card network down" }
+              }
+            ]
+          },
+          {
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "completed",
+                "attempt": 2,
+                "result": "ok"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "the last try fails: its error leaves the function with the key of its step",
+      "code": [
+        {
+          "op": "run",
+          "name": "charge",
+          "error": { "type": "card_declined", "message": "declined" }
+        }
+      ],
+      "want": {
+        "outcome": "failed",
+        "met": 1,
+        "error": { "type": "card_declined", "message": "declined" },
+        "step": { "name": "charge" },
+        "ran": ["charge"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "failed",
+                "error": { "type": "card_declined", "message": "declined" }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an error with retry false is not tried again",
+      "strait": { "tries": { "charge": 5 } },
+      "code": [
+        {
+          "op": "run",
+          "name": "charge",
+          "error": {
+            "type": "card_declined",
+            "message": "declined",
+            "retry": false
+          }
+        }
+      ],
+      "want": {
+        "outcome": "failed",
+        "met": 1,
+        "error": { "type": "card_declined", "message": "declined" },
+        "step": { "name": "charge" },
+        "ran": ["charge"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "failed",
+                "error": {
+                  "type": "card_declined",
+                  "message": "declined",
+                  "retry": false
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a try that must wait, with nothing else to run, ends the call with waiting",
+      "strait": {
+        "tries": { "charge": 3 },
+        "retry_in_ms": { "charge": 60000 }
+      },
+      "code": [
+        {
+          "op": "run",
+          "name": "charge",
+          "error": { "message": "busy" },
+          "fail_tries": 1,
+          "result": "ok"
+        }
+      ],
+      "want": {
+        "outcome": "waiting",
+        "met": 1,
+        "blocked": [{ "name": "charge" }],
+        "ran": ["charge"]
+      }
+    },
+    {
+      "name": "a step that the journal says to try again runs its next try",
+      "call": {
+        "journal": [
+          {
+            "name": "charge",
+            "type": "run",
+            "state": "running",
+            "attempt": 1,
+            "retry_in_ms": 0,
+            "error": { "message": "busy" }
+          }
+        ],
+        "steps": 1
+      },
+      "code": [
+        {
+          "op": "run",
+          "name": "charge",
+          "error": { "message": "busy" },
+          "fail_tries": 1,
+          "result": "ok"
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": "ok",
+        "ran": ["charge"],
+        "saves": [
+          {
+            "met": 1,
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "completed",
+                "attempt": 2,
+                "result": "ok"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "claim_lost: another call has the run, this one stops",
+      "strait": {
+        "errors": [{ "request": 1, "status": 409, "code": "claim_lost" }]
+      },
+      "code": [
+        { "op": "run", "name": "charge", "result": 1 },
+        { "op": "run", "name": "email", "result": 2 }
+      ],
+      "want": { "outcome": "stopped", "ran": ["charge"] }
+    },
+    {
+      "name": "run_ended: the run was canceled, the call stops",
+      "strait": {
+        "errors": [{ "request": 1, "status": 410, "code": "run_ended" }]
+      },
+      "code": [{ "op": "run", "name": "charge", "result": 1 }],
+      "want": { "outcome": "stopped", "ran": ["charge"] }
+    },
+    {
+      "name": "code_changed from Strait ends the call with code_changed",
+      "strait": {
+        "errors": [{ "request": 1, "status": 409, "code": "code_changed" }]
+      },
+      "code": [{ "op": "run", "name": "charge", "result": 1 }],
+      "want": { "outcome": "code_changed", "ran": ["charge"] }
+    },
+    {
+      "name": "too_many_steps fails the run",
+      "strait": {
+        "errors": [{ "request": 1, "status": 409, "code": "too_many_steps" }]
+      },
+      "code": [{ "op": "run", "name": "charge", "result": 1 }],
+      "want": {
+        "outcome": "failed",
+        "error": { "type": "strait.too_many_steps" },
+        "ran": ["charge"]
+      }
+    },
+    {
+      "name": "a code the client does not know is read by its status: 418 fails with a protocol error",
+      "strait": {
+        "errors": [{ "request": 1, "status": 418, "code": "teapot" }]
+      },
+      "code": [{ "op": "run", "name": "charge", "result": 1 }],
+      "want": {
+        "outcome": "failed",
+        "error": { "type": "strait.protocol_error" },
+        "ran": ["charge"]
+      }
+    },
+    {
+      "name": "503 is sent again with the same bytes, and the step does not run again",
+      "strait": {
+        "errors": [
+          { "request": 1, "status": 503, "code": "service_unavailable" }
+        ]
+      },
+      "code": [{ "op": "run", "name": "charge", "result": 1 }],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": 1,
+        "ran": ["charge"],
+        "requests": 2,
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "completed",
+                "result": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a pause: the step in flight is saved, nothing new starts, the call ends with continue",
+      "strait": { "pause_on_save": 1 },
+      "code": [
+        { "op": "run", "name": "a", "result": 1 },
+        { "op": "run", "name": "b", "result": 2 }
+      ],
+      "want": { "outcome": "continue", "met": 1, "ran": ["a"] }
+    },
+    {
+      "name": "the budget is used up: the step that runs is saved, the next one does not start",
+      "call": { "budget_ms": 20 },
+      "code": [
+        { "op": "run", "name": "a", "sleep_ms": 80, "result": 1 },
+        { "op": "run", "name": "b", "result": 2 }
+      ],
+      "want": { "outcome": "continue", "met": 1, "ran": ["a"] }
+    },
+    {
+      "name": "an event that came before the wait opened: the run does not sleep",
+      "strait": {
+        "open": {
+          "shipped": { "state": "completed", "result": { "tracking": "t1" } }
+        }
+      },
+      "code": [
+        {
+          "op": "event",
+          "name": "shipped",
+          "event": "order.shipped:ord_123",
+          "timeout_ms": 604800000
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": { "tracking": "t1" }
+      }
+    },
+    {
+      "name": "a wait for an event that timed out gives null",
+      "call": {
+        "journal": [
+          {
+            "name": "shipped",
+            "type": "wait_for_event",
+            "state": "completed",
+            "timed_out": true
+          }
+        ],
+        "steps": 1
+      },
+      "code": [
+        {
+          "op": "event",
+          "name": "shipped",
+          "event": "order.shipped:ord_123",
+          "timeout_ms": 1000
+        }
+      ],
+      "want": { "outcome": "completed", "met": 1, "output": null, "saves": [] }
+    },
+    {
+      "name": "a sleep opens a wait and ends the call with waiting",
+      "code": [
+        { "op": "run", "name": "a", "result": 1 },
+        { "op": "sleep", "name": "nap", "ms": 3600000 },
+        { "op": "run", "name": "b", "result": 2 }
+      ],
+      "want": {
+        "outcome": "waiting",
+        "met": 2,
+        "blocked": [{ "name": "nap" }],
+        "ran": ["a"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              { "name": "a", "type": "run", "state": "completed", "result": 1 }
+            ]
+          },
+          {
+            "steps": [
+              {
+                "name": "nap",
+                "type": "sleep",
+                "state": "waiting",
+                "wait": { "ms": 3600000 }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a sleep of 0 ms is a wait too",
+      "code": [{ "op": "sleep", "name": "nap", "ms": 0 }],
+      "want": {
+        "outcome": "waiting",
+        "met": 1,
+        "blocked": [{ "name": "nap" }],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "nap",
+                "type": "sleep",
+                "state": "waiting",
+                "wait": { "ms": 0 }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a sleep until a time that passed resolves at once and the call goes on",
+      "strait": { "open": { "nap": { "state": "completed" } } },
+      "code": [
+        {
+          "op": "sleep_until",
+          "name": "nap",
+          "until": "2026-01-01T00:00:00.000Z"
+        },
+        { "op": "run", "name": "a", "result": 1 }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 2,
+        "output": 1,
+        "ran": ["a"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "nap",
+                "type": "sleep_until",
+                "state": "waiting",
+                "wait": { "until": "2026-01-01T00:00:00.000Z" }
+              }
+            ]
+          },
+          {
+            "steps": [
+              { "name": "a", "type": "run", "state": "completed", "result": 1 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an invoke opens a wait with its target and input",
+      "code": [
+        {
+          "op": "invoke",
+          "name": "child",
+          "kind": "job",
+          "slug": "send-email",
+          "input": { "to": "a@example.com" }
+        }
+      ],
+      "want": {
+        "outcome": "waiting",
+        "met": 1,
+        "blocked": [{ "name": "child" }],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "child",
+                "type": "invoke",
+                "state": "waiting",
+                "wait": {
+                  "invoke": { "kind": "job", "slug": "send-email" },
+                  "input": { "to": "a@example.com" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an invoke of a target that does not exist fails with its step",
+      "call": {
+        "journal": [
+          {
+            "name": "child",
+            "type": "invoke",
+            "state": "failed",
+            "error": {
+              "type": "strait.target_not_found",
+              "message": "no such job",
+              "retry": false
+            }
+          }
+        ],
+        "steps": 1
+      },
+      "code": [
+        {
+          "op": "invoke",
+          "name": "child",
+          "kind": "job",
+          "slug": "nope",
+          "input": null
+        }
+      ],
+      "want": {
+        "outcome": "failed",
+        "met": 1,
+        "error": { "type": "strait.target_not_found" },
+        "step": { "name": "child" },
+        "saves": []
+      }
+    },
+    {
+      "name": "all without failFast: every branch ends, the code gets a list in item order",
+      "code": [
+        {
+          "op": "all",
+          "name": "pages",
+          "branches": [
+            [{ "op": "run", "name": "fetch", "result": 1 }],
+            [
+              {
+                "op": "run",
+                "name": "fetch",
+                "error": { "type": "gone", "message": "404", "retry": false }
+              }
+            ]
+          ]
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 2,
+        "output": [{ "ok": 1 }, { "error": "gone" }],
+        "ran": ["fetch", "fetch"],
+        "rows": [
+          {
+            "branch": "pages:0:0",
+            "name": "fetch",
+            "type": "run",
+            "state": "completed",
+            "result": 1
+          },
+          {
+            "branch": "pages:0:1",
+            "name": "fetch",
+            "type": "run",
+            "state": "failed",
+            "error": { "type": "gone" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "all with failFast: the first failure is saved as the all row and is the error of the run",
+      "code": [
+        {
+          "op": "all",
+          "name": "pages",
+          "fail_fast": true,
+          "branches": [
+            [{ "op": "sleep", "name": "nap", "ms": 3600000 }],
+            [
+              {
+                "op": "run",
+                "name": "fetch",
+                "error": { "type": "gone", "message": "404", "retry": false }
+              }
+            ]
+          ]
+        }
+      ],
+      "want": {
+        "outcome": "failed",
+        "met": 3,
+        "error": { "type": "gone" },
+        "step": { "name": "pages" },
+        "rows": [
+          {
+            "branch": "pages:0:0",
+            "name": "nap",
+            "type": "sleep",
+            "state": "failed",
+            "error": { "type": "strait.branch_canceled" }
+          },
+          {
+            "branch": "pages:0:1",
+            "name": "fetch",
+            "type": "run",
+            "state": "failed",
+            "error": { "type": "gone" }
+          },
+          {
+            "name": "pages",
+            "type": "all",
+            "state": "failed",
+            "decided_by": "1",
+            "error": { "type": "gone" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "race: the first branch that ends decides, and the waits of the others are closed",
+      "code": [
+        {
+          "op": "race",
+          "name": "fastest",
+          "labels": ["eu", "us"],
+          "branches": [
+            [{ "op": "run", "name": "call", "sleep_ms": 100, "result": 7 }],
+            [{ "op": "sleep", "name": "nap", "ms": 3600000 }]
+          ]
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 3,
+        "output": { "label": "eu", "value": 7 },
+        "rows": [
+          {
+            "branch": "fastest:0:eu",
+            "name": "call",
+            "type": "run",
+            "state": "completed",
+            "result": 7
+          },
+          {
+            "branch": "fastest:0:us",
+            "name": "nap",
+            "type": "sleep",
+            "state": "failed",
+            "error": { "type": "strait.branch_canceled" }
+          },
+          {
+            "name": "fastest",
+            "type": "race",
+            "state": "completed",
+            "decided_by": "eu",
+            "result": 7
+          }
+        ]
+      }
+    },
+    {
+      "name": "a decided race in the journal: the code does not enter its branches",
+      "call": {
+        "journal": [
+          {
+            "name": "fastest",
+            "type": "race",
+            "state": "completed",
+            "decided_by": "eu",
+            "result": 7
+          },
+          {
+            "branch": "fastest:0:eu",
+            "name": "call",
+            "type": "run",
+            "state": "completed",
+            "result": 7
+          },
+          {
+            "branch": "fastest:0:us",
+            "name": "call",
+            "type": "run",
+            "state": "completed",
+            "result": 8
+          }
+        ],
+        "steps": 3
+      },
+      "code": [
+        {
+          "op": "race",
+          "name": "fastest",
+          "labels": ["eu", "us"],
+          "branches": [
+            [{ "op": "run", "name": "call", "result": 7 }],
+            [{ "op": "run", "name": "call", "result": 8 }]
+          ]
+        },
+        { "op": "run", "name": "z", "result": "z" }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 4,
+        "output": "z",
+        "ran": ["z"],
+        "saves": [
+          {
+            "met": 3,
+            "steps": [
+              {
+                "name": "z",
+                "type": "run",
+                "state": "completed",
+                "result": "z"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "select: one row for all its waits, decided by Strait",
+      "strait": {
+        "open": {
+          "pick": {
+            "state": "completed",
+            "decided_by": "approved",
+            "result": { "by": "ana" }
+          }
+        }
+      },
+      "code": [
+        {
+          "op": "select",
+          "name": "pick",
+          "waits": {
+            "approved": { "event": "approved:ord_123" },
+            "timeout": { "ms": 86400000 }
+          }
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": { "label": "approved", "value": { "by": "ana" } },
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              {
+                "name": "pick",
+                "type": "select",
+                "state": "waiting",
+                "branches": {
+                  "approved": { "event": "approved:ord_123" },
+                  "timeout": { "ms": 86400000 }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "patched in a new run: the marker is saved and the new way runs",
+      "code": [
+        {
+          "op": "patched",
+          "id": "v2",
+          "then": [{ "op": "run", "name": "new", "result": 1 }],
+          "else": [{ "op": "run", "name": "old", "result": 0 }]
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 2,
+        "output": 1,
+        "ran": ["new"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [{ "name": "v2", "type": "patched", "state": "completed" }]
+          },
+          {
+            "steps": [
+              {
+                "name": "new",
+                "type": "run",
+                "state": "completed",
+                "result": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "patched in a run that began before the change: the old way, and no marker",
+      "call": {
+        "journal": [
+          { "name": "old", "type": "run", "state": "completed", "result": 0 }
+        ],
+        "steps": 1
+      },
+      "code": [
+        {
+          "op": "patched",
+          "id": "v2",
+          "then": [{ "op": "run", "name": "new", "result": 1 }],
+          "else": [{ "op": "run", "name": "old", "result": 0 }]
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": 0,
+        "ran": [],
+        "saves": []
+      }
+    },
+    {
+      "name": "patched with its marker in the journal: the new way",
+      "call": {
+        "journal": [
+          { "name": "v2", "type": "patched", "state": "completed" },
+          { "name": "new", "type": "run", "state": "completed", "result": 1 }
+        ],
+        "steps": 2
+      },
+      "code": [
+        {
+          "op": "patched",
+          "id": "v2",
+          "then": [{ "op": "run", "name": "new", "result": 1 }],
+          "else": [{ "op": "run", "name": "old", "result": 0 }]
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 2,
+        "output": 1,
+        "ran": [],
+        "saves": []
+      }
+    },
+    {
+      "name": "defer saves a marker and runs nothing",
+      "code": [
+        { "op": "defer", "name": "refund" },
+        { "op": "run", "name": "charge", "result": 1 }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 2,
+        "output": 1,
+        "ran": ["charge"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              { "name": "refund", "type": "defer", "state": "completed" }
+            ]
+          },
+          {
+            "steps": [
+              {
+                "name": "charge",
+                "type": "run",
+                "state": "completed",
+                "result": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a cleanup call runs the cleanups from the highest order down and runs no step",
+      "call": {
+        "run_id": "run_01h455vb4pex5vsknk084sn03c",
+        "cleanup": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "journal": [
+            {
+              "name": "release",
+              "type": "defer",
+              "state": "completed",
+              "order": 1
+            },
+            {
+              "name": "refund",
+              "type": "defer",
+              "state": "completed",
+              "order": 2
+            },
+            {
+              "name": "charge",
+              "type": "run",
+              "state": "completed",
+              "result": 1
+            }
+          ],
+          "steps": 3
+        }
+      },
+      "code": [
+        { "op": "defer", "name": "release" },
+        { "op": "defer", "name": "refund" },
+        { "op": "run", "name": "charge", "result": 1 },
+        { "op": "run", "name": "ship", "result": 2 }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 2,
+        "ran": ["cleanup:refund", "cleanup:release"],
+        "saves": [
+          {
+            "met": 0,
+            "steps": [
+              { "name": "refund", "type": "cleanup", "state": "completed" }
+            ]
+          },
+          {
+            "steps": [
+              { "name": "release", "type": "cleanup", "state": "completed" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a cleanup that fails does not stop the next one, and the call fails",
+      "call": {
+        "run_id": "run_01h455vb4pex5vsknk084sn03c",
+        "cleanup": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "journal": [
+            {
+              "name": "release",
+              "type": "defer",
+              "state": "completed",
+              "order": 1
+            },
+            {
+              "name": "refund",
+              "type": "defer",
+              "state": "completed",
+              "order": 2
+            }
+          ],
+          "steps": 2
+        }
+      },
+      "code": [
+        { "op": "defer", "name": "release" },
+        { "op": "defer", "name": "refund", "fails": true }
+      ],
+      "want": {
+        "outcome": "failed",
+        "met": 2,
+        "error": { "type": "strait.cleanup_failed" },
+        "ran": ["cleanup:refund", "cleanup:release"]
+      }
+    },
+    {
+      "name": "a cleanup call does not run a cleanup that the journal of the cleanup run has already",
+      "call": {
+        "run_id": "run_01h455vb4pex5vsknk084sn03c",
+        "journal": [
+          { "name": "refund", "type": "cleanup", "state": "completed" }
+        ],
+        "steps": 1,
+        "cleanup": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02q",
+          "journal": [
+            {
+              "name": "release",
+              "type": "defer",
+              "state": "completed",
+              "order": 1
+            },
+            {
+              "name": "refund",
+              "type": "defer",
+              "state": "completed",
+              "order": 2
+            }
+          ],
+          "steps": 2
+        }
+      },
+      "code": [
+        { "op": "defer", "name": "release" },
+        { "op": "defer", "name": "refund" }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 2,
+        "ran": ["cleanup:release"],
+        "saves": [
+          {
+            "met": 1,
+            "steps": [
+              { "name": "release", "type": "cleanup", "state": "completed" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a resolved wait in the answer to another branch's save goes on in the same call",
+      "strait": { "resolve_after": { "work": ["nap"] } },
+      "code": [
+        {
+          "op": "all",
+          "name": "both",
+          "branches": [
+            [
+              { "op": "sleep", "name": "nap", "ms": 3600000 },
+              { "op": "run", "name": "after", "result": "a" }
+            ],
+            [{ "op": "run", "name": "work", "sleep_ms": 100, "result": "b" }]
+          ]
+        }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 3,
+        "output": [{ "ok": "a" }, { "ok": "b" }],
+        "ran": ["after", "work"],
+        "rows": [
+          {
+            "branch": "both:0:0",
+            "name": "nap",
+            "type": "sleep",
+            "state": "completed"
+          },
+          {
+            "branch": "both:0:0",
+            "name": "after",
+            "type": "run",
+            "state": "completed",
+            "result": "a"
+          },
+          {
+            "branch": "both:0:1",
+            "name": "work",
+            "type": "run",
+            "state": "completed",
+            "result": "b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a journal in pages is read whole before the function starts",
+      "call": {
+        "journal": [
+          { "name": "a", "type": "run", "state": "completed", "result": 1 }
+        ],
+        "steps": 2,
+        "next": "ca978112ca1bbdcafac231b39a23dc4d"
+      },
+      "strait": {
+        "pages": {
+          "ca978112ca1bbdcafac231b39a23dc4d": {
+            "steps": [
+              { "name": "b", "type": "run", "state": "completed", "result": 2 }
+            ]
+          }
+        }
+      },
+      "code": [
+        { "op": "run", "name": "a", "result": 0 },
+        { "op": "run", "name": "b", "result": 0 },
+        { "op": "run", "name": "c", "result": 3 }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 3,
+        "output": 3,
+        "ran": ["c"],
+        "saves": [
+          {
+            "met": 2,
+            "steps": [
+              { "name": "c", "type": "run", "state": "completed", "result": 3 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a row on two pages: the final one replaces the one that is not",
+      "call": {
+        "journal": [
+          {
+            "name": "a",
+            "type": "run",
+            "state": "running",
+            "attempt": 1,
+            "retry_in_ms": 0,
+            "error": { "message": "busy" }
+          }
+        ],
+        "steps": 1,
+        "next": "ca978112ca1bbdcafac231b39a23dc4d"
+      },
+      "strait": {
+        "pages": {
+          "ca978112ca1bbdcafac231b39a23dc4d": {
+            "steps": [
+              {
+                "name": "a",
+                "type": "run",
+                "state": "completed",
+                "attempt": 2,
+                "result": 5
+              }
+            ]
+          }
+        }
+      },
+      "code": [{ "op": "run", "name": "a", "result": 0 }],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": 5,
+        "ran": [],
+        "saves": []
+      }
+    },
+    {
+      "name": "a row of a type this client does not know ends the call with code_changed",
+      "call": {
+        "journal": [{ "name": "x", "type": "action", "state": "completed" }],
+        "steps": 1
+      },
+      "code": [{ "op": "run", "name": "a", "result": 1 }],
+      "want": { "outcome": "code_changed", "ran": [], "saves": [] }
+    },
+    {
+      "name": "a step of another type under the same key ends the call with code_changed before new work",
+      "call": {
+        "journal": [{ "name": "a", "type": "sleep", "state": "completed" }],
+        "steps": 1
+      },
+      "code": [{ "op": "run", "name": "a", "result": 1 }],
+      "want": { "outcome": "code_changed", "ran": [], "saves": [] }
+    },
+    {
+      "name": "a step name that is not valid is an error the code sees, and nothing is saved",
+      "code": [{ "op": "run", "name": "", "result": 1 }],
+      "want": {
+        "outcome": "failed",
+        "met": 0,
+        "error": { "type": "strait.invalid_step" },
+        "ran": [],
+        "saves": []
+      }
+    },
+    {
+      "name": "a result over the inline limit of the project is uploaded and saved as a reference",
+      "call": {
+        "limits": { "inline_bytes": 1024, "steps": 1000, "branches": 200 }
+      },
+      "code": [
+        { "op": "run", "name": "big", "result_bytes": 2000 },
+        { "op": "return", "value": "done" }
+      ],
+      "want": {
+        "outcome": "completed",
+        "met": 1,
+        "output": "done",
+        "ran": ["big"],
+        "uploads": 1,
+        "result_refs": ["big"]
+      }
+    }
+  ]
+}

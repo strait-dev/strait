@@ -159,6 +159,14 @@ type Reaper struct {
 	allowPrivateEndpoints      bool
 	rotationWebhookClient      *http.Client
 	rotationSecretDecryptor    SecretDecryptor
+	workflowLeases             WorkflowLeaseSweeper
+}
+
+// WorkflowLeaseSweeper ends the calls of workflow runs whose lease ran out. A workflow run has no job, so the job
+// rules of the reaper cannot judge it: the sweep of workflows ends it as a failed call, or pauses it when a pause
+// was asked for (specs/workflowcall, PauseNotLost).
+type WorkflowLeaseSweeper interface {
+	SweepWorkflowLeases(ctx context.Context, threshold time.Duration) (int, error)
 }
 
 const (
@@ -255,6 +263,13 @@ func (r *Reaper) WithAdvisoryLocker(locker AdvisoryLocker) *Reaper {
 
 func (r *Reaper) WithArchiveEnabled(enabled bool) *Reaper {
 	r.archiveEnabled = enabled
+	return r
+}
+
+// WithWorkflowLeases lets the reaper end the calls of workflow runs whose lease ran out. Without it they stay
+// running until a reaper that has one sees them.
+func (r *Reaper) WithWorkflowLeases(sweep WorkflowLeaseSweeper) *Reaper {
+	r.workflowLeases = sweep
 	return r
 }
 
@@ -558,6 +573,8 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	defer span.End()
 	const operation = "reap_stale"
 
+	r.reapStaleWorkflowCalls(ctx)
+
 	runs, err := r.store.ListStaleRuns(ctx, r.staleThreshold)
 	if err != nil {
 		slog.Error("failed to list stale runs", "error", err)
@@ -605,6 +622,24 @@ func (r *Reaper) reapStale(ctx context.Context) {
 	// were judged stale.
 	claims := lo.SliceToMap(ended, func(run *domain.JobRun) (string, int64) { return run.ID, run.ClaimGeneration })
 	r.notifyEndedRuns(store.WithRunClaims(ctx, claims), ended)
+}
+
+// reapStaleWorkflowCalls ends the workflow calls whose lease ran out, under the stale threshold of the job runs.
+func (r *Reaper) reapStaleWorkflowCalls(ctx context.Context) {
+	if r.workflowLeases == nil {
+		return
+	}
+	const operation = "reap_stale_workflow_calls"
+	moved, err := r.workflowLeases.SweepWorkflowLeases(ctx, r.staleThreshold)
+	if err != nil {
+		slog.Error("failed to sweep workflow calls whose lease ran out", "error", err)
+		r.recordOperation(ctx, operation, "error")
+		return
+	}
+	r.recordOperation(ctx, operation, "success")
+	for range moved {
+		recordHeartbeatReclaim(ctx)
+	}
 }
 
 // judgeStaleRuns returns the move of every stale run that can be judged in this pass, and parallel to
@@ -1032,8 +1067,9 @@ func (r *Reaper) repairStalledRuns(ctx context.Context) {
 }
 
 // repairWaitingStepsWithoutWait restarts a step that waits with neither an
-// approval row nor an event trigger. Nothing can settle such a step, so it goes
-// back to `pending` and the run starts it again, which writes the wait row.
+// approval row nor an event trigger. Nothing can settle such a step, so it loses
+// its start time, still `waiting`, and the run starts it again, which writes the
+// wait row.
 //
 //nolint:gocognit // batch and fallback paths stay together
 func (r *Reaper) repairWaitingStepsWithoutWait(ctx context.Context) {

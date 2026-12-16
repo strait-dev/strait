@@ -41,7 +41,7 @@ type GetBudgetInput = {
 
 /** Server function to fetch a project's budget. */
 const getProjectBudgetServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: GetBudgetInput) =>
+  .validator((data: GetBudgetInput) =>
     z.object({ projectId: z.string().min(1) }).parse(data)
   )
   .middleware([authMiddleware])
@@ -88,7 +88,7 @@ type SetBudgetInput = {
 
 /** Server function to update a project's budget. */
 const setProjectBudgetServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: SetBudgetInput) =>
+  .validator((data: SetBudgetInput) =>
     z
       .object({
         projectId: z.string().min(1),

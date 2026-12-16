@@ -75,7 +75,7 @@ func (q *Queries) SendKeyEvent(ctx context.Context, scope ProjectScope, event *d
 				reaches_jobs, reaches_pipelines, sent_by, received_at)
 			VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, clock_timestamp())
 			RETURNING id, project_id, environment_id
-		)
+		)`+workflowEventTimerEffect("stored")+`
 		`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM stored`),
 		event.ID, projectID, event.EventKey, inboundEventPayload(event.Payload), dbscan.NilIfEmptyString(event.Reach.EnvironmentID),
 		event.Reach.AnyEnvironment, event.Reach.Jobs, event.Reach.Pipelines, event.SentBy); err != nil {
@@ -109,7 +109,7 @@ func (q *Queries) AddressEvent(ctx context.Context, scope ProjectScope, event *d
 				AND $6 >= reaches_jobs AND $7 >= reaches_pipelines
 				AND ($5, $6, $7) IS DISTINCT FROM (any_environment, reaches_jobs, reaches_pipelines)))
 			RETURNING id, project_id, environment_id
-		),
+		)`+workflowEventTimerEffect("addressed")+`,
 		timer AS (`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM addressed`)+`)
 		SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`,
 		projectID, event.ID, event.EventKey, dbscan.NilIfEmptyString(event.Reach.EnvironmentID), event.Reach.AnyEnvironment,
@@ -147,7 +147,7 @@ func (q *Queries) SendPrefixEvents(ctx context.Context, scope ProjectScope, pref
 				reaches_jobs, reaches_pipelines, sent_by, received_at)
 			SELECT uuidv7(), $1, event_key, $3::jsonb, $4, $5, $6, $7, $8, clock_timestamp() FROM keys
 			RETURNING id, project_id, environment_id
-		)
+		)`+workflowEventTimerEffect("stored")+`
 		`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM stored`),
 		projectID, escapeLikePattern(prefix)+"%", inboundEventPayload(event.Payload), dbscan.NilIfEmptyString(event.Reach.EnvironmentID),
 		event.Reach.AnyEnvironment, event.Reach.Jobs, event.Reach.Pipelines, event.SentBy, eventPrefixKeyLimit)

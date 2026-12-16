@@ -26,6 +26,10 @@ type RunTokenClaims struct {
 	// that moved on carries a higher one, which is how a late holder is refused.
 	Claim        int64  `json:"claim,omitempty"`
 	AssignmentID string `json:"assignment_id,omitempty"`
+	// Workflow marks the token of a workflow call. The token of a call is signed with the same key and issuer
+	// as a job's run token, so the SDK plane reads this claim to keep a call token to the routes of the
+	// workflow protocol.
+	Workflow bool `json:"wf,omitempty"`
 }
 
 //nolint:gosec // the public JOSE header names the standard algorithm, not a credential
@@ -76,7 +80,7 @@ func SignRunToken(key string, claims RunTokenClaims, expiresAt time.Time) (strin
 	return signed, nil
 }
 
-//nolint:gocognit // one branch per JWT claim keeps the wire format explicit
+//nolint:gocognit,maintidx // one branch per JWT claim keeps the wire format explicit
 func appendRunTokenPayload(dst []byte, claims RunTokenClaims, issuedAt, expiresAt time.Time) []byte {
 	dst = append(dst, '{')
 	first := true
@@ -128,6 +132,10 @@ func appendRunTokenPayload(dst []byte, claims RunTokenClaims, issuedAt, expiresA
 	intField("attempt", int64(claims.Attempt), true)
 	intField("claim", claims.Claim, true)
 	stringField("assignment_id", claims.AssignmentID)
+	if claims.Workflow {
+		key("wf")
+		dst = append(dst, "true"...)
+	}
 	dst = append(dst, '}')
 	return dst
 }
@@ -207,24 +215,24 @@ func parseRunTokenClaims(payload []byte, now time.Time) (*RunTokenClaims, error)
 	if issuer != domain.RunTokenIssuer {
 		return nil, fmt.Errorf("parse run token: %w", jwt.ErrTokenInvalidIssuer)
 	}
-	expiresAt, ok, err := runTokenNumericDate(root, "exp")
+	expiresAt, hasExpiry, err := runTokenNumericDate(root, "exp")
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !hasExpiry {
 		return nil, fmt.Errorf("parse run token: %w: exp", jwt.ErrTokenRequiredClaimMissing)
 	}
 	if !now.Before(expiresAt.Time) {
 		return nil, fmt.Errorf("parse run token: %w", jwt.ErrTokenExpired)
 	}
-	notBefore, ok, err := runTokenNumericDate(root, "nbf")
+	notBefore, hasNotBefore, err := runTokenNumericDate(root, "nbf")
 	if err != nil {
 		return nil, err
 	}
-	if ok && now.Before(notBefore.Time) {
+	if hasNotBefore && now.Before(notBefore.Time) {
 		return nil, fmt.Errorf("parse run token: %w", jwt.ErrTokenNotValidYet)
 	}
-	issuedAt, _, err := runTokenNumericDate(root, "iat")
+	issuedAt, hasIssuedAt, err := runTokenNumericDate(root, "iat")
 	if err != nil {
 		return nil, err
 	}
@@ -252,17 +260,22 @@ func parseRunTokenClaims(payload []byte, now time.Time) (*RunTokenClaims, error)
 	if err != nil {
 		return nil, err
 	}
+	workflow, err := runTokenBool(root, "wf")
+	if err != nil {
+		return nil, err
+	}
 	return &RunTokenClaims{
 		Issuer:       issuer,
 		Subject:      subject,
 		Audience:     audience,
-		ExpiresAt:    expiresAt,
-		NotBefore:    notBefore,
-		IssuedAt:     issuedAt,
+		ExpiresAt:    &expiresAt,
+		NotBefore:    numericDateIf(notBefore, hasNotBefore),
+		IssuedAt:     numericDateIf(issuedAt, hasIssuedAt),
 		ID:           id,
 		Attempt:      int(attempt),
 		Claim:        claim,
 		AssignmentID: assignmentID,
+		Workflow:     workflow,
 	}, nil
 }
 
@@ -275,6 +288,21 @@ func runTokenString(root gjson.Result, name string) (string, error) {
 		return "", malformedRunToken(name + " is not a string")
 	}
 	return result.Str, nil
+}
+
+func runTokenBool(root gjson.Result, name string) (bool, error) {
+	result := root.Get(name)
+	if !result.Exists() {
+		return false, nil
+	}
+	switch result.Type {
+	case gjson.True:
+		return true, nil
+	case gjson.False:
+		return false, nil
+	default:
+		return false, malformedRunToken(name + " is not a boolean")
+	}
 }
 
 func runTokenInt(root gjson.Result, name string) (int64, error) {
@@ -292,21 +320,30 @@ func runTokenInt(root gjson.Result, name string) (int64, error) {
 	return value, nil
 }
 
-func runTokenNumericDate(root gjson.Result, name string) (*jwt.NumericDate, bool, error) {
+// runTokenNumericDate reads the time claim name. It is false when the token has none.
+func runTokenNumericDate(root gjson.Result, name string) (jwt.NumericDate, bool, error) {
 	result := root.Get(name)
 	if !result.Exists() {
-		return nil, false, nil
+		return jwt.NumericDate{}, false, nil
 	}
 	if result.Type != gjson.Number {
-		return nil, false, malformedRunToken(name + " is not a number")
+		return jwt.NumericDate{}, false, malformedRunToken(name + " is not a number")
 	}
 	seconds, err := strconv.ParseFloat(result.Raw, 64)
 	if err != nil {
-		return nil, false, malformedRunToken(name + " is not a timestamp")
+		return jwt.NumericDate{}, false, malformedRunToken(name + " is not a timestamp")
 	}
 	whole := int64(seconds)
 	nanos := int64((seconds - float64(whole)) * float64(time.Second))
-	return &jwt.NumericDate{Time: time.Unix(whole, nanos)}, true, nil
+	return jwt.NumericDate{Time: time.Unix(whole, nanos)}, true, nil
+}
+
+// numericDateIf is &date when present, else nil, as RunTokenClaims holds an absent time claim.
+func numericDateIf(date jwt.NumericDate, present bool) *jwt.NumericDate {
+	if !present {
+		return nil
+	}
+	return &date
 }
 
 func runTokenAudience(root gjson.Result) (jwt.ClaimStrings, error) {

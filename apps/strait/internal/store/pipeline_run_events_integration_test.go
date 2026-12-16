@@ -31,7 +31,8 @@ func pipelineRunEventLog(t *testing.T, ctx context.Context, runID string) []stri
 
 // PIPE-191, RUNS-014: each writer of a pipeline run writes one event for each move it makes, and none
 // for a move it did not make.
-func TestEveryPipelineRunWriterWritesOneEventPerMove(t *testing.T) {
+func TestConform_EveryPipelineRunWriterWritesOneEventPerMove(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -93,7 +94,8 @@ func TestEveryPipelineRunWriterWritesOneEventPerMove(t *testing.T) {
 }
 
 // PIPE-191: an event says what its run says, and names the environment of the run.
-func TestPipelineRunEventCarriesItsRun(t *testing.T) {
+func TestConform_PipelineRunEventCarriesItsRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -118,7 +120,8 @@ func TestPipelineRunEventCarriesItsRun(t *testing.T) {
 
 // RUNS-255, DB-079: a pipeline run is deleted after every run below it, and takes its steps and their
 // rows with it. The events of both tell of it once.
-func TestRetentionTakesAPipelineRunAfterItsMembers(t *testing.T) {
+func TestConform_RetentionTakesAPipelineRunAfterItsMembers(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)
@@ -187,7 +190,8 @@ func TestRetentionTakesAPipelineRunAfterItsMembers(t *testing.T) {
 
 // DB-078: a repeated trigger of a pipeline finds the run that holds its key past the window, and takes
 // the key of one that has ended and is not being undone.
-func TestPipelineTriggerKeyIsTakenOverFromAnEndedRun(t *testing.T) {
+func TestConform_PipelineTriggerKeyIsTakenOverFromAnEndedRun(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

@@ -15,6 +15,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tracelog/pipetrace"
 )
 
 // refuseRunningWrite makes the write that marks a step run running fail until the returned
@@ -37,14 +38,15 @@ func refuseRunningWrite(t *testing.T, db *testutil.TestDB) func() {
 	return allow
 }
 
-// TestIntegration_StepStartAfterLostRunningWrite pins that a step whose start lost the write that
+// TestConform_StepStartAfterLostRunningWrite pins that a step whose start lost the write that
 // marks it running does not get a second job run when another caller takes the step up.
-func TestIntegration_StepStartAfterLostRunningWrite(t *testing.T) {
+func TestConform_StepStartAfterLostRunningWrite(t *testing.T) {
 	ctx := context.Background()
 	db, err := testutil.SetupSharedTestDB(ctx, "../../migrations", "stepstartonce")
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Cleanup(ctx) })
 	require.NoError(t, db.CleanTables(ctx))
+	pipetrace.Watch(t, db.Pool)
 
 	queries := store.NewWithContextRouting(db.Pool)
 	pgq := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{

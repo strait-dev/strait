@@ -20,12 +20,22 @@ CONSTANTS
     Mode,           \* "http" or "worker" (jobs.execution_mode)
     Starts,         \* states a run is created in
     Features,       \* subset of {"cancel", "sdk", "ttl", "pause", "wait", "deadline",
-                    \*            "snooze", "dep", "nonretry", "cap", "bulk", "purge"}
+                    \*            "snooze", "dep", "nonretry", "cap", "bulk", "purge",
+                    \*            "workflow"}; "workflow" makes the run one of kind workflow
     Guards,         \* the code has all of AllGuards; a Broken config drops one
     Observe         \* TRUE records the history that some properties read
 
 AllGuards == {"state", "claim", "silence", "attemptHeartbeat", "reapOrphan",
               "release", "sdkClaim", "newRun", "waitKind", "purgeFinal"}
+
+\* Guards of a workflow run, all in the code; a Broken config drops one. "beatWorkflow": the executor registers
+\* the claim of a workflow call with the heartbeat sender. "workflowRules": reapStale reads the
+\* attempts of a workflow run from the run, not from the jobs, where it finds none.
+\* "sdkScope": runTokenAuth refuses the job routes of the SDK plane (/complete, /fail,
+\* /wait-for-event, /spawn and the rest) on a workflow run, for the token of its call and the token of
+\* a job (api.workflowRunTokenScope); the engine alone ends a call.
+WorkflowFixes == {"beatWorkflow", "workflowRules", "sdkScope"}
+Workflow == "workflow" \in Features
 
 VARIABLES
     st,         \* runs.state
@@ -45,11 +55,12 @@ VARIABLES
     canceler,   \* handleCancelRun between its read and its write
     claims, faults, replays, pauses, snoozes,
     finalWrites, acks, staleWrite, lostAttempt, reapedHealthy,
-    reapedHeard, wrongWake      \* history, read only by properties
+    reapedHeard, wrongWake,     \* history, read only by properties
+    sdkWorkflow \* a job route of the SDK plane moved a workflow run
 
 sched == <<claims, faults, replays, pauses, snoozes>>
 history == <<finalWrites, acks, staleWrite, lostAttempt, reapedHealthy,
-             reapedHeard, wrongWake>>
+             reapedHeard, wrongWake, sdkWorkflow>>
 run == <<st, att, reason, owner, kept, retry, wk, gone>>
 vars == <<run, hb, ttl, ex, task, reaper, expirer, canceler, sched, history>>
 
@@ -105,7 +116,7 @@ WriteQueued(a, timer) ==
     /\ st' = "queued" /\ att' = a /\ reason' = "none" /\ owner' = 0 /\ kept' = {}
     /\ retry' = timer /\ wk' = "none" /\ UNCHANGED gone
 
-KeepRun == UNCHANGED <<run, finalWrites, wrongWake>>
+KeepRun == UNCHANGED <<run, finalWrites, wrongWake, sdkWorkflow>>
 
 -----------------------------------------------------------------------------
 Init ==
@@ -119,6 +130,7 @@ Init ==
     /\ claims = 0 /\ faults = 0 /\ replays = 0 /\ pauses = 0 /\ snoozes = 0
     /\ finalWrites = 0 /\ acks = 0 /\ staleWrite = FALSE /\ lostAttempt = FALSE
     /\ reapedHealthy = FALSE /\ reapedHeard = FALSE /\ wrongWake = FALSE
+    /\ sdkWorkflow = FALSE
 
 (***************************************************************************)
 (* Queue side                                                              *)
@@ -155,12 +167,16 @@ Claim ==
     /\ hb' = IF "attemptHeartbeat" \in Guards \/ claims = 0 THEN "fresh" ELSE hb
     /\ UNCHANGED <<att, reason, kept, gone, ttl, task, reaper, expirer, canceler,
                    faults, replays, pauses, snoozes, finalWrites, acks, staleWrite,
-                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 (***************************************************************************)
 (* Executors, heartbeats and faults                                        *)
 (***************************************************************************)
 Registered(e) == ex[e].pc \in {"claimed", "calling"}  \* HeartbeatManager
+
+\* executeWorkflowCall registers the claim of a workflow call with the heartbeat sender
+\* (beatWorkflow); without it the call beats only through a journal save, which it need not make.
+Beats(e) == Registered(e) /\ (Workflow => "beatWorkflow" \in Guards)
 
 \* WorkerDispatcher.WorkerDispatch -> CreateWorkerTask (worker mode only).
 AssignTask(e) ==
@@ -171,7 +187,7 @@ AssignTask(e) ==
 
 \* HeartbeatManager.flush -> runHeartbeatSQL: the open attempt of its claim.
 Flush(e) ==
-    /\ Registered(e) /\ ex[e].health = "ok" /\ owner = e
+    /\ Beats(e) /\ ex[e].health = "ok" /\ owner = e
     /\ st \in {"running", "paused"}
     /\ hb' = "fresh"
     /\ reaper' = IF reaper.pc # "idle" /\ reaper.ex = e
@@ -181,7 +197,7 @@ Flush(e) ==
 \* STALE_THRESHOLD passes with no heartbeat for the open attempt.
 Age ==
     /\ st = "running" /\ hb = "fresh"
-    /\ ~(owner # 0 /\ Registered(owner) /\ ex[owner].health = "ok")
+    /\ ~(owner # 0 /\ Beats(owner) /\ ex[owner].health = "ok")
     /\ hb' = "old"
     /\ UNCHANGED <<run, ttl, ex, task, reaper, expirer, canceler, sched, history>>
 
@@ -221,7 +237,7 @@ ExecutorFinal(e, to, why) ==
        /\ ex' = [ex EXCEPT ![e] = Done]
        /\ CloseTask(e)
        /\ UNCHANGED <<hb, ttl, reaper, expirer, canceler, sched, lostAttempt,
-                      reapedHealthy, reapedHeard, wrongWake>>
+                      reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 \* handleSuccessWithStats -> completeRunWithWebhook.
 Succeed(e) ==
@@ -254,13 +270,13 @@ Snooze(e) ==
             /\ retry' = "waiting" /\ wk' = "timer"
             /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
             /\ snoozes' = snoozes + 1
-            /\ UNCHANGED <<att, reason, gone, finalWrites, lostAttempt, wrongWake>>
+            /\ UNCHANGED <<att, reason, gone, finalWrites, lostAttempt, wrongWake, sdkWorkflow>>
        ELSE /\ KeepRun
-            /\ UNCHANGED <<snoozes, staleWrite, lostAttempt, wrongWake>>
+            /\ UNCHANGED <<snoozes, staleWrite, lostAttempt, wrongWake, sdkWorkflow>>
     /\ ex' = [ex EXCEPT ![e] = Done]
     /\ CloseTask(e)
     /\ UNCHANGED <<hb, ttl, reaper, expirer, canceler, claims, faults, replays,
-                   pauses, acks, reapedHealthy, reapedHeard, wrongWake>>
+                   pauses, acks, reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 \* requeueRunForRetry: one UpdateRunStatus(running, queued) that also sets
 \* next_retry_at.
@@ -272,11 +288,11 @@ FailRetry(e) ==
             /\ lostAttempt' = (lostAttempt \/
                   (Observe /\ st = "running" /\ ex[e].att + 1 <= att))
             /\ UNCHANGED finalWrites
-       ELSE KeepRun /\ UNCHANGED <<staleWrite, lostAttempt, wrongWake>>
+       ELSE KeepRun /\ UNCHANGED <<staleWrite, lostAttempt, wrongWake, sdkWorkflow>>
     /\ ex' = [ex EXCEPT ![e] = Done]
     /\ CloseTask(e)
     /\ UNCHANGED <<hb, ttl, reaper, expirer, canceler, sched, acks,
-                   reapedHealthy, reapedHeard, wrongWake>>
+                   reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 ExecutorStep(e) == Succeed(e) \/ FailLast(e) \/ FailRetry(e) \/ FailNow(e) \/ Snooze(e)
 
@@ -286,6 +302,7 @@ ExecutorStep(e) == Succeed(e) \/ FailLast(e) \/ FailRetry(e) \/ FailNow(e) \/ Sn
 (***************************************************************************)
 SdkWhere(e) ==
     /\ From("running")
+    /\ Workflow => "sdkScope" \notin Guards     \* otherwise 403
     /\ att = ex[e].att
     /\ "sdkClaim" \in Guards => Current(e)
 
@@ -295,6 +312,7 @@ SdkFinal(e, to, why) ==
     /\ SdkWhere(e)                           \* otherwise 409
     /\ WriteFinal(to, why)
     /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
+    /\ sdkWorkflow' = (sdkWorkflow \/ (Observe /\ Workflow))
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
                    lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
 
@@ -309,6 +327,7 @@ SdkWait(e) ==
     /\ SdkWhere(e)
     /\ st' = "waiting" /\ owner' = 0 /\ kept' = {} /\ pauses' = 1 /\ wk' = "event"
     /\ staleWrite' = (staleWrite \/ (Observe /\ owner # e))
+    /\ sdkWorkflow' = (sdkWorkflow \/ (Observe /\ Workflow))
     /\ UNCHANGED <<att, reason, retry, gone, hb, ttl, ex, task, reaper, expirer,
                    canceler, claims, faults, replays, snoozes, finalWrites, acks,
                    lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
@@ -322,7 +341,7 @@ Wake ==
     /\ WriteQueued(att, "none")
     /\ wrongWake' = (wrongWake \/ (Observe /\ wk # "event"))
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, finalWrites,
-                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
+                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard, sdkWorkflow>>
 
 \* WakeSnoozedRuns: a waiting run whose wake time has come is queued, with a new
 \* generation. The wake time is the only thing it looks at.
@@ -331,7 +350,7 @@ WakeSnoozed ==
     /\ WriteQueued(att, "none")
     /\ wrongWake' = (wrongWake \/ (Observe /\ wk # "timer"))
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, finalWrites,
-                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
+                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard, sdkWorkflow>>
 
 \* tryReleaseDependencyRuns -> UpdateRunStatus(waiting, queued) for a run that
 \* never started and has no wake time, once its job dependencies are met. The
@@ -342,7 +361,7 @@ DepRelease ==
     /\ WriteQueued(att, "none")
     /\ wrongWake' = (wrongWake \/ (Observe /\ wk # "dep"))
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, finalWrites,
-                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard>>
+                   acks, staleWrite, lostAttempt, reapedHealthy, reapedHeard, sdkWorkflow>>
 
 (***************************************************************************)
 (* Reaper: lost heartbeats                                                 *)
@@ -359,13 +378,16 @@ ReaperList ==
     /\ reapedHealthy' = (reapedHealthy \/
           (Observe /\ owner # 0 /\ Registered(owner) /\ ~ex[owner].faulted))
     /\ UNCHANGED <<run, hb, ttl, ex, task, expirer, canceler, sched,
-                   finalWrites, acks, staleWrite, lostAttempt, reapedHeard, wrongWake>>
+                   finalWrites, acks, staleWrite, lostAttempt, reapedHeard, wrongWake, sdkWorkflow>>
 
-\* reapStale: attempts left? A read of the jobs, no write.
+\* reapStale: attempts left? A read of the jobs, no write. The definition of a workflow run is
+\* no job, so staleRunJobs finds none and the run joins the exhausted ones.
 ReaperDecide ==
     /\ reaper.pc = "listed"
     /\ reaper' = [reaper EXCEPT
-                    !.pc = IF reaper.att < MaxAttempts THEN "requeue" ELSE "crash"]
+                    !.pc = IF reaper.att < MaxAttempts
+                              /\ (Workflow => "workflowRules" \in Guards)
+                           THEN "requeue" ELSE "crash"]
     /\ UNCHANGED <<run, hb, ttl, ex, task, expirer, canceler, sched, history>>
 
 \* requeueStaleMove: this run's row of MoveRuns, to queued with its retry time. A
@@ -379,10 +401,10 @@ ReaperRequeue ==
             /\ lostAttempt' = (lostAttempt \/
                   (Observe /\ st = "running" /\ reaper.att + 1 <= att))
             /\ UNCHANGED finalWrites
-       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard, lostAttempt, wrongWake>>
+       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard, lostAttempt, wrongWake, sdkWorkflow>>
     /\ reaper' = Idle
     /\ UNCHANGED <<hb, ttl, ex, task, expirer, canceler, sched, acks,
-                   reapedHealthy, wrongWake>>
+                   reapedHealthy, wrongWake, sdkWorkflow>>
 
 \* crashStaleMoves: its row of MoveRuns, to dead_letter with reason crash.
 ReaperCrash ==
@@ -392,10 +414,10 @@ ReaperCrash ==
             /\ WriteFinal(to, "crash")
             /\ staleWrite' = (staleWrite \/ (Observe /\ owner # reaper.ex))
             /\ reapedHeard' = (reapedHeard \/ (Observe /\ reaper.heard))
-       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard, wrongWake>>
+       ELSE KeepRun /\ UNCHANGED <<staleWrite, reapedHeard, wrongWake, sdkWorkflow>>
     /\ reaper' = Idle
     /\ UNCHANGED <<hb, ttl, ex, task, expirer, canceler, sched, acks,
-                   lostAttempt, reapedHealthy, wrongWake>>
+                   lostAttempt, reapedHealthy, wrongWake, sdkWorkflow>>
 
 \* requeueLostWorkerRunsSQL: gives up the open task of a lost worker. With
 \* attempts left the run is queued; on the last attempt it keeps running with no
@@ -427,7 +449,7 @@ ExpireWrite ==
     /\ IF From(expirer) THEN WriteFinal("expired", "none") ELSE KeepRun
     /\ expirer' = "idle"
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, canceler, sched, acks, staleWrite,
-                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 \* TimerDriver.timeOutRuns: the run timeout ends the run from any state it has not
 \* ended in, whoever holds it.
@@ -435,7 +457,7 @@ DeadlinePasses ==
     /\ "deadline" \in Features /\ st \in {"queued", "running", "waiting", "paused"}
     /\ WriteFinal("timed_out", "none")
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
-                   staleWrite, lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
+                   staleWrite, lostAttempt, reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 \* handleCancelRun: GetRun, then UpdateRunStatus(read state, canceled).
 CancelRead ==
@@ -448,7 +470,7 @@ CancelWrite ==
     /\ IF From(canceler) THEN WriteFinal("canceled", "none") ELSE KeepRun
     /\ canceler' = "done"
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, sched, acks, staleWrite,
-                   lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
+                   lostAttempt, reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 \* A replay (POST /v1/runs/{runID}/replay, ReplayDeadLetter) creates a new run,
 \* which starts like any other, and does not write the original. The mutation
@@ -457,12 +479,12 @@ Replay ==
     /\ replays < MaxReplays /\ Ended /\ ~gone
     /\ replays' = replays + 1
     /\ IF "newRun" \in Guards
-          THEN KeepRun /\ UNCHANGED <<finalWrites, acks, wrongWake>>
+          THEN KeepRun /\ UNCHANGED <<finalWrites, acks, wrongWake, sdkWorkflow>>
           ELSE /\ st = "dead_letter" /\ WriteQueued(1, "none")
                /\ finalWrites' = 0 /\ acks' = 0
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, claims, faults,
                    pauses, snoozes, staleWrite, lostAttempt, reapedHealthy,
-                   reapedHeard, wrongWake>>
+                   reapedHeard, wrongWake, sdkWorkflow>>
 
 \* BulkCancelRuns: one statement moves every run of its batch that is not final
 \* to canceled, from whatever state it reads under its own row lock, and holds
@@ -471,7 +493,7 @@ BulkCancel ==
     /\ "bulk" \in Features /\ ~Ended
     /\ WriteFinal("canceled", "none")
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, canceler, sched, acks,
-                   staleWrite, lostAttempt, reapedHealthy, reapedHeard, wrongWake>>
+                   staleWrite, lostAttempt, reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
 \* DeleteRetainedRuns: a run that finished before its cutoff is deleted with its
 \* rows. Every later write to it finds no row.
@@ -587,6 +609,8 @@ DeadExecutorRecovered ==
 \* never pass without having looked.
 OneFinalAck == Observe /\ acks <= 1
 OnlyClaimHolderWrites == Observe /\ ~staleWrite
+\* Only the engine moves a workflow run: no job route of the SDK plane ends it or puts it to sleep.
+EngineAloneMovesWorkflow == Observe /\ ~sdkWorkflow
 RetryAdvancesAttempt == Observe /\ ~lostAttempt
 AttemptNeverGoesBack == [][att' >= att]_vars
 \* A retryable failure, or a lost heartbeat, dead-letters only when the attempts are

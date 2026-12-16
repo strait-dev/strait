@@ -207,7 +207,7 @@ func crashOnlyTestDirs(t *testing.T, root string) []string {
 	return slices.Sorted(maps.Keys(dirs))
 }
 
-// Only the crash workflow builds with the tag, and it tests three directories. A
+// Only the crash workflow builds with the tag, and it tests four directories. A
 // crash test anywhere else would never run.
 func TestCrashTestsLiveWhereCIRunsThem(t *testing.T) {
 	t.Parallel()
@@ -215,14 +215,14 @@ func TestCrashTestsLiveWhereCIRunsThem(t *testing.T) {
 	t.Run("TOOL-170 every test that needs the crash tag is in a package the crash workflow tests", func(t *testing.T) {
 		t.Parallel()
 		crash := repoFile(t, ".github/workflows/crash.yml")
-		assert.Contains(t, crash, "go test -tags crash -count=1 ./internal/crashpoint/... ./internal/approvals/...")
+		assert.Contains(t, crash, "go test -tags crash -count=1 ./internal/crashpoint/... ./internal/approvals/... ./internal/workflows/...")
 		assert.Contains(t, repoFile(t, ".github/scripts/crash-job.sh"), "./internal/crash/...")
 		dirs := crashOnlyTestDirs(t, "../..")
 		require.Contains(t, dirs, "internal/crash")
 		for _, dir := range dirs {
 			first, second, _ := strings.Cut(dir, "/")
 			second, _, _ = strings.Cut(second, "/")
-			assert.Contains(t, []string{"internal/crash", "internal/crashpoint", "internal/approvals"}, first+"/"+second,
+			assert.Contains(t, []string{"internal/crash", "internal/crashpoint", "internal/approvals", "internal/workflows"}, first+"/"+second,
 				"%s holds a crash test no job runs", dir)
 		}
 	})

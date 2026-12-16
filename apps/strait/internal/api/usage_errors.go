@@ -22,7 +22,7 @@ func usageAPIError(err error) error {
 		limit, current := over.Limit, over.Used
 		body := APIError{
 			Code:    ErrorCodeLimitExceeded,
-			Message: "project limit reached: " + over.Kind,
+			Message: usageLimitMessage(over.Kind),
 			Kind:    over.Kind,
 			Limit:   &limit,
 			Current: &current,
@@ -54,4 +54,14 @@ func usageAPIError(err error) error {
 		}
 	}
 	return nil
+}
+
+// usageLimitMessage is the message of a refusal by the limit kind, with the reason where a caller would not guess it.
+func usageLimitMessage(kind string) string {
+	if kind == string(usage.LimitStoredEvents) {
+		return "project limit reached: stored_events: the project keeps as many stored events as its limit allows. " +
+			"New events are refused until older ones are deleted, which happens once they are past the event retention " +
+			"and no open run may still take them"
+	}
+	return "project limit reached: " + kind
 }

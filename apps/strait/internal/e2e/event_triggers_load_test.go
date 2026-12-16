@@ -82,8 +82,8 @@ func TestEventTriggerLoadSendConcurrent(t *testing.T) {
 	for i := range concurrency {
 		idx := i
 		wg.Go(func() {
-			errs[idx] = testStore.UpdateEventTriggerStatus(
-				ctx, triggers[idx].ID, domain.EventTriggerStatusReceived, payload, &now, "",
+			errs[idx] = testStore.UpdateEventTriggerStatusFrom(
+				ctx, triggers[idx].ID, domain.EventTriggerStatusWaiting, domain.EventTriggerStatusReceived, payload, &now, "",
 			)
 		})
 	}

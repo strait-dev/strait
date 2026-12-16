@@ -2,15 +2,15 @@ import type { Page } from "@playwright/test";
 import { ApiHelper, expect, test } from "../../fixtures";
 import { checkUntilChecked, clickUntilVisible } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow as webhookRowById } from "../../support/webhooks";
 
 test.describe("Webhooks", () => {
   const api = new ApiHelper();
   const data = new TestDataFactory(api);
   let webhookId: string;
-  let endpointName: string;
 
   test.beforeAll(async () => {
-    endpointName = data.name("webhooks-list");
+    const endpointName = data.name("webhooks-list");
     const webhook = await data.webhook(endpointName);
     webhookId = webhook.id;
   });
@@ -24,8 +24,7 @@ test.describe("Webhooks", () => {
     await expect(page.getByRole("main").getByRole("table")).toBeVisible();
   });
 
-  const webhookRow = (page: Page) =>
-    page.getByRole("main").getByRole("row", { name: new RegExp(endpointName) });
+  const webhookRow = (page: Page) => webhookRowById(page, webhookId);
 
   test("lists the seeded webhook with its event type", async ({ page }) => {
     await expect(page).toHaveURL(/\/app\/webhooks/);
@@ -51,7 +50,7 @@ test.describe("Webhooks", () => {
     await search.fill("no-such-webhook-endpoint");
     await expect(webhookRow(page)).toHaveCount(0);
 
-    await search.fill(endpointName);
+    await search.fill(api.shownURL(api.fakeEndpoint()));
     await expect(webhookRow(page)).toBeVisible();
 
     await search.clear();

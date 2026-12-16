@@ -4,8 +4,9 @@
 EXTENDS FiniteSets
 
 CONSTANTS
-    Runs,   \* the runs the process may claim
-    Guards  \* the conditions of the code; a Broken configuration leaves one out
+    Runs,      \* the runs the process may claim
+    Workflows, \* the runs among them of kind workflow, which the pool hands to the workflow engine
+    Guards     \* the conditions of the code; a Broken configuration leaves one out
 
 VARIABLES
     run,        \* what has become of each run, for this process
@@ -224,7 +225,12 @@ Spec ==
 ---------------------------------------------------------------------------
 NoClaimedRunLost == In("lost") = {}
 
-BusyRunsBeat == In("pooled") # {} => beats
+\* A pooled run beats while the loop runs and its claim is registered with it. The executor registers
+\* the claim of a job run; a workflow run is handed to the engine before that, so only the guard
+\* "beatWorkflow" registers it. The workflow save renews the attempt too, but only on a save.
+Beating(r) == beats /\ (r \in Workflows => "beatWorkflow" \in Guards)
+
+BusyRunsBeat == \A r \in In("pooled") : Beating(r)
 
 NoEventDropped == dropped = {}
 

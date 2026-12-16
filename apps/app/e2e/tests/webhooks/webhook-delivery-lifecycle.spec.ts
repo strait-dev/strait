@@ -1,6 +1,7 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 import { gotoAndExpect, selectTab } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
+import { webhookRow } from "../../support/webhooks";
 
 test.describe("Webhook delivery lifecycle", () => {
   test.describe.configure({ timeout: 240_000 });
@@ -23,7 +24,7 @@ test.describe("Webhook delivery lifecycle", () => {
     const webhookUrl =
       process.env.E2E_WEBHOOK_SUCCESS_URL ??
       api.fakeEndpoint("/success?name=webhook-real-success");
-    const redactedWebhookUrl = new URL(webhookUrl).origin;
+    const redactedWebhookUrl = api.shownURL(webhookUrl);
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
       event_types: ["pipeline.completed"],
@@ -52,7 +53,7 @@ test.describe("Webhook delivery lifecycle", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(webhookUrl).first()
+      page.getByText(api.shownURL(webhookUrl)).first()
     );
     await selectTab(page, "Deliveries");
     await expect(
@@ -88,7 +89,7 @@ test.describe("Webhook delivery lifecycle", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(webhookUrl).first()
+      page.getByText(api.shownURL(webhookUrl)).first()
     );
     await selectTab(page, "Deliveries");
     const deliveriesTable = page
@@ -114,11 +115,11 @@ test.describe("Webhook delivery lifecycle", () => {
       "/app/webhooks",
       page.getByRole("main").getByRole("table")
     );
-    await expect(page.getByText(webhookUrl)).toBeVisible();
+    await expect(webhookRow(page, webhook.id)).toBeVisible();
 
     await api.deleteWebhook(webhook.id);
     await page.reload({ waitUntil: "domcontentloaded" });
-    await expect(page.getByText(webhookUrl)).toHaveCount(0);
+    await expect(webhookRow(page, webhook.id)).toHaveCount(0);
 
     const subscriptions = await api.listWebhooks({ limit: 100 });
     expect(subscriptions.data.map((sub) => sub.id)).not.toContain(webhook.id);

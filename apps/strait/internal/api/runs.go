@@ -174,6 +174,9 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refuseWorkflowRun(ctx, run, runOperationCancel); err != nil {
+		return nil, err
+	}
 
 	if run.Status.IsFinal() {
 		return cancelOfFinalRun(run)
@@ -297,6 +300,9 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refuseWorkflowRun(ctx, originalRun, runOperationReplay); err != nil {
+		return nil, err
+	}
 	if !originalRun.Status.IsTerminal() {
 		return nil, invalidRunState(originalRun.Status, runOperationReplay)
 	}
@@ -401,6 +407,9 @@ type ReplayDeadLetterRunOutput struct {
 func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDeadLetterRunInput) (*ReplayDeadLetterRunOutput, error) {
 	original, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseWorkflowRun(ctx, original, runOperationReplay); err != nil {
 		return nil, err
 	}
 	if !original.Status.IsDeadLetter() {
@@ -618,6 +627,9 @@ func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*do
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refuseWorkflowRun(ctx, original, runOperationReplay); err != nil {
+		return nil, err
+	}
 	if !original.Status.IsDeadLetter() {
 		return nil, errRunNotReplayable
 	}
@@ -832,6 +844,9 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
 		return nil, err
 	}
+	if err := s.refuseWorkflowRun(ctx, run, runOperationReschedule); err != nil {
+		return nil, err
+	}
 
 	scope, err := requestScopeIn(ctx, run.ProjectID)
 	if err != nil {
@@ -952,6 +967,9 @@ func (s *Server) bulkReplayRun(ctx context.Context, runID string) (*domain.JobRu
 	if err != nil {
 		return nil, err
 	}
+	if err := s.refuseWorkflowRun(ctx, original, runOperationReplay); err != nil {
+		return nil, err
+	}
 	if !original.Status.IsTerminal() {
 		return nil, errRunNotReplayable
 	}
@@ -978,6 +996,9 @@ type PauseRunOutput struct {
 func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*PauseRunOutput, error) {
 	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseWorkflowRun(ctx, run, runOperationPause); err != nil {
 		return nil, err
 	}
 
@@ -1019,6 +1040,9 @@ type ResumeRunOutput struct {
 func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*ResumeRunOutput, error) {
 	run, err := s.ownedRun(ctx, input.RunID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseWorkflowRun(ctx, run, runOperationResume); err != nil {
 		return nil, err
 	}
 	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
@@ -1068,6 +1092,9 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 		return nil, err
 	}
 	if err := s.requireRunJobReach(ctx, run.JobID); err != nil {
+		return nil, err
+	}
+	if err := s.refuseWorkflowRun(ctx, run, runOperationRestart); err != nil {
 		return nil, err
 	}
 

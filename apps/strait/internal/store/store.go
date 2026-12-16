@@ -335,7 +335,6 @@ type EventTriggerStore interface {
 	GetEventTriggerByEventKeyForProject(ctx context.Context, eventKey, projectID string) (*domain.EventTrigger, error)
 	GetEventTriggerByStepRunID(ctx context.Context, stepRunID string) (*domain.EventTrigger, error)
 	GetEventTriggerByJobRunID(ctx context.Context, jobRunID string) (*domain.EventTrigger, error)
-	UpdateEventTriggerStatus(ctx context.Context, id string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	UpdateEventTriggerStatusFrom(ctx context.Context, id string, from string, status string, responsePayload json.RawMessage, receivedAt *time.Time, errMsg string) error
 	ListEventTriggersByProjectScoped(ctx context.Context, scope TenantScope, status, pipelineRunID, sourceType string, limit int, cursor *domain.PageCursor) ([]domain.EventTrigger, error)
 	CancelEventTriggerByJobRun(ctx context.Context, jobRunID string) error
@@ -457,6 +456,10 @@ type Queries struct {
 
 	// recordClock stamps new Record entries; nil is time.Now.
 	recordClock func() time.Time
+
+	// workflowQueued sends the ready events of workflow runs a release of held runs queues; nil leaves them to
+	// the reconciler of the queue.
+	workflowQueued WorkflowQueuedAnnouncer
 
 	// lockSessions, when set, is where RunWithAdvisoryLock pins its session;
 	// nil pins one of db's own connections.
@@ -834,6 +837,7 @@ func (q *Queries) withDB(db DBTX) *Queries {
 		chDB:                     q.chDB,
 		auditEventPostInsertHook: q.auditEventPostInsertHook,
 		recordClock:              q.recordClock,
+		workflowQueued:           q.workflowQueued,
 	}
 }
 

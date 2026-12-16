@@ -12,7 +12,8 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestIntegration_ListStepsByPipeline_ReturnsMoreThanFiveHundredSteps(t *testing.T) {
+func TestConform_ListStepsByPipeline_ReturnsMoreThanFiveHundredSteps(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

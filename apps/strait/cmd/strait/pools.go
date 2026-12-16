@@ -211,7 +211,10 @@ func newDataPaths(
 			return dataPath{}, err
 		}
 		writer := queue.NewPostgresRunWriter(db, queue.WithBackpressureController(backpressure))
-		return dataPath{pool: pool, db: db, queries: queries, queue: queue.NewPgQueQueue(db, writer, queueConfig)}, nil
+		pgque := queue.NewPgQueQueue(db, writer, queueConfig)
+		// Workflow runs that a registration releases get their ready events in its transaction.
+		queries.SetWorkflowQueuedAnnouncer(pgque.WorkflowQueued())
+		return dataPath{pool: pool, db: db, queries: queries, queue: pgque}, nil
 	}
 
 	dispatch, err := newPath(pools.dispatch, pools.dispatchDB, queueConfig)

@@ -17,6 +17,7 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tracelog/pipetrace"
 )
 
 type canaryEnv struct {
@@ -40,6 +41,7 @@ func newCanaryEnv(t *testing.T) canaryEnv {
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Cleanup(ctx) })
 	require.NoError(t, db.CleanTables(ctx))
+	pipetrace.Watch(t, db.Pool)
 
 	queries := store.NewWithContextRouting(db.Pool)
 	pgq := queue.NewPgQueQueue(db.Pool, queue.NewPostgresRunWriter(db.Pool), queue.PgQueConfig{
@@ -81,10 +83,10 @@ func (e canaryEnv) finish(t *testing.T, w canaryPipeline, version, n int, status
 	ctx := context.Background()
 	for range n {
 		run := testutil.MustCreatePipelineRun(t, ctx, e.queries, w.id, &testutil.PipelineRunOpts{ProjectID: new(e.project)})
-		_, err := e.db.Pool.Exec(ctx, `UPDATE runs
+		// The end of the run is the setup of the test, not a move of the engine.
+		pipetrace.Fixture(t, e.db.Pool, `UPDATE runs
 			SET job_version = $2, state = $3, failure_reason = CASE $3 WHEN 'failed' THEN 'job_error' END, started_at = NOW() - make_interval(secs => $4), finished_at = NOW()
 			WHERE id = $1`, run.ID, version, string(status), took.Seconds())
-		require.NoError(t, err)
 	}
 }
 
@@ -146,7 +148,7 @@ func (e canaryEnv) auditActions(t *testing.T, w canaryPipeline) []string {
 	return actions
 }
 
-func TestCanaryEvaluation(t *testing.T) {
+func TestConform_CanaryEvaluation(t *testing.T) {
 	env := newCanaryEnv(t)
 	ctx := context.Background()
 	config := &pipelines.AutoPromoteConfig{

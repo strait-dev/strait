@@ -35,7 +35,7 @@ import { BriefcaseIcon, ClockIcon } from "@/lib/icons";
 
 type JobFormKind = "job" | "schedule";
 
-type JobFormState = {
+export type JobFormState = {
   name: string;
   description: string;
   endpoint_url: string;
@@ -140,7 +140,7 @@ export default function JobFormDialog({
         ? await toast.promise(
             updateJob.mutateAsync({
               id: job?.id ?? "",
-              ...payload.data,
+              ...updateBody(payload.data, formUpdates),
             } satisfies UpdateJobInput),
             {
               loading: "Saving changes...",
@@ -358,6 +358,20 @@ export default function JobFormDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+// The API returns a stored endpoint URL reduced to scheme and host, so the
+// form holds the full URL only when the user typed one. An edit that leaves
+// the field alone must not send the reduced value back over the stored URL.
+export function updateBody(
+  data: CreateJobInput,
+  touched: Partial<JobFormState>
+): JobMutationInput {
+  if (touched.endpoint_url !== undefined) {
+    return data;
+  }
+  const { endpoint_url: _untouched, ...body } = data;
+  return body;
 }
 
 function buildPayload(

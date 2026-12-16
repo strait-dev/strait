@@ -124,6 +124,12 @@ func (s *Server) handleSDKReadValue(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	owner := runTokenOwner(ctx)
 	ref, err := s.values.Resolve(ctx, owner, store.BigValueKey(owner.ProjectID, chi.URLParam(r, "valueID")))
+	if errors.Is(err, store.ErrBlobNotFound) {
+		if parent, ok := s.cleanupValueReader(ctx, owner); ok {
+			owner = parent
+			ref, err = s.values.Resolve(ctx, owner, store.BigValueKey(owner.ProjectID, chi.URLParam(r, "valueID")))
+		}
+	}
 	if err != nil {
 		writeTypedError(w, r, valueAPIError(err, "failed to read value"))
 		return

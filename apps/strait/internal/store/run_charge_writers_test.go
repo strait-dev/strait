@@ -34,6 +34,7 @@ var runWriters = map[string]string{
 	"internal/store/run_moves.go:cancelActiveRunsForJob":             "charges: moveRunsSQL",
 	"internal/store/run_moves.go:cancelJobRunsByPipelineRun":         "charges: moveRunsSQL",
 	"internal/store/pipeline_undo.go:CancelIdleJobRunsByPipelineRun": "charges: moveRunsSQL",
+	"internal/store/workflow_lifecycle.go:workflowCancelSQL":         "charges: moveRunsSQL",
 
 	// Moves between unfinished states, and writes that leave the state alone.
 	"internal/store/run_moves.go:RescheduleRun":                  "ends none: to queued or scheduled",
@@ -58,11 +59,16 @@ var runWriters = map[string]string{
 	"internal/store/run_charge.go:RecordUncalledClaim":           "ends none: expires_at",
 	"internal/store/bigvalue.go:attachRunPayload":                "ends none: payload_ref of a run just created",
 
-	"internal/store/pipeline_runs.go:updatePipelineRunStatus":      "ends none that is charged: a pipeline run has no calls of its own",
-	"internal/store/pipeline_runs.go:CompleteFinishedPipelineRuns": "ends none that is charged: a pipeline run has no calls of its own",
-	"internal/store/pipeline_undo.go:beginPipelineUndo":            "ends none: undo_state",
-	"internal/store/pipeline_undo.go:EndPipelineUndo":              "ends none: undo_state",
-	"internal/store/pipeline_undo.go:StartRunsHeldByUndo":          "ends none: started_at and deadline_at",
+	"internal/store/pipeline_runs.go:updatePipelineRunStatus":         "ends none that is charged: a pipeline run has no calls of its own",
+	"internal/store/pipeline_runs.go:CompleteFinishedPipelineRuns":    "ends none that is charged: a pipeline run has no calls of its own",
+	"internal/store/pipeline_undo.go:beginPipelineUndo":               "ends none: undo_state",
+	"internal/store/pipeline_undo.go:EndPipelineUndo":                 "ends none: undo_state",
+	"internal/store/pipeline_undo.go:StartRunsHeldByUndo":             "ends none: started_at and deadline_at",
+	"internal/store/workflow_version_check.go:workflowVersionGoneSQL": "ends none: version_id of a workflow run",
+	"internal/store/workflow_lifecycle.go:workflowPauseMoveSQL":       "ends none: quietMoveRunsSQL",
+	"internal/store/workflow_lifecycle.go:workflowResumeWaitingSQL":   "ends none: quietMoveRunsSQL",
+	"internal/store/workflow_lifecycle.go:workflowResumeQueuedSQL":    "ends none: quietMoveRunsSQL",
+	"internal/store/workflow_cleanup.go:workflowCleanupDueSQL":        "ends none: scheduled_at of a cleanup run",
 }
 
 var writesRuns = regexp.MustCompile(`(?i)\bupdate\s+(public\.)?runs\b`)

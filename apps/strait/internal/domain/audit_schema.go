@@ -217,6 +217,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"batch_id", "total"},
 		Description: "Bulk job triggering (hot path, async audit).",
 	},
+	AuditActionWorkflowTriggered: {
+		Required:    []string{"run_id", "workflow_id", "created"},
+		Description: "Workflow run triggered via API (hot path, async audit). created is false when an idempotency key returned an earlier run.",
+	},
 	AuditActionJobsExported: {
 		Required:    []string{"format", "project_id"},
 		Description: "Job definitions exported as a stream.",

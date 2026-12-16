@@ -104,7 +104,7 @@ func newLeasedStack(t *testing.T, leaseSize int) (*timerStack, *bucketTrace) {
 // and every other transition of the project waits behind it. A step end tops the lease of its
 // project up before it begins and spends tokens from it, so no statement of its transaction
 // touches the row, however many steps it ends.
-func TestStepEndTakesNoTokenInItsTransaction(t *testing.T) {
+func TestConform_StepEndTakesNoTokenInItsTransaction(t *testing.T) {
 	ctx := context.Background()
 	s, trace := newLeasedStack(t, 16)
 
@@ -133,7 +133,7 @@ func TestStepEndTakesNoTokenInItsTransaction(t *testing.T) {
 
 // The steps a root makes ready are created together, in one batch, and the batch spends the lease
 // like the single runs do: no statement of the step end's transaction touches the bucket row.
-func TestStepEndOfARootTakesItsBatchFromTheLease(t *testing.T) {
+func TestConform_StepEndOfARootTakesItsBatchFromTheLease(t *testing.T) {
 	ctx := context.Background()
 	s, trace := newLeasedStack(t, 16)
 

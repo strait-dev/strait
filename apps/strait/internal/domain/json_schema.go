@@ -165,7 +165,7 @@ func validateDecodedPayload(payload []byte, schema *compiledJSONSchema) error {
 }
 
 func (c *payloadSchemaCache) getOrParse(schema json.RawMessage) (*compiledJSONSchema, error) {
-	if cached, ok := c.lookup(schema); ok {
+	if cached := c.lookup(schema); cached != nil {
 		return cached, nil
 	}
 
@@ -177,18 +177,20 @@ func (c *payloadSchemaCache) getOrParse(schema json.RawMessage) (*compiledJSONSc
 	return c.store(schema, compiled), nil
 }
 
-func (c *payloadSchemaCache) lookup(schema json.RawMessage) (*compiledJSONSchema, bool) {
+// lookup returns the compiled schema cached for schema, or nil. The cache never holds nil: compileJSONSchema
+// always returns a schema.
+func (c *payloadSchemaCache) lookup(schema json.RawMessage) *compiledJSONSchema {
 	c.mu.RLock()
-	compiled, ok := c.entries[string(schema)]
+	compiled := c.entries[string(schema)]
 	c.mu.RUnlock()
-	return compiled, ok
+	return compiled
 }
 
 func (c *payloadSchemaCache) store(schema json.RawMessage, compiled *compiledJSONSchema) *compiledJSONSchema {
 	key := string(schema)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if existing, ok := c.entries[key]; ok {
+	if existing := c.entries[key]; existing != nil {
 		return existing
 	}
 	if len(c.entries) >= payloadSchemaCacheCap {

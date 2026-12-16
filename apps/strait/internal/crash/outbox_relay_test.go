@@ -37,6 +37,7 @@ type relayStack struct {
 func startRelayStack(t *testing.T, relayEnv map[string]string) relayStack {
 	t.Helper()
 	s := Start(t, Config{Processes: RelayProcesses(relayEnv), Endpoint: EndpointConfig{Dedupe: true}})
+	watchPipelines(t, s)
 	return relayStack{Stack: s, a: s.Process("relay-a"), b: s.Process("relay-b")}
 }
 

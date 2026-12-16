@@ -156,6 +156,19 @@ var isolationUnscoped = map[string]string{
 	// leader, which works across projects. No query lists them for a caller.
 	"schedules": "schedule leader",
 
+	// Every statement of the workflow store takes a store.TenantScope and names its project; the routes of
+	// workflows and their runs are swept from another project in the tenancy sweep of the api.
+	"workflows":          "P5 workflows",
+	"workflow_endpoints": "P5 workflows",
+	"workflow_versions":  "P5 workflows",
+	// Read and written only with the workflow run they belong to, which the statement locks in its project.
+	"workflow_run_steps":  "read and written only with its workflow run",
+	"workflow_run_waits":  "read and written only with its workflow run",
+	"workflow_run_pauses": "read and written only with its workflow run",
+	"workflow_cleanups":   "read and written only with its workflow run",
+	// Kept by triggers on events and read by the stored events limit, with the project of the send.
+	"project_event_counts": "kept by triggers on events",
+
 	// Written by the statements that create a wait and read by the timer leader,
 	// which works across projects. No query lists them for a caller.
 	"timers": "timer leader",

@@ -173,18 +173,20 @@ var SystemRolePermissions = map[string][]string{
 		ScopeJobsRead, ScopeJobsWrite, ScopeJobsTrigger,
 		ScopeRunsRead, ScopeRunsWrite,
 		ScopePipelinesRead, ScopePipelinesWrite, ScopePipelinesTrigger,
+		ScopeWorkflowsRead, ScopeWorkflowsWrite, ScopeWorkflowsTrigger,
 		ScopeSecretsRead, ScopeStatsRead,
 		ScopeProjectsRead, ScopeProjectsWrite,
 		ScopeDLQRead, ScopeDLQReplay,
 	},
 	"viewer": {
-		ScopeJobsRead, ScopeRunsRead, ScopePipelinesRead, ScopeStatsRead,
+		ScopeJobsRead, ScopeRunsRead, ScopePipelinesRead, ScopeWorkflowsRead, ScopeStatsRead,
 		ScopeProjectsRead, ScopeDLQRead,
 	},
 	"triggerer": {
 		ScopeJobsRead, ScopeJobsTrigger,
 		ScopeRunsRead,
 		ScopePipelinesRead, ScopePipelinesTrigger,
+		ScopeWorkflowsRead, ScopeWorkflowsTrigger,
 		ScopeProjectsRead,
 	},
 }
@@ -432,6 +434,9 @@ type JobSecret struct {
 }
 
 type JobRun struct {
+	// Kind is what a run being created is a run of, whose id JobID then holds. Empty means a job. Of
+	// the reads, only the queue's claim sets it.
+	Kind      RunKind           `json:"-"`
 	ID        string            `json:"id"`
 	JobID     string            `json:"job_id"`
 	ProjectID string            `json:"project_id"`
@@ -1720,6 +1725,10 @@ type Worker struct {
 	SlotsCarried int `json:"-"`
 	// GatewayID is the gateway that delivers the tasks of other processes to the worker, "" for none.
 	GatewayID string `json:"-"`
+	// CodeVersion is the build the worker runs, and WorkflowSlugs the workflows of it that it may be
+	// called for. A worker gets the call of a workflow run only when both match the run.
+	CodeVersion   string   `json:"-"`
+	WorkflowSlugs []string `json:"-"`
 	// RegistrationID names the registration that writes the row, a UUID, "" for none.
 	RegistrationID string `json:"-"`
 	// APIKeyID is the API key that owns the live stream of the worker, a UUID, "" for unknown.
@@ -1798,6 +1807,24 @@ type WorkerCall struct {
 	Trace map[string]string `json:"trace,omitempty"`
 	// PayloadRef is the payload of the run when it is kept in object storage.
 	PayloadRef *ValueRef `json:"payload_ref,omitempty"`
+	// Workflow is set for the call of a workflow run, and JobSlug is then empty.
+	Workflow *WorkerWorkflowCall `json:"workflow,omitempty"`
+}
+
+// WorkerWorkflowCall is what a task for a workflow run carries besides the fields of every task. It holds no
+// secret and no token: the process that holds the worker's stream signs the call token.
+type WorkerWorkflowCall struct {
+	// Slug and CodeVersion name what the worker must serve to take the call.
+	Slug        string `json:"slug"`
+	CodeVersion string `json:"code_version"`
+	// EnvironmentID is the environment of the run, which the call token names.
+	EnvironmentID string `json:"environment_id,omitempty"`
+	// MaxSteps is the most rows the journal of the run may hold, which the call token carries.
+	MaxSteps int `json:"max_steps"`
+	// Cleanup marks the call of a cleanup run, which the call token carries.
+	Cleanup bool `json:"cleanup,omitempty"`
+	// Call is the encoded TaskAssignment.workflow_call: the first page of the journal and the limits.
+	Call []byte `json:"call"`
 }
 
 // WorkerTaskResult is the durable TaskResult payload accepted from the worker

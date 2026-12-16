@@ -58,6 +58,7 @@ type Server struct {
 	version         string
 	delivery        *delivery
 	notifyEngine    func(channel string)
+	stepSaver       StepSaver
 	// background replaces the database sync and sweep loops that Serve runs;
 	// tests use it to hold a loop open.
 	background []func(context.Context)
@@ -303,9 +304,11 @@ func (s *Server) newWorkerService() *workerService {
 		connectionLimit: s.connectionLimit,
 		readyRunQueue:   s.readyRunQueue,
 		resultWrites:    make(chan struct{}, maxExtraResultWrites),
+		stepSaveWrites:  make(chan struct{}, maxNodeStepSaves),
 		delivery:        s.delivery,
 		notifyEngine:    s.notifyEngine,
 		streams:         s.streams,
+		stepSaver:       s.stepSaver,
 	}
 }
 

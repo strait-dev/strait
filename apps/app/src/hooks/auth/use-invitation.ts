@@ -60,7 +60,7 @@ const mapInvitation = (invitation: {
 });
 
 const listInvitationsServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: InvitationParams) =>
+  .validator((data: InvitationParams) =>
     z.object({ organizationId: z.string().min(1) }).parse(data)
   )
   .middleware([authMiddleware])
@@ -79,7 +79,7 @@ const listInvitationsServerFn = createServerFn({ method: "GET" })
   });
 
 const createInvitationServerFn = createServerFn({ method: "POST" })
-  .inputValidator(
+  .validator(
     (data: { email: string; role: InvitationRole; organizationId: string }) =>
       z
         .object({
@@ -106,7 +106,7 @@ const createInvitationServerFn = createServerFn({ method: "POST" })
   });
 
 const cancelInvitationServerFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { invitationId: string }) =>
+  .validator((data: { invitationId: string }) =>
     z.object({ invitationId: z.string().min(1) }).parse(data)
   )
   .middleware([authMiddleware])
@@ -141,7 +141,7 @@ export type PublicInvitationData = {
 };
 
 export const getPublicInvitationServerFn = createServerFn({ method: "GET" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .handler(async ({ data }): Promise<PublicInvitationData | null> => {
     const headers = getRequestHeaders();
     const invitation = await (await getAuth()).api.getInvitation({

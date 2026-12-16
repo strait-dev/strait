@@ -280,6 +280,13 @@ func gatewayOver(t *testing.T, addr, limits string, hook redis.Hook, cfg redisad
 	return NewConnectionLimiter(NewGatewayLimits(h.svc, &settingsStore{}), client), client, adapter
 }
 
+// emulatorDeadline bounds a reservation call in the storms that count places. One call carries up to
+// slotCallMax reservations in one script, which miniredis interprets in Go: under -race on a busy
+// machine that takes longer than the deadline a real Redis is held to, and the call would end as a
+// refusal the storm does not test. WRK-235 tests that deadline, and REST-491 tests that a busy pool
+// leaves worker connections a connection of their own.
+var emulatorDeadline = redisadapter.Config{GuardedCallTimeout: 10 * time.Second}
+
 func fixedRedis(t *testing.T) *miniredis.Miniredis {
 	t.Helper()
 	mr := miniredis.RunT(t)
@@ -295,7 +302,7 @@ func TestConnectStorm(t *testing.T) {
 		t.Parallel()
 		const streams = 2_000
 		hook := &callCount{delay: 10 * time.Millisecond}
-		l, client, adapter := gatewayOver(t, fixedRedis(t).Addr(), `{"default":{"workers":"unlimited","workers_per_key":2000}}`, hook, redisadapter.Config{})
+		l, client, adapter := gatewayOver(t, fixedRedis(t).Addr(), `{"default":{"workers":"unlimited","workers_per_key":2000}}`, hook, emulatorDeadline)
 
 		ctx, stop := context.WithCancel(t.Context())
 		others := tasks.New(t)
@@ -341,7 +348,7 @@ func TestConnectStorm(t *testing.T) {
 		var admitted [5]atomic.Int64
 		storm := tasks.New(t)
 		for gateway := range 2 {
-			l, _, _ := gatewayOver(t, mr.Addr(), limits, nil, redisadapter.Config{})
+			l, _, _ := gatewayOver(t, mr.Addr(), limits, nil, emulatorDeadline)
 			for i := range 1_000 {
 				storm.Go(func() {
 					key := i % len(admitted)

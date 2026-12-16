@@ -34,7 +34,7 @@ func (s *timerStack) stepStatuses(t *testing.T, pipelineRunID string) map[string
 	return statuses
 }
 
-func TestCancelPipelineRun(t *testing.T) {
+func TestConform_CancelPipelineRun(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-133 RUNS-160 a cancel ends the run at once, then undoes it, and a late result is kept and ignored", func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestCancelPipelineRun(t *testing.T) {
 	}
 }
 
-func TestRetryMakesALinkedRun(t *testing.T) {
+func TestConform_RetryMakesALinkedRun(t *testing.T) {
 	ctx := context.Background()
 
 	// halfDone is a failed run of a, b after a, c after b and d after a: a and d completed and b failed.
@@ -177,7 +177,7 @@ func TestRetryMakesALinkedRun(t *testing.T) {
 	})
 }
 
-func TestStepRunTakesThePipelineDeadline(t *testing.T) {
+func TestConform_StepRunTakesThePipelineDeadline(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name               string

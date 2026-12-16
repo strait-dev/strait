@@ -15,7 +15,8 @@ import (
 )
 
 // RUNS-258: every final state of a pipeline run ages out, and an undo under way holds it.
-func TestDeleteRetainedPipelineRuns_IncludesAllTerminalStatuses(t *testing.T) {
+func TestConform_DeleteRetainedPipelineRuns_IncludesAllTerminalStatuses(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

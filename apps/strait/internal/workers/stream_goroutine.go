@@ -25,6 +25,7 @@ const (
 	loopSend         = "grpc worker stream send"
 	loopReceive      = "grpc worker stream receive"
 	loopResult       = "grpc worker stream result"
+	loopStepSave     = "grpc worker stream step save"
 	loopKeyWatch     = "grpc worker stream api key watcher"
 )
 

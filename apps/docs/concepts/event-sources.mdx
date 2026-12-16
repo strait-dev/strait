@@ -108,7 +108,11 @@ Without a dedupe key or a signature, every delivery is a new event.
 
 A redelivery by a key that may not act on a failed target, because the target is outside its environment or it lacks the trigger scope, leaves that target failed. A key that may act on it can still retry it.
 
-A stored event, with its payload and per-target results, is deleted after the project's [`retention_events_days`](/concepts/projects), 30 days by default.
+A stored event, with its payload and per-target results, is deleted after the project's [`retention_events_days`](/concepts/projects), 30 days by default. An event that an open workflow run may still take is kept until that run ends.
+
+### Stored event limit
+
+A project keeps at most its [`stored_events`](/configuration/environment-variables#usage-limits) limit of events, 1,000,000 by default. At the limit, a dispatch, a send and a send by prefix answer `429` with code `limit_exceeded` and kind `stored_events`, and nothing is stored or started. No stored event is deleted to make room; new events are taken again as older ones are deleted. `GET /v1/events/storage` and the Events page of the dashboard show how many events the project keeps and its limit.
 
 A delivery that arrives while another with the same key is still being dispatched is answered `409 Conflict`; wait and send it again.
 

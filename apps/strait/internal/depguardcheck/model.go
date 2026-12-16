@@ -26,7 +26,7 @@ const (
 	// KindCurrent is a package that holds code no module owns yet. It may import
 	// the shared packages; every other import is on the allow-list.
 	KindCurrent Kind = "current"
-	// KindTool is a check or linter that is not part of the server.
+	// KindTool is a check, a linter or a protocol client that is not part of the server.
 	KindTool Kind = "tool"
 )
 
@@ -129,7 +129,7 @@ var sinkDirs = []string{
 
 // Units returns every rule unit, sorted by name.
 func Units() []Unit {
-	units := slices.Concat(moduleUnits(), sharedUnits(), currentUnits(), toolUnits())
+	units := slices.Concat(moduleUnits(), sharedUnits(), currentUnits(), toolUnits(), clientUnits())
 	for i := range units {
 		for leaf, users := range leafImports {
 			if slices.Contains(users, units[i].Name) {
@@ -214,7 +214,7 @@ func currentUnits() []Unit {
 		return Unit{Name: name, Dir: dir, Kind: KindCurrent, Imports: imports}
 	}
 	// api becomes part of rest, which may import any module.
-	api := current("api", "internal/api", "schemas", "internal/access", "internal/approvals", "internal/events", "internal/projects", "internal/record", "internal/runs")
+	api := current("api", "internal/api", "schemas", "internal/access", "internal/approvals", "internal/events", "internal/projects", "internal/record", "internal/runs", "internal/workflows")
 	return []Unit{
 		api,
 		current("apikeycache", "internal/apikeycache"),
@@ -247,6 +247,15 @@ func toolUnits() []Unit {
 		tool("migrationlint"),
 		tool("runstatelint"),
 		tool("skiplocklint"),
+	}
+}
+
+// clientUnits are the clients of Strait's protocols that live in this module: code a customer would run, which
+// the tests and the shared vectors drive. No server package imports one, and one imports no server package: only
+// the signing helpers of crypto, which the server signs with too.
+func clientUnits() []Unit {
+	return []Unit{
+		{Name: "workflowclient", Dir: "internal/workflowclient", Kind: KindTool, Imports: []string{"internal/crypto"}},
 	}
 }
 

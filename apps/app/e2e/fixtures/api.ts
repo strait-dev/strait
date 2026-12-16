@@ -160,6 +160,13 @@ export class ApiHelper {
     return base ? `${base}${path}` : fallbackJobEndpointUrl;
   }
 
+  // shownURL is how the API returns a stored outbound URL: scheme and host
+  // only, since a path or query can carry a secret.
+  shownURL(url: string) {
+    const { protocol, host } = new URL(url);
+    return `${protocol}//${host}`;
+  }
+
   async listFakeEndpointRequests(params?: { name?: string }) {
     const url = new URL(`${this.getFakeEndpointUrl()}/requests`);
     if (params?.name) {

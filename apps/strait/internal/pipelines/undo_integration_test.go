@@ -124,7 +124,7 @@ func (s *timerStack) undoJobRuns(t *testing.T, step domain.CompensationRun) int 
 	return n
 }
 
-func TestUndoRunsInReverse(t *testing.T) {
+func TestConform_UndoRunsInReverse(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-160 E2E-027 a failure undoes the completed steps in reverse and the run stays failed", func(t *testing.T) {
@@ -259,9 +259,9 @@ func TestUndoRunsInReverse(t *testing.T) {
 	})
 }
 
-// TestUndoWaitsForSteps holds the undo to rules 1 to 3 of specs/undo: its plan is made once no step
+// TestConform_UndoWaitsForSteps holds the undo to rules 1 to 3 of specs/undo: its plan is made once no step
 // works any more, and it includes a step that started and never answered.
-func TestUndoWaitsForSteps(t *testing.T) {
+func TestConform_UndoWaitsForSteps(t *testing.T) {
 	ctx := context.Background()
 
 	// canceledMidStep is a canceled run whose step b is in the hands of a worker.
@@ -398,8 +398,8 @@ func TestUndoWaitsForSteps(t *testing.T) {
 	})
 }
 
-// TestUndoAndRetry holds a retry to rule 6 of specs/undo: it waits for the end of the undo.
-func TestUndoAndRetry(t *testing.T) {
+// TestConform_UndoAndRetry holds a retry to rule 6 of specs/undo: it waits for the end of the undo.
+func TestConform_UndoAndRetry(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-137 a retry waits for the undo and then runs the undone steps again", func(t *testing.T) {

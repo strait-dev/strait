@@ -13,9 +13,9 @@ Strait ships with four roles that cover the most common access patterns.
 | Role | What they can do |
 | --- | --- |
 | `admin` | Full access. Create and delete jobs, manage pipelines, configure settings, manage team members. |
-| `operator` | Run and monitor. Trigger jobs, view runs, approve pipeline steps, replay `dead_letter` runs. Cannot delete jobs, manage settings, or manage roles and members. |
-| `viewer` | Read-only. View jobs, runs, and pipelines. Cannot trigger, modify, or delete anything. |
-| `triggerer` | Trigger only. Can trigger existing jobs and view their runs. Cannot create, modify, or delete jobs. |
+| `operator` | Run and monitor. Trigger jobs and workflows, register workflows, view runs, approve pipeline steps, replay `dead_letter` runs. Cannot delete jobs, manage settings, or manage roles and members. |
+| `viewer` | Read-only. View jobs, runs, pipelines, and workflows. Cannot trigger, modify, or delete anything. |
+| `triggerer` | Trigger only. Can trigger existing jobs and workflows and view their runs. Cannot create, modify, or delete jobs. |
 
 <Note>
 Run `POST /v1/seed-roles` to create all four built-in roles in your project.

@@ -70,7 +70,7 @@ function remainingCooldownSeconds(stored: string | null): number {
  * @returns {Promise<Organization>} A promise resolving to the organization data.
  */
 const getFullOrganizationAuth = createServerFn({ method: "GET" })
-  .inputValidator((data: { organizationId: string }) =>
+  .validator((data: { organizationId: string }) =>
     z.object({ organizationId: z.string() }).parse(data)
   )
   .handler(async ({ data }) => {
@@ -98,7 +98,7 @@ const getFullOrganizationAuth = createServerFn({ method: "GET" })
  * @returns {Promise<Organization | null>} A promise resolving to the organization data.
  */
 export const setActiveOrganizationAuth = createServerFn({ method: "POST" })
-  .inputValidator((data: { organizationId: string }) =>
+  .validator((data: { organizationId: string }) =>
     z.object({ organizationId: z.string() }).parse(data)
   )
   .middleware([authMiddleware])
@@ -202,7 +202,7 @@ async function clearActiveProjectIds(projectIds: string[]): Promise<void> {
 export const requestOrganizationDeletionServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator((data: z.infer<typeof RequestOrganizationDeletionSchema>) =>
+  .validator((data: z.infer<typeof RequestOrganizationDeletionSchema>) =>
     RequestOrganizationDeletionSchema.parse(data)
   )
   .middleware([authMiddleware])
@@ -282,7 +282,7 @@ export const requestOrganizationDeletionServerFn = createServerFn({
 export const verifyOrganizationDeletionServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator((data: z.infer<typeof VerifyOrganizationDeletionSchema>) =>
+  .validator((data: z.infer<typeof VerifyOrganizationDeletionSchema>) =>
     VerifyOrganizationDeletionSchema.parse(data)
   )
   .middleware([authMiddleware])
@@ -324,7 +324,7 @@ export const verifyOrganizationDeletionServerFn = createServerFn({
 export const deleteOrganizationWithTokenServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator((data: z.infer<typeof DeleteOrganizationWithTokenSchema>) =>
+  .validator((data: z.infer<typeof DeleteOrganizationWithTokenSchema>) =>
     DeleteOrganizationWithTokenSchema.parse(data)
   )
   .middleware([authMiddleware])
@@ -420,9 +420,8 @@ export const deleteOrganizationWithTokenServerFn = createServerFn({
 export const resendOrganizationDeletionCodeServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator(
-    (data: z.infer<typeof ResendOrganizationDeletionCodeSchema>) =>
-      ResendOrganizationDeletionCodeSchema.parse(data)
+  .validator((data: z.infer<typeof ResendOrganizationDeletionCodeSchema>) =>
+    ResendOrganizationDeletionCodeSchema.parse(data)
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
@@ -496,9 +495,8 @@ export const resendOrganizationDeletionCodeServerFn = createServerFn({
 export const deleteLastOrganizationWithTokenServerFn = createServerFn({
   method: "POST",
 })
-  .inputValidator(
-    (data: z.infer<typeof DeleteLastOrganizationWithTokenSchema>) =>
-      DeleteLastOrganizationWithTokenSchema.parse(data)
+  .validator((data: z.infer<typeof DeleteLastOrganizationWithTokenSchema>) =>
+    DeleteLastOrganizationWithTokenSchema.parse(data)
   )
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {

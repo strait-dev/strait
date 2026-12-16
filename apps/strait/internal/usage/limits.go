@@ -31,6 +31,7 @@ const (
 	LimitProjects               = domain.UsageLimitProjects
 	LimitEventTriggers          = domain.UsageLimitEventTriggers
 	LimitSubscriptionsPerSource = domain.UsageLimitSubscriptionsPerSource
+	LimitStoredEvents           = domain.UsageLimitStoredEvents
 	LimitConcurrency            = domain.UsageLimitConcurrency
 	LimitRunRetentionDays       = domain.UsageLimitRunRetentionDays
 	LimitRecordRetentionDays    = domain.UsageLimitRecordRetentionDays

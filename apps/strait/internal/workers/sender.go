@@ -82,7 +82,7 @@ func (s *Sender) Run(ctx context.Context) { s.waiter.run(ctx) }
 func (s *Sender) WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error) {
 	started := time.Now()
 	trace := newDispatchTrace(run, job)
-	result, err := s.send(ctx, run, job)
+	result, err := s.send(ctx, run, job, jobRoute(run, job), nil)
 	if err == nil {
 		trace.TaskID = result.AssignmentID
 		recordGRPCDispatchE2E(ctx, started)
@@ -107,7 +107,7 @@ func (s *Sender) CompleteWorkerTask(ctx context.Context, result *workertask.Resu
 // the call was refused by those it was offered to or the database failed before it was sent. Neither
 // costs an attempt. It returns ErrWorkerLost when the attempt is over, because a worker was sent the
 // task, and the error of ctx when the caller stopped waiting and the worker had not answered by then.
-func (s *Sender) send(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error) {
+func (s *Sender) send(ctx context.Context, run *domain.JobRun, job *domain.Job, route Route, workflow *domain.WorkerWorkflowCall) (*workertask.Result, error) {
 	scope, err := store.NewProjectScope(run.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("worker dispatch: %w", err)
@@ -116,8 +116,7 @@ func (s *Sender) send(ctx context.Context, run *domain.JobRun, job *domain.Job) 
 	if err != nil {
 		return nil, err
 	}
-	what := callOf(ctx, run, job, key, time.Now())
-	route := Route{ProjectID: run.ProjectID, EnvironmentID: job.EnvironmentID, Queue: job.Queue, JobSlug: job.Slug}
+	what := withWorkflow(callOf(ctx, run, job, key, time.Now()), workflow)
 	refused := map[string]bool{}
 	for try := 0; ; try++ {
 		if try > maxReroutes {

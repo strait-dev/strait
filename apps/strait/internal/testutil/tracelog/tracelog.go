@@ -92,6 +92,20 @@ type Model struct {
 	Hidden int
 }
 
+// ErrNoChecker reports that everystate is not installed.
+var ErrNoChecker = errors.New("no model checker")
+
+// Check asks the model checker whether the model allows the recorded run, for a
+// test that expects a refusal: the error wraps ErrNotAllowed then, and
+// ErrNoChecker without everystate. dir holds the trace.
+func Check(ctx context.Context, dir string, l *Log, m Model) error {
+	checker, err := findChecker()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoChecker, err)
+	}
+	return check(ctx, checker, filepath.Join(dir, "trace.jsonl"), l, m)
+}
+
 // Conform fails the test when the model does not allow the recorded run. It
 // skips the test when the model checker is not installed, and fails it in CI,
 // where a check that does not run must not pass.
@@ -106,7 +120,8 @@ func Conform(tb testing.TB, l *Log, m Model) {
 		tb.Skipf("not checked against the model: %v", err)
 		return
 	}
-	if err := check(tb.Context(), checker, filepath.Join(tb.TempDir(), "trace.jsonl"), l, m); err != nil {
+	// A check in a clean up still runs: the context of the test ends before its clean ups.
+	if err := check(context.WithoutCancel(tb.Context()), checker, filepath.Join(tb.TempDir(), "trace.jsonl"), l, m); err != nil {
 		tb.Errorf("%s: %v", filepath.Base(m.Spec), err)
 	}
 }

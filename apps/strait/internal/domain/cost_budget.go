@@ -160,8 +160,10 @@ type CostAdmissionCheck struct {
 
 // CostReservation is the cost a claimed run is expected to record.
 type CostReservation struct {
-	RunID           string
+	RunID string
+	// JobID or WorkflowID is the run's definition: exactly one is set.
 	JobID           string
+	WorkflowID      string
 	ClaimGeneration int64
 	AmountMicroUSD  int64
 }
@@ -196,12 +198,14 @@ type CostRun struct {
 
 // CostHold is a run that a budget paused for a person.
 type CostHold struct {
-	RunID     string    `json:"run_id"`
-	ProjectID string    `json:"project_id"`
-	JobID     string    `json:"job_id"`
-	BudgetIDs []string  `json:"budget_ids"`
-	Reason    string    `json:"reason"`
-	HeldAt    time.Time `json:"held_at"`
+	RunID     string `json:"run_id"`
+	ProjectID string `json:"project_id"`
+	JobID     string `json:"job_id"`
+	// WorkflowID is set, in place of JobID, for a workflow run.
+	WorkflowID string    `json:"workflow_id,omitempty"`
+	BudgetIDs  []string  `json:"budget_ids"`
+	Reason     string    `json:"reason"`
+	HeldAt     time.Time `json:"held_at"`
 	// ApprovedBudgetIDs are the budgets a person let this run pass.
 	ApprovedBudgetIDs []string `json:"approved_budget_ids,omitempty"`
 	// RunState and RunGeneration are the run's state and claim generation when the hold

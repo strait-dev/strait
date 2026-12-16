@@ -23,6 +23,11 @@ func (e *UnpreparedRoutesError) Error() string {
 	return "queue routes are not set up: " + strings.Join(e.RouteKeys, ", ")
 }
 
+// UnpreparedRouteKeys returns the routes to set up, for a caller that cannot import this package.
+func (e *UnpreparedRoutesError) UnpreparedRouteKeys() []string {
+	return append([]string(nil), e.RouteKeys...)
+}
+
 // CheckRunRoutes returns an *UnpreparedRoutesError unless every route the queued
 // runs need is set up. It reads on tx and writes nothing.
 func (q *PgQueQueue) CheckRunRoutes(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {

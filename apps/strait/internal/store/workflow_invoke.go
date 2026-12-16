@@ -1,0 +1,463 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
+
+	"strait/internal/domain"
+)
+
+// step.invoke starts a job or a workflow as a child run and waits for its end (specs/workflowwait, rule 7). The
+// opening fixes the id of the child on the wait, so the run that starts later is that one and no other, also when
+// the start runs again after a kill. A timer starts it in a transaction of its own, which checks that the wait
+// is still open. The end of the child is told to the parent by a timer the statement that ends the child writes.
+
+// openInvoke decides an invoke at its opening: a target this project does not have and a depth past the limit are
+// saved failures the code can catch. Otherwise the wait gets the id of its child and a timer that starts it.
+func (p *workflowOpenPlan) openInvoke(ctx context.Context, q *Queries, wait *workflowWaitInsert, spec WorkflowWaitSpec) (*workflowWaitInsert, *workflowWaitMet, error) {
+	target := *spec.Invoke
+	if p.run.depth+1 > MaxWorkflowInvokeDepth {
+		return nil, failedWait(ErrorTypeDepthExceeded, "an invoke may nest at most "+strconv.Itoa(MaxWorkflowInvokeDepth)+" deep"), nil
+	}
+	found, err := q.getInvokeTarget(ctx, p.projectID, p.run.environmentID, &target)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !found {
+		// The same answer for a target of another project, so a run learns nothing about other projects.
+		return nil, failedWait(ErrorTypeTargetNotFound, "this project has no "+target.Kind+" "+strconv.Quote(target.Slug)), nil
+	}
+	encoded, err := json.Marshal(target)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode invoke target: %w", err)
+	}
+	child := uuid.Must(uuid.NewV7()).String()
+	wait.child, wait.invoke = &child, encoded
+	return wait, nil, nil
+}
+
+// failedWait is a wait that failed at its opening with an error of Strait.
+func failedWait(errorType, message string) *workflowWaitMet {
+	encoded, err := json.Marshal(map[string]any{"type": errorType, "message": message, "retry": false})
+	if err != nil {
+		encoded = []byte(`{"type":"` + errorType + `","message":"the step failed","retry":false}`)
+	}
+	return &workflowWaitMet{state: StepStateFailed, errorJSON: encoded}
+}
+
+// getInvokeTarget looks up the job or workflow of an invoke in the project and environment of the run, with the
+// version it names, and fills in its ids. A disabled or archived target is not found.
+func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environmentID *string, target *WorkflowInvokeTarget) (bool, error) {
+	var (
+		definition, version *string
+		err                 error
+	)
+	switch target.Kind {
+	case InvokeJob:
+		number, ok := jobVersionNumber(target.Version)
+		if !ok {
+			// A version that is no number names no version of a job.
+			return false, nil
+		}
+		err = q.db.QueryRow(ctx, `
+			SELECT j.id::text, v.version_id::text FROM jobs j
+			LEFT JOIN job_versions v ON v.job_id = j.id AND v.version = $4
+			WHERE j.project_id = $1::uuid AND j.slug = $2 AND j.environment_id IS NOT DISTINCT FROM $3::uuid AND j.enabled
+			  AND ($4 = 0 OR v.job_id IS NOT NULL)`,
+			projectID, target.Slug, environmentID, number).Scan(&definition, &version)
+	case InvokeWorkflow:
+		err = q.db.QueryRow(ctx, `
+			SELECT w.id::text, v.id::text FROM workflows w
+			JOIN workflow_versions v ON v.workflow_id = w.id
+				AND (($4 = '' AND v.id = w.current_version_id) OR ($4 <> '' AND v.code_version = $4))
+			WHERE w.project_id = $1::uuid AND w.slug = $2 AND w.environment_id IS NOT DISTINCT FROM $3::uuid
+			  AND w.enabled AND w.archived_at IS NULL`,
+			projectID, target.Slug, environmentID, target.Version).Scan(&definition, &version)
+	default:
+		return false, nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find invoke target: %w", err)
+	}
+	target.DefinitionID = deref(definition)
+	target.VersionID = deref(version)
+	return true, nil
+}
+
+// jobVersionNumber reads the version an invoke names for a job: empty is the current one (0), and anything other
+// than a positive number names none.
+func jobVersionNumber(version string) (int, bool) {
+	if version == "" {
+		return 0, true
+	}
+	number, err := strconv.Atoi(version)
+	return number, err == nil && number >= 1
+}
+
+// WorkflowChildStart is the start of the child of one invoke.
+type WorkflowChildStart struct {
+	WaitID, ParentRunID, ChildRunID string
+	// Started is false when there was nothing to start: the wait is closed, the child exists, or the parent ended.
+	Started bool
+	// Missing is set when the target is gone since the wait opened; the caller fails the wait.
+	Missing bool
+	// Limited is set when the project was at a run limit: no child started and the timer of the invoke fires
+	// again later.
+	Limited bool
+	// QuotaExceeded is set when the project was at a run limit after the invoke's own timeout passed; the caller
+	// fails the wait with ErrorTypeQuotaExceeded.
+	QuotaExceeded bool
+}
+
+// LockWorkflowChildAdmission takes the admission locks of the projects of the children a timer batch may start
+// (LockProjectsAdmission, in key order), before the batch locks any run: a trigger takes the lock of its project
+// before the parent it counts children for, so the batch must too (specs/lockorder, ChildStartAdmitsFirst).
+func (q *Queries) LockWorkflowChildAdmission(ctx context.Context, projectIDs []string) error {
+	if err := LockProjectsAdmission(ctx, q.db, projectIDs); err != nil {
+		return fmt.Errorf("lock the admission of invoked children: %w", err)
+	}
+	return nil
+}
+
+// ErrorTypeQuotaExceeded fails the step of an invoke whose child found its project at a run limit until the
+// invoke's own timeout passed.
+const ErrorTypeQuotaExceeded = "strait.quota_exceeded"
+
+// WorkflowChildAdmit holds the limits of a trigger for one child of an invoke of projectID, in tx: the run quotas
+// and the daily cost budget. The caller took the project's admission lock first, before it locked any run
+// (specs/lockorder, ChildStartAdmitsFirst). It reports false at a limit, and never passes it.
+type WorkflowChildAdmit func(ctx context.Context, tx DBTX, projectID string) (bool, error)
+
+// The wait of a child at a run limit: its timer fires again after the time the wait has been open, at least
+// workflowChildRetryFirst and at most workflowChildRetryLongest, so the tries are 1 s apart, then 2, 4, up to 60 s.
+const (
+	workflowChildRetryFirst   = time.Second
+	workflowChildRetryLongest = time.Minute
+)
+
+// workflowChildRetryAt is when the start of a child at a run limit is tried again: the delay doubles with the time
+// the wait has been open, from 1 s to 60 s, and never goes past the invoke's own timeout, when the step fails.
+func workflowChildRetryAt(openedAt, now time.Time, timeoutAt *time.Time) time.Time {
+	delay := min(max(now.Sub(openedAt), workflowChildRetryFirst), workflowChildRetryLongest)
+	at := now.Add(delay)
+	if timeoutAt != nil && timeoutAt.Before(at) {
+		at = *timeoutAt
+	}
+	return at
+}
+
+const workflowInvokeLockSQL = `
+SELECT w.run_id::text, w.child_run_id::text, w.invoke::text, w.state, w.child_started_at IS NOT NULL,
+	r.state, r.project_id::text, r.environment_id::text, r.lineage_depth, r.deadline_at, w.opened_at, now()
+FROM workflow_run_waits w
+JOIN runs r ON r.id = w.run_id AND r.kind = 'workflow'
+WHERE w.id = $1::uuid AND w.kind = 'invoke'
+FOR NO KEY UPDATE OF r`
+
+// StartWorkflowChild starts the child run of an invoke wait, in the caller's transaction, with no run limit. It
+// locks the parent run, so a cancel of the parent either comes first and nothing starts, or comes after and finds
+// the child. The child is a new row with the id the opening fixed: a second start finds it and starts nothing.
+func (q *Queries) StartWorkflowChild(ctx context.Context, waitID string, deadline WorkflowChildDeadline) (WorkflowChildStart, error) {
+	return q.StartWorkflowChildAdmitted(ctx, waitID, deadline, nil)
+}
+
+// StartWorkflowChildAdmitted is StartWorkflowChild that asks admit, when set, before it inserts the child. At a
+// limit no child starts: the invoke's timer is armed again (workflowChildRetryAt), or, once the invoke's own
+// timeout passed, the start reports QuotaExceeded (specs/workflowwait, StartKid; specs/admission, ChildDecide).
+func (q *Queries) StartWorkflowChildAdmitted(ctx context.Context, waitID string, deadline WorkflowChildDeadline, admit WorkflowChildAdmit) (WorkflowChildStart, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.StartWorkflowChild")
+	defer span.End()
+
+	var (
+		start                  = WorkflowChildStart{WaitID: waitID}
+		invokeText, waitState  string
+		started                bool
+		parentState, projectID string
+		environmentID          *string
+		depth                  int32
+		parentDeadline         *time.Time
+		openedAt, now          time.Time
+	)
+	err := q.db.QueryRow(ctx, workflowInvokeLockSQL, waitID).Scan(&start.ParentRunID, &start.ChildRunID, &invokeText,
+		&waitState, &started, &parentState, &projectID, &environmentID, &depth, &parentDeadline, &openedAt, &now)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return start, nil
+	}
+	if err != nil {
+		return start, fmt.Errorf("start child run: %w", err)
+	}
+	if started || waitState != WorkflowWaitOpen || domain.RunStateName(parentState).IsFinal() {
+		return start, nil
+	}
+	var target WorkflowInvokeTarget
+	if err := json.Unmarshal([]byte(invokeText), &target); err != nil {
+		return start, fmt.Errorf("start child run: read the target: %w", err)
+	}
+	if held, err := q.admitChild(ctx, &start, admit, projectID, target.TimeoutMs, openedAt, now); err != nil || held {
+		return start, err
+	}
+	child := workflowChild{
+		id: start.ChildRunID, parent: start.ParentRunID, projectID: projectID, environmentID: environmentID,
+		depth: int(depth) + 1, parentDeadline: parentDeadline, target: target, deadlineOf: deadline,
+	}
+	inserted, missing, err := q.insertChild(ctx, child)
+	if err != nil || !inserted {
+		start.Missing = missing
+		return start, err
+	}
+	if _, err := q.db.Exec(ctx, `UPDATE workflow_run_waits SET child_started_at = now() WHERE id = $1::uuid`, waitID); err != nil {
+		return start, fmt.Errorf("start child run: %w", err)
+	}
+	start.Started = true
+	return start, nil
+}
+
+// admitChild asks admit, when set, for the child of start. At a limit it holds the child back and reports true.
+func (q *Queries) admitChild(ctx context.Context, start *WorkflowChildStart, admit WorkflowChildAdmit, projectID string, timeoutMs int64, openedAt, now time.Time) (bool, error) {
+	if admit == nil {
+		return false, nil
+	}
+	admitted, err := admit(ctx, q.db, projectID)
+	if err != nil {
+		return false, fmt.Errorf("start child run: admit: %w", err)
+	}
+	if admitted {
+		return false, nil
+	}
+	return true, q.holdChildAtLimit(ctx, start, projectID, timeoutMs, openedAt, now)
+}
+
+// holdChildAtLimit is the start of a child at a run limit: the step fails once the invoke's own timeout passed, and
+// otherwise its timer fires again. The run's deadline ends the run with its waits, so it needs no case here.
+func (q *Queries) holdChildAtLimit(ctx context.Context, start *WorkflowChildStart, projectID string, timeoutMs int64, openedAt, now time.Time) error {
+	var timeoutAt *time.Time
+	if timeoutMs > 0 {
+		at := openedAt.Add(time.Duration(timeoutMs) * time.Millisecond)
+		timeoutAt = &at
+	}
+	if timeoutAt != nil && !now.Before(*timeoutAt) {
+		start.QuotaExceeded = true
+		return nil
+	}
+	start.Limited = true
+	return q.RearmWorkflowTimer(ctx, TimerWorkflowInvoke, start.WaitID, projectID, workflowChildRetryAt(openedAt, now, timeoutAt))
+}
+
+var errInvokeTargetGone = errors.New("the target of the invoke is gone")
+
+// insertChild inserts the child run of an invoke. It reports missing for a target that is gone since the wait
+// opened, and inserts nothing, without an error, when the deadline of the parent passed: the parent's own timer
+// ends it and closes the wait with it.
+func (q *Queries) insertChild(ctx context.Context, child workflowChild) (inserted, missing bool, err error) {
+	switch child.target.Kind {
+	case InvokeJob:
+		err = q.insertJobChild(ctx, child)
+	case InvokeWorkflow:
+		err = q.insertWorkflowChild(ctx, child)
+	default:
+		err = errInvokeTargetGone
+	}
+	switch {
+	case errors.Is(err, errInvokeTargetGone), errors.Is(err, ErrJobNotFound), errors.Is(err, ErrJobVersionNotFound):
+		return false, true, nil
+	case errors.Is(err, domain.ErrParentDeadlinePassed):
+		return false, false, nil
+	case err != nil:
+		return false, false, fmt.Errorf("start child run: %w", err)
+	default:
+		return true, false, nil
+	}
+}
+
+type workflowChild struct {
+	id, parent, projectID string
+	environmentID         *string
+	depth                 int
+	parentDeadline        *time.Time
+	target                WorkflowInvokeTarget
+	deadlineOf            WorkflowChildDeadline
+}
+
+// WorkflowChildDeadline is the deadline of a child from its parent's deadline, the timeout of the invoke (0 for
+// none) and the time of the start (specs/deadline, rule 3). The workflows module owns the rule.
+type WorkflowChildDeadline func(parent *time.Time, own time.Duration, now time.Time) *time.Time
+
+// childDeadline is when the child must end: the earlier of the deadline of its parent and the timeout of the
+// invoke. Children get the shorter deadline (specs/deadline).
+func (c workflowChild) childDeadline(now time.Time) *time.Time {
+	if c.deadlineOf != nil {
+		return c.deadlineOf(c.parentDeadline, time.Duration(c.target.TimeoutMs)*time.Millisecond, now)
+	}
+	deadline := c.parentDeadline
+	if c.target.TimeoutMs > 0 {
+		own := now.Add(time.Duration(c.target.TimeoutMs) * time.Millisecond)
+		if deadline == nil || own.Before(*deadline) {
+			deadline = &own
+		}
+	}
+	return deadline
+}
+
+// insertJobChild creates the job run of an invoke through the insert of every job run, queued and due now, so the
+// leader of due runs gives it its ready event. Its deadline is the earlier of the parent's and the invoke's.
+func (q *Queries) insertJobChild(ctx context.Context, c workflowChild) error {
+	now := time.Now()
+	run := &domain.JobRun{
+		ID: c.id, JobID: c.target.DefinitionID, ProjectID: c.projectID, Payload: c.target.Input,
+		ParentRunID: c.parent, LineageDepth: c.depth, TriggeredBy: domain.TriggerSpawn, NextRetryAt: &now,
+		IdempotencyKey: "invoke:" + c.id,
+	}
+	if c.target.Version != "" {
+		if version, err := strconv.Atoi(c.target.Version); err == nil {
+			run.JobVersion = version
+		}
+	}
+	if c.target.TimeoutMs > 0 {
+		// A whole number of seconds, rounded up, so the child never gets less than the invoke asked for.
+		run.RunTimeoutSecsOverride = int(max((time.Duration(c.target.TimeoutMs)*time.Millisecond+time.Second-1)/time.Second, 1))
+	}
+	insert, err := PrepareRunInsert(run)
+	if err != nil {
+		return err
+	}
+	return InsertRun(ctx, q.db, run, insert)
+}
+
+// insertWorkflowChild creates the workflow run of an invoke on the version the opening found, queued and due now.
+// The effects are those of every new run: its created event, its deadline timer, and the count of its parent's
+// children.
+func (q *Queries) insertWorkflowChild(ctx context.Context, c workflowChild) error {
+	deadline := c.childDeadline(time.Now())
+	var inserted bool
+	err := q.db.QueryRow(ctx, `
+		WITH version AS (
+			SELECT w.id AS workflow_id, v.id AS version_id, v.max_attempts, v.queue_name, v.dispatch_mode
+			FROM workflows w JOIN workflow_versions v ON v.workflow_id = w.id AND v.id = $5::uuid
+			WHERE w.id = $4::uuid AND w.project_id = $2::uuid AND w.enabled AND w.archived_at IS NULL
+		),
+		moved AS (
+			INSERT INTO runs (id, project_id, environment_id, kind, definition_id, version_id, state, attempt, max_attempts,
+				queue_name, dispatch_mode, payload, parent_run_id, root_run_id, lineage_depth, triggered_by,
+				idempotency_key, queued_at, next_retry_at, deadline_at)
+			SELECT $1::uuid, $2::uuid, $3::uuid, 'workflow', v.workflow_id, v.version_id, 'queued', 1, v.max_attempts,
+				v.queue_name, v.dispatch_mode, $6::jsonb, $7::uuid,
+				COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $7::uuid AND p.kind = 'workflow'), $7::uuid),
+				$8, '`+domain.TriggerSpawn+`', 'invoke:' || $1::text, now(), CURRENT_TIMESTAMP, $9
+			FROM version v
+			ON CONFLICT (id) DO NOTHING
+			RETURNING `+runInsertMoved+`
+		)`+runInsertEffects(runInsertLinked, true)+`
+		SELECT EXISTS (SELECT 1 FROM moved)`,
+		c.id, c.projectID, c.environmentID, c.target.DefinitionID, c.target.VersionID, jsonText(c.target.Input), c.parent,
+		c.depth, deadline).Scan(&inserted)
+	if err != nil {
+		return err
+	}
+	if !inserted {
+		var exists bool
+		if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1::uuid AND kind = 'workflow')`, c.id).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return errInvokeTargetGone
+		}
+	}
+	return nil
+}
+
+// WorkflowChildEnd is how a child run ended, as its parent hears it.
+type WorkflowChildEnd struct {
+	WaitID, ParentRunID, ChildRunID string
+	State                           domain.RunStateName
+	Result, ResultRef               json.RawMessage
+	Error                           string
+	Declared                        json.RawMessage
+}
+
+const workflowChildEndSQL = `
+SELECT w.id::text, w.run_id::text, c.id::text, c.state, c.result::text, c.result_ref::text, COALESCE(c.error, ''),
+	c.declared_error::text
+FROM workflow_run_waits w
+JOIN runs c ON c.id = w.child_run_id AND c.kind IN ('job', 'workflow')
+WHERE (w.project_id, w.child_run_id) IN (SELECT * FROM unnest($1::uuid[], $2::uuid[])) AND w.state = 'open'`
+
+// WorkflowChildRef names a child run in its project.
+type WorkflowChildRef struct {
+	ProjectID, RunID string
+}
+
+// ReadWorkflowChildEnds returns the ends of the children named, whose waits are still open. A child that has not
+// ended is left out. The children are read, not locked: no transaction locks a parent and its child.
+func (q *Queries) ReadWorkflowChildEnds(ctx context.Context, children []WorkflowChildRef) ([]WorkflowChildEnd, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReadWorkflowChildEnds")
+	defer span.End()
+
+	projects, ids := make([]string, len(children)), make([]string, len(children))
+	for i, c := range children {
+		projects[i], ids[i] = c.ProjectID, c.RunID
+	}
+	rows, err := q.db.Query(ctx, workflowChildEndSQL, projects, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read child ends: %w", err)
+	}
+	ends, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkflowChildEnd, error) {
+		var (
+			end                   WorkflowChildEnd
+			state                 string
+			result, ref, declared *string
+		)
+		err := row.Scan(&end.WaitID, &end.ParentRunID, &end.ChildRunID, &state, &result, &ref, &end.Error, &declared)
+		end.State, end.Result, end.ResultRef, end.Declared = domain.RunStateName(state), rawOf(result), rawOf(ref), rawOf(declared)
+		return end, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read child ends: %w", err)
+	}
+	return slices.DeleteFunc(ends, func(end WorkflowChildEnd) bool { return !end.State.IsFinal() }), nil
+}
+
+// WorkflowChildToCancel is a child run whose parent stopped waiting for it.
+type WorkflowChildToCancel struct {
+	RunID string
+	State domain.RunStateName
+}
+
+const workflowChildrenToCancelSQL = `
+SELECT c.id::text, c.state
+FROM workflow_run_waits w
+JOIN runs c ON c.id = w.child_run_id AND c.kind IN ('job', 'workflow')
+WHERE w.run_id = $1::uuid AND w.kind = 'invoke' AND w.state IN ('canceled', 'expired')
+  AND c.state IN ` + runUnfinishedStates + `
+ORDER BY c.id`
+
+// ListWorkflowChildrenToCancel returns the children that the closed invokes of a run still have running. It is
+// read in a transaction that locks no parent, and the cancel of each child is a move of its own.
+func (q *Queries) ListWorkflowChildrenToCancel(ctx context.Context, parentRunID string) ([]WorkflowChildToCancel, error) {
+	rows, err := q.db.Query(ctx, workflowChildrenToCancelSQL, parentRunID)
+	if err != nil {
+		return nil, fmt.Errorf("list children to cancel: %w", err)
+	}
+	children, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkflowChildToCancel, error) {
+		var c WorkflowChildToCancel
+		var state string
+		err := row.Scan(&c.RunID, &state)
+		c.State = domain.RunStateName(state)
+		return c, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list children to cancel: %w", err)
+	}
+	return children, nil
+}

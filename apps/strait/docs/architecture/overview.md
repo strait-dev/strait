@@ -135,6 +135,8 @@ itself; check there first.
 | `workers/` | The gRPC worker plane: the streams of connected customer workers, the runs sent to them and their results |
 | `dispatch/` | The call into customer code: HTTP and worker targets, signing, idempotency key, response limits, typed errors |
 | `pipelines/` | Pipeline engine: step progression, conditions, undo, durable waits |
+| `workflows/` | Code-first workflows: registration, trigger, the call of customer code, step saves, waits, branches, versions, pause, resume, cancel and cleanups |
+| `workflowclient/` | The Go client of code-first workflows (protocol 1.0), which the tests and the shared vectors drive; not part of the server |
 | `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
@@ -225,12 +227,14 @@ Around the table:
   `cache` and `ratelimit` are imported by `runs`, `rest`, and `access`.
 - `cmd/strait` may import anything, but only its wiring files use the store and the driver.
 - The end-to-end, load, and crash suites, test files, and generated protocol code are exempt.
+- `workflowclient`, the client of code-first workflows, imports `crypto` and nothing else of the server, and no
+  server package imports it.
 
 Much of the server does not fit the table yet: `api`, `worker`, `queue`, `scheduler`, and
 the other packages that are not modules may use the shared packages, and each of their other
 internal imports is a line in [`allowlist.txt`](../../internal/depguardcheck/allowlist.txt)
 with the module whose work removes it. That list only shrinks. Two of them may also import a
-module of the home they move to: `api` imports `projects`, and `worker` imports `dispatch`.
+module of the home they move to: `api` imports `projects` and `workflows`, and `worker` imports `dispatch`.
 `scheduler` may import `fanout`.
 
 ### Queues

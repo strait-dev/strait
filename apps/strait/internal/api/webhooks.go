@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,13 +37,64 @@ type TestWebhookOutput struct {
 	Body map[string]any
 }
 
+// TestWebhookSubscriptionInput names the saved subscription a test delivery goes to.
+type TestWebhookSubscriptionInput struct {
+	ID string `path:"id" doc:"Webhook subscription ID"`
+}
+
 func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput) (*TestWebhookOutput, error) {
-	req := input.Body
-	if err := s.validateWebhookURL(ctx, req.URL); err != nil {
-		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(req.URL), fieldError, err)
+	return s.sendTestWebhook(ctx, input.Body.URL, input.Body.Secret, "")
+}
+
+// handleTestWebhookSubscription sends the test delivery to a saved
+// subscription's stored URL, signed with its stored secret. The API returns a
+// stored URL as scheme and host only, so a saved webhook cannot be tested by
+// handing its URL back to handleTestWebhook.
+func (s *Server) handleTestWebhookSubscription(ctx context.Context, input *TestWebhookSubscriptionInput) (*TestWebhookOutput, error) {
+	if err := requireProjectWideWebhookAccess(ctx); err != nil {
+		return nil, err
+	}
+	sub, err := ownedWebhookSubscription(ctx, s.webhookSubscriptionStore(), input.ID)
+	if err != nil {
+		return nil, err
+	}
+	secret, err := s.webhookSubscriptionSigningSecret(sub.Secret)
+	if err != nil {
+		return nil, internalError("webhook signing secret unavailable", err)
+	}
+	return s.sendTestWebhook(ctx, sub.WebhookURL, secret, sub.ID)
+}
+
+// webhookSubscriptionSigningSecret opens a stored subscription secret, which is
+// the base64 of its ciphertext. The SSRF guard still checks the stored URL on
+// every test, since a row can predate the guard or a tightened setting.
+func (s *Server) webhookSubscriptionSigningSecret(stored string) (string, error) {
+	if stored == "" {
+		return "", nil
+	}
+	if s.encryptor == nil {
+		return "", errors.New("webhook secret encryption is not configured")
+	}
+	ciphertext, err := base64.StdEncoding.DecodeString(stored)
+	if err != nil {
+		return "", fmt.Errorf("decode webhook secret: %w", err)
+	}
+	plain, err := s.encryptor.Decrypt(ciphertext)
+	if err != nil {
+		return "", fmt.Errorf("decrypt webhook secret: %w", err)
+	}
+	return string(plain), nil
+}
+
+// sendTestWebhook sends the test delivery to target after the SSRF guard
+// passes it. subscriptionID names the saved subscription in the audit entry,
+// and is empty for a URL the caller typed.
+func (s *Server) sendTestWebhook(ctx context.Context, target, secret, subscriptionID string) (*TestWebhookOutput, error) {
+	if err := s.validateWebhookURL(ctx, target); err != nil {
+		slog.Warn("webhook test URL rejected", "url", httputil.RedactURLForLog(target), fieldError, err)
 		return nil, huma.Error400BadRequest("invalid webhook URL")
 	}
-	httpReq, err := newTestWebhookRequest(ctx, req.URL, req.Secret)
+	httpReq, err := newTestWebhookRequest(ctx, target, secret)
 	if err != nil {
 		return nil, huma.Error400BadRequest("failed to create request: " + err.Error())
 	}
@@ -54,8 +106,8 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 		// Audit failed attempts too. SSRF-guard blocks and connection errors land
 		// here; without this, an operator probing internal hosts (all rejected by
 		// the guard) would leave no trace in the audit trail.
-		s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", "", map[string]any{
-			fieldURLHost: urlHost(req.URL),
+		s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", subscriptionID, map[string]any{
+			fieldURLHost: urlHost(target),
 			fieldSuccess: false,
 			fieldError:   "connection_failed",
 		})
@@ -68,8 +120,8 @@ func (s *Server) handleTestWebhook(ctx context.Context, input *TestWebhookInput)
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxTestResponseBytes))
 
-	s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", "", map[string]any{
-		fieldURLHost:  urlHost(req.URL),
+	s.emitAuditEvent(ctx, domain.AuditActionWebhookTested, "webhook", subscriptionID, map[string]any{
+		fieldURLHost:  urlHost(target),
 		"status_code": resp.StatusCode,
 		fieldSuccess:  resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices,
 	})

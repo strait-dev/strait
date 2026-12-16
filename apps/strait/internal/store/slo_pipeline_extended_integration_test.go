@@ -16,7 +16,8 @@ import (
 
 // ListJobSLOs.
 
-func TestSLO_ListJobSLOs_HappyPath_INS053(t *testing.T) {
+func TestConform_SLO_ListJobSLOs_HappyPath_INS053(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -43,7 +44,8 @@ func TestSLO_ListJobSLOs_HappyPath_INS053(t *testing.T) {
 			Metric)
 }
 
-func TestSLO_ListJobSLOs_Empty(t *testing.T) {
+func TestConform_SLO_ListJobSLOs_Empty(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -53,7 +55,8 @@ func TestSLO_ListJobSLOs_Empty(t *testing.T) {
 	require.Empty(t, results)
 }
 
-func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
+func TestConform_SLO_ListJobSLOs_WithEvaluation(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -92,7 +95,8 @@ func TestSLO_ListJobSLOs_WithEvaluation(t *testing.T) {
 
 // DeleteJobSLO.
 
-func TestSLO_DeleteJobSLO_HappyPath(t *testing.T) {
+func TestConform_SLO_DeleteJobSLO_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -114,7 +118,8 @@ func TestSLO_DeleteJobSLO_HappyPath(t *testing.T) {
 	require.Nil(t, got)
 }
 
-func TestSLO_DeleteJobSLO_NotFound(t *testing.T) {
+func TestConform_SLO_DeleteJobSLO_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -123,7 +128,8 @@ func TestSLO_DeleteJobSLO_NotFound(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
+func TestConform_SLO_DeleteJobSLO_Idempotent(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -148,7 +154,8 @@ func TestSLO_DeleteJobSLO_Idempotent(t *testing.T) {
 
 // GetJobSLO.
 
-func TestSLO_GetJobSLO_HappyPath(t *testing.T) {
+func TestConform_SLO_GetJobSLO_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -175,7 +182,8 @@ func TestSLO_GetJobSLO_HappyPath(t *testing.T) {
 		Target, 1e-9)
 }
 
-func TestSLO_GetJobSLO_NotFound(t *testing.T) {
+func TestConform_SLO_GetJobSLO_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -187,7 +195,8 @@ func TestSLO_GetJobSLO_NotFound(t *testing.T) {
 
 // ListAllJobSLOs.
 
-func TestSLO_ListAllJobSLOs_HappyPath(t *testing.T) {
+func TestConform_SLO_ListAllJobSLOs_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -214,7 +223,8 @@ func TestSLO_ListAllJobSLOs_HappyPath(t *testing.T) {
 		len(all), 2)
 }
 
-func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
+func TestConform_SLO_ListAllJobSLOs_Empty(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -227,7 +237,8 @@ func TestSLO_ListAllJobSLOs_Empty(t *testing.T) {
 // An objective never looks back further than its project keeps finished runs:
 // a longer window is refused, and shortening retention afterwards shortens what
 // the evaluator reads without changing the objective.
-func TestSLO_WindowIsCappedByRunRetention_INS054(t *testing.T) {
+func TestConform_SLO_WindowIsCappedByRunRetention_INS054(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -275,7 +286,8 @@ func TestSLO_WindowIsCappedByRunRetention_INS054(t *testing.T) {
 
 // GetEndpointHealthScore.
 
-func TestHealth_GetEndpointHealthScore_HappyPath(t *testing.T) {
+func TestConform_Health_GetEndpointHealthScore_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -303,7 +315,8 @@ func TestHealth_GetEndpointHealthScore_HappyPath(t *testing.T) {
 	)
 }
 
-func TestHealth_GetEndpointHealthScore_NotFound(t *testing.T) {
+func TestConform_Health_GetEndpointHealthScore_NotFound(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -315,7 +328,8 @@ func TestHealth_GetEndpointHealthScore_NotFound(t *testing.T) {
 
 // UpsertEndpointHealthScore.
 
-func TestHealth_UpsertEndpointHealthScore_Insert(t *testing.T) {
+func TestConform_Health_UpsertEndpointHealthScore_Insert(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -340,7 +354,8 @@ func TestHealth_UpsertEndpointHealthScore_Insert(t *testing.T) {
 	)
 }
 
-func TestHealth_UpsertEndpointHealthScore_Update(t *testing.T) {
+func TestConform_Health_UpsertEndpointHealthScore_Update(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -428,7 +443,8 @@ func TestHealth_UpsertEndpointHealthScore_Update(t *testing.T) {
 	)
 }
 
-func TestHealth_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
+func TestConform_Health_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -451,7 +467,8 @@ func TestHealth_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
 
 // CreatePipelineRunBootstrap.
 
-func TestPipelineRun_CreatePipelineRunBootstrap_HappyPath(t *testing.T) {
+func TestConform_PipelineRun_CreatePipelineRunBootstrap_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -490,7 +507,8 @@ func TestPipelineRun_CreatePipelineRunBootstrap_HappyPath(t *testing.T) {
 	require.NotNil(t, got.StartedAt)
 }
 
-func TestPipelineRun_CreatePipelineRunBootstrap_MultipleSteps(t *testing.T) {
+func TestConform_PipelineRun_CreatePipelineRunBootstrap_MultipleSteps(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -526,7 +544,8 @@ func TestPipelineRun_CreatePipelineRunBootstrap_MultipleSteps(t *testing.T) {
 			Status)
 }
 
-func TestPipelineRun_CreatePipelineRunBootstrap_NoSteps(t *testing.T) {
+func TestConform_PipelineRun_CreatePipelineRunBootstrap_NoSteps(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -551,7 +570,8 @@ func TestPipelineRun_CreatePipelineRunBootstrap_NoSteps(t *testing.T) {
 
 // ListStalledPipelineRuns.
 
-func TestPipelineRun_ListStalledPipelineRuns_HappyPath(t *testing.T) {
+func TestConform_PipelineRun_ListStalledPipelineRuns_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -581,7 +601,8 @@ func TestPipelineRun_ListStalledPipelineRuns_HappyPath(t *testing.T) {
 	require.True(t, found)
 }
 
-func TestPipelineRun_ListStalledPipelineRuns_ExcludesRecentRuns(t *testing.T) {
+func TestConform_PipelineRun_ListStalledPipelineRuns_ExcludesRecentRuns(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -606,7 +627,8 @@ func TestPipelineRun_ListStalledPipelineRuns_ExcludesRecentRuns(t *testing.T) {
 	}
 }
 
-func TestPipelineRun_ListStalledPipelineRuns_Empty(t *testing.T) {
+func TestConform_PipelineRun_ListStalledPipelineRuns_Empty(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -618,7 +640,8 @@ func TestPipelineRun_ListStalledPipelineRuns_Empty(t *testing.T) {
 
 // CountActivePipelineRunsByVersion.
 
-func TestPipelineRun_CountActivePipelineRunsByVersion_HappyPath(t *testing.T) {
+func TestConform_PipelineRun_CountActivePipelineRunsByVersion_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -642,7 +665,8 @@ func TestPipelineRun_CountActivePipelineRunsByVersion_HappyPath(t *testing.T) {
 	require.Equal(t, 2, count)
 }
 
-func TestPipelineRun_CountActivePipelineRunsByVersion_ExcludesTerminal(t *testing.T) {
+func TestConform_PipelineRun_CountActivePipelineRunsByVersion_ExcludesTerminal(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -672,7 +696,8 @@ func TestPipelineRun_CountActivePipelineRunsByVersion_ExcludesTerminal(t *testin
 	require.Equal(t, 1, count)
 }
 
-func TestPipelineRun_CountActivePipelineRunsByVersion_Zero(t *testing.T) {
+func TestConform_PipelineRun_CountActivePipelineRunsByVersion_Zero(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -684,7 +709,8 @@ func TestPipelineRun_CountActivePipelineRunsByVersion_Zero(t *testing.T) {
 
 // ListActivePipelineVersions.
 
-func TestPipelineRun_ListActivePipelineVersions_HappyPath(t *testing.T) {
+func TestConform_PipelineRun_ListActivePipelineVersions_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -710,7 +736,8 @@ func TestPipelineRun_ListActivePipelineVersions_HappyPath(t *testing.T) {
 		len(versions), 2)
 }
 
-func TestPipelineRun_ListActivePipelineVersions_Empty(t *testing.T) {
+func TestConform_PipelineRun_ListActivePipelineVersions_Empty(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -720,7 +747,8 @@ func TestPipelineRun_ListActivePipelineVersions_Empty(t *testing.T) {
 	require.Empty(t, versions)
 }
 
-func TestPipelineRun_ListActivePipelineVersions_StatusCounts(t *testing.T) {
+func TestConform_PipelineRun_ListActivePipelineVersions_StatusCounts(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -760,7 +788,8 @@ func TestPipelineRun_ListActivePipelineVersions_StatusCounts(t *testing.T) {
 
 // ReplayWebhookDelivery.
 
-func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testing.T) {
+func TestConform_WebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -788,7 +817,8 @@ func TestWebhookDelivery_ReplayWebhookDelivery_HappyPath_EVT145(t *testing.T) {
 	)
 }
 
-func TestWebhookDelivery_ReplayWebhookDelivery_NotFound_EVT146(t *testing.T) {
+func TestConform_WebhookDelivery_ReplayWebhookDelivery_NotFound_EVT146(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -797,7 +827,8 @@ func TestWebhookDelivery_ReplayWebhookDelivery_NotFound_EVT146(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
+func TestConform_WebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -819,7 +850,8 @@ func TestWebhookDelivery_ReplayWebhookDelivery_PreservesJobID(t *testing.T) {
 
 // CountPendingWebhookDeliveries.
 
-func TestWebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
+func TestConform_WebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -842,7 +874,8 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_HappyPath(t *testing.T) {
 		int64(1))
 }
 
-func TestWebhookDelivery_CountPendingWebhookDeliveries_Zero(t *testing.T) {
+func TestConform_WebhookDelivery_CountPendingWebhookDeliveries_Zero(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -852,7 +885,8 @@ func TestWebhookDelivery_CountPendingWebhookDeliveries_Zero(t *testing.T) {
 	require.EqualValues(t, 0, count)
 }
 
-func TestWebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *testing.T) {
+func TestConform_WebhookDelivery_CountPendingWebhookDeliveries_ExcludesDelivered(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

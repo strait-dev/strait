@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -208,37 +207,6 @@ func TestEventTriggerCreateAndLookupUnit(t *testing.T) {
 
 func TestEventTriggerUpdateUnit(t *testing.T) {
 	t.Parallel()
-
-	t.Run("updates status and maps not found", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
-		var args []any
-		db := &mockDBTX{
-			execFn: func(_ context.Context, sql string, gotArgs ...any) (pgconn.CommandTag, error) {
-				require.Contains(t, sql, "UPDATE run_waits")
-				args = append([]any(nil), gotArgs...)
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			},
-		}
-
-		require.NoError(t, New(db).UpdateEventTriggerStatus(context.Background(), "trigger-1", domain.EventTriggerStatusReceived, json.RawMessage(`{"ok":true}`), &now, ""))
-		require.Equal(t, []any{domain.EventTriggerStatusReceived, json.RawMessage(`{"ok":true}`), &now, nil, "trigger-1"}, args)
-
-		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-			return pgconn.NewCommandTag("UPDATE 0"), nil
-		}
-		err := New(db).UpdateEventTriggerStatus(context.Background(), "missing", domain.EventTriggerStatusReceived, nil, nil, "")
-		require.ErrorContains(t, err, "event trigger not found")
-
-		updateErr := errors.New("update failed")
-		db.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
-			return pgconn.CommandTag{}, updateErr
-		}
-		err = New(db).UpdateEventTriggerStatus(context.Background(), "trigger-1", domain.EventTriggerStatusReceived, nil, nil, "")
-		require.ErrorContains(t, err, "update event trigger status")
-		require.ErrorIs(t, err, updateErr)
-	})
 
 	t.Run("updates status from and distinguishes conflicts", func(t *testing.T) {
 		t.Parallel()

@@ -88,6 +88,10 @@ func newRunsTriggerHarness(t *testing.T, opts runsTriggerOptions) *runsTriggerHa
 				JWTSigningKey:       testJWTSigningKey,
 				MaxBulkTriggerItems: 500,
 				MaxRequestBodySize:  opts.maxBodyBytes,
+				// A body of megabytes takes under a second to decode, but under -race on a busy
+				// runner it took longer than the default 30s and the request ended as a 504.
+				// These tests are about the size limits, not the deadline of a request.
+				RequestTimeout: 10 * time.Minute,
 			},
 			Store: ms,
 			Queue: mq,

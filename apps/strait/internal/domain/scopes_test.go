@@ -55,6 +55,7 @@ func TestValidateScopes_AllConstants(t *testing.T) {
 		ScopeAll, ScopeJobsRead, ScopeJobsWrite, ScopeJobsTrigger,
 		ScopeRunsRead, ScopeRunsWrite,
 		ScopePipelinesRead, ScopePipelinesWrite, ScopePipelinesTrigger,
+		ScopeWorkflowsRead, ScopeWorkflowsWrite, ScopeWorkflowsTrigger,
 		ScopeSecretsRead, ScopeSecretsWrite,
 		ScopeWebhooksRead, ScopeWebhooksWrite,
 		ScopeAPIKeysManage, ScopeRBACManage, ScopeStatsRead,

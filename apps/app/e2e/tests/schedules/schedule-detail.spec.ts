@@ -49,7 +49,9 @@ test.describe("Schedule detail page", () => {
 
     await selectTab(page, "Settings");
     await expect(page.getByText("Configuration")).toBeVisible();
-    await expect(page.getByText(api.fakeEndpoint("/success"))).toBeVisible();
+    await expect(
+      page.getByText(api.shownURL(api.fakeEndpoint("/success")))
+    ).toBeVisible();
     await expect(page.getByText("10s")).toBeVisible();
   });
 

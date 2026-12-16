@@ -63,7 +63,7 @@ function dataFromPaginatedOrArray<T>(response: PaginatedResponse<T> | T[]) {
 }
 
 const fetchPipelines = createServerFn({ method: "GET" })
-  .inputValidator(
+  .validator(
     (data: { limit?: number; cursor?: string; search?: string }) => data
   )
   .middleware([authMiddleware])
@@ -81,7 +81,7 @@ const fetchPipelines = createServerFn({ method: "GET" })
   });
 
 const fetchPipeline = createServerFn({ method: "GET" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
     await requireActiveProjectScope(context, "pipelines:read");
@@ -91,7 +91,7 @@ const fetchPipeline = createServerFn({ method: "GET" })
   });
 
 const fetchPipelineSteps = createServerFn({ method: "GET" })
-  .inputValidator((data: { pipelineId: string }) => data)
+  .validator((data: { pipelineId: string }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
@@ -123,7 +123,7 @@ const fetchPipelineSteps = createServerFn({ method: "GET" })
   );
 
 const fetchPipelineRuns = createServerFn({ method: "GET" })
-  .inputValidator(
+  .validator(
     (data: { pipelineId: string; limit?: number; cursor?: string }) => data
   )
   .middleware([authMiddleware])
@@ -141,7 +141,7 @@ const fetchPipelineRuns = createServerFn({ method: "GET" })
   );
 
 const triggerPipelineFn = createServerFn({ method: "POST" })
-  .inputValidator(
+  .validator(
     (data: {
       pipelineId: string;
       payload?: unknown;
@@ -166,7 +166,7 @@ const triggerPipelineFn = createServerFn({ method: "POST" })
   );
 
 const createPipelineFn = createServerFn({ method: "POST" })
-  .inputValidator((data: CreatePipelineInput) => data)
+  .validator((data: CreatePipelineInput) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
     const projectId = await requireActiveProjectScope(
@@ -196,7 +196,7 @@ const createPipelineFn = createServerFn({ method: "POST" })
   });
 
 const updatePipelineFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string; enabled?: boolean }) => data)
+  .validator((data: { id: string; enabled?: boolean }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
     await requireActiveProjectScope(context, "pipelines:write");
@@ -210,7 +210,7 @@ const updatePipelineFn = createServerFn({ method: "POST" })
   });
 
 const deletePipelineFn = createServerFn({ method: "POST" })
-  .inputValidator((data: { id: string }) => data)
+  .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
     await requireActiveProjectScope(context, "pipelines:write");

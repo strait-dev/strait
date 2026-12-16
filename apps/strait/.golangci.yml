@@ -256,10 +256,11 @@ linters:
             - "strait/internal/wake$"
             - "strait/internal/webhook$"
             - "strait/internal/workers/proto/workerv1$"
+            - "strait/internal/workflows$"
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
-              desc: "api may import access, approvals, events, projects, record, runs, schemas and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "api may import access, approvals, events, projects, record, runs, workflows, schemas and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         apikeycache:
@@ -1668,6 +1669,20 @@ linters:
               desc: "workers may import access and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
+        workflowclient:
+          list-mode: lax
+          files:
+            - "**/internal/workflowclient/**"
+            - "!$test"
+          allow:
+            - "strait/internal/crypto$"
+            - "strait/internal/workflowclient$"
+            - "strait/internal/workflowclient/"
+          deny:
+            - pkg: "strait/"
+              desc: "workflowclient may import crypto; see docs/architecture/overview.md"
+            - pkg: "github.com/jackc/pgx"
+              desc: "only internal/store imports the database driver"
         workflows:
           list-mode: lax
           files:
@@ -1782,6 +1797,7 @@ linters:
             - "!**/internal/webhook/**"
             - "!**/internal/worker/**"
             - "!**/internal/workers/**"
+            - "!**/internal/workflowclient/**"
             - "!**/internal/workflows/**"
             - "!$test"
           deny:

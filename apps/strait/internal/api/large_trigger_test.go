@@ -66,8 +66,8 @@ func TestLargeTriggerPayloadBoundaries(t *testing.T) {
 		size, values int
 		status       int
 	}{
-		{"WFL-006 a payload of exactly 256 KB stays in the run", domain.InlineValueLimit, 0, http.StatusCreated},
-		{"WFL-006 one byte over 256 KB is stored apart", domain.InlineValueLimit + 1, 1, http.StatusCreated},
+		{"RUNS-006 a payload of exactly 256 KB stays in the run", domain.InlineValueLimit, 0, http.StatusCreated},
+		{"RUNS-006 one byte over 256 KB is stored apart", domain.InlineValueLimit + 1, 1, http.StatusCreated},
 		{"RUNS-006 a payload of exactly 10 MB is stored apart", domain.MaxValueSize, 1, http.StatusCreated},
 		{"RUNS-006 one byte over 10 MB is refused and makes no run", domain.MaxValueSize + 1, 0, http.StatusRequestEntityTooLarge},
 		{"RUNS-006 a body over every limit is refused unread", domain.MaxValueSize + 4<<20, 0, http.StatusRequestEntityTooLarge},

@@ -33,7 +33,13 @@ const (
 	// UsageLimitSubscriptionsPerSource counts the subscriptions of one event source: every
 	// event of the source starts each of them. It has a built-in value.
 	UsageLimitSubscriptionsPerSource UsageLimitKey = "subscriptions_per_source"
+	// UsageLimitStoredEvents counts the events a project keeps stored. The sweep keeps every event an open
+	// workflow run may still take, so retention alone does not bound them. It has a built-in value.
+	UsageLimitStoredEvents UsageLimitKey = "stored_events"
 )
+
+// DefaultStoredEvents is the built-in limit of the events one project keeps stored.
+const DefaultStoredEvents = 1_000_000
 
 // Value limits.
 const (
@@ -72,13 +78,14 @@ const usageUnlimitedWord = "unlimited"
 var usageResourceKeys = []UsageLimitKey{
 	UsageLimitJobs, UsageLimitEnvironments, UsageLimitMembers, UsageLimitLogDrains,
 	UsageLimitChannels, UsageLimitCronSchedules, UsageLimitWorkers, UsageLimitProjects,
-	UsageLimitEventTriggers, UsageLimitSubscriptionsPerSource,
+	UsageLimitEventTriggers, UsageLimitSubscriptionsPerSource, UsageLimitStoredEvents,
 }
 
 // usageBuiltinLimits apply to a project when neither it nor the instance default sets the
 // key. "unlimited" in config lifts one.
 var usageBuiltinLimits = UsageLimitSet{
 	UsageLimitSubscriptionsPerSource:  {Value: 100},
+	UsageLimitStoredEvents:            {Value: DefaultStoredEvents},
 	UsageLimitWorkers:                 {Value: 1000},
 	UsageLimitWorkersPerKey:           {Value: 100},
 	UsageLimitWorkerMessagesPerSecond: {Value: DefaultWorkerMessagesPerSecond},

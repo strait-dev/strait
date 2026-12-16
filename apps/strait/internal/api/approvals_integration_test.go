@@ -343,7 +343,14 @@ func TestApprovalRoutesAPI(t *testing.T) {
 	t.Run("a key of one environment does not reach them", func(t *testing.T) {
 		env := &domain.Environment{Name: "staging", Slug: "staging"}
 		require.NoError(t, a.admin.CreateEnvironment(t.Context(), testutil.AccessProjectScope(a.project), env))
-		bound := a.key(t, "bound", env.ID, domain.ScopePipelinesRead, domain.ScopeRBACManage)
+		// A bound key cannot even hold the project-wide scope that changes who decides.
+		body, err := json.Marshal(map[string]any{
+			"project_id": a.project, "name": "bound-admin", "environment_id": env.ID, "expires_in_days": 1,
+			"scopes": []string{domain.ScopePipelinesRead, domain.ScopeRBACManage},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, a.internal(http.MethodPost, "/v1/api-keys", a.project, string(body)).Code)
+		bound := a.key(t, "bound", env.ID, domain.ScopePipelinesRead, domain.ScopePipelinesWrite)
 		assert.Equal(t, http.StatusForbidden, a.bearer(http.MethodGet, routes, bound, "").Code)
 		assert.Equal(t, http.StatusForbidden, a.bearer(http.MethodPost, routes, bound, criticalRoute).Code)
 		assert.Equal(t, http.StatusForbidden, a.bearer(http.MethodPut, settings, bound, `{"allow_self_approval":true}`).Code)

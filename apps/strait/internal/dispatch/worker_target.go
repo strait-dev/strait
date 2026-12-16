@@ -19,11 +19,35 @@ type Workers interface {
 	WorkerDispatch(ctx context.Context, run *domain.JobRun, job *domain.Job) (*workertask.Result, error)
 }
 
+// WorkflowWorkers is the worker plane as the workflow engine uses it: it sends one call of a workflow run to a
+// connected worker that serves the workflow in the code version of the run, and returns its answer.
+type WorkflowWorkers interface {
+	WorkflowDispatch(ctx context.Context, call *workertask.WorkflowCall) (*workertask.Result, error)
+}
+
+// CallWorkflowWorker sends call through w. The errors are those of WorkerTarget.Send: ErrNoWorkerAvailable
+// and ErrNoWorkerForJob (no worker serves it now) and ErrCallNotSent cost nothing, ErrWorkerLost and
+// ErrCallRequeued say a worker may have made the call. A task the worker answered comes back without an
+// error, whatever its status: its output holds the outcome of the call.
+func CallWorkflowWorker(ctx context.Context, w WorkflowWorkers, call *workertask.WorkflowCall) (*workertask.Result, error) {
+	task, err := w.WorkflowDispatch(ctx, call)
+	if err != nil {
+		return nil, workerError(err)
+	}
+	if task == nil {
+		task = &workertask.Result{}
+	}
+	return task, nil
+}
+
 var (
-	_ Workers = (*workers.WorkerDispatcher)(nil)
-	_ Workers = (*workers.Sender)(nil)
-	_ Workers = (*workers.LocalFirst)(nil)
-	_ Target  = (*WorkerTarget)(nil)
+	_ WorkflowWorkers = (*workers.WorkerDispatcher)(nil)
+	_ WorkflowWorkers = (*workers.Sender)(nil)
+	_ WorkflowWorkers = (*workers.LocalFirst)(nil)
+	_ Workers         = (*workers.WorkerDispatcher)(nil)
+	_ Workers         = (*workers.Sender)(nil)
+	_ Workers         = (*workers.LocalFirst)(nil)
+	_ Target          = (*WorkerTarget)(nil)
 )
 
 // WorkerTarget calls customer code on a connected worker.

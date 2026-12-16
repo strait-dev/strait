@@ -234,8 +234,15 @@ func TestTriggerRoundTrips(t *testing.T) {
 		steps = strings.Join(h.tracer.steps, "\n")
 	}
 	t.Run("RUNS-292 a trigger with both run quotas counts the project's runs in one statement", func(t *testing.T) {
-		assert.Equal(t, 1, strings.Count(steps, "SELECT unfinished.runs - running.runs, running.runs FROM"), steps)
-		assert.Equal(t, 1, strings.Count(steps, "JOIN run_slots"), steps)
+		const count = "SELECT unfinished.runs - running.runs, running.runs FROM"
+		require.Equal(t, 1, strings.Count(steps, count), steps)
+		// The slots of a project are found through its jobs and its workflows, both in that statement; no other
+		// statement of the trigger reads them.
+		_, rest, _ := strings.Cut(steps, count)
+		statement, _, _ := strings.Cut(count+rest, " | ")
+		statement, _, _ = strings.Cut(statement, "\n")
+		assert.Positive(t, strings.Count(statement, "JOIN run_slots"), statement)
+		assert.Equal(t, strings.Count(statement, "run_slots"), strings.Count(steps, "run_slots"), steps)
 	})
 	t.Run("RUNS-293 a trigger sets its statement and lock timeouts in one statement", func(t *testing.T) {
 		assert.Zero(t, strings.Count(steps, "SET LOCAL"), steps)

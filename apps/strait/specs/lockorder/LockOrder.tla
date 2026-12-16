@@ -33,7 +33,10 @@ CONSTANTS
   \* An event takes the pipeline run of a wait before the wait.
   EventLocksRunFirst,
   \* The end of a pipeline run leaves its timeout timer, which the timer driver takes before the run.
-  EndLeavesTimer
+  EndLeavesTimer,
+  \* The timer batch that starts the child of a workflow invoke takes the project's admission lock before it
+  \* locks the parent, as every trigger does.
+  ChildStartAdmitsFirst
 
 \* Run1 is a parent that waits for its child Run2, and Cnt is the counter row of Run1. The parent
 \* is older than its child, so a statement that moves both takes the parent first.
@@ -46,7 +49,9 @@ Pipe1 == "pipe1"  Pipe2 == "pipe2"
 Step1 == "step1"  Step2 == "step2"
 Wait1 == "wait1"
 Timer1 == "timer1"
-Locks == {Run1, Run2, Att1, Att2, Cnt, Pipe1, Pipe2, Step1, Step2, Wait1, Timer1}
+\* Adm is the admission advisory lock of the project of Run1 (store.ProjectAdmissionLockKey).
+Adm == "adm"
+Locks == {Run1, Run2, Att1, Att2, Cnt, Pipe1, Pipe2, Step1, Step2, Wait1, Timer1, Adm}
 
 Runs == <<Run1, Run2>>
 InOrder == <<Att1, Att2>>
@@ -88,6 +93,14 @@ Plans(a) ==
     [] a = "spawn" ->
          \* CountChildRunsForUpdate: the counter, then the parent the child is counted for.
          {<<Cnt, Run1>>}
+    [] a = "trigger" ->
+         \* A trigger of a child of Run1 (api.insertChildRun under runs.Admission.Guard): the project's admission
+         \* lock, then CountChildRunsForUpdate, the counter and the parent.
+         {<<Adm, Cnt, Run1>>}
+    [] a = "childstart" ->
+         \* The timer batch that starts the child of an invoke of Run1 (workflows.fireWaitTimers): with the guard,
+         \* store.LockChildAdmission first, then LockWorkflowRuns and StartWorkflowChild on the parent.
+         IF ChildStartAdmitsFirst THEN {<<Adm, Run1>>} ELSE {<<Run1, Adm>>}
     [] a = "step" ->
          \* The end of a job run and of its step in Pipe1, in one transaction.
          IF PipelineRowsFirst THEN {<<Pipe1, Run1, Att1, Step1>>} ELSE {<<Run1, Att1, Step1, Pipe1>>}

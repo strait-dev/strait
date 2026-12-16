@@ -176,11 +176,11 @@ var workerMessageRules = map[workerMessageKind]workerMessageRule{
 	workerMessageAck:          workerMessageHandle,
 	workerMessageTokenRefresh: workerMessageHandle,
 	workerMessageDrain:        workerMessageHandle,
+	workerMessageStepSave:     workerMessageHandle,
 	// Part of protocol 1.0, which this gateway does not act on yet. A worker
 	// that sends them is not at fault, so its stream stays open.
 	workerMessageCredits:     workerMessageIgnore,
 	workerMessageToolCatalog: workerMessageIgnore,
-	workerMessageStepSave:    workerMessageIgnore,
 	workerMessageUnknown:     workerMessageRefuse,
 }
 
@@ -277,8 +277,11 @@ func validateTaskResult(tr *workerv1.TaskResult) error {
 	if tr.GetDurationMs() < 0 {
 		return &malformedWorkerMessageError{field: "task_result.duration_ms", reason: "must not be negative"}
 	}
+	// declared and reference are statuses the server gives; judgeResult turns them into failed when a worker names
+	// them, so the run ends at once instead of waiting out its lease for a result that was dropped (PROTO-020).
 	switch tr.GetStatus() {
-	case "", protocol.ResultSuccess, protocol.ResultFailed, workertask.StatusAbandoned, workertask.StatusRefused:
+	case "", protocol.ResultSuccess, protocol.ResultFailed, workertask.StatusAbandoned, workertask.StatusRefused,
+		workertask.StatusDeclared, workertask.StatusReference:
 		return nil
 	default:
 		return &malformedWorkerMessageError{field: "task_result.status", reason: "is not a supported status"}

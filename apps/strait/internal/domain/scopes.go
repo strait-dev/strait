@@ -13,6 +13,9 @@ const (
 	ScopePipelinesRead    = "pipelines:read"
 	ScopePipelinesWrite   = "pipelines:write"
 	ScopePipelinesTrigger = "pipelines:trigger"
+	ScopeWorkflowsRead    = "workflows:read"
+	ScopeWorkflowsWrite   = "workflows:write"
+	ScopeWorkflowsTrigger = "workflows:trigger"
 	ScopeSecretsRead      = "secrets:read"
 	ScopeSecretsWrite     = "secrets:write"
 	ScopeWebhooksRead     = "webhooks:read"
@@ -41,6 +44,9 @@ var ValidScopes = map[string]bool{
 	ScopePipelinesRead:    true,
 	ScopePipelinesWrite:   true,
 	ScopePipelinesTrigger: true,
+	ScopeWorkflowsRead:    true,
+	ScopeWorkflowsWrite:   true,
+	ScopeWorkflowsTrigger: true,
 	ScopeSecretsRead:      true,
 	ScopeSecretsWrite:     true,
 	ScopeWebhooksRead:     true,
@@ -70,6 +76,9 @@ var CLIDefaultScopes = []string{
 	ScopePipelinesRead,
 	ScopePipelinesWrite,
 	ScopePipelinesTrigger,
+	ScopeWorkflowsRead,
+	ScopeWorkflowsWrite,
+	ScopeWorkflowsTrigger,
 	ScopeSecretsRead,
 	ScopeSecretsWrite,
 	ScopeWebhooksRead,

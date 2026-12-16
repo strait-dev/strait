@@ -14,6 +14,15 @@ Use this page when a webhook receiver does not get events or rejects signed payl
 
 ## 1. Test the Receiver URL
 
+For a saved subscription, send the test to its ID so it uses the stored URL and signing secret:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions/$SUBSCRIPTION_ID/test" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+For a URL you have not saved yet:
+
 ```bash
 curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \

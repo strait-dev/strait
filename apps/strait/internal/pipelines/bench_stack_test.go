@@ -16,12 +16,15 @@ import (
 	"strait/internal/queue"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tracelog/pipetrace"
 )
 
 var benchDB struct {
 	once sync.Once
 	db   *testutil.TestDB
 	err  error
+	// watched holds the tests whose pipeline runs are checked already.
+	watched sync.Map
 }
 
 func pipelineTestDB(tb testing.TB) *testutil.TestDB {
@@ -30,6 +33,12 @@ func pipelineTestDB(tb testing.TB) *testutil.TestDB {
 		benchDB.db, benchDB.err = testutil.SetupSharedTestDB(context.Background(), "../../migrations", "pipeline")
 	})
 	require.NoError(tb, benchDB.err)
+	// Every pipeline run a test makes is checked against specs/pipelinerun when the test ends.
+	if t, ok := tb.(*testing.T); ok {
+		if _, seen := benchDB.watched.LoadOrStore(t, true); !seen {
+			pipetrace.Watch(t, benchDB.db.Pool)
+		}
+	}
 	return benchDB.db
 }
 

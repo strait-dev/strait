@@ -216,7 +216,7 @@ function WebhookDetailPage() {
             <>
               <Button
                 disabled={!isHydrated || testWebhook.isPending}
-                onClick={() => testWebhook.mutate(webhook.webhook_url)}
+                onClick={() => testWebhook.mutate(webhook.id)}
                 variant="outline"
               >
                 <HugeiconsIcon

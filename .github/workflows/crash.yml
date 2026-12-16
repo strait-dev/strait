@@ -95,16 +95,19 @@ jobs:
 
       - uses: $/.github/actions/service-images
 
+      # A crash test of workflows or pipelines checks what it recorded across the kills against the models.
+      - uses: $/.github/actions/everystate
+
       - name: Check every crash test is in exactly one shard
         run: apps/strait/scripts/crash-shards.sh check .github/crash-shards.json
 
       # The kill points compile to no-ops without the tag, so their own tests
       # only run here, in the first job of the run. So do the crash tests of the
-      # approvals module, which need a database and no server.
-      - name: Test crashpoint and approvals with the crash tag
+      # approvals and workflows modules, which need a database and no server.
+      - name: Test crashpoint, approvals and workflows with the crash tag
         if: ${{ matrix.job == fromJSON(inputs.jobs)[0] }}
         working-directory: apps/strait
-        run: go test -tags crash -count=1 ./internal/crashpoint/... ./internal/approvals/...
+        run: go test -tags crash -count=1 ./internal/crashpoint/... ./internal/approvals/... ./internal/workflows/...
 
       - name: Run crash shards
         working-directory: apps/strait

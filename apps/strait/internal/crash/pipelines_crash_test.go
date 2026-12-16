@@ -97,6 +97,7 @@ func startTwoWorkers(t *testing.T) (s *Stack, first, second *Process) {
 		{Name: "engine-1", Mode: ModeEngine},
 		{Name: "engine-2", Mode: ModeEngine},
 	}})
+	watchPipelines(t, s)
 	first, second = s.Process("engine-1"), s.Process("engine-2")
 	return s, first, second
 }

@@ -18,7 +18,7 @@ import (
 
 // PIPE-166, PIPE-168: the simulator and the engine are given the same definition and the
 // same end for each step, and must agree on how every step and the run end.
-func TestSimulatorAgreesWithTheEngine_PIPE166_PIPE168(t *testing.T) {
+func TestConform_SimulatorAgreesWithTheEngine_PIPE166_PIPE168(t *testing.T) {
 	onFailure := func(step domain.PipelineStep, policy domain.FailurePolicy) domain.PipelineStep {
 		step.OnFailure = policy
 		return step

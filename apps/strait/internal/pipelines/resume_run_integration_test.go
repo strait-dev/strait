@@ -20,7 +20,7 @@ func (s *timerStack) runState(t *testing.T, runID string) domain.RunStateName {
 	return run.Status
 }
 
-func TestResumePipelineRunIsAtomic(t *testing.T) {
+func TestConform_ResumePipelineRunIsAtomic(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("PIPE-215 a resume that fails leaves the run and its job runs paused", func(t *testing.T) {

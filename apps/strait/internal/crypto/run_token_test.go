@@ -110,3 +110,46 @@ func TestRunTokenSpecialCharactersAndOptionalClaims(t *testing.T) {
 	assert.Equal(t, expires.Unix(), got.ExpiresAt.Unix())
 	require.NotNil(t, got.IssuedAt)
 }
+
+// The workflow claim keeps a call token to the routes of the workflow protocol, so the codec must carry it both
+// ways: from SignRunToken and from a token golang-jwt signed, as workflows.SignCallToken does.
+func TestRunTokenWorkflowClaim(t *testing.T) {
+	t.Parallel()
+	expires := time.Now().Add(time.Hour).Truncate(time.Second)
+
+	t.Run("signed here", func(t *testing.T) {
+		t.Parallel()
+		for _, workflow := range []bool{false, true} {
+			token, err := crypto.SignRunToken(runTokenTestKey, crypto.RunTokenClaims{
+				Subject: "run-1", Claim: 1, Workflow: workflow,
+			}, expires)
+			require.NoError(t, err)
+			got, err := crypto.ParseRunToken(runTokenTestKey, token, time.Now)
+			require.NoError(t, err)
+			assert.Equal(t, workflow, got.Workflow)
+		}
+	})
+
+	sign := func(t *testing.T, wf any) string {
+		t.Helper()
+		token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+			"iss": domain.RunTokenIssuer, "sub": "run-1", "exp": expires.Unix(), "claim": 1, "pid": "project-1", "wf": wf,
+		}).SignedString([]byte(runTokenTestKey))
+		require.NoError(t, err)
+		return token
+	}
+
+	t.Run("signed by golang-jwt", func(t *testing.T) {
+		t.Parallel()
+		got, err := crypto.ParseRunToken(runTokenTestKey, sign(t, true), time.Now)
+		require.NoError(t, err)
+		assert.True(t, got.Workflow)
+		assert.Equal(t, "run-1", got.Subject)
+	})
+
+	t.Run("not a boolean", func(t *testing.T) {
+		t.Parallel()
+		_, err := crypto.ParseRunToken(runTokenTestKey, sign(t, "true"), time.Now)
+		require.ErrorIs(t, err, jwt.ErrTokenMalformed)
+	})
+}

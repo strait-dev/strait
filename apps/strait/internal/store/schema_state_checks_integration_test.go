@@ -38,6 +38,9 @@ var schemaStateColumns = map[string][]string{
 	"run_waits.status":             stateNames(domain.EventTriggerStatuses()),
 	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
 	"workers.status":               stateNames(domain.WorkerStatuses()),
+	"workflow_run_steps.state":     stateNames(domain.StepStates()),
+	// Only the statements of internal/store/workflow_wait*.go name these (specs/workflowwait).
+	"workflow_run_waits.state": {"canceled", "expired", "open", "resolved"},
 }
 
 // schemaUncheckedStateColumns are the state columns of tables a later phase

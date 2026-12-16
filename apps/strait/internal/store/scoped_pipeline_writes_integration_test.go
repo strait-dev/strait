@@ -18,7 +18,8 @@ import (
 // The writes a request makes to pipeline runs, their step runs and the job runs under them, and the
 // bulk cancels by filter, hold the project of the caller. A write for another project changes
 // nothing and finds nothing, whichever id it names.
-func TestScopedPipelineWritesHoldTheProject(t *testing.T) {
+func TestConform_ScopedPipelineWritesHoldTheProject(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

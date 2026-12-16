@@ -274,8 +274,13 @@ var purgeSteps = []purgeStep{
 	// With its drains gone the relay appends nothing more.
 	purgeOwned("log_drain_feed"),
 	purgeOwned("run_waits"),
+	purgeOwned("workflow_run_waits"),
+	purgeOwned("workflow_run_pauses"),
+	purgeOwned("workflow_cleanups"),
 	purgeRows("event_subscriptions", purgeOfSources),
 	purgeOwned("events"),
+	// After events, whose deletes write to it.
+	purgeOwned("project_event_counts"),
 	purgeOwned("event_sources"),
 
 	purgeOwned("timers"),
@@ -290,6 +295,11 @@ var purgeSteps = []purgeStep{
 	purgeOwned("approval_settings"),
 	purgeRuns,
 	purgeBigValues,
+	// A workflow run names its version by id only, so the versions go once the runs are gone.
+	purgeOwned("workflow_run_steps"),
+	purgeOwned("workflow_versions"),
+	purgeOwned("workflows"),
+	purgeOwned("workflow_endpoints"),
 
 	purgeRows("pipeline_step_decisions", purgeOfPipelineRun),
 	purgeRows("compensation_runs", purgeOfPipelineRun),

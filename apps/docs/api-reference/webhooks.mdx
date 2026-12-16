@@ -28,6 +28,15 @@ Expected result: a subscription and one-time `signing_secret`.
 
 ## Test a Receiver
 
+To test a saved subscription, send the test to its ID. Strait posts the test payload to the subscription's stored URL, signed with its signing secret. The API shows a stored URL as scheme and host only, so this is the way to reach the full address:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions/$SUBSCRIPTION_ID/test" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+To test a URL before you save it, send the URL and, if you want a signature, the secret:
+
 ```bash
 curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
@@ -43,6 +52,7 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
 | Operation | Method and path |
 |---|---|
 | Test webhook URL | `POST /v1/webhooks/test` |
+| Test saved subscription | `POST /v1/webhooks/subscriptions/{id}/test` |
 | List subscriptions | `GET /v1/webhooks/subscriptions` |
 | Create subscription | `POST /v1/webhooks/subscriptions` |
 | Delete subscription | `DELETE /v1/webhooks/subscriptions/{id}` |
@@ -61,7 +71,9 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
 | `400` | URL, event type, or body is invalid. |
 | `401` | API key missing or invalid. |
 | `403` | API key lacks webhook permissions. |
+| `404` | Subscription not found in the key's project. |
 | `409` | Duplicate subscription or state conflict. |
+| `429` | Too many test sends; wait a minute and try again. |
 
 ## Next
 

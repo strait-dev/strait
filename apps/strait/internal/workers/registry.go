@@ -31,7 +31,11 @@ type ConnectedWorker struct {
 	ProtocolVersion string
 	Queues          []string
 	// JobSlugs are the jobs the worker said it runs. With none it takes every job of its queues.
-	JobSlugs       []string
+	JobSlugs []string
+	// CodeVersion is the build the worker runs, and Workflows the slugs of it that it may be called
+	// for: those its registration listed and Strait accepted. Neither changes after Register.
+	CodeVersion    string
+	Workflows      map[string]struct{}
 	SlotsTotal     int32
 	SlotsAvailable int32
 	Status         string                         // active | draining
@@ -438,12 +442,17 @@ func (x *readyWorkers) empty() bool { return x.top == 0 }
 // the job down. Workers with equally many free slots come back in no fixed order, which spreads
 // the load.
 func (x *readyWorkers) leastLoaded(environmentID, jobSlug string) (best *ConnectedWorker, jobRefused bool) {
+	return x.leastLoadedFor(environmentID, Route{JobSlug: jobSlug})
+}
+
+// leastLoadedFor is leastLoaded for the job or the workflow of route.
+func (x *readyWorkers) leastLoadedFor(environmentID string, route Route) (best *ConnectedWorker, jobRefused bool) {
 	for free := x.top; free > 0; free-- {
 		for w := range x.byFree[free] {
 			if w.EnvironmentID != "" && w.EnvironmentID != environmentID {
 				continue
 			}
-			if runsJob(w.JobSlugs, jobSlug) {
+			if route.takesStream(w) {
 				return w, false
 			}
 			jobRefused = true
@@ -650,14 +659,24 @@ func (r *ConnectionRegistry) recordHeartbeat(projectID, workerID string, at time
 // when no worker has a free slot, and ErrNoWorkerForJob when those that have one do
 // not take the job.
 func (r *ConnectionRegistry) reserveStream(projectID, queue, environmentID, jobSlug string) (reservedStream, error) {
+	return r.reserveRoute(Route{
+		ProjectID: projectID, EnvironmentID: environmentID, Queue: queue,
+		JobSlug: jobSlug,
+	})
+}
+
+// reserveRoute is reserveStream for the job or the workflow of route. A workflow call is reserved only on a
+// worker that serves the workflow in the code version of the run; ErrNoWorkerForJob says the queue has room
+// on workers that do not.
+func (r *ConnectionRegistry) reserveRoute(route Route) (reservedStream, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	index := r.ready[projectQueue{projectID: projectID, queue: queue}]
+	index := r.ready[projectQueue{projectID: route.ProjectID, queue: route.Queue}]
 	if index == nil {
 		return reservedStream{}, ErrNoWorkerForQueue
 	}
-	best, jobRefused := index.leastLoaded(environmentID, jobSlug)
+	best, jobRefused := index.leastLoadedFor(route.EnvironmentID, route)
 	if best == nil {
 		if jobRefused {
 			return reservedStream{}, ErrNoWorkerForJob

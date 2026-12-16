@@ -85,6 +85,16 @@ func TestOpenEnvironmentValuesUnit(t *testing.T) {
 		assert.Nil(t, values)
 	})
 
+	t.Run("PROJ-060 no values open to an empty list, which callers index by their own empty list", func(t *testing.T) {
+		t.Parallel()
+		values, failed, err := New(&mockDBTX{}).openEnvironmentValues(context.Background(), "project-1", nil, nil)
+
+		require.NoError(t, err)
+		assert.Equal(t, -1, failed)
+		assert.NotNil(t, values)
+		assert.Empty(t, values)
+	})
+
 	t.Run("PROJ-032 nothing opens without a sealer", func(t *testing.T) {
 		t.Parallel()
 		values, _, err := New(&mockDBTX{}).openEnvironmentValues(context.Background(), "project-1", environments, sealed)

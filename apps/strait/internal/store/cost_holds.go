@@ -14,7 +14,8 @@ import (
 // ErrCostHoldNotFound means the scope has no open hold for the run.
 var ErrCostHoldNotFound = errors.New("cost hold not found")
 
-const costHoldColumns = `h.run_id::text, h.project_id::text, h.job_id::text, h.budget_ids::text[], h.reason, h.held_at,
+const costHoldColumns = `h.run_id::text, h.project_id::text, COALESCE(h.job_id::text, ''), COALESCE(h.workflow_id::text, ''),
+	h.budget_ids::text[], h.reason, h.held_at,
 	h.approved_budget_ids::text[], COALESCE(u.state, ''), COALESCE(u.ready_generation, 0)`
 
 // run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
@@ -22,7 +23,7 @@ const costHoldFrom = ` FROM cost_holds h LEFT JOIN runs u ON u.id = h.run_id `
 
 func scanCostHold(row pgx.Row) (domain.CostHold, error) {
 	var h domain.CostHold
-	err := row.Scan(&h.RunID, &h.ProjectID, &h.JobID, &h.BudgetIDs, &h.Reason, &h.HeldAt, &h.ApprovedBudgetIDs,
+	err := row.Scan(&h.RunID, &h.ProjectID, &h.JobID, &h.WorkflowID, &h.BudgetIDs, &h.Reason, &h.HeldAt, &h.ApprovedBudgetIDs,
 		&h.RunState, &h.RunGeneration)
 	return h, err
 }
@@ -57,14 +58,14 @@ func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold dom
 	}
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	_, err = q.db.Exec(ctx, `
-		INSERT INTO cost_holds AS h (run_id, project_id, environment_id, job_id, budget_ids, reason)
-		VALUES ($2, $1, (SELECT u.environment_id FROM runs u WHERE u.id = $2 AND u.project_id = $1), $3,
-		        $4::text[]::uuid[], $5)
+		INSERT INTO cost_holds AS h (run_id, project_id, environment_id, job_id, workflow_id, budget_ids, reason)
+		VALUES ($2, $1, (SELECT u.environment_id FROM runs u WHERE u.id = $2 AND u.project_id = $1),
+		        NULLIF($3, '')::uuid, NULLIF($6, '')::uuid, $4::text[]::uuid[], $5)
 		ON CONFLICT (run_id) DO UPDATE
 		SET budget_ids = EXCLUDED.budget_ids, reason = EXCLUDED.reason, held_at = now(),
 		    released_at = NULL, released_by = NULL
 		WHERE h.project_id = EXCLUDED.project_id`,
-		projectID, hold.RunID, hold.JobID, hold.BudgetIDs, hold.Reason)
+		projectID, hold.RunID, hold.JobID, hold.BudgetIDs, hold.Reason, hold.WorkflowID)
 	if err != nil {
 		return fmt.Errorf("open cost hold: %w", err)
 	}

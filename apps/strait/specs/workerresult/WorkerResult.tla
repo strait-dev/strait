@@ -120,6 +120,16 @@ EndRun ==
     /\ Leave(claim)
     /\ UNCHANGED <<attempt, claim, taskAttempt, waits, workerVars, wire, movers, history, kills>>
 
+\* The disconnect sweep of a lost worker, on the last attempt, after a call that
+\* saved nothing: it fails the task and leaves the run running, as it leaves a
+\* job run on its last attempt. The reaper ends the run later (EndRun). An answer
+\* that comes in between finds its task given up under a running run and is
+\* not recorded; the worker reports it again once the run has ended.
+GiveUpLast ==
+    /\ run = "running" /\ attempt = MaxAttempts /\ task[claim] = "open"
+    /\ task' = [task EXCEPT ![claim] = "given_up"]
+    /\ UNCHANGED <<runVars, taskAttempt, waits, workerVars, wire, movers, history, kills>>
+
 \* The cancel of an open task that the end of its run left behind.
 CloseTask(c) ==
     /\ task[c] = "open" /\ (run # "running" \/ claim # c)
@@ -248,7 +258,7 @@ KillGateway(g) ==
 
 -------------------------------------------------------------------------------
 Next ==
-    \/ ClaimRun \/ Requeue \/ EndRun \/ Break \/ KillEngine
+    \/ ClaimRun \/ Requeue \/ EndRun \/ GiveUpLast \/ Break \/ KillEngine
     \/ \E c \in Claims : CloseTask(c) \/ StopWaiting(c) \/ Finish(c) \/ SweepTask(c)
     \/ \E g \in Gateways : Connect(g) \/ KillGateway(g) \/ \E c \in Claims : Record(g, c)
     \/ \E m \in movers : Read(m) \/ Move(m) \/ Refused(m)

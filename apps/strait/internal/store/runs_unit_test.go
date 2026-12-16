@@ -289,13 +289,14 @@ func TestRunStatusAndTokenStateFallbacksUnit(t *testing.T) {
 					*mustBe[*int](dest[1]) = 4
 					*mustBe[*int64](dest[2]) = 7
 					*mustBe[*string](dest[3]) = "project-1"
+					*mustBe[*domain.RunKind](dest[4]) = domain.RunKindWorkflow
 					return nil
 				}}
 			},
 		}
 		got, err := New(db).GetRunTokenState(context.Background(), "run-1")
 		require.NoError(t, err)
-		require.Equal(t, RunTokenState{State: domain.RunStateWaiting, Attempt: 4, ClaimGeneration: 7, ProjectID: "project-1"}, got)
+		require.Equal(t, RunTokenState{State: domain.RunStateWaiting, Attempt: 4, ClaimGeneration: 7, ProjectID: "project-1", Kind: domain.RunKindWorkflow}, got)
 	})
 
 	t.Run("token state maps and wraps errors", func(t *testing.T) {

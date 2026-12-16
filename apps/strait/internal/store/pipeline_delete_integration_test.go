@@ -15,7 +15,8 @@ import (
 	"strait/internal/testutil"
 )
 
-func TestDeletePipeline_DeletesTerminalRuns_PIPE027(t *testing.T) {
+func TestConform_DeletePipeline_DeletesTerminalRuns_PIPE027(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -59,7 +60,8 @@ func TestDeletePipeline_DeletesTerminalRuns_PIPE027(t *testing.T) {
 	require.Nil(t, gotTrigger)
 }
 
-func TestDeletePipeline_RejectsActiveRuns(t *testing.T) {
+func TestConform_DeletePipeline_RejectsActiveRuns(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)

@@ -31,10 +31,12 @@ test.describe("Webhook delivery dashboard", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(webhookUrl).first()
+      page.getByText(api.shownURL(webhookUrl)).first()
     );
 
-    await expect(page.getByText(webhookUrl).first()).toBeVisible();
+    await expect(
+      page.getByText(api.shownURL(webhookUrl)).first()
+    ).toBeVisible();
     await expect(page.getByRole("tab", { name: "Deliveries" })).toBeVisible();
     await selectTab(page, "Settings");
     await expect(page.getByText("Subscribed events")).toBeVisible();
@@ -75,14 +77,16 @@ test.describe("Webhook delivery dashboard", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(webhookUrl).first()
+      page.getByText(api.shownURL(webhookUrl)).first()
     );
     await selectTab(page, "Deliveries");
     await expect(
       page.getByRole("tabpanel", { name: "Deliveries" }).getByRole("table")
     ).toBeVisible();
 
-    await expect(page.getByText(webhookUrl).first()).toBeVisible();
+    await expect(
+      page.getByText(api.shownURL(webhookUrl)).first()
+    ).toBeVisible();
     // Every pipeline that completes in the shared project also fans out to this
     // subscription, so more than one failed delivery row can be listed.
     await expect(
@@ -96,7 +100,7 @@ test.describe("Webhook delivery dashboard", () => {
     const webhookUrl =
       process.env.E2E_WEBHOOK_FAILURE_URL ??
       api.fakeEndpoint("/status/400?name=webhook-real-dispatch");
-    const redactedWebhookUrl = new URL(webhookUrl).origin;
+    const redactedWebhookUrl = api.shownURL(webhookUrl);
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
       event_types: ["pipeline.completed"],
@@ -129,13 +133,15 @@ test.describe("Webhook delivery dashboard", () => {
     await gotoAndExpect(
       page,
       `/app/webhooks/${webhook.id}`,
-      page.getByText(webhookUrl).first()
+      page.getByText(api.shownURL(webhookUrl)).first()
     );
     await selectTab(page, "Deliveries");
     await expect(
       page.getByRole("tabpanel", { name: "Deliveries" }).getByRole("table")
     ).toBeVisible();
-    await expect(page.getByText(webhookUrl).first()).toBeVisible();
+    await expect(
+      page.getByText(api.shownURL(webhookUrl)).first()
+    ).toBeVisible();
     // Every pipeline that completes in the shared project also fans out to this
     // subscription, so more than one failed delivery row can be listed.
     await expect(

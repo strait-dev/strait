@@ -32,6 +32,7 @@ import (
 	"strait/internal/deadletter"
 	"strait/internal/debug"
 	"strait/internal/domain"
+	"strait/internal/eventfilter"
 	"strait/internal/events"
 	"strait/internal/health"
 	"strait/internal/httputil"
@@ -46,6 +47,7 @@ import (
 	"strait/internal/ratelimit"
 	"strait/internal/record"
 	"strait/internal/redisadapter"
+	"strait/internal/runs"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -54,6 +56,7 @@ import (
 	"strait/internal/webhook"
 	"strait/internal/worker"
 	"strait/internal/workers"
+	"strait/internal/workflows"
 )
 
 const (
@@ -641,6 +644,8 @@ type apiServerDeps struct {
 	redisClient        *redis.Client
 	encryptor          api.Encryptor
 	approvals          api.ApprovalService
+	workflows          *workflows.Service
+	workflowReplays    api.WorkflowReplayer
 	analyticsStore     api.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	usage              *usageRuntime
@@ -738,11 +743,14 @@ func startAPIServer(deps apiServerDeps) {
 		BudgetService:        budgetServiceFor(cfg, queries),
 		AnomalyService:       nilSafeAnomalyService(anomalyService),
 		Approvals:            deps.approvals,
+		Workflows:            deps.workflows,
 		CHExporter:           deps.clickHouseExporter,
 		Version:              version,
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
 	})
+	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(newWorkflowSaver(queries), cfg.JWTSigningKey))
+	srv.SetWorkflowReplays(deps.workflowReplays)
 	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{
@@ -937,6 +945,7 @@ func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries
 		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		workers.WithVersion(version),
 		workers.WithSecretDecryptor(decryptor),
+		workers.WithStepSaver(newWorkflowSaver(queries)),
 	}
 	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
 		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
@@ -1094,6 +1103,7 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
+	setWorkflowEngine(exec, cfg, deps.dispatch.queries, workflowWorkersOf(execCfg.WorkerDispatcher))
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}
@@ -1173,11 +1183,15 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	}
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
-		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers).
+		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers,
+			workflows.NewWaitTimers(deps.timer.queries, eventfilter.Eval, slog.Default()).
+				AdmitChildren(runs.Admission{Store: deps.timer.queries}.AdmitChild(runs.TxProjectQuotas)),
+			workflows.NewChildCancels(deps.timer.queries, slog.Default())).
 			OnWaitEnded(func(ctx context.Context, trigger *domain.EventTrigger) {
 				api.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
 			})),
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
+		scheduler.WithWorkflowLeases(workflows.NewLeaseSweep(queries)),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
 			PipelineCallback: deps.timer.stepCallback,
@@ -1191,6 +1205,40 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	slog.Info("shutting down scheduler")
 	sched.Stop() //nolint:contextcheck // shutdown runs after ctx is cancelled
 	return nil
+}
+
+// newWorkflowSaver builds the saver of workflow steps, which evaluates the filters of event waits as the timers
+// of waits and the delivery of events do.
+func newWorkflowSaver(queries *store.Queries) *workflows.Saver {
+	saver := workflows.NewSaver(queries)
+	saver.SetEventFilter(eventfilter.Eval)
+	return saver
+}
+
+// newWorkflows builds the code-first workflows service on queries, and the replays of their dead letters. An
+// endpoint address passes the outbound guard of the deployment at registration, as at every call, and must be https
+// when ENDPOINT_REQUIRE_TLS is on. A new run, from a
+// trigger or a replay, is counted once on the usage meter and gets its ready event in the transaction that creates
+// it (runs).
+func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.PgQueQueue) (*workflows.Service, api.WorkflowReplayer, error) {
+	created := func(ctx context.Context, tx store.DBTX, run *domain.WorkflowRun) error {
+		return runQueue.WorkflowRunCreatedInTx(ctx, tx, queue.WorkflowRunReady{
+			RunID: run.ID, ProjectID: run.ProjectID, Priority: run.Priority, Mode: run.DispatchMode,
+		})
+	}
+	service, err := workflows.New(workflows.Config{
+		Store:      queries,
+		CheckURL:   httputil.AllowPrivate(cfg.AllowPrivateEndpoints).WithRequireTLS(cfg.EndpointRequireTLS).Validate,
+		RunCreated: created,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("workflows: %w", err)
+	}
+	replays, err := workflows.NewReplays(queries, store.WorkflowReplayRunCreator(created))
+	if err != nil {
+		return nil, nil, fmt.Errorf("workflow replays: %w", err)
+	}
+	return service, replays, nil
 }
 
 // newApprovals builds the approvals module on queries. An answer and an expiry move the
@@ -1662,15 +1710,23 @@ type budgetAdmission struct {
 }
 
 func (b budgetAdmission) AdmitRun(ctx context.Context, job *domain.Job, run *domain.JobRun) (func(), error) {
-	if job == nil || run == nil || run.NoCostBudget {
+	if run == nil || run.NoCostBudget {
 		// A claim that found no budget of the run's project, organization or job left nothing to
 		// read or reserve.
 		return nil, nil //nolint:nilnil // nothing was reserved, so there is nothing to release
 	}
-	err := b.budgets.Admit(ctx, usage.RunClaim{
-		ProjectID: job.ProjectID, JobID: job.ID, RunID: run.ID,
-		Generation: run.ClaimGeneration, State: run.Status,
-	})
+	claim := usage.RunClaim{RunID: run.ID, Generation: run.ClaimGeneration, State: run.Status}
+	switch {
+	case run.Kind == domain.RunKindWorkflow:
+		// One call of a workflow run, whose definition is its workflow: it has no job, so its project and
+		// budget scope come from the run, and it has no job budget.
+		claim.ProjectID, claim.WorkflowID = run.ProjectID, run.JobID
+	case job != nil:
+		claim.ProjectID, claim.JobID = job.ProjectID, job.ID
+	default:
+		return nil, nil //nolint:nilnil // a job run with no job has no budget to read, so nothing was reserved
+	}
+	err := b.budgets.Admit(ctx, claim)
 	switch {
 	case errors.Is(err, usage.ErrBudgetHeld):
 		return nil, fmt.Errorf("%w: %w", worker.ErrRunHeld, err)

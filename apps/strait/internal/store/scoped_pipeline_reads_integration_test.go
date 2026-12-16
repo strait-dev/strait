@@ -16,7 +16,8 @@ import (
 
 // The reads a request makes of a pipeline's steps, versions and step runs hold the project of the
 // caller. A pipeline, version or pipeline run of another project lists nothing and finds nothing.
-func TestScopedPipelineReadsHoldTheProject(t *testing.T) {
+func TestConform_ScopedPipelineReadsHoldTheProject(t *testing.T) {
+	watchPipelines(t)
 	ctx := context.Background()
 	mustClean(t, ctx)
 	q := mustStore(t)

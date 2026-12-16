@@ -147,11 +147,16 @@ type workerService struct {
 	// its stream's receive loop. With a nil channel every result is stored by the
 	// loop itself.
 	resultWrites chan struct{}
+	// stepSaveWrites holds a token for each step save of this node being written. With a nil channel the
+	// saves of a stream are bounded only by maxStreamStepSaves.
+	stepSaveWrites chan struct{}
 	// delivery sends the workers of this process the tasks other processes addressed to it. It is
 	// nil in a process that dispatches to its workers itself.
 	delivery *delivery
 	// notifyEngine wakes the engine of another process. Without it engines poll.
 	notifyEngine func(channel string)
+	// stepSaver saves the steps of workflow calls. Without it a step save is answered as unavailable.
+	stepSaver StepSaver
 	// streams counts the open streams of this process. A nil streamCount admits every stream.
 	streams *streamCount
 }
@@ -319,7 +324,7 @@ func workerStreamGoroutineCount(revokeKeySub *pubsub.Subscription, hasExpiry boo
 	return goroutineCount
 }
 
-//nolint:gocognit // Stream guard and message handling of the durability path stay together.
+//nolint:gocognit,maintidx // Stream guard and message handling of the durability path stay together.
 func (s *workerService) startWorkerRecvLoop(
 	ctx context.Context,
 	gate *streamHandlerGate,
@@ -331,6 +336,7 @@ func (s *workerService) startWorkerRecvLoop(
 	guard *workerStreamGuard,
 ) {
 	var results storingResults
+	saves := newStreamSaves()
 	goStreamLoop(loops, loopReceive, reportStreamEnd(streamErr), func() {
 		defer gate.markRecvDone()
 		for {
@@ -352,6 +358,9 @@ func (s *workerService) startWorkerRecvLoop(
 			readRunID(msg)
 			// What a worker sends for one run is handled in the order it was sent.
 			results.wait(runIDOf(msg))
+			if s.beside(ctx, gate, loops, saves, streamErr, workerID, projectID, msg) {
+				continue
+			}
 			if !gate.enter() {
 				return
 			}
@@ -364,11 +373,18 @@ func (s *workerService) startWorkerRecvLoop(
 				goStreamLoop(loops, loopResult, reportStreamEnd(streamErr), func() {
 					defer s.endResultWrite()
 					defer stored()
+					// The result is parked until the last save of its run ends: a worker sends no outcome
+					// while a save is in flight, and one that does must not overtake it.
+					saves.wait(runIDOf(msg))
 					if !handleNext() {
 						reportStreamEnd(streamErr)(errTaskResultNotStored)
 					}
 				})
 				continue
+			}
+			if msg.GetTaskResult() != nil {
+				// No result write is free: the loop holds the result itself, as it stores it below.
+				saves.wait(runIDOf(msg))
 			}
 			if !handleNext() {
 				streamErr <- errTaskResultNotStored
@@ -506,6 +522,9 @@ func (s *workerService) handleWorkerMessage(ctx context.Context, workerID, proje
 		return s.handleLogLine(ctx, workerID, projectID, p.LogLine)
 	case *workerv1.WorkerMessage_Ack:
 		return s.handleAck(ctx, workerID, projectID, p.Ack)
+	case *workerv1.WorkerMessage_StepSave:
+		s.handleStepSave(ctx, workerID, projectID, p.StepSave)
+		return nil
 	case *workerv1.WorkerMessage_Registration, *workerv1.WorkerMessage_TokenRefresh:
 		// The guard of the receive loop drops a second registration and hands a
 		// token refresh to the goroutine that owns the token. The loop takes a
