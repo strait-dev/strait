@@ -121,7 +121,7 @@ func TestRunTokenWorkflowClaim(t *testing.T) {
 		t.Parallel()
 		for _, workflow := range []bool{false, true} {
 			token, err := crypto.SignRunToken(runTokenTestKey, crypto.RunTokenClaims{
-				RegisteredClaims: jwt.RegisteredClaims{Subject: "run-1"}, Claim: 1, Workflow: workflow,
+				Subject: "run-1", Claim: 1, Workflow: workflow,
 			}, expires)
 			require.NoError(t, err)
 			got, err := crypto.ParseRunToken(runTokenTestKey, token, time.Now)

@@ -80,7 +80,7 @@ func SignRunToken(key string, claims RunTokenClaims, expiresAt time.Time) (strin
 	return signed, nil
 }
 
-//nolint:gocognit // one branch per JWT claim keeps the wire format explicit
+//nolint:gocognit,maintidx // one branch per JWT claim keeps the wire format explicit
 func appendRunTokenPayload(dst []byte, claims RunTokenClaims, issuedAt, expiresAt time.Time) []byte {
 	dst = append(dst, '{')
 	first := true
