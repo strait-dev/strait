@@ -112,8 +112,108 @@ Use idempotent handlers when possible. A run may be attempted more than once aft
 
 Each task carries `timeout_secs`, the time Strait waits for that attempt: the run's own timeout, which the trigger's `timeout_secs` or a pipeline step set, or else the job's, cut short when the run timeout ends sooner. A worker that is still running after it receives a cancel.
 
+## Run Code-first Workflows
+
+A worker can also run [code-first workflows](/concepts/durable-workflows): one function that Strait calls, saves step by step, and calls again after a wait, a crash or a deploy. The worker does not need an HTTP endpoint or a signing secret. The stream carries the calls, and TLS with the API key authenticates it.
+
+<Note>
+No published Strait SDK runs code-first workflows on a worker yet. The messages below are the [Workflow Protocol](/reference/workflow-protocol) on the worker stream, as `apps/strait/proto/worker/v1/worker.proto` defines them. The reference client, `apps/strait/internal/workflowclient`, serves calls over HTTP today. It has no worker stream transport yet, so the Go code on this page shows the shape of a workflow function and is not a package you can import.
+</Note>
+
+### Register Workflows
+
+A worker registers its workflows in the registration message it sends when it connects. It does not call `POST /v1/workflows/register`.
+
+```json
+{
+  "registration": {
+    "protocol_version": "1.0",
+    "code_version": "9f2c1ab",
+    "queues": ["billing"],
+    "workflows": [
+      {
+        "slug": "send-invoice",
+        "name": "Send invoice",
+        "timeout_ms": 900000,
+        "budget_ms": 300000,
+        "version_gone_policy": "hold"
+      }
+    ]
+  }
+}
+```
+
+`code_version` names this build, such as a git hash or an image tag, and is required when `workflows` is set. It holds at most 128 characters. Registering the same version again with another definition is refused. The API key of the stream needs `workflows:write`.
+
+The `Connected` answer has one entry for each workflow, in the order you sent them. `status` is `created` or `unchanged`, `current` says whether new runs start on this version, and `error` is set when a workflow was refused. A workflow with an error gets no calls. A gateway that does not run workflows answers with no entries, and the worker then gets no workflow call.
+
+Strait sends a call only to a worker that lists the workflow and the code version the run is pinned to. Keep the old version connected until its open runs end, or set `version_gone_policy`. See [Workflow Versions](/concepts/workflow-versions#a-version-that-is-gone).
+
+### Write the Workflow
+
+A call arrives as a `TaskAssignment` with the kind `RUN_KIND_WORKFLOW` and a `workflow_call`. It holds the input, the journal of steps saved so far, and the budget. The function below uses the step calls of the reference client.
+
+```go
+func sendInvoice(c *workflowclient.Context, input jsontext.Value) (any, error) {
+	// A saved step. After a crash or a wait, the saved result returns and the function does not run again.
+	invoice, err := c.Run("create-invoice", func(ctx context.Context, step workflowclient.StepInfo) (any, error) {
+		// step.Key is the same in every try: pass it to the system you call as an idempotency key.
+		return billing.Create(ctx, input, step.Key)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// A wait. It is saved when it opens, and the run uses no compute until it resolves.
+	if err := c.Sleep("grace-period", 24*time.Hour); err != nil {
+		return nil, err
+	}
+
+	payload, timedOut, err := c.WaitForEvent("payment", "invoice.paid", nil, 72*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	if timedOut {
+		return map[string]any{"status": "unpaid"}, nil
+	}
+	return map[string]any{"status": "paid", "invoice": invoice, "payment": payload}, nil
+}
+```
+
+The other steps are `SleepUntil`, `Invoke` (a child job or workflow), `All`, `Race`, `Select`, `Defer` for cleanups, and `Patched` for code changes. A step name and the order of steps in a branch must stay the same for a run that is under way. See [Workflow Waits](/concepts/workflow-waits).
+
+### Save Steps and End the Call
+
+Each step that ends goes to Strait as a `StepSave` on the stream, and the worker goes on only when it has the `StepSaveReply`.
+
+- `save_id` names the save. A save sent again keeps its `save_id` and its bytes.
+- `assignment_id` and `claim_generation` tie the save to the call. A save from a call that lost the run is refused with `claim_lost`.
+- The first save of a call carries `met`, the number of journal rows the code reached. A mismatch ends the call with `code_changed`.
+- A step that waits is saved when it opens, in the state `waiting`. Strait resolves it and returns it in `resolved` of a later reply.
+- When `pause` is true in a reply, start no new step, save what is under way, and end the call.
+
+The call ends with a `TaskResult` that has a `workflow_outcome`:
+
+| Outcome | Meaning |
+| :--- | :--- |
+| `completed` | The function returned. The result is the output of the run. |
+| `failed` | The function threw. `step` names the failed step when its error left the function. |
+| `waiting` | Every branch waits. `blocked` lists the step keys. |
+| `continue` | The budget ran out or a pause was asked for. Strait calls again. |
+| `code_changed` | The code no longer matches the journal. The run goes to the dead letter queue. |
+| `version_gone` | This worker does not run the version of the run. `code_version` names the one it runs. |
+| `stopped` | The call lost the run or its saves failed until the timeout. |
+
+[Workflow Protocol](/reference/workflow-protocol) has the step types, the save answers and the error codes.
+
+### Limits on a Worker
+
+A worker call starts with a budget of 5 minutes and a timeout of 15 minutes, against 20 and 60 seconds over HTTP. The worker starts no new step after the budget, lets running steps finish and save, and answers `continue`. A result above the inline limit of the call, 32 KiB to start and 256 KiB at most, is uploaded with `POST /sdk/v1/runs/{runID}/values` and saved as a reference. A sleep or wait is at most 30 days, a run has at most 1,000 steps by default, and one `all`, `race` or `select` has at most 200 branches. A worker saves at most 100 steps and 1 MiB at once, with at most 8 saves waiting for an answer. [Workflow Limits](/reference/workflow-limits) has the full list.
+
 ## Related
 
 - [Execution Modes](/concepts/execution-modes)
 - [SDK Integration](/guides/sdk-integration)
 - [Create a Production Job](/guides/production-job)
+- [Code-first Workflows](/concepts/durable-workflows)
+- [Workflow Protocol](/reference/workflow-protocol)
