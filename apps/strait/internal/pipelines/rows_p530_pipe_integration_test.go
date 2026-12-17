@@ -39,7 +39,6 @@ func TestConform_FailWorkflowEndsTheRun_PIPE083(t *testing.T) {
 	}
 
 	t.Run("PIPE-083 the job runs in flight are canceled", func(t *testing.T) {
-		t.Skip("PIPE-083 bug: a failed step cancels the step rows of the run and leaves their job runs queued or running; see the P5-30 report")
 		s := newTimerStack(t)
 		run := s.run(t, jobStep("first"), jobStep("busy"))
 		busy := s.step(t, run.ID, "busy").JobRunID

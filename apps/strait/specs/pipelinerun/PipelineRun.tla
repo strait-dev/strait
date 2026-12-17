@@ -47,7 +47,8 @@ CONSTANTS
     SkipLeavesRunning, \* skip_dependents leaves a step that runs
     ChecksAtStart,   \* a run with no open step left at its start is checked at once
     GateReleases,    \* an approved cost lets the step start
-    RepairKeepsStatus \* the reaper repairs a waiting step without moving its status
+    RepairKeepsStatus, \* the reaper repairs a waiting step without moving its status
+    FailCancelsJobs \* a step failure that fails the run cancels the job runs of the steps still open
 
 VARIABLES
     run,       \* runs.state
@@ -59,9 +60,10 @@ VARIABLES
     kept,      \* FALSE: retention deleted the run
     paused,    \* pauses used so far
     retried,   \* retries used so far
-    repaired   \* repairs of the reaper so far
+    repaired,  \* repairs of the reaper so far
+    jobs       \* the job steps whose job run is queued or running
 
-vars == <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired>>
+vars == <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
 
 Steps == {"a", "b", "c"}
 Kind(s) == IF s = "a" THEN AKind ELSE "job"
@@ -101,6 +103,9 @@ Ready(s) == sr[s] \in {"pending", "waiting"} /\ ~begun[s] /\ (WaitsForDeps => De
 \* StartStepRuns and startStep take pending and waiting steps; a broken one only pending ones.
 Startable(s) == Ready(s) /\ (StartsHeld \/ sr[s] = "pending" \/ Deps(s) # {})
 
+\* CancelJobRunsByPipelineRun: the job run of a step that was canceled ends canceled with it.
+JobsKept(new) == {s \in jobs : new[s] # "canceled"}
+
 \* CancelNonTerminalStepRuns: every step not final becomes canceled.
 CancelOpen(f) == [s \in Steps |-> IF f[s] \in OpenSRStates /\ CancelsSteps THEN "canceled" ELSE f[s]]
 
@@ -124,7 +129,7 @@ Init ==
                                ELSE IF Deps(s) \subseteq C THEN "pending" ELSE "waiting"]
     /\ begun = [s \in Steps |-> FALSE] /\ approved = {}
     /\ due = (ChecksAtStart /\ \A s \in Steps : sr[s] \in FinalSRStates)
-    /\ kept = TRUE /\ paused = 0 /\ retried = 0 /\ repaired = 0
+    /\ kept = TRUE /\ paused = 0 /\ retried = 0 /\ repaired = 0 /\ jobs = {}
 
 \* startStep, for a step that is ready in a run that is running: a job step becomes running once
 \* its job run is enqueued, a wait step becomes waiting with a start time.
@@ -132,6 +137,7 @@ Begin(s) ==
     /\ run = "running" /\ Startable(s)
     /\ sr' = [sr EXCEPT ![s] = IF Kind(s) = "job" THEN "running" ELSE "waiting"]
     /\ begun' = [begun EXCEPT ![s] = TRUE]
+    /\ jobs' = IF Kind(s) = "job" THEN jobs \cup {s} ELSE jobs
     /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, repaired>>
 
 \* holdAtCostGate: a job step whose job costs more than its limit asks for an approval and waits.
@@ -139,7 +145,7 @@ Gate(s) ==
     /\ Gated(s) /\ s \notin approved
     /\ run = "running" /\ Startable(s)
     /\ sr' = [sr EXCEPT ![s] = "waiting"] /\ begun' = [begun EXCEPT ![s] = TRUE]
-    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, repaired, jobs>>
 
 \* resolveApprovals and ReleaseApprovedStepRuns: an approved cost clears the start time, and the
 \* step waits for its start as a step a limit holds back does. The run starts it when it may.
@@ -147,7 +153,7 @@ Release(s) ==
     /\ Gated(s) /\ sr[s] = "waiting" /\ begun[s] /\ s \notin approved
     /\ approved' = approved \cup {s}
     /\ begun' = IF GateReleases THEN [begun EXCEPT ![s] = FALSE] ELSE begun
-    /\ UNCHANGED <<run, undo, sr, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<run, undo, sr, due, kept, paused, retried, repaired, jobs>>
 
 \* startReady with holdAsWaiting (startFirstSteps): a first step that max_parallel_steps, its
 \* resource class or its concurrency key holds back goes from pending to waiting. A later step is
@@ -155,14 +161,14 @@ Release(s) ==
 Hold(s) ==
     /\ Holds /\ run = "running" /\ sr[s] = "pending" /\ Ready(s)
     /\ sr' = [sr EXCEPT ![s] = "waiting"]
-    /\ UNCHANGED <<run, undo, begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<run, undo, begun, approved, due, kept, paused, retried, repaired, jobs>>
 
 \* startReady: the condition of a ready step is false, so the step is skipped, and finishSteps
 \* counts it and checks the run.
 Skip(s) ==
     /\ Conditions /\ run = "running" /\ Ready(s)
     /\ sr' = [sr EXCEPT ![s] = "skipped"] /\ due' = TRUE
-    /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired, jobs>>
 
 \* SkipStep and ForceCompleteStep (internal/pipelines/callback_progression.go): an operator ends a
 \* pending or waiting step, whatever its dependencies, in a run that is running or paused, and the
@@ -171,14 +177,14 @@ Operate(s) ==
     /\ OperatorMoves /\ Open /\ sr[s] \in {"pending", "waiting"}
     /\ \E to \in {"skipped", "completed"} : sr' = [sr EXCEPT ![s] = to]
     /\ due' = TRUE
-    /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired, jobs>>
 
 \* OnJobRunTerminal, an event received, a sleep over, an approval granted: the step completes and
 \* its progression owes the run a completion check.
 StepOk(s) ==
     /\ IF Kind(s) = "job" THEN sr[s] = "running" ELSE sr[s] = "waiting" /\ begun[s]
     /\ sr' = [sr EXCEPT ![s] = "completed"]
-    /\ due' = TRUE
+    /\ due' = TRUE /\ jobs' = jobs \ {s}
     /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired>>
 
 \* handleFailedStep, by the step's on_failure policy.
@@ -189,6 +195,8 @@ FailEnd(s) ==
        \* and does not call checkPipelineCompletion.
        /\ run' = IF run = "running" \/ (FailsPausedRuns /\ run = "paused") THEN "failed" ELSE run
        /\ sr' = CancelOpen(failed)
+       \* The job runs of the steps canceled with it end canceled (cancelRemainingSteps).
+       /\ jobs' = IF FailCancelsJobs THEN {t \in jobs \ {s} : sr'[t] # "canceled"} ELSE jobs \ {s}
        /\ UNCHANGED due
     \/ /\ PolicyOf(s) = "skip_dependents"
        \* skipDependentSteps and SkipStepRunsByRefs: the steps after it that have not ended and do
@@ -197,9 +205,9 @@ FailEnd(s) ==
                                     /\ failed[t] \in IF SkipLeavesRunning THEN {"pending", "waiting"}
                                                                          ELSE OpenSRStates
                                  THEN "skipped" ELSE failed[t]]
-       /\ due' = TRUE /\ UNCHANGED run
+       /\ due' = TRUE /\ jobs' = jobs \ {s} /\ UNCHANGED run
     \/ /\ PolicyOf(s) = "continue"
-       /\ sr' = failed /\ due' = TRUE /\ UNCHANGED run
+       /\ sr' = failed /\ due' = TRUE /\ jobs' = jobs \ {s} /\ UNCHANGED run
 
 \* The job run of a running step ends failed, timed out or canceled.
 JobFails(s) ==
@@ -222,7 +230,7 @@ Repair(s) ==
     /\ repaired' = repaired + 1
     /\ begun' = [begun EXCEPT ![s] = FALSE]
     /\ sr' = IF RepairKeepsStatus THEN sr ELSE [sr EXCEPT ![s] = "pending"]
-    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried>>
+    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, jobs>>
 
 \* checkPipelineCompletion: no open step left, so the run completes, or fails when a failed step
 \* blocks. A run that is over is left alone.
@@ -231,25 +239,25 @@ Check ==
     /\ IF Open /\ AllFinal
           THEN run' = IF Blocking THEN "failed" ELSE "completed"
           ELSE UNCHANGED run
-    /\ UNCHANGED <<undo, sr, begun, approved, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<undo, sr, begun, approved, kept, paused, retried, repaired, jobs>>
 
 \* ReconcilePipelineRun, from the reaper's stalled-run pass: a running run is closed when every
 \* step is final.
 Reconcile_ ==
     /\ Reconcile /\ run = "running" /\ AllFinal
     /\ run' = IF Blocking THEN "failed" ELSE "completed"
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
 
 \* The pause and resume routes.
 Pause ==
     /\ paused < Pauses /\ run = "running"
     /\ run' = "paused" /\ paused' = paused + 1
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, retried, repaired>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, retried, repaired, jobs>>
 
 \* ResumePipelineRun: paused -> running, then the runnable steps start. It does not check completion.
 Resume ==
     /\ run = "paused" /\ run' = "running"
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
 
 \* The cancel route: a run that is open, and the steps still open. A run that is over is final,
 \* also while its undo runs.
@@ -257,12 +265,14 @@ Cancel ==
     /\ Open \/ (~CancelKeepsUndo /\ undo = "running")
     /\ run' = "canceled" /\ sr' = CancelOpen(sr)
     /\ undo' = IF undo = "running" THEN "failed" ELSE undo
+    /\ jobs' = JobsKept(CancelOpen(sr))
     /\ UNCHANGED <<begun, approved, due, kept, paused, retried, repaired>>
 
 \* TimerDriver.timeOutPipeline: a pipeline_timeout timer ends running and paused runs.
 Expire ==
     /\ ExpireRuns /\ Open
     /\ run' = "timed_out" /\ sr' = CancelOpen(sr)
+    /\ jobs' = JobsKept(CancelOpen(sr))
     /\ UNCHANGED <<undo, begun, approved, due, kept, paused, retried, repaired>>
 
 \* The compensation route, or a cancel, starts the undo beside the final state. It fails at once
@@ -270,13 +280,13 @@ Expire ==
 BeginUndo ==
     /\ Undoes /\ kept /\ run \in UndoneStates /\ undo = "none"
     /\ undo' \in {"running", "failed"}
-    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
 
 \* The callback of the undo jobs.
 EndUndo ==
     /\ kept /\ undo = "running"
     /\ undo' \in {"done", "failed"}
-    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
 
 \* The retry and replay routes. The new linked run is a row of its own, which starts as Init with
 \* Carries.
@@ -286,19 +296,19 @@ Retry(s) ==
     /\ retried' = retried + 1
     /\ IF RetryIsNewRun THEN UNCHANGED <<run, sr>>
                         ELSE run' = "running" /\ sr' = [sr EXCEPT ![s] = "pending"]
-    /\ UNCHANGED <<undo, begun, approved, due, kept, paused, repaired>>
+    /\ UNCHANGED <<undo, begun, approved, due, kept, paused, repaired, jobs>>
 
 \* Retention and the delete of a project take a run that is over.
 Delete ==
     /\ kept /\ run \in FinalPipelineStates /\ (UndoIsOpen => undo # "running")
     /\ kept' = FALSE
-    /\ UNCHANGED <<run, undo, sr, begun, approved, due, paused, retried, repaired>>
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, paused, retried, repaired, jobs>>
 
 \* A loop for job runs (a retry that is due, a reschedule, the promoter) that forgets the kind
 \* queues the run, and an engine would call it.
 JobLoop ==
     /\ ~KindFence /\ run = "running" /\ run' = "queued"
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
 
 Next ==
     \/ Check \/ Reconcile_ \/ Pause \/ Resume \/ Cancel \/ Expire
@@ -319,7 +329,7 @@ TypeOK ==
     /\ IsRunState(run) /\ undo \in UndoStates
     /\ sr \in [Steps -> SRStates] /\ begun \in [Steps -> BOOLEAN] /\ approved \subseteq Steps
     /\ due \in BOOLEAN /\ kept \in BOOLEAN /\ paused \in 0..Pauses /\ retried \in 0..Retries
-    /\ repaired \in 0..Repairs
+    /\ repaired \in 0..Repairs /\ jobs \subseteq Steps
 
 \* Every write of the run, of a step run and of the undo is an edge of its table.
 RunMovesLegal == [][PipelineStep(run, run')]_vars
@@ -337,6 +347,9 @@ FinalStays == [][(run \in FinalPipelineStates) => (run' = run)]_vars
 
 \* Nothing deletes a run whose undo still needs it.
 UndoKeepsRun == undo = "running" => kept
+
+\* A run that is over leaves no job run of its steps queued or running.
+NoLiveJobInEndedRun == run \in FinalPipelineStates => jobs = {}
 
 \* A run that is over holds no open step.
 NoOpenStepInEndedRun == run \in FinalPipelineStates => AllFinal

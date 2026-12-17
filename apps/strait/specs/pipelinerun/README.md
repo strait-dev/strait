@@ -8,7 +8,7 @@ A pipeline run is a row of `runs` with kind `pipeline`.
    `validStepTransitions` (`StepMovesLegal`), and its undo only those of `undoMoves` (`UndoMovesLegal`).
 2. It is never in a state that the queue, a retry or a wake looks for (`NeverInQueue`).
 3. A run that is over stays as it ended, whatever happens to its undo (`FinalStays`), and holds no
-   open step (`NoOpenStepInEndedRun`).
+   open step (`NoOpenStepInEndedRun`) and no queued or running job run of its steps (`NoLiveJobInEndedRun`).
 4. Only a run that ended without completing has an undo (`UndoAfterEnd`), and nothing deletes a run
    whose undo still runs (`UndoKeepsRun`).
 5. A paused run has a step left to resume or a completion check that ends it (`PausedRunHasWork`).
@@ -73,6 +73,7 @@ scripts/check-specs.sh pipelinerun
 | `PipelineRunBrokenRetryReopens.cfg` | a retry takes the failed run back to running | breaks `FinalStays` |
 | `PipelineRunBrokenCancelUndo.cfg` | a cancel during the undo ends the run a second time, as `canceled` | breaks `FinalStays` |
 | `PipelineRunBrokenUndoDeleted.cfg` | retention looks at the state alone | breaks `UndoKeepsRun` |
+| `PipelineRunBrokenFailLeavesJobs.cfg` | a step failure that fails the run cancels its open steps and leaves their job runs queued or running | breaks `NoLiveJobInEndedRun` |
 | `PipelineRunBrokenJobLoop.cfg` | a loop for job runs forgets the kind | breaks `NeverInQueue` |
 | `PipelineRunBrokenStartsEarly.cfg` | a step starts without waiting for its dependencies | breaks `StartsAfterDeps` |
 | `PipelineRunBrokenHeldStays.cfg` | a first step a limit held back to waiting is never started | breaks `PipelineEnds` |
@@ -113,7 +114,6 @@ Observations that are not violations of the tables:
   an approval, an event or a sleep for longer than the threshold counts as stalled. With
   `WF_STALL_ACTION=fail_pipeline` such a run would be failed; the default, `reconcile`, only
   closes runs whose steps are all final and is safe.
-- `failPipelineAndCancel` cancels the step runs and not their job runs; a timeout and a cancel do.
 - `domain.ValidateStepTransition` and `domain.TransitionStep` have no production caller.
 
 ## Bounds and limits
@@ -123,5 +123,5 @@ and `EndUndo` only move `undo_state`. A retry may take over any set of steps who
 over too or failed under `continue`. Holds, conditions, cost gates and operator moves may happen at
 any time they are enabled. The run's timeout is a step that can happen at any time. The
 steps of a child pipeline, branches, loops and the fan-out of a step into several job runs are
-not modelled. The job run of a step is the "job" kind folded into one `running` state; its own
+not modelled. The job run of a step is the "job" kind folded into one `running` state, with `jobs` naming the steps whose job run is still queued or running; its own
 states are in [runs](../runs/README.md).
