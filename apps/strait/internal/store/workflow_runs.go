@@ -288,6 +288,18 @@ func (q *Queries) lockWorkflowForTrigger(ctx context.Context, projectID, environ
 	if t.versionID == "" {
 		return workflowForTrigger{}, ErrWorkflowNotFound
 	}
+	if t.environmentID != "" {
+		// FOR SHARE conflicts with the update that archives the environment, so an archive racing this trigger
+		// either commits first and is seen here, or waits for the run to commit.
+		var envArchived bool
+		err := q.db.QueryRow(ctx, `SELECT archived_at IS NOT NULL FROM environments WHERE id = $1::uuid FOR SHARE`, t.environmentID).Scan(&envArchived)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return workflowForTrigger{}, fmt.Errorf("read environment of workflow: %w", err)
+		}
+		if envArchived {
+			return workflowForTrigger{}, fmt.Errorf("%w: workflow %s is in it", domain.ErrEnvironmentArchived, t.workflowID)
+		}
+	}
 	t.runTimeout = time.Duration(runTimeoutMS) * time.Millisecond
 	if inputSchema != nil {
 		t.inputSchema = json.RawMessage(*inputSchema)
