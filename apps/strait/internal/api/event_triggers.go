@@ -326,6 +326,7 @@ func senderIdentity(ctx context.Context) string {
 
 type SendEventByPrefixInput struct {
 	Prefix string `path:"prefix"`
+	After  string `query:"after" maxLength:"512" doc:"Event key to start after, as next_after of the previous answer. Leave it out for the first send"`
 	Body   SendEventRequest
 }
 
@@ -336,6 +337,9 @@ type SendEventByPrefixOutput struct {
 // SendEventByPrefixResponse says how many events one send by prefix stored.
 type SendEventByPrefixResponse struct {
 	Sent int64 `json:"sent" doc:"Events stored, one for each key with the prefix that a wait is open on"`
+	More bool  `json:"more" doc:"True when keys with the prefix after next_after still have an open wait: send again with after=next_after"`
+	// NextAfter is the last key this send stored, set only with More.
+	NextAfter string `json:"next_after,omitempty" doc:"The last key stored. Pass it as the after query parameter to reach the keys that are left"`
 }
 
 func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventByPrefixInput) (*SendEventByPrefixOutput, error) {
@@ -346,16 +350,17 @@ func (s *Server) handleSendEventByPrefix(ctx context.Context, input *SendEventBy
 	if err := s.admitStoredEvent(ctx, event.ProjectID); err != nil {
 		return nil, err
 	}
-	sent, err := s.eventTriggerStore().SendPrefixEvents(ctx, scope, input.Prefix, event)
+	result, err := s.eventTriggerStore().SendPrefixEvents(ctx, scope, input.Prefix, input.After, event)
 	if err != nil {
 		return nil, internalError("failed to send the event", err)
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionEventSentByPrefix, fieldEvent, "", map[string]any{
 		"prefix":         input.Prefix,
-		"event_count":    sent,
+		"event_count":    result.Sent,
+		"more":           result.More,
 		fieldPayloadSize: len(event.Payload),
 	})
-	return &SendEventByPrefixOutput{Body: SendEventByPrefixResponse{Sent: sent}}, nil
+	return &SendEventByPrefixOutput{Body: SendEventByPrefixResponse{Sent: result.Sent, More: result.More, NextAfter: result.Next}}, nil
 }
 
 type purgeEventTriggersRequest struct {

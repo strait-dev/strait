@@ -36,7 +36,7 @@ type EventTriggerStore interface {
 	ListWaitsOfKeyScoped(ctx context.Context, scope store.TenantScope, eventKey, triggerID string, limit int) ([]domain.EventTrigger, error)
 	LockRunOfEventWait(ctx context.Context, triggerID string) error
 	SendKeyEvent(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
-	SendPrefixEvents(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error)
+	SendPrefixEvents(ctx context.Context, scope store.ProjectScope, prefix, after string, event *domain.KeyEvent) (store.PrefixSend, error)
 	GetEventTriggerStatsScoped(ctx context.Context, scope store.TenantScope) (*store.EventTriggerStats, error)
 	DeleteEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time, limit int) (int64, error)
 	CountEventTriggersFinishedBeforeForProject(ctx context.Context, scope store.TenantScope, before time.Time) (int64, error)

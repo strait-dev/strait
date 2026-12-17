@@ -52,9 +52,9 @@ func TestStoredEventsLimit_SendRoutesAnswer429AtTheLimit_EVT354(t *testing.T) {
 			keyed++
 			return nil
 		},
-		SendPrefixEventsFunc: func(context.Context, store.ProjectScope, string, *domain.KeyEvent) (int64, error) {
+		SendPrefixEventsFunc: func(context.Context, store.ProjectScope, string, string, *domain.KeyEvent) (store.PrefixSend, error) {
 			prefixed++
-			return 1, nil
+			return store.PrefixSend{Sent: 1}, nil
 		},
 	}
 	srv := newTestServer(t, mock, nil, nil)

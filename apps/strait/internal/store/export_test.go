@@ -1,6 +1,10 @@
 package store
 
-import "context"
+import (
+	"context"
+
+	"strait/internal/domain"
+)
 
 // SetAuditEventPostInsertHookForTest installs a hook invoked after a Record
 // entry is written and before its transaction commits. Returning an error rolls
@@ -46,4 +50,10 @@ const WorkflowHeldRunsSQLForTest = workflowHeldRunsSQL
 // the runs. Test-only.
 func DeleteRunSideRowsForTest(ctx context.Context, q *Queries, ids []string) error {
 	return q.deleteRunSideRows(ctx, ids)
+}
+
+// SendPrefixEventsLimitedForTest is SendPrefixEvents with its own bound on the keys of one send, so
+// that a test pages through a few keys. Test-only.
+func SendPrefixEventsLimitedForTest(ctx context.Context, q *Queries, scope ProjectScope, prefix, after string, event *domain.KeyEvent, limit int) (PrefixSend, error) {
+	return q.sendPrefixEvents(ctx, scope, prefix, after, event, limit)
 }
