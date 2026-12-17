@@ -374,12 +374,9 @@ func TestAll_WFL133_FailFastStopsRunningBranchesAndFailsWithTheFirstError(t *tes
 	assert.Equal(t, "0", decided[0].DecidedBy)
 }
 
-// WFL-133 "branches not yet started never start" fails on origin/v2: a branch that waits for a place of a group
-// with a limit is granted it after the all was decided, and newWork does not check the canceled group again after
-// takeSlots, so the branch runs its function.
+// WFL-133: a branch waiting for a place of a group with a limit does not start once the all was decided.
 func TestAll_WFL133_FailFastStartsNoBranchThatHadNoPlaceYet(t *testing.T) {
 	t.Parallel()
-	t.Skip("WFL-133: a branch granted a place after a failFast decision still starts (newWork checks the context before takeSlots, not after)")
 	var started atomic.Int32
 	out := Execute(t.Context(), testCall(), func(c *Context, _ jsontext.Value) (any, error) {
 		fn := func(i int) func(*Context) (any, error) {
