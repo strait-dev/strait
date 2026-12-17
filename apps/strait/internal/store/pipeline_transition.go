@@ -239,6 +239,7 @@ func (q *Queries) LockPipelineStepByJobRunID(ctx context.Context, jobRunID strin
 // each, checked against its condition again, and the step is read as of the lock and not as of the
 // start of the statement. A caller adds the condition on the step in step.
 func lockedStepSelect(step string) string {
+	// run-kinds: pipeline. The locked CTE compares the kind of the run it locks.
 	return `WITH locked AS MATERIALIZED (
 		SELECT r.id FROM runs r
 		WHERE r.kind = 'pipeline' AND r.id IN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE ` + step + `)
