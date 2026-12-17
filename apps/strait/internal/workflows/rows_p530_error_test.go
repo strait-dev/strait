@@ -30,7 +30,6 @@ func TestEncodeStepError_WFL060_ALargeErrorIsCutAtACharacter(t *testing.T) {
 	})
 	t.Run("WFL-060 the message is cut at a character", func(t *testing.T) {
 		t.Parallel()
-		t.Skip("WFL-060 bug: encodeStepError (wait_timers.go) cuts the message at a byte, inside a character; the stored error then holds U+FFFD and is longer than the limit")
 		message := strings.Repeat("é", MaxStepErrorBytes)
 		require.Greater(t, len(message), 256<<10/4)
 		for _, typ := range []string{"x", "xy"} { // an odd and an even type length move the cut inside a character
