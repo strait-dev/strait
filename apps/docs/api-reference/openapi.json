@@ -8873,6 +8873,14 @@
             "readOnly": true,
             "type": "string"
           },
+          "more": {
+            "description": "True when keys with the prefix after next_after still have an open wait: send again with after=next_after",
+            "type": "boolean"
+          },
+          "next_after": {
+            "description": "The last key stored. Pass it as the after query parameter to reach the keys that are left",
+            "type": "string"
+          },
           "sent": {
             "description": "Events stored, one for each key with the prefix that a wait is open on",
             "format": "int64",
@@ -8880,7 +8888,8 @@
           }
         },
         "required": [
-          "sent"
+          "sent",
+          "more"
         ],
         "type": "object"
       },
@@ -24107,7 +24116,7 @@
     },
     "/v1/events/prefix/{prefix}/send": {
       "post": {
-        "description": "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.",
+        "description": "Stores one event for each key with the prefix that a wait is open on now, in key order, at most 1000 keys, and answers how many. When more keys are left, the answer has more=true and next_after: send again with after=next_after to reach them, until more is false. Every open wait on the keys of a send is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.",
         "operationId": "send-event-by-prefix",
         "parameters": [
           {
@@ -24115,6 +24124,17 @@
             "name": "prefix",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Event key to start after, as next_after of the previous answer. Leave it out for the first send",
+            "explode": false,
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "description": "Event key to start after, as next_after of the previous answer. Leave it out for the first send",
+              "maxLength": 512,
               "type": "string"
             }
           }
