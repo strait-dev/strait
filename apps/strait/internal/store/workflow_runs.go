@@ -288,23 +288,32 @@ func (q *Queries) lockWorkflowForTrigger(ctx context.Context, projectID, environ
 	if t.versionID == "" {
 		return workflowForTrigger{}, ErrWorkflowNotFound
 	}
-	if t.environmentID != "" {
-		// FOR SHARE conflicts with the update that archives the environment, so an archive racing this trigger
-		// either commits first and is seen here, or waits for the run to commit.
-		var envArchived bool
-		err := q.db.QueryRow(ctx, `SELECT archived_at IS NOT NULL FROM environments WHERE id = $1::uuid FOR SHARE`, t.environmentID).Scan(&envArchived)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return workflowForTrigger{}, fmt.Errorf("read environment of workflow: %w", err)
-		}
-		if envArchived {
-			return workflowForTrigger{}, fmt.Errorf("%w: workflow %s is in it", domain.ErrEnvironmentArchived, t.workflowID)
-		}
+	if err := q.refuseArchivedEnvironment(ctx, t); err != nil {
+		return workflowForTrigger{}, err
 	}
 	t.runTimeout = time.Duration(runTimeoutMS) * time.Millisecond
 	if inputSchema != nil {
 		t.inputSchema = json.RawMessage(*inputSchema)
 	}
 	return t, nil
+}
+
+// refuseArchivedEnvironment returns ErrEnvironmentArchived when the environment of the workflow is archived. FOR
+// SHARE conflicts with the update that archives the environment, so an archive racing the trigger either commits
+// first and is seen here, or waits until the run commits.
+func (q *Queries) refuseArchivedEnvironment(ctx context.Context, t workflowForTrigger) error {
+	if t.environmentID == "" {
+		return nil
+	}
+	var archived bool
+	err := q.db.QueryRow(ctx, `SELECT archived_at IS NOT NULL FROM environments WHERE id = $1::uuid FOR SHARE`, t.environmentID).Scan(&archived)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("read environment of workflow: %w", err)
+	}
+	if archived {
+		return fmt.Errorf("%w: workflow %s is in it", domain.ErrEnvironmentArchived, t.workflowID)
+	}
+	return nil
 }
 
 // claimWorkflowTriggerKey is ClaimTriggerKey for a workflow: it gives the key to runID, or
