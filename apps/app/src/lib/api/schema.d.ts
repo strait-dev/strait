@@ -440,6 +440,30 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/sdk/v1/runs/{runID}/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the journal of a workflow run
+         * @description Returns a page of the journal of the run, at most 1 MiB, after the key in after. With seen, returns the waits that resolved after that number instead.
+         */
+        get: operations["sdk-read-workflow-steps"];
+        put?: never;
+        /**
+         * Save steps of a workflow run
+         * @description Saves 1 to 100 steps of the call that holds the run, at most 1 MiB, all or none, and answers with each row as it is now. The client goes on with the saved row, not with what it sent. Only the claim of the token may save, inside its project and environment.
+         */
+        post: operations["sdk-save-workflow-steps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sdk/v1/runs/{runID}/stream": {
         parameters: {
             query?: never;
@@ -511,7 +535,7 @@ export type paths = {
         put?: never;
         /**
          * Wait for an external event
-         * @description Pauses the run until an external event with the specified key is received.
+         * @description Pauses the run until an external event with the specified key is received. A key that starts with spawn-await: belongs to the server and is refused with 400.
          */
         post: operations["sdk-wait-for-event"];
         delete?: never;
@@ -1393,7 +1417,7 @@ export type paths = {
         };
         /**
          * List approvals
-         * @description Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.
+         * @description Returns the approvals the caller may see, newest first: those they may answer, asked for or answered. An admin of the project sees every one, and so does an owner or admin of the organization, whatever their project role. can_approve and can_reject say what the caller may answer now. Requires the pipelines:read scope.
          */
         get: operations["list-approvals"];
         put?: never;
@@ -2127,7 +2151,7 @@ export type paths = {
         put?: never;
         /**
          * Dispatch an event
-         * @description Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event.
+         * @description Stores an event and hands it to every matching subscription of its source, and sends it to the waits on event_key. An event_key that starts with spawn-await: belongs to the server and is refused with 400. results says what each target did; for the waits it says sent, because they are woken after the answer. A 503 means the event could not be stored, or a target failed on an event that has a dedupe_key, an Idempotency-Key header or a signature: send the same event again, and only the targets that failed are retried. A failed target of an event with none of them answers 200, because sending it again would start the other targets twice. An API key scoped to one environment starts only the jobs and pipelines of that environment; the others are not started, are left out of results, and are recorded on the dispatch audit event. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and nothing is stored or started.
          */
         post: operations["dispatch-event"];
         delete?: never;
@@ -2147,7 +2171,7 @@ export type paths = {
         put?: never;
         /**
          * Send event by prefix
-         * @description Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached.
+         * @description Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.
          */
         post: operations["send-event-by-prefix"];
         delete?: never;
@@ -2196,6 +2220,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get event storage
+         * @description Returns how many events the project keeps stored and its stored_events limit. At the limit, every route that stores an event answers 429 with code limit_exceeded and kind stored_events until older events are deleted: an event is deleted once it is past the event retention and no open run may still take it.
+         */
+        get: operations["get-event-storage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events/{eventKey}": {
         parameters: {
             query?: never;
@@ -2231,7 +2275,7 @@ export type paths = {
         put?: never;
         /**
          * Send an event
-         * @description Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits.
+         * @description Stores an event for the waits on the key. It wakes every open wait on it, after the answer. It also counts for a wait that a run opens later, if the run was created before the event. A run uses each event once, the oldest first. The answer is 200 also when nothing waits. A key that starts with spawn-await: belongs to the server and is refused with 400. A project at its stored_events limit gets 429 with code limit_exceeded and kind stored_events, and the event is not stored.
          */
         post: operations["send-event"];
         delete?: never;
@@ -4603,7 +4647,7 @@ export type paths = {
         put?: never;
         /**
          * Bulk cancel runs
-         * @description Cancels multiple runs matching the provided IDs.
+         * @description Cancels multiple runs matching the provided IDs. A workflow run is not canceled here: its result is failed and names the workflow run route that cancels it.
          */
         post: operations["bulk-cancel-runs"];
         delete?: never;
@@ -4623,7 +4667,7 @@ export type paths = {
         put?: never;
         /**
          * Bulk cancel all active runs
-         * @description Cancels all active runs in the current project.
+         * @description Cancels all active runs in the current project. Workflow runs are left out: the workflow run route cancels each.
          */
         post: operations["bulk-cancel-all-runs"];
         delete?: never;
@@ -4708,7 +4752,7 @@ export type paths = {
         post?: never;
         /**
          * Cancel a run
-         * @description Cancels a queued or executing run.
+         * @description Cancels a queued or executing run. A workflow run is refused with 409: cancel it with POST /v1/workflow-runs/{runID}/cancel.
          */
         delete: operations["cancel-run"];
         options?: never;
@@ -4827,7 +4871,7 @@ export type paths = {
         put?: never;
         /**
          * Replay a dead-letter run
-         * @description Replays a single run from the dead-letter queue.
+         * @description Replays a single run from the dead-letter queue. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.
          */
         post: operations["replay-dead-letter-run"];
         delete?: never;
@@ -4927,7 +4971,7 @@ export type paths = {
         put?: never;
         /**
          * Pause a run
-         * @description Pauses an executing run at the next safe checkpoint.
+         * @description Pauses an executing run at the next safe checkpoint. A workflow run is refused with 409: pause it with POST /v1/workflow-runs/{runID}/pause.
          */
         post: operations["pause-run"];
         delete?: never;
@@ -4967,7 +5011,7 @@ export type paths = {
         put?: never;
         /**
          * Replay a run
-         * @description Creates a new run with the same configuration as the original.
+         * @description Creates a new run with the same configuration as the original. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.
          */
         post: operations["replay-run"];
         delete?: never;
@@ -4987,7 +5031,7 @@ export type paths = {
         put?: never;
         /**
          * Reschedule a run
-         * @description Reschedules a queued run to execute at a different time.
+         * @description Reschedules a queued run to execute at a different time. A workflow run answers 409.
          */
         post: operations["reschedule-run"];
         delete?: never;
@@ -5027,7 +5071,7 @@ export type paths = {
         put?: never;
         /**
          * Restart a run
-         * @description Restarts a run from the beginning, discarding current progress.
+         * @description Restarts a run from the beginning, discarding current progress. A workflow run answers 409.
          */
         post: operations["restart-run"];
         delete?: never;
@@ -5067,7 +5111,7 @@ export type paths = {
         put?: never;
         /**
          * Resume a run
-         * @description Resumes a paused run from its last checkpoint.
+         * @description Resumes a paused run from its last checkpoint. A workflow run is refused with 409: resume it with POST /v1/workflow-runs/{runID}/resume.
          */
         post: operations["resume-run"];
         delete?: never;
@@ -5616,6 +5660,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhooks/subscriptions/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a webhook subscription
+         * @description Sends a test payload to a saved subscription's stored URL, signed with its signing secret.
+         */
+        post: operations["test-webhook-subscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks/test": {
         parameters: {
             query?: never;
@@ -5694,6 +5758,146 @@ export type paths = {
         get: operations["list-worker-tasks"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflow-runs/{runID}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a workflow run
+         * @description Cancels a code-first workflow run at once, and the runs it started. A call under way is refused at its next save. Registered cleanups run after, in a cleanup run of their own.
+         */
+        post: operations["cancel-workflow-run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflow-runs/{runID}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a workflow run
+         * @description Pauses a code-first workflow run. A queued or waiting run is paused at once. A running run keeps running until its call ends, so the step in flight is saved, and is then paused; pause_requested says so.
+         */
+        post: operations["pause-workflow-run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflow-runs/{runID}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a workflow run
+         * @description Resumes a paused code-first workflow run: back to its wait when no wait resolved meanwhile, else to the queue. A running run with a pause asked for keeps running.
+         */
+        post: operations["resume-workflow-run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register workflows
+         * @description Registers the code-first workflows of one build (its code_version) and the endpoint that runs them. A new code version becomes current; a known one with the same definition changes nothing, and with another definition answers 409 code_version_conflict. Changing the address or the secret of an endpoint or workflow that exists also needs secrets:write.
+         */
+        post: operations["register-workflows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows/runs/{runID}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay a dead letter of a workflow run
+         * @description Starts a new run of the workflow from the start, with the same input, on its current version, linked to the dead letter by replay_of_run_id. The dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and created false. The new run counts against the project's run quotas as a trigger does: a replay at a quota answers 429.
+         */
+        post: operations["replay-workflow-run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows/{workflowID}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a workflow
+         * @description Returns a code-first workflow, named by its id or its slug, with its settings and the code version new runs start on. Needs workflows:read.
+         */
+        get: operations["get-workflow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workflows/{workflowID}/trigger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger a workflow
+         * @description Creates a run of the workflow, named by its id or its slug, pinned to its current code version. A disabled or archived workflow answers 409, and one of another project or environment 404. The run counts against the project's run quotas as a job run does: a trigger at a quota answers 429.
+         */
+        post: operations["trigger-workflow"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6476,6 +6680,7 @@ export type components = {
             reason: string;
             run_id: string;
             run_state?: string;
+            workflow_id?: string;
         };
         CostTrendPoint: {
             period: string;
@@ -7188,6 +7393,26 @@ export type components = {
             signature_header?: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        EventStorageResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/EventStorageResponse.json
+             */
+            readonly $schema?: string;
+            /** @description The project is at its limit: new events are refused with 429 until older ones are deleted */
+            full: boolean;
+            /**
+             * Format: int64
+             * @description The stored_events limit of the project, or null when it has none
+             */
+            limit: number | null;
+            /**
+             * Format: int64
+             * @description Events the project keeps stored
+             */
+            stored: number;
         };
         EventSubscription: {
             /**
@@ -8155,6 +8380,21 @@ export type components = {
             compensation_timeout_secs?: number;
             concurrency_key?: string;
             condition?: unknown;
+            /**
+             * @description What the cost gate does when nobody answers in time: approve starts the job, reject fails the step. Absent is reject. Needs cost_gate_threshold_microusd.
+             * @enum {string}
+             */
+            cost_gate_default_action?: "approve" | "reject";
+            /**
+             * Format: int64
+             * @description For a job step: when the estimated cost of its job, in millionths of a US dollar, is over this, the step waits for an approval before its job starts. 0 or absent is no gate.
+             */
+            cost_gate_threshold_microusd?: number;
+            /**
+             * Format: int64
+             * @description Seconds the approval of the cost gate waits for an answer before cost_gate_default_action applies. 0 or absent is 3600. Needs cost_gate_threshold_microusd.
+             */
+            cost_gate_timeout_secs?: number;
             depends_on?: string[] | null;
             event_emit_key?: string;
             /** @description For a wait_for_event step: only an event whose payload matches resolves it. */
@@ -8382,6 +8622,76 @@ export type components = {
             running: number;
             /** Format: int64 */
             scheduled: number;
+        };
+        RegisterWorkflowsRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/RegisterWorkflowsRequest.json
+             */
+            readonly $schema?: string;
+            /** @description Make a known code version current again, for a rollback. */
+            activate?: boolean;
+            /** @description The name of this build of the code, 1 to 128 characters. */
+            code_version: string;
+            /** @description The workflow protocol version the SDK speaks, such as 1.0. */
+            protocol: string;
+            sdk?: components["schemas"]["RegisterWorkflowsSDK"];
+            /** @description 32 to 4096 bytes. Without one a new endpoint gets a secret from Strait, shown once. */
+            signing_secret?: string;
+            /** @description Where serve() answers. It must pass the SSRF guard. */
+            url: string;
+            /** @description 1 to 100 workflows, registered all or none. */
+            workflows: components["schemas"]["RegisterWorkflowsWorkflow"][] | null;
+        };
+        RegisterWorkflowsResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/RegisterWorkflowsResponse.json
+             */
+            readonly $schema?: string;
+            notice?: string;
+            protocol: string;
+            /** @description Only when Strait made the secret. It is shown once. */
+            signing_secret?: string;
+            workflows: components["schemas"]["RegisteredWorkflowResponse"][] | null;
+        };
+        RegisterWorkflowsSDK: {
+            name?: string;
+            version?: string;
+        };
+        RegisterWorkflowsWorkflow: {
+            /** Format: int64 */
+            budget_ms?: number;
+            description?: string;
+            /** @description A JSON Schema of the input. Absent accepts any input. */
+            input_schema?: unknown;
+            name?: string;
+            /** @description The retry policy of a job and max_attempts. */
+            retry?: unknown;
+            /** Format: int64 */
+            run_timeout_ms?: number;
+            slug: string;
+            /** Format: int64 */
+            timeout_ms?: number;
+            /**
+             * @description What a run does when the code of its version no longer answers: move_on pins it to the version that answers, hold pauses it until its version is back. Absent keeps the workflow's policy, which is move_on for a new workflow.
+             * @enum {string}
+             */
+            version_gone_policy?: "move_on" | "hold";
+        };
+        RegisteredWorkflowResponse: {
+            current: boolean;
+            slug: string;
+            /** @enum {string} */
+            status: "created" | "unchanged";
+            /**
+             * @description The policy of the workflow after the registration.
+             * @enum {string}
+             */
+            version_gone_policy: "move_on" | "hold";
+            workflow_id: string;
         };
         ReplayDeadletterResponse: {
             /**
@@ -9335,6 +9645,26 @@ export type components = {
             /** Format: int64 */
             version?: number;
         };
+        TriggerWorkflowRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/TriggerWorkflowRequest.json
+             */
+            readonly $schema?: string;
+            concurrency_key?: string;
+            /** @description A trigger with a key used in the last 24 hours, or by a run still open, returns that run. */
+            idempotency_key?: string;
+            /** @description The input of the run, at most 10 MiB of JSON. An input over 256 KiB is kept in object storage, and a server without object storage refuses it with too_large. It must match the input schema of the current version. */
+            payload?: unknown;
+            /** Format: int64 */
+            priority?: number;
+            /**
+             * Format: int64
+             * @description The start window: a run not started by then ends expired, with no call. 0 means none.
+             */
+            ttl_secs?: number;
+        };
         UndoPlan: {
             /**
              * Format: uri
@@ -9895,6 +10225,159 @@ export type components = {
             /** Format: date-time */
             received_at?: string;
             status: string;
+        };
+        WorkflowReplayBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkflowReplayBody.json
+             */
+            readonly $schema?: string;
+            /** @description False when an earlier request made the run */
+            created: boolean;
+            /** @description The dead letter it replays */
+            replay_of_run_id: string;
+            /** @description The new run */
+            run_id: string;
+        };
+        WorkflowResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkflowResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            archived_at?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description Absent only while the project is purged */
+            current_version?: components["schemas"]["WorkflowVersionResponse"];
+            enabled: boolean;
+            environment_id?: string;
+            id: string;
+            /**
+             * Format: int64
+             * @description 0 or absent for no limit
+             */
+            max_concurrency?: number;
+            /**
+             * Format: int64
+             * @description 0 or absent for no limit
+             */
+            max_concurrency_per_key?: number;
+            slug: string;
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * @description What a run does when the code of its version no longer answers
+             * @enum {string}
+             */
+            version_gone_policy: "move_on" | "hold";
+        };
+        WorkflowRunControlBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkflowRunControlBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description The number of runs below the run that the cancel ended.
+             */
+            children_canceled?: number;
+            /** @description The run is running and is paused when its call ends, after the step in flight is saved. */
+            pause_requested: boolean;
+            run: components["schemas"]["JobRun"];
+        };
+        WorkflowRunResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkflowRunResponse.json
+             */
+            readonly $schema?: string;
+            code_version: string;
+            created: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            deadline_at?: string;
+            /** Format: date-time */
+            expires_at?: string;
+            id: string;
+            idempotency_key?: string;
+            state: string;
+            version_id: string;
+            workflow_id: string;
+        };
+        WorkflowSaveDoc: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkflowSaveDoc.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description The rows of the journal the code met, in the first save of a call only
+             */
+            met?: number;
+            /**
+             * Format: int64
+             * @description The number of the last resolved wait the client heard of
+             */
+            seen?: number;
+            /** @description 1 to 100 steps, see save-request.json */
+            steps: unknown[] | null;
+        };
+        WorkflowSaveReplyDoc: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkflowSaveReplyDoc.json
+             */
+            readonly $schema?: string;
+            /** @description More waits resolved than fit; read them with GET ?seen= */
+            more?: boolean;
+            /** @description A person paused the run: end the call */
+            pause?: boolean;
+            /** @description Waits that resolved since seen */
+            resolved?: unknown[] | null;
+            /** @description Each step as it is in the journal now, in order */
+            saved: unknown[] | null;
+            /** Format: int64 */
+            seen?: number;
+        };
+        WorkflowStepsPageDoc: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WorkflowStepsPageDoc.json
+             */
+            readonly $schema?: string;
+            more?: boolean;
+            /** @description The key after which the next page starts */
+            next?: string;
+            /** Format: int64 */
+            seen?: number;
+            steps: unknown[] | null;
+        };
+        WorkflowVersionResponse: {
+            code_version: string;
+            /** Format: date-time */
+            created_at: string;
+            description?: string;
+            id: string;
+            /**
+             * @description http calls the registered url; worker sends the call to a worker of the queue
+             * @enum {string}
+             */
+            mode: "http" | "worker";
+            name: string;
+            queue?: string;
+            url?: string;
         };
     };
     responses: never;
@@ -11596,6 +12079,223 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "sdk-read-workflow-steps": {
+        parameters: {
+            query?: {
+                /** @description The next key of the page before */
+                after?: string;
+                /** @description Read the waits that resolved after this number instead of a page */
+                seen?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Run ID */
+                runID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowStepsPageDoc"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "sdk-save-workflow-steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Run ID */
+                runID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowSaveDoc"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowSaveReplyDoc"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19065,6 +19765,80 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "get-event-storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventStorageResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -34717,6 +35491,94 @@ export interface operations {
             };
         };
     };
+    "test-webhook-subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook subscription ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     "test-webhook": {
         parameters: {
             query?: never;
@@ -35044,6 +35906,706 @@ export interface operations {
             };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "cancel-workflow-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelRunRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunControlBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "pause-workflow-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunControlBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "resume-workflow-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunControlBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "register-workflows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterWorkflowsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisterWorkflowsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "replay-workflow-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The dead letter to replay: its public id, such as run_01h455vb4pex5vsknk084sn02q, or its UUID */
+                runID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowReplayBody"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "get-workflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the workflow, or its slug in the environment of the key */
+                workflowID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "trigger-workflow": {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Idempotency-Key"?: string;
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                workflowID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriggerWorkflowRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkflowRunResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
