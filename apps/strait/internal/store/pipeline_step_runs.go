@@ -885,6 +885,17 @@ func (q *Queries) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, 
 }
 
 func scanPipelineStepRun(scanner scanTarget) (*domain.PipelineStepRun, error) {
+	dest, finish := pipelineStepRunScan()
+	if err := scanner.Scan(dest...); err != nil {
+		return nil, err
+	}
+	return finish(), nil
+}
+
+// pipelineStepRunScan returns the destinations of the columns of a step run and the function that
+// builds the step run once they hold a row, so that a row with more columns than the step run's
+// can be scanned in one call.
+func pipelineStepRunScan() (dest []any, finish func() *domain.PipelineStepRun) {
 	var sr domain.PipelineStepRun
 	var jobRunID *string
 	var output []byte
@@ -893,7 +904,7 @@ func scanPipelineStepRun(scanner scanTarget) (*domain.PipelineStepRun, error) {
 	var finishedAt *time.Time
 	var attempt int
 
-	err := scanner.Scan(
+	dest = []any{
 		&sr.ID,
 		&sr.PipelineRunID,
 		&sr.PipelineStepID,
@@ -908,25 +919,22 @@ func scanPipelineStepRun(scanner scanTarget) (*domain.PipelineStepRun, error) {
 		&finishedAt,
 		&attempt,
 		&sr.CreatedAt,
-	)
-	if err != nil {
-		return nil, err
 	}
-
-	if jobRunID != nil {
-		sr.JobRunID = *jobRunID
+	return dest, func() *domain.PipelineStepRun {
+		if jobRunID != nil {
+			sr.JobRunID = *jobRunID
+		}
+		if output != nil {
+			sr.Output = json.RawMessage(output)
+		}
+		if stepRunError != nil {
+			sr.Error = *stepRunError
+		}
+		sr.StartedAt = startedAt
+		sr.FinishedAt = finishedAt
+		sr.Attempt = attempt
+		return &sr
 	}
-	if output != nil {
-		sr.Output = json.RawMessage(output)
-	}
-	if stepRunError != nil {
-		sr.Error = *stepRunError
-	}
-	sr.StartedAt = startedAt
-	sr.FinishedAt = finishedAt
-	sr.Attempt = attempt
-
-	return &sr, nil
 }
 
 func (q *Queries) GetStepRunByPipelineRunAndRef(ctx context.Context, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
