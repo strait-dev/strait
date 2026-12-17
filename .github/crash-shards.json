@@ -156,5 +156,11 @@
     "job": 6,
     "run": "^TestWorkflowKillEverySecond$",
     "seconds": 160
+  },
+  {
+    "name": "workflows-gateway-kill",
+    "job": 2,
+    "run": "^TestWorkflowGatewayKill$",
+    "seconds": 120
   }
 ]
