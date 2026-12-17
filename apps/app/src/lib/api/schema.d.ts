@@ -2171,7 +2171,7 @@ export type paths = {
         put?: never;
         /**
          * Send event by prefix
-         * @description Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.
+         * @description Stores one event for each key with the prefix that a wait is open on now, in key order, at most 1000 keys, and answers how many. When more keys are left, the answer has more=true and next_after: send again with after=next_after to reach them, until more is false. Every open wait on the keys of a send is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.
          */
         post: operations["send-event-by-prefix"];
         delete?: never;
@@ -9263,6 +9263,10 @@ export type components = {
              * @example http://localhost:8080/schemas/SendEventByPrefixResponse.json
              */
             readonly $schema?: string;
+            /** @description True when keys with the prefix after next_after still have an open wait: send again with after=next_after */
+            more: boolean;
+            /** @description The last key stored. Pass it as the after query parameter to reach the keys that are left */
+            next_after?: string;
             /**
              * Format: int64
              * @description Events stored, one for each key with the prefix that a wait is open on
@@ -19560,7 +19564,10 @@ export interface operations {
     };
     "send-event-by-prefix": {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Event key to start after, as next_after of the previous answer. Leave it out for the first send */
+                after?: string;
+            };
             header?: never;
             path: {
                 prefix: string;
