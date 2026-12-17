@@ -232,16 +232,24 @@ func (q *Queries) LockPipelineStepByJobRunID(ctx context.Context, jobRunID strin
 	return q.lockStep(ctx, fieldJobRunID, jobRunID)
 }
 
-// lockedStepSelect reads a pipeline run with a step of it, and locks both, in one statement. Every
-// other writer of a step holds the run first, and the run is the first row this statement locks. When
-// it waits for a lock it returns the latest version of both rows, checked against its condition
-// again, so the step is read as of the lock and not as of the start of the statement.
-const lockedStepSelect = `SELECT ` + pipelineRunColumns + `,
+// lockedStepSelect reads a pipeline run with a step of it, and locks both, in one statement. The run
+// is locked first, in the locked CTE, whatever order the planner joins the two tables in, so this
+// statement meets every other writer of a step the way they meet each other, run first. The select
+// that follows locks both rows again, which waits for nothing, and so returns the latest version of
+// each, checked against its condition again, and the step is read as of the lock and not as of the
+// start of the statement. A caller adds the condition on the step in step.
+func lockedStepSelect(step string) string {
+	return `WITH locked AS MATERIALIZED (
+		SELECT r.id FROM runs r
+		WHERE r.kind = 'pipeline' AND r.id IN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE ` + step + `)
+		ORDER BY r.id FOR NO KEY UPDATE OF r)
+	SELECT ` + pipelineRunColumns + `,
 		s.id, s.pipeline_run_id, s.pipeline_step_id, s.step_ref, s.job_run_id, s.status,
 		s.deps_completed, s.deps_required, s.output, s.error, s.started_at, s.finished_at, s.attempt, s.created_at
 	FROM runs r
 	JOIN pipeline_step_runs s ON s.pipeline_run_id = r.id
-	WHERE r.kind = 'pipeline'`
+	WHERE r.id IN (SELECT id FROM locked) AND s.` + step
+}
 
 // scanLockedStep scans a row of lockedStepSelect.
 func scanLockedStep(row scanTarget) (*domain.PipelineRun, *domain.PipelineStepRun, error) {
@@ -260,8 +268,7 @@ func scanLockedStep(row scanTarget) (*domain.PipelineRun, *domain.PipelineStepRu
 // lockStep takes the column that identifies the step, which is one of the two
 // literals above and never input.
 func (q *Queries) lockStep(ctx context.Context, column, value string) (*domain.PipelineRun, *domain.PipelineStepRun, error) {
-	run, step, err := scanLockedStep(q.db.QueryRow(ctx, lockedStepSelect+`
-		  AND s.`+column+` = $1
+	run, step, err := scanLockedStep(q.db.QueryRow(ctx, lockedStepSelect(column+` = $1`)+`
 		FOR NO KEY UPDATE OF r, s`, value))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil
@@ -280,8 +287,7 @@ func (q *Queries) LockPipelineStepsByJobRunIDs(ctx context.Context, jobRunIDs []
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineStepsByJobRunIDs")
 	defer span.End()
 
-	rows, err := q.db.Query(ctx, lockedStepSelect+`
-		  AND s.job_run_id = ANY($1::uuid[])
+	rows, err := q.db.Query(ctx, lockedStepSelect(`job_run_id = ANY($1::uuid[])`)+`
 		ORDER BY r.id, s.id
 		FOR NO KEY UPDATE OF r, s`, jobRunIDs)
 	if err != nil {

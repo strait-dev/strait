@@ -56,6 +56,7 @@ func (l *sqlLog) reset() {
 // hand-off the load scenario 08 repeats for every chain. A new statement on this path is paid on
 // every chained run, so a count over its budget is a regression to fix or to account for.
 const (
+	chainTriggerStatements  = 10
 	chainFirstEndStatements = 7
 	chainLastEndStatements  = 9
 )
@@ -72,7 +73,7 @@ func TestChainedRunStatements(t *testing.T) {
 		t.Cleanup(pool.Close)
 		queries := store.New(pool)
 		q := queue.NewPgQueQueue(pool, queue.NewPostgresRunWriter(pool), queue.PgQueConfig{ConsumerName: "chain-statements"})
-		_, callback := newPipelineStack(queries, q, slog.New(slog.DiscardHandler))
+		engine, callback := newPipelineStack(queries, q, slog.New(slog.DiscardHandler))
 
 		end := func(run *domain.PipelineRun, ref string) {
 			t.Helper()
@@ -89,6 +90,19 @@ func TestChainedRunStatements(t *testing.T) {
 		warm := s.run(t, jobStep("first"), jobStep("second", "first"))
 		end(warm, "first")
 
+		// A trigger of a pipeline that the caller read starts its first step in one transaction.
+		scope, err := store.NewProjectScope(s.project)
+		require.NoError(t, err)
+		loaded, err := queries.GetPipelineScoped(ctx, scope, run.PipelineID)
+		require.NoError(t, err)
+		require.True(t, loaded.NoCanary, "a pipeline with no canary says so")
+		counter.reset()
+		triggered, err := engine.TriggerLoadedPipeline(ctx, loaded, s.project, nil, domain.TriggerManual, nil, nil)
+		require.NoError(t, err)
+		trigger := counter.Statements()
+		assert.LessOrEqual(t, trigger, int64(chainTriggerStatements), "the trigger:%s", counter.summary())
+		assert.NotEmpty(t, triggered.ID)
+
 		end(run, "first")
 		first := counter.Statements()
 		assert.LessOrEqual(t, first, int64(chainFirstEndStatements), "the end of the first job run:%s", counter.summary())
@@ -99,6 +113,6 @@ func TestChainedRunStatements(t *testing.T) {
 		last := counter.Statements()
 		assert.LessOrEqual(t, last, int64(chainLastEndStatements), "the end of the last job run:%s", counter.summary())
 		assert.Equal(t, domain.WfStatusCompleted, s.status(t, run.ID))
-		t.Logf("statements: first end %d, last end %d", first, last)
+		t.Logf("statements: trigger %d, first end %d, last end %d", trigger, first, last)
 	})
 }

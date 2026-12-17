@@ -130,9 +130,11 @@ func (q *Queries) requireCurrentProjectContext(ctx context.Context, projectID st
 
 // pipelineSelect is the columns scanPipeline reads.
 const pipelineSelect = `
-		SELECT id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
-		       max_parallel_steps, cron, cron_timezone, cron_overlap_policy, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')
+		SELECT ` + pipelineColumns + `
 		FROM pipelines`
+
+const pipelineColumns = `id, project_id, name, slug, description, enabled, version, timeout_secs, max_concurrent_runs,
+		       max_parallel_steps, cron, cron_timezone, cron_overlap_policy, undo_on_failure, tags, version_id, version_policy, backwards_compatible, created_by, updated_by, created_at, updated_at, COALESCE(environment_id::text, '')`
 
 func (q *Queries) GetPipeline(ctx context.Context, id string) (*domain.Pipeline, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipeline")
@@ -415,6 +417,11 @@ func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 }
 
 func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
+	return scanPipelineWith(scanner)
+}
+
+// scanPipelineWith scans the columns of a pipeline and then the columns after them, which are extra.
+func scanPipelineWith(scanner scanTarget, extra ...any) (*domain.Pipeline, error) {
 	var pipeline domain.Pipeline
 	var description *string
 	var cron *string
@@ -425,7 +432,7 @@ func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
 	var createdBy *string
 	var updatedBy *string
 
-	err := scanner.Scan(
+	err := scanner.Scan(append([]any{
 		&pipeline.ID,
 		&pipeline.ProjectID,
 		&pipeline.Name,
@@ -449,7 +456,7 @@ func scanPipeline(scanner scanTarget) (*domain.Pipeline, error) {
 		&pipeline.CreatedAt,
 		&pipeline.UpdatedAt,
 		&pipeline.EnvironmentID,
-	)
+	}, extra...)...)
 	if err != nil {
 		return nil, err
 	}

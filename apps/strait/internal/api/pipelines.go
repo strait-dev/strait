@@ -697,24 +697,18 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 		return nil, huma.Error400BadRequest("triggered_by cron is reserved for scheduled runs")
 	}
 
-	scope, err := requestProjectScope(wf.ProjectID)
-	if err != nil {
+	if _, err := requestProjectScope(wf.ProjectID); err != nil {
 		return nil, err
 	}
-	steps, err := s.pipelineStore().ListStepsByPipelineVersionScoped(ctx, scope, pipelineID, wf.Version)
-	if err != nil {
-		return nil, internalError("failed to load pipeline steps", err)
-	}
-	if err := s.validatePipelinePolicy(ctx, wf.ProjectID, steps); err != nil {
-		return nil, pipelinePolicyError(err, http.StatusConflict)
-	}
 
+	// The engine checks the project's policy against the steps the run will have, after canary
+	// routing and overrides, so the handler does not read them a second time.
 	triggeredBy := req.TriggeredBy
 	if triggeredBy == "" {
 		triggeredBy = domain.TriggerManual
 	}
 
-	run, err := s.pipelineEngine.TriggerPipeline(ctx, pipelineID, req.ProjectID, req.Payload, triggeredBy, req.StepOverrides, req.Tags)
+	run, err := s.triggerOwnedPipeline(ctx, wf, req.ProjectID, req.Payload, triggeredBy, req.StepOverrides, req.Tags)
 	if err != nil {
 		if errors.Is(err, store.ErrPipelineNotFound) {
 			return nil, huma.Error404NotFound("pipeline not found")
@@ -749,6 +743,36 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 	})
 
 	return &TriggerPipelineOutput{Body: run}, nil
+}
+
+// loadedPipelineTrigger is a PipelineTrigger that can start a pipeline its caller has read.
+type loadedPipelineTrigger interface {
+	TriggerLoadedPipeline(
+		ctx context.Context,
+		wf *domain.Pipeline,
+		projectID string,
+		payload json.RawMessage,
+		triggeredBy string,
+		stepOverrides []domain.StepOverride,
+		extraTags map[string]string,
+	) (*domain.PipelineRun, error)
+}
+
+// triggerOwnedPipeline starts the pipeline the handler read. When that read was made in the project of
+// the request, the engine takes it as it is and does not read the pipeline a second time.
+func (s *Server) triggerOwnedPipeline(
+	ctx context.Context,
+	wf *domain.Pipeline,
+	projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	stepOverrides []domain.StepOverride,
+	extraTags map[string]string,
+) (*domain.PipelineRun, error) {
+	if engine, ok := s.pipelineEngine.(loadedPipelineTrigger); ok && projectIDFromContext(ctx) == wf.ProjectID {
+		return engine.TriggerLoadedPipeline(ctx, wf, projectID, payload, triggeredBy, stepOverrides, extraTags)
+	}
+	return s.pipelineEngine.TriggerPipeline(ctx, wf.ID, projectID, payload, triggeredBy, stepOverrides, extraTags)
 }
 
 type DryRunPipelineInput struct {
