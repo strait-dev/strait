@@ -358,7 +358,7 @@ var _ APIStore = &APIStoreMock{}
 //			SendKeyEventFunc: func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
 //				panic("mock out the SendKeyEvent method")
 //			},
-//			SendPrefixEventsFunc: func(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
+//			SendPrefixEventsFunc: func(ctx context.Context, scope store.ProjectScope, prefix string, after string, event *domain.KeyEvent) (store.PrefixSend, error) {
 //				panic("mock out the SendPrefixEvents method")
 //			},
 //			AddressEventFunc: func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error {
@@ -1259,7 +1259,7 @@ type APIStoreMock struct {
 	SendKeyEventFunc func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
 
 	// SendPrefixEventsFunc mocks the SendPrefixEvents method.
-	SendPrefixEventsFunc func(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error)
+	SendPrefixEventsFunc func(ctx context.Context, scope store.ProjectScope, prefix string, after string, event *domain.KeyEvent) (store.PrefixSend, error)
 
 	// AddressEventFunc mocks the AddressEvent method.
 	AddressEventFunc func(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
@@ -2806,6 +2806,8 @@ type APIStoreMock struct {
 			Scope store.ProjectScope
 			// Prefix is the prefix argument value.
 			Prefix string
+			// After is the after argument value.
+			After string
 			// Event is the event argument value.
 			Event *domain.KeyEvent
 		}
@@ -9676,16 +9678,18 @@ func (mock *APIStoreMock) SendKeyEvent(ctx context.Context, scope store.ProjectS
 }
 
 // SendPrefixEvents calls SendPrefixEventsFunc.
-func (mock *APIStoreMock) SendPrefixEvents(ctx context.Context, scope store.ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
+func (mock *APIStoreMock) SendPrefixEvents(ctx context.Context, scope store.ProjectScope, prefix string, after string, event *domain.KeyEvent) (store.PrefixSend, error) {
 	callInfo := struct {
 		Ctx    context.Context
 		Scope  store.ProjectScope
 		Prefix string
+		After  string
 		Event  *domain.KeyEvent
 	}{
 		Ctx:    ctx,
 		Scope:  scope,
 		Prefix: prefix,
+		After:  after,
 		Event:  event,
 	}
 	mock.lockSendPrefixEvents.Lock()
@@ -9693,12 +9697,12 @@ func (mock *APIStoreMock) SendPrefixEvents(ctx context.Context, scope store.Proj
 	mock.lockSendPrefixEvents.Unlock()
 	if mock.SendPrefixEventsFunc == nil {
 		var (
-			nOut   int64
-			errOut error
+			prefixSendOut store.PrefixSend
+			errOut        error
 		)
-		return nOut, errOut
+		return prefixSendOut, errOut
 	}
-	return mock.SendPrefixEventsFunc(ctx, scope, prefix, event)
+	return mock.SendPrefixEventsFunc(ctx, scope, prefix, after, event)
 }
 
 // AddressEvent calls AddressEventFunc.
@@ -9816,12 +9820,14 @@ func (mock *APIStoreMock) SendPrefixEventsCalls() []struct {
 	Ctx    context.Context
 	Scope  store.ProjectScope
 	Prefix string
+	After  string
 	Event  *domain.KeyEvent
 } {
 	var calls []struct {
 		Ctx    context.Context
 		Scope  store.ProjectScope
 		Prefix string
+		After  string
 		Event  *domain.KeyEvent
 	}
 	mock.lockSendPrefixEvents.RLock()

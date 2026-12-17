@@ -104,8 +104,13 @@ func TestDUR312_WhenTheSIEMBreakerMoves(t *testing.T) {
 			down, down, down, down, {answer: siemAnswer{status: 200}, calls: 1}, down, down, down, down, opens,
 		}},
 		{"a batch the SIEM refuses is an answer", []siemStep{down, down, down, down, rejected, down, down, down, down, opens}},
-		{"a deadline does not count as a failure", []siemStep{
-			down, down, down, down, {answer: siemAnswer{err: context.DeadlineExceeded}, calls: 1}, down, down, down, down, opens,
+		{"a deadline counts as a failure and is not sent again", []siemStep{
+			down, down, down, down,
+			{answer: siemAnswer{err: context.DeadlineExceeded}, calls: 1, state: BreakerStateOpen},
+			{state: BreakerStateOpen},
+		}},
+		{"a cancel does not count as a failure", []siemStep{
+			down, down, down, down, {answer: siemAnswer{err: context.Canceled}, calls: 1}, down, down, down, down, opens,
 		}},
 		{"it refuses for 30 seconds, then one success closes it", append(open[:5:5],
 			siemStep{wait: 30*time.Second - 1, state: BreakerStateOpen},

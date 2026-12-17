@@ -50,6 +50,7 @@ which function or statement each action stands for.
 | [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, and when the repair of a received event may |
 | [wait-lock-order](wait-lock-order/README.md) | the row locks of a run and its event wait across a send, a finished child and a timeout |
 | [event-wait](event-wait/README.md) | one event on a key: the waits that are open, a wait that opens at the same moment, blocks, a timeout, a cancel and kills |
+| [prefix-send](prefix-send/README.md) | a series of sends by prefix paged by a key cursor: the bound on keys, waits that close, the answer that says keys are left |
 | [step-wait-send](step-wait-send/README.md) | an event sent to a pipeline step: the wait and its step, a crash and a cancel |
 | [activation](activation/README.md) | a scheduled run from its due time to its start: the leader that releases it, a lost wake, a cancel, and the start window |
 | [dependency-release](dependency-release/README.md) | which waiting run a finished job dependency may queue |

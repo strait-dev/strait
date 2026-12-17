@@ -232,112 +232,83 @@ func (q *Queries) LockPipelineStepByJobRunID(ctx context.Context, jobRunID strin
 	return q.lockStep(ctx, fieldJobRunID, jobRunID)
 }
 
+// lockedStepSelect reads a pipeline run with a step of it, and locks both, in one statement. The run
+// is locked first, in the locked CTE, whatever order the planner joins the two tables in, so this
+// statement meets every other writer of a step the way they meet each other, run first. The select
+// that follows locks both rows again, which waits for nothing, and so returns the latest version of
+// each, checked against its condition again, and the step is read as of the lock and not as of the
+// start of the statement. A caller adds the condition on the step in step.
+func lockedStepSelect(step string) string {
+	// run-kinds: pipeline. The locked CTE compares the kind of the run it locks.
+	return `WITH locked AS MATERIALIZED (
+		SELECT r.id FROM runs r
+		WHERE r.kind = 'pipeline' AND r.id IN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE ` + step + `)
+		ORDER BY r.id FOR NO KEY UPDATE OF r)
+	SELECT ` + pipelineRunColumns + `,
+		s.id, s.pipeline_run_id, s.pipeline_step_id, s.step_ref, s.job_run_id, s.status,
+		s.deps_completed, s.deps_required, s.output, s.error, s.started_at, s.finished_at, s.attempt, s.created_at
+	FROM runs r
+	JOIN pipeline_step_runs s ON s.pipeline_run_id = r.id
+	WHERE r.id IN (SELECT id FROM locked) AND s.` + step
+}
+
+// scanLockedStep scans a row of lockedStepSelect.
+func scanLockedStep(row scanTarget) (*domain.PipelineRun, *domain.PipelineStepRun, error) {
+	runDest, finishRun := pipelineRunScan(false)
+	stepDest, finishStep := pipelineStepRunScan()
+	if err := row.Scan(append(runDest, stepDest...)...); err != nil {
+		return nil, nil, err
+	}
+	run, err := finishRun()
+	if err != nil {
+		return nil, nil, err
+	}
+	return run, finishStep(), nil
+}
+
 // lockStep takes the column that identifies the step, which is one of the two
 // literals above and never input.
 func (q *Queries) lockStep(ctx context.Context, column, value string) (*domain.PipelineRun, *domain.PipelineStepRun, error) {
-	lockRun := pipelineRunSelect + `
-		  AND r.id = (SELECT pipeline_run_id FROM pipeline_step_runs WHERE ` + column + ` = $1)
-		FOR NO KEY UPDATE OF r`
-	readStep := `
-		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
-		FROM pipeline_step_runs
-		WHERE ` + column + ` = $1`
-
-	var runRow, stepRow func() pgx.Row
-	if sender, ok := q.db.(interface {
-		SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults
-	}); ok {
-		batch := &pgx.Batch{}
-		batch.Queue(lockRun, value)
-		batch.Queue(readStep, value)
-		results := sender.SendBatch(ctx, batch)
-		defer func() { _ = results.Close() }()
-		runRow, stepRow = results.QueryRow, results.QueryRow
-	} else {
-		runRow = func() pgx.Row { return q.db.QueryRow(ctx, lockRun, value) }
-		stepRow = func() pgx.Row { return q.db.QueryRow(ctx, readStep, value) }
-	}
-
-	run, err := scanPipelineRun(runRow())
+	run, step, err := scanLockedStep(q.db.QueryRow(ctx, lockedStepSelect(column+` = $1`)+`
+		FOR NO KEY UPDATE OF r, s`, value))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("lock pipeline run of step: %w", err)
-	}
-	step, err := scanPipelineStepRun(stepRow())
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil
-	}
-	if err != nil {
-		return nil, nil, fmt.Errorf("get locked step run: %w", err)
+		return nil, nil, fmt.Errorf("lock pipeline step: %w", err)
 	}
 	return run, step, nil
 }
 
 // LockPipelineStepsByJobRunIDs is LockPipelineStepByJobRunID for many job runs:
-// it locks, in id order, the runs of the steps those job runs execute, and then
-// reads the steps, in one round trip. A job run that executes no step is left
-// out of the result.
-//
-//nolint:maintidx // Lock the runs in id order, then read the steps.
+// it locks, in id order, the runs of the steps those job runs execute and the
+// steps, and returns them, in one statement. A job run that executes no step is
+// left out of the result.
 func (q *Queries) LockPipelineStepsByJobRunIDs(ctx context.Context, jobRunIDs []string) ([]domain.PipelineRun, []domain.PipelineStepRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineStepsByJobRunIDs")
 	defer span.End()
 
-	lockRuns := pipelineRunSelect + `
-		  AND r.id IN (SELECT pipeline_run_id FROM pipeline_step_runs WHERE job_run_id = ANY($1::uuid[]))
-		ORDER BY r.id
-		FOR NO KEY UPDATE OF r`
-	readSteps := `
-		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
-		FROM pipeline_step_runs
-		WHERE job_run_id = ANY($1::uuid[])`
-
-	var runRows, stepRows func() (pgx.Rows, error)
-	if sender, ok := q.db.(interface {
-		SendBatch(ctx context.Context, batch *pgx.Batch) pgx.BatchResults
-	}); ok {
-		batch := &pgx.Batch{}
-		batch.Queue(lockRuns, jobRunIDs)
-		batch.Queue(readSteps, jobRunIDs)
-		results := sender.SendBatch(ctx, batch)
-		defer func() { _ = results.Close() }()
-		runRows, stepRows = results.Query, results.Query
-	} else {
-		runRows = func() (pgx.Rows, error) { return q.db.Query(ctx, lockRuns, jobRunIDs) }
-		stepRows = func() (pgx.Rows, error) { return q.db.Query(ctx, readSteps, jobRunIDs) }
-	}
-
-	rows, err := runRows()
+	rows, err := q.db.Query(ctx, lockedStepSelect(`job_run_id = ANY($1::uuid[])`)+`
+		ORDER BY r.id, s.id
+		FOR NO KEY UPDATE OF r, s`, jobRunIDs)
 	if err != nil {
-		return nil, nil, fmt.Errorf("lock pipeline runs of steps: %w", err)
+		return nil, nil, fmt.Errorf("lock pipeline steps: %w", err)
 	}
-	runs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.PipelineRun, error) {
-		run, err := scanPipelineRun(row)
+	defer rows.Close()
+	var runs []domain.PipelineRun
+	var steps []domain.PipelineStepRun
+	for rows.Next() {
+		run, step, err := scanLockedStep(rows)
 		if err != nil {
-			return domain.PipelineRun{}, err
+			return nil, nil, fmt.Errorf("lock pipeline steps: %w", err)
 		}
-		return *run, nil
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("lock pipeline runs of steps: %w", err)
-	}
-	rows, err = stepRows()
-	if err != nil {
-		return nil, nil, fmt.Errorf("get locked step runs: %w", err)
-	}
-	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.PipelineStepRun, error) {
-		step, err := scanPipelineStepRun(row)
-		if err != nil {
-			return domain.PipelineStepRun{}, err
+		if len(runs) == 0 || runs[len(runs)-1].ID != run.ID {
+			runs = append(runs, *run)
 		}
-		return *step, nil
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("get locked step runs: %w", err)
+		steps = append(steps, *step)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("lock pipeline steps: %w", err)
 	}
 	return runs, steps, nil
 }

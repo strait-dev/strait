@@ -938,41 +938,24 @@ func TestHandleTriggerPipeline_PIPE055(t *testing.T) {
 				Code)
 		require.False(t, triggerCalled)
 	})
-	t.Run("policy violation blocks trigger", func(t *testing.T) {
+	t.Run("policy violation of the engine is a conflict", func(t *testing.T) {
 		t.Parallel()
-		triggerCalled := false
 		trigger := &mockPipelineTrigger{
 			triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
-				triggerCalled = true
-				return &domain.PipelineRun{ProjectID: "proj-1", ID: "wr-1"}, nil
+				return nil, fmt.Errorf("pipeline policy: %w: max_fan_out", domain.ErrPipelinePolicyViolation)
 			},
 		}
 		ms := &APIStoreMock{
 			GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
 				return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true, Version: 1}, nil
 			},
-			ListStepsByPipelineVersionFunc: func(_ context.Context, _ string, _ int) ([]domain.PipelineStep, error) {
-				return []domain.PipelineStep{
-					{StepRef: "root"},
-					{StepRef: "child-a", DependsOn: []string{"root"}},
-					{StepRef: "child-b", DependsOn: []string{"root"}},
-				}, nil
-			},
-			GetPipelinePolicyByProjectFunc: func(_ context.Context, projectID string) (*domain.PipelinePolicy, error) {
-				return &domain.PipelinePolicy{ProjectID: projectID, MaxFanOut: 1}, nil
-			},
 		}
 
 		srv := newPipelineTestServer(t, ms, &mockQueue{}, nil, trigger)
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines/wf-1/trigger", `{"project_id":"proj-1"}`))
-		require.Equal(t, http.StatusConflict,
-			w.
-				Code)
-		require.Contains(
-			t, w.Body.
-				String(), "max_fan_out")
-		require.False(t, triggerCalled)
+		require.Equal(t, http.StatusConflict, w.Code)
+		require.Contains(t, w.Body.String(), "max_fan_out")
 	})
 }
 

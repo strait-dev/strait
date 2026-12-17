@@ -1383,6 +1383,9 @@ type Pipeline struct {
 	UpdatedBy           string        `json:"updated_by,omitempty"`
 	CreatedAt           time.Time     `json:"created_at"`
 	UpdatedAt           time.Time     `json:"updated_at"`
+	// NoCanary is set by the read of a pipeline that found no canary of it, so a trigger need not look for one.
+	// The zero value means the read did not look, and the trigger does.
+	NoCanary bool `json:"-"`
 }
 
 // PipelineStep represents a step (node) within a pipeline DAG.

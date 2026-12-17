@@ -122,41 +122,66 @@ func (q *Queries) AddressEvent(ctx context.Context, scope ProjectScope, event *d
 	return nil
 }
 
+// PrefixSend is what one send by prefix did. When More is set, keys of the prefix after Next still
+// have an open wait: the caller sends again with Next as the cursor to reach them.
+type PrefixSend struct {
+	Sent int64
+	More bool
+	Next string
+}
+
 // SendPrefixEvents stores one event for each key with the prefix that an open wait the sender reaches
-// has now, at most eventPrefixKeyLimit, and returns how many it stored. The keys of the server
-// (domain.SpawnAwaitEventKeyPrefix) are never among them, whatever the prefix.
-func (q *Queries) SendPrefixEvents(ctx context.Context, scope ProjectScope, prefix string, event *domain.KeyEvent) (int64, error) {
+// has now and that sorts after the cursor, at most eventPrefixKeyLimit, in key order. The keys of the
+// server (domain.SpawnAwaitEventKeyPrefix) are never among them, whatever the prefix. An empty cursor
+// starts at the first key. When keys are left, More is set and Next is the last key stored: a send
+// with it as the cursor starts right after, so a series of sends reaches every key once and no wait
+// gets the same send twice. The statement takes no lock: a wait opening on a key meets the event
+// through the key lock of its own opening, as with a send by key.
+func (q *Queries) SendPrefixEvents(ctx context.Context, scope ProjectScope, prefix, after string, event *domain.KeyEvent) (PrefixSend, error) {
+	return q.sendPrefixEvents(ctx, scope, prefix, after, event, eventPrefixKeyLimit)
+}
+
+func (q *Queries) sendPrefixEvents(ctx context.Context, scope ProjectScope, prefix, after string, event *domain.KeyEvent, limit int) (PrefixSend, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SendPrefixEvents")
 	defer span.End()
 
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return 0, fmt.Errorf("send events by prefix: %w", err)
+		return PrefixSend{}, fmt.Errorf("send events by prefix: %w", err)
 	}
-	tag, err := q.db.Exec(ctx, `
-		WITH keys AS (
+	var result PrefixSend
+	var next *string
+	err = q.db.QueryRow(ctx, `
+		WITH found AS (
 			SELECT DISTINCT w.event_key FROM run_waits w
 			WHERE w.project_id = $1 AND w.status = 'waiting' AND w.trigger_type = 'event'
 			  AND w.event_key LIKE $2 ESCAPE '\'
+			  AND w.event_key > $10
 			  AND NOT starts_with(w.event_key, '`+domain.SpawnAwaitEventKeyPrefix+`')
 			  AND ($5::boolean OR w.environment_id IS NOT DISTINCT FROM $4::uuid)
 			  AND CASE WHEN w.source_type = 'pipeline_step' THEN $7::boolean ELSE $6::boolean END
 			  AND `+liveProject("$1")+`
-			ORDER BY w.event_key LIMIT $9
+			ORDER BY w.event_key LIMIT $9 + 1
 		),
+		keys AS (SELECT event_key FROM found ORDER BY event_key LIMIT $9),
 		stored AS (
 			INSERT INTO events (id, project_id, event_key, payload, environment_id, any_environment,
 				reaches_jobs, reaches_pipelines, sent_by, received_at)
 			SELECT uuidv7(), $1, event_key, $3::jsonb, $4, $5, $6, $7, $8, clock_timestamp() FROM keys
 			RETURNING id, project_id, environment_id
-		)`+workflowEventTimerEffect("stored")+`
-		`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM stored`),
+		)`+workflowEventTimerEffect("stored")+`,
+		timer AS (`+timerInsert(`SELECT 'event_delivery', id::text, project_id, environment_id, now() FROM stored`)+`)
+		SELECT (SELECT count(*) FROM keys), (SELECT count(*) FROM found) > $9, (SELECT max(event_key) FROM keys)`,
 		projectID, escapeLikePattern(prefix)+"%", inboundEventPayload(event.Payload), dbscan.NilIfEmptyString(event.Reach.EnvironmentID),
-		event.Reach.AnyEnvironment, event.Reach.Jobs, event.Reach.Pipelines, event.SentBy, eventPrefixKeyLimit)
+		event.Reach.AnyEnvironment, event.Reach.Jobs, event.Reach.Pipelines, event.SentBy, limit, after,
+	).Scan(&result.Sent, &result.More, &next)
 	if err != nil {
-		return 0, fmt.Errorf("send events by prefix: %w", err)
+		return PrefixSend{}, fmt.Errorf("send events by prefix: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	if result.More && next != nil {
+		result.Next = *next
+	}
+	return result, nil
 }
 
 // NextWaitsOfEvents returns the open waits that the given events may end and that their deliveries

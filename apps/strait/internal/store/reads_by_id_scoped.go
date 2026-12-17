@@ -45,14 +45,19 @@ func (q *Queries) GetPipelineScoped(ctx context.Context, scope ProjectScope, id 
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)
 	}
-	pipeline, err := scanPipeline(q.db.QueryRow(ctx, pipelineSelect+`
-		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), id, projectID))
+	// The read says whether the pipeline has a canary, so that a trigger does not ask in a statement of its own.
+	var noCanary bool
+	pipeline, err := scanPipelineWith(q.db.QueryRow(ctx, `SELECT `+pipelineColumns+`,
+		NOT EXISTS (SELECT 1 FROM canary_deployments c WHERE c.project_id = pipelines.project_id AND c.pipeline_id = pipelines.id)
+		FROM pipelines
+		WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"), id, projectID), &noCanary)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrPipelineNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get pipeline: %w", err)
 	}
+	pipeline.NoCanary = noCanary
 	return pipeline, nil
 }
 

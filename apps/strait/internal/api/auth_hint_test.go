@@ -167,7 +167,9 @@ func newHintFixture(t *testing.T, projects ...*hintProject) *hintFixture {
 	client, err := pubsub.NewRedisClient("redis://"+miniredis.RunT(t).Addr(), "", nil, pubsub.RedisPoolOptions{PoolSize: 8})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
-	asInProduction(client)
+	// These tests count round trips, so a call that misses the production deadline on a busy machine
+	// must not turn into a second read.
+	asInProductionUnhurried(client)
 	log := &tripLog{}
 	client.AddHook(log)
 

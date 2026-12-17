@@ -301,8 +301,8 @@ POST /v1/environments/{envID}/unarchive | key | 404 environment not found
 POST /v1/environments/{envID}/unarchive | internal | 404 environment not found
 POST /v1/event-sources/{sourceID}/subscribe | key | 404 event source not found
 POST /v1/event-sources/{sourceID}/subscribe | internal | 404 event source not found
-POST /v1/events/prefix/{prefix}/send | key | 200 {"sent":0}
-POST /v1/events/prefix/{prefix}/send | internal | 200 {"sent":0}
+POST /v1/events/prefix/{prefix}/send | key | 200 {"sent":0,"more":false}
+POST /v1/events/prefix/{prefix}/send | internal | 200 {"sent":0,"more":false}
 POST /v1/events/{eventKey}/send | key | 200 {<a new event of the caller>}
 POST /v1/events/{eventKey}/send | internal | 200 {<a new event of the caller>}
 POST /v1/job-groups/{groupID}/pause-all | key | 404 job group not found

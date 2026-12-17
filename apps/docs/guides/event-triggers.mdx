@@ -133,7 +133,18 @@ curl -X POST http://localhost:8080/v1/events/prefix/batch-42:/send \
   -d '{"payload": {"approved": true}}'
 ```
 
-Strait stores one event for each key that a run waits on now and that starts with `batch-42:`, up to 1,000 keys per request, and answers with their number as `sent`. The waits end right after the answer. A job run that was waiting goes back to the queue with the payload, and a pipeline step completes with it.
+Strait stores one event for each key that a run waits on now and that starts with `batch-42:`, in key order, up to 1,000 keys per request, and answers with their number as `sent`. The waits end right after the answer. A job run that was waiting goes back to the queue with the payload, and a pipeline step completes with it.
+
+When more than 1,000 keys match, the answer has `"more": true` and `next_after`, the last key it stored. Send again with that key as the `after` query parameter to reach the keys that are left, and repeat until `more` is false:
+
+```bash
+curl -X POST "http://localhost:8080/v1/events/prefix/batch-42:/send?after=batch-42:0999" \
+  -H "Authorization: Bearer strait_..." \
+  -H "Content-Type: application/json" \
+  -d '{"payload": {"approved": true}}'
+```
+
+A send with no `after` starts at the first key again, so a key gets one event for each series of sends you start. Follow the answers and no key is skipped or sent twice. A wait that opens on a key before the cursor while the series runs is not reached by it.
 
 The runs an event starts count against the project's enqueue rate like any other. When the project is over its rate, the event stays stored and Strait tries again until the rate allows it.
 

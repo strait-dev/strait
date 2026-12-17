@@ -258,15 +258,23 @@ func siemRetryDelay(attempt int) time.Duration {
 }
 
 // siemFailed reports whether err is a transient failure of the SIEM: a network error or a 5xx. Only
-// such an error is worth a retry and counts for the breaker. After a 4xx the SIEM is healthy and the
-// payload was rejected, a request that cannot be built fails again in the same way, and the end of the
-// caller's context says nothing about the SIEM.
+// such an error is worth a retry. After a 4xx the SIEM is healthy and the payload was rejected, a request
+// that cannot be built fails again in the same way, and the end of the caller's context is not a retry
+// either (siemUnanswered says which of those ends count for the breaker).
 func siemFailed(err error) bool {
 	if _, ok := errors.AsType[*terminalStatusError](err); ok {
 		return false
 	}
 	return err != nil && !errors.Is(err, errRequestConstruct) &&
 		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+}
+
+// siemUnanswered reports whether err counts against the breaker: a failure worth a retry, or a
+// deadline. A SIEM that hangs until the deadline is down for the drain, so it counts, but its batch
+// is not sent again: the deadline has passed for the retries too. A cancel still says nothing about
+// the SIEM.
+func siemUnanswered(err error) bool {
+	return siemFailed(err) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // BreakerState returns the current circuit-breaker state as one of
@@ -480,7 +488,8 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		return err
 	}
 
-	// The breaker counts a batch once, however often it was tried, and only if the SIEM failed it. last
+	// The breaker counts a batch once, however often it was tried, and only if the SIEM failed it or
+	// did not answer by the deadline. last
 	// has the error of the caller.
 	var last error
 	attempts := guard.Retry(d.retryPolicy, func(ctx context.Context) (tick.None, error) {
@@ -491,7 +500,7 @@ func (d *AuditSIEMDrain) ForwardBatch(ctx context.Context, events []domain.Audit
 		if _, err := attempts(ctx); err != nil && ctx.Err() != nil {
 			last = ctx.Err() // the caller gave up, perhaps between two attempts
 		}
-		if siemFailed(last) {
+		if siemUnanswered(last) {
 			return tick.None{}, last
 		}
 		return tick.None{}, nil

@@ -123,7 +123,26 @@ func (e *PipelineEngine) TriggerPipeline(
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
 ) (*domain.PipelineRun, error) {
-	return e.triggerPipelineInternal(ctx, pipelineID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags)
+	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags)
+}
+
+// TriggerLoadedPipeline is TriggerPipeline for a caller that has read the pipeline in the project it
+// names, so the engine does not read it again. The caller's read is the one the engine would make: a
+// project that is not the pipeline's is refused as a pipeline that is not found, and the pipeline is
+// not changed.
+func (e *PipelineEngine) TriggerLoadedPipeline(
+	ctx context.Context,
+	wf *domain.Pipeline,
+	projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	stepOverrides []domain.StepOverride,
+	extraTags map[string]string,
+) (*domain.PipelineRun, error) {
+	if wf == nil {
+		return nil, errors.New("trigger loaded pipeline: pipeline is nil")
+	}
+	return e.triggerPipelineInternal(ctx, wf, wf.ID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags)
 }
 
 // TriggerSubPipeline triggers a pipeline as a child of another pipeline run.
@@ -135,7 +154,7 @@ func (e *PipelineEngine) TriggerSubPipeline(
 	parentPipelineRunID string,
 	parentStepRunID string,
 ) (*domain.PipelineRun, error) {
-	return e.triggerPipelineInternal(ctx, pipelineID, projectID, payload, triggeredBy, parentPipelineRunID, parentStepRunID, nil, nil)
+	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, parentPipelineRunID, parentStepRunID, nil, nil)
 }
 
 func (e *PipelineEngine) recordTrigger(ctx context.Context, status string) {
@@ -179,6 +198,7 @@ func (e *PipelineEngine) listStepsByPipelineVersion(ctx context.Context, project
 
 func (e *PipelineEngine) triggerPipelineInternal(
 	ctx context.Context,
+	loaded *domain.Pipeline,
 	pipelineID, projectID string,
 	payload json.RawMessage,
 	triggeredBy string,
@@ -201,7 +221,7 @@ func (e *PipelineEngine) triggerPipelineInternal(
 		e.recordTrigger(ctx, triggerStatus)
 	}()
 
-	wf, projectID, overlap, err := e.loadRunnablePipeline(ctx, pipelineID, projectID)
+	wf, projectID, overlap, err := e.loadRunnablePipeline(ctx, loaded, pipelineID, projectID)
 	if err != nil {
 		triggerStatus = outcomeError
 		return nil, err
@@ -372,18 +392,30 @@ func (e *PipelineEngine) createRunnablePipelineRun(
 	return wfRun, stepRuns, nil
 }
 
-func (e *PipelineEngine) loadRunnablePipeline(ctx context.Context, pipelineID, projectID string) (loaded *domain.Pipeline, runProjectID string, overlap domain.CronOverlapPolicy, loadErr error) {
-	var wf *domain.Pipeline
-	var err error
-	if projectID == "" {
-		wf, err = e.store.GetPipeline(ctx, pipelineID)
-	} else {
-		scope, scopeErr := projectScopeOf(projectID)
-		if scopeErr != nil {
-			return nil, "", "", scopeErr
+// readPipeline is the pipeline a trigger starts: the one its caller read, as a copy, or the one the store
+// reads in the project, or by id when no project is named.
+func (e *PipelineEngine) readPipeline(ctx context.Context, loaded *domain.Pipeline, pipelineID, projectID string) (*domain.Pipeline, error) {
+	switch {
+	case loaded != nil:
+		if projectID != "" && projectID != loaded.ProjectID {
+			return nil, store.ErrPipelineNotFound
 		}
-		wf, err = e.store.GetPipelineScoped(ctx, scope, pipelineID)
+		// The engine routes the copy to a canary version, and the caller keeps the pipeline it read.
+		copied := *loaded
+		return &copied, nil
+	case projectID == "":
+		return e.store.GetPipeline(ctx, pipelineID)
+	default:
+		scope, err := projectScopeOf(projectID)
+		if err != nil {
+			return nil, err
+		}
+		return e.store.GetPipelineScoped(ctx, scope, pipelineID)
 	}
+}
+
+func (e *PipelineEngine) loadRunnablePipeline(ctx context.Context, loaded *domain.Pipeline, pipelineID, projectID string) (runnable *domain.Pipeline, runProjectID string, overlap domain.CronOverlapPolicy, loadErr error) {
+	wf, err := e.readPipeline(ctx, loaded, pipelineID, projectID)
 	if err != nil {
 		return nil, "", "", fmt.Errorf("get pipeline: %w", err)
 	}
@@ -624,6 +656,9 @@ func (e *PipelineEngine) startFirstSteps(
 }
 
 func (e *PipelineEngine) applyCanaryRouting(ctx context.Context, wf *domain.Pipeline) error {
+	if wf.NoCanary {
+		return nil
+	}
 	scope, err := store.NewProjectScope(wf.ProjectID)
 	if err != nil {
 		return fmt.Errorf("load pipeline canary: %w", err)

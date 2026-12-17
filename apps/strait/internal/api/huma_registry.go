@@ -1613,7 +1613,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "send-event-by-prefix", Method: http.MethodPost, Path: "/v1/events/prefix/{prefix}/send",
-		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, at most 1000 keys, and answers how many. Every open wait on those keys is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.",
+		Summary: "Send event by prefix", Description: "Stores one event for each key with the prefix that a wait is open on now, in key order, at most 1000 keys, and answers how many. When more keys are left, the answer has more=true and next_after: send again with after=next_after to reach them, until more is false. Every open wait on the keys of a send is woken after the answer. Waits opened later on other keys with the prefix are not reached. Keys that start with spawn-await: belong to the server: a prefix that starts with it is refused with 400, and a shorter prefix never reaches them. A project at its stored_events limit gets 429 and stores nothing.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 429, 500},
 	}, s.handleSendEventByPrefix)
 

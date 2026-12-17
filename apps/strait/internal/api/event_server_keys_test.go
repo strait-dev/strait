@@ -33,9 +33,9 @@ func TestServerEventKeys_EVT355(t *testing.T) {
 				sent++
 				return nil
 			},
-			SendPrefixEventsFunc: func(context.Context, store.ProjectScope, string, *domain.KeyEvent) (int64, error) {
+			SendPrefixEventsFunc: func(context.Context, store.ProjectScope, string, string, *domain.KeyEvent) (store.PrefixSend, error) {
 				sent++
-				return 1, nil
+				return store.PrefixSend{Sent: 1}, nil
 			},
 		}
 		return newTestServer(t, mock, nil, nil), &sent
