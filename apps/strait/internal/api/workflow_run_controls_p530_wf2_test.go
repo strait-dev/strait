@@ -80,17 +80,22 @@ func TestWorkflowRunControls_WFL102_AControlOfAnEndedRunIsAConflictAndChangesNot
 	}
 }
 
-// WFL-102 asks for a clear error. The conflict names the operation but not the state of the run: the store returns
-// an empty WorkflowRunControl with ErrWorkflowRunFinal, so the message reads "cannot pause a  run".
+// WFL-102 asks for a clear error: the conflict names the operation and the state the run ended in, which the store
+// answers with ErrWorkflowRunFinal.
 func TestWorkflowRunControls_WFL102_TheConflictNamesTheStateOfTheEndedRun(t *testing.T) {
 	t.Parallel()
-	t.Skip("WFL-102: the 409 of a control of an ended run has an empty state (PauseWorkflowRun, ResumeWorkflowRun and CancelWorkflowRun return a zero control with ErrWorkflowRunFinal)")
-	ms := &controlStoreMock{APIStoreMock: &APIStoreMock{}, err: store.ErrWorkflowRunFinal}
-	srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v1/workflow-runs/run-1/cancel", "", controlProject))
-	require.Equal(t, http.StatusConflict, w.Code)
-	assert.Contains(t, decodeAPIError(t, w).Message, string(domain.RunStateCompleted))
+	for _, route := range controlRoutes {
+		t.Run("WFL-102 "+route.name, func(t *testing.T) {
+			t.Parallel()
+			control := store.WorkflowRunControl{From: domain.RunStateCompleted, To: domain.RunStateCompleted}
+			ms := &controlStoreMock{APIStoreMock: &APIStoreMock{}, control: control, err: store.ErrWorkflowRunFinal}
+			srv := newTestServer(t, ms, &mockQueue{}, &mockPublisher{})
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, route.path, "", controlProject))
+			require.Equal(t, http.StatusConflict, w.Code)
+			assert.Contains(t, decodeAPIError(t, w).Message, string(domain.RunStateCompleted))
+		})
+	}
 }
 
 func TestWorkflowRunControls_WFL105_AControlOfARunOfAnotherProjectIsNotFound(t *testing.T) {

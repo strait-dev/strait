@@ -45,7 +45,7 @@ func NewControls(db ControlStore, announce store.WorkflowQueuedAnnouncer) *Contr
 func (c *Controls) Pause(ctx context.Context, scope store.TenantScope, runID string) (store.WorkflowRunControl, error) {
 	out, err := c.db.PauseWorkflowRun(ctx, scope, runID)
 	if err != nil {
-		return store.WorkflowRunControl{}, fmt.Errorf("pause workflow run: %w", err)
+		return out, fmt.Errorf("pause workflow run: %w", err)
 	}
 	return out, nil
 }
@@ -54,7 +54,7 @@ func (c *Controls) Pause(ctx context.Context, scope store.TenantScope, runID str
 func (c *Controls) Resume(ctx context.Context, scope store.TenantScope, runID string) (store.WorkflowRunControl, error) {
 	out, err := c.db.ResumeWorkflowRun(ctx, scope, runID, c.announce)
 	if err != nil {
-		return store.WorkflowRunControl{}, fmt.Errorf("resume workflow run: %w", err)
+		return out, fmt.Errorf("resume workflow run: %w", err)
 	}
 	return out, nil
 }
@@ -67,7 +67,7 @@ func (c *Controls) Cancel(ctx context.Context, scope store.TenantScope, runID, r
 	}
 	out, err := c.db.CancelWorkflowRun(ctx, scope, runID, reason, c.now())
 	if err != nil {
-		return store.WorkflowRunControl{}, fmt.Errorf("cancel workflow run: %w", err)
+		return out, fmt.Errorf("cancel workflow run: %w", err)
 	}
 	return out, nil
 }
