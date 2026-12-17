@@ -63,24 +63,43 @@ func (h *refusalHarness) serverWithoutDrainer() *Server {
 	return &Server{config: h.config(), store: h.st, txPool: appRoleScopedPool(h.t, h.db)}
 }
 
+// admissionAttempts bounds how often write sends a request again after the
+// request transaction could not begin.
+const admissionAttempts = 5
+
 // write sends a POST through srv's request transaction to a handler that creates
 // a job named slug, emits an audit entry about resource when resource is not
 // empty, and answers status.
+//
+// The transaction must begin within databaseAdmissionOperationTimeout, a budget
+// that a cold connection on a loaded database can exceed. The middleware then
+// answers 429 without running the handler and stores nothing, which a client
+// is told to retry. write retries only that case, recognised by the handler not
+// having run, so a 429 that the handler itself answers is still asserted as is.
 func (h *refusalHarness) write(srv *Server, status int, slug, resource string) {
 	h.t.Helper()
-	handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		testutil.MustCreateJob(h.t, r.Context(), h.st, &testutil.JobOpts{ProjectID: &h.projectID, Slug: &slug})
-		if resource != "" {
-			srv.emitAuditEventAsync(r.Context(), domain.AuditActionJobTriggered, "job", resource, map[string]any{"status": status})
+	var rec *httptest.ResponseRecorder
+	for attempt := 1; attempt <= admissionAttempts; attempt++ {
+		ran := false
+		handler := srv.rlsTxMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ran = true
+			testutil.MustCreateJob(h.t, r.Context(), h.st, &testutil.JobOpts{ProjectID: &h.projectID, Slug: &slug})
+			if resource != "" {
+				srv.emitAuditEventAsync(r.Context(), domain.AuditActionJobTriggered, "job", resource, map[string]any{"status": status})
+			}
+			w.WriteHeader(status)
+		}))
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/jobs", nil)
+		ctx := context.WithValue(req.Context(), ctxProjectIDKey, h.projectID)
+		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
+		ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:rls-tx-refusal")
+		rec = httptest.NewRecorder()
+		handler.ServeHTTP(rec, req.WithContext(ctx))
+		if ran || rec.Code != http.StatusTooManyRequests {
+			break
 		}
-		w.WriteHeader(status)
-	}))
-	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/v1/jobs", nil)
-	ctx := context.WithValue(req.Context(), ctxProjectIDKey, h.projectID)
-	ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
-	ctx = context.WithValue(ctx, ctxActorIDKey, "apikey:rls-tx-refusal")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req.WithContext(ctx))
+		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+	}
 	require.Equal(h.t, status, rec.Code)
 }
 
