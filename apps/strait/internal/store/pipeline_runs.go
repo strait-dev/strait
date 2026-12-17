@@ -602,8 +602,20 @@ func scanPipelineRunWithCacheVersion(scanner scanTarget) (*domain.PipelineRun, e
 	return scanPipelineRunFields(scanner, true)
 }
 
-//nolint:maintidx // One variable and one destination per column of the row.
 func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domain.PipelineRun, error) {
+	dest, finish := pipelineRunScan(includeCacheVersion)
+	if err := scanner.Scan(dest...); err != nil {
+		return nil, err
+	}
+	return finish()
+}
+
+// pipelineRunScan returns the destinations of the columns of a pipeline run and the function that
+// builds the run once they hold a row, so that a row with more columns than the run's can be
+// scanned in one call.
+//
+//nolint:maintidx,gocognit // One variable and one destination per column of the row, and one decode per JSON column.
+func pipelineRunScan(includeCacheVersion bool) (dest []any, finish func() (*domain.PipelineRun, error)) {
 	var run domain.PipelineRun
 	var payload []byte
 	var tagsJSON []byte
@@ -621,7 +633,7 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 	var expectedCompletionAt *time.Time
 	var undoState *domain.UndoState
 	var waitsForUndoOf *string
-	dest := []any{
+	dest = []any{
 		&run.ID,
 		&run.PipelineID,
 		&run.ProjectID,
@@ -653,41 +665,38 @@ func scanPipelineRunFields(scanner scanTarget, includeCacheVersion bool) (*domai
 		dest = append(dest, &run.CacheVersion)
 	}
 
-	err := scanner.Scan(dest...)
-	if err != nil {
-		return nil, err
-	}
+	return dest, func() (*domain.PipelineRun, error) {
+		run.Payload = payload
+		run.Error = lo.FromPtr(runError)
+		run.RetryOfRunID = lo.FromPtr(retryOfRunID)
+		run.ParentPipelineRunID = lo.FromPtr(parentPipelineRunID)
+		run.ParentStepRunID = lo.FromPtr(parentStepRunID)
+		run.StartedAt = startedAt
+		run.FinishedAt = finishedAt
+		run.ExpiresAt = expiresAt
+		if len(tagsJSON) > 0 && string(tagsJSON) != "{}" {
+			if err := json.Unmarshal(tagsJSON, &run.Tags); err != nil {
+				return nil, err
+			}
+		}
+		run.PipelineVersionID = lo.FromPtr(pipelineVersionID)
+		run.CreatedBy = lo.FromPtr(createdBy)
+		if len(traceContextJSON) > 0 && string(traceContextJSON) != "{}" {
+			if err := json.Unmarshal(traceContextJSON, &run.TraceContext); err != nil {
+				return nil, err
+			}
+		}
+		if len(overridesJSON) > 0 {
+			if err := json.Unmarshal(overridesJSON, &run.StepOverrides); err != nil {
+				return nil, fmt.Errorf("unmarshal step overrides: %w", err)
+			}
+		}
+		run.ExpectedCompletionAt = expectedCompletionAt
+		run.UndoState = lo.FromPtr(undoState)
+		run.WaitsForUndoOf = lo.FromPtr(waitsForUndoOf)
 
-	run.Payload = payload
-	run.Error = lo.FromPtr(runError)
-	run.RetryOfRunID = lo.FromPtr(retryOfRunID)
-	run.ParentPipelineRunID = lo.FromPtr(parentPipelineRunID)
-	run.ParentStepRunID = lo.FromPtr(parentStepRunID)
-	run.StartedAt = startedAt
-	run.FinishedAt = finishedAt
-	run.ExpiresAt = expiresAt
-	if len(tagsJSON) > 0 && string(tagsJSON) != "{}" {
-		if err := json.Unmarshal(tagsJSON, &run.Tags); err != nil {
-			return nil, err
-		}
+		return &run, nil
 	}
-	run.PipelineVersionID = lo.FromPtr(pipelineVersionID)
-	run.CreatedBy = lo.FromPtr(createdBy)
-	if len(traceContextJSON) > 0 && string(traceContextJSON) != "{}" {
-		if err := json.Unmarshal(traceContextJSON, &run.TraceContext); err != nil {
-			return nil, err
-		}
-	}
-	if len(overridesJSON) > 0 {
-		if err := json.Unmarshal(overridesJSON, &run.StepOverrides); err != nil {
-			return nil, fmt.Errorf("unmarshal step overrides: %w", err)
-		}
-	}
-	run.ExpectedCompletionAt = expectedCompletionAt
-	run.UndoState = lo.FromPtr(undoState)
-	run.WaitsForUndoOf = lo.FromPtr(waitsForUndoOf)
-
-	return &run, nil
 }
 
 // CreatePipelineRunBootstrap writes a running pipeline run and its step runs in
