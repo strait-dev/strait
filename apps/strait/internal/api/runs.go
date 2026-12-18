@@ -863,6 +863,12 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 	if err := s.refuseWorkflowRun(ctx, run, runOperationReschedule); err != nil {
 		return nil, err
 	}
+	if err := validateTriggerScheduledAt(&req.ScheduledAt); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if err := s.checkReschedulePayload(ctx, run, req.Payload); err != nil {
+		return nil, err
+	}
 
 	scope, err := requestScopeIn(ctx, run.ProjectID)
 	if err != nil {

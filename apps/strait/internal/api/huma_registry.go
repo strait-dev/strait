@@ -593,7 +593,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "reschedule-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/reschedule",
-		Summary: "Reschedule a run", Description: "Reschedules a queued run to execute at a different time. A workflow run answers 409.",
+		Summary: "Reschedule a run", Description: "Reschedules a queued run to execute at a different time. The new start and payload are held to what a trigger accepts: a start in the past or more than 30 days ahead, or a payload that breaks the schema of the run's job version, answers 400. A workflow run answers 409.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRescheduleRun)
 

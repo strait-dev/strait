@@ -41877,7 +41877,7 @@
     },
     "/v1/runs/{runID}/reschedule": {
       "post": {
-        "description": "Reschedules a queued run to execute at a different time. A workflow run answers 409.",
+        "description": "Reschedules a queued run to execute at a different time. The new start and payload are held to what a trigger accepts: a start in the past or more than 30 days ahead, or a payload that breaks the schema of the run's job version, answers 400. A workflow run answers 409.",
         "operationId": "reschedule-run",
         "parameters": [
           {
