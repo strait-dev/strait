@@ -272,7 +272,7 @@ func TestHandleCancelRun_UpdateError(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
+			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}, nil
 		},
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return store.ErrRunConflict
@@ -957,9 +957,9 @@ func TestHandleCancelRun_ListChildrenErrorStillSucceeds(t *testing.T) {
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
 			getRunCalls++
 			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, Status: domain.RunStateRunning}, nil
+				return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}, nil
 			}
-			return &domain.JobRun{ID: id, Status: domain.RunStateCanceled}, nil
+			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateCanceled}, nil
 		},
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
 			return nil

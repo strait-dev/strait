@@ -132,6 +132,21 @@ func (s *Server) moveRunForRequest(ctx context.Context, run *domain.JobRun, from
 	return s.runStore().UpdateRunStatusScoped(ctx, scope, run.ID, from, to, fields)
 }
 
+// runMoveError answers a move of a run that was refused. Only a run that is in another state is a conflict: a
+// caller does not send a conflict again, and a database that failed says nothing about the run.
+func runMoveError(err error, failed string) error {
+	if errors.Is(err, store.ErrRunConflict) {
+		return huma.Error409Conflict(failed)
+	}
+	if _, ok := errors.AsType[*domain.InvalidTransitionError](err); ok {
+		return huma.Error409Conflict(failed)
+	}
+	if _, ok := errors.AsType[huma.StatusError](err); ok {
+		return err
+	}
+	return lookupError(err, store.ErrRunNotFound, "run not found", failed)
+}
+
 // CancelRunRequest is the optional body of a cancel. A body, not a query
 // parameter, so the free text stays out of request logs.
 type CancelRunRequest struct {
@@ -190,13 +205,19 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		if err == nil {
 			break
 		}
+		if !errors.Is(err, store.ErrRunConflict) {
+			return nil, runMoveError(err, "failed to cancel run")
+		}
 		// The run may have finished, been canceled, or moved on, for example
 		// a queued run a worker claimed, since it was read.
 		current, getErr := s.tenantRun(ctx, run.ID)
-		if getErr == nil && current.Status.IsFinal() {
+		if getErr != nil {
+			return nil, runMoveError(getErr, "failed to cancel run")
+		}
+		if current.Status.IsFinal() {
 			return cancelOfFinalRun(current)
 		}
-		if getErr != nil || current.Status == run.Status || attempt >= cancelMoveAttempts {
+		if current.Status == run.Status || attempt >= cancelMoveAttempts {
 			return nil, huma.Error409Conflict("failed to cancel run")
 		}
 		run = current
@@ -1012,7 +1033,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 	if err := s.moveRunForRequest(ctx, run, domain.RunStateRunning, domain.RunStatePaused, map[string]any{
 		fieldMetadata: map[string]string{},
 	}); err != nil {
-		return nil, huma.Error409Conflict("failed to pause run")
+		return nil, runMoveError(err, "failed to pause run")
 	}
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
@@ -1058,7 +1079,7 @@ func (s *Server) handleResumeRun(ctx context.Context, input *ResumeRunInput) (*R
 		fieldFinishedAt: nil,
 		fieldMetadata:   map[string]string{},
 	}); err != nil {
-		return nil, huma.Error409Conflict("failed to resume run")
+		return nil, runMoveError(err, "failed to resume run")
 	}
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
@@ -1107,7 +1128,7 @@ func (s *Server) handleRestartRun(ctx context.Context, input *RestartRunInput) (
 		fieldFinishedAt: nil,
 		fieldMetadata:   map[string]string{},
 	}); err != nil {
-		return nil, huma.Error409Conflict("failed to restart run")
+		return nil, runMoveError(err, "failed to restart run")
 	}
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
