@@ -184,6 +184,9 @@ the start again after 1 second, then waits twice as long each time, up to 60 sec
 type `strait.quota_exceeded` only when its own `timeout` passes first. If the step has no timeout, it waits until a
 place frees up or the workflow run reaches its deadline.
 
+The run also counts toward `runs_per_day` and `runs_per_month` when they are set. At one of those limits the step does
+not wait: it fails at once with `strait.quota_exceeded`, because the limit may not reset for weeks.
+
 Creating a job when the project already holds `max_jobs` returns `429` with code [`limit_exceeded`](/api-reference/usage#limit-errors) and `kind` `jobs`, and nothing is stored. A batch create stores the jobs that fit and returns that message for each of the others. The jobs a project has keep running and can be changed, also when the limit is set below their number. A deleted job makes room for another.
 
 Back off and retry once capacity frees up, or raise the limit. See the [API error reference](/api-reference/overview) for the full code list.

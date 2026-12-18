@@ -39,6 +39,7 @@ An event wait resolves with an event sent to its key, `POST /v1/events/{eventKey
 - The input of a child workflow must match the input schema of the version the child runs, as the input of a trigger must. The save is refused with `bad_request` at the input and no child starts. An input sent by reference, as `input_ref`, is read and checked the same way; a reference to a value the run did not upload, that is gone, or whose bytes do not have its size and SHA-256 is refused with `value_missing` at `input_ref`.
 - An invoke deeper than 10 levels fails with `strait.depth_exceeded`.
 - A child counts against the run quotas of the project. At a quota the child waits, and Strait tries again after 1 second, doubling to 60 seconds. The step fails with `strait.quota_exceeded` only when its timeout or the run's deadline passes. The quota is never passed.
+- A child counts as one run on the project's usage, like a run you trigger. At the project's [daily or monthly run limit](/configuration/environment-variables), `runs_per_day` or `runs_per_month`, no child starts and the step fails at once with `strait.quota_exceeded`, which your code can catch. The message names the limit and when it resets.
 - The deadline of the child is the earlier of the parent's deadline and its own run timeout.
 - A child that fails with a typed error gives that error to the step. Without one the step fails with `strait.child_failed`.
 - When the parent ends, its open waits close and its running children are canceled.

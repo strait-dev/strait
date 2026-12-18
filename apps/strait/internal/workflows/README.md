@@ -114,6 +114,10 @@ the store directly, with the same definition checks from `internal/domain`.
 - The timer of an invoke starts a child only under the run limits of a trigger (`WaitTimers.AdmitChildren`): the
   batch takes the admission lock of the invokes' projects before it locks any run. At a limit the timer fires again
   1 s doubling to 60 s, and the step fails with `strait.quota_exceeded` only once the invoke's timeout passed.
+- A child counts once on the runs meter, in the transaction that inserts it (`WaitTimers.CountChildren`). The children
+  of one project in a batch are one admission, and projects go in id order (`specs/usage-admit-order`). Past
+  `runs_per_day` or `runs_per_month` the children that do not fit are rolled back and their steps fail at once with
+  `strait.quota_exceeded`: a wait there could last weeks (`specs/admission/AdmissionPeriod.cfg`).
 - The inline input of an invoke of a workflow is checked against the input schema of the version the child will
   run, in the save's transaction (`store.WorkflowWaitOpening.CheckInput`): a refusal answers `bad_request` at
   `wait.input` and writes nothing. An `input_ref` is read before the transaction (`Saver.SetValueLoader`), its

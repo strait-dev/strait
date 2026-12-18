@@ -223,8 +223,8 @@ every 15 s in `engine` and `all` modes. Model: `specs/budgets`.
   behind a savepoint. A failed meter write is always an error so the caller rolls back.
 - **The count cache never decides a limit.** It has a TTL, a mark that rejects a load which a
   write overtook (kept only while the load runs), and a Redis script that adds only to an existing key.
-- **A run is counted where it is created, by the queue** (`queue.UsageRunAdmission`, `internal/queue`), and nowhere
-  else: one `Admit` of the `runs` meter for a job run or a workflow run, whatever started it. A retry, a step and an
+- **A run is counted where it is created, by the queue** (`queue.UsageRunAdmission`, `internal/queue`), or, for the
+  child of a workflow's invoke, by the timer batch that starts it (`queue.UsageChildMeter`), and nowhere else: one `Admit` of the `runs` meter for a job run or a workflow run, whatever started it. A retry, a step and an
   idempotent repeat create no run, so they count nothing and a used up limit never refuses them. A pipeline run
   counts nothing; the job runs of its steps do.
 - **Project create and member assign checks are guards, not hard caps:** they run before the insert in a

@@ -166,6 +166,9 @@ type WorkflowChildStart struct {
 	// QuotaExceeded is set when the project was at a run limit after the invoke's own timeout passed; the caller
 	// fails the wait with ErrorTypeQuotaExceeded.
 	QuotaExceeded bool
+	// Refused is set when admit returned ErrWorkflowChildRefused: no child started and none is tried again; the
+	// caller fails the wait with ErrorTypeQuotaExceeded.
+	Refused bool
 }
 
 // LockWorkflowChildAdmission takes the admission locks of the projects of the children a timer batch may start
@@ -178,14 +181,32 @@ func (q *Queries) LockWorkflowChildAdmission(ctx context.Context, projectIDs []s
 	return nil
 }
 
-// ErrorTypeQuotaExceeded fails the step of an invoke whose child found its project at a run limit until the
-// invoke's own timeout passed.
+// ErrorTypeQuotaExceeded fails the step of an invoke whose child found its project at its daily or monthly run
+// limit, or at a run quota until the invoke's own timeout passed.
 const ErrorTypeQuotaExceeded = "strait.quota_exceeded"
 
 // WorkflowChildAdmit holds the limits of a trigger for one child of an invoke of projectID, in tx: the run quotas
 // and the daily cost budget. The caller took the project's admission lock first, before it locked any run
 // (specs/lockorder, ChildStartAdmitsFirst). It reports false at a limit, and never passes it.
 type WorkflowChildAdmit func(ctx context.Context, tx DBTX, projectID string) (bool, error)
+
+// ErrWorkflowChildRefused is what a WorkflowChildAdmit returns for a child that waiting does not help.
+var ErrWorkflowChildRefused = errors.New("the child run is refused")
+
+// WorkflowChildMeter counts children that started, all of projectID, on the project's runs meter in tx, the
+// transaction that inserted them. When they pass the project's daily or monthly run limit it counts nothing and
+// says how many still fit; the caller rolls the children back.
+type WorkflowChildMeter func(ctx context.Context, tx DBTX, projectID string, children int64) (*WorkflowChildRefusal, error)
+
+// WorkflowChildRefusal is the run limit that children of invokes passed.
+type WorkflowChildRefusal struct {
+	// Limit is the key of the limit, such as "runs_per_day", and Max its value.
+	Limit string
+	Max   int64
+	// Room is how many more runs the limit allows now.
+	Room    int64
+	ResetAt time.Time
+}
 
 // The wait of a child at a run limit: its timer fires again after the time the wait has been open, at least
 // workflowChildRetryFirst and at most workflowChildRetryLongest, so the tries are 1 s apart, then 2, 4, up to 60 s.
@@ -223,7 +244,8 @@ func (q *Queries) StartWorkflowChild(ctx context.Context, waitID string, deadlin
 
 // StartWorkflowChildAdmitted is StartWorkflowChild that asks admit, when set, before it inserts the child. At a
 // limit no child starts: the invoke's timer is armed again (workflowChildRetryAt), or, once the invoke's own
-// timeout passed, the start reports QuotaExceeded (specs/workflowwait, StartKid; specs/admission, ChildDecide).
+// timeout passed, the start reports QuotaExceeded (specs/workflowwait, StartKid; specs/admission, ChildDecide). The
+// caller counts the children that started on the runs meter (WorkflowChildMeter).
 func (q *Queries) StartWorkflowChildAdmitted(ctx context.Context, waitID string, deadline WorkflowChildDeadline, admit WorkflowChildAdmit) (WorkflowChildStart, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.StartWorkflowChild")
 	defer span.End()
@@ -282,6 +304,10 @@ func (q *Queries) admitChild(ctx context.Context, start *WorkflowChildStart, adm
 		return false, nil
 	}
 	admitted, err := admit(ctx, q.db, projectID)
+	if errors.Is(err, ErrWorkflowChildRefused) {
+		start.Refused = true
+		return true, nil
+	}
 	if err != nil {
 		return false, fmt.Errorf("start child run: admit: %w", err)
 	}
