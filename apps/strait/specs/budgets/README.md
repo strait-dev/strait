@@ -50,6 +50,7 @@ organization, or the project when it has none) and the run's lock before it touc
 | `Raise` | a budget change. |
 | `Resume` | `POST /v1/runs/{runID}/resume`: the next claim is checked again. The hold stays open, also when that claim is admitted, until a sweep closes it. |
 | `Pause` | `POST /v1/runs/{runID}/pause` on a running job run. It writes no hold. |
+| `PauseHeld` | `POST /v1/workflow-runs/{runID}/pause` on a run that a budget holds (`store.Queries.PauseWorkflowRun`): the hold is closed and the run stays `paused`. The route of job runs still answers 200 and stores nothing, which is `BudgetsBrokenHeldPause.cfg`. |
 
 ## Workflow runs
 
@@ -85,6 +86,7 @@ nothing: its reservation stops counting and expires (`WfCallLate`). A per-run bu
 | `BudgetsBrokenFinishing.cfg` (`CountFinishing`) | a run that ended frees its room before its cost lands | `NoOverspend` |
 | `BudgetsBrokenRelease.cfg` (`ReleaseCas`) | a hold is released twice | `ReleasedOnce` |
 | `BudgetsBrokenPersonPause.cfg` (`HoldNamesClaim`) | the open hold of a resumed run takes a later pause by a person for its own, and a sweep queues the run | `PersonPauseKept` |
+| `BudgetsBrokenHeldPause.cfg` (`PauseEndsHold`) | a person pauses a run that the budget holds, nothing is stored, and a sweep queues the run | `PersonPauseKept` |
 | `BudgetsBrokenFailOpen.cfg` (`FailClosed`) | a run whose check failed is called with nothing reserved | `NoOverspend` |
 
 ## Bounds and assumptions

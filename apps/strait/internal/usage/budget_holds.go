@@ -39,6 +39,7 @@ type BudgetApprover struct {
 // Approve lets a held run pass the budgets that hold it and queues it again. Budgets that
 // block still apply at its next claim. The approver must cover every budget holding the
 // run, and one who does not cover the project's acts only on a run the organization holds.
+// A run of a paused pipeline run passes them too, and the resume of the pipeline run queues it.
 func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID string, approver BudgetApprover) error {
 	hold, err := b.data.GetCostHold(ctx, scope, runID)
 	if err != nil {
@@ -50,7 +51,8 @@ func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID s
 	}
 	estimate := b.estimate(ctx, hold.JobID)
 	return b.data.InBudgetTx(ctx, func(ctx context.Context, tx BudgetTx) error {
-		if err := lockHeldRun(ctx, tx, scope, runID); err != nil {
+		pipelinePaused, err := lockHeldRun(ctx, tx, scope, runID)
+		if err != nil {
 			return err
 		}
 		current, err := tx.GetCostHold(ctx, scope, runID)
@@ -62,6 +64,10 @@ func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID s
 		}
 		approved, err := approver.passes(set.Budgets, current.BudgetIDs)
 		if err != nil {
+			return err
+		}
+		if pipelinePaused {
+			_, err := tx.CloseCostHold(ctx, scope, current.RunID, approver.ID, approved)
 			return err
 		}
 		queued, err := requeue(ctx, tx, scope, current, approver.ID, approved)
@@ -100,14 +106,18 @@ func (a BudgetApprover) passes(budgets []domain.CostBudget, held []string) ([]st
 	return approved, nil
 }
 
-// lockHeldRun takes the held run's cost locks before its hold, the order every path that
-// moves a held run follows.
-func lockHeldRun(ctx context.Context, tx BudgetTx, scope store.ProjectScope, runID string) error {
-	_, err := tx.LockRunForCost(ctx, scope, runID)
-	if errors.Is(err, store.ErrRunNotFound) {
-		return fmt.Errorf("%w: run %s is gone", store.ErrCostHoldNotFound, runID)
+// lockHeldRun takes the pipeline run of the held run, then its cost locks, and all of them before
+// its hold, the order every path that moves a held run follows. It reports whether that pipeline run
+// is paused: nothing but its resume may then queue the run (specs/pipelinepause).
+func lockHeldRun(ctx context.Context, tx BudgetTx, scope store.ProjectScope, runID string) (pipelinePaused bool, err error) {
+	if pipelinePaused, err = tx.LockPipelineOfRun(ctx, scope, runID); err != nil {
+		return false, err
 	}
-	return err
+	_, err = tx.LockRunForCost(ctx, scope, runID)
+	if errors.Is(err, store.ErrRunNotFound) {
+		return false, fmt.Errorf("%w: run %s is gone", store.ErrCostHoldNotFound, runID)
+	}
+	return pipelinePaused, err
 }
 
 // requeue closes the open hold and queues the run. It reports false, and changes nothing,
@@ -141,6 +151,7 @@ func nextClaim(hold domain.CostHold, estimate runEstimate) domain.CostReservatio
 // ReleaseHeld queues every held run whose budgets have room again, because a limit was
 // raised, a budget removed, or a new period began. It also closes the holds of runs that
 // were moved by other means and leaves those runs as they are, even one that is paused again.
+// A held run of a paused pipeline run stays held until a pass after the resume.
 // It drops reservations that no longer count. Several nodes may run it at once: a hold is
 // released once. It returns how many runs it queued.
 func (b *Budgets) ReleaseHeld(ctx context.Context) (int, error) {
@@ -214,7 +225,8 @@ func (b *Budgets) releaseWithRoom(ctx context.Context, listed domain.CostHold) (
 func (b *Budgets) releaseHeldRun(ctx context.Context, tx BudgetTx, scope store.ProjectScope, runID string,
 	applied []appliedBudget, estimate runEstimate,
 ) (bool, error) {
-	if err := lockHeldRun(ctx, tx, scope, runID); err != nil {
+	pipelinePaused, err := lockHeldRun(ctx, tx, scope, runID)
+	if err != nil {
 		return false, err
 	}
 	// Read again under the lock: a claim may have held the run anew since the list.
@@ -225,6 +237,9 @@ func (b *Budgets) releaseHeldRun(ctx context.Context, tx BudgetTx, scope store.P
 	if !hold.Holds() {
 		_, err := tx.CloseCostHold(ctx, scope, hold.RunID, budgetReleasedByRunMoved, nil)
 		return false, err
+	}
+	if pipelinePaused {
+		return false, nil
 	}
 	queued, err := requeue(ctx, tx, scope, hold, budgetReleasedByRoom, nil)
 	if err != nil || !queued {

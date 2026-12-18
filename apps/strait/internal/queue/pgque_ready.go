@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -615,7 +617,9 @@ func (q *PgQueQueue) requeuePausedRuns(ctx context.Context, tx store.DBTX, pipel
 	if err != nil || len(runs) == 0 {
 		return 0, err
 	}
-	return len(runs), q.sendReadyEvents(ctx, tx, runs)
+	// A run that still waits for its retry gets its ready event when the retry is due.
+	ready := lo.Filter(runs, func(run *domain.JobRun, _ int) bool { return run.NextRetryAt == nil })
+	return len(runs), q.sendReadyEvents(ctx, tx, ready)
 }
 
 // releaseAsLeader is releaseInTx for a background loop: while another process

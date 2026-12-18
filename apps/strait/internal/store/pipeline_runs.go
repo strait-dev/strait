@@ -483,7 +483,7 @@ type PipelineRunHeld struct {
 
 // CompleteFinishedPipelineRuns completes the pipeline runs of the project that have nothing left to
 // do, in one statement however many there are, and returns their ids. A run is completed when it is
-// still in the status given, no step of it is open and none failed, and it is not the child of
+// still in the status given, no step of it is open and none failed or was canceled, and it is not the child of
 // another run, so the answer to "did this step end its pipeline" needs no read of its own. A run
 // that is not in the result is left as it was: the caller decides it the way it would a single run,
 // with the failure policy of its steps and its parent.
@@ -519,7 +519,7 @@ func (q *Queries) CompleteFinishedPipelineRuns(ctx context.Context, scope Projec
 			  AND r.parent_run_id IS NULL
 			  AND NOT EXISTS (
 				SELECT 1 FROM pipeline_step_runs s
-				WHERE s.pipeline_run_id = r.id AND s.status NOT IN ('completed', 'skipped', 'canceled'))
+				WHERE s.pipeline_run_id = r.id AND s.status NOT IN ('completed', 'skipped'))
 			RETURNING `+pipelineRunEventColumns+`, h.from_state
 		),
 		event AS (`+pipelineRunEvents(topicPipelineRunStateChanged, "moved", "'from', w.from_state, "+pipelineRunEndFields)+`)

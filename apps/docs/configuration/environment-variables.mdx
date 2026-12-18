@@ -131,7 +131,7 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 
 | Key | Limits |
 |---|---|
-| `runs_per_day`, `runs_per_month` | Runs started. Retries and idempotent repeats do not count. |
+| `runs_per_day`, `runs_per_month` | Runs started, with the child runs that a workflow's `invoke` starts. Retries and idempotent repeats do not count. An `invoke` at the limit fails its step with `strait.quota_exceeded`. |
 | `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Model turns and actions. |
 | `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month`, `reported_cost_per_day`, `reported_cost_per_month` | Cost in microusd. |
 | `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. So does an update or a clone that adds a cron schedule. |

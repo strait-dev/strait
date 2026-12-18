@@ -153,3 +153,43 @@ func resumeAndClaim(t *testing.T, q *store.Queries, claim usage.RunClaim) usage.
 	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT ready_generation FROM runs WHERE id = $1`, claim.RunID).Scan(&claim.Generation))
 	return claim
 }
+
+// USE-211: a pause of a workflow run that a budget holds is a person's pause from then on.
+func TestPauseOfAHeldWorkflowRun_USE211(t *testing.T) {
+	ctx := t.Context()
+	q := store.New(testDB.Pool)
+	f := newBudgetFixture(t)
+	f.projectBudget(t, domain.CostPeriodDay, 0, domain.CostBudgetHold)
+	budgets := newPGBudgets()
+	run := f.workflowRun(t)
+	require.ErrorIs(t, budgets.Admit(ctx, f.call(t, run)), usage.ErrBudgetHeld)
+
+	paused, err := q.PauseWorkflowRun(ctx, f.scope, run.id)
+	require.NoError(t, err)
+	assert.True(t, paused.Changed, "the pause counts, so it is audited")
+	assert.Equal(t, domain.RunStatePaused, paused.To)
+	again, err := q.PauseWorkflowRun(ctx, f.scope, run.id)
+	require.NoError(t, err)
+	assert.False(t, again.Changed, "a second pause changes nothing")
+
+	f.projectBudget(t, domain.CostPeriodDay, 1_000_000, domain.CostBudgetHold)
+	_, err = budgets.ReleaseHeld(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "paused", runState(t, run.id), "a budget with room ended the pause of a person")
+	err = budgets.Approve(ctx, f.scope, run.id, usage.BudgetApprover{ID: "user-1", Project: true})
+	require.ErrorIs(t, err, store.ErrCostHoldNotFound)
+	holds, err := budgets.ListHolds(ctx, f.scope)
+	require.NoError(t, err)
+	assert.Empty(t, holds)
+
+	// The resume ends the pause, and the next call is checked against the budgets again.
+	f.projectBudget(t, domain.CostPeriodDay, 0, domain.CostBudgetHold)
+	resumed, err := q.ResumeWorkflowRun(ctx, f.scope, run.id, nil)
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateQueued, resumed.To)
+	require.ErrorIs(t, budgets.Admit(ctx, f.call(t, run)), usage.ErrBudgetHeld)
+	f.projectBudget(t, domain.CostPeriodDay, 1_000_000, domain.CostBudgetHold)
+	_, err = budgets.ReleaseHeld(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "queued", runState(t, run.id), "a hold that nobody paused ends with the room")
+}

@@ -82,7 +82,7 @@ func validateEach(cond gjson.Result, name string, check func(gjson.Result) error
 }
 
 func validateBinaryCondition(condType string, cond gjson.Result, refs map[string]struct{}) error {
-	left, leftKnown, err := conditionLiteral(cond, "left", refs)
+	left, _, err := conditionLiteral(cond, "left", refs)
 	if err != nil {
 		return err
 	}
@@ -92,12 +92,12 @@ func validateBinaryCondition(condType string, cond gjson.Result, refs map[string
 	}
 	switch condType {
 	case "gt", conditionGTE, "lt", conditionLTE:
-		notNumeric := func(value gjson.Result, known bool) bool { return known && value.Type != gjson.Number }
-		if notNumeric(left, leftKnown) || notNumeric(right, rightKnown) {
-			return fmt.Errorf("%s requires numeric left and right operands", condType)
+		// The status of a step is a word, so it has no place in a comparison of numbers.
+		if left.Type != gjson.Number || right.Type != gjson.Number {
+			return fmt.Errorf("%s requires numeric left and right operands: the status of a step is not a number", condType)
 		}
 	case "in":
-		if rightKnown && !right.IsArray() {
+		if !rightKnown || !right.IsArray() {
 			return errors.New("in requires an array as its right operand")
 		}
 	case conditionRegex:

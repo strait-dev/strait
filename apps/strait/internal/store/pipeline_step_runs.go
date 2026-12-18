@@ -759,7 +759,8 @@ func (q *Queries) listFailedStepRunRefs(ctx context.Context, pipelineRunID, proj
 
 type PipelineStepCompletionSummary struct {
 	NonTerminalCount int
-	FailedStepRefs   []string
+	// FailedStepRefs are the steps that did not do their work: the failed and the canceled ones.
+	FailedStepRefs []string
 }
 
 func (q *Queries) GetPipelineStepCompletionSummary(ctx context.Context, pipelineRunID string) (PipelineStepCompletionSummary, error) {
@@ -782,14 +783,14 @@ func (q *Queries) GetPipelineStepCompletionSummaryScoped(ctx context.Context, sc
 	return q.getPipelineStepCompletionSummary(ctx, pipelineRunID, projectID)
 }
 
-// getPipelineStepCompletionSummary counts the open steps and names the failed ones. A projectID holds
+// getPipelineStepCompletionSummary counts the open steps and names the failed and canceled ones. A projectID holds
 // the pipeline run to that project.
 func (q *Queries) getPipelineStepCompletionSummary(ctx context.Context, pipelineRunID, projectID string) (PipelineStepCompletionSummary, error) {
 	args := sqlArgs{pipelineRunID}
 	query := `
 		SELECT
 			COUNT(*) FILTER (WHERE status NOT IN ('completed', 'failed', 'skipped', 'canceled'))::int,
-			COALESCE(array_agg(step_ref ORDER BY step_ref) FILTER (WHERE status = 'failed'), ARRAY[]::text[])
+			COALESCE(array_agg(step_ref ORDER BY step_ref) FILTER (WHERE status IN ('failed', 'canceled')), ARRAY[]::text[])
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1`
 	if projectID != "" {

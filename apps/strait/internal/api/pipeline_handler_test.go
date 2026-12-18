@@ -3297,6 +3297,26 @@ func TestHandlePausePipelineRun_MarksJobRunsPaused(t *testing.T) {
 		t, markCalled)
 }
 
+// PIPE-311: a pause that cannot hold the steps is refused, and the transaction of the request undoes the rest.
+func TestHandlePausePipelineRun_PIPE311_RefusedWhenTheStepsCannotBeHeld(t *testing.T) {
+	t.Parallel()
+	ms := &APIStoreMock{
+		GetPipelineRunFunc: func(_ context.Context, id string) (*domain.PipelineRun, error) {
+			return &domain.PipelineRun{ProjectID: "proj-1", ID: id, PipelineID: "wf-1", Status: domain.WfStatusRunning}, nil
+		},
+		UpdatePipelineRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
+			return nil
+		},
+		MarkJobRunsPausedByPipelineRunFunc: func(context.Context, string) (int64, error) {
+			return 0, errors.New("database is away")
+		},
+	}
+	srv := newPipelineTestServer(t, ms, &mockQueue{}, &mockPublisher{}, nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipeline-runs/wr-1/pause", ""))
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+}
+
 func TestHandlePausePipelineRun_NoContainerRuntime(t *testing.T) {
 	t.Parallel()
 

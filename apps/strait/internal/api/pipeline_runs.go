@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"sort"
 	"time"
 
@@ -216,9 +215,9 @@ func (s *Server) handlePausePipelineRun(ctx context.Context, input *PausePipelin
 		return nil, lookupError(err, store.ErrPipelineRunNotFound, "pipeline run not found", "failed to pause pipeline run")
 	}
 
-	// Mark affected job runs so resume knows to re-dispatch them (non-fatal).
-	if _, markErr := s.pipelineRunStore().MarkJobRunsPausedByPipelineRun(ctx, run.ID); markErr != nil {
-		slog.Warn("failed to mark job runs paused", fieldPipelineRunID, run.ID, fieldError, markErr)
+	// The transaction of the request holds both writes, so a pause either holds every step or is refused.
+	if _, err := s.pipelineRunStore().MarkJobRunsPausedByPipelineRun(ctx, run.ID); err != nil {
+		return nil, internalError("failed to pause the steps of the pipeline run", err)
 	}
 
 	updatedRun, err := s.tenantPipelineRun(ctx, run.ID)

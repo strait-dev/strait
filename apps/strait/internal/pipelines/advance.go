@@ -3,6 +3,7 @@ package pipelines
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,14 +34,15 @@ type finishedStep struct {
 // finishSteps records finished steps and advances their pipeline runs: it counts
 // each step toward its dependents once, applies the failure policy, starts what
 // became ready and closes runs with nothing left. The caller holds the runs'
-// locks. A step a condition skips is finished in the next round.
+// locks. A step that ends without a start, skipped by its condition or failed because
+// it cannot start, is finished in the next round.
 func (s *StepCallback) finishSteps(ctx context.Context, finished []finishedStep) error {
 	for len(finished) > 0 {
-		skipped, err := s.finishRound(ctx, finished)
+		ended, err := s.finishRound(ctx, finished)
 		if err != nil {
 			return err
 		}
-		finished = skipped
+		finished = ended
 	}
 	return nil
 }
@@ -68,7 +70,7 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 	}
 
 	var jobs []jobStepStart
-	var skipped []finishedStep
+	var unstarted []finishedStep
 	var closing []*wfCtx
 	for _, wc := range order {
 		advance := advances[wc.run.ID]
@@ -82,15 +84,15 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 		if failed {
 			continue
 		}
-		var conditionSkipped []finishedStep
+		var ended []finishedStep
 		if !pipelineProgressionShouldStop(wc.run) {
-			conditionSkipped, err = s.startReady(ctx, wc, readyAfter(advance, byRun[wc.run.ID]), &jobs)
+			ended, err = s.startReady(ctx, wc, readyAfter(advance, byRun[wc.run.ID]), &jobs)
 			if err != nil {
 				return nil, err
 			}
 		}
-		skipped = append(skipped, conditionSkipped...)
-		if !open && len(conditionSkipped) == 0 {
+		unstarted = append(unstarted, ended...)
+		if !open && len(ended) == 0 {
 			closing = append(closing, wc)
 		}
 	}
@@ -110,7 +112,7 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 			return nil, err
 		}
 	}
-	return skipped, nil
+	return unstarted, nil
 }
 
 // completeFinishedRuns completes the runs that have nothing left to do, a project at a time, and
@@ -172,7 +174,7 @@ func (wc *wfCtx) endsCompleted() bool {
 }
 
 // applyFinished records the steps this transition counted and applies the
-// failure policy of the failed ones. It reports whether the run still has an
+// failure policy of the failed and the canceled ones. It reports whether the run still has an
 // open step and whether a failure ended it.
 func (s *StepCallback) applyFinished(
 	ctx context.Context,
@@ -190,7 +192,7 @@ func (s *StepCallback) applyFinished(
 		if err := s.emitEvent(ctx, wc, f); err != nil {
 			return false, false, err
 		}
-		if f.step.Status != domain.StepFailed {
+		if !endedBadly(f.step.Status) {
 			continue
 		}
 		policy, err := s.applyFailurePolicy(ctx, wc, f)
@@ -203,7 +205,13 @@ func (s *StepCallback) applyFinished(
 	return open, failed, nil
 }
 
-// applyFailurePolicy does to the run what the failed step f asks for, and returns the policy.
+// endedBadly reports whether a step that ended with status did not do its work, so that its failure
+// policy says how the run goes on. A step of a run that goes on is canceled only with its own job run.
+func endedBadly(status domain.StepRunStatus) bool {
+	return status == domain.StepFailed || status == domain.StepCanceled
+}
+
+// applyFailurePolicy does to the run what the failed or canceled step f asks for, and returns the policy.
 func (s *StepCallback) applyFailurePolicy(ctx context.Context, wc *wfCtx, f *finishedStep) (domain.FailurePolicy, error) {
 	step, ok := wc.stepByRef[f.step.StepRef]
 	if !ok {
@@ -242,12 +250,12 @@ func (f *finishedStep) resolution() storepkg.StepResolution {
 }
 
 // countedBy returns the step refs whose dependency count includes a step that
-// ended with status. A failed step counts only under the continue policy, and a
-// canceled one never does.
+// ended with status. A failed or canceled step counts only under the continue
+// policy.
 func (wc *wfCtx) countedBy(stepRef string, status domain.StepRunStatus) []string {
 	switch status {
 	case domain.StepCompleted, domain.StepSkipped:
-	case domain.StepFailed:
+	case domain.StepFailed, domain.StepCanceled:
 		if wc.stepByRef[stepRef].OnFailure != domain.Continue {
 			return nil
 		}
@@ -293,6 +301,8 @@ type readySteps struct {
 	// holdAsWaiting moves a pending step a limit holds back to waiting. A run's
 	// first steps are stored pending.
 	holdAsWaiting bool
+	// again marks a fresh look at steps that were ready before.
+	again bool
 }
 
 func readyAfter(advance *storepkg.StepAdvance, finished []*finishedStep) readySteps {
@@ -359,12 +369,23 @@ func (l *stepLimits) blocked(step *domain.PipelineStep) (decisionType, explanati
 }
 
 // startReady starts the candidates the run's limits and conditions allow, adding
-// plain job steps to jobs. It returns the steps a condition skipped, which the
-// caller finishes.
+// plain job steps to jobs. It returns the steps that ended without a start, which the
+// caller finishes: a condition skipped them, or their definition or data made them fail.
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // Claims and starts ready steps in one transition; the checks stay beside the writes they fence.
 func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySteps, jobs *[]jobStepStart) ([]finishedStep, error) {
-	var skipped []finishedStep
+	var ended []finishedStep
+	failed := func(stepRun domain.PipelineStepRun, cause error) error {
+		end, err := s.failUnstarted(ctx, wc, stepRun, cause)
+		if err != nil {
+			return err
+		}
+		ended = append(ended, end)
+		if ready.statuses != nil {
+			ready.statuses[stepRun.StepRef] = domain.StepFailed
+		}
+		return nil
+	}
 	limits := newStepLimits(wc, ready.running)
 	for i := range ready.candidates {
 		stepRun := ready.candidates[i]
@@ -384,15 +405,21 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 			if _, held := ready.held[stepRun.ID]; !held {
 				s.recordDecision(ctx, &stepRun, decisionType, "wait", explanation, nil)
 			}
-			if ready.holdAsWaiting && stepRun.Status == domain.StepPending {
-				if err := s.engine.setStepRunStatus(ctx, wc.run.ProjectID, stepRun.ID, domain.StepWaiting, nil); err != nil {
-					return nil, fmt.Errorf("hold step %s: %w", step.StepRef, err)
+			if ready.holdAsWaiting {
+				if err := s.holdPending(ctx, wc, &stepRun); err != nil {
+					return nil, err
 				}
 			}
 			continue
 		}
 
 		allowed, err := s.conditionAllows(ctx, wc, &step, &ready)
+		if isUnstartable(err) {
+			if err := failed(stepRun, err); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -402,7 +429,7 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 			from := stepRun.Status
 			stepRun.Status = domain.StepSkipped
 			stepRun.FinishedAt = &now
-			skipped = append(skipped, finishedStep{wc: wc, step: stepRun, from: from})
+			ended = append(ended, finishedStep{wc: wc, step: stepRun, from: from})
 			if ready.statuses != nil {
 				ready.statuses[stepRun.StepRef] = domain.StepSkipped
 			}
@@ -419,7 +446,18 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 		}
 		created := stepRun
 		running, err := s.engine.startOrCollect(ctx, &stepRun, &step, wc.run, parentOutputs, jobs)
-		if err != nil {
+		switch {
+		case err == nil:
+		case isUnstartable(err):
+			if err := failed(stepRun, err); err != nil {
+				return nil, err
+			}
+			continue
+		case errors.Is(err, domain.ErrPipelineRunLimit):
+			if err := s.waitForChildRoom(ctx, wc, &stepRun, &ready, err); err != nil {
+				return nil, err
+			}
+		default:
 			return nil, fmt.Errorf("start runnable step %s: %w", step.StepRef, err)
 		}
 		if running {
@@ -436,7 +474,7 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 	if err := s.values.wanted(); err != nil {
 		return nil, err
 	}
-	return skipped, nil
+	return ended, nil
 }
 
 func (s *StepCallback) conditionAllows(ctx context.Context, wc *wfCtx, step *domain.PipelineStep, ready *readySteps) (bool, error) {
@@ -456,7 +494,7 @@ func (s *StepCallback) conditionAllows(ctx context.Context, wc *wfCtx, step *dom
 	}
 	allowed, err := EvaluateCondition(step.Condition, ready.statuses)
 	if err != nil {
-		return false, fmt.Errorf("evaluate condition for step %s: %w", step.StepRef, err)
+		return false, unstartable(fmt.Errorf("evaluate condition for step %s: %w", step.StepRef, err))
 	}
 	return allowed, nil
 }
@@ -541,30 +579,31 @@ func (s *StepCallback) startAllReady(ctx context.Context, wc *wfCtx) error {
 		candidates: runnable,
 		running:    lo.Map(running, func(sr domain.PipelineStepRun, _ int) string { return sr.StepRef }),
 		statuses:   statuses,
+		again:      true,
 	})
 }
 
-// startAndFinish starts what ready allows and finishes the steps a condition
-// skipped.
+// startAndFinish starts what ready allows and finishes the steps that ended
+// without a start.
 func (s *StepCallback) startAndFinish(ctx context.Context, wc *wfCtx, ready readySteps) error {
 	var jobs []jobStepStart
-	skipped, err := s.startReady(ctx, wc, ready, &jobs)
+	ended, err := s.startReady(ctx, wc, ready, &jobs)
 	if err != nil {
 		return err
 	}
 	if err := s.engine.startJobSteps(ctx, jobs); err != nil {
 		return fmt.Errorf("start ready steps: %w", err)
 	}
-	if len(skipped) == 0 {
+	if len(ended) == 0 {
 		return nil
 	}
 	// A child run may end here, which moves its parent. The parent is still
 	// starting its own steps in this transition, so the child ends after them.
 	if wc.run.ParentPipelineRunID != "" && s.effects != nil {
 		s.effects.last = append(s.effects.last, func(ctx context.Context) error {
-			return s.finishSteps(ctx, skipped)
+			return s.finishSteps(ctx, ended)
 		})
 		return nil
 	}
-	return s.finishSteps(ctx, skipped)
+	return s.finishSteps(ctx, ended)
 }

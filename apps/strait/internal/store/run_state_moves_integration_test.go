@@ -128,6 +128,7 @@ func TestRunStateMovesStored(t *testing.T) {
 		{"RUNS-065", domain.RunStateQueued, domain.RunStateRunning},
 		{"RUNS-066", domain.RunStateQueued, domain.RunStateCanceled},
 		{"RUNS-067", domain.RunStateQueued, domain.RunStateExpired},
+		{"PIPE-280", domain.RunStateQueued, domain.RunStatePaused},
 		{"RUNS-068", domain.RunStateRunning, domain.RunStateWaiting},
 		{"RUNS-069", domain.RunStateRunning, domain.RunStatePaused},
 		{"RUNS-070", domain.RunStateRunning, domain.RunStateCompleted},

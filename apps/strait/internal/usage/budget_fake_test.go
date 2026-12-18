@@ -112,6 +112,10 @@ func (f *fakeBudgetData) RunJobID(_ context.Context, _ store.ProjectScope, runID
 	return "", nil
 }
 
+func (f *fakeBudgetData) LockPipelineOfRun(context.Context, store.ProjectScope, string) (bool, error) {
+	return false, nil
+}
+
 func (f *fakeBudgetData) LockRunForCost(_ context.Context, _ store.ProjectScope, runID string) (domain.CostRun, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -126,7 +126,7 @@ func (e *PipelineEngine) TriggerPipeline(
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
 ) (*domain.PipelineRun, error) {
-	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags)
+	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags, nil)
 }
 
 // TriggerLoadedPipeline is TriggerPipeline for a caller that has read the pipeline in the project it
@@ -145,7 +145,7 @@ func (e *PipelineEngine) TriggerLoadedPipeline(
 	if wf == nil {
 		return nil, errors.New("trigger loaded pipeline: pipeline is nil")
 	}
-	return e.triggerPipelineInternal(ctx, wf, wf.ID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags)
+	return e.triggerPipelineInternal(ctx, wf, wf.ID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags, nil)
 }
 
 // TriggerSubPipeline triggers a pipeline as a child of another pipeline run.
@@ -157,7 +157,7 @@ func (e *PipelineEngine) TriggerSubPipeline(
 	parentPipelineRunID string,
 	parentStepRunID string,
 ) (*domain.PipelineRun, error) {
-	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, parentPipelineRunID, parentStepRunID, nil, nil)
+	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, parentPipelineRunID, parentStepRunID, nil, nil, nil)
 }
 
 func (e *PipelineEngine) recordTrigger(ctx context.Context, status string) {
@@ -199,6 +199,8 @@ func (e *PipelineEngine) listStepsByPipelineVersion(ctx context.Context, project
 	return e.stepsCache.load(ctx, key, loader)
 }
 
+// triggerPipelineInternal creates a run and starts its first steps. stored, when set, runs between the two,
+// in their transaction. A refusal comes before anything is written.
 func (e *PipelineEngine) triggerPipelineInternal(
 	ctx context.Context,
 	loaded *domain.Pipeline,
@@ -209,6 +211,7 @@ func (e *PipelineEngine) triggerPipelineInternal(
 	parentStepRunID string,
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
+	stored func(context.Context, *PipelineEngine) error,
 ) (*domain.PipelineRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.TriggerPipeline")
 	defer span.End()
@@ -251,7 +254,7 @@ func (e *PipelineEngine) triggerPipelineInternal(
 			extraTags,
 			maxRunning,
 		)
-	})
+	}, stored)
 	if err != nil {
 		triggerStatus = outcomeError
 		return nil, err
@@ -277,7 +280,7 @@ func (e *PipelineEngine) checkPipelinePolicy(ctx context.Context, projectID stri
 		return fmt.Errorf("load pipeline policy: %w", err)
 	}
 	if err := policy.CheckSteps(steps); err != nil {
-		return fmt.Errorf("pipeline policy: %w", err)
+		return unstartable(fmt.Errorf("pipeline policy: %w", err))
 	}
 	return nil
 }
@@ -300,7 +303,7 @@ func (e *PipelineEngine) preparePipelineTrigger(
 		}
 	}
 	if err := ValidateDAG(steps); err != nil {
-		return preparedPipelineTrigger{}, fmt.Errorf("validate pipeline dag: %w", err)
+		return preparedPipelineTrigger{}, unstartable(fmt.Errorf("validate pipeline dag: %w", err))
 	}
 	if err := e.checkPipelinePolicy(ctx, wf.ProjectID, steps); err != nil {
 		return preparedPipelineTrigger{}, err
@@ -420,20 +423,24 @@ func (e *PipelineEngine) readPipeline(ctx context.Context, loaded *domain.Pipeli
 func (e *PipelineEngine) loadRunnablePipeline(ctx context.Context, loaded *domain.Pipeline, pipelineID, projectID string) (runnable *domain.Pipeline, runProjectID string, overlap domain.CronOverlapPolicy, loadErr error) {
 	wf, err := e.readPipeline(ctx, loaded, pipelineID, projectID)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("get pipeline: %w", err)
+		err = fmt.Errorf("get pipeline: %w", err)
+		if errors.Is(err, store.ErrPipelineNotFound) {
+			err = unstartable(err)
+		}
+		return nil, "", "", err
 	}
 	if wf == nil {
-		return nil, "", "", fmt.Errorf("pipeline not found: %s", pipelineID)
+		return nil, "", "", unstartable(fmt.Errorf("pipeline not found: %s", pipelineID))
 	}
 	if !wf.Enabled {
-		return nil, "", "", fmt.Errorf("%w: %s", domain.ErrPipelineDisabled, pipelineID)
+		return nil, "", "", unstartable(fmt.Errorf("%w: %s", domain.ErrPipelineDisabled, pipelineID))
 	}
 
 	if projectID == "" {
 		projectID = wf.ProjectID
 	}
 	if wf.ProjectID != "" && projectID != wf.ProjectID {
-		return nil, "", "", fmt.Errorf("pipeline %s does not belong to project %s", pipelineID, projectID)
+		return nil, "", "", unstartable(fmt.Errorf("pipeline %s does not belong to project %s", pipelineID, projectID))
 	}
 	// A schedule's overlap is judged on the live definition, the one the
 	// scheduler reads, not on a canary version routed to below.
@@ -461,7 +468,7 @@ func (e *PipelineEngine) checkStart(ctx context.Context, projectID, pipelineID s
 	case !runnable:
 		return fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
 	case archived:
-		return fmt.Errorf("%w: pipeline %s runs a job in it", domain.ErrEnvironmentArchived, pipelineID)
+		return unstartable(fmt.Errorf("%w: pipeline %s runs a job in it", domain.ErrEnvironmentArchived, pipelineID))
 	}
 	return nil
 }
@@ -621,17 +628,24 @@ func startPipelineRun(
 }
 
 // startNewRun stores the run that create returns and starts its first steps in one transaction: a
-// trigger that fails leaves nothing behind, so its caller can make it again.
+// trigger that fails leaves nothing behind, so its caller can make it again. stored, when set, runs between
+// the two.
 func (e *PipelineEngine) startNewRun(
 	ctx context.Context,
 	steps []domain.PipelineStep,
 	create func(context.Context, *PipelineEngine) (*domain.PipelineRun, []domain.PipelineStepRun, error),
+	stored func(context.Context, *PipelineEngine) error,
 ) (*domain.PipelineRun, error) {
 	var started *domain.PipelineRun
 	err := e.inTransition(ctx, func(ctx context.Context, e *PipelineEngine) error {
 		run, stepRuns, err := create(ctx, e)
 		if err != nil {
 			return err
+		}
+		if stored != nil {
+			if err := stored(ctx, e); err != nil {
+				return err
+			}
 		}
 		crashpoint.Hit(crashpoint.PipelineRunCreated)
 		started = run

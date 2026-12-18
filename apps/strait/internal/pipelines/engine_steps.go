@@ -116,6 +116,9 @@ func (e *PipelineEngine) startApprovalStep(
 	wfRun *domain.PipelineRun,
 	now time.Time,
 ) error {
+	if err := approvals.CheckApprovers(step.ApprovalApprovers); err != nil {
+		return unstartable(fmt.Errorf("request approval of step %s: %w", step.StepRef, err))
+	}
 	err := e.requestApproval(ctx, stepRun, step, wfRun, now, approvals.StepRequest{
 		Approvers: step.ApprovalApprovers,
 		Timeout:   time.Duration(step.ApprovalTimeoutSecs) * time.Second,
@@ -365,11 +368,27 @@ func (e *PipelineEngine) startSubPipelineStep(
 		return fmt.Errorf("get nesting depth: %w", err)
 	}
 	if currentDepth >= maxDepth {
-		return fmt.Errorf("sub-pipeline nesting depth %d exceeds max allowed %d for step %s", currentDepth, maxDepth, step.StepRef)
+		return unstartable(fmt.Errorf("sub-pipeline nesting depth %d exceeds max allowed %d for step %s", currentDepth, maxDepth, step.StepRef))
 	}
 
-	if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepRunning, map[string]any{fieldStartedAt: now}); err != nil {
-		return fmt.Errorf("set sub-pipeline step running: %w", err)
+	renderedStepPayload := renderStepPayload(step.Payload, wfRun.Payload, mergedPayload)
+	payload := mergePayloads(wfRun.Payload, renderedStepPayload, mergedPayload)
+
+	// The step runs once the child is stored, and before the child's first steps: a child that is refused
+	// leaves the step as it was, and one that ends at once finds its parent step running.
+	stored := func(ctx context.Context, e *PipelineEngine) error {
+		if err := e.setStepRunStatus(ctx, wfRun.ProjectID, stepRun.ID, domain.StepRunning, map[string]any{fieldStartedAt: now}); err != nil {
+			return fmt.Errorf("set sub-pipeline step running: %w", err)
+		}
+		return nil
+	}
+	childRun, err := e.triggerPipelineInternal(ctx, nil, step.SubPipelineID, wfRun.ProjectID, payload, domain.TriggerPipeline,
+		wfRun.ID, stepRun.ID, nil, nil, stored)
+	if err != nil {
+		return fmt.Errorf("trigger sub-pipeline for step %s: %w", step.StepRef, err)
+	}
+	if childRun == nil {
+		return fmt.Errorf("trigger sub-pipeline for step %s: no run started", step.StepRef)
 	}
 	e.afterTransition(ctx, stepRun.Status, domain.StepRunning)
 	stepRun.Status = domain.StepRunning
@@ -382,17 +401,6 @@ func (e *PipelineEngine) startSubPipelineStep(
 		"sub_pipeline_id":   step.SubPipelineID,
 		"max_nesting_depth": maxDepth,
 	})
-
-	renderedStepPayload := renderStepPayload(step.Payload, wfRun.Payload, mergedPayload)
-	payload := mergePayloads(wfRun.Payload, renderedStepPayload, mergedPayload)
-
-	childRun, err := e.TriggerSubPipeline(ctx, step.SubPipelineID, wfRun.ProjectID, payload, domain.TriggerPipeline, wfRun.ID, stepRun.ID)
-	if err != nil {
-		return fmt.Errorf("trigger sub-pipeline for step %s: %w", step.StepRef, err)
-	}
-	if childRun == nil {
-		return fmt.Errorf("trigger sub-pipeline for step %s: no run started", step.StepRef)
-	}
 
 	e.logger.Info("sub-pipeline triggered",
 		"parent_pipeline_run_id", wfRun.ID,
@@ -424,18 +432,17 @@ func (e *PipelineEngine) startWaitForEventStep(
 	wfRun *domain.PipelineRun,
 	now time.Time,
 ) error {
-	// Render event key template against pipeline payload BEFORE any status changes,
-	// so we fail fast without leaving the step in a stuck waiting state.
+	// The key is rendered before anything is written: an unusable one fails the step as it is.
 	renderedKey := renderStringTemplate(step.EventKey, wfRun.Payload)
 	if renderedKey == "" {
-		return fmt.Errorf("event_key is empty for step %s", step.StepRef)
+		return unstartable(fmt.Errorf("event_key is empty for step %s", step.StepRef))
 	}
 	if len(renderedKey) > maxEventKeyLen {
-		return fmt.Errorf("event_key exceeds %d characters for step %s", maxEventKeyLen, step.StepRef)
+		return unstartable(fmt.Errorf("event_key exceeds %d characters for step %s", maxEventKeyLen, step.StepRef))
 	}
 	for i := range len(renderedKey) {
 		if renderedKey[i] < ' ' {
-			return fmt.Errorf("event_key contains invalid control characters for step %s", step.StepRef)
+			return unstartable(fmt.Errorf("event_key contains invalid control characters for step %s", step.StepRef))
 		}
 	}
 
@@ -504,7 +511,7 @@ func (e *PipelineEngine) startSleepStep(
 		durationSecs = domain.DefaultSleepDurationSecs
 	}
 	if durationSecs > domain.MaxSleepDurationSecs {
-		return fmt.Errorf("sleep duration %d exceeds maximum %d", durationSecs, domain.MaxSleepDurationSecs)
+		return unstartable(fmt.Errorf("sleep duration %d exceeds maximum %d", durationSecs, domain.MaxSleepDurationSecs))
 	}
 	expiresAt := now.Add(time.Duration(durationSecs) * time.Second)
 
@@ -565,7 +572,7 @@ func (e *PipelineEngine) getNestingDepth(ctx context.Context, wfRun *domain.Pipe
 
 	for current.ParentPipelineRunID != "" {
 		if _, ok := seen[current.ParentPipelineRunID]; ok {
-			return depth, fmt.Errorf("circular parent reference detected at %s", current.ParentPipelineRunID)
+			return depth, unstartable(fmt.Errorf("circular parent reference detected at %s", current.ParentPipelineRunID))
 		}
 		seen[current.ID] = struct{}{}
 		depth++

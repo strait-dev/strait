@@ -63,7 +63,7 @@ var (
 		"moveWorkflowVersions", "setCurrentWorkflowVersions", "setWorkflowPolicies", "lockWorkflowForTrigger", "triggerWorkflowTx", "workflowTriggerKeyHolder",
 		"lockWorkflowCall", "moveWorkflowCall", "endWorkflowCallInTx", "settleWorkflowCall",
 		"openWorkflowWaits", "lockWorkflowWaitRun", "holdWorkflowEventKeys",
-		"lockWorkflowControl", "pauseWorkflowRunNow", "workflowRunNotCanceled",
+		"lockWorkflowControl", "pauseWorkflowRunNow", "closeCostHoldOfPause", "workflowRunNotCanceled",
 		"changeConfig", "insertJob", "writeJobVersion", "deleteEnvironmentRow",
 		"startWebhookURLReview", "endWebhookURLReview", "releaseWaitingWebhooks", "releaseWaitingWebhooksOnce", "lockWebhookURLReview",
 		"insertWebhookSubscription", "requireWebhookSubscriptionRoom", "requireRoomToActivate", "refusedDeliveryReplay",

@@ -831,7 +831,10 @@ func (q *Queries) cancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID 
 	return count, nil
 }
 
-// MarkJobRunsPausedByPipelineRun pauses the running job runs of a pipeline run.
+// MarkJobRunsPausedByPipelineRun pauses the queued and the running job runs of a pipeline run, also
+// one that a claim takes or a retry queues while it waits for the lock. A queued run that waits for a
+// retry keeps the time of it. The caller pauses the pipeline run first, in the same transaction, so
+// that a writer which asks it (releaseDueRunsSQL, LockPipelineOfRun) queues none of its runs after.
 func (q *Queries) MarkJobRunsPausedByPipelineRun(ctx context.Context, pipelineRunID string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.MarkJobRunsPausedByPipelineRun")
 	defer span.End()
@@ -840,7 +843,7 @@ func (q *Queries) MarkJobRunsPausedByPipelineRun(ctx context.Context, pipelineRu
 		// state-ok: the steps of the pipeline run name their runs by id.
 		//
 		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-		pipelineRunMembers+` AND r.state = 'running' ORDER BY r.id FOR UPDATE OF r`,
+		pipelineRunMembers+` AND r.state IN ('queued', 'running') ORDER BY r.id FOR UPDATE OF r`,
 		`state = 'paused', `+runReleaseClaimSet,
 		`SELECT count(*) FROM moved`,
 	)
@@ -874,19 +877,21 @@ func (q *Queries) ActivateDueRuns(ctx context.Context, limit int) (int64, error)
 
 // NextRunDelay returns how long until the next delayed run, retry or snooze is due,
 // zero or less when one is due now. It reports false when there is none. Each branch
-// reads the first entry of the index that ActivateDueRuns and the queue's release read.
+// reads the first entry of the index that ActivateDueRuns and the queue's release read. A run that a
+// paused pipeline run holds is due only after the resume, so it is left out.
 func (q *Queries) NextRunDelay(ctx context.Context) (time.Duration, bool, error) {
 	var seconds *float64
 	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	if err := q.db.QueryRow(ctx, `
 		SELECT extract(epoch FROM min(due) - clock_timestamp())::float8 FROM (
-			(SELECT scheduled_at AS due FROM runs WHERE state = 'scheduled' AND index_state = 'scheduled' ORDER BY scheduled_at LIMIT 1)
+			(SELECT r.scheduled_at AS due FROM runs r WHERE r.state = 'scheduled' AND r.index_state = 'scheduled'
+			 AND NOT `+runOfPausedPipeline+` ORDER BY r.scheduled_at LIMIT 1)
 			UNION ALL
 			(SELECT next_retry_at FROM runs WHERE state = 'queued' AND index_state = 'active' AND next_retry_at IS NOT NULL
 			 ORDER BY next_retry_at LIMIT 1)
 			UNION ALL
-			(SELECT next_retry_at FROM runs WHERE state = 'waiting' AND index_state = 'waiting' AND next_retry_at IS NOT NULL
-			 ORDER BY next_retry_at LIMIT 1)
+			(SELECT r.next_retry_at FROM runs r WHERE r.state = 'waiting' AND r.index_state = 'waiting' AND r.next_retry_at IS NOT NULL
+			 AND NOT `+runOfPausedPipeline+` ORDER BY r.next_retry_at LIMIT 1)
 		) next`).Scan(&seconds); err != nil {
 		return 0, false, fmt.Errorf("next due run: %w", err)
 	}

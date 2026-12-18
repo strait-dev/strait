@@ -35,8 +35,11 @@ across its kills.
 - One line is the state after one transaction (`run`, `undo`, `sr`, `kept`), in the order of its last write. A
   transaction that only starts, holds, skips or ends steps is one line for each write: the model takes each of them as a
   step of its own. A write that changes nothing, such as the start of a wait step stored `waiting`, is no line.
-- `Hidden` is the most steps of the model one line needs. A cancel of a step, and a skip in a transaction where a step
-  fails, are part of the step that ends the run or fails another one.
+- `Hidden` is the most steps of the model one line needs. A cancel of a step with its run, and a skip in a transaction
+  where a step fails or is canceled, are part of the step that ends the run or fails another one. A step that is canceled
+  with its own job run is a step of the model, which is on only for a run that shows one.
+- A step that runs a job run or a child pipeline and failed from `waiting` never started: the model takes it as one that
+  its definition or its data keeps from starting.
 
 ## Invariants and gotchas
 

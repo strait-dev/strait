@@ -158,6 +158,10 @@ A run held by both needs a caller who may approve both, such as an owner who als
 
 You do not have to approve: when you raise or remove the budget, or its next day or month begins, Strait queues the held runs again within about 15 seconds.
 
+You can also pause a held run yourself. It then leaves the list of held runs and stays paused until you resume it, whatever room the budget gets.
+
+A held run that executes a step of a [paused pipeline run](/concepts/pipelines#pause-and-resume) is not queued before the pipeline run is resumed, also when you approve it.
+
 ## Monthly project budget
 
 `/v1/project-budget` reads and writes one budget, the project's `month` budget.

@@ -1186,7 +1186,8 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
 		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers,
 			workflows.NewWaitTimers(deps.timer.queries, eventfilter.Eval, slog.Default()).
-				AdmitChildren(runs.Admission{Store: deps.timer.queries}.AdmitChild(runs.TxProjectQuotas)),
+				AdmitChildren(runs.Admission{Store: deps.timer.queries}.AdmitChild(runs.TxProjectQuotas)).
+				CountChildren(usageChildMeter(deps.usage)),
 			workflows.NewChildCancels(deps.timer.queries, slog.Default())).
 			OnWaitEnded(func(ctx context.Context, trigger *domain.EventTrigger) {
 				api.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
@@ -1796,4 +1797,11 @@ func applyUsageToExecutorConfig(execCfg *worker.ExecutorConfig, deps workerRunti
 		WithEstimator(queries).
 		WithThresholds(usage.NewThresholdNotifier(rdb, sink, slog.Default()))
 	execCfg.RunAdmission = budgetAdmission{budgets: budgets}
+}
+
+func usageChildMeter(rt *usageRuntime) store.WorkflowChildMeter {
+	if rt == nil {
+		return nil
+	}
+	return queue.UsageChildMeter(rt.svc)
 }

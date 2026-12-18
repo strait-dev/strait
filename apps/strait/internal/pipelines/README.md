@@ -28,6 +28,14 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   a false condition. A child run that ends while the transition is still starting its parent's steps ends
   after them. A retry that has no step left to run, because every step of the original completed, ends
   completed in the transaction that creates it.
+- **A step that cannot start fails** (`unstartable.go`). An error of the definition or the data (an event key that
+  renders empty, a child pipeline that is disabled, gone or nested too deep, a condition with no answer) is an
+  `unstartableError`: the step fails with its text, its `on_failure` policy applies, and what readied it stays. A
+  trigger whose first step cannot start makes the run. Any other error, such as one of the database or a project that
+  is suspended, rolls the transition back, and it is tried again. Whoever returns an `unstartableError` has written
+  nothing but the status of the step.
+- A step whose child pipeline is at `max_concurrent_runs` waits. Its `step_advance` timer asks again every 10 s
+  (`childRoomRetry`) and uses no retry.
 - **A final run never moves.** A retry of a run, a retry of a step and a replay make a new run that names the
   old one in `retry_of_run_id` and takes over the results of the completed steps (`engine_retry.go`).
   `domain.ErrRetryRefused` is the refusal.
@@ -118,7 +126,8 @@ A step transition is one transaction (`transition.go`, `advance.go`):
 1. Lock the pipeline run row.
 2. One statement records the step's end, raises the counts of its dependents and returns which are ready
    (`store.ResolveStepRuns`). It also deletes the step's `step_advance` timer.
-3. Apply the step's `on_failure` policy.
+3. Apply the `on_failure` policy of a step that failed, or that was canceled with its job run: such a step keeps the
+   status `canceled`, and its run goes on or fails as for a failed one.
 4. Start the ready steps the run's limits and conditions allow. Plain job steps are enqueued together; a
    single step starts in the statement that creates its job run (`store.StepStartWrite`). The runs spend a
    project rate limit lease (`queue.WithTxEnd`), credited at commit and returned on rollback, so the
@@ -259,6 +268,12 @@ are applied to that copy.
   commit, or like any held step when the run is paused or at a limit. A step whose cost was approved is never
   asked about again (`holdAtCostGate`). Model: `specs/cost-gate`. The Record entries
   go last (`effects`), because the append holds the project's chain until the commit.
+- **No step starts in a paused run** (`specs/pipelinepause`). The pause route writes the pipeline run, then
+  pauses the queued and running job runs of its steps (`store.MarkJobRunsPausedByPipelineRun`), in one transaction.
+  Whatever queues such a job run later locks the pipeline run first and leaves the run alone while it is paused:
+  the poller (`store.WakeSnoozedRuns`, `store.ActivateScheduledRuns`) and a budget release
+  (`store.LockPipelineOfRun`). `ResumePipelineRun` queues them, except one that a budget still holds. A job run
+  that waits for an event or a child run has started, and goes on when that comes.
 - **Environment-scoped waits.** A wait records its environment when created: `waitEnvironment` for the
   event and sleep waits of a step, and the run's own environment for a wait made through the SDK. An
   `event_emit_key` step stores its event with the environment of its pipeline (`emitEvent`), and the event

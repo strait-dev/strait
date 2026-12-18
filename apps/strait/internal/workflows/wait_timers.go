@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
@@ -28,6 +30,8 @@ type WaitTimers struct {
 	logger  *slog.Logger
 	// admit holds the run limits of the child of an invoke; nil starts every child.
 	admit store.WorkflowChildAdmit
+	// meter counts the children that start; nil counts none.
+	meter store.WorkflowChildMeter
 }
 
 // NewWaitTimers returns the owner of the timers of workflow waits. filter evaluates the filters of event waits;
@@ -43,6 +47,13 @@ func NewWaitTimers(queries *store.Queries, filter EventFilter, logger *slog.Logg
 // founder, 2026-12-15). It is called before the timers fire.
 func (w *WaitTimers) AdmitChildren(admit store.WorkflowChildAdmit) *WaitTimers {
 	w.admit = admit
+	return w
+}
+
+// CountChildren sets the meter that counts a child of an invoke as a run of its project, as a trigger counts its
+// run, and holds the project's daily and monthly run limits. It is called before the timers fire.
+func (w *WaitTimers) CountChildren(meter store.WorkflowChildMeter) *WaitTimers {
+	w.meter = meter
 	return w
 }
 
@@ -63,33 +74,39 @@ func (w *WaitTimers) FireTaken(ctx context.Context, take func(context.Context, *
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {
 			return err
 		}
-		return fireWaitTimers(ctx, q, w.filter, w.admit, taken)
+		return w.fireWaitTimers(ctx, q, taken)
 	})
 	return taken, err
 }
 
 // waitBatch is what one batch of timers asks for.
 type waitBatch struct {
-	due, invokes []string
-	children     []store.WorkflowChildRef
-	events       []string
-	afters       []string
+	due      []string
+	invokes  []dueInvoke
+	children []store.WorkflowChildRef
+	events   []string
+	afters   []string
 	// runs are every run the batch may resolve, and keys the event keys each of them may take an event on.
 	runs []string
 	keys map[string][]string
 	// filter evaluates the filters of event waits.
 	filter EventFilter
-	// admit holds the run limits of children, and invokeProjects are the projects of the invokes.
-	admit          store.WorkflowChildAdmit
-	invokeProjects []string
+	// admit holds the run limits of children, and meter counts them.
+	admit store.WorkflowChildAdmit
+	meter store.WorkflowChildMeter
 }
 
-func fireWaitTimers(ctx context.Context, q *store.Queries, filter EventFilter, admit store.WorkflowChildAdmit, taken []store.Timer) error {
-	batch := newWaitBatch(filter, taken)
+// dueInvoke is the wait of an invoke whose child is due to start.
+type dueInvoke struct{ projectID, waitID string }
+
+func (w *WaitTimers) fireWaitTimers(ctx context.Context, q *store.Queries, taken []store.Timer) error {
+	batch := newWaitBatch(w.filter, taken)
+	batch.admit, batch.meter = w.admit, w.meter
 	// The admission locks of the projects of the children come first, before any run, as a trigger takes them
 	// (specs/lockorder, ChildStartAdmitsFirst).
-	if batch.admit = admit; admit != nil && len(batch.invokeProjects) > 0 {
-		if err := q.LockWorkflowChildAdmission(ctx, batch.invokeProjects); err != nil {
+	if batch.admit != nil && len(batch.invokes) > 0 {
+		projects := lo.Map(batch.invokes, func(invoke dueInvoke, _ int) string { return invoke.projectID })
+		if err := q.LockWorkflowChildAdmission(ctx, projects); err != nil {
 			return err
 		}
 	}
@@ -130,8 +147,7 @@ func newWaitBatch(filter EventFilter, taken []store.Timer) *waitBatch {
 		case store.TimerWorkflowWait:
 			batch.due = append(batch.due, timer.SubjectID)
 		case store.TimerWorkflowInvoke:
-			batch.invokes = append(batch.invokes, timer.SubjectID)
-			batch.invokeProjects = append(batch.invokeProjects, timer.ProjectID)
+			batch.invokes = append(batch.invokes, dueInvoke{projectID: timer.ProjectID, waitID: timer.SubjectID})
 		case store.TimerWorkflowChild:
 			batch.children = append(batch.children, store.WorkflowChildRef{ProjectID: timer.ProjectID, RunID: timer.SubjectID})
 		case store.TimerWorkflowEvent:
@@ -148,7 +164,8 @@ func (b *waitBatch) findRuns(ctx context.Context, q *store.Queries) error {
 	if err := b.eventRuns(ctx, q); err != nil {
 		return err
 	}
-	if ids := slices.Concat(b.due, b.invokes); len(ids) > 0 {
+	invokes := lo.Map(b.invokes, func(invoke dueInvoke, _ int) string { return invoke.waitID })
+	if ids := slices.Concat(b.due, invokes); len(ids) > 0 {
 		runs, err := q.RunsOfWorkflowWaits(ctx, ids)
 		if err != nil {
 			return err
@@ -327,30 +344,131 @@ const runFieldError = "error"
 // jsonNullText is the JSON null.
 const jsonNullText = "null"
 
-// startChildren starts the children of the invokes of the batch. A target that is gone since the wait opened
-// fails the wait, as the opening would have.
+// startChildren starts the children of the invokes of the batch. The projects are taken in id order, because the
+// meter locks the limit of a project until the transaction ends (specs/usage-admit-order).
 func (b *waitBatch) startChildren(ctx context.Context, q *store.Queries) ([]store.WorkflowWaitResult, error) {
-	slices.Sort(b.invokes)
+	slices.SortFunc(b.invokes, func(x, y dueInvoke) int {
+		return cmp.Or(cmp.Compare(x.projectID, y.projectID), cmp.Compare(x.waitID, y.waitID))
+	})
 	var results []store.WorkflowWaitResult
-	for _, waitID := range b.invokes {
-		start, err := q.StartWorkflowChildAdmitted(ctx, waitID, ChildDeadline, b.admit)
+	for rest := b.invokes; len(rest) > 0; {
+		projectID := rest[0].projectID
+		n := slices.IndexFunc(rest, func(invoke dueInvoke) bool { return invoke.projectID != projectID })
+		if n < 0 {
+			n = len(rest)
+		}
+		ended, err := b.startCounted(ctx, q, projectID, rest[:n])
 		if err != nil {
 			return nil, err
 		}
-		if start.QuotaExceeded {
-			results = append(results, store.WorkflowWaitResult{
-				WaitID: waitID, RunID: start.ParentRunID, WaitState: store.WorkflowWaitCanceled, StepState: StepFailed,
-				Error: stepErrorJSON(store.ErrorTypeQuotaExceeded, "the project stayed at its run quota until the invoke timed out", false, nil),
-			})
-		}
-		if start.Missing {
-			results = append(results, store.WorkflowWaitResult{
-				WaitID: waitID, RunID: start.ParentRunID, WaitState: store.WorkflowWaitCanceled, StepState: StepFailed,
-				Error: stepErrorJSON(store.ErrorTypeTargetNotFound, "the target of the invoke is gone", false, nil),
-			})
-		}
+		results = append(results, ended...)
+		rest = rest[n:]
 	}
 	return results, nil
+}
+
+// startCounted starts the children of the invokes of one project and counts them on its runs meter with one
+// admission. When they pass the project's daily or monthly run limit it rolls them back and starts again only as
+// many as fit: the steps of the others fail at once, because the limit may not reset for weeks (specs/admission,
+// ChildDecide).
+func (b *waitBatch) startCounted(ctx context.Context, q *store.Queries, projectID string, invokes []dueInvoke) ([]store.WorkflowWaitResult, error) {
+	if b.meter == nil {
+		_, results, err := b.startUpTo(ctx, q, invokes, nil)
+		return results, err
+	}
+	var refused *store.WorkflowChildRefusal
+	for {
+		results, over, err := b.tryCounted(ctx, q, projectID, invokes, refused)
+		if err != nil || over == nil {
+			return results, err
+		}
+		refused = over
+	}
+}
+
+// tryCounted starts and counts the children that refused, when set, leaves room for, on a savepoint. When they
+// still pass a limit it undoes all of it and returns the limit, with room for fewer children than it tried.
+func (b *waitBatch) tryCounted(ctx context.Context, q *store.Queries, projectID string, invokes []dueInvoke, refused *store.WorkflowChildRefusal) ([]store.WorkflowWaitResult, *store.WorkflowChildRefusal, error) {
+	var results []store.WorkflowWaitResult
+	var over *store.WorkflowChildRefusal
+	err := q.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		started, ended, err := b.startUpTo(ctx, q, invokes, refused)
+		if results = ended; err != nil || started == 0 {
+			return err
+		}
+		tx, ok := store.TxFromContext(ctx)
+		if !ok {
+			return errors.New("count invoked children: no transaction")
+		}
+		if over, err = b.meter(ctx, tx, projectID, started); err != nil {
+			return fmt.Errorf("count invoked children: %w", err)
+		}
+		if over != nil {
+			over.Room = min(over.Room, started-1)
+			return errChildrenPastLimit
+		}
+		return nil
+	})
+	if errors.Is(err, errChildrenPastLimit) {
+		return nil, over, nil
+	}
+	return results, nil, err
+}
+
+// errChildrenPastLimit rolls back children that pass a run limit.
+var errChildrenPastLimit = errors.New("the invoked children pass a run limit")
+
+// startUpTo starts the children of invokes, at most refused.Room of them when refused is set, and returns how many
+// started with the results of the steps that failed. A target that is gone since the wait opened fails the wait,
+// as the opening would have.
+func (b *waitBatch) startUpTo(ctx context.Context, q *store.Queries, invokes []dueInvoke, refused *store.WorkflowChildRefusal) (int64, []store.WorkflowWaitResult, error) {
+	var started int64
+	admit := b.admit
+	if refused != nil {
+		admit = func(ctx context.Context, tx store.DBTX, projectID string) (bool, error) {
+			if started >= refused.Room {
+				return false, store.ErrWorkflowChildRefused
+			}
+			if b.admit == nil {
+				return true, nil
+			}
+			return b.admit(ctx, tx, projectID)
+		}
+	}
+	var results []store.WorkflowWaitResult
+	for _, invoke := range invokes {
+		start, err := q.StartWorkflowChildAdmitted(ctx, invoke.waitID, ChildDeadline, admit)
+		if err != nil {
+			return 0, nil, err
+		}
+		var errorType, message string
+		switch {
+		case start.Started:
+			started++
+			continue
+		case start.Refused:
+			errorType, message = store.ErrorTypeQuotaExceeded, refusalMessage(refused)
+		case start.QuotaExceeded:
+			errorType, message = store.ErrorTypeQuotaExceeded, "the project stayed at its run quota until the invoke timed out"
+		case start.Missing:
+			errorType, message = store.ErrorTypeTargetNotFound, "the target of the invoke is gone"
+		default:
+			continue
+		}
+		results = append(results, store.WorkflowWaitResult{
+			WaitID: invoke.waitID, RunID: start.ParentRunID, WaitState: store.WorkflowWaitCanceled, StepState: StepFailed,
+			Error: stepErrorJSON(errorType, message, false, nil),
+		})
+	}
+	return started, results, nil
+}
+
+func refusalMessage(refused *store.WorkflowChildRefusal) string {
+	if refused == nil {
+		return "the project reached a run limit"
+	}
+	return fmt.Sprintf("the project reached its limit %s of %d runs, which resets at %s", refused.Limit, refused.Max,
+		refused.ResetAt.UTC().Format(time.RFC3339))
 }
 
 // childResult is what a parent hears of a child that ended: its output, or its typed error, or

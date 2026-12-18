@@ -235,7 +235,7 @@ For a code it does not know, the client goes by the status: 401, 403, 404, 409 a
 | `strait.branch_canceled` | Another branch decided the group | Yes |
 | `strait.target_not_found` | An invoke of something this project does not have | Yes |
 | `strait.depth_exceeded` | An invoke deeper than 10 | Yes |
-| `strait.quota_exceeded` | The child of an invoke stayed at a run quota of the project until the step's timeout or the run's deadline | Yes |
+| `strait.quota_exceeded` | The project is at its daily or monthly run limit, or the child of an invoke stayed at a run quota of the project until the step's timeout or the run's deadline | Yes |
 | `strait.wait_too_long` | A sleep of more than 30 days | Yes |
 | `strait.child_failed` | The child failed without a typed error | Yes |
 | `strait.value_too_large` | A result over 10 MiB | Yes, not tried again |

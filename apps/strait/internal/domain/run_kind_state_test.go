@@ -24,10 +24,9 @@ func TestRunMovesOfEachKind(t *testing.T) {
 		}
 	})
 
-	t.Run("RUNS-014 a code-first run adds the three moves of a pause", func(t *testing.T) {
+	t.Run("RUNS-014 a code-first run adds the two moves of a pause while it waits", func(t *testing.T) {
 		t.Parallel()
 		added := []runStateMove{
-			{from: RunStateQueued, to: RunStatePaused},
 			{from: RunStateWaiting, to: RunStatePaused},
 			{from: RunStatePaused, to: RunStateWaiting},
 		}

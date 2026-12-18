@@ -25,6 +25,7 @@ type RunStore interface {
 	ListChildRunsScoped(ctx context.Context, scope store.TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	ListRunLineageScoped(ctx context.Context, scope store.TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
+	KeepRunPaused(ctx context.Context, scope store.TenantScope, runID string) (bool, error)
 	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
 	RescheduleRun(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error

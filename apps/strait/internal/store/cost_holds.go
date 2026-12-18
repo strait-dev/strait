@@ -74,6 +74,30 @@ func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold dom
 	return nil
 }
 
+// LockPipelineOfRun reports whether the run executes a step of a pipeline run that is paused, and
+// keeps that answer true until the transaction ends. Call it before any job run is locked.
+func (q *Queries) LockPipelineOfRun(ctx context.Context, scope ProjectScope, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineOfRun")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("lock pipeline of run: %w", err)
+	}
+	var state domain.RunStateName
+	err = q.db.QueryRow(ctx, `
+		SELECT p.state FROM pipeline_step_runs s JOIN runs p ON p.id = s.pipeline_run_id
+		WHERE s.job_run_id = $2 AND p.kind = 'pipeline' AND p.project_id = $1
+		FOR SHARE OF p`, projectID, runID).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock pipeline of run: %w", err)
+	}
+	return state == domain.RunStatePaused, nil
+}
+
 // CloseCostHold releases the run's open hold and adds the approved budgets. It reports
 // false when there is no open hold, so a hold is released once.
 func (q *Queries) CloseCostHold(ctx context.Context, scope ProjectScope, runID, releasedBy string, approved []string) (bool, error) {
@@ -97,6 +121,62 @@ func (q *Queries) CloseCostHold(ctx context.Context, scope ProjectScope, runID, 
 		return false, fmt.Errorf("close cost hold: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
+}
+
+// costHoldClosedByPause is who released the hold of a run that a person then paused.
+const costHoldClosedByPause = "person_paused"
+
+// closeCostHoldOfPause makes the pause of a run that a budget holds at generation the pause of a person, so
+// that neither a budget with room nor an approval queues the run. It reports false when no budget holds the
+// run. The caller has locked the run.
+func (q *Queries) closeCostHoldOfPause(ctx context.Context, projectID, runID string, generation int64) (bool, error) {
+	tag, err := q.db.Exec(ctx, `
+		UPDATE cost_holds SET released_at = now(), released_by = $4
+		WHERE project_id = $1 AND run_id = $2 AND released_at IS NULL
+		  AND (COALESCE(run_generation, 0) = 0 OR run_generation = $3)`,
+		projectID, runID, generation, costHoldClosedByPause)
+	if err != nil {
+		return false, fmt.Errorf("close cost hold of a paused run: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// KeepRunPaused makes the pause of a paused run of the scope the pause of a person, when a budget holds the run:
+// from then on only a resume ends it. It reports false when no budget holds the run. A run that is not paused any
+// more is ErrRunConflict.
+func (q *Queries) KeepRunPaused(ctx context.Context, scope TenantScope, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.KeepRunPaused")
+	defer span.End()
+
+	bound, projectID, environmentID, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("keep run paused: %w", err)
+	}
+	var kept bool
+	err = bound.RunInTx(ctx, func(ctx context.Context, q *Queries) error {
+		var state domain.RunStateName
+		var generation int64
+		// run-kinds: job, workflow, agent, external. The caller names the run.
+		err := q.db.QueryRow(ctx, `
+			SELECT state, ready_generation FROM runs
+			WHERE project_id = $1 AND id = $2 AND ($3 = '' OR environment_id::text = $3) FOR UPDATE`,
+			projectID, runID, environmentID).Scan(&state, &generation)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrRunNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if state != domain.RunStatePaused {
+			return fmt.Errorf("%w: run %s is %s, not paused", ErrRunConflict, runID, state)
+		}
+		kept, err = q.closeCostHoldOfPause(ctx, projectID, runID, generation)
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("keep run paused: %w", err)
+	}
+	return kept, nil
 }
 
 // GetCostHold returns the run's open hold.

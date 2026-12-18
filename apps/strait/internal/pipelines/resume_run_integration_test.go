@@ -35,7 +35,7 @@ func TestConform_ResumePipelineRunIsAtomic(t *testing.T) {
 		require.NoError(t, s.queries.UpdatePipelineRunStatus(ctx, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil))
 		paused, err := s.queries.MarkJobRunsPausedByPipelineRun(ctx, run.ID)
 		require.NoError(t, err)
-		require.EqualValues(t, 1, paused)
+		require.EqualValues(t, 2, paused, "the running step and the one still queued")
 		// A step that ends while the run is paused leaves its dependent to the resume.
 		require.NoError(t, s.endStep(ctx, s.step(t, run.ID, "first"), domain.RunStateCompleted, nil))
 

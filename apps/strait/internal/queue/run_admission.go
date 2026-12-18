@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"strait/internal/domain"
@@ -72,5 +73,19 @@ func UsageRunCounter(svc *usage.Service) RunCounter {
 			return nil, true, nil
 		}
 		return svc.Prepare(ctx, run.ProjectID, usage.MeterRuns, 1)
+	}
+}
+
+// UsageChildMeter returns the meter of the children that workflow invokes start, which the store inserts without
+// the queue. They count as UsageRunAdmission counts a run, in one admission for the children of a project.
+func UsageChildMeter(svc *usage.Service) store.WorkflowChildMeter {
+	return func(ctx context.Context, tx store.DBTX, projectID string, children int64) (*store.WorkflowChildRefusal, error) {
+		_, err := svc.Admit(ctx, tx, projectID, usage.MeterRuns, children)
+		if over, ok := errors.AsType[*usage.OverLimitError](err); ok {
+			return &store.WorkflowChildRefusal{
+				Limit: over.Kind, Max: over.Limit, Room: max(over.Limit-over.Used, 0), ResetAt: over.ResetAt,
+			}, nil
+		}
+		return nil, err
 	}
 }

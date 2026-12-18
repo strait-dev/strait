@@ -131,7 +131,7 @@ Use conditions when a step should run only in some cases.
 }
 ```
 
-A condition compares values and the status of steps. It is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind, or a `{{...}}` template is refused with a `400`.
+A condition compares values and the status of steps. It is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind (the status of a step in `gt`, `gte`, `lt` or `lte`, or as the list of `in`), or a `{{...}}` template is refused with a `400`.
 
 A trigger can turn steps off for one run with `step_overrides`. It cannot turn off a step that the condition of another step reads, because that condition would have no answer: the trigger is refused with a `400` that names the step. An override of a step that does not exist, and overrides that turn off every step, get a `400` too. A plan with the same overrides and a retry of a run that was triggered with them are refused in the same way. Turn off the step that has the condition too, or leave both on.
 
@@ -143,10 +143,16 @@ The pipeline's parallel limit and a step's `concurrency_key` and `resource_class
 
 By default, a failed step fails the pipeline. You can change this per step with `on_failure`.
 
+Canceling the job run of one step counts as a failure of that step. The step shows `canceled`, its `on_failure` policy applies, and by default the pipeline run ends `failed`. To stop the whole pipeline, cancel the pipeline run instead.
+
+A step that cannot start fails too, and its `error` says why: for example, the `event_key` of an event wait is empty once its template is filled in, or the pipeline of a `sub_pipeline` step is disabled. This includes the first steps: the trigger answers with a run that is already `failed`.
+
+A `sub_pipeline` step whose pipeline is at `max_concurrent_runs` does not fail. It waits, and starts within about ten seconds of a place becoming free.
+
 | Policy | Behavior |
 |---|---|
 | `fail_pipeline` | Stop the pipeline and mark it failed. |
-| `skip_dependents` | Skip steps that depend on the failed step. |
+| `skip_dependents` | Skip steps that depend on the failed step. The other branches go on, and the run then ends failed. |
 | `continue` | Continue as if the step succeeded. |
 
 Use [undo jobs](/concepts/compensating-transactions) when your pipeline performs side effects that may need to be undone. A canceled run is undone by itself, and a failed one too when the pipeline has `undo_on_failure: true`.
@@ -173,7 +179,7 @@ A pipeline run has one of these statuses. The `status` field on the run and the 
 | Status | Meaning |
 |---|---|
 | `running` | Steps are executing. A retry that waits for the undo of the run it retries is `running` with no `started_at`. |
-| `paused` | The run is paused. It can return to `running`, or end as `completed`, `failed`, `timed_out`, or `canceled`. |
+| `paused` | The run is [paused](#pause-and-resume). It can return to `running`, or end as `completed`, `failed`, `timed_out`, or `canceled`. |
 | `completed` | Every step finished. |
 | `failed` | The run ended because a step failed. |
 | `timed_out` | The run did not finish in time. |
@@ -186,6 +192,14 @@ A `failed` run has a `failure_reason`: `job_error` when a step failed, and `syst
 A job run of a step ends no later than its pipeline run: it gets the earlier of its own run timeout and the timeout of the pipeline run.
 
 Canceling a run, its timeout, and the `fail_pipeline` stalled-run action all cancel its open steps, job runs, and event waits. The sub-pipeline runs it started are canceled with it, as are the runs those started. When the run is a sub-pipeline, the step waiting for it fails and that step's failure policy applies.
+
+## Pause and Resume
+
+`POST /v1/pipeline-runs/{pipelineRunID}/pause` pauses a running pipeline run, and `POST /v1/pipeline-runs/{pipelineRunID}/resume` lets it go on.
+
+While the run is paused, no step starts. The job runs of its steps that are queued, executing, or waiting for a retry become `paused`, and Strait ignores the result of an execution that was under way. A run that was not started yet because a limit or an endpoint held it back also stays where it is.
+
+The resume queues those job runs again. No attempt is spent, a retry keeps its time, and a job run that had not started gets its full start window again. A step that a [cost budget](/concepts/cost-budgets#held-runs) holds stays held: it starts when a person approves it or the budget has room. You can approve it while the run is paused, and it then starts with the resume.
 
 ## Versioning
 

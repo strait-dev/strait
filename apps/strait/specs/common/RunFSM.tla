@@ -26,6 +26,7 @@ RunMoves == {
     <<"queued", "canceled">>,
     <<"queued", "expired">>,
     <<"queued", "timed_out">>,
+    <<"queued", "paused">>,
     <<"running", "waiting">>,
     <<"running", "paused">>,
     <<"running", "completed">>,
@@ -54,7 +55,6 @@ RunStep(s, t) == s = t \/ <<s, t>> \in RunMoves
 
 \* internal/domain/run_kind_state.go, codeFirstOnlyMoves: what a code-first run adds to RunMoves.
 CodeFirstOnlyMoves == {
-    <<"queued", "paused">>,
     <<"waiting", "paused">>,
     <<"paused", "waiting">>
 }

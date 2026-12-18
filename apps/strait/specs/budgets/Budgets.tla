@@ -31,6 +31,7 @@ CONSTANTS
   MaxCalls,         \* calls a workflow run makes before it ends
   WorkflowAdmits,   \* a call of a workflow run takes usage.Budgets.Admit at its claim, as a job run does
   MaxPauses,        \* times a person pauses a run
+  PauseEndsHold,    \* a person's pause of a held run closes its hold
   HoldNamesClaim,   \* a hold is over once the run has left the claim generation it was held at
   CallSettles,      \* the end of a call charges it and deletes its reservation in one transaction
   HoldKeepsRow      \* a workflow run held at its claim gets its open cost_holds row, as a job run does
@@ -446,6 +447,17 @@ Pause(r) ==
   /\ UNCHANGED <<lapsed, resvVars, ledgerVars, rowVars, seedVars, limit, hold, holdGen,
                  held, released, approved, falseHold, overruled, seen, stray, sweepVars>>
 
+(* The pause of a run that the budget already holds (store.PauseWorkflowRun). The run stays
+   where it is, and from now on a person holds it, so no release may find the hold. *)
+PauseHeld(r) ==
+  /\ n.pauses < MaxPauses
+  /\ Held(r)
+  /\ hold' = IF PauseEndsHold THEN [hold EXCEPT ![r] = "closed"] ELSE hold
+  /\ byPerson' = [byPerson EXCEPT ![r] = TRUE]
+  /\ n' = [n EXCEPT !.pauses = @ + 1]
+  /\ UNCHANGED <<runVars, resvVars, ledgerVars, rowVars, seedVars, limit, holdGen, held,
+                 released, approved, falseHold, overruled, claimVars, sweepVars>>
+
 -----------------------------------------------------------------------------
 (* Workflow runs. Each claim is one call: the executor admits it (admitRun,
    usage.Budgets.Admit), and the end of the call (store.EndWorkflowCall with
@@ -502,7 +514,7 @@ Next ==
        \/ Settle(r) \/ SettleDrop(r) \/ Finish(r) \/ Cancel(r) \/ Die(r)
        \/ WfSkipAdmit(r) \/ WfCallEnd(r) \/ WfCallLate(r)
        \/ \E stalled \in BOOLEAN : Lose(r, stalled)
-       \/ StraySettle(r) \/ Lapse(r) \/ Expire(r) \/ Approve(r) \/ Resume(r) \/ Pause(r)
+       \/ StraySettle(r) \/ Lapse(r) \/ Expire(r) \/ Approve(r) \/ Resume(r) \/ Pause(r) \/ PauseHeld(r)
   \/ \E s \in Sweepers :
        \/ \E r \in Runs : SweepList(s, r)
        \/ SweepRelease(s)

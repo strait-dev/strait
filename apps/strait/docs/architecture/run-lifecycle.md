@@ -26,15 +26,15 @@ this file covers who makes each move.
 | From | To |
 |---|---|
 | `scheduled` | `queued`, `canceled`, `expired` |
-| `queued` | `running`, `canceled`, `expired`, `timed_out` |
+| `queued` | `running`, `canceled`, `expired`, `timed_out`, `paused` |
 | `running` | `waiting`, `paused`, `completed`, `failed`, `timed_out`, `canceled`, `dead_letter`, `queued` |
 | `waiting` | `running`, `queued`, `timed_out`, `canceled` |
 | `paused` | `queued`, `canceled`, `timed_out` |
 
 This is the table of a job run. `domain.NextRunStatesOf` gives the table of each kind:
 
-- A workflow or agent run also moves from `queued` and `waiting` to `paused`, and from `paused` to
-  `waiting`, because an operator can pause it while it waits for something.
+- A workflow or agent run also moves from `waiting` to `paused`, and from `paused` to `waiting`,
+  because an operator can pause it while it waits for something.
 - A pipeline run starts `running` and is never queued: it has only `running`, `paused`, `completed`,
   `failed`, `timed_out` and `canceled`, and moves between `running` and `paused`.
 
@@ -349,11 +349,18 @@ claimed, more than 1,000 runs freed at once, and a run parked while its job was 
 | `waiting` to `timed_out` | The timer leader, when the event does not arrive in time or the run timeout passes. A run that has already left the wait is not timed out by it. |
 | `queued`, `running`, or `paused` to `timed_out` | The timer leader, or the executor whose call the run timeout cut short. |
 | `running` to `paused`, `paused` to `queued` | The pause and resume calls. A budget hold ends as [below](#cost-budgets). |
+| `queued` to `paused` | The pause of the pipeline run whose step the run executes, also when the run waits for a retry. The pause call of a run takes only a running one. |
 | `queued` to `expired` | The reaper, for a run that did not start in its window. The table also allows it from `scheduled`, but the reaper never ends a run that was not queued yet. |
 | any open state to `canceled` | A cancel call. |
 
 A `paused` run is unfinished: it keeps its idempotency key, a cancel of its job's runs cancels
 it, and its job cannot be deleted.
+
+While a pipeline run is paused, no run of its steps starts (`specs/pipelinepause`). The pause moves the
+queued and running ones to `paused` in the transaction that pauses the pipeline run, and takes a run from
+a claim that commits meanwhile. A snoozed or scheduled run stays as it is, and the poller leaves it until
+the resume. The resume queues the paused runs: a retry keeps its time, and a run that never started gets
+its start window again. A run that a budget still holds stays `paused` until the hold ends.
 
 SDK `complete` and `fail` on a `waiting` run answer `409`: the run has to be running again first.
 
@@ -582,7 +589,8 @@ one run holding them in one transaction.
 
 `internal/pipelines` maps the end of a job run onto its step: `completed` completes the step and
 keeps the result, `canceled` cancels it, and `failed`, `dead_letter`, `timed_out`, and
-`expired` fail it with the run's error.
+`expired` fail it with the run's error. A canceled step takes the `on_failure` policy of a failed one, so by
+default its pipeline run ends `failed`.
 
 ## Changing it
 

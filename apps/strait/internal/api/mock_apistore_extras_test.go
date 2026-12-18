@@ -636,6 +636,11 @@ func (mock *APIStoreMock) ListProjectMembersScoped(ctx context.Context, scope st
 	return mock.ListProjectMembers(ctx, scope.ProjectID(), limit, cursor)
 }
 
+// KeepRunPaused finds no budget that holds the run.
+func (mock *APIStoreMock) KeepRunPaused(context.Context, store.TenantScope, string) (bool, error) {
+	return false, nil
+}
+
 // LockProjectAdmins finds no admin, so a role change of a caller who is not one goes through.
 func (mock *APIStoreMock) LockProjectAdmins(context.Context, store.ProjectScope) ([]string, error) {
 	return nil, nil
