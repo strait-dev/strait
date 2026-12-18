@@ -12,6 +12,8 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+
+	"strait/internal/store"
 )
 
 // Options builds a Service.
@@ -164,7 +166,7 @@ func (p periodLimit) windowName() string {
 //
 // In enforce mode a store failure while checking fails closed with *DegradedError
 // (USE-Q8). In warn mode the breach is reported and the call goes through, and a failed
-// check fails open. In disabled mode the check is skipped and the meter is still recorded.
+// check fails open without ending the caller's transaction. In disabled mode the check is skipped and the meter is still recorded.
 func (s *Service) Admit(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64) (Receipt, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "usage.Admit")
 	defer span.End()
@@ -265,10 +267,15 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 	callerTx := tx != nil
 	tx = s.txOrDB(tx)
 
-	if err := s.store.Lock(ctx, tx, resourceLockKey(projectID, key)); err != nil {
-		return s.checkFailed("lock", err)
-	}
-	used, err := count(ctx)
+	var used int64
+	err := s.keepCallerTx(ctx, tx, callerTx, func() error {
+		if err := s.store.Lock(ctx, tx, resourceLockKey(projectID, key)); err != nil {
+			return err
+		}
+		var err error
+		used, err = count(ctx)
+		return err
+	})
 	if err != nil {
 		return s.checkFailed("count "+string(key), err)
 	}
@@ -286,6 +293,24 @@ func (s *Service) AdmitResource(ctx context.Context, tx DBTX, projectID string, 
 		return nil
 	}
 	return breach
+}
+
+// keepCallerTx runs check, which reads with tx. A statement that fails ends the caller's
+// transaction, so in warn mode, where a failed check lets the call through, check runs behind a
+// savepoint of it.
+func (s *Service) keepCallerTx(ctx context.Context, tx DBTX, callerTx bool, check func() error) error {
+	beginner, ok := tx.(store.TxBeginner)
+	if !ok || !callerTx || s.mode != ModeWarn {
+		return check()
+	}
+	savepoint, err := beginner.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := check(); err != nil {
+		return errors.Join(err, savepoint.Rollback(context.WithoutCancel(ctx)))
+	}
+	return savepoint.Commit(ctx)
 }
 
 // txOrDB returns tx, or the service's own connection when the caller has no transaction.
@@ -311,10 +336,7 @@ func (s *Service) periodLimits(projectID string, meter Meter, now time.Time) []p
 
 // check reports a breach, or the limits that this amount uses up.
 func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64, limits []periodLimit) ([]periodLimit, error) {
-	if err := s.store.Lock(ctx, tx, meterLockKey(projectID, meter)); err != nil {
-		return nil, s.checkFailed("lock", err)
-	}
-	counts, err := s.countedToDecide(ctx, tx, projectID, meter, amount, limits)
+	counts, err := s.lockAndCount(ctx, tx, projectID, meter, amount, limits)
 	if err != nil {
 		return nil, s.checkFailed("read usage", err)
 	}
@@ -347,6 +369,18 @@ func (s *Service) check(ctx context.Context, tx DBTX, projectID string, meter Me
 		return reached, nil
 	}
 	return nil, breach
+}
+
+// lockAndCount takes the meter's lock until the transaction ends and returns what each limit has
+// counted. In warn mode an error leaves the caller's transaction usable.
+func (s *Service) lockAndCount(ctx context.Context, tx DBTX, projectID string, meter Meter, amount int64, limits []periodLimit) ([]int64, error) {
+	if leases, ok := s.store.(leaseStore); ok && s.mode == ModeWarn {
+		return leases.countedOrFailed(ctx, tx, projectID, meter, limits)
+	}
+	if err := s.store.Lock(ctx, tx, meterLockKey(projectID, meter)); err != nil {
+		return nil, err
+	}
+	return s.countedToDecide(ctx, tx, projectID, meter, amount, limits)
 }
 
 // countedToDecide returns what each limit has counted, for a caller holding the meter's

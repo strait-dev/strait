@@ -93,7 +93,10 @@ func (s *Service) LockCreate(ctx context.Context, tx DBTX, scopeID string, key L
 	if _, limited := s.limits.Lookup(scopeID, key); !limited {
 		return nil
 	}
-	if err := s.store.Lock(ctx, s.txOrDB(tx), resourceLockKey(scopeID, key)); err != nil {
+	err := s.keepCallerTx(ctx, tx, tx != nil, func() error {
+		return s.store.Lock(ctx, s.txOrDB(tx), resourceLockKey(scopeID, key))
+	})
+	if err != nil {
 		return s.checkFailed("lock", err)
 	}
 	return nil

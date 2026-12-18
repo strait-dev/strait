@@ -270,6 +270,7 @@ func (a *allocator) forget(flushed, alive []string) {
 // decides every call itself.
 type leaseStore interface {
 	committed(ctx context.Context, tx DBTX, projectID string, meter Meter, limits []periodLimit) ([]domain.UsageCommitted, error)
+	countedOrFailed(ctx context.Context, tx DBTX, projectID string, meter Meter, limits []periodLimit) ([]int64, error)
 	revoke(ctx context.Context, tx DBTX, projectID string, meter Meter, from, to time.Time) (int64, error)
 	spend(ctx context.Context, tx DBTX, projectID, leaseID string, amount int64) (bool, error)
 	grant(ctx context.Context, db DBTX, projectID string, grant domain.UsageLeaseGrant) (domain.UsageLeaseSlice, error)
@@ -287,12 +288,36 @@ func (PGStore) committed(ctx context.Context, tx DBTX, projectID string, meter M
 	if err != nil {
 		return nil, fmt.Errorf("read committed usage: %w", err)
 	}
-	froms := make([]time.Time, len(limits))
-	tos := make([]time.Time, len(limits))
+	froms, tos := windowBounds(limits)
+	return store.New(tx).UsageCommitted(ctx, scope, meter, froms, tos)
+}
+
+// countedOrFailed is what a check in warn mode reads: it takes the meter's lock and reads what
+// each limit has counted. A check that fails returns an error and leaves tx usable, so the call
+// it was for goes through.
+func (PGStore) countedOrFailed(ctx context.Context, tx DBTX, projectID string, meter Meter, limits []periodLimit) ([]int64, error) {
+	scope, err := store.NewProjectScope(projectID)
+	if err != nil {
+		return nil, fmt.Errorf("check usage: %w", err)
+	}
+	froms, tos := windowBounds(limits)
+	counts, failure, err := store.New(tx).UsageCheckCounts(ctx, scope, meterLockKey(projectID, meter), meter, froms, tos)
+	if err != nil {
+		return nil, err
+	}
+	if failure != "" {
+		return nil, fmt.Errorf("check usage: %s", failure)
+	}
+	return counts, nil
+}
+
+func windowBounds(limits []periodLimit) (froms, tos []time.Time) {
+	froms = make([]time.Time, len(limits))
+	tos = make([]time.Time, len(limits))
 	for i, pl := range limits {
 		froms[i], tos[i] = pl.window.Start, pl.window.End
 	}
-	return store.New(tx).UsageCommitted(ctx, scope, meter, froms, tos)
+	return froms, tos
 }
 
 func (PGStore) revoke(ctx context.Context, tx DBTX, projectID string, meter Meter, from, to time.Time) (int64, error) {
