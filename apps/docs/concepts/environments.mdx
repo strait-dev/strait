@@ -144,7 +144,7 @@ An action that runs an old run again uses the job as it is now, so the key must 
 
 A pipeline of the whole project can still be read by its id when every job it can run is in the key's environment, but it is not listed.
 
-Each environment has its own promoted deployment for each environment label. A promotion by a project-wide key demotes every other deployment of that label, and a promotion by an environment-scoped key demotes only its own.
+Each environment has its own promoted deployment for each environment label. A promotion by a project-wide key demotes every other deployment of that label, and a promotion by an environment-scoped key demotes only its own. A deployment that carries a [bundle](/concepts/bundles#deploy-a-bundle) needs a project-wide key.
 
 A worker ID cannot move to another environment while the worker is connected or has unfinished tasks. Strait refuses the registration.
 

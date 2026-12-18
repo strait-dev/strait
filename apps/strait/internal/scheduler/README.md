@@ -114,11 +114,12 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    snoozes whose time came, and `PriorityPromoter` raises the priority of old queued runs so they
    are not starved. `BigValueSweep` deletes the objects of large values that nothing refers to any more, with
    the metrics and the alerts of a backlog; it runs only with object storage.
-6. **Retention** (`retention.go`). Eight jobs, each under its own lock and in short transactions
-   that take one project at a time, and a ninth that trims the Record when `internal/record` gives
+6. **Retention** (`retention.go`). Nine jobs, each under its own lock and in short transactions
+   that take one project at a time, and a tenth that trims the Record when `internal/record` gives
    one: finished runs past each project's retention, capped by the
    deployment's limit (waiting for the analytics export when it lags), idempotency keys, ready-event rows, engine tables, project
-   purges, revoked connections, stale buffers and the project delete alert.
+   purges, deployments that no environment uses and no rollback goes to, revoked connections, stale buffers and the
+   project delete alert.
 7. **Upkeep and alerts.** `SLOEvaluator` and `AnomalyMonitor` raise alerts, `StatsAggregator` writes the
    hourly totals, the index maintainer keeps the indexes healthy, `PartitionEnsurer` creates the next monthly
    partitions of the enqueue outbox history and, with `WithWorkflowJournal`, the day partitions of the workflow

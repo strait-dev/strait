@@ -63,7 +63,7 @@ func TestFinalizeDeploymentVersion(t *testing.T) {
 	deployment := newDeployment(testutil.ID("project-deploy-finalize"), "staging", "bun")
 	require.NoError(t, q.CreateDeploymentVersion(ctx, deployment))
 
-	finalized, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(deployment.ProjectID), deployment.ID, "operator")
+	finalized, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(deployment.ProjectID), deployment.ID, "", "operator")
 	require.NoError(t, err)
 	require.Equal(t, domain.
 		DeploymentVersionStatusFinalized,
@@ -86,12 +86,12 @@ func TestPromoteDeploymentVersion_SinglePromotedPerEnvironment(t *testing.T) {
 	require.NoError(t, q.CreateDeploymentVersion(ctx, dep1))
 	require.NoError(t, q.CreateDeploymentVersion(ctx, dep2))
 
-	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep1.ProjectID), dep1.ID, "operator"); err != nil {
+	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep1.ProjectID), dep1.ID, "", "operator"); err != nil {
 		require.Failf(t, "test failure",
 
 			"FinalizeDeploymentVersion(dep1) error = %v", err)
 	}
-	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep2.ProjectID), dep2.ID, "operator"); err != nil {
+	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep2.ProjectID), dep2.ID, "", "operator"); err != nil {
 		require.Failf(t, "test failure",
 
 			"FinalizeDeploymentVersion(dep2) error = %v", err)
@@ -134,12 +134,12 @@ func TestRollbackDeploymentVersion_SetsRollbackFrom(t *testing.T) {
 	require.NoError(t, q.CreateDeploymentVersion(ctx, dep1))
 	require.NoError(t, q.CreateDeploymentVersion(ctx, dep2))
 
-	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep1.ProjectID), dep1.ID, "operator"); err != nil {
+	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep1.ProjectID), dep1.ID, "", "operator"); err != nil {
 		require.Failf(t, "test failure",
 
 			"FinalizeDeploymentVersion(dep1) error = %v", err)
 	}
-	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep2.ProjectID), dep2.ID, "operator"); err != nil {
+	if _, err := q.FinalizeDeploymentVersionScoped(ctx, scopedProject(dep2.ProjectID), dep2.ID, "", "operator"); err != nil {
 		require.Failf(t, "test failure",
 
 			"FinalizeDeploymentVersion(dep2) error = %v", err)

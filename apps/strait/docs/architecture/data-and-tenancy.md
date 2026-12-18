@@ -590,6 +590,7 @@ lists what is due before it takes one project at a time.
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
 | `announce_project_deletes` | 1 minute | Tells the operator of new project deletes |
 | `purge_project` | 1 hour | Deletes projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |
+| `retention_deployments` | 1 hour | Deletes deployments that did not change for 90 days, 200 in a transaction. The active one of each label stays, and so do the one it replaced and the one it was rolled back from |
 | `purge_connections` | 1 hour | Deletes connections revoked more than 30 days ago |
 
 A project keeps finished runs for `retention_runs_days` (30 by default), counted from

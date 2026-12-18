@@ -43,6 +43,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_enqueue_outbox_retry_of_active", "idx_environments_parent_id", "idx_jobs_group_id",
 		"idx_oidc_claim_mappings_role_id", "idx_project_roles_parent_role_id", "idx_secrets_environment_id",
 		"idx_secrets_job_id", "job_versions_job_id_version_key",
+		"idx_deployment_versions_replaced", "idx_deployment_versions_rollback_from",
 		"workflow_versions_code_version_key", "workflow_versions_workflow_id_id_key",
 		"workflow_run_waits_step_key", "workflow_cleanups_cleanup_run_id_key",
 	},

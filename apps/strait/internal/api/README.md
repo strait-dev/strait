@@ -28,6 +28,9 @@ builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine`
 - `applyBundle(ctx, scope, bundle, checksum)` (`bundle_apply.go`): makes the project what a bundle says, all or
   nothing, in the caller's transaction or its own. It writes through the same functions as the route of one
   resource, so a new check belongs in those, not in a handler.
+- `moveDeploymentWithBundle` (`deployment_versions.go`): a promote or a rollback of a deployment whose manifest is a bundle.
+  The move, the writes of the bundle and the entry of the Record are one transaction, and the move takes the lock on the
+  project's configuration first.
 - Response contracts a client relies on: `Idempotency-Key` replay, `Retry-After` on 429 (including a request the database admission gate sheds),
   the `X-Strait-Usage-Meter`, `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining` and `X-Strait-Usage-Reset` headers for the
   tightest run limit, and typed errors mapped in `huma_error.go`.

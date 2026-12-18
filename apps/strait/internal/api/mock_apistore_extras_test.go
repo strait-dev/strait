@@ -536,7 +536,7 @@ func (mock *APIStoreMock) ListWorkerTasksByWorkerScoped(context.Context, store.T
 	return nil, nil
 }
 
-func (mock *APIStoreMock) FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error) {
+func (mock *APIStoreMock) FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, _, updatedBy string) (*domain.DeploymentVersion, error) {
 	return mock.FinalizeDeploymentVersion(ctx, deploymentID, scope.ProjectID(), updatedBy)
 }
 
@@ -694,7 +694,11 @@ func (mock *APIStoreMock) GetPipelinePolicyByProjectScoped(ctx context.Context, 
 	return mock.GetPipelinePolicyByProject(ctx, scope.ProjectID())
 }
 
+// GetDeploymentVersionScoped finds a deployment with a plain manifest when the test does not say.
 func (mock *APIStoreMock) GetDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID string) (*domain.DeploymentVersion, error) {
+	if mock.GetDeploymentVersionFunc == nil {
+		return &domain.DeploymentVersion{ID: deploymentID, ProjectID: scope.ProjectID(), ManifestFormat: domain.DeploymentManifestJSON}, nil
+	}
 	return mock.GetDeploymentVersion(ctx, deploymentID, scope.ProjectID())
 }
 

@@ -1,6 +1,11 @@
 package bundle
 
-import "slices"
+import (
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+)
 
 // This file is the one list of the fields of a job and a step that can hold a secret. Export and the digests
 // of a diff redact them, and a diff puts the stored values back in place of the placeholders.
@@ -201,3 +206,87 @@ func missingJobSecrets(desired, stored *JobSpec) (missing []string) {
 	}
 	return missing
 }
+
+// CheckSecretFree refuses a bundle that holds a value an export would hide: the value of a variable, a part of a
+// URL or a text of stage_notifications. It is for a bundle that is kept and shown as it is written.
+func CheckSecretFree(b *Bundle) error {
+	var problems problemList
+	found := func(path string) {
+		problems.add(path, 0, "holds a value that can be a secret, and this document is kept in clear: write "+
+			RedactedPlaceholder+" in its place and set the value on the resource itself")
+	}
+	for i := range b.Resources.Environments {
+		findVariableSecrets(b.Resources.Environments[i].Variables, indexPath(pathEnvironments, i), found)
+	}
+	for i := range b.Resources.Jobs {
+		findJobSecrets(&b.Resources.Jobs[i], indexPath(pathJobs, i), found)
+	}
+	for i := range b.Resources.Pipelines {
+		findStepSecrets(b.Resources.Pipelines[i].Steps, indexPath(pathPipelines, i), found)
+	}
+	for i := range b.Resources.WebhookSubscriptions {
+		if urlHoldsSecret(b.Resources.WebhookSubscriptions[i].URL) {
+			found(indexPath(pathSubscriptions, i) + ".url")
+		}
+	}
+	slices.SortStableFunc(problems.problems, func(a, b Problem) int { return strings.Compare(a.Path, b.Path) })
+	return problems.err()
+}
+
+func findVariableSecrets(variables map[string]string, path string, found func(path string)) {
+	for name, value := range variables {
+		if value != RedactedPlaceholder {
+			found(joinPath(path+".variables", name))
+		}
+	}
+}
+
+func findJobSecrets(job *JobSpec, path string, found func(path string)) {
+	for _, field := range jobURLs(job) {
+		if urlHoldsSecret(*field.value) {
+			found(joinPath(path, field.name))
+		}
+	}
+}
+
+func findStepSecrets(steps []PipelineStepSpec, pipeline string, found func(path string)) {
+	for i := range steps {
+		path := fmt.Sprintf("%s.steps[%d]", pipeline, i)
+		if urlHoldsSecret(steps[i].EventNotifyURL) {
+			found(path + ".event_notify_url")
+		}
+		if written := steps[i].StageNotifications.canonical(); string(redactTexts(written)) != string(written) {
+			found(path + ".stage_notifications")
+		}
+	}
+}
+
+// urlHoldsSecret reports whether RedactWebhookURL would take something out of raw that is not a placeholder.
+func urlHoldsSecret(raw string) bool {
+	if raw == "" || raw == RedactedPlaceholder {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.Fragment != "" {
+		return true
+	}
+	if password, _ := u.User.Password(); !harmless(u.User.Username()) || !harmless(password) {
+		return true
+	}
+	return redactPath(u.Host, u.EscapedPath()) != u.EscapedPath() || queryHoldsSecret(u.RawQuery)
+}
+
+func queryHoldsSecret(query string) bool {
+	for part := range strings.SplitSeq(query, "&") {
+		key, value, hasValue := strings.Cut(part, "=")
+		if !hasValue {
+			value = key
+		}
+		if text, err := url.QueryUnescape(value); err != nil || !harmless(text) {
+			return true
+		}
+	}
+	return false
+}
+
+func harmless(value string) bool { return value == "" || value == RedactedPlaceholder }

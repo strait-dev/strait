@@ -1495,8 +1495,8 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Deployments --
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-deployment", Method: http.MethodPost, Path: "/v1/deployments",
-		Summary: "Create a deployment version", Description: "Creates a new deployment version for a pipeline.",
-		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Summary: "Create a deployment version", Description: "Creates a draft deployment for an environment label. With manifest_format bundle the manifest is a bundle: it is checked here, and it must hold no secret value, because the manifest is kept as it was sent. A bundle cannot use the canary strategy, and a key bound to one environment cannot send one. The answer has manifest_checksum, which the server makes from the manifest.",
+		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500},
 	}, s.handleCreateDeploymentVersion)
 
 	RegisterTypedOp(api, OpMeta{
@@ -1507,20 +1507,20 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "finalize-deployment", Method: http.MethodPost, Path: "/v1/deployments/{deploymentID}/finalize",
-		Summary: "Finalize a deployment version", Description: "Finalizes a deployment version, locking its configuration.",
+		Summary: "Finalize a deployment version", Description: "Finalizes a draft, after which it can be promoted. Send the manifest_checksum you expect to be sure of what you finalize: another one is answered with 409, and the deployment stays a draft.",
 		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleFinalizeDeploymentVersion)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "promote-deployment", Method: http.MethodPost, Path: "/v1/deployments/{deploymentID}/promote",
-		Summary: "Promote a deployment version", Description: "Promotes a deployment version to active, routing traffic to it.",
-		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Summary: "Promote a deployment version", Description: "Makes a finalized deployment the active one of its environment label. When the manifest is a bundle, the same transaction applies it to the project, as the bundle apply route does and with the same permissions: the deployment is active and its resources are written, or nothing changed. Only one environment label of a project can have an active deployment with a bundle, and a second one is answered with 409.",
+		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500, 503},
 	}, s.handlePromoteDeploymentVersion)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "rollback-deployment", Method: http.MethodPost, Path: "/v1/deployments/{deploymentID}/rollback",
-		Summary: "Rollback a deployment version", Description: "Rolls back to the previous deployment version.",
-		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Summary: "Rollback a deployment version", Description: "Makes the earlier deployment you name the active one again. When the manifest is a bundle, the same transaction applies it to the project, as the bundle apply route does and with the same permissions: the deployment is active and its resources are written, or nothing changed. Resources that the newer deployment added stay, because a bundle deletes nothing. A rollback that would have to remove a pipeline step is refused as a whole. The replaced_deployment_id of a deployment names the one before it.",
+		Tags: []string{tagDeployments}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500, 503},
 	}, s.handleRollbackDeploymentVersion)
 
 	// -- Event Sources --

@@ -708,8 +708,9 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListDeploymentVersions))
 			r.Route("/{deploymentID}", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/finalize", TypedHandler(s, http.StatusOK, s.handleFinalizeDeploymentVersion))
-				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/promote", TypedHandler(s, http.StatusOK, s.handlePromoteDeploymentVersion))
-				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackDeploymentVersion))
+				// A bundle is applied here, so the limit is the one of the apply.
+				r.With(s.requirePermission(domain.ScopePipelinesWrite), rateLimit(bundleRateLimit, time.Minute)).Post("/promote", TypedHandler(s, http.StatusOK, s.handlePromoteDeploymentVersion))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite), rateLimit(bundleRateLimit, time.Minute)).Post("/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackDeploymentVersion))
 			})
 		})
 

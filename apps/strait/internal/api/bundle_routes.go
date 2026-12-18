@@ -60,13 +60,9 @@ func (s *Server) handleCheckBundle(ctx context.Context, input *CheckBundleInput)
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.bundleChecksumKey()
+	checksum, err := s.bundleChecksum(scope, entries)
 	if err != nil {
 		return nil, err
-	}
-	checksum, err := bundle.Checksum(key, scope.ProjectID(), entries)
-	if err != nil {
-		return nil, internalError("failed to check the bundle", err)
 	}
 	return &CheckBundleOutput{Body: BundleResult{ImportResult: bundle.NewImportResult(entries, nil), Checksum: checksum}}, nil
 }
@@ -101,11 +97,19 @@ func (s *Server) openBundle(ctx context.Context, document string, write bool) (*
 	if err := s.requireBundlePermissions(ctx, desired, write); err != nil {
 		return nil, none, err
 	}
-	desired.FillDefaults(bundle.Defaults{JobMaxAttempts: s.defaultJobMaxAttempts(), JobTimeoutSecs: s.defaultJobTimeoutSecs()})
-	if err := bundle.Check(desired); err != nil {
-		return nil, none, bundleRefused(err)
+	if err := s.completeBundle(desired); err != nil {
+		return nil, none, err
 	}
 	return desired, scope, nil
+}
+
+// completeBundle writes the defaults of what the bundle leaves out, and refuses a problem of its own.
+func (s *Server) completeBundle(desired *bundle.Bundle) error {
+	desired.FillDefaults(bundle.Defaults{JobMaxAttempts: s.defaultJobMaxAttempts(), JobTimeoutSecs: s.defaultJobTimeoutSecs()})
+	if err := bundle.Check(desired); err != nil {
+		return bundleRefused(err)
+	}
+	return nil
 }
 
 // requireBundlePermissions asks for each kind of resource in the bundle what its own routes ask for. The
@@ -183,6 +187,18 @@ func bundleRefused(err error) error {
 		Message: "the bundle has problems",
 		Details: lo.Map(invalid.Problems, func(problem bundle.Problem, _ int) string { return problem.String() }),
 	}}
+}
+
+func (s *Server) bundleChecksum(scope store.ProjectScope, diff []bundle.DiffEntry) (string, error) {
+	key, err := s.bundleChecksumKey()
+	if err != nil {
+		return "", err
+	}
+	checksum, err := bundle.Checksum(key, scope.ProjectID(), diff)
+	if err != nil {
+		return "", internalError("failed to check the bundle", err)
+	}
+	return checksum, nil
 }
 
 // bundleChecksumKey is the key of every checksum this deployment makes. A new internal secret makes older

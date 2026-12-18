@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -26,6 +28,7 @@ func fillDeploymentVersionDest(dest []any, id string, status domain.DeploymentVe
 	*mustBe[*string](dest[8]) = string(domain.DeploymentStrategyCanary)
 	*mustBe[*time.Time](dest[16]) = now
 	*mustBe[*time.Time](dest[17]) = now.Add(time.Second)
+	*mustBe[*domain.DeploymentManifestFormat](dest[18]) = domain.DeploymentManifestJSON
 
 	percent := 25
 	*mustBe[**int](dest[9]) = &percent
@@ -41,6 +44,7 @@ func fillDeploymentVersionDest(dest []any, id string, status domain.DeploymentVe
 	rollbackFromID := "deployment-old"
 	createdBy := "creator-1"
 	updatedBy := "operator-1"
+	replacedID := "deployment-replaced"
 
 	*mustBe[**string](dest[6]) = &checksum
 	*mustBe[**float64](dest[10]) = &durationUs
@@ -49,6 +53,8 @@ func fillDeploymentVersionDest(dest []any, id string, status domain.DeploymentVe
 	*mustBe[**string](dest[13]) = &rollbackFromID
 	*mustBe[**string](dest[14]) = &createdBy
 	*mustBe[**string](dest[15]) = &updatedBy
+	*mustBe[*string](dest[19]) = "sha256:stored"
+	*mustBe[**string](dest[20]) = &replacedID
 }
 
 func TestScanDeploymentVersionUnit(t *testing.T) {
@@ -73,6 +79,23 @@ func TestScanDeploymentVersionUnit(t *testing.T) {
 		require.Equal(t, "deployment-old", got.RollbackFromDeployment)
 		require.Equal(t, "creator-1", got.CreatedBy)
 		require.Equal(t, "operator-1", got.UpdatedBy)
+		require.Equal(t, domain.DeploymentManifestJSON, got.ManifestFormat)
+		require.Equal(t, "sha256:stored", got.ManifestChecksum)
+		require.Equal(t, "deployment-replaced", got.ReplacedDeployment)
+	})
+
+	t.Run("BUN-068 a row without a stored checksum gets one from its manifest", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := scanDeploymentVersion(&mockRow{scanFn: func(dest ...any) error {
+			fillDeploymentVersionDest(dest, "deployment-1", domain.DeploymentVersionStatusDraft, time.Now(), false)
+			return nil
+		}})
+		require.NoError(t, err)
+		want, err := checksumOfManifest(json.RawMessage(`{"image": "app:v1"}`))
+		require.NoError(t, err)
+		require.Equal(t, want, got.ManifestChecksum)
+		require.Empty(t, got.Checksum)
 	})
 
 	t.Run("passes scan errors through", func(t *testing.T) {
@@ -83,6 +106,24 @@ func TestScanDeploymentVersionUnit(t *testing.T) {
 		require.ErrorIs(t, err, scanErr)
 		require.Nil(t, got)
 	})
+}
+
+func TestChecksumOfManifest_BUN068(t *testing.T) {
+	t.Parallel()
+
+	checksum := func(manifest string) string {
+		sum, err := checksumOfManifest(json.RawMessage(manifest))
+		require.NoError(t, err)
+		return sum
+	}
+	// The SHA-256 of {"a":1,"b":{"c":"<é>","d":[1,2]}}, so that a caller can make the same one.
+	sum := sha256.Sum256([]byte(`{"a":1,"b":{"c":"<é>","d":[1,2]}}`))
+	require.Equal(t, "sha256:"+hex.EncodeToString(sum[:]), checksum("{ \"b\": {\"d\": [1, 2],\n \"c\": \"<\\u00e9>\"}, \"a\": 1 }"))
+	require.NotEqual(t, checksum(`{"a":[1,2]}`), checksum(`{"a":[2,1]}`))
+	require.NotEqual(t, checksum(`{"a":9007199254740993}`), checksum(`{"a":9007199254740992}`), "a large number keeps every digit")
+
+	_, err := checksumOfManifest(json.RawMessage(`{"a"`))
+	require.Error(t, err)
 }
 
 func TestCreateDeploymentVersionUnit(t *testing.T) {
@@ -120,8 +161,10 @@ func TestCreateDeploymentVersionUnit(t *testing.T) {
 		require.Equal(t, domain.DeploymentStrategyDirect, deployment.Strategy)
 		require.Equal(t, now, deployment.CreatedAt)
 		require.Equal(t, now.Add(time.Second), deployment.UpdatedAt)
-		require.Len(t, args, 14)
+		require.Len(t, args, 16)
 		require.Equal(t, "environment-1", args[13])
+		require.Equal(t, "json", args[14])
+		require.Equal(t, deployment.ManifestChecksum, args[15])
 		require.Equal(t, deployment.ID, args[0])
 		require.Equal(t, "project-1", args[1])
 		require.JSONEq(t, `{}`, string(mustBe[json.RawMessage](args[5])))
@@ -198,7 +241,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 			}}
 		}}
 
-		got, err := New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "operator-1")
+		got, err := New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "", "operator-1")
 		require.NoError(t, err)
 		require.Equal(t, domain.DeploymentVersionStatusFinalized, got.Status)
 		require.NotNil(t, got.FinalizedAt)
@@ -210,7 +253,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 		db := &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 		}}
-		got, err := New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "missing", "")
+		got, err := New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "missing", "", "")
 		require.ErrorIs(t, err, ErrDeploymentVersionNotFound)
 		require.Nil(t, got)
 
@@ -218,7 +261,7 @@ func TestGetAndFinalizeDeploymentVersionUnit(t *testing.T) {
 		db = &mockDBTX{queryRowFn: func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return updateErr }}
 		}}
-		got, err = New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "")
+		got, err = New(db).FinalizeDeploymentVersionScoped(context.Background(), scopedProject(unitScopeProjectID), "deployment-1", "", "")
 		require.ErrorIs(t, err, updateErr)
 		require.Nil(t, got)
 	})
@@ -298,8 +341,10 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 		tx := &jobMemoryTx{}
 		tx.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
+			case strings.Contains(sql, "active.manifest_format = 'bundle'"):
+				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			case strings.Contains(sql, "SELECT id FROM deployment_versions"):
-				require.Equal(t, []any{unitScopeProjectID, "production"}, args)
+				require.Equal(t, []any{unitScopeProjectID, "production", "deployment-2"}, args)
 				return &mockRow{scanFn: func(dest ...any) error {
 					previousID := "deployment-old"
 					*mustBe[**string](dest[0]) = &previousID
@@ -346,6 +391,8 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 		}}
 		tx.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
 			switch {
+			case strings.Contains(sql, "active.manifest_format = 'bundle'"):
+				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			case strings.Contains(sql, "SELECT id FROM deployment_versions"):
 				return &mockRow{scanFn: func(dest ...any) error {
 					previousID := "deployment-current"
@@ -380,7 +427,7 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 			return pgconn.NewCommandTag("UPDATE 0"), nil
 		}}
 		tx.queryRowFn = func(_ context.Context, sql string, args ...any) pgx.Row {
-			if strings.Contains(sql, "SELECT id FROM deployment_versions") {
+			if strings.Contains(sql, "SELECT id FROM deployment_versions") || strings.Contains(sql, "active.manifest_format") {
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			}
 			require.Equal(t, []any{"deployment-1", unitScopeProjectID, "production", "", false, ""}, args)
@@ -408,9 +455,21 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 			wantString string
 		}{
 			{
-				name: "load current",
+				name: "another label",
 				configure: func(tx *jobMemoryTx) {
 					tx.queryRowFn = func(context.Context, string, ...any) pgx.Row {
+						return &mockRow{scanFn: func(...any) error { return errors.New("label failed") }}
+					}
+				},
+				wantString: "find the active bundle of another environment",
+			},
+			{
+				name: "load current",
+				configure: func(tx *jobMemoryTx) {
+					tx.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
+						if strings.Contains(sql, "active.manifest_format") {
+							return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+						}
 						return &mockRow{scanFn: func(...any) error { return errors.New("select failed") }}
 					}
 				},
@@ -450,7 +509,7 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 				name: "promote scan",
 				configure: func(tx *jobMemoryTx) {
 					tx.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
-						if strings.Contains(sql, "SELECT id FROM deployment_versions") {
+						if strings.Contains(sql, "SELECT id FROM deployment_versions") || strings.Contains(sql, "active.manifest_format") {
 							return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 						}
 						return &mockRow{scanFn: func(...any) error { return errors.New("promote failed") }}

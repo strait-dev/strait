@@ -80,6 +80,41 @@ A bundle holds at most 1,000 resources and 1 MiB, and the request body has the l
 - The payload of a step, tags, run metadata and schemas are in clear. Do not keep a secret in them.
 - The signing secret of a new webhook subscription is not in the answer. Get one with `POST /v1/webhooks/subscriptions/{id}/rotate-secret`, with the id from `applied`.
 
+## Deploy a bundle
+
+A deployment can carry a bundle, so that a promote changes the configuration of the project and a rollback changes it back.
+
+```bash
+curl -X POST http://localhost:8080/v1/deployments \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "project_id": "'$PROJECT_ID'",
+    "environment": "production",
+    "runtime": "node",
+    "artifact_uri": "https://example.com/app.tgz",
+    "manifest_format": "bundle",
+    "manifest": {"version": "1", "resources": {"job_groups": [{"slug": "billing", "name": "Billing"}]}}
+  }'
+```
+
+`manifest_format` says what the manifest is. With `bundle` it is checked at once, and a broken bundle is refused. With `json`, the default, the manifest is any document of yours: Strait keeps it and never applies it.
+
+1. **Create** answers with a draft and its `manifest_checksum`, which Strait makes from the manifest. The `checksum` you may send is your own and is not checked.
+2. **Finalize** (`POST /v1/deployments/{id}/finalize`) takes the `manifest_checksum` you expect. When the manifest has another one, the answer is `409` and the deployment stays a draft.
+3. **Promote** (`POST /v1/deployments/{id}/promote`) makes the deployment active and applies its bundle together. When anything fails, the old deployment stays active and the project stays as it was. The answer has the result of the apply in `bundle`.
+4. **Roll back** (`POST /v1/deployments/{id}/rollback`) does the same with an older deployment. `replaced_deployment_id` of the active deployment names the one before it.
+
+A promote and a rollback need `pipelines:write` and the permissions an apply of the same bundle needs, with a key of the whole project. Both allow 30 requests a minute.
+
+- **A rollback is an apply of the older bundle.** What the newer bundle added stays, because an apply deletes nothing. A rollback that would have to remove a step of a pipeline is refused as a whole, with the reason.
+- **No secret in the manifest.** It is kept as you send it, and whoever reads deployments reads it. A variable with a value, or a URL with a password or a query value, is refused: write `<REDACTED>` and set the value on the resource itself. So a rollback does not bring back an older value of a variable.
+- **No canary.** A bundle is applied to the whole project at once, so `"strategy": "canary"` is refused.
+- **One environment label at a time.** A bundle covers the whole project, so only one label can have an active deployment with a bundle. A promote for a second label answers `409` with the name of the first. To move to another label, promote a deployment without a bundle for the first label, and then promote the bundle for the second. The resources stay as they are in between.
+- **An apply on its own route** changes the project and leaves the active deployment as it is.
+
+A deployment is deleted 90 days after it last changed: after it was created, finalized, or replaced. The active deployment of each label is kept, and so are the one it replaced and the one it was rolled back from.
+
 ## Permissions
 
 | In the bundle | Check | Apply also needs |

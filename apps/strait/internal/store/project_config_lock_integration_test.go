@@ -55,7 +55,7 @@ func TestProjectConfigLockHoldsEveryWriter_BUN053(t *testing.T) {
 	published, removed := pipeline(), pipeline()
 	deployment := newDeployment(projectID, "production", "node")
 	require.NoError(t, q.CreateDeploymentVersion(ctx, deployment))
-	_, err := q.FinalizeDeploymentVersionScoped(ctx, scope, deployment.ID, "tester")
+	_, err := q.FinalizeDeploymentVersionScoped(ctx, scope, deployment.ID, "", "tester")
 	require.NoError(t, err)
 	secret := &domain.JobSecret{ProjectID: projectID, Environment: changedEnvironment.Slug, SecretKey: "KEPT", Value: domain.NewSecretValue([]byte("value"))}
 	require.NoError(t, q.CreateJobSecret(ctx, scope, secret))

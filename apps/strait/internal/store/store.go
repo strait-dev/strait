@@ -66,6 +66,7 @@ var (
 	ErrPipelineVersionNotFound          = errors.New("pipeline version not found")
 	ErrDeploymentVersionNotFound        = errors.New("deployment version not found")
 	ErrDeploymentVersionNotFinalized    = errors.New("deployment version must be finalized before it is promoted")
+	ErrDeploymentManifestMismatch       = errors.New("the checksum is not the one of the manifest")
 	ErrNotificationChannelNotFound      = errors.New("notification channel not found")
 	ErrNotificationChannelLimitExceeded = errors.New("notification channel limit exceeded")
 	ErrLogDrainLimitExceeded            = errors.New("log drain limit exceeded")
@@ -355,7 +356,7 @@ type DeploymentStore interface {
 	CreateDeploymentVersion(ctx context.Context, deployment *domain.DeploymentVersion) error
 	GetDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID string) (*domain.DeploymentVersion, error)
 	ListDeploymentVersionsScoped(ctx context.Context, scope TenantScope, environment string, limit int, cursor *domain.PageCursor) ([]domain.DeploymentVersion, error)
-	FinalizeDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error)
+	FinalizeDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, manifestChecksum, updatedBy string) (*domain.DeploymentVersion, error)
 	PromoteDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 	RollbackDeploymentVersionScoped(ctx context.Context, scope TenantScope, deploymentID, environment, updatedBy string) (*domain.DeploymentVersion, error)
 }

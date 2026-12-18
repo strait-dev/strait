@@ -31,6 +31,9 @@ checksum. It is a library: `internal/api` reads the project, writes what a diff 
 - `Checksum(key, projectID, entries)`: names a diff, so that an apply can prove it does what a person saw.
   `Stale(key, projectID, checksum, entries)` names the entries that changed since.
 - `NewImportResult(diff, failures)`: tallies an apply, marking failed entries by index.
+- `TextOfJSON(document)`: a JSON document as a text that `UnmarshalYAML` takes whoever wrote it, for a bundle that
+  arrives as JSON and not as text: the manifest of a deployment.
+- `CheckSecretFree(bundle)`: refuses a value that an export would hide, for a bundle that is stored as it is written.
 - `RedactWebhookURL(raw)` and `RedactedPlaceholder`: what takes the place of a secret.
 
 ## Hides
@@ -45,7 +48,7 @@ None. It takes plain slugs and rows, not a store.
 ## Edges
 
 Imports `domain`, whose checks `api` uses on the same fields, and `crypto` for the secret formats. Imported by `api`
-(`bundle_routes.go`, `bundle_apply.go`).
+(`bundle_routes.go`, `bundle_apply.go`, `deployment_versions.go`).
 
 ## Data
 

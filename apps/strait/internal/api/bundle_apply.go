@@ -35,13 +35,23 @@ type bundleApply struct {
 }
 
 // applyBundle makes the project what the bundle says, all or nothing, when that is still what seen, the
-// checksum of a check, names. The bundle passed Check with its defaults filled in, and the caller has the
-// permissions of every kind in it.
+// checksum of a check, names.
+func (s *Server) applyBundle(ctx context.Context, scope store.ProjectScope, desired *bundle.Bundle, seen string) (*BundleResult, error) {
+	return s.writeBundle(ctx, scope, desired, func(diff []bundle.DiffEntry) error {
+		return s.requireBundleAsSeen(scope, diff, seen)
+	})
+}
+
+// writeBundle makes the project what the bundle says, all or nothing. The bundle passed Check with its defaults
+// filled in, and the caller has the permissions of every kind in it. accept can refuse the diff before the first
+// write.
 //
 // It runs in the caller's transaction or in one of its own, and follows specs/bundle-apply: the configuration
 // lock comes before any other lock, and the project is read after it. A caller that already has a
 // transaction has taken no lock of a limit, a tree or a row of the project's configuration in it.
-func (s *Server) applyBundle(ctx context.Context, scope store.ProjectScope, desired *bundle.Bundle, seen string) (*BundleResult, error) {
+func (s *Server) writeBundle(
+	ctx context.Context, scope store.ProjectScope, desired *bundle.Bundle, accept func(diff []bundle.DiffEntry) error,
+) (*BundleResult, error) {
 	result := &BundleResult{}
 	err := s.inSavepoint(ctx, nil, func(ctx context.Context, _ store.DBTX) error {
 		if err := s.projectConfigStore().LockProjectConfig(ctx, scope); err != nil {
@@ -51,7 +61,11 @@ func (s *Server) applyBundle(ctx context.Context, scope store.ProjectScope, desi
 		if err != nil {
 			return err
 		}
-		if err := s.requireBundleAsSeen(scope, diff, seen); err != nil {
+		if err := accept(diff); err != nil {
+			return err
+		}
+		checksum, err := s.bundleChecksum(scope, diff)
+		if err != nil {
 			return err
 		}
 		apply := newBundleApply(s, scope, config)
@@ -61,7 +75,7 @@ func (s *Server) applyBundle(ctx context.Context, scope store.ProjectScope, desi
 		if err := apply.writeAll(ctx, diff); err != nil {
 			return err
 		}
-		*result = BundleResult{ImportResult: bundle.NewImportResult(diff, nil), Checksum: seen, Applied: apply.applied}
+		*result = BundleResult{ImportResult: bundle.NewImportResult(diff, nil), Checksum: checksum, Applied: apply.applied}
 		return apply.finish(ctx, result)
 	})
 	if err != nil {
