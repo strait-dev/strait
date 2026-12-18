@@ -214,7 +214,6 @@ directory's README; none is hidden by a weaker model.
 
 | Configuration | What the code does not keep |
 |---|---|
-| [budgets](budgets/README.md) `BudgetsFindingPersonPause` | a run that a person paused is queued again when a budget it was held by earlier gets room |
 | [drain](drain/README.md) `DrainFindingSendWindow` | a cancel that commits between the executor's check and the request leaving is not seen |
 | [logdrain](logdrain/README.md) `LogDrainFindingOutageGivesUpRuns` | a drain gives up on a lone run after repeated failed sends; the audit entry and the metric report it |
 | [outbox](outbox/README.md) `OutboxFindingGivenUp`, `OutboxFindingRedisBestEffort`, `OutboxFindingStaleResend`, `OutboxFindingUnserializedProducers` | the relay's given-up events, Redis as best effort, a stalled relay's late resend, and producers whose `seq` is not serialized |

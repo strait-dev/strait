@@ -123,6 +123,24 @@ func (q *Queries) CloseCostHold(ctx context.Context, scope ProjectScope, runID, 
 	return tag.RowsAffected() > 0, nil
 }
 
+// costHoldClosedByPause is who released the hold of a run that a person then paused.
+const costHoldClosedByPause = "person_paused"
+
+// closeCostHoldOfPause makes the pause of a run that a budget holds at generation the pause of a person, so
+// that neither a budget with room nor an approval queues the run. It reports false when no budget holds the
+// run. The caller has locked the run.
+func (q *Queries) closeCostHoldOfPause(ctx context.Context, projectID, runID string, generation int64) (bool, error) {
+	tag, err := q.db.Exec(ctx, `
+		UPDATE cost_holds SET released_at = now(), released_by = $4
+		WHERE project_id = $1 AND run_id = $2 AND released_at IS NULL
+		  AND (COALESCE(run_generation, 0) = 0 OR run_generation = $3)`,
+		projectID, runID, generation, costHoldClosedByPause)
+	if err != nil {
+		return false, fmt.Errorf("close cost hold of a paused run: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // GetCostHold returns the run's open hold.
 func (q *Queries) GetCostHold(ctx context.Context, scope ProjectScope, runID string) (domain.CostHold, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetCostHold")

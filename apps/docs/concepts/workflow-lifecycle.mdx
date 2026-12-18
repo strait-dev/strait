@@ -18,6 +18,8 @@ Use the routes under `/v1/workflow-runs/{runID}`, with an API key that has `runs
 
 A cancel also ends the runs the run started with `invoke`, and the answer counts them in `children_canceled`. A wait of a canceled run does not resolve, and no branch of a `select` fires.
 
+A run that a [cost budget](/concepts/cost-budgets#held-runs) holds can be paused too. It then leaves the list of held runs and stays paused until you resume it, whatever room the budget gets. After the resume its next call is checked against the budgets again.
+
 A paused run keeps its journal and its open waits. A wait that resolves while the run is paused is kept, and the run goes to the queue when it is resumed.
 
 ## Deadlines

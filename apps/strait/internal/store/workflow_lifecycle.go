@@ -150,8 +150,9 @@ ON CONFLICT (run_id) DO UPDATE SET ready_generation = EXCLUDED.ready_generation,
 	waits_resolved = EXCLUDED.waits_resolved, paused_at = now()`
 
 // PauseWorkflowRun pauses a workflow run of the scope. A running run gets a pause request and stays running until its
-// call ends; a queued or a waiting run is paused at once. A paused run, or a running one that already has a request,
-// is left as it is. An ended run is ErrWorkflowRunFinal, and a run outside the scope ErrRunNotFound.
+// call ends; a queued or a waiting run is paused at once. A run that a budget holds stays paused, and from then on
+// only a resume ends that: its hold is closed. Any other paused run, or a running one that already has a request, is
+// left as it is. An ended run is ErrWorkflowRunFinal, and a run outside the scope ErrRunNotFound.
 func (q *Queries) PauseWorkflowRun(ctx context.Context, scope TenantScope, runID string) (WorkflowRunControl, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PauseWorkflowRun")
 	defer span.End()
@@ -171,7 +172,8 @@ func (q *Queries) PauseWorkflowRun(ctx context.Context, scope TenantScope, runID
 		case row.state.IsFinal():
 			return ErrWorkflowRunFinal
 		case row.state == domain.RunStatePaused:
-			return nil
+			out.Changed, err = tx.closeCostHoldOfPause(ctx, projectID, runID, row.generation)
+			return err
 		case row.state == domain.RunStateRunning:
 			return tx.flagWorkflowPause(ctx, runID, row, &out)
 		case row.state == domain.RunStateQueued || row.state == domain.RunStateWaiting:
