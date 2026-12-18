@@ -149,7 +149,7 @@ window in `ReadEndpointDispatch`, and the project deleted check, job secrets and
 `ReadDispatchHeaderInputs`, each in one database round trip. The per-execution dispatch cache remembers
 a retry's missing checkpoint too, so the fallback headers do not ask for it again. When a batched read is
 unavailable or fails, the executor falls back to the separate reads preserving each read's own error
-handling: a failed circuit or secrets read fails or defers the run, a failed health read lets it through,
+handling: a failed circuit or secrets read defers the run, a failed health read lets it through,
 and a failed checkpoint read leaves the checkpoint out. `readTogether` runs those separate reads at the
 same time: the first read on the goroutine of the run, the others in a `tick.Run` of that run alone. It
 raises a panic again, so `executeClaimed` fails that run and no other.

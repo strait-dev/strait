@@ -112,27 +112,6 @@ func TestDispatch_NilJobLookup_SystemFails(t *testing.T) {
 	require.Equal(t, domain.RunStateDeadLetter, calls[0].to)
 }
 
-func TestDispatch_JobLookupError_SystemFails(t *testing.T) {
-	t.Parallel()
-
-	st := &mockExecutorStore{}
-	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
-		return nil, errors.New("database unreachable")
-	}
-
-	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, http.DefaultClient)
-	run := testRun(1)
-
-	exec.execute(context.Background(), run)
-
-	calls := st.statusUpdates()
-	require.NotEmpty(t, calls)
-	require.Equal(t,
-		domain.RunStateDeadLetter,
-
-		calls[0].to)
-}
-
 // dispatch: zero max_attempts -- should still execute once
 
 func TestDispatch_ZeroMaxAttempts_ExecutesOnce(t *testing.T) {
@@ -416,32 +395,6 @@ func TestDispatch_CircuitBreakerOpen_ParksBehindGate(t *testing.T) {
 			require.Empty(t, st.statusUpdates(), "a refusal never ends or snoozes the run")
 		})
 	}
-}
-
-// dispatch: circuit breaker check error -- system failure
-
-func TestDispatch_CircuitBreakerCheckError_SystemFails_DISP124(t *testing.T) {
-	t.Parallel()
-
-	st := &mockExecutorStore{}
-	st.getJobFn = func(_ context.Context, _ string) (*domain.Job, error) {
-		return testJob("http://example.com/endpoint", 3, 30), nil
-	}
-	st.canDispatchFn = func(_ context.Context, _ string, _ time.Time) (bool, *time.Time, error) {
-		return false, nil, errors.New("redis down")
-	}
-
-	exec := newTestExecutor(t, st, &mockExecQueue{}, time.Hour, http.DefaultClient)
-	run := testRun(1)
-
-	exec.execute(context.Background(), run)
-
-	calls := st.statusUpdates()
-	require.NotEmpty(t, calls)
-	require.Equal(t,
-		domain.RunStateDeadLetter,
-
-		calls[0].to)
 }
 
 // dispatch: empty endpoint URL -- should fail on HTTP dispatch

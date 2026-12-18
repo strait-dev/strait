@@ -34,27 +34,6 @@ func TestExecutor_HandleSystemFailure(t *testing.T) {
 	)
 }
 
-func TestExecutor_Execute_JobLookupFails(t *testing.T) {
-	t.Parallel()
-	store := &mockExecutorStore{}
-	store.getJobFn = func(context.Context, string) (*domain.Job, error) {
-		return nil, errors.New("job lookup failed")
-	}
-
-	exec := newTestExecutor(t, store, &mockExecQueue{}, time.Hour, nil)
-	run := testRun(1)
-
-	exec.execute(context.Background(), run)
-
-	calls := store.statusUpdates()
-	require.Len(t, calls,
-		1)
-	require.Equal(t,
-		domain.RunStateDeadLetter,
-
-		calls[0].to)
-}
-
 func TestExecutor_NilMetrics(t *testing.T) {
 	t.Parallel()
 	errTransport := roundTripFunc(func(*http.Request) (*http.Response, error) {

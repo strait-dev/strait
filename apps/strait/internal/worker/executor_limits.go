@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 var (
@@ -32,6 +33,8 @@ const (
 	// admissionRequeueTimeout bounds the requeue write, which outlives a canceled claim.
 	admissionRequeueTimeout = 5 * time.Second
 	admissionDeferredReason = "run limits could not be checked; the run is queued again"
+	// lookupDeferredReason is for a read of the job, its policy or its circuit that failed.
+	lookupDeferredReason = "the run could not be prepared; it is queued again"
 )
 
 // RunAdmission is the per-run limit seam. The executor calls AdmitRun after it
@@ -66,16 +69,16 @@ func (e *Executor) admitRun(ctx context.Context, run *domain.JobRun, job *domain
 		e.refuseRun(ctx, run, err.Error())
 	default:
 		e.logger.Warn("run admission could not be checked", "run_id", run.ID, "project_id", job.ProjectID, "error", err)
-		e.deferRun(ctx, run)
+		e.deferRun(ctx, run, admissionDeferredReason)
 	}
 	return nil, false
 }
 
 // deferRun queues a claimed run that was not called for a later claim. It spends no attempt
-// and is not counted as a snooze, because an unreadable limit says nothing about the run: it
-// waits for the check to work or for its own expiry. When the write fails too, the run stays
+// and is not counted as a snooze, because a read that failed says nothing about the run: it
+// waits for the read to work or for its own expiry. The caller logs the error; reason is stored. When the write fails too, the run stays
 // claimed until stale run recovery takes it back.
-func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
+func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun, reason string) {
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), admissionRequeueTimeout)
 	defer cancel()
 
@@ -83,7 +86,7 @@ func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
 	retryAt := time.Now().Add(admissionBackoff(failures))
 	if err := e.moveUnsent(writeCtx, func(ctx context.Context) error {
 		return e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
-			fieldError:       admissionDeferredReason,
+			fieldError:       reason,
 			fieldStartedAt:   nil,
 			fieldFinishedAt:  nil,
 			fieldNextRetryAt: &retryAt,
@@ -93,7 +96,7 @@ func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
 			},
 		})
 	}); err != nil {
-		e.logger.Error("failed to requeue a run whose admission could not be checked",
+		e.logger.Error("failed to requeue a run that was not called",
 			"run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
 	}
@@ -129,6 +132,16 @@ func admissionBackoff(failures int) time.Duration {
 		delay *= 2
 	}
 	return min(delay, admissionMaxRetryDelay)
+}
+
+// failLookup handles a read before the call that failed. Nothing was sent, so the run is queued again
+// (RUNS-141), except when the read found that what the run needs is gone: then it ends with gone.
+func (e *Executor) failLookup(ctx context.Context, run *domain.JobRun, err error, gone string) {
+	if errors.Is(err, store.ErrJobNotFound) || errors.Is(err, store.ErrPipelineRunNotFound) || errors.Is(err, store.ErrMissingScope) {
+		e.handleSystemFailure(ctx, run, gone)
+		return
+	}
+	e.deferRun(ctx, run, lookupDeferredReason)
 }
 
 // refuseRun ends a run that no retry could call.

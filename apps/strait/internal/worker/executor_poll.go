@@ -180,6 +180,9 @@ func (e *Executor) failPanickedRun(ctx context.Context, run *domain.JobRun, reco
 	})
 	sentry.Flush(2 * time.Second)
 	e.logger.Error("panic in executor goroutine", "run_id", run.ID, "panic", recovered)
+	// The row of a claimed run says running. The copy in memory takes its end before the write of it, so after
+	// a panic in that write it can say more than the row. The fence on the claim refuses a run that did end.
+	run.Status = domain.RunStateRunning
 	e.handleSystemFailure(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run, fmt.Sprintf("panic: %v", recovered))
 }
 

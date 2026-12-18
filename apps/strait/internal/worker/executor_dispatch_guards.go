@@ -219,7 +219,7 @@ func (e *Executor) checkEndpointGuards(
 			"endpoint", httputil.RedactURLForLog(job.EndpointURL),
 			"error", prefetch.circuitErr,
 		)
-		e.handleSystemFailure(ctx, run, "circuit breaker unavailable")
+		e.deferRun(ctx, run, lookupDeferredReason)
 		return false
 	}
 	if !prefetch.circuitAllowed {
