@@ -17,6 +17,9 @@ A pipeline run is a row of `runs` with kind `pipeline`.
 7. A step starts only once each step it depends on completed, was skipped, or failed under
    `continue` (`StartsAfterDeps`), and no step after a failure under `skip_dependents` starts
    (`NothingAfterSkippedFailure`).
+8. A step never points to an output that is gone (`KeyHasItsValue`, `OutputIsKept`), also when a retry, an undo, the next
+   step or an event uses it. No output stays without an owner (`OwnersExist`, `FreeValuesGo`). **This is not built yet**: an
+   output is stored inline whatever its size (PIPE-051). See [Large outputs](#large-outputs).
 
 The tables are the shared modules `RunFSM.tla` and `StepRunFSM.tla` in [common](../common/README.md),
 compared with the Go code. The model has three steps in a chain: `b` depends on `a`, `c` on `b`. Every
@@ -54,6 +57,38 @@ A pipeline run is a row of `runs` with kind `pipeline`. The status the API shows
 | `Retry` | `handleRetryPipelineStep`, `handleReplayPipelineSubtree`: the new linked run is a row of its own, which starts as `Init` with the steps it takes over |
 | `Delete` | `DeleteRetainedRuns`, and the delete of a project |
 | `JobLoop` | only in a Broken configuration: a loop for job runs that does not name its kinds |
+| `LateAnswer` | `RecordLateRunResult`: the job of a step that was canceled with its run answers after all |
+| `PlanUndo` | `planUndo`, `NewUndoPlan` and `CreateUndoSteps`: the output of a step, or the late result of its job run, goes into the input of its undo step |
+| `SourceGone` | `DeleteRetainedRuns` for a job run, `DeleteRetainedPipelineRuns` for a child run, and the retention of events |
+| `EmitGone` | the same retention, for the event `SendKeyEvent` wrote for a step with `event_emit_key` |
+| `RetryGone` | `DeleteRetainedPipelineRuns` for the new run of a retry |
+| `Sweep` | `store.ClaimDueBigValues` and the steps after it, as one step here |
+| `TakeLater` | a step that takes its output after the transaction that ended it; only in a Broken configuration |
+
+## Large outputs
+
+An output over the inline limit goes to object storage, and the row of the step holds its key. A value lives while a row of
+`big_value_refs` names an owner. So every place that writes the key has to take the value (`store.TakeBigValues`) in the same
+transaction. These are the places that write or copy an output today:
+
+| Place | Code | Rule |
+|---|---|---|
+| The end of a job step | `ResolveStepRuns` through `finishSteps` and `jobStepEnd` | the step takes the value from the job run. `ApplyOutputTransform` makes a new value, uploaded before the transaction |
+| A worker that ends a step | `takeResult` and `storeResult` in `internal/worker/run_values.go`, and the result route of the API | they refuse a reference and keep a large result in the row (`ErrStepResultRef`). Both have to change |
+| An event, received by a wait | `ReceiveEvents` copies the payload to the wait and to the step | the step is an owner of its own: the sweep keeps an event with a key only while a run that is as old as the event is open, so it can go before the step |
+| A sleep | `FinishSleeps` | always small |
+| A child pipeline | `propagateToParent` with `aggregateChildStepOutputs` | the collected outputs are a new value, uploaded before the transaction. The child run can be deleted while its parent still works |
+| An operator completes a step | `ForceCompleteStep`, through `setStepRunStatus` | the step takes the value the request uploaded |
+| A retry or a replay | `retryStepRuns`, stored by `CreatePipelineRunBootstrap` | the new step takes the value from the old one. `retryRun` reads the old steps before its transaction, so the take has to refuse when the old run is gone by then |
+| The input of the next step, or of a child run | `parentOutputs` and `mergePayloads` | the new run takes the value, or gets a new one. An owner is also the only one who may read a value (`LookupBigValue`) |
+| The event of a step | `SendKeyEvent` with the output as payload | the event takes the value: it can outlive the pipeline run. The sweep of events then has to let go of it |
+| The undo | `CreateUndoSteps` writes the output into `compensation_runs.input` | the undo step takes the value. For a late answer it comes from the job run, which goes before the pipeline run does |
+| The end of an undo job | `SettleUndoSteps` copies `runs.result` | the undo step takes the value from the undo job run in the same way. A result that is only a reference would be lost here today |
+| A late answer | `RecordLateRunResult` | the job run takes the value too, although it is over |
+
+The delete of a pipeline run (`deleteStepsOfPipelineRunsSQL`) has to let go of the values of its steps and of its undo steps in
+the same transaction, as the delete of other runs does for a run. It does not do that today. The purge of a project already drops
+every reference of the project (`purgeBigValues`).
 
 ## Run
 
@@ -68,6 +103,15 @@ scripts/check-specs.sh pipelinerun
 | `PipelineRunSkip.cfg`, `PipelineRunContinue.cfg` | the same with `skip_dependents` and `continue` on `a` | hold, 162,601 and 190,135 states |
 | `PipelineRunWait.cfg`, `PipelineRunWaitTimeout.cfg` | `a` is a wait step that is answered, or times out | hold, 85,565 and 88,309 states |
 | `PipelineRunNoReconcile.cfg` | without the stalled-run pass every run still ends | holds |
+| `PipelineRunOutput.cfg` | large outputs of `a` and `b`, with the events they send, the undo, a late answer, a retry and retention | holds, 26,462 states |
+| `PipelineRunOutputWait.cfg` | the same where `a` is a wait that gets its output from an event | holds, 41,296 states |
+| `PipelineRunOutputChild.cfg` | the same where `a` is a child pipeline run | holds, 26,627 states |
+| `PipelineRunBrokenOutputLate.cfg`, `PipelineRunBrokenOutputLateChild.cfg` | a step takes its output after the transaction that ended it | breaks `KeyHasItsValue` |
+| `PipelineRunBrokenOutputRetry.cfg` | a retry copies the key and does not take the value | breaks `KeyHasItsValue`, once the old run is deleted |
+| `PipelineRunBrokenOutputUndo.cfg` | an undo step copies the key and does not take the value | breaks `KeyHasItsValue`, for a late answer |
+| `PipelineRunBrokenOutputLateAnswer.cfg` | a job run keeps the key of a late answer and does not take the value | breaks `KeyHasItsValue` |
+| `PipelineRunBrokenOutputEvent.cfg` | the event of a step names the output and does not take the value | breaks `KeyHasItsValue` |
+| `PipelineRunBrokenOutputDelete.cfg` | the delete of a run leaves the references of its steps and of its undo | breaks `OwnersExist` |
 | `PipelineRunBroken.cfg` | a failed pipeline leaves its open steps | breaks `NoOpenStepInEndedRun` |
 | `PipelineRunBrokenFailWhilePaused.cfg` | a step that fails in a paused run leaves it paused | breaks `PausedRunHasWork` |
 | `PipelineRunBrokenRetryReopens.cfg` | a retry takes the failed run back to running | breaks `FinalStays` |
@@ -125,3 +169,8 @@ any time they are enabled. The run's timeout is a step that can happen at any ti
 steps of a child pipeline, branches, loops and the fan-out of a step into several job runs are
 not modelled. The job run of a step is the "job" kind folded into one `running` state, with `jobs` naming the steps whose job run is still queued or running; its own
 states are in [runs](../runs/README.md).
+
+Large outputs are checked without holds, conditions, gates, repairs, pauses and the timeout, and only `a` and `b` have one. The
+upload, its grace and the race of a take and a sweep are in [bigvalue](../bigvalue/README.md). There is no broken version for the
+payload of the next step: retention deletes its job run before the steps, so the value outlives it anyway. The purge of a
+project is left out. `SourceGone` lets the event of a wait go as soon as the step ended, which is earlier than the sweep of events does.

@@ -32,6 +32,8 @@ CONSTANTS
   \* timer starts the child later, perhaps much later. None for both leaves the invoke out.
   InvokeParent,     \* the owner that opens the invoke
   InvokeChild,      \* the owner the start creates, which takes the value from the parent
+  LateOwners,       \* owners that write the reference in one transaction and take the value in a later one, as a
+                    \* pipeline step that ends first and takes its output afterwards; {}: nobody does
   TakeAtOpen        \* the opening makes the parent an owner of the value; FALSE: it writes the reference alone
 
 None == 0
@@ -126,7 +128,7 @@ Take(o, v) ==
   /\ o \notin Invokers
   /\ v \in got \/ ~Free(v)
   /\ row[v] \in {"stored", "used"} \/ ~TakeChecks
-  /\ IF o \in CopyOwners /\ ~TakeOnCopy
+  /\ IF (o \in CopyOwners /\ ~TakeOnCopy) \/ o \in LateOwners
      \* The code before the fix: decider.decideOutcome wrote the output_ref of a workflow call into runs.result_ref,
      \* and childResult the result_ref of a child into its parent's journal row, with no TakeBigValues.
      THEN /\ copies' = [copies EXCEPT ![o] = v]
@@ -138,6 +140,16 @@ Take(o, v) ==
           /\ due' = [due EXCEPT ![v] = IF row[v] \in {"stored", "used"} THEN FALSE ELSE @]
           /\ UNCHANGED copies
   /\ UNCHANGED <<object, upload, sweep, crashes, pending>>
+
+\* The later transaction of an owner in LateOwners. The process can die before it, and a sweep can come first.
+TakeLater(o) ==
+  /\ o \in LateOwners /\ owner[o] = "here" /\ copies[o] # None
+  /\ row[copies[o]] \in {"stored", "used"}
+  /\ refs' = [refs EXCEPT ![o] = copies[o]]
+  /\ copies' = [copies EXCEPT ![o] = None]
+  /\ row' = [row EXCEPT ![copies[o]] = "used"]
+  /\ due' = [due EXCEPT ![copies[o]] = FALSE]
+  /\ UNCHANGED <<object, upload, owner, sweep, crashes, pending>>
 
 \* The statement that deletes the owner drops its reference and asks for a sweep.
 \* sweep_after is now, or upload_ends_at when that is later: Lapse is either.
@@ -254,7 +266,7 @@ Next ==
        \/ \E o \in Owners : Take(o, v)
        \/ OpenInvoke(v)
   \/ StartChild
-  \/ \E o \in Owners : DeleteOwner(o)
+  \/ \E o \in Owners : DeleteOwner(o) \/ TakeLater(o)
   \/ \E s \in Sweepers : SweepStep(s) \/ SweepCrash(s)
 
 Spec ==
