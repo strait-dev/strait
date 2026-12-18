@@ -133,40 +133,74 @@ func pipelineSlugConflict(slug string) error {
 	return huma.Error409Conflict(fmt.Sprintf("pipeline with slug %q already exists", slug))
 }
 
-//nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks and the create transaction stay together.
 func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipelineInput) (*CreatePipelineOutput, error) {
-	req := input.Body
-	if err := validateCreatePipelineRequest(&req); err != nil {
+	wf, steps, err := s.createPipeline(ctx, input.Body)
+	if err != nil {
 		return nil, err
+	}
+
+	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionPipelineCreated, fieldPipeline, wf.ID, map[string]any{
+		fieldName:      wf.Name,
+		fieldSlug:      wf.Slug,
+		fieldStepCount: len(steps),
+		fieldEnabled:   wf.Enabled,
+		"cron":         wf.Cron,
+	})
+
+	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
+}
+
+// createPipeline validates, admits and stores one pipeline with its steps.
+func (s *Server) createPipeline(ctx context.Context, req createPipelineRequest) (*domain.Pipeline, []domain.PipelineStep, error) {
+	wf, steps, err := s.preparePipeline(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.admitSchedule(ctx, wf.ProjectID, "", wf.Cron); err != nil {
+		return nil, nil, err
+	}
+	if err := s.pipelineStore().CreatePipeline(ctx, wf, steps...); err != nil {
+		return nil, nil, pipelineWriteError(err, wf.Slug, "failed to create pipeline")
+	}
+	return wf, steps, nil
+}
+
+// preparePipeline validates a create request and returns the pipeline and the steps it asks for. It
+// stores nothing.
+//
+//nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks of the new pipeline stay together.
+func (s *Server) preparePipeline(ctx context.Context, req createPipelineRequest) (*domain.Pipeline, []domain.PipelineStep, error) {
+	if err := validateCreatePipelineRequest(&req); err != nil {
+		return nil, nil, err
 	}
 	if err := requireSlug(req.Slug); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
-		return nil, huma.Error404NotFound("pipeline not found")
+		return nil, nil, huma.Error404NotFound("pipeline not found")
 	}
 
 	if err := s.validatePipelineSteps(ctx, req.Steps); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, nil, huma.Error400BadRequest(err.Error())
 	}
 	if err := s.checkPipelineStepLimit(req.ProjectID, len(req.Steps)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.validatePipelineStepProjectReferences(ctx, req.ProjectID, req.Steps); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	candidateSteps := pipelineStepsFromRequests(req.Steps)
 	if err := s.requireStepsEnvironment(ctx, candidateSteps); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := s.validatePipelinePolicy(ctx, req.ProjectID, candidateSteps); err != nil {
-		return nil, pipelinePolicyError(err, http.StatusBadRequest)
+		return nil, nil, pipelinePolicyError(err, http.StatusBadRequest)
 	}
 
 	defaults := domain.NewPipelineDefaults()
 	if len(req.Tags) > 0 {
 		if err := validateTags(req.Tags); err != nil {
-			return nil, huma.Error400BadRequest(err.Error())
+			return nil, nil, huma.Error400BadRequest(err.Error())
 		}
 	}
 
@@ -190,29 +224,13 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 	}
 
 	if err := validatePipelineConfig(wf.Cron, wf.CronTimezone, wf.MaxParallelSteps); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, nil, huma.Error400BadRequest(err.Error())
 	}
 	if err := s.checkProjectScheduleInterval(ctx, wf.ProjectID, wf.Cron); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	if err := s.admitSchedule(ctx, wf.ProjectID, "", wf.Cron); err != nil {
-		return nil, err
-	}
-
-	if err := s.pipelineStore().CreatePipeline(ctx, wf, candidateSteps...); err != nil {
-		return nil, pipelineWriteError(err, wf.Slug, "failed to create pipeline")
-	}
-
-	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionPipelineCreated, fieldPipeline, wf.ID, map[string]any{
-		fieldName:      wf.Name,
-		fieldSlug:      wf.Slug,
-		fieldStepCount: len(candidateSteps),
-		fieldEnabled:   wf.Enabled,
-		"cron":         wf.Cron,
-	})
-
-	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: redactedPipelineSteps(candidateSteps)}}, nil
+	return wf, candidateSteps, nil
 }
 
 type GetPipelineInput struct {

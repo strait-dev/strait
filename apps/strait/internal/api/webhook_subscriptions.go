@@ -55,12 +55,30 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, req.ProjectID, "create_webhook_subscription.project_match", "handleCreateWebhookSubscription", "project", req.ProjectID)
-	if err := checkWebhookEventTypes(req.EventTypes); err != nil {
+	sub, plaintextSecret, err := s.newWebhookSubscription(ctx, req)
+	if err != nil {
 		return nil, err
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, map[string]any{
+		fieldURLHost:  urlHost(req.WebhookURL),
+		"event_types": req.EventTypes,
+		"active":      sub.Active,
+	})
+	return &CreateWebhookSubscriptionOutput{Body: &CreateWebhookSubscriptionResponse{
+		Subscription:  redactedWebhookSubscription(sub),
+		SigningSecret: plaintextSecret,
+	}}, nil
+}
+
+// newWebhookSubscription validates and stores one subscription with a signing secret of its own. The
+// plaintext secret is returned for the one answer that shows it.
+func (s *Server) newWebhookSubscription(ctx context.Context, req CreateWebhookSubscriptionRequest) (sub *domain.WebhookSubscription, plaintextSecret string, err error) {
+	if err := checkWebhookEventTypes(req.EventTypes); err != nil {
+		return nil, "", err
 	}
 	requireTLS := s.config != nil && s.config.WebhookRequireTLS
 	if err := s.validateURLWithTLS(ctx, req.WebhookURL, requireTLS); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, "", huma.Error400BadRequest(err.Error())
 	}
 	active := true
 	if req.Active != nil {
@@ -72,9 +90,9 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 	// already produced server-side secrets, so create now matches that path.
 	plaintextSecret, storedSecret, err := s.newWebhookSecret("failed to generate signing secret")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	sub := &domain.WebhookSubscription{
+	sub = &domain.WebhookSubscription{
 		ProjectID:  req.ProjectID,
 		WebhookURL: req.WebhookURL,
 		EventTypes: req.EventTypes,
@@ -82,17 +100,9 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		Active:     active,
 	}
 	if err := s.createWebhookSubscription(ctx, sub); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, map[string]any{
-		fieldURLHost:  urlHost(req.WebhookURL),
-		"event_types": req.EventTypes,
-		"active":      active,
-	})
-	return &CreateWebhookSubscriptionOutput{Body: &CreateWebhookSubscriptionResponse{
-		Subscription:  redactedWebhookSubscription(sub),
-		SigningSecret: plaintextSecret,
-	}}, nil
+	return sub, plaintextSecret, nil
 }
 
 func (s *Server) createWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {

@@ -59,8 +59,23 @@ type CreateEnvironmentOutput struct {
 }
 
 func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvironmentInput) (*CreateEnvironmentOutput, error) {
-	req := input.Body
+	env, err := s.createEnvironment(ctx, input.Body)
+	if err != nil {
+		return nil, err
+	}
 
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, fieldEnvironment, env.ID, map[string]any{
+		fieldName:       env.Name,
+		fieldSlug:       env.Slug,
+		"parent_id":     env.ParentID,
+		"variable_keys": env.VariableKeys,
+	})
+
+	return &CreateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+}
+
+// createEnvironment validates, admits and stores one environment.
+func (s *Server) createEnvironment(ctx context.Context, req CreateEnvironmentRequest) (*domain.Environment, error) {
 	if err := requireNamedProject(ctx, req.ProjectID); err != nil {
 		return nil, err
 	}
@@ -101,15 +116,7 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 	if err := s.projectService().CreateEnvironment(ctx, scope, env); err != nil {
 		return nil, environmentAPIError(err, "create")
 	}
-
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, fieldEnvironment, env.ID, map[string]any{
-		fieldName:       env.Name,
-		fieldSlug:       env.Slug,
-		"parent_id":     env.ParentID,
-		"variable_keys": env.VariableKeys,
-	})
-
-	return &CreateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+	return env, nil
 }
 
 // GetEnvironmentInput is the typed input for getting an environment.
@@ -209,13 +216,7 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 		if err != nil {
 			return nil, "", err
 		}
-		if err := s.applyEnvironmentUpdate(ctx, env, &req); err != nil {
-			return nil, "", err
-		}
-		if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
-			return nil, env.ProjectID, environmentAPIError(err, "update")
-		}
-		return env, env.ProjectID, nil
+		return env, env.ProjectID, s.editEnvironment(ctx, scope, env, &req)
 	})
 	if err != nil {
 		return nil, err
@@ -228,6 +229,17 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	})
 
 	return &UpdateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+}
+
+// editEnvironment applies the request to env and writes the environment.
+func (s *Server) editEnvironment(ctx context.Context, scope store.TenantScope, env *domain.Environment, req *UpdateEnvironmentRequest) error {
+	if err := s.applyEnvironmentUpdate(ctx, env, req); err != nil {
+		return err
+	}
+	if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
+		return environmentAPIError(err, "update")
+	}
+	return nil
 }
 
 // applyEnvironmentUpdate puts the given fields on env, refusing the ones the
