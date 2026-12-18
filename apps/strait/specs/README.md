@@ -187,9 +187,9 @@ Each directory under `specs/` is one model and holds the same files:
 To find the code behind a model, open its README and read the table that maps actions to code.
 To find the model behind code, search `specs/*/README.md` for the function name; the `docscheck`
 test above keeps those names real. The two Go tests above run in `go test ./...`. The model checker
-runs through `make specs` and in the `specs` job of CI, which checks every model on a full run and on a
-pull request that changes a model or a Go file with code that a README table here names. It does not see
-a change of a migration or of SQL that only a comment names, so run it yourself after those.
+runs through `make specs` and in the `specs` job of CI, which runs for the label `ci:specs` and on a full
+run only. So run `make specs`, or add the label, before you merge a change to a model or to the code, SQL or
+migration it describes.
 
 A model says nothing about code that moved away from it. Where it matters, a test records what the real
 code did and has the checker say whether the model allows it: see

@@ -287,16 +287,15 @@ func TestTheStaticJobRunsTheGuards(t *testing.T) {
 	static := jobBlocks(t, repoFile(t, ".github/workflows/static.yml"))["static"]
 	pr := pullRequest(t, "feature", false)
 
-	t.Run("TOOL-182 the guards run on every change to a Go input, push included", func(t *testing.T) {
+	t.Run("TOOL-182 the guards run on every change to a Go input of a pull request", func(t *testing.T) {
 		t.Parallel()
 		_, goChecks, found := strings.Cut(static, "if want go; then")
 		require.True(t, found)
 		goChecks, _, _ = strings.Cut(goChecks, "\n          fi\n")
 		assert.Contains(t, goChecks, `"guards=cd apps/strait && go run ./cmd/ciplan guards"`)
 		assert.True(t, choose(pr, []string{"apps/strait/internal/api/runs.go"}, true, true).Checks["go"])
-		assert.True(t, choose(event(t, "push", `{}`), nil, false, false).Checks["go"])
 	})
-	t.Run("TOOL-182 the repository scan runs on every run, whatever changed", func(t *testing.T) {
+	t.Run("TOOL-182 the repository scan runs on every pull request, whatever changed", func(t *testing.T) {
 		t.Parallel()
 		assert.Contains(t, static,
 			"if want repository; then\n            checks+=(\"repository=cd apps/strait && go run ./cmd/ciplan guards -repository\")")
@@ -309,7 +308,6 @@ func TestTheStaticJobRunsTheGuards(t *testing.T) {
 		} {
 			assert.True(t, choose(pr, changed, true, false).Checks["repository"], changed)
 		}
-		assert.True(t, choose(event(t, "push", `{}`), nil, false, false).Checks["repository"])
 	})
 	t.Run("TOOL-182 a platform scope opened in internal/api runs the store test that lists them", func(t *testing.T) {
 		t.Parallel()

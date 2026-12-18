@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -166,13 +165,18 @@ func planFor(t *testing.T, name, payload string, changed ...string) (plan Plan, 
 	return plan, raw
 }
 
+// prPayload is a push to a pull request, or with labels the event that added the first of them.
 func prPayload(head string, labels ...string) string {
 	named := make([]string, len(labels))
 	for i, l := range labels {
 		named[i] = fmt.Sprintf(`{"name":%q}`, l)
 	}
-	return fmt.Sprintf(`{"repository":{"full_name":"o/r"},"pull_request":{"labels":[%s],"head":{"ref":%q,"repo":{"full_name":"o/r"}}}}`,
-		strings.Join(named, ","), head)
+	action := `"action":"synchronize"`
+	if len(labels) > 0 {
+		action = `"action":"labeled","label":` + named[0]
+	}
+	return fmt.Sprintf(`{%s,"repository":{"full_name":"o/r"},"pull_request":{"labels":[%s],"head":{"ref":%q,"repo":{"full_name":"o/r"}}}}`,
+		action, strings.Join(named, ","), head)
 }
 
 func TestARunStaysWithinItsJobBudget(t *testing.T) {
@@ -180,28 +184,29 @@ func TestARunStaysWithinItsJobBudget(t *testing.T) {
 	// A change that reaches every fast check: the most a pull request starts
 	// without asking for a suite.
 	everything := []string{"apps/strait/go.mod", "apps/app/a.ts", ".github/workflows/ci.yml"}
+	pushed := strings.Replace(prPayload("feature", "ci:full"), `"action":"labeled"`, `"action":"synchronize"`, 1)
 	// ciplan fails if this count drifts from what the files start, so a new job
 	// is a deliberate change of these numbers.
-	withModels := append(slices.Clone(everything), "apps/strait/specs/runs/Runs.tla")
 	tests := map[string]struct {
 		event, payload string
 		jobs, limit    int
 	}{
-		"a pull request that changes a model": {"pull_request", prPayload("feature"), 8, 8},
-		"a plain pull request":                {"pull_request", prPayload("feature"), 7, 8},
-		"the release pull request":            {"pull_request", prPayload("release-please--branches--master"), 27, maxJobs},
-		"ci:full":                             {"pull_request", prPayload("feature", "ci:full"), 27, maxJobs},
-		"ci:test":                             {"pull_request", prPayload("feature", "ci:test"), 7, maxJobs},
-		"ci:integration":                      {"pull_request", prPayload("feature", "ci:integration"), 9, maxJobs},
-		"ci:e2e":                              {"pull_request", prPayload("feature", "ci:e2e"), 9, maxJobs},
-		"ci:crash":                            {"pull_request", prPayload("feature", "ci:crash"), 13, maxJobs},
-		"ci:load":                             {"pull_request", prPayload("feature", "ci:load"), 12, maxJobs},
+		"a pull request that changes CI":   {"pull_request", prPayload("feature"), 7, 7},
+		"a push to a labeled pull request": {"pull_request", pushed, 7, 7},
+		"the release pull request":         {"pull_request", prPayload("release-please--branches--master"), 27, maxJobs},
+		"ci:full":                          {"pull_request", prPayload("feature", "ci:full"), 27, maxJobs},
+		"ci:test":                          {"pull_request", prPayload("feature", "ci:test"), 7, maxJobs},
+		"ci:integration":                   {"pull_request", prPayload("feature", "ci:integration"), 9, maxJobs},
+		"ci:e2e":                           {"pull_request", prPayload("feature", "ci:e2e"), 9, maxJobs},
+		"ci:crash":                         {"pull_request", prPayload("feature", "ci:crash"), 13, maxJobs},
+		"ci:load":                          {"pull_request", prPayload("feature", "ci:load"), 12, maxJobs},
+		"ci:specs":                         {"pull_request", prPayload("feature", "ci:specs"), 8, maxJobs},
 		"every label at once": {
 			"pull_request",
-			prPayload("feature", "ci:test", "ci:integration", "ci:e2e", "ci:crash", "ci:load", "ci:full"),
+			prPayload("feature", "ci:test", "ci:integration", "ci:e2e", "ci:crash", "ci:load", "ci:specs", "ci:full"),
 			27, maxJobs,
 		},
-		"a push":                     {"push", `{}`, 11, maxJobs},
+		"a push":                     {"push", `{}`, 9, maxJobs},
 		"a manual run of everything": {"workflow_dispatch", `{"inputs":{"suite":"full"}}`, 27, maxJobs},
 	}
 	for name, tc := range tests {
@@ -210,9 +215,6 @@ func TestARunStaysWithinItsJobBudget(t *testing.T) {
 			var changed []string
 			if tc.event == "pull_request" {
 				changed = everything
-				if strings.Contains(name, "a model") {
-					changed = withModels
-				}
 			}
 			plan, raw := planFor(t, tc.event, tc.payload, changed...)
 			names, err := plan.runners()

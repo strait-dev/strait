@@ -2,8 +2,8 @@ name: Specs
 
 # Called by ci.yml: the TLA+ models of apps/strait/specs, and the tests that
 # check a recorded run of the real code against one of them. The plan starts it
-# on a full run and on a pull request that changes a model or code a model names
-# (apps/strait/cmd/ciplan/specs.go). The test jobs install the checker too
+# for the label ci:specs and on a full run
+# (apps/strait/cmd/ciplan/select.go). The test jobs install the checker too
 # (.github/actions/everystate), for the runs their tests record.
 
 on:
