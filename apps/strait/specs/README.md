@@ -31,6 +31,7 @@ which function or statement each action stands for.
 | [budgets](budgets/README.md) | one cost budget shared by runs: its counter row, reservations, cost settlement, expiry, held runs and their release |
 | [runcost](runcost/README.md) | the flat cost of a finished run: its debt written with the result, the background write, the sweep and a kill at any step |
 | [usagelease](usagelease/README.md) | one usage limit shared by nodes: leased slices, spends, the exact path, flush, return and expiry |
+| [usage-admit-order](usage-admit-order/README.md) | the locks of transactions that admit several runs on usage limits: leases, the exact path and the order of the projects |
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
 | [logdrain](logdrain/README.md) | a log drain's durable cursor: the relay's feed, leases on several nodes, retries and refused runs |
 | [logdrainpending](logdrainpending/README.md) | which log drains a claim reads: the fed mark beside the cursor, and the sweep that clears it |
@@ -212,5 +213,6 @@ directory's README; none is hidden by a weaker model.
 | [outbox](outbox/README.md) `OutboxFindingGivenUp`, `OutboxFindingRedisBestEffort`, `OutboxFindingStaleResend`, `OutboxFindingUnserializedProducers` | the relay's given-up events, Redis as best effort, a stalled relay's late resend, and producers whose `seq` is not serialized |
 | [ratelease](ratelease/README.md) `RateLeaseFindingForgottenKey` | a node keeps a slice of a rate window until it asks again |
 | [redisadapter](redisadapter/README.md) `RedisAdapterFindingLoadAcrossInvalidation` | a load that overlaps an invalidation stores the old value until the TTL |
+| [usage-admit-order](usage-admit-order/README.md) `UsageAdmitOrderFinding` | two transactions that each admit runs on one usage limit more than once can wait for each other |
 
 When you fix one, follow step 3 of "When you change modelled code".

@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"slices"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -38,7 +39,9 @@ func (q *PgQueQueue) admitRuns(ctx context.Context, tx store.DBTX, runs []*domai
 
 // UsageRunAdmission returns the RunAdmission that meters runs with the Usage module. Every
 // run counts once, grouped by project; a run past its first attempt is the same run and
-// counts nothing.
+// counts nothing. Projects are taken in id order, because an admission locks the limit of its
+// project until the transaction ends: two batches of the same projects would otherwise wait for
+// each other (specs/usage-admit-order).
 func UsageRunAdmission(svc *usage.Service) RunAdmission {
 	return func(ctx context.Context, tx store.DBTX, runs []*domain.JobRun) error {
 		counts := make(map[string]int64)
@@ -52,6 +55,7 @@ func UsageRunAdmission(svc *usage.Service) RunAdmission {
 			}
 			counts[run.ProjectID]++
 		}
+		slices.Sort(order)
 		for _, projectID := range order {
 			if _, err := svc.Admit(ctx, tx, projectID, usage.MeterRuns, counts[projectID]); err != nil {
 				return err
