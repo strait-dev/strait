@@ -342,6 +342,10 @@ func TestDebugBundleOfPipelineRun(t *testing.T) {
 		b.exec(t, `INSERT INTO pipeline_step_decisions (pipeline_run_id, step_run_id, step_ref, decision_type, decision, explanation, details)
 			VALUES ($1, $2, $3, 'condition', 'skip', 'condition evaluated to false', '{"email":"jane@example.com"}')`, runID, step, ref)
 	}
+	hash := strings.Repeat("b", 64)
+	b.exec(t, `INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref, status, output_ref, created_at)
+		VALUES (gen_random_uuid(), $1, gen_random_uuid(), 'large', 'completed', $2, now() + interval '1 hour')`,
+		runID, `{"key":"values/p/step","size":9000000,"sha256":"`+hash+`"}`)
 	rec := b.read(b.key, http.MethodPut, "/v1/projects/"+b.mine+"/settings", `{"hidden_fields":["email"]}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
@@ -353,8 +357,10 @@ func TestDebugBundleOfPipelineRun(t *testing.T) {
 		assert.Equal(t, domain.WfStatusFailed, bundle.PipelineRun.Status)
 		assert.Regexp(t, `^the pipeline run failed \(hmac-sha256:`, bundle.PipelineRun.Error)
 		assert.Contains(t, string(bundle.PipelineRun.Payload), `"plan":"pro"`)
-		require.Len(t, bundle.StepRuns, 2)
-		assert.Equal(t, []string{"step-1", "step-0"}, lo.Map(bundle.StepRuns, func(s domain.PipelineStepRun, _ int) string { return s.StepRef }), "in time order")
+		require.Len(t, bundle.StepRuns, 3)
+		assert.Equal(t, &domain.ValueRef{Key: "values/p/step", Size: 9_000_000, SHA256: hash}, bundle.StepRuns[2].OutputRef)
+		assert.Empty(t, bundle.StepRuns[2].Output, "a large output is its reference")
+		assert.Equal(t, []string{"step-1", "step-0", "large"}, lo.Map(bundle.StepRuns, func(s domain.PipelineStepRun, _ int) string { return s.StepRef }), "in time order")
 		assert.Regexp(t, `^the step failed \(hmac-sha256:`, bundle.StepRuns[0].Error)
 		require.Len(t, bundle.StepDecisions, 2)
 		assert.Equal(t, "condition evaluated to false", bundle.StepDecisions[0].Explanation)
@@ -385,8 +391,9 @@ func TestDebugBundleOfPipelineRun(t *testing.T) {
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var bundle domain.DebugBundle
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &bundle))
-		require.Len(t, bundle.StepRuns, 1)
+		require.Len(t, bundle.StepRuns, 2, "a step that made no run is in the environment of the pipeline run")
 		assert.Equal(t, "step-0", bundle.StepRuns[0].StepRef)
+		assert.Equal(t, "large", bundle.StepRuns[1].StepRef)
 		require.Len(t, bundle.StepDecisions, 1)
 		assert.Equal(t, "step-0", bundle.StepDecisions[0].StepRef)
 		assert.Empty(t, bundle.Truncated, "a step of another environment is not counted as left out")
