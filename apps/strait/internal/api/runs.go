@@ -1025,7 +1025,7 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 	}
 
 	if run.Status == domain.RunStatePaused {
-		return &PauseRunOutput{Body: run}, nil
+		return s.keepRunPaused(ctx, run)
 	}
 	if run.Status != domain.RunStateRunning {
 		return nil, invalidRunState(run.Status, runOperationPause)
@@ -1047,6 +1047,25 @@ func (s *Server) handlePauseRun(ctx context.Context, input *PauseRunInput) (*Pau
 	})
 
 	return &PauseRunOutput{Body: updatedRun}, nil
+}
+
+// keepRunPaused answers the pause of a run that is paused already. One that a budget holds stays paused from now on
+// until a person resumes it.
+func (s *Server) keepRunPaused(ctx context.Context, run *domain.JobRun) (*PauseRunOutput, error) {
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := s.runStore().KeepRunPaused(ctx, scope, run.ID)
+	if err != nil {
+		return nil, runMoveError(err, "failed to pause run")
+	}
+	if kept {
+		s.emitAuditEvent(ctx, domain.AuditActionRunPaused, "run", run.ID, map[string]any{
+			fieldJobID: run.JobID,
+		})
+	}
+	return &PauseRunOutput{Body: run}, nil
 }
 
 // ResumeRunInput is the typed input for resuming a run.
