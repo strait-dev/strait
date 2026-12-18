@@ -183,6 +183,26 @@ func (q *Queries) LockDeadLetterRuns(ctx context.Context, scope ProjectScope, ru
 	return nil
 }
 
+// HasRateLimitedJob reports whether the job of any of the runs has a rate limit.
+func (q *Queries) HasRateLimitedJob(ctx context.Context, scope ProjectScope, runIDs []string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.HasRateLimitedJob")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return false, fmt.Errorf("find rate limited jobs of runs: %w", err)
+	}
+	var limited bool
+	// run-kinds: job. The join names the job.
+	if err := q.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM runs r JOIN jobs j ON j.id = r.definition_id AND j.project_id = r.project_id
+			WHERE r.id = ANY($2::uuid[]) AND r.project_id = $1 AND j.rate_limit_max > 0 AND j.rate_limit_window_secs > 0)`,
+		projectID, runIDs).Scan(&limited); err != nil {
+		return false, fmt.Errorf("find rate limited jobs of runs: %w", err)
+	}
+	return limited, nil
+}
+
 // lockDeadLetter locks the project and then the run for the rest of the
 // transaction. The check for an earlier replay is a second statement, so that it
 // reads what a replay that held the lock before this one committed.

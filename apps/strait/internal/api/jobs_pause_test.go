@@ -472,10 +472,10 @@ func TestTriggerJob_AllowedWhenNotPaused(t *testing.T) {
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
 			return 0, nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Duration) (*domain.JobRun, error) {
 			return nil, store.ErrRunNotFound
 		},
-		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Time) (int, error) {
+		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Duration) (int, error) {
 			return 0, nil
 		},
 	}
@@ -618,10 +618,10 @@ func TestTriggerJob_DryRunAllowedWhenNotPaused(t *testing.T) {
 		CountProjectQueuedRunsFunc: func(_ context.Context, _ string) (int, error) {
 			return 0, nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Duration) (*domain.JobRun, error) {
 			return nil, store.ErrRunNotFound
 		},
-		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Time) (int, error) {
+		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Duration) (int, error) {
 			return 0, nil
 		},
 	}

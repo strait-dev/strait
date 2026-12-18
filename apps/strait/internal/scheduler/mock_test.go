@@ -74,7 +74,7 @@ type mockCronStore struct {
 	getProjectQuotaFn        func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
 	countProjectQueuedRunsFn func(ctx context.Context, projectID string) (int, error)
 	countProjectActiveRunsFn func(ctx context.Context, projectID string) (int, error)
-	countRunsForJobSinceFn   func(ctx context.Context, jobID string, since time.Time) (int, error)
+	countRunsForJobSinceFn   func(ctx context.Context, jobID string, window time.Duration) (int, error)
 	sumProjectDailyCostFn    func(ctx context.Context, projectID string, timezone string) (int64, error)
 	tryAcquireCronFireFn     func(ctx context.Context, projectID string, key string, ttl time.Duration) (bool, error)
 	cronFireMu               sync.Mutex
@@ -189,7 +189,7 @@ func (m *mockCronStore) CountRunsForJobsSince(
 ) (map[string]int, error) {
 	counts := make(map[string]int, len(windows))
 	for _, w := range windows {
-		n, err := m.CountRunsForJobSince(ctx, w.JobID, time.Now().Add(-w.Window))
+		n, err := m.CountRunsForJobSince(ctx, w.JobID, w.Window)
 		if err != nil {
 			return nil, err
 		}
@@ -247,9 +247,9 @@ func (m *mockCronStore) CountProjectActiveRuns(ctx context.Context, projectID st
 	return 0, nil
 }
 
-func (m *mockCronStore) CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error) {
+func (m *mockCronStore) CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error) {
 	if m.countRunsForJobSinceFn != nil {
-		return m.countRunsForJobSinceFn(ctx, jobID, since)
+		return m.countRunsForJobSinceFn(ctx, jobID, window)
 	}
 	return 0, nil
 }

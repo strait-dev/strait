@@ -409,7 +409,9 @@ func TestAwaitedSpawnRowsRead(t *testing.T) {
 		}, 30*time.Second, 100*time.Millisecond)
 		return rows
 	}
+	// The connections that set the rows up read them too, and an idle one reports that up to 10 seconds later.
 	pool.Reset()
+	db.Pool.Reset()
 	time.Sleep(2 * time.Second)
 	rowsBefore, updatesBefore := read()
 

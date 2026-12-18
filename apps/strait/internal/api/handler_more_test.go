@@ -1165,7 +1165,7 @@ func TestHandleTriggerJob_RateLimitExceeded_RUNS198(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, RateLimitMax: 2, RateLimitWindowSecs: 60}, nil
 		},
-		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Time) (int, error) {
+		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Duration) (int, error) {
 			return 2, nil
 		},
 	}
@@ -1192,7 +1192,7 @@ func TestHandleTriggerJob_DedupWindowReturnsExistingRun_RUNS036(t *testing.T) {
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, DedupWindowSecs: 300}, nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, jobID string, payload json.RawMessage, _ time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, jobID string, payload json.RawMessage, _ time.Duration) (*domain.JobRun, error) {
 			require.Equal(t, "job-123", jobID)
 			require.Equal(t, `{"a":1}`, string(payload))
 
@@ -1244,7 +1244,7 @@ func TestHandleTriggerJob_DedupWindowRechecksInsideLimitGuard_RUNS039(t *testing
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
 			return &domain.Job{ID: id, ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, DedupWindowSecs: 300}, nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Duration) (*domain.JobRun, error) {
 			findCalls++
 			if findCalls == 1 {
 				return nil, nil

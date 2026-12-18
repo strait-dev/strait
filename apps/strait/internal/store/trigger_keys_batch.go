@@ -247,7 +247,7 @@ type PayloadMatch struct {
 // ListRecentRunsByPayloads is FindRecentRunByPayload for many payloads of a job, one answer per
 // payload. The database compares the payloads, with each other too, so that 1 and 1.0 are equal.
 func (q *Queries) ListRecentRunsByPayloads(
-	ctx context.Context, scope ProjectScope, jobID string, payloads []json.RawMessage, since time.Time,
+	ctx context.Context, scope ProjectScope, jobID string, payloads []json.RawMessage, window time.Duration,
 ) ([]PayloadMatch, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRecentRunsByPayloads")
 	defer span.End()
@@ -272,14 +272,14 @@ func (q *Queries) ListRecentRunsByPayloads(
 			SELECT DISTINCT ON (r.payload) r.payload, r.id::text AS id, r.state
 			FROM runs r
 			WHERE r.definition_id = $1::uuid AND r.project_id = $4::uuid
-			  AND r.created_at >= $3
+			  AND r.created_at >= now() - $3::interval
 			  AND r.payload IN (SELECT payload FROM asked)
 			  AND r.environment_id IS NOT DISTINCT FROM (SELECT j.environment_id FROM jobs j WHERE j.id = $1::uuid)
 			ORDER BY r.payload, r.created_at DESC
 		)
 		SELECT a.ord, min(a.ord) OVER (PARTITION BY a.payload), recent.id, recent.state
 		FROM asked a
-		LEFT JOIN recent ON recent.payload = a.payload`, jobID, documents, since, projectID)
+		LEFT JOIN recent ON recent.payload = a.payload`, jobID, documents, window, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("find recent runs by payloads: %w", err)
 	}

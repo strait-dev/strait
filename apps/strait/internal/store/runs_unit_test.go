@@ -539,13 +539,13 @@ func TestRunLookupByIdempotencyAndPayloadUnit(t *testing.T) {
 			},
 		}
 
-		run, err := New(db).FindRecentRunByPayload(context.Background(), "job-1", payload, now)
+		run, err := New(db).FindRecentRunByPayload(context.Background(), "job-1", payload, time.Minute)
 
 		require.NoError(t, err)
 		require.Equal(t, "run-1", run.ID)
 		require.Equal(t, "job-1", args[0])
 		require.JSONEq(t, `{"input":true}`, string(mustBe[json.RawMessage](args[1])))
-		require.Equal(t, now, args[2])
+		require.Equal(t, time.Minute, args[2])
 	})
 
 	t.Run("payload lookup sends nil empty payload and maps errors", func(t *testing.T) {
@@ -558,7 +558,7 @@ func TestRunLookupByIdempotencyAndPayloadUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 			},
 		}
-		run, err := New(missingDB).FindRecentRunByPayload(context.Background(), "job-1", nil, time.Time{})
+		run, err := New(missingDB).FindRecentRunByPayload(context.Background(), "job-1", nil, 0)
 		require.NoError(t, err)
 		require.Nil(t, run)
 		require.Nil(t, args[1])
@@ -568,7 +568,7 @@ func TestRunLookupByIdempotencyAndPayloadUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return errors.New("scan failed") }}
 			},
 		}
-		_, err = New(errDB).FindRecentRunByPayload(context.Background(), "job-1", nil, time.Time{})
+		_, err = New(errDB).FindRecentRunByPayload(context.Background(), "job-1", nil, 0)
 		require.ErrorContains(t, err, "find recent run by payload: scan failed")
 	})
 }
@@ -579,7 +579,6 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 	t.Run("counts runs for job since", func(t *testing.T) {
 		t.Parallel()
 
-		since := time.Now().UTC()
 		var args []any
 		db := &mockDBTX{
 			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
@@ -592,11 +591,11 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 			},
 		}
 
-		count, err := New(db).CountRunsForJobSince(context.Background(), "job-1", since)
+		count, err := New(db).CountRunsForJobSince(context.Background(), "job-1", time.Minute)
 
 		require.NoError(t, err)
 		require.Equal(t, 12, count)
-		require.Equal(t, []any{"job-1", since}, args)
+		require.Equal(t, []any{"job-1", time.Minute}, args)
 	})
 
 	t.Run("wraps count errors", func(t *testing.T) {
@@ -607,7 +606,7 @@ func TestRunAggregateHelpersUnit(t *testing.T) {
 				return &mockRow{scanFn: func(...any) error { return errors.New("count failed") }}
 			},
 		}
-		_, err := New(db).CountRunsForJobSince(context.Background(), "job-1", time.Time{})
+		_, err := New(db).CountRunsForJobSince(context.Background(), "job-1", 0)
 		require.ErrorContains(t, err, "count runs for job since: count failed")
 	})
 

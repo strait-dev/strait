@@ -218,7 +218,7 @@ func TestTRIG012_DeletedJobDoesNotFireAgainstTheRealStore(t *testing.T) {
 	assert.False(t, f.armed(t, ctx))
 	at := f.lead(t, ctx)
 
-	runs, err := f.st.CountRunsForJobSince(ctx, f.job.ID, time.Now().Add(-time.Hour))
+	runs, err := f.st.CountRunsForJobSince(ctx, f.job.ID, time.Hour)
 	require.NoError(t, err)
 	assert.Zero(t, runs)
 	assert.False(t, f.fireKeyClaimed(t, ctx, at), "a deleted schedule claims no fire key")

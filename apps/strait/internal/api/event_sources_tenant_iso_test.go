@@ -129,7 +129,7 @@ func TestEventDispatch_EnforcesJobRateLimitGuardrail(t *testing.T) {
 				RateLimitWindowSecs: 60,
 			}, nil
 		},
-		CountRunsForJobSinceFunc: func(context.Context, string, time.Time) (int, error) {
+		CountRunsForJobSinceFunc: func(context.Context, string, time.Duration) (int, error) {
 			return 1, nil
 		},
 	}

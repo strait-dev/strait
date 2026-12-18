@@ -33,7 +33,7 @@
   {
     "name": "clocks",
     "job": 3,
-    "run": "^(TestEngineProcessClocks|TestEngineClockDayAhead|TestScheduleMissedDuringOutage)$",
+    "run": "^(TestEngineProcessClocks|TestEngineClockDayAhead|TestScheduleMissedDuringOutage|TestTriggerWindowsFollowTheDatabaseClock)$",
     "seconds": 581
   },
   {

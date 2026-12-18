@@ -94,10 +94,10 @@ func TestDryRunValidationWarningsReportsDedupRun(t *testing.T) {
 	payload := json.RawMessage(`{"customer":"acme"}`)
 	job := &domain.Job{ID: "job-1", DedupWindowSecs: 60}
 	ms := &APIStoreMock{
-		FindRecentRunByPayloadFunc: func(_ context.Context, jobID string, gotPayload json.RawMessage, since time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, jobID string, gotPayload json.RawMessage, window time.Duration) (*domain.JobRun, error) {
 			require.Equal(t, job.ID, jobID)
 			require.Equal(t, string(payload), string(gotPayload))
-			require.False(t, since.IsZero())
+			require.Equal(t, time.Minute, window)
 
 			return &domain.JobRun{ID: "run-existing"}, nil
 		},
@@ -114,7 +114,7 @@ func TestDryRunValidationWarningsSkipsDedupWhenDisabled(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{store: &APIStoreMock{
-		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Duration) (*domain.JobRun, error) {
 			require.Fail(t,
 
 				"dedup lookup must not run when dedup window is disabled")

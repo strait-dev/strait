@@ -264,7 +264,7 @@ func (m *mockSchedulerStore) CountProjectActiveRuns(context.Context, string) (in
 	return 0, nil
 }
 
-func (m *mockSchedulerStore) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
+func (m *mockSchedulerStore) CountRunsForJobSince(context.Context, string, time.Duration) (int, error) {
 	return 0, nil
 }
 

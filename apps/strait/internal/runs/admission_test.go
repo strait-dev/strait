@@ -148,7 +148,7 @@ func (tx *admissionTx) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row
 		return admissionRow{value: tx.counts["queued"], second: tx.counts["active"]}
 	case strings.Contains(normalized, "run_slots"):
 		return admissionRow{value: tx.counts["active"]}
-	case strings.Contains(normalized, "created_at >= $2"):
+	case strings.Contains(normalized, "created_at >= now() - $2"):
 		return admissionRow{value: tx.counts["job"]}
 	default:
 		return admissionRow{value: "id"}
@@ -194,7 +194,7 @@ type busyAdmissionStore struct {
 	rateCounts int
 }
 
-func (s *busyAdmissionStore) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
+func (s *busyAdmissionStore) CountRunsForJobSince(context.Context, string, time.Duration) (int, error) {
 	s.rateCounts++
 	return 1_000_000, nil
 }

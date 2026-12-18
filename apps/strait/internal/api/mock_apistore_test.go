@@ -112,7 +112,7 @@ var _ APIStore = &APIStoreMock{}
 //			CountRunningPipelineRunsFunc: func(ctx context.Context, pipelineID string) (int, error) {
 //				panic("mock out the CountRunningPipelineRuns method")
 //			},
-//			CountRunsForJobSinceFunc: func(ctx context.Context, jobID string, since time.Time) (int, error) {
+//			CountRunsForJobSinceFunc: func(ctx context.Context, jobID string, window time.Duration) (int, error) {
 //				panic("mock out the CountRunsForJobSince method")
 //			},
 //			CountWebhookSubscriptionsByOrgFunc: func(ctx context.Context, orgID string) (int, error) {
@@ -289,7 +289,7 @@ var _ APIStore = &APIStoreMock{}
 //			FinalizeDeploymentVersionFunc: func(ctx context.Context, deploymentID string, projectID string, updatedBy string) (*domain.DeploymentVersion, error) {
 //				panic("mock out the FinalizeDeploymentVersion method")
 //			},
-//			FindRecentRunByPayloadFunc: func(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error) {
+//			FindRecentRunByPayloadFunc: func(ctx context.Context, jobID string, payload json.RawMessage, window time.Duration) (*domain.JobRun, error) {
 //				panic("mock out the FindRecentRunByPayload method")
 //			},
 //			GetAPIKeyByHashFunc: func(ctx context.Context, keyHash string) (*domain.APIKey, error) {
@@ -1032,7 +1032,7 @@ type APIStoreMock struct {
 	CountRunningPipelineRunsFunc func(ctx context.Context, pipelineID string) (int, error)
 
 	// CountRunsForJobSinceFunc mocks the CountRunsForJobSince method.
-	CountRunsForJobSinceFunc func(ctx context.Context, jobID string, since time.Time) (int, error)
+	CountRunsForJobSinceFunc func(ctx context.Context, jobID string, window time.Duration) (int, error)
 
 	// CountWebhookSubscriptionsByOrgFunc mocks the CountWebhookSubscriptionsByOrg method.
 	CountWebhookSubscriptionsByOrgFunc func(ctx context.Context, orgID string) (int, error)
@@ -1209,7 +1209,7 @@ type APIStoreMock struct {
 	FinalizeDeploymentVersionFunc func(ctx context.Context, deploymentID string, projectID string, updatedBy string) (*domain.DeploymentVersion, error)
 
 	// FindRecentRunByPayloadFunc mocks the FindRecentRunByPayload method.
-	FindRecentRunByPayloadFunc func(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
+	FindRecentRunByPayloadFunc func(ctx context.Context, jobID string, payload json.RawMessage, window time.Duration) (*domain.JobRun, error)
 
 	// GetAPIKeyByHashFunc mocks the GetAPIKeyByHash method.
 	GetAPIKeyByHashFunc func(ctx context.Context, keyHash string) (*domain.APIKey, error)
@@ -2118,8 +2118,8 @@ type APIStoreMock struct {
 			Ctx context.Context
 			// JobID is the jobID argument value.
 			JobID string
-			// Since is the since argument value.
-			Since time.Time
+			// Window is the window argument value.
+			Window time.Duration
 		}
 		// CountWebhookSubscriptionsByOrg holds details about calls to the CountWebhookSubscriptionsByOrg method.
 		CountWebhookSubscriptionsByOrg []struct {
@@ -2617,8 +2617,8 @@ type APIStoreMock struct {
 			JobID string
 			// Payload is the payload argument value.
 			Payload json.RawMessage
-			// Since is the since argument value.
-			Since time.Time
+			// Window is the window argument value.
+			Window time.Duration
 		}
 		// GetAPIKeyByHash holds details about calls to the GetAPIKeyByHash method.
 		GetAPIKeyByHash []struct {
@@ -6271,15 +6271,15 @@ func (mock *APIStoreMock) CountRunningPipelineRunsCalls() []struct {
 }
 
 // CountRunsForJobSince calls CountRunsForJobSinceFunc.
-func (mock *APIStoreMock) CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error) {
+func (mock *APIStoreMock) CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error) {
 	callInfo := struct {
-		Ctx   context.Context
-		JobID string
-		Since time.Time
+		Ctx    context.Context
+		JobID  string
+		Window time.Duration
 	}{
-		Ctx:   ctx,
-		JobID: jobID,
-		Since: since,
+		Ctx:    ctx,
+		JobID:  jobID,
+		Window: window,
 	}
 	mock.lockCountRunsForJobSince.Lock()
 	mock.calls.CountRunsForJobSince = append(mock.calls.CountRunsForJobSince, callInfo)
@@ -6291,7 +6291,7 @@ func (mock *APIStoreMock) CountRunsForJobSince(ctx context.Context, jobID string
 		)
 		return nOut, errOut
 	}
-	return mock.CountRunsForJobSinceFunc(ctx, jobID, since)
+	return mock.CountRunsForJobSinceFunc(ctx, jobID, window)
 }
 
 // CountRunsForJobSinceCalls gets all the calls that were made to CountRunsForJobSince.
@@ -6299,14 +6299,14 @@ func (mock *APIStoreMock) CountRunsForJobSince(ctx context.Context, jobID string
 //
 //	len(mockedAPIStore.CountRunsForJobSinceCalls())
 func (mock *APIStoreMock) CountRunsForJobSinceCalls() []struct {
-	Ctx   context.Context
-	JobID string
-	Since time.Time
+	Ctx    context.Context
+	JobID  string
+	Window time.Duration
 } {
 	var calls []struct {
-		Ctx   context.Context
-		JobID string
-		Since time.Time
+		Ctx    context.Context
+		JobID  string
+		Window time.Duration
 	}
 	mock.lockCountRunsForJobSince.RLock()
 	calls = mock.calls.CountRunsForJobSince
@@ -8752,17 +8752,17 @@ func (mock *APIStoreMock) FinalizeDeploymentVersionCalls() []struct {
 }
 
 // FindRecentRunByPayload calls FindRecentRunByPayloadFunc.
-func (mock *APIStoreMock) FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error) {
+func (mock *APIStoreMock) FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, window time.Duration) (*domain.JobRun, error) {
 	callInfo := struct {
 		Ctx     context.Context
 		JobID   string
 		Payload json.RawMessage
-		Since   time.Time
+		Window  time.Duration
 	}{
 		Ctx:     ctx,
 		JobID:   jobID,
 		Payload: payload,
-		Since:   since,
+		Window:  window,
 	}
 	mock.lockFindRecentRunByPayload.Lock()
 	mock.calls.FindRecentRunByPayload = append(mock.calls.FindRecentRunByPayload, callInfo)
@@ -8774,7 +8774,7 @@ func (mock *APIStoreMock) FindRecentRunByPayload(ctx context.Context, jobID stri
 		)
 		return jobRunOut, errOut
 	}
-	return mock.FindRecentRunByPayloadFunc(ctx, jobID, payload, since)
+	return mock.FindRecentRunByPayloadFunc(ctx, jobID, payload, window)
 }
 
 // FindRecentRunByPayloadCalls gets all the calls that were made to FindRecentRunByPayload.
@@ -8785,13 +8785,13 @@ func (mock *APIStoreMock) FindRecentRunByPayloadCalls() []struct {
 	Ctx     context.Context
 	JobID   string
 	Payload json.RawMessage
-	Since   time.Time
+	Window  time.Duration
 } {
 	var calls []struct {
 		Ctx     context.Context
 		JobID   string
 		Payload json.RawMessage
-		Since   time.Time
+		Window  time.Duration
 	}
 	mock.lockFindRecentRunByPayload.RLock()
 	calls = mock.calls.FindRecentRunByPayload

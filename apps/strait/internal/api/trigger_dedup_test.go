@@ -19,7 +19,7 @@ func TestFindRecentDeduplicatedRunSkipsDisabledWindow_RUNS038(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{store: &APIStoreMock{
-		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Duration) (*domain.JobRun, error) {
 			require.Fail(t,
 
 				"FindRecentRunByPayload must not run when deduplication is disabled")
@@ -37,15 +37,11 @@ func TestFindRecentDeduplicatedRunUsesDedupWindow(t *testing.T) {
 
 	payload := json.RawMessage(`{"ok":true}`)
 	srv := &Server{store: &APIStoreMock{
-		FindRecentRunByPayloadFunc: func(_ context.Context, jobID string, gotPayload json.RawMessage, since time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, jobID string, gotPayload json.RawMessage, window time.Duration) (*domain.JobRun, error) {
 			require.Equal(t, "job-1", jobID)
 			require.Equal(t, string(payload), string(gotPayload))
 
-			cutoff := time.Now().Add(-60 * time.Second)
-			require.False(t, since.Before(
-				cutoff.Add(-2*time.Second)) || since.
-				After(cutoff.Add(2*time.Second)),
-			)
+			require.Equal(t, time.Minute, window)
 
 			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateQueued}, nil
 		},
@@ -63,7 +59,7 @@ func TestTriggerDedupOutputReturnsExistingRunShape(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{store: &APIStoreMock{
-		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Duration) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: "run-existing", Status: domain.RunStateRunning}, nil
 		},
 	}}
@@ -94,7 +90,7 @@ func TestTriggerDedupOutputMapsLookupError(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{store: &APIStoreMock{
-		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(context.Context, string, json.RawMessage, time.Duration) (*domain.JobRun, error) {
 			return nil, errors.New("database unavailable")
 		},
 	}}

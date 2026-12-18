@@ -8,7 +8,7 @@ setup waits for a connection that only the end of a waiting transaction frees.
 The fix is a bound at the guard, not a change to the setup statements: a caller that holds a
 transaction waits `routeTxWait` and gets an `UnpreparedRoutesError`, which makes it roll back
 (freeing its connection) and set the route up holding nothing. Call sites that can prepare first do
-(`runs.Admission.Guard`, `api.prepareQueueRoute` for replays); the outbox flusher prepares after
+(`runs.Admission.Guard`, which replays go through too); the outbox flusher prepares after
 the rollback and retries.
 
 `RouteSetup.cfg` checks that every caller finishes and the route is set up, with three

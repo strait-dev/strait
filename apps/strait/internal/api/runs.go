@@ -328,10 +328,11 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 	if err != nil {
 		return nil, err
 	}
-	replayRun, err := s.newReplayRun(ctx, originalRun, replayRequest{version: version, route: "POST /v1/runs/{runID}/replay"})
+	replay, err := s.newReplayRun(ctx, originalRun, replayRequest{version: version, route: "POST /v1/runs/{runID}/replay"})
 	if err != nil {
 		return nil, err
 	}
+	replayRun := replay.run
 
 	// Checkpoint-based replay: restore from a specific checkpoint sequence
 	if input.FromCheckpoint != "" {
@@ -343,8 +344,8 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 		replayRun.DebugMode = true
 	}
 
-	if err := s.queue.Enqueue(ctx, replayRun); err != nil {
-		return nil, replayError(err)
+	if err := s.enqueueReplay(ctx, replay); err != nil {
+		return nil, s.replayError(err)
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunReplayed, "run", replayRun.ID, map[string]any{
@@ -445,20 +446,20 @@ func (s *Server) handleReplayDeadLetterRun(ctx context.Context, input *ReplayDea
 	if err != nil {
 		return nil, err
 	}
-	replayRun, err := s.newReplayRun(ctx, original, replayRequest{version: version, route: "POST /v1/runs/{runID}/dlq-replay"})
+	replay, err := s.newReplayRun(ctx, original, replayRequest{version: version, route: "POST /v1/runs/{runID}/dlq-replay"})
 	if err != nil {
 		return nil, err
 	}
-	if err := s.replayDeadLetter(ctx, original, replayRun, nil); err != nil {
-		return nil, replayError(err)
+	if err := s.replayDeadLetter(ctx, original, replay, nil); err != nil {
+		return nil, s.replayError(err)
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionRunReplayedDeadletter, "run", replayRun.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionRunReplayedDeadletter, "run", replay.run.ID, map[string]any{
 		fieldOriginalRunID: input.RunID,
 		fieldJobID:         original.JobID,
 	})
 
-	return &ReplayDeadLetterRunOutput{Body: replayRun}, nil
+	return &ReplayDeadLetterRunOutput{Body: replay.run}, nil
 }
 
 // BulkReplayDeadLetterRunsRequest is the request body for bulk replaying dead letter runs.
@@ -550,8 +551,11 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 		sent = runIDs
 	}
 
+	if err := s.lockBulkReplayAdmission(ctx, runIDs); err != nil {
+		return nil, s.triggerLimitAPIError(err, "failed to bulk replay dead letter runs")
+	}
 	if err := s.lockDeadLetterRuns(ctx, runIDs); err != nil {
-		return nil, internalError("failed to bulk replay dead letter runs", err)
+		return nil, s.triggerLimitAPIError(err, "failed to bulk replay dead letter runs")
 	}
 	replays := make([]*domain.JobRun, len(runIDs))
 	failures := make([]*itemFailure, len(runIDs))
@@ -586,7 +590,7 @@ func (s *Server) handleBulkReplayDeadLetterRuns(ctx context.Context, input *Bulk
 	}
 	if len(runs) == 0 {
 		if firstErr != nil {
-			return nil, replayError(firstErr)
+			return nil, s.replayError(firstErr)
 		}
 		return nil, &typedAPIError{
 			status:   http.StatusConflict,
@@ -659,17 +663,17 @@ func (s *Server) bulkReplayDeadLetterRun(ctx context.Context, runID string) (*do
 	if !original.Status.IsDeadLetter() {
 		return nil, errRunNotReplayable
 	}
-	replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-dlq-replay"})
+	replay, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-dlq-replay"})
 	if err != nil {
 		return nil, err
 	}
-	if err := s.replayDeadLetter(ctx, original, replayRun, nil); err != nil {
+	if err := s.replayDeadLetter(ctx, original, replay, nil); err != nil {
 		if errors.Is(err, store.ErrRunConflict) && !errors.Is(err, store.ErrRunAlreadyReplayed) {
 			return nil, errRunNotReplayable
 		}
-		return nil, replayError(err)
+		return nil, s.replayError(err)
 	}
-	return replayRun, nil
+	return replay.run, nil
 }
 
 // ListChildRunsInput is the typed input for listing child runs.
@@ -908,6 +912,9 @@ func (s *Server) handleBulkReplayRuns(ctx context.Context, input *BulkReplayRuns
 		Error         string `json:"error,omitempty"`
 	}
 
+	if err := s.lockBulkReplayAdmission(ctx, runIDs); err != nil {
+		return nil, s.triggerLimitAPIError(err, "failed to bulk replay runs")
+	}
 	results := make([]replayResult, 0, len(req.RunIDs))
 	replayed := 0
 	runIDsByProject := make(map[string][]string)
@@ -979,14 +986,14 @@ func (s *Server) bulkReplayRun(ctx context.Context, runID string) (*domain.JobRu
 	if !original.Status.IsTerminal() {
 		return nil, errRunNotReplayable
 	}
-	replayRun, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-replay"})
+	replay, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/runs/bulk-replay"})
 	if err != nil {
 		return nil, err
 	}
-	if err := s.queue.Enqueue(ctx, replayRun); err != nil {
-		return nil, replayError(err)
+	if err := s.enqueueReplay(ctx, replay); err != nil {
+		return nil, s.replayError(err)
 	}
-	return replayRun, nil
+	return replay.run, nil
 }
 
 // PauseRunInput is the typed input for pausing a run.

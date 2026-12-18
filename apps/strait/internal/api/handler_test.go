@@ -2260,7 +2260,7 @@ func TestHandleReplayRun_WithCheckpoint(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 30}, nil
+			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30}, nil
 		},
 		ListRunCheckpointsFunc: func(_ context.Context, runID string, _ int, _ *domain.PageCursor) ([]domain.RunCheckpoint, error) {
 			require.Equal(t, "run-1", runID)

@@ -71,7 +71,7 @@ type CronAdmissionStore interface {
 	GetProjectQuota(ctx context.Context, scope store.ProjectScope) (*store.ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
-	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
 }
 

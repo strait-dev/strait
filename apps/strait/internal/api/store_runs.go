@@ -41,8 +41,8 @@ type RunStore interface {
 // RunIntakeStore is what the trigger handlers ask before a run exists: dedup, quota,
 // child limits, debouncing and batch buffering.
 type RunIntakeStore interface {
-	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
-	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, window time.Duration) (*domain.JobRun, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
 	CountChildRunsForUpdate(ctx context.Context, scope store.ProjectScope, parentRunID string) (int, error)
@@ -61,6 +61,7 @@ type DeadLetterStore interface {
 	ListDeadLetterRunIDs(ctx context.Context, scope store.TenantScope, limit int) ([]string, error)
 	ReplayDeadLetter(ctx context.Context, scope store.TenantScope, runID string, audit *domain.AuditEvent, enqueue func(context.Context, store.DBTX) error) error
 	LockDeadLetterRuns(ctx context.Context, scope store.ProjectScope, runIDs []string) error
+	HasRateLimitedJob(ctx context.Context, scope store.ProjectScope, runIDs []string) (bool, error)
 	UnmaskDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
 	PurgeDLQRun(ctx context.Context, scope store.TenantScope, runID string) error
 }

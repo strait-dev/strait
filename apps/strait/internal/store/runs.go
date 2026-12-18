@@ -166,10 +166,10 @@ func (q *Queries) GetRunWithCacheVersion(ctx context.Context, id string) (*domai
 	return run, run.CacheVersion, nil
 }
 
-// FindRecentRunByPayload returns the newest run of the job with the same payload created since
-// the given time, or nil. Only a run of the environment the job is in counts: a trigger is
+// FindRecentRunByPayload returns the newest run of the job with the same payload created in the
+// last window, or nil. The database counts the window, because its clock stamps the runs. Only a run of the environment the job is in counts: a trigger is
 // deduplicated within its environment, so a job that moved does not answer with a run it left.
-func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error) {
+func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, window time.Duration) (*domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.FindRecentRunByPayload")
 	defer span.End()
 
@@ -178,12 +178,12 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 		FROM runs r
 		WHERE r.definition_id = $1
 		  AND r.payload = $2::jsonb
-		  AND r.created_at >= $3
+		  AND r.created_at >= now() - $3::interval
 		  AND r.environment_id IS NOT DISTINCT FROM (SELECT j.environment_id FROM jobs j WHERE j.id = $1)
 		ORDER BY r.created_at DESC
 		LIMIT 1`
 
-	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, query, jobID, dbscan.NilIfEmptyRawMessage(payload), since))
+	run, err := dbscan.ScanRun(q.db.QueryRow(ctx, query, jobID, dbscan.NilIfEmptyRawMessage(payload), window))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
@@ -195,7 +195,7 @@ func (q *Queries) FindRecentRunByPayload(ctx context.Context, jobID string, payl
 
 // GetRecentRunByPayloadHash is FindRecentRunByPayload for a payload in object storage. Runs are compared
 // by the hex SHA-256 of the stored bytes.
-func (q *Queries) GetRecentRunByPayloadHash(ctx context.Context, scope ProjectScope, jobID, sha256 string, since time.Time) (*domain.JobRun, error) {
+func (q *Queries) GetRecentRunByPayloadHash(ctx context.Context, scope ProjectScope, jobID, sha256 string, window time.Duration) (*domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetRecentRunByPayloadHash")
 	defer span.End()
 
@@ -208,10 +208,10 @@ func (q *Queries) GetRecentRunByPayloadHash(ctx context.Context, scope ProjectSc
 		FROM runs r
 		WHERE r.definition_id = $1 AND r.project_id = $2
 		  AND r.payload_ref->>'sha256' = $3
-		  AND r.created_at >= $4
+		  AND r.created_at >= now() - $4::interval
 		  AND r.environment_id IS NOT DISTINCT FROM (SELECT j.environment_id FROM jobs j WHERE j.id = $1)
 		ORDER BY r.created_at DESC
-		LIMIT 1`, jobID, projectID, sha256, since))
+		LIMIT 1`, jobID, projectID, sha256, window))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil //nolint:nilnil // No row is not an error; callers test for nil.
 	}
@@ -222,15 +222,16 @@ func (q *Queries) GetRecentRunByPayloadHash(ctx context.Context, scope ProjectSc
 }
 
 // run-kinds: job. The statement names the job.
-const countRunsForJobSinceSQL = `SELECT count(*) FROM runs WHERE definition_id = $1 AND created_at >= $2`
+const countRunsForJobSinceSQL = `SELECT count(*) FROM runs WHERE definition_id = $1 AND created_at >= now() - $2::interval`
 
-// CountRunsForJobSince counts the runs of a job created since the given time.
-func (q *Queries) CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error) {
+// CountRunsForJobSince counts the runs of a job created in the last window, by the clock of the database, which
+// stamps them.
+func (q *Queries) CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountRunsForJobSince")
 	defer span.End()
 
 	var count int
-	err := q.db.QueryRow(ctx, countRunsForJobSinceSQL, jobID, since).Scan(&count)
+	err := q.db.QueryRow(ctx, countRunsForJobSinceSQL, jobID, window).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("count runs for job since: %w", err)
 	}

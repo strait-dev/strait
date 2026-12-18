@@ -144,6 +144,11 @@ func (mock *APIStoreMock) ReplayDeadLetter(ctx context.Context, _ store.TenantSc
 	return mock.AppendAuditEvents(ctx, audit)
 }
 
+// HasRateLimitedJob finds none: a mock store holds no request transaction, which is when it is asked.
+func (mock *APIStoreMock) HasRateLimitedJob(context.Context, store.ProjectScope, []string) (bool, error) {
+	return false, nil
+}
+
 // LockDeadLetterRuns locks nothing: the mock holds no rows.
 func (mock *APIStoreMock) LockDeadLetterRuns(context.Context, store.ProjectScope, []string) error {
 	return nil

@@ -26,7 +26,7 @@ func (noFireLimits) CountProjectQueuedRuns(context.Context, string) (int, error)
 
 func (noFireLimits) CountProjectActiveRuns(context.Context, string) (int, error) { return 0, nil }
 
-func (noFireLimits) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
+func (noFireLimits) CountRunsForJobSince(context.Context, string, time.Duration) (int, error) {
 	return 0, nil
 }
 

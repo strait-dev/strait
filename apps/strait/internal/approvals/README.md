@@ -113,6 +113,8 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
   an edit leaves nobody who can answer now, the admins of the project can, until somebody can again,
   for example after the escalation. A person counts by id and by role, so a route that names the
   same approver in the other way still has one.
+- The admins of the project also answer a pipeline step when everybody it names has left: no member by id or
+  by role, and no manager of the organization. A key or a machine in its list cannot leave, so it keeps them out.
 - The statement that deletes a run, by retention or with its job or pipeline, deletes its approvals and
   their decisions (`deleteApprovalsOf` in `internal/store`). The Record keeps its entries. A timer left
   of a deleted approval finds nothing when it fires.
@@ -129,7 +131,8 @@ States: `pending` moves once to `approved`, `rejected`, `expired` or `canceled`.
 - A held action takes an answer from a person only. A pipeline step also takes a key or a machine
   with the permission. A run token or a stream token never answers.
 - The person who asked, or whom the run acts for, may reject and may not approve, unless the project
-  allows it. This applies when the request names them.
+  allows it. This applies when the request names them. The write reads the setting again and holds it, so turning
+  it off either refuses the approval or waits for it.
 - `any:member` and `any:admin` are approver entries of the module itself. A caller cannot name them.
 - `RequestAction`, `RequestStep` and `CancelRuns` append to the Record, which locks the end of the
   project's chain. Call them after the other locks of the transaction.

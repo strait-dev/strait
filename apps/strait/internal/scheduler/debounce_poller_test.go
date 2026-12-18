@@ -149,7 +149,7 @@ func (m *mockDebounceStore) CountProjectActiveRuns(context.Context, string) (int
 	return m.activeRuns, nil
 }
 
-func (m *mockDebounceStore) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
+func (m *mockDebounceStore) CountRunsForJobSince(context.Context, string, time.Duration) (int, error) {
 	return m.runsSince, nil
 }
 

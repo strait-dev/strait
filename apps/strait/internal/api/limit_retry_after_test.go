@@ -42,7 +42,7 @@ func TestLimits_EveryLimitRefusalCarriesRetryAfter(t *testing.T) {
 					return &store.ProjectQuota{ProjectID: scope.ProjectID(), MaxDailyCostMicrousd: 5000, Timezone: "UTC"}, nil
 				},
 				SumProjectDailyCostMicrousdFunc: func(context.Context, string, string) (int64, error) { return tc.spent, nil },
-				CountRunsForJobSinceFunc:        func(context.Context, string, time.Time) (int, error) { return tc.recent, nil },
+				CountRunsForJobSinceFunc:        func(context.Context, string, time.Duration) (int, error) { return tc.recent, nil },
 			}
 			srv := newTestServer(t, st, &mockQueue{}, nil)
 

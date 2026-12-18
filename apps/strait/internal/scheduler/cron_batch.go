@@ -585,8 +585,8 @@ func (l *cronLimits) CountProjectActiveRuns(ctx context.Context, projectID strin
 }
 
 // CountRunsForJobSince implements runs.AdmissionStore.
-func (l *cronLimits) CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error) {
-	return cached(l.recent, jobID, func() (int, error) { return l.store.CountRunsForJobSince(ctx, jobID, since) })
+func (l *cronLimits) CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error) {
+	return cached(l.recent, jobID, func() (int, error) { return l.store.CountRunsForJobSince(ctx, jobID, window) })
 }
 
 // SumProjectDailyCostMicrousd implements runs.AdmissionStore.
