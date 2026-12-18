@@ -399,14 +399,14 @@ func (s *tenancySweep) cases(t *testing.T) []tenancyCase {
 	return slices.CompactFunc(cases, func(a, b tenancyCase) bool { return a.label == b.label })
 }
 
-// TestAnotherProjectsObjectIsRefused sends every route that takes an object id
+// TestAnotherProjectsObjectIsRefused_DBG007 sends every route that takes an object id
 // the id of another project's object, as an API key of the caller's project with
 // every scope, as the internal secret naming that project, and as a run token of
 // another run. Each answer is pinned, with its message, in the golden file. A
 // success is listed there only where it carries none of the other project's
 // rows, and no row of that project changes. A route added later fails until it
 // is in the golden file.
-func TestAnotherProjectsObjectIsRefused(t *testing.T) {
+func TestAnotherProjectsObjectIsRefused_DBG007(t *testing.T) {
 	s := newTenancySweep(t)
 	before := s.snapshot(t)
 

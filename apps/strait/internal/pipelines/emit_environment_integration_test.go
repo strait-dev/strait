@@ -313,3 +313,37 @@ func TestConform_EmitEventEnvironmentNone(t *testing.T) {
 		assert.Equal(t, domain.EventTriggerStatusReceived, trigger(t, waiting))
 	})
 }
+
+// The event and the end of its step are one change: an event that cannot be stored leaves the step as it was, and
+// the next report of the same end completes the step and sends the event.
+func TestConform_EmitEventStoreError_PIPE081(t *testing.T) {
+	ctx := context.Background()
+	s := newTimerStack(t)
+	key := testutil.ID("release")
+	waiting := s.run(t, waitStep("wait", key))
+	run := s.run(t, domain.PipelineStep{StepRef: "emit", StepType: domain.PipelineStepTypeJob, EventEmitKey: key})
+	step := s.step(t, run.ID, "emit")
+	_, err := s.db.Pool.Exec(ctx, `
+		CREATE FUNCTION test_refuse_event() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'event refused'; END $$`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := s.db.Pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS test_refuse_event() CASCADE`)
+		assert.NoError(t, err)
+	})
+	_, err = s.db.Pool.Exec(ctx, `CREATE TRIGGER test_refuse_event BEFORE INSERT ON events
+		FOR EACH ROW EXECUTE FUNCTION test_refuse_event()`)
+	require.NoError(t, err)
+
+	require.ErrorContains(t, s.endStep(ctx, step, domain.RunStateCompleted, nil), "event refused")
+	assert.Equal(t, domain.StepRunning, s.step(t, run.ID, "emit").Status, "the step has not failed")
+	assert.Equal(t, domain.WfStatusRunning, s.status(t, run.ID))
+
+	_, err = s.db.Pool.Exec(ctx, `DROP FUNCTION test_refuse_event() CASCADE`)
+	require.NoError(t, err)
+	require.NoError(t, s.endStep(ctx, step, domain.RunStateCompleted, nil))
+	s.deliver(t)
+	assert.Equal(t, domain.StepCompleted, s.step(t, run.ID, "emit").Status)
+	assert.Equal(t, domain.StepCompleted, s.step(t, waiting.ID, "wait").Status)
+	assert.Equal(t, 1, s.countRows(t, `SELECT count(*) FROM events WHERE project_id = $1 AND event_key = $2`, s.project, key))
+}

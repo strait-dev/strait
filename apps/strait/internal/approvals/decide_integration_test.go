@@ -109,7 +109,7 @@ func TestDecide(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("APPR-025 a key approves a pipeline step and never a held action", func(t *testing.T) {
+	t.Run("APPR-023 APPR-025 a key approves a pipeline step and never a held action", func(t *testing.T) {
 		w := newWorld(t)
 		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, Scopes: []string{domain.ScopePipelinesWrite}}
 		w.route(t, func(r *approvals.Route) { r.Approvers = []string{key.ID} })
@@ -123,7 +123,7 @@ func TestDecide(t *testing.T) {
 		assert.Equal(t, "api_key", got.Decision.ActorType)
 	})
 
-	t.Run("APPR-031 the same person twice", func(t *testing.T) {
+	t.Run("APPR-026 APPR-031 the same person twice", func(t *testing.T) {
 		w := newWorld(t)
 		w.route(t, nil)
 		a := w.action(t)
@@ -150,7 +150,7 @@ func TestDecide(t *testing.T) {
 		assert.Equal(t, []string{"approval.requested", "approval.approved"}, recorded(t, a))
 	})
 
-	t.Run("APPR-086 APPR-087 the decision of a step is a Record entry with the actor", func(t *testing.T) {
+	t.Run("APPR-023 APPR-086 APPR-087 the decision of a step is a Record entry with the actor", func(t *testing.T) {
 		w := newWorld(t)
 		a := w.step(t, nil)
 		_, err := w.s.Decide(t.Context(), w.scope, w.user("bo"), reject(a))

@@ -143,7 +143,7 @@ func runState(t *testing.T, s *selectDB, run string) string {
 func TestWaitCrash(t *testing.T) {
 	s := newSelectDB(t, "workflows-wait-crash")
 
-	t.Run("WFL-087 the engine dies while the run waits and the event comes: the next engine wakes the run once", func(t *testing.T) {
+	t.Run("DUR-025 WFL-087 the engine dies while the run waits and the event comes: the next engine wakes the run once", func(t *testing.T) {
 		key := "failover-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		shape := waitShape{kind: []string{"event"}, dur: []string{"Never"}, after: []string{"{}"}}
 		trace := filepath.Join(t.TempDir(), "run.jsonl")

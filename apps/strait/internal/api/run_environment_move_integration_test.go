@@ -139,7 +139,7 @@ func TestRunsKeepTheirEnvironmentWhenTheJobMoves(t *testing.T) {
 	to := url.QueryEscape(time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 	export := "/v1/export/runs?format=json&from=" + from + "&to=" + to
 
-	t.Run("ACC-163 the environment a run was created in still reads it, the one its job moved to does not", func(t *testing.T) {
+	t.Run("DBG-034 ACC-163 the environment a run was created in still reads it, the one its job moved to does not", func(t *testing.T) {
 		for _, path := range []string{"", "/debug-bundle", "/events", "/children", "/lineage"} {
 			p.send(t, http.MethodGet, "/v1/runs/"+runID+path, p.aa, nil, http.StatusOK)
 			p.send(t, http.MethodGet, "/v1/runs/"+runID+path, p.bb, nil, http.StatusNotFound)

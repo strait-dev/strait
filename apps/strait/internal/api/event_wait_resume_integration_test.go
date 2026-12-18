@@ -115,7 +115,7 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 		return trigger
 	}
 
-	t.Run("SDK-092 a send by prefix resumes the waiting run with the payload", func(t *testing.T) {
+	t.Run("EVT-296 SDK-092 a send by prefix resumes the waiting run with the payload", func(t *testing.T) {
 		parent := f.newParent(t)
 		f.mustWaitForEvent(t, parent.ID)
 
@@ -130,6 +130,21 @@ func TestIntegration_EventWaitResume(t *testing.T) {
 			`SELECT state::text FROM run_checkpoints WHERE run_id = $1 AND source = 'event_trigger'`, parent.ID).Scan(&payload))
 		assert.JSONEq(t, `{"paid":true}`, payload)
 		assert.NotEmpty(t, wait(t, parent.ID).SentBy)
+	})
+
+	t.Run("EVT-296 a send by key resumes the waiting run with the payload", func(t *testing.T) {
+		parent := f.newParent(t)
+		f.mustWaitForEvent(t, parent.ID)
+
+		w := f.send(t, "order:"+parent.ID, `{"payload":{"paid":true}}`)
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		f.deliver(t)
+		assert.Equal(t, awaitedWrites{Parent: domain.RunStateQueued, Total: 1}, f.read(t, parent.ID))
+		var payload string
+		require.NoError(t, f.db.Pool.QueryRow(ctx,
+			`SELECT state::text FROM run_checkpoints WHERE run_id = $1 AND source = 'event_trigger'`, parent.ID).Scan(&payload))
+		assert.JSONEq(t, `{"paid":true}`, payload)
 	})
 
 	t.Run("SDK-092 a run that is not waiting keeps its wait and does not move", func(t *testing.T) {
@@ -220,13 +235,26 @@ func TestIntegration_StepWaitSend(t *testing.T) {
 	f := newSpawnFixture(t, "")
 	untouched := stepWaitState{Wait: domain.EventTriggerStatusWaiting, Step: domain.StepWaiting}
 
-	t.Run("WFL-074 a send by prefix completes the waiting step with the payload", func(t *testing.T) {
+	t.Run("EVT-296 WFL-074 a send by prefix completes the waiting step with the payload", func(t *testing.T) {
 		wait := f.newStepWait(t, domain.WfStatusRunning)
 
 		w := f.sendByPrefix(t, wait.eventKey, `{"payload":{"paid":true}}`)
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Contains(t, w.Body.String(), `"sent":1`)
+		f.deliver(t)
+		got := f.readStepWait(t, wait)
+		assert.JSONEq(t, `{"paid":true}`, got.Output)
+		got.Output = ""
+		assert.Equal(t, stepWaitState{Wait: domain.EventTriggerStatusReceived, Step: domain.StepCompleted}, got)
+	})
+
+	t.Run("EVT-296 a send by key completes the waiting step with the payload", func(t *testing.T) {
+		wait := f.newStepWait(t, domain.WfStatusRunning)
+
+		w := f.send(t, wait.eventKey, `{"payload":{"paid":true}}`)
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		f.deliver(t)
 		got := f.readStepWait(t, wait)
 		assert.JSONEq(t, `{"paid":true}`, got.Output)

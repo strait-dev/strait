@@ -580,7 +580,7 @@ func TestHandlerRunChunkStream_StoreError(t *testing.T) {
 		w.Code)
 }
 
-func TestHandlerRunChunkStream_SubscribeError(t *testing.T) {
+func TestHandlerRunChunkStream_SubscribeError_REST514(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {

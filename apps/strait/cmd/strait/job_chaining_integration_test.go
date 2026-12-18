@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -35,7 +36,7 @@ var (
 )
 
 // chainingEnv runs an executor built the way the binary builds it, against an
-// endpoint that succeeds on /ok and fails on /fail.
+// endpoint that succeeds on /ok, refuses on /fail, errors on /broken and never answers on /slow.
 type chainingEnv struct {
 	queries *store.Queries
 	queue   *queue.PgQueQueue
@@ -59,8 +60,17 @@ func newChainingEnv(t *testing.T) chainingEnv {
 	require.NoError(t, chainingDB.CleanTables(ctx))
 
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/fail" {
+		switch r.URL.Path {
+		case "/fail":
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		case "/broken":
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		case "/slow":
+			// The server sees that the caller left only once the body is read.
+			_, _ = io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -257,6 +267,33 @@ func TestJobChainAsPipeline(t *testing.T) {
 
 			assert.Equal(t, domain.WfStatusCompleted, run.Status, "%s: %s", slug, run.Error)
 			assert.Len(t, env.payloads(t, run, next), tc.want, slug)
+		}
+	})
+
+	t.Run("RUNS-147 the job for a failure starts once for each way the first one can fail", func(t *testing.T) {
+		onFailure := json.RawMessage(`{"type":"step_status","step_ref":"first","status":"failed"}`)
+		for slug, tc := range map[string]struct {
+			path  string
+			limit func(*domain.Job)
+			end   domain.RunStateName
+		}{
+			"run-times-out":     {"/slow", func(j *domain.Job) { j.RunTimeoutSecs = 1 }, domain.RunStateTimedOut},
+			"attempt-times-out": {"/slow", func(j *domain.Job) { j.TimeoutSecs = 1 }, domain.RunStateDeadLetter},
+			"last-try-fails":    {"/broken", nil, domain.RunStateDeadLetter},
+		} {
+			job := env.job(t, slug, tc.path, tc.limit)
+			wf := env.chain(t, "after-"+slug,
+				&testutil.PipelineStepOpts{JobID: &job.ID, OnFailure: &keepGoing},
+				&testutil.PipelineStepOpts{JobID: &next.ID, Condition: onFailure})
+
+			run := env.runChain(t, wf, `{}`)
+
+			var end string
+			require.NoError(t, chainingDB.Pool.QueryRow(context.Background(),
+				`SELECT state FROM runs WHERE project_id = $1 AND definition_id = $2`, env.project, job.ID).Scan(&end))
+			assert.Equal(t, string(tc.end), end, slug)
+			assert.Equal(t, domain.WfStatusCompleted, run.Status, "%s: %s", slug, run.Error)
+			assert.Len(t, env.payloads(t, run, next), 1, slug)
 		}
 	})
 }

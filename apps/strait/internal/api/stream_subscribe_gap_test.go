@@ -17,7 +17,7 @@ import (
 
 // A run that ends after the handler read it and before the subscription was made publishes to nobody, so the
 // stream says the run has ended, as it does for a run that ended earlier (REST-513).
-func TestHandleRunStream_RunThatEndsBeforeTheSubscriptionEndsTheStream(t *testing.T) {
+func TestHandleRunStream_RunThatEndsBeforeTheSubscriptionEndsTheStream_REST513(t *testing.T) {
 	t.Parallel()
 
 	for _, path := range []string{"/stream", "/stream/chunks"} {

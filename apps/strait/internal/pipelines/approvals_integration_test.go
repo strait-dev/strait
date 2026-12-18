@@ -154,7 +154,7 @@ func TestConform_ApprovalStep(t *testing.T) {
 			"the approval of a step is no action, so it has no receipt")
 	})
 
-	t.Run("APPR-082 APPR-086 an approval completes the step, starts the next and names who did it", func(t *testing.T) {
+	t.Run("PIPE-114 APPR-082 APPR-086 an approval completes the step, starts the next and names who did it", func(t *testing.T) {
 		s := newApprovalStack(t)
 		s.channel(t, "one", true)
 		run := s.run(t, approvalStep(0), jobStep("next", "ok"))
@@ -184,7 +184,7 @@ func TestConform_ApprovalStep(t *testing.T) {
 		assert.Equal(t, 1, s.jobRuns(t, s.step(t, run.ID, "next").ID), "continue starts the next step")
 	})
 
-	t.Run("APPR-083 a step an operator skips cancels its approval, and a late answer is refused", func(t *testing.T) {
+	t.Run("PIPE-118 APPR-083 a step an operator skips cancels its approval, and a late answer is refused", func(t *testing.T) {
 		s := newApprovalStack(t)
 		run := s.run(t, approvalStep(600), jobStep("next", "ok"))
 		require.NoError(t, s.callback.SkipStep(ctx, run.ID, "ok", "not needed", "user:operator"))
@@ -270,7 +270,7 @@ func TestConform_ApprovalStepTimers(t *testing.T) {
 		assert.Zero(t, s.fireDue(t))
 	})
 
-	t.Run("PIPE-122 APPR-036 APPR-043 one reminder goes out at half of the time", func(t *testing.T) {
+	t.Run("EVT-322 PIPE-122 APPR-036 APPR-043 one reminder goes out at half of the time", func(t *testing.T) {
 		s := newApprovalStack(t)
 		s.channel(t, "one", true)
 		run := s.run(t, approvalStep(600))

@@ -533,7 +533,7 @@ func TestTriggerPipeline_PIPE052_PIPE056_PIPE057_PIPE059(t *testing.T) {
 		)
 	})
 
-	t.Run("ListStepsByPipelineVersion error", func(t *testing.T) {
+	t.Run("PIPE-053 ListStepsByPipelineVersion error", func(t *testing.T) {
 		t.Parallel()
 		ms := &mockEngineStore{
 			getPipelineFn: func(_ context.Context, _ string) (*domain.Pipeline, error) {

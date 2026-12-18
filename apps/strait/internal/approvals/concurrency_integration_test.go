@@ -45,7 +45,7 @@ func settled(t *testing.T, a *approvals.Approval) string {
 func TestOneEndWins(t *testing.T) {
 	const rounds = 15
 
-	t.Run("APPR-014 24 people answer at once", func(t *testing.T) {
+	t.Run("APPR-027 APPR-014 24 people answer at once", func(t *testing.T) {
 		w := newWorld(t)
 		a := w.step(t, nil)
 		var won, lost atomic.Int32

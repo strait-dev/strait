@@ -49,7 +49,7 @@ func recordAndDie(path string) {
 func TestKilledProcessKeepsItsLines(t *testing.T) {
 	t.Parallel()
 
-	t.Run("SPECS-033 the lines written before a SIGKILL stay, and the next process goes on from them", func(t *testing.T) {
+	t.Run("TOOL-214 SPECS-033 the lines written before a SIGKILL stay, and the next process goes on from them", func(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), "run.jsonl")
 		cmd := exec.CommandContext(context.Background(), os.Args[0], "-test.run=^$")

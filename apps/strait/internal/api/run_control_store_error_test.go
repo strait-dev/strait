@@ -16,7 +16,7 @@ import (
 
 // A conflict tells the caller the run cannot make the move, so clients do not send it again. A database
 // that failed says nothing about the run (REST-515, and REST-516 for a restart and a pipeline run).
-func TestRunControls_DatabaseFailureIsNotAConflict(t *testing.T) {
+func TestRunControls_DatabaseFailureIsNotAConflict_REST515_REST516(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
