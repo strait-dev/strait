@@ -637,7 +637,7 @@ func (r *Redactor) shapes(s string) string {
 		return s
 	}
 	if slices.Contains(found, privateKeyShape) {
-		// The shape is only the first line of the key.
+		// A key can go on in what the shape does not take, such as a second part without a first line.
 		return r.hashText(s)
 	}
 	for _, shape := range secretShapes {

@@ -65,6 +65,44 @@ func TestSecretShapedValuesAreRemoved(t *testing.T) {
 	})
 }
 
+// The first line of a key is not the secret: what follows it is.
+func TestPrivateKeyIsRemovedWhole(t *testing.T) {
+	t.Parallel()
+
+	const begin, end, body = "-----BEGIN ", "-----END ", "MIIEvQIBADANBgkq"
+	for name, tc := range map[string]struct{ text, want string }{
+		"REC-016 a private key goes with its body and the text around it stays": {
+			"before " + begin + "RSA PRIVATE KEY-----\n" + body + "\n" + end + "RSA PRIVATE KEY----- after",
+			"before [redacted:private_key_block] after",
+		},
+		"REC-016 a private key that was cut short goes to the end of the text": {
+			"before " + begin + "PRIVATE KEY-----\n" + body, "before [redacted:private_key_block]",
+		},
+		"REC-016 a PGP private key goes with its body": {
+			begin + "PGP PRIVATE KEY BLOCK-----\n" + body + "\n" + end + "PGP PRIVATE KEY BLOCK-----",
+			"[redacted:private_key_block]",
+		},
+		"REC-016 two private keys in one text both go": {
+			begin + "PRIVATE KEY-----\n" + body + "\n" + end + "PRIVATE KEY----- and " +
+				begin + "EC PRIVATE KEY-----\n" + body + "\n" + end + "EC PRIVATE KEY-----",
+			"[redacted:private_key_block] and [redacted:private_key_block]",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			details, err := json.Marshal(map[string]string{"note": tc.text})
+			require.NoError(t, err)
+
+			data, err := store.PrepareRecordData("job.created", details, nil, nil)
+			require.NoError(t, err)
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(data.Stored, &got))
+			assert.Equal(t, tc.want, got["note"])
+			assert.NotContains(t, string(data.Stored), body)
+		})
+	}
+}
+
 func TestDeclaredHiddenFields(t *testing.T) {
 	t.Parallel()
 
