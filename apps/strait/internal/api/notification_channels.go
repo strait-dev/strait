@@ -237,14 +237,36 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 	if err != nil {
 		return nil, err
 	}
-	ch, err := s.notificationChannelStore().GetNotificationChannelScoped(ctx, scope, input.ChannelID)
+	req := input.Body
+	var ch *domain.NotificationChannel
+	// The write puts every setting back, so the channel is locked before it is read.
+	if err := s.inSavepoint(ctx, nil, func(ctx context.Context, _ store.DBTX) error {
+		if err := s.lockForEdit(ctx, projectID, store.EditedNotificationChannel, input.ChannelID); err != nil {
+			return err
+		}
+		ch, err = s.editNotificationChannel(ctx, scope, input.ChannelID, &req)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelUpdated, "notification_channel", ch.ID, map[string]any{
+		fieldName:          ch.Name,
+		"channel_type":     ch.ChannelType,
+		fieldChangedFields: changedChannelFields(&req),
+	})
+	return &UpdateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
+}
+
+func (s *Server) editNotificationChannel(
+	ctx context.Context, scope store.TenantScope, id string, req *UpdateNotificationChannelRequest,
+) (*domain.NotificationChannel, error) {
+	ch, err := s.notificationChannelStore().GetNotificationChannelScoped(ctx, scope, id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotificationChannelNotFound) {
 			return nil, huma.Error404NotFound("notification channel not found")
 		}
 		return nil, internalError("failed to get notification channel", err)
 	}
-	req := input.Body
 	setIfGiven(&ch.Name, req.Name)
 	setIfGiven(&ch.ChannelType, req.ChannelType)
 	setIfGiven(&ch.Config, req.Config)
@@ -260,12 +282,7 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 		}
 		return nil, internalError("failed to update notification channel", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelUpdated, "notification_channel", ch.ID, map[string]any{
-		fieldName:          ch.Name,
-		"channel_type":     ch.ChannelType,
-		fieldChangedFields: changedChannelFields(&req),
-	})
-	return &UpdateNotificationChannelOutput{Body: redactNotificationChannel(ch)}, nil
+	return ch, nil
 }
 
 func changedChannelFields(req *UpdateNotificationChannelRequest) []string {

@@ -161,6 +161,10 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - A signed event takes the replay claim of its signature in the transaction that stores it
   (`specs/event-signature`): a request that does not commit leaves no claim, and a delivery that overlaps
   another is told to send again. Do not take or release that claim on another connection.
+- A route that reads a row, changes the fields the request names and writes the row back goes through
+  `editRow` (`row_edit.go`, `specs/row-edit`): jobs, pipelines, draft publishes, environments and job groups. The
+  write refuses an old copy, and the edit runs once more from the locked row, so edits of different fields
+  both stand. A notification channel is locked before it is read. Emit audit events after `editRow`, not in it.
 - A bulk route keeps what each item locks until the request commits, so it locks in one order, and
   takes a lock that several items need before the first of them:
   - batch job create: the jobs, cron schedule and `max_jobs` limit locks by project, then the inserts
@@ -211,7 +215,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - `internal/crash/scope_test.go` drives every operation as the application role and fails on a
   statement without a scope (DB-025). Worker plane kills are in `grpcworker.go` and the crash
   matrix.
-- Specs: `db-admission`, `request-keys`, `event-signature`, `key-hint`, `project-state`, `revoke-barrier`, `ratelease`,
+- Specs: `db-admission`, `request-keys`, `event-signature`, `row-edit`, `key-hint`, `project-state`, `revoke-barrier`, `ratelease`,
   `connlease`, `workerliveness`, `auditgroup`, `triggers`, `admission`.
 
 ## Changing it

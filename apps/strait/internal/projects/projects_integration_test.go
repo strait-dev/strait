@@ -241,14 +241,14 @@ func TestDeleteProject(t *testing.T) {
 	t.Run("a deleted project takes no writes and resolves no values", func(t *testing.T) {
 		project, scope := f.createProject(t, "org-delete", "Gone")
 		environmentID := f.environmentID(t, project.ID, "production")
-		require.NoError(t, f.svc.UpdateEnvironment(ctx, scope, &domain.Environment{
-			ID: environmentID, Name: "Production", Slug: "production",
-			Variables: map[string]string{"ENDPOINT": "https://example.com"},
-		}))
+		production, err := f.svc.Environment(ctx, scope, environmentID)
+		require.NoError(t, err)
+		production.Variables = map[string]string{"ENDPOINT": "https://example.com"}
+		require.NoError(t, f.svc.UpdateEnvironment(ctx, scope, production))
 		require.NoError(t, f.svc.DeleteProject(ctx, scope))
 
 		require.ErrorIs(t, f.svc.RequireWritable(ctx, scope), projects.ErrProjectNotFound)
-		_, err := f.svc.Project(ctx, scope)
+		_, err = f.svc.Project(ctx, scope)
 		require.ErrorIs(t, err, projects.ErrProjectNotFound)
 		err = f.svc.CreateEnvironment(ctx, scope, &domain.Environment{Name: "late", Slug: "late"})
 		require.ErrorIs(t, err, projects.ErrProjectNotFound)

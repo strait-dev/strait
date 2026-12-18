@@ -204,6 +204,10 @@ created by Strait v1 is refused.
   shards follow the same rule. A total is always the sum of its shards. Lock order for a cost path: the seed
   lock, the run's cost lock, the reservation row, the counter rows (organization first), then run and hold
   rows.
+- **A write of every setting of a row compares the row with the copy it was made from** (`row_edit.go`,
+  `specs/row-edit`). `UpdateJob`, `UpdatePipeline`, `PublishPipeline`, `UpdateEnvironment` and `UpdateJobGroup` return
+  `ErrRowChanged` when `updated_at` or the version moved. So a statement that changes a setting of one of these rows
+  sets `updated_at`, and `LockForEdit` takes the project's tree or graph lock before the row.
 - **Claimed tables lock in key order.** Every statement that writes several rows of a claimed table locks them
   in id order too, or a claim and a writer can wait on each other. `claimedTableWriters` in
   `writer_lock_order_test.go` lists every such writer.

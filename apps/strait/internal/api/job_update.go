@@ -74,43 +74,56 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 		return nil, err
 	}
 
-	job, err := s.ownedJob(ctx, input.JobID)
-	if err != nil {
+	var job *domain.Job
+	if err := s.editRow(ctx, store.EditedJob, input.JobID, func(ctx context.Context) (string, error) {
+		var err error
+		if job, err = s.ownedJob(ctx, input.JobID); err != nil {
+			return "", err
+		}
+		return job.ProjectID, s.editJob(ctx, job, req)
+	}); err != nil {
 		return nil, err
 	}
 
+	s.invalidateWorkerJobCache(ctx, job.ID, job.CacheVersion)
+	s.enqueueJobMetadata(job)
+	s.emitAuditEvent(ctx, domain.AuditActionJobUpdated, fieldJob, job.ID, map[string]any{
+		fieldChanges: sanitizedJobUpdateAuditChanges(req),
+		fieldName:    job.Name,
+		fieldSlug:    job.Slug,
+	})
+	return &UpdateJobOutput{Body: redactedJob(job)}, nil
+}
+
+// editJob checks the request against job, applies it and writes the job.
+func (s *Server) editJob(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
 	if err := s.validateUpdateJobRequest(req, job); err != nil {
-		return nil, err
+		return err
 	}
 	if req.Cron != nil {
 		if err := s.checkProjectScheduleInterval(ctx, job.ProjectID, *req.Cron); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
 	if err := s.applyJobBasicUpdate(job, req); err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.applyJobEndpointUpdate(ctx, job, req); err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.applyJobExecutionUpdate(ctx, job, req); err != nil {
-		return nil, err
+		return err
 	}
 	if err := s.applyJobMetadataUpdate(job, req); err != nil {
-		return nil, err
+		return err
 	}
 	// The saved job is checked, not only the fields in the request: the chain
 	// receives what this job returns.
 	if err := s.finalizeUpdatedJobFields(ctx, job); err != nil {
-		return nil, err
+		return err
 	}
-
-	if err := s.persistUpdatedJob(ctx, job, req); err != nil {
-		return nil, err
-	}
-
-	return &UpdateJobOutput{Body: redactedJob(job)}, nil
+	return s.persistUpdatedJob(ctx, job)
 }
 
 func (s *Server) applyJobBasicUpdate(job *domain.Job, req UpdateJobRequest) error {
@@ -404,7 +417,7 @@ func (s *Server) validateUpdatedJobWindows(req UpdateJobRequest, current *domain
 	return nil
 }
 
-func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
+func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job) error {
 	job.UpdatedBy = actorFromContext(ctx)
 
 	scope, err := requestScopeIn(ctx, job.ProjectID)
@@ -412,8 +425,8 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 		return err
 	}
 	if err := s.jobStore().UpdateJob(ctx, scope, job); err != nil {
-		if errors.Is(err, store.ErrJobVersionConflict) {
-			return huma.Error409Conflict("job was modified concurrently -- retry with latest version")
+		if errors.Is(err, store.ErrRowChanged) {
+			return err
 		}
 		if errors.Is(err, store.ErrJobNotFound) {
 			return huma.Error404NotFound("job not found")
@@ -423,15 +436,5 @@ func (s *Server) persistUpdatedJob(ctx context.Context, job *domain.Job, req Upd
 		}
 		return internalError("failed to update job", err)
 	}
-	s.invalidateWorkerJobCache(ctx, job.ID, job.CacheVersion)
-
-	s.enqueueJobMetadata(job)
-
-	s.emitAuditEvent(ctx, domain.AuditActionJobUpdated, fieldJob, job.ID, map[string]any{
-		fieldChanges: sanitizedJobUpdateAuditChanges(req),
-		fieldName:    job.Name,
-		fieldSlug:    job.Slug,
-	})
-
 	return nil
 }

@@ -96,6 +96,7 @@ which function or statement each action stands for.
 | [undo](undo/README.md) | the undo run of a pipeline run: its start, its order, steps that never answered, a cancel and a retry |
 | [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts and limit locks, slug conflicts, deadlock victims, and jobs of one batch chained to each other |
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
+| [row-edit](row-edit/README.md) | edits that read a row, change a copy and write every setting back, beside other edits and direct changes of the row |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of pipeline runs and the run limit locks they hold until they commit |
 | [subscription-cap](subscription-cap/README.md) | concurrent subscribes to the event sources of a project against the `subscriptions_per_source` limit |
 | [auditedchange](auditedchange/README.md) | a pipeline approval and an automatic API key rotation against the audit event of each: a crash, an outage or a lost answer between the steps, and rotation passes that overlap |

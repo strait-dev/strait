@@ -43,13 +43,17 @@ func subPipelinesOf(steps []domain.PipelineStep) []string {
 	}))
 }
 
-// lockPipelineGraph makes the edits that add an edge between pipelines of the project take turns, until
+// lockPipelineGraphFor makes the edits that add an edge between pipelines of the project take turns, until
 // the transaction ends. Each then sees the edges of the one before it, so two of them cannot close a loop
 // together. An edit without a sub-pipeline adds no edge and does not wait.
-func (q *Queries) lockPipelineGraph(ctx context.Context, projectID string, steps []domain.PipelineStep) error {
+func (q *Queries) lockPipelineGraphFor(ctx context.Context, projectID string, steps []domain.PipelineStep) error {
 	if len(subPipelinesOf(steps)) == 0 {
 		return nil
 	}
+	return q.lockPipelineGraph(ctx, projectID)
+}
+
+func (q *Queries) lockPipelineGraph(ctx context.Context, projectID string) error {
 	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('pipeline-graph:' || $1::text, 0))`, projectID); err != nil {
 		return fmt.Errorf("lock pipeline graph: %w", err)
 	}

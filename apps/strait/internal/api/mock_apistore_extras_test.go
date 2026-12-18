@@ -790,3 +790,8 @@ func (mock *APIStoreMock) ClaimEventSignature(ctx context.Context, scope store.P
 	}
 	return nil
 }
+
+// LockForEdit locks nothing in a mock store, which has no rows. The lock is proved on Postgres.
+func (mock *APIStoreMock) LockForEdit(context.Context, store.ProjectScope, store.EditedRow, string) error {
+	return nil
+}
