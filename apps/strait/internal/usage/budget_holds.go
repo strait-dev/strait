@@ -140,8 +140,9 @@ func nextClaim(hold domain.CostHold, estimate runEstimate) domain.CostReservatio
 
 // ReleaseHeld queues every held run whose budgets have room again, because a limit was
 // raised, a budget removed, or a new period began. It also closes the holds of runs that
-// were moved by other means, and leaves such a run as it is even when it is paused again, and drops reservations that no longer count. Several nodes may
-// run it at once: a hold is released once. It returns how many runs it queued.
+// were moved by other means and leaves those runs as they are, even one that is paused again.
+// It drops reservations that no longer count. Several nodes may run it at once: a hold is
+// released once. It returns how many runs it queued.
 func (b *Budgets) ReleaseHeld(ctx context.Context) (int, error) {
 	if b == nil {
 		return 0, nil
