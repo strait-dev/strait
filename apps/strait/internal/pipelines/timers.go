@@ -325,7 +325,7 @@ func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *fired
 		return err
 	}
 	if len(fired.records) > 0 {
-		pending.appender, pending.audit = q, append(pending.audit, fired.records...)
+		in.effects.appender, in.effects.audit = q, append(in.effects.audit, fired.records...)
 	}
 	if err := d.announceQueued(ctx, q, bound, fired.queued); err != nil {
 		return err
