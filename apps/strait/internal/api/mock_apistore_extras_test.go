@@ -489,6 +489,35 @@ func (mock *APIStoreMock) ListChildRunsScoped(ctx context.Context, scope store.T
 	return mock.runsInEnvironment(ctx, scope, runs), err
 }
 
+// ReadDebugBundle serves the bundle of GetDebugBundleFunc, as the snapshot of a store would.
+func (mock *APIStoreMock) ReadDebugBundle(ctx context.Context, _ store.TenantScope, runID string, read func(*store.DebugBundleParts) error) error {
+	bundle, err := mock.GetDebugBundle(ctx, runID)
+	if err != nil {
+		return err
+	}
+	return read(&store.DebugBundleParts{
+		Head:              *bundle,
+		Attempts:          debugPartOf(bundle.Attempts),
+		Steps:             debugPartOf(bundle.Steps),
+		StepRuns:          debugPartOf(bundle.StepRuns),
+		StepDecisions:     debugPartOf(bundle.StepDecisions),
+		Events:            debugPartOf(bundle.Events),
+		Outputs:           debugPartOf(bundle.Outputs),
+		Checkpoints:       debugPartOf(bundle.Checkpoints),
+		ResourceSnapshots: debugPartOf(bundle.ResourceSnapshots),
+	})
+}
+
+func debugPartOf[T any](rows []T) store.DebugPart[T] {
+	return store.DebugPart[T]{Stored: len(rows), Rows: func(yield func(T, error) bool) {
+		for _, row := range rows {
+			if !yield(row, nil) {
+				return
+			}
+		}
+	}}
+}
+
 // hiddenRunOverrides is what ListHiddenRunIDs answers, per mock. Without one no run is hidden.
 var hiddenRunOverrides mockKeyed[func([]string) ([]string, error)]
 

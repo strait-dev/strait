@@ -278,6 +278,18 @@ func (s *Server) routes() chi.Router {
 		r.Get("/v1/runs/{runID}/result", s.handleReadRunResult)
 	})
 
+	// The debug bundle of a run, which is written as it is read. Outside /v1, whose transaction keeps the
+	// whole answer in memory.
+	r.Group(func(r chi.Router) {
+		r.Use(s.apiKeyOrSecretAuth)
+		r.Use(requireJSONAccept)
+		r.Use(s.projectContextMiddleware)
+		r.Use(s.projectRateLimit)
+		r.Use(s.usageHeaders)
+		r.Use(s.requirePermission(domain.ScopeRunsRead))
+		r.Get("/v1/runs/{runID}/debug-bundle", s.handleReadDebugBundle)
+	})
+
 	// Project activity stream (SSE, no timeout -- connections stay open).
 	r.Route("/v1/projects/{projectID}/activity/stream", func(r chi.Router) {
 		r.Use(s.sseTokenAuth)
@@ -436,7 +448,6 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/events", TypedHandler(s, http.StatusOK, s.handleListRunEvents))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/checkpoints", TypedHandler(s, http.StatusOK, s.handleListRunCheckpoints))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/outputs", TypedHandler(s, http.StatusOK, s.handleListRunOutputs))
-				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/debug-bundle", TypedHandler(s, http.StatusOK, s.handleGetDebugBundle))
 				r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/debug", TypedHandler(s, http.StatusOK, s.handleSetDebugMode))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/lineage", TypedHandler(s, http.StatusOK, s.handleListRunLineage))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/dependency-status", TypedHandler(s, http.StatusOK, s.handleGetRunDependencyStatus))

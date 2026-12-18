@@ -179,7 +179,7 @@ type RunStore interface {
 	RecordEndpointCircuitSuccess(ctx context.Context, endpointURL string) error
 	GetEndpointHealthScore(ctx context.Context, endpointURL string) (*domain.EndpointHealthScore, error)
 	UpsertEndpointHealthScore(ctx context.Context, score *domain.EndpointHealthScore) error
-	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
+	ReadDebugBundle(ctx context.Context, scope TenantScope, runID string, read func(*DebugBundleParts) error) error
 	UpdateRunDebugMode(ctx context.Context, scope TenantScope, runID string, debugMode bool) error
 	ListRunLineageScoped(ctx context.Context, scope TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	SumRunCostMicrousd(ctx context.Context, runID string) (int64, error)

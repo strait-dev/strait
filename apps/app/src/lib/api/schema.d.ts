@@ -343,7 +343,7 @@ export type paths = {
         put?: never;
         /**
          * Save a resource snapshot
-         * @description Saves a point-in-time snapshot of resource utilization.
+         * @description Reports the resource use of the run at one moment. It is stored only while the run is in debug mode, which stored in the answer says. Memory above 90% of its limit is an event of the run in any mode.
          */
         post: operations["sdk-resource-snapshot"];
         delete?: never;
@@ -363,7 +363,7 @@ export type paths = {
         put?: never;
         /**
          * Report resource utilization
-         * @description Reports CPU, memory, and other resource utilization during execution.
+         * @description Reports the CPU and memory use of the run. The sample is stored only while the run is in debug mode; the answer is the same either way.
          */
         post: operations["sdk-resources"];
         delete?: never;
@@ -4879,7 +4879,7 @@ export type paths = {
         put?: never;
         /**
          * Set debug mode
-         * @description Enables or disables debug mode for a run, increasing log verbosity.
+         * @description Turns debug mode of a run on or off. A run in debug mode also stores the resource samples its code reports and an event for the start of each attempt. A run that has ended can be changed too: its debug bundle then says that capture started late.
          */
         post: operations["set-debug-mode"];
         delete?: never;
@@ -4897,7 +4897,7 @@ export type paths = {
         };
         /**
          * Get debug bundle
-         * @description Returns a comprehensive debug bundle with all run data for troubleshooting. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.
+         * @description Returns what is stored of a job, workflow or pipeline run, read in one moment and in time order. A part that does not hold everything is named in truncated. The bundle of a pipeline run also needs pipelines:read. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.
          */
         get: operations["get-debug-bundle"];
         put?: never;
@@ -7325,11 +7325,39 @@ export type components = {
              * @example http://localhost:8080/schemas/DebugBundle.json
              */
             readonly $schema?: string;
+            /** @description The attempts of the run, at most the newest 1,000. */
+            attempts: components["schemas"]["RunAttempt"][] | null;
+            /** @description At most the newest 1,000. */
             checkpoints: components["schemas"]["RunCheckpoint"][] | null;
+            /** @description The timeline of the run. It stops at 10,000 events, after which only the move that ended the run is kept. */
             events: components["schemas"]["RunEvent"][] | null;
+            /** @description True for a run that has not ended: the bundle is what is stored so far. */
+            in_progress: boolean;
+            /** @enum {string} */
+            kind: "job" | "workflow" | "pipeline" | "agent" | "external";
+            /** @description What a reader has to know to read the bundle right. */
+            notes: components["schemas"]["DebugNote"][] | null;
+            /** @description At most the newest 10,000. */
             outputs: components["schemas"]["RunOutput"][] | null;
+            /** @description The run of a pipeline. Absent for every other run. */
+            pipeline_run?: components["schemas"]["PipelineRun"];
+            /**
+             * Format: date-time
+             * @description When the bundle was read. Every part is as it was at this moment.
+             */
+            read_at: string;
+            /** @description The samples stored while debug mode was on, at most the newest 1,000. */
             resource_snapshots: components["schemas"]["RunResourceSnapshot"][] | null;
-            run: components["schemas"]["JobRun"];
+            /** @description The run. Absent for a run of a pipeline. */
+            run?: components["schemas"]["JobRun"];
+            /** @description What Strait decided about the steps of a pipeline run, at most the newest 10,000. */
+            step_decisions: components["schemas"]["PipelineStepDecision"][] | null;
+            /** @description The step runs of a pipeline run, at most the newest 10,000. */
+            step_runs: components["schemas"]["PipelineStepRun"][] | null;
+            /** @description The step journal of a workflow run, at most the newest 10,000 steps. */
+            steps: components["schemas"]["WorkflowJournalStep"][] | null;
+            /** @description The parts that do not hold everything. Empty when the bundle is whole. */
+            truncated: components["schemas"]["DebugTruncation"][] | null;
         };
         DebugDecision: {
             /** Format: date-time */
@@ -7338,6 +7366,13 @@ export type components = {
             details?: unknown;
             explanation?: string;
             type: string;
+        };
+        DebugNote: {
+            /** Format: date-time */
+            at?: string;
+            /** @enum {string} */
+            code: "capture_started_late";
+            message: string;
         };
         DebugStep: {
             /** Format: int64 */
@@ -7361,6 +7396,17 @@ export type components = {
             step_ref: string;
             step_run_id: string;
             step_type: string;
+        };
+        DebugTruncation: {
+            /**
+             * Format: int64
+             * @description How many rows are missing.
+             */
+            left_out: number;
+            /** @enum {string} */
+            part: "attempts" | "steps" | "step_runs" | "step_decisions" | "events" | "outputs" | "checkpoints" | "resource_snapshots";
+            /** @enum {string} */
+            reason: "limit" | "timeline_full" | "size";
         };
         DebugView: {
             /**
@@ -8654,6 +8700,18 @@ export type components = {
             /** Format: int64 */
             timeout_secs_override?: number;
         };
+        PipelineStepDecision: {
+            /** Format: date-time */
+            created_at: string;
+            decision: string;
+            decision_type: string;
+            details?: unknown;
+            explanation: string;
+            id: string;
+            pipeline_run_id: string;
+            step_ref: string;
+            step_run_id: string;
+        };
         PipelineStepRequest: {
             approval_approvers?: string[] | null;
             /** Format: int64 */
@@ -9140,6 +9198,24 @@ export type components = {
             new_secret: string;
             subscription_id: string;
         };
+        RunAttempt: {
+            /** Format: int64 */
+            attempt: number;
+            /** Format: int64 */
+            duration_ms?: number;
+            error?: string;
+            /** Format: date-time */
+            finished_at?: string;
+            /** Format: int64 */
+            http_status?: number;
+            /** @description What the attempt answered after it had already ended. */
+            late_result?: unknown;
+            /** @enum {string} */
+            outcome?: "succeeded" | "failed" | "timed_out" | "canceled";
+            /** Format: date-time */
+            started_at: string;
+            worker_id?: string;
+        };
         RunCheckpoint: {
             /**
              * Format: uri
@@ -9284,12 +9360,6 @@ export type components = {
             value: unknown;
         };
         RunResourceSnapshot: {
-            /**
-             * Format: uri
-             * @description A URL to the JSON Schema for this object.
-             * @example http://localhost:8080/schemas/RunResourceSnapshot.json
-             */
-            readonly $schema?: string;
             /** Format: double */
             cpu_percent: number;
             /** Format: date-time */
@@ -9481,6 +9551,30 @@ export type components = {
             network_rx_bytes: number;
             /** Format: int64 */
             network_tx_bytes: number;
+        };
+        SDKResourceSnapshotResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SDKResourceSnapshotResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: double */
+            cpu_percent: number;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            /** Format: double */
+            memory_limit_mb: number;
+            /** Format: double */
+            memory_mb: number;
+            /** Format: int64 */
+            network_rx_bytes: number;
+            /** Format: int64 */
+            network_tx_bytes: number;
+            run_id: string;
+            /** @description Whether the sample was stored, which is while debug mode of the run is on. A sample that was not stored has an empty id. */
+            stored: boolean;
         };
         SDKResourcesRequest: {
             /**
@@ -10600,6 +10694,30 @@ export type components = {
             /** Format: date-time */
             received_at?: string;
             status: string;
+        };
+        WorkflowJournalStep: {
+            /** Format: int64 */
+            attempt: number;
+            branch?: string;
+            child_run_id?: string;
+            /** Format: int64 */
+            counter: number;
+            decided_by?: string;
+            error?: components["schemas"]["DeclaredError"];
+            kind: string;
+            name: string;
+            /** Format: date-time */
+            next_try_at?: string;
+            result?: unknown;
+            result_ref?: components["schemas"]["ValueRef"];
+            /** Format: date-time */
+            saved_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** @enum {string} */
+            state: "running" | "waiting" | "completed" | "failed";
+            step_key: string;
+            timed_out?: boolean;
         };
         WorkflowReplayBody: {
             /**
@@ -12017,7 +12135,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RunResourceSnapshot"];
+                    "application/json": components["schemas"]["SDKResourceSnapshotResponse"];
                 };
             };
             /** @description Bad Request */
@@ -33017,6 +33135,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

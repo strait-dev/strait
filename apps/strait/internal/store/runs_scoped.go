@@ -191,14 +191,3 @@ func (q *Queries) BulkCancelRunsScoped(ctx context.Context, scope TenantScope, i
 	}
 	return q.BulkCancelRuns(ctx, ids, finishedAt, reason)
 }
-
-// GetDebugBundleScoped is GetDebugBundle for a run of the scope.
-func (q *Queries) GetDebugBundleScoped(ctx context.Context, scope TenantScope, id string) (*domain.DebugBundle, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDebugBundleScoped")
-	defer span.End()
-
-	if err := q.requireRunsInScope(ctx, scope, id); err != nil {
-		return nil, fmt.Errorf("get debug bundle: %w", err)
-	}
-	return q.GetDebugBundle(ctx, id)
-}

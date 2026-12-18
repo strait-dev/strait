@@ -100,6 +100,10 @@ created by Strait v1 is refused.
   or workflow run, `runs.trace_context` for a pipeline run. `trace_context.go` is the one writer and reader of that
   form. The statements that write `event_outbox` fill `trace_context` from the row of the run in the same statement,
   so no event costs a read, and the claims of webhook and notification deliveries return it.
+- **A debug bundle is one read-only snapshot.** `ReadDebugBundle` holds one transaction while its callback walks the
+  parts, and gives the rows as they arrive. It checks a hidden dead letter and the environment itself, except that
+  of a pipeline run, which the API checks. `runs.debug_since` is when debug mode was last turned on for a run.
+- **Debug mode gates resource samples.** The SDK routes ask `IsActiveRunInDebugMode` before they store one.
 - `Cooldown` coalesces writes that repeat on every request into one per id, value and window, in
   one process: an API key's `last_used_at` here, and the known actor the API writes. `Claim` before
   the write and `Forget` when it fails.

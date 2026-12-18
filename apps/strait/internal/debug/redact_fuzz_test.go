@@ -160,10 +160,37 @@ func (g *generator) bundle() *domain.DebugBundle {
 	for i := range b.Outputs {
 		b.Outputs[i] = domain.RunOutput{ID: domain.NewIDString(), RunID: b.Run.ID, OutputKey: g.text(), Schema: g.raw(), Value: g.raw(), CreatedAt: at}
 	}
+	g.addSteps(b, at)
 	for i := range b.ResourceSnapshots {
 		b.ResourceSnapshots[i] = domain.RunResourceSnapshot{ID: domain.NewIDString(), RunID: b.Run.ID, MemoryMB: float64(i), CreatedAt: at}
 	}
 	return b
+}
+
+// addSteps fills the parts that only some kinds of run have.
+func (g *generator) addSteps(b *domain.DebugBundle, at time.Time) {
+	b.PipelineRun = &domain.PipelineRun{
+		ID: domain.NewIDString(), PipelineID: domain.NewIDString(), ProjectID: b.Run.ProjectID, Status: domain.WfStatusFailed,
+		TriggeredBy: g.text(), Payload: g.raw(), Error: g.text(), Tags: map[string]string{g.text(): g.text()}, CreatedAt: at,
+	}
+	for i := range g.rng.IntN(5) {
+		b.Attempts = append(b.Attempts, domain.RunAttempt{
+			Attempt: i + 1, Outcome: "failed", WorkerID: g.text(), Error: g.text(), LateResult: g.raw(), StartedAt: at,
+		})
+		b.Steps = append(b.Steps, domain.WorkflowJournalStep{
+			StepKey: domain.NewIDString(), Name: g.text(), Counter: i, Branch: g.text(), Kind: "run", State: "failed", DecidedBy: g.text(),
+			Result: g.raw(), ResultRef: &domain.ValueRef{Key: g.text(), Size: 1, SHA256: g.chars(hexa, 64)},
+			Error: &domain.DeclaredError{Type: g.text(), Message: g.text(), Data: g.raw()}, SavedAt: at,
+		})
+		b.StepRuns = append(b.StepRuns, domain.PipelineStepRun{
+			ID: domain.NewIDString(), PipelineRunID: b.Run.ID, StepRef: g.text(), Status: domain.StepFailed,
+			Output: g.raw(), Error: g.text(), CreatedAt: at,
+		})
+		b.StepDecisions = append(b.StepDecisions, domain.PipelineStepDecision{
+			ID: domain.NewIDString(), PipelineRunID: b.Run.ID, StepRef: g.text(), DecisionType: g.text(), Decision: g.text(),
+			Explanation: g.text(), Details: g.raw(), CreatedAt: at,
+		})
+	}
 }
 
 func (g *generator) policies() map[string]debug.Policy {
@@ -273,6 +300,19 @@ func FuzzRedactKeepsCountsAndOrder_DBG028(f *testing.F) {
 			require.Len(t, redacted.Outputs, len(bundle.Outputs), name)
 			for i, output := range bundle.Outputs {
 				assert.Equal(t, output.ID, redacted.Outputs[i].ID, name)
+			}
+			require.Len(t, redacted.Attempts, len(bundle.Attempts), name)
+			require.Len(t, redacted.Steps, len(bundle.Steps), name)
+			require.Len(t, redacted.StepRuns, len(bundle.StepRuns), name)
+			require.Len(t, redacted.StepDecisions, len(bundle.StepDecisions), name)
+			for i := range bundle.Steps {
+				assert.Equal(t, bundle.Attempts[i].Attempt, redacted.Attempts[i].Attempt, name)
+				assert.Equal(t, bundle.Attempts[i].Outcome, redacted.Attempts[i].Outcome, name)
+				assert.Equal(t, bundle.Steps[i].Counter, redacted.Steps[i].Counter, name)
+				assert.Equal(t, bundle.Steps[i].State, redacted.Steps[i].State, name)
+				assert.Equal(t, bundle.StepRuns[i].ID, redacted.StepRuns[i].ID, name)
+				assert.Equal(t, bundle.StepRuns[i].Status, redacted.StepRuns[i].Status, name)
+				assert.Equal(t, bundle.StepDecisions[i].ID, redacted.StepDecisions[i].ID, name)
 			}
 			assert.Equal(t, bundle.ResourceSnapshots, redacted.ResourceSnapshots, name)
 		}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,10 +149,11 @@ func TestDebugBundleRedaction(t *testing.T) {
 		assert.Contains(t, rec.Body.String(), `"hidden_fields":[]`)
 	})
 
+	readAt := regexp.MustCompile(`"read_at":"[^"]*",`)
 	t.Run("DBG-029 no query option changes the answer", func(t *testing.T) {
 		for _, query := range []string{"?redact=false", "?raw=true&unredacted=1", "?include_secrets=true", "?reader=project&values_allowed=true"} {
 			got, _ := read(t, query)
-			assert.JSONEq(t, body, got, query)
+			assert.JSONEq(t, readAt.ReplaceAllString(body, ""), readAt.ReplaceAllString(got, ""), query)
 		}
 	})
 	t.Run("DBG-029 a bundle whose secrets cannot be looked for is refused", func(t *testing.T) {

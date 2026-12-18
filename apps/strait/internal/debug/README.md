@@ -2,13 +2,16 @@
 
 Two things for finding out what went wrong: the redaction of debug bundles, and the diagnostic HTTP
 routes of a running server (a statsviz page for live runtime charts and the standard `pprof`
-handlers). The store reads the parts of a bundle (`GetDebugBundle`) and the API handler
-`handleGetDebugBundle` serves them; everything it serves goes through `Redact`.
+handlers). The store reads the parts of a bundle (`ReadDebugBundle`), `WriteBundle` redacts and writes
+them, and the API handler `handleReadDebugBundle` serves the result.
 
 ## Interface
 
 - `Redact(r, part)`: a copy of any part of a debug bundle that the reader may see. It keeps counts and
   order and does not change the part.
+- `WriteBundle(out, parts, r)`: writes a run's bundle as one `domain.DebugBundle` in JSON, with one row
+  in memory at a time. After an error the text is not a whole JSON document. `MaxBundleSize` bounds the
+  rows; what is past it is left out and named in `truncated`.
 - `NewRedactor(Policy)`: the redactor of one reader and one project. `Policy` takes the reader
   (`ReaderSupport`, `ReaderProject`), `ValuesAllowed`, the project's hash key, its hidden fields and its
   opened sealed values, which `GetProjectRedaction` of the store returns.
@@ -42,7 +45,7 @@ Redaction goes by Go type, so a part added later is covered before anyone writes
 | In the part | What the reader gets |
 |---|---|
 | A secret format, a sealed value, the user, query values and fragment of a URL, a header value | A hash, always |
-| The error of a run and the message of a declared error | The kind of failure and a hash of the text |
+| The error of a run, an attempt or a step, and the message of a declared error | The kind of failure and a hash of the text |
 | JSON values, string maps (but not tags) and event messages | For the project, and for support with `ValuesAllowed`: the value, with its hidden fields as hashes. For support: a hash |
 | The key of a large value | Support without `ValuesAllowed` gets a hash, because the key leads to the raw value |
 | Any other string | The text, without what the first row names |
@@ -64,6 +67,9 @@ The diagnostic routes:
 - No policy turns redaction off, and the zero `Policy` is the strictest one. Do not add a parameter
   that a request can set.
 - Give every part of a bundle to `Redact`, also one that looks harmless.
+- The parts of a `DebugBundleParts` are queries of one open transaction. Walk them in turn, and do
+  nothing slow in between: the API writes to a file and sends that after the transaction has ended.
+- The small parts are written first, so that a bundle that reaches its size still has them.
 - A sealed value shorter than 8 bytes is hidden only where it is a whole value, and one shorter than 4
   bytes is not looked for: "1" is in every text. A value that was changed since the run is not known
   any more; its format or its place can still hide it.
@@ -74,13 +80,16 @@ The diagnostic routes:
 ## Testing
 
 `redact_fuzz_test.go` builds runs with secrets in every string and checks that none comes out and that
-counts and order stay. `internal/api/debug_bundle_integration_test.go` reads a bundle over the API.
+counts and order stay. `bundle_test.go` covers errors and the size in `WriteBundle`.
+`internal/api/debug_bundle_integration_test.go` and the two files next to it read bundles over the API
+and measure the memory of a full one.
 Unit tests build the routes with a fake statsviz constructor and check the failure path.
 `internal/api` tests check the gate and the secret.
 
 ## Changing it
 
-A new part needs a rule in `copyOfStruct` only when its type does not say what a field means, such as
+A new part is a field of `domain.DebugBundle` and of `store.DebugBundleParts`, and a `writePart` call. It
+needs a rule in `copyOfStruct` only when its type does not say what a field means, such as
 an error text in a plain string. Add the type to the generator of the property tests.
 A new diagnostic route goes through the same gate in `internal/api`, and a new setting through
 `internal/config`, `.env.example` and the environment variable page.

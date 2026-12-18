@@ -582,65 +582,6 @@ func (q *Queries) ListQueueDepthByJob(ctx context.Context) ([]QueueJobDepth, err
 	return results, rows.Err()
 }
 
-// runDetailRows bounds the events and outputs read with one run.
-const runDetailRows = 10000
-
-// GetDebugBundle returns a run with its timeline, checkpoints, outputs and resource samples.
-func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDebugBundle")
-	defer span.End()
-
-	// Refuse to materialize a debug bundle for runs that the DLQ
-	// age-out / explicit mask flow has hidden. Masked rows carry rich
-	// PII (raw payloads, prompts, tool outputs) that operators have
-	// already chosen to take out of circulation; surfacing them via
-	// the debug endpoint would defeat that decision. UnmaskDLQRun is
-	// the supported path back to visibility.
-	var visibleUntil *time.Time
-	if err := q.db.QueryRow(ctx, `SELECT visible_until FROM runs WHERE id = $1 AND kind <> 'pipeline'`, runID).Scan(&visibleUntil); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrRunNotFound
-		}
-		return nil, fmt.Errorf("get debug bundle visibility: %w", err)
-	}
-	if visibleUntil != nil && !visibleUntil.After(time.Now()) {
-		return nil, ErrRunNotFound
-	}
-
-	run, err := q.GetRun(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-
-	events, err := q.ListEvents(ctx, runID, runDetailRows, nil)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle events: %w", err)
-	}
-
-	checkpoints, err := q.ListRunCheckpoints(ctx, runID, 1000, nil)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle checkpoints: %w", err)
-	}
-
-	outputs, err := q.ListRunOutputs(ctx, runID, runDetailRows, nil)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle outputs: %w", err)
-	}
-
-	resourceSnapshots, err := q.ListRunResourceSnapshots(ctx, runID, nil, nil, 1000)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle resource snapshots: %w", err)
-	}
-
-	return &domain.DebugBundle{
-		Run:               run,
-		Events:            events,
-		Checkpoints:       checkpoints,
-		Outputs:           outputs,
-		ResourceSnapshots: resourceSnapshots,
-	}, nil
-}
-
 // ListRunLineageScoped lists the continuation chain the run belongs to as summaries, root first, without the
 // hidden runs.
 // It lists only the runs of the chain that are in the scope.

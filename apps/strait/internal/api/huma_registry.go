@@ -575,15 +575,15 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListRunOutputs)
 
-	RegisterTypedOp(api, OpMeta{
+	RegisterTypedOp[GetDebugBundleInput, GetDebugBundleOutput](api, OpMeta{
 		ID: "get-debug-bundle", Method: http.MethodGet, Path: "/v1/runs/{runID}/debug-bundle",
-		Summary: "Get debug bundle", Description: "Returns a comprehensive debug bundle with all run data for troubleshooting. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.",
-		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
-	}, s.handleGetDebugBundle)
+		Summary: "Get debug bundle", Description: "Returns what is stored of a job, workflow or pipeline run, read in one moment and in time order. A part that does not hold everything is named in truncated. The bundle of a pipeline run also needs pipelines:read. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.",
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, nil)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "set-debug-mode", Method: http.MethodPost, Path: "/v1/runs/{runID}/debug",
-		Summary: "Set debug mode", Description: "Enables or disables debug mode for a run, increasing log verbosity.",
+		Summary: "Set debug mode", Description: "Turns debug mode of a run on or off. A run in debug mode also stores the resource samples its code reports and an event for the start of each attempt. A run that has ended can be changed too: its debug bundle then says that capture started late.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleSetDebugMode)
 
@@ -2073,13 +2073,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-resources", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/resources",
-		Summary: "Report resource utilization", Description: "Reports CPU, memory, and other resource utilization during execution.",
+		Summary: "Report resource utilization", Description: "Reports the CPU and memory use of the run. The sample is stored only while the run is in debug mode; the answer is the same either way.",
 		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKResources)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "sdk-resource-snapshot", Method: http.MethodPost, Path: "/sdk/v1/runs/{runID}/resource-snapshot",
-		Summary: "Save a resource snapshot", Description: "Saves a point-in-time snapshot of resource utilization.",
+		Summary: "Save a resource snapshot", Description: "Reports the resource use of the run at one moment. It is stored only while the run is in debug mode, which stored in the answer says. Memory above 90% of its limit is an event of the run in any mode.",
 		Tags: []string{tagSDK}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleSDKResourceSnapshot)
 

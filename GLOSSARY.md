@@ -429,7 +429,7 @@ _In code today_: `crypto.KeyScope`, `projects.Scope`. API key scopes are a diffe
 
 **Debug bundle**:
 Everything Strait stored about one run, in one answer, for finding out what went wrong. All of it
-goes through redaction.
+is read at one moment and goes through redaction, and it names the parts that do not hold everything.
 _Avoid_: Bundle (alone, which is a project's configuration), dump
 
 **Hidden field**:

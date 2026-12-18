@@ -17,7 +17,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"strait/internal/debug"
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -706,65 +705,6 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 	}
 
 	return &ListChildRunsOutput{Body: runListPage(children, limit)}, nil
-}
-
-// GetDebugBundleInput is the typed input for getting a debug bundle.
-type GetDebugBundleInput struct {
-	RunID string `path:"runID"`
-}
-
-// GetDebugBundleOutput is the typed output for getting a debug bundle.
-type GetDebugBundleOutput struct {
-	Body *domain.DebugBundle
-}
-
-func (s *Server) handleGetDebugBundle(ctx context.Context, input *GetDebugBundleInput) (*GetDebugBundleOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
-		return nil, err
-	}
-
-	bundle, err := s.runStore().GetDebugBundle(ctx, input.RunID)
-	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) {
-			return nil, huma.Error404NotFound("run not found")
-		}
-		return nil, internalError("failed to get debug bundle", err)
-	}
-	if bundle, err = s.redactDebugBundle(ctx, bundle); err != nil {
-		return nil, err
-	}
-
-	return &GetDebugBundleOutput{Body: bundle}, nil
-}
-
-// redactDebugBundle hides what a debug bundle may not show. A bundle that cannot be redacted, as
-// when the key store does not open the project's secrets, is refused.
-func (s *Server) redactDebugBundle(ctx context.Context, bundle *domain.DebugBundle) (*domain.DebugBundle, error) {
-	if bundle == nil || bundle.Run == nil {
-		return bundle, nil
-	}
-	scope, err := requestProjectScope(bundle.Run.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	redaction, err := s.runStore().GetProjectRedaction(ctx, scope)
-	if err != nil {
-		return nil, internalError("failed to redact debug bundle", err)
-	}
-	redactor, err := debug.NewRedactor(debug.Policy{
-		Reader:       debug.ReaderProject,
-		Key:          redaction.Key,
-		HiddenFields: redaction.HiddenFields,
-		Sealed:       redaction.Sealed,
-	})
-	if err != nil {
-		return nil, internalError("failed to redact debug bundle", err)
-	}
-	redacted, err := debug.Redact(redactor, bundle)
-	if err != nil {
-		return nil, internalError("failed to redact debug bundle", err)
-	}
-	return redacted, nil
 }
 
 // SetDebugModeRequest is the request body for setting debug mode.

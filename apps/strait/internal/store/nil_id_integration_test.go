@@ -43,7 +43,7 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		{"GetBatchOperation", store.ErrBatchOperationNotFound, func() (any, error) { return q.GetBatchOperation(ctx, p, nilID) }},
 		{"GetConnection", store.ErrConnectionNotFound, func() (any, error) { return q.GetConnection(ctx, p, nilID) }},
 		{"GetCostHold", store.ErrCostHoldNotFound, func() (any, error) { return q.GetCostHold(ctx, p, nilID) }},
-		{"GetDebugBundle", store.ErrRunNotFound, func() (any, error) { return q.GetDebugBundle(ctx, nilID) }},
+		{"ReadDebugBundle", store.ErrRunNotFound, func() (any, error) { return readDebugBundle(ctx, q, p, nilID) }},
 		{"GetDeploymentVersionScoped", store.ErrDeploymentVersionNotFound, func() (any, error) { return q.GetDeploymentVersionScoped(ctx, p, nilID) }},
 		{"GetEnvironment", store.ErrEnvironmentNotFound, func() (any, error) { return q.GetEnvironment(ctx, p, nilID) }},
 		{"GetEventSourceScoped", store.ErrEventSourceNotFound, func() (any, error) { return q.GetEventSourceScoped(ctx, p, nilID) }},

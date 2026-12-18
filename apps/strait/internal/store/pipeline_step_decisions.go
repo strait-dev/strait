@@ -90,7 +90,7 @@ func (q *Queries) ListPipelineStepDecisions(ctx context.Context, pipelineRunID, 
 	}
 
 	query := `
-		SELECT id, pipeline_run_id, step_run_id, step_ref, decision_type, decision, explanation, details, created_at
+		SELECT ` + stepDecisionColumns + `
 		FROM pipeline_step_decisions
 		WHERE pipeline_run_id = $1`
 	args := sqlArgs{pipelineRunID}
@@ -112,18 +112,28 @@ func (q *Queries) ListPipelineStepDecisions(ctx context.Context, pipelineRunID, 
 
 	out := make([]domain.PipelineStepDecision, 0, limit)
 	for rows.Next() {
-		var d domain.PipelineStepDecision
-		var details []byte
-		if scanErr := rows.Scan(&d.ID, &d.PipelineRunID, &d.StepRunID, &d.StepRef, &d.DecisionType, &d.Decision, &d.Explanation, &details, &d.CreatedAt); scanErr != nil {
+		d, scanErr := scanStepDecision(rows)
+		if scanErr != nil {
 			return nil, fmt.Errorf("list pipeline step decisions scan: %w", scanErr)
 		}
-		if details != nil {
-			d.Details = json.RawMessage(details)
-		}
-		out = append(out, d)
+		out = append(out, *d)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list pipeline step decisions rows: %w", err)
 	}
 	return out, nil
+}
+
+const stepDecisionColumns = "id, pipeline_run_id, step_run_id, step_ref, decision_type, decision, explanation, details, created_at"
+
+func scanStepDecision(row scanTarget) (*domain.PipelineStepDecision, error) {
+	var d domain.PipelineStepDecision
+	var details []byte
+	if err := row.Scan(&d.ID, &d.PipelineRunID, &d.StepRunID, &d.StepRef, &d.DecisionType, &d.Decision, &d.Explanation, &details, &d.CreatedAt); err != nil {
+		return nil, err
+	}
+	if details != nil {
+		d.Details = json.RawMessage(details)
+	}
+	return &d, nil
 }

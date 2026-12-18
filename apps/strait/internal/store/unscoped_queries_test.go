@@ -48,7 +48,7 @@ var unscopedReads = map[string][]string{
 		"CountActiveRunsForJob", "CountActivePipelineRunsByVersion", "CountBatchBufferItems",
 		"CountNonTerminalStepRuns", "CountRunIterations",
 		"CountRunningPipelineRuns", "CountRunsForJobSince",
-		"GetDebugBundle", "GetEventTriggerByEventKey",
+		"GetEventTriggerByEventKey",
 		"GetEventTriggerByJobRunID", "GetEventTriggerByStepRunID", "GetJobAtVersion",
 		"GetJobCostEstimate", "GetJobDependencyListVersion",
 		"GetJobHealthStats", "GetJobHealthStatsForWindows", "GetJobSLO",

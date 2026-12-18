@@ -3480,7 +3480,18 @@
             "readOnly": true,
             "type": "string"
           },
+          "attempts": {
+            "description": "The attempts of the run, at most the newest 1,000.",
+            "items": {
+              "$ref": "#/components/schemas/RunAttempt"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "checkpoints": {
+            "description": "At most the newest 1,000.",
             "items": {
               "$ref": "#/components/schemas/RunCheckpoint"
             },
@@ -3490,6 +3501,7 @@
             ]
           },
           "events": {
+            "description": "The timeline of the run. It stops at 10,000 events, after which only the move that ended the run is kept.",
             "items": {
               "$ref": "#/components/schemas/RunEvent"
             },
@@ -3498,7 +3510,32 @@
               "null"
             ]
           },
+          "in_progress": {
+            "description": "True for a run that has not ended: the bundle is what is stored so far.",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "job",
+              "workflow",
+              "pipeline",
+              "agent",
+              "external"
+            ],
+            "type": "string"
+          },
+          "notes": {
+            "description": "What a reader has to know to read the bundle right.",
+            "items": {
+              "$ref": "#/components/schemas/DebugNote"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "outputs": {
+            "description": "At most the newest 10,000.",
             "items": {
               "$ref": "#/components/schemas/RunOutput"
             },
@@ -3507,7 +3544,17 @@
               "null"
             ]
           },
+          "pipeline_run": {
+            "$ref": "#/components/schemas/PipelineRun",
+            "description": "The run of a pipeline. Absent for every other run."
+          },
+          "read_at": {
+            "description": "When the bundle was read. Every part is as it was at this moment.",
+            "format": "date-time",
+            "type": "string"
+          },
           "resource_snapshots": {
+            "description": "The samples stored while debug mode was on, at most the newest 1,000.",
             "items": {
               "$ref": "#/components/schemas/RunResourceSnapshot"
             },
@@ -3517,15 +3564,64 @@
             ]
           },
           "run": {
-            "$ref": "#/components/schemas/JobRun"
+            "$ref": "#/components/schemas/JobRun",
+            "description": "The run. Absent for a run of a pipeline."
+          },
+          "step_decisions": {
+            "description": "What Strait decided about the steps of a pipeline run, at most the newest 10,000.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineStepDecision"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "step_runs": {
+            "description": "The step runs of a pipeline run, at most the newest 10,000.",
+            "items": {
+              "$ref": "#/components/schemas/PipelineStepRun"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "steps": {
+            "description": "The step journal of a workflow run, at most the newest 10,000 steps.",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowJournalStep"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "truncated": {
+            "description": "The parts that do not hold everything. Empty when the bundle is whole.",
+            "items": {
+              "$ref": "#/components/schemas/DebugTruncation"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
-          "run",
+          "read_at",
+          "kind",
+          "in_progress",
+          "attempts",
+          "steps",
+          "step_runs",
+          "step_decisions",
           "events",
-          "checkpoints",
           "outputs",
-          "resource_snapshots"
+          "checkpoints",
+          "resource_snapshots",
+          "truncated",
+          "notes"
         ],
         "type": "object"
       },
@@ -3551,6 +3647,29 @@
           "type",
           "decision",
           "at"
+        ],
+        "type": "object"
+      },
+      "DebugNote": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "code": {
+            "enum": [
+              "capture_started_late"
+            ],
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
         ],
         "type": "object"
       },
@@ -3626,6 +3745,43 @@
           "status",
           "duration_ms",
           "attempt"
+        ],
+        "type": "object"
+      },
+      "DebugTruncation": {
+        "additionalProperties": false,
+        "properties": {
+          "left_out": {
+            "description": "How many rows are missing.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "part": {
+            "enum": [
+              "attempts",
+              "steps",
+              "step_runs",
+              "step_decisions",
+              "events",
+              "outputs",
+              "checkpoints",
+              "resource_snapshots"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "limit",
+              "timeline_full",
+              "size"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "left_out",
+          "reason"
         ],
         "type": "object"
       },
@@ -7120,6 +7276,48 @@
         ],
         "type": "object"
       },
+      "PipelineStepDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "decision_type": {
+            "type": "string"
+          },
+          "details": {},
+          "explanation": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "pipeline_run_id": {
+            "type": "string"
+          },
+          "step_ref": {
+            "type": "string"
+          },
+          "step_run_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "pipeline_run_id",
+          "step_run_id",
+          "step_ref",
+          "decision_type",
+          "decision",
+          "explanation",
+          "created_at"
+        ],
+        "type": "object"
+      },
       "PipelineStepRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8335,6 +8533,54 @@
         ],
         "type": "object"
       },
+      "RunAttempt": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "http_status": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "late_result": {
+            "description": "What the attempt answered after it had already ended."
+          },
+          "outcome": {
+            "enum": [
+              "succeeded",
+              "failed",
+              "timed_out",
+              "canceled"
+            ],
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "worker_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "attempt",
+          "started_at"
+        ],
+        "type": "object"
+      },
       "RunCheckpoint": {
         "additionalProperties": false,
         "properties": {
@@ -8728,15 +8974,6 @@
       "RunResourceSnapshot": {
         "additionalProperties": false,
         "properties": {
-          "$schema": {
-            "description": "A URL to the JSON Schema for this object.",
-            "examples": [
-              "http://localhost:8080/schemas/RunResourceSnapshot.json"
-            ],
-            "format": "uri",
-            "readOnly": true,
-            "type": "string"
-          },
           "cpu_percent": {
             "format": "double",
             "type": "number"
@@ -9170,6 +9407,66 @@
           "memory_limit_mb",
           "network_rx_bytes",
           "network_tx_bytes"
+        ],
+        "type": "object"
+      },
+      "SDKResourceSnapshotResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SDKResourceSnapshotResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "cpu_percent": {
+            "format": "double",
+            "type": "number"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "memory_limit_mb": {
+            "format": "double",
+            "type": "number"
+          },
+          "memory_mb": {
+            "format": "double",
+            "type": "number"
+          },
+          "network_rx_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "network_tx_bytes": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "stored": {
+            "description": "Whether the sample was stored, which is while debug mode of the run is on. A sample that was not stored has an empty id.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stored",
+          "id",
+          "run_id",
+          "cpu_percent",
+          "memory_mb",
+          "memory_limit_mb",
+          "network_rx_bytes",
+          "network_tx_bytes",
+          "created_at"
         ],
         "type": "object"
       },
@@ -12007,6 +12304,78 @@
         ],
         "type": "object"
       },
+      "WorkflowJournalStep": {
+        "additionalProperties": false,
+        "properties": {
+          "attempt": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "child_run_id": {
+            "type": "string"
+          },
+          "counter": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "error": {
+            "$ref": "#/components/schemas/DeclaredError"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_try_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "result": {},
+          "result_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "waiting",
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "step_key": {
+            "type": "string"
+          },
+          "timed_out": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "step_key",
+          "name",
+          "counter",
+          "kind",
+          "state",
+          "attempt",
+          "saved_at"
+        ],
+        "type": "object"
+      },
       "WorkflowReplayBody": {
         "additionalProperties": false,
         "properties": {
@@ -14024,7 +14393,7 @@
     },
     "/sdk/v1/runs/{runID}/resource-snapshot": {
       "post": {
-        "description": "Saves a point-in-time snapshot of resource utilization.",
+        "description": "Reports the resource use of the run at one moment. It is stored only while the run is in debug mode, which stored in the answer says. Memory above 90% of its limit is an event of the run in any mode.",
         "operationId": "sdk-resource-snapshot",
         "parameters": [
           {
@@ -14051,7 +14420,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunResourceSnapshot"
+                  "$ref": "#/components/schemas/SDKResourceSnapshotResponse"
                 }
               }
             },
@@ -14111,7 +14480,7 @@
     },
     "/sdk/v1/runs/{runID}/resources": {
       "post": {
-        "description": "Reports CPU, memory, and other resource utilization during execution.",
+        "description": "Reports the CPU and memory use of the run. The sample is stored only while the run is in debug mode; the answer is the same either way.",
         "operationId": "sdk-resources",
         "parameters": [
           {
@@ -41876,7 +42245,7 @@
     },
     "/v1/runs/{runID}/debug": {
       "post": {
-        "description": "Enables or disables debug mode for a run, increasing log verbosity.",
+        "description": "Turns debug mode of a run on or off. A run in debug mode also stores the resource samples its code reports and an event for the start of each attempt. A run that has ended can be changed too: its debug bundle then says that capture started late.",
         "operationId": "set-debug-mode",
         "parameters": [
           {
@@ -41986,7 +42355,7 @@
     },
     "/v1/runs/{runID}/debug-bundle": {
       "get": {
-        "description": "Returns a comprehensive debug bundle with all run data for troubleshooting. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.",
+        "description": "Returns what is stored of a job, workflow or pipeline run, read in one moment and in time order. A part that does not hold everything is named in truncated. The bundle of a pipeline run also needs pipelines:read. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.",
         "operationId": "get-debug-bundle",
         "parameters": [
           {
@@ -42028,6 +42397,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {

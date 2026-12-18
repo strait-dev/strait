@@ -187,8 +187,9 @@ func (r *Redactor) copyOf(v reflect.Value) (reflect.Value, error) {
 		return reflect.ValueOf(r.value(v.Bytes(), nil)), nil
 	case map[string]string:
 		return reflect.ValueOf(r.labels(v.Interface().(map[string]string), r.hidesValues)), nil //nolint:forcetypeassert // The case is the assertion.
-	case domain.RunStateName, domain.FailureReason, domain.ExecutionMode:
-		// Words of Strait, which the database checks.
+	case domain.RunStateName, domain.FailureReason, domain.ExecutionMode, domain.RunKind, domain.PipelineRunStatus,
+		domain.StepRunStatus, domain.UndoState, domain.DebugWord:
+		// Words of Strait, which the database checks or the bundle writes.
 		return v, nil
 	}
 	switch v.Kind() {
@@ -238,13 +239,8 @@ func sliceWithoutText(v reflect.Value) (reflect.Value, error) {
 
 func (r *Redactor) copyOfStruct(v reflect.Value) (reflect.Value, error) {
 	switch part := v.Interface().(type) {
-	case domain.JobRun:
-		message, tags := part.Error, part.Tags
-		part.Error, part.Tags = "", nil
-		return finish(r, part, func(out *domain.JobRun) {
-			out.Error = r.failure(part.Status, part.FailureReason, message)
-			out.Tags = r.labels(tags, false)
-		})
+	case domain.JobRun, domain.PipelineRun, domain.RunAttempt:
+		return r.copyOfRun(v)
 	case domain.RunEvent:
 		message, data := part.Message, part.Data
 		part.Message, part.Data = "", nil
@@ -261,6 +257,8 @@ func (r *Redactor) copyOfStruct(v reflect.Value) (reflect.Value, error) {
 		value := part.Value
 		part.Value = nil
 		return finish(r, part, func(out *domain.RunOutput) { out.Value = r.output(part.OutputKey, value) })
+	case domain.PipelineStepRun, domain.PipelineStepDecision, domain.WorkflowJournalStep:
+		return r.copyOfStep(v)
 	case domain.DeclaredError:
 		message := part.Message
 		part.Message = ""
@@ -272,6 +270,59 @@ func (r *Redactor) copyOfStruct(v reflect.Value) (reflect.Value, error) {
 				out.Key = r.hashText(part.Key)
 			}
 		})
+	}
+	return r.copyOfFields(v)
+}
+
+// copyOfRun redacts a run or one attempt of it.
+func (r *Redactor) copyOfRun(v reflect.Value) (reflect.Value, error) {
+	switch part := v.Interface().(type) {
+	case domain.JobRun:
+		message, tags := part.Error, part.Tags
+		part.Error, part.Tags = "", nil
+		return finish(r, part, func(out *domain.JobRun) {
+			out.Error = r.failure(part.Status, part.FailureReason, message)
+			out.Tags = r.labels(tags, false)
+		})
+	case domain.PipelineRun:
+		message, tags := part.Error, part.Tags
+		part.Error, part.Tags = "", nil
+		return finish(r, part, func(out *domain.PipelineRun) {
+			out.Error = r.errorText(endedText("the pipeline run", string(part.Status)), message)
+			out.Tags = r.labels(tags, false)
+		})
+	case domain.RunAttempt:
+		message := part.Error
+		part.Error = ""
+		return finish(r, part, func(out *domain.RunAttempt) {
+			out.Error = r.errorText(endedText("the attempt", string(part.Outcome)), message)
+		})
+	}
+	return r.copyOfFields(v)
+}
+
+// copyOfStep redacts what a bundle holds about one step.
+func (r *Redactor) copyOfStep(v reflect.Value) (reflect.Value, error) {
+	switch part := v.Interface().(type) {
+	case domain.PipelineStepRun:
+		message, output := part.Error, part.Output
+		part.Error, part.Output = "", nil
+		return finish(r, part, func(out *domain.PipelineStepRun) {
+			out.Error = r.errorText(endedText("the step", string(part.Status)), message)
+			out.Output = r.output(part.StepRef, output)
+		})
+	case domain.PipelineStepDecision:
+		explanation := part.Explanation
+		part.Explanation = ""
+		return finish(r, part, func(out *domain.PipelineStepDecision) {
+			if out.Explanation = r.text(explanation); r.hidesValues {
+				out.Explanation = r.hashText(explanation)
+			}
+		})
+	case domain.WorkflowJournalStep:
+		result := part.Result
+		part.Result = nil
+		return finish(r, part, func(out *domain.WorkflowJournalStep) { out.Result = r.output(part.Name, result) })
 	}
 	return r.copyOfFields(v)
 }
@@ -320,10 +371,27 @@ func (r *Redactor) copyOfFields(v reflect.Value) (reflect.Value, error) {
 // failure is the error of a run without the customer's text: what kind of failure it was, and a
 // hash that tells whether two runs failed with the same message.
 func (r *Redactor) failure(state domain.RunStateName, reason domain.FailureReason, message string) string {
+	return r.errorText(failureText(state, reason), message)
+}
+
+// errorText puts what kind of failure it was in the place of an error text, with the hash of the text.
+func (r *Redactor) errorText(kind, message string) string {
 	if message == "" {
 		return ""
 	}
-	return failureText(state, reason) + " (" + r.hashText(message) + ")"
+	return kind + " (" + r.hashText(message) + ")"
+}
+
+// endedText says how an attempt, a pipeline run or a step ended. Their statuses share these words.
+func endedText(subject, status string) string {
+	switch status {
+	case string(domain.WfStatusTimedOut):
+		return subject + " ran out of time"
+	case string(domain.WfStatusCanceled):
+		return subject + " was canceled"
+	default:
+		return subject + " failed"
+	}
 }
 
 //nolint:exhaustive // The states and reasons with no words of their own share the last one.
@@ -364,8 +432,8 @@ func (r *Redactor) eventMessage(eventType domain.EventType, message string) stri
 	return r.hashText(message)
 }
 
-// output redacts the value of one output. Its key is the first name of a hidden path too, so a
-// project can hide an output that is not an object.
+// output redacts the value that a run stored or a step returned under a name. The name is the first one of
+// a hidden path too, so a project can hide an output that is not an object.
 func (r *Redactor) output(key string, value json.RawMessage) json.RawMessage {
 	if len(value) > 0 && slices.Contains(r.hiddenFields, key) {
 		return r.hashJSON(value)

@@ -852,15 +852,6 @@ type ExecutionTrace struct {
 	DispatchMs  int64 `json:"dispatch_ms"`   // HTTP roundtrip time (connect + ttfb + transfer)
 }
 
-// DebugBundle aggregates all debug data for a run.
-type DebugBundle struct {
-	Run               *JobRun               `json:"run"`
-	Events            []RunEvent            `json:"events"`
-	Checkpoints       []RunCheckpoint       `json:"checkpoints"`
-	Outputs           []RunOutput           `json:"outputs"`
-	ResourceSnapshots []RunResourceSnapshot `json:"resource_snapshots"`
-}
-
 type CircuitState string
 
 const (

@@ -5455,7 +5455,7 @@ func TestGetDebugBundle(t *testing.T) {
 	require.NoError(t, q.UpsertRunOutput(ctx,
 		out))
 
-	bundle, err := q.GetDebugBundle(ctx, run.ID)
+	bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.
 		Run)
@@ -5474,7 +5474,7 @@ func TestGetDebugBundle(t *testing.T) {
 		1)
 
 	// Nonexistent run
-	_, err = q.GetDebugBundle(ctx, newID())
+	_, err = readDebugBundle(ctx, q, scopedProject(run.ProjectID), newID())
 	require.ErrorIs(t, err, store.
 		ErrRunNotFound)
 }
@@ -5487,7 +5487,7 @@ func TestGetDebugBundle_EmptyCollections(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-debug-bundle-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
-	bundle, err := q.GetDebugBundle(ctx, run.ID)
+	bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.
 		Run)

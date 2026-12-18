@@ -2136,6 +2136,7 @@ func TestHandleGetResolvedVariables_Success(t *testing.T) {
 func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetRunFunc: runInOneProject,
 		GetDebugBundleFunc: func(_ context.Context, runID string) (*domain.DebugBundle, error) {
 			require.Equal(t, "run-1", runID)
 
@@ -2172,6 +2173,7 @@ func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 func TestHandleGetDebugBundle_RunNotFound_DBG030(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetRunFunc: runInOneProject, // The run is deleted between the two reads.
 		GetDebugBundleFunc: func(_ context.Context, _ string) (*domain.DebugBundle, error) {
 			return nil, store.ErrRunNotFound
 		},
