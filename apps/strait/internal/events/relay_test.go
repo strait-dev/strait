@@ -429,6 +429,7 @@ func relayRunEvent(t *testing.T, seq int, projectID, runID, topic, state string)
 		AggregateID:   runID,
 		Payload:       payload,
 		CreatedAt:     time.Now(),
+		Version:       1,
 	}
 }
 
@@ -522,8 +523,8 @@ func TestRelayFeedsLogDrains(t *testing.T) {
 		require.NoError(t, relay.Drain(t.Context()))
 
 		assert.Equal(t, []store.OutboxLogDrainRun{
-			{ProjectID: project, RunID: runB},
-			{ProjectID: project, RunID: runA},
+			{ProjectID: project, RunID: runB, EventID: memory.events[1].ID, EventSeq: 2, EventVersion: 1},
+			{ProjectID: project, RunID: runA, EventID: memory.events[2].ID, EventSeq: 3, EventVersion: 1},
 		}, memory.drainRuns)
 	})
 
@@ -551,7 +552,9 @@ func TestRelayFeedsLogDrains(t *testing.T) {
 
 		require.NoError(t, relay.Drain(t.Context()))
 
-		assert.Equal(t, []store.OutboxLogDrainRun{{ProjectID: project, RunID: runA}}, memory.drainRuns)
+		assert.Equal(t, []store.OutboxLogDrainRun{{
+			ProjectID: project, RunID: runA, EventID: event.ID, EventSeq: 1, EventVersion: 1,
+		}}, memory.drainRuns)
 	})
 
 	t.Run("EVT-034 a feed that cannot be written leaves the event unpublished", func(t *testing.T) {
@@ -984,6 +987,7 @@ func TestRelayPayloadBytes(t *testing.T) {
 			assert.Equal(t, encoded(map[string]any{
 				"type": "run.completed", "run_id": runID, "job_id": job, "project_id": project, "status": "completed",
 				"attempt": 1, "result": detail.Result, "error": detail.Error, "timestamp": event.CreatedAt.UTC(),
+				"event_id": domain.PublicEventID(event.ID), "seq": 1, "version": 1,
 			}), string(memory.webhooks[0].Payload))
 			assert.Equal(t, encoded(map[string]any{
 				"event_type": "run.completed", "run_id": runID, "job_id": job, "project_id": project,

@@ -58,6 +58,7 @@ func TestRelayApprovalWebhooks(t *testing.T) {
 			assert.Equal(t, map[string]any{
 				"type": tc.want, "project_id": project, "approval_id": approval, "run_id": testutil.ID("relay-appr-run"),
 				"action_id": testutil.ID("relay-appr-action"), "state": tc.state, "reason_code": "too_risky", "timestamp": "2026-03-04T05:06:07Z",
+				"event_id": domain.PublicEventID(memory.events[0].ID), "seq": float64(1), "version": float64(1),
 			}, body)
 		})
 	}

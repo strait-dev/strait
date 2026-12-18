@@ -20,6 +20,7 @@ is delivered before the commit. Every event is checked before any is written.
 - `Event.ID` is optional; a UUIDv7 makes a repeated publish do nothing.
 - `Event.Payload` is JSON of at most `MaxPayloadBytes` (64 KB). It carries ids, states and times,
   never a run's input or output, a secret, or a sealed value.
+- An event has no version to set: the row takes the default of `event_outbox.version`, 1. See "A new payload shape" below.
 - Typed errors: `ErrNoTransaction`, `ErrPayloadTooLarge`, `ErrInvalidEvent`, `ErrForeignProject`.
 
 `NewRelay(Config)` returns a `Relay`, and `Run(ctx)` publishes until `ctx` ends. `Store` and `Dial`
@@ -34,6 +35,9 @@ The relay is the only publisher of a run's state and the only exporter of its an
 publishes to `domain.RealtimeChannel(project, feed)` (one envelope per event) and to
 `domain.RunStreamChannel(run)` (a `status_change` per `run.state_changed`; the SDK routes publish what
 a running run reports on the same channel, never a status).
+
+Every webhook body, live update and log drain line names its event: `event_id` (the public `evt_` id), `seq` and
+`version`. A live update also keeps `id`, the raw form it has always sent.
 
 Sinks the relay calls, each an interface so tests record them: `Realtime.PublishBatch`,
 `CacheInvalidator.PublishInvalidations`, `BarrierWriter.WriteBarrier`,
@@ -146,8 +150,13 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
   it. Health figures lag a finished run by one pass; a run whose event is given up on is never counted.
 - **`log_drain_feed` is written only here**, and passes run one at a time behind the fence, so its
   `seq` is in commit order, which the drain cursors rely on. An outbox `seq` is not.
-- **Payloads are encoded with keys in alphabetical order** (webhook, notification, audit), because a
-  receiver may hash the bytes. A new field goes in its place.
+- **The keys of a payload come in one order**, because a receiver may hash the bytes, and fields are only
+  added. The structs declare them in alphabetical order (webhook, notification, audit; a new field goes in its
+  place) or in the order they came to be (live updates, wait notifications; a new field goes last). The bytes of a
+  webhook are those of its `jsonb` column, which orders keys by length and then by bytes
+  (`TestWebhookBodyNamesItsEvent` pins them). The signature covers the timestamp and those bytes.
+- **A pass refuses a payload version above `maxEventVersion`** (`plan.go`). The event fails with the sink `event
+  version`, is tried again like any other, and holds back its own aggregate.
 - **A subscription gets one delivery per state change.** A `dead_letter` run is sent as `run.failed`
   and an `expired` one as `run.canceled`. A final pipeline state is sent as `pipeline.completed` or
   `pipeline.failed`, once per run. The end of an undo is an event of its own (`undo.completed`,
@@ -218,6 +227,9 @@ TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 ## Changing it
 
 - A new topic needs its writing statement, capture trigger or `Publish` call, its sink mapping, and the table above.
+- A new payload shape gets a new `version`. Ship the decoder and the raised `maxEventVersion` one release before
+  any writer sets the version, because a relay of the release before can still lead. A field that is only added
+  needs no new version.
 - A new sink needs a `Config` field, its wiring in `cmd/strait`, and a tenant test.
 - A new cached table needs a trigger, an entry in the cache key map, and a strong cache policy.
 - New event types for subscriptions go in `domain.SubscribableWebhookEventTypes` and

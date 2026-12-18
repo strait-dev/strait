@@ -71,6 +71,7 @@ func relayCapturedEvent(t *testing.T, seq int, projectID, topic, aggregateType, 
 		AggregateID:   aggregateID,
 		Payload:       payload,
 		CreatedAt:     pipelineEventTime,
+		Version:       1,
 	}
 }
 
@@ -148,9 +149,9 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 			subscribed := make([]string, 0, len(memory.webhooks))
 			for _, delivery := range memory.webhooks {
 				subscribed = append(subscribed, delivery.SubscriptionID)
-				assert.JSONEq(t, fmt.Sprintf(`{"failure_reason":"job_error","from":"","project_id":%q,"reason":"","timestamp":"2026-03-04T05:06:07Z",`+
-					`"to":"failed","type":"pipeline_undo_change","undo_state":%q,"pipeline_id":%q,"pipeline_run_id":%q}`,
-					project, undo, testutil.ID("relay-pipeline"), run), string(delivery.Payload))
+				assert.JSONEq(t, fmt.Sprintf(`{"event_id":%q,"failure_reason":"job_error","from":"","project_id":%q,"reason":"","seq":1,"timestamp":"2026-03-04T05:06:07Z",`+
+					`"to":"failed","type":"pipeline_undo_change","undo_state":%q,"version":1,"pipeline_id":%q,"pipeline_run_id":%q}`,
+					domain.PublicEventID(memory.events[0].ID), project, undo, testutil.ID("relay-pipeline"), run), string(delivery.Payload))
 			}
 			assert.Equal(t, want, subscribed, undo)
 		}
@@ -170,9 +171,9 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 
 		require.Len(t, memory.webhooks, 1)
 		delivery := memory.webhooks[0]
-		want := fmt.Sprintf(`{"from":"running","project_id":%q,"reason":"","timestamp":"2026-03-04T05:06:07Z",`+
-			`"to":"completed","type":"pipeline_status_change","pipeline_id":%q,"pipeline_run_id":%q}`,
-			project, testutil.ID("relay-pipeline"), run)
+		want := fmt.Sprintf(`{"event_id":%q,"from":"running","project_id":%q,"reason":"","seq":1,"timestamp":"2026-03-04T05:06:07Z",`+
+			`"to":"completed","type":"pipeline_status_change","version":1,"pipeline_id":%q,"pipeline_run_id":%q}`,
+			domain.PublicEventID(memory.events[0].ID), project, testutil.ID("relay-pipeline"), run)
 		// The bytes are the contract, key order included: a receiver may hash them.
 		assert.Equal(t, want, string(delivery.Payload))
 		assert.Equal(t, "event:"+memory.events[0].ID+":"+delivery.SubscriptionID, delivery.DedupeKey)

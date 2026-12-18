@@ -632,6 +632,11 @@ type LogDrainEvent struct {
 	Seq   int64
 	FedAt time.Time
 	Event RunEvent
+	// EventID, EventSeq and EventVersion are of the outbox event that announced the run's end. The first two are
+	// empty for a run fed before the feed kept them.
+	EventID      string
+	EventSeq     int64
+	EventVersion int
 }
 
 // LogDrainSweep is what one sweep of the log drain feed did.

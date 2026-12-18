@@ -10,8 +10,10 @@ hands it. `cmd/strait` runs both in `engine` and `all` mode.
   `ctx` ends or `Stop` is called, then waits up to 10 s for requests in flight. `Wake` makes it look
   for new runs now; `cmd/strait` calls it on `wake.LogDrainQueue`. `WithEventsCounter` counts
   events by `success`, `error`, and `dead`.
-- `Service.DrainRunEvents(ctx, drain, events)` makes one request, with the drain's authentication
-  and an `Idempotency-Key` that is the same for the same drain and events.
+- `Service.DrainBatch(ctx, drain, events)` makes one request, with the drain's authentication
+  and an `Idempotency-Key` that is the same for the same drain and events. Each line is the timeline entry, then
+  `event_id`, `seq` and `version` of the outbox event that announced the run's end. `DrainRunEvents` sends
+  entries that have no such event.
   `WithRetryBackoff` adds retries inside the call. `NewService(guard)` takes the SSRF guard: the server
   passes `httputil.Allowing(list)` with the private destinations an operator listed
   (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`, read once at startup by `cmd/strait`); with no list every
@@ -92,6 +94,8 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
   counts in `strait_log_drain_runs_given_up_total`. `502`, `503`, `504`, `408`, `429`, and transport
   errors are never given up on; the 7 day retention is their limit.
 - A run is read only when it belongs to the drain's project.
+- The feed keeps the id, number and version of the run's event, because the outbox row is gone after a day. A row
+  fed by an earlier version has only the version, so its lines leave `event_id` and `seq` out.
 - Errors and logs never carry a drain's credentials or the query of its URL. Redirects are not
   followed, and the endpoint is checked against the SSRF guard before every request.
 - `level_filter` matches in any case, and an event with no level is `info`. It applies to the whole

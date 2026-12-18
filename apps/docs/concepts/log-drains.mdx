@@ -130,7 +130,10 @@ The request body is a JSON array of events. One request can carry the events of 
   "level": "error",
   "message": "HTTP POST to endpoint failed: connection refused",
   "data": { "attempt": 2 },
-  "created_at": "2026-03-15T10:05:23.456Z"
+  "created_at": "2026-03-15T10:05:23.456Z",
+  "event_id": "evt_01ma47ahe7fhfrztc0j3r8me8g",
+  "seq": 48213,
+  "version": 1
 }
 ```
 
@@ -143,6 +146,9 @@ The request body is a JSON array of events. One request can carry the events of 
 | `message` | The text of the event. |
 | `data` | Extra JSON the event carries. Left out when the event has none. |
 | `created_at` | When the event was written, in ISO 8601 with time zone. |
+| `event_id` | The id of the change that ended the run, the same on every line of the run. A [webhook](/concepts/webhook-subscriptions#event-ids) about that change carries the same value. Left out for a run that ended before an upgrade to the version that added it. |
+| `seq` | The number of that change. Left out with `event_id`. |
+| `version` | The shape of that change, `1` today. New fields can appear on a line without a new version. |
 
 The event carries no project, job, or attempt field. Look the run up by `run_id`, or read the attempt from `data` on a `state_changed` entry.
 

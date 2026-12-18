@@ -21,6 +21,10 @@ import (
 type OutboxLogDrainRun struct {
 	ProjectID string
 	RunID     string
+	// EventID, EventSeq and EventVersion are of the event that announced the run's end.
+	EventID      string
+	EventSeq     int64
+	EventVersion int
 }
 
 // CreateOutboxLogDrainRuns appends the runs to the feed, in order, and marks the
@@ -36,9 +40,16 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 	if len(runs) == 0 {
 		return nil
 	}
-	projects, ids := make([]string, len(runs)), make([]string, len(runs))
+	var (
+		projects = make([]string, len(runs))
+		ids      = make([]string, len(runs))
+		eventIDs = make([]*string, len(runs))
+		seqs     = make([]int64, len(runs))
+		versions = make([]int, len(runs))
+	)
 	for i := range runs {
 		projects[i], ids[i] = runs[i].ProjectID, runs[i].RunID
+		eventIDs[i], seqs[i], versions[i] = outboxNullable(runs[i].EventID), runs[i].EventSeq, max(runs[i].EventVersion, 1)
 	}
 	// Cursor rows are locked in key order. FOR KEY SHARE passes over a drain
 	// deleted while the statement ran, where the foreign key would fail it.
@@ -46,9 +57,11 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 	// run-kinds: all. It reads the environment of a run; the relay chooses the runs, from run events.
 	const query = `
 		WITH fed AS (
-			INSERT INTO log_drain_feed (project_id, run_id, environment_id)
-			SELECT f.project_id, f.run_id, (SELECT r.environment_id FROM runs r WHERE r.id = f.run_id)
-			FROM unnest($1::uuid[], $2::uuid[]) WITH ORDINALITY AS f(project_id, run_id, position)
+			INSERT INTO log_drain_feed (project_id, run_id, environment_id, event_id, event_seq, event_version)
+			SELECT f.project_id, f.run_id, (SELECT r.environment_id FROM runs r WHERE r.id = f.run_id),
+			       f.event_id, NULLIF(f.event_seq, 0), f.event_version
+			FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::bigint[], $5::integer[])
+			     WITH ORDINALITY AS f(project_id, run_id, event_id, event_seq, event_version, position)
 			ORDER BY f.position
 			RETURNING project_id, seq
 		), heads AS (
@@ -63,7 +76,7 @@ func (q *Queries) CreateOutboxLogDrainRuns(ctx context.Context, system SystemSco
 		INSERT INTO log_drain_cursors (project_id, drain_id, environment_id, fed_seq)
 		SELECT project_id, id, environment_id, head FROM listening
 		ON CONFLICT (project_id, drain_id) DO UPDATE SET fed_seq = GREATEST(log_drain_cursors.fed_seq, EXCLUDED.fed_seq)`
-	if _, err := q.db.Exec(ctx, query, projects, ids); err != nil {
+	if _, err := q.db.Exec(ctx, query, projects, ids, eventIDs, seqs, versions); err != nil {
 		return fmt.Errorf("create log drain runs: %w", err)
 	}
 	return nil
@@ -204,7 +217,8 @@ func (q *Queries) ListLogDrainBatch(
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	const query = `
 		SELECT f.seq, f.created_at, e.id::text, e.run_id::text, e.type, COALESCE(e.level, ''),
-		       COALESCE(e.message, ''), e.data, e.created_at
+		       COALESCE(e.message, ''), e.data, e.created_at,
+		       COALESCE(f.event_id::text, ''), COALESCE(f.event_seq, 0), f.event_version
 		FROM log_drain_feed f
 		JOIN runs r ON r.id = f.run_id AND r.project_id = f.project_id
 		JOIN run_events e ON e.run_id = r.id
@@ -228,7 +242,7 @@ func (q *Queries) ListLogDrainBatch(
 		)
 		e := &item.Event
 		if err := rows.Scan(&item.Seq, &item.FedAt, &e.ID, &e.RunID, &e.Type, &e.Level, &e.Message, &data,
-			&e.CreatedAt); err != nil {
+			&e.CreatedAt, &item.EventID, &item.EventSeq, &item.EventVersion); err != nil {
 			return nil, fmt.Errorf("list log drain batch scan: %w", err)
 		}
 		if data != nil {

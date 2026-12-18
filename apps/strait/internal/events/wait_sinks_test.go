@@ -51,7 +51,8 @@ func TestRelayEventWaitNotification(t *testing.T) {
 		assert.Equal(t, project, delivery.ProjectID)
 		assert.Equal(t, "event:"+memory.events[0].ID+":wait-1", delivery.DedupeKey)
 		assert.JSONEq(t, `{"event_key":"order \"7\"<&>","trigger_id":"wait-1","project_id":"`+project+`",`+
-			`"expires_at":"2026-06-07T12:00:00.123456Z","callback_url":"/v1/events/order \"7\"<&>/send"}`, string(delivery.Payload))
+			`"expires_at":"2026-06-07T12:00:00.123456Z","callback_url":"/v1/events/order \"7\"<&>/send",`+
+			`"event_id":"`+domain.PublicEventID(memory.events[0].ID)+`","seq":1,"version":1}`, string(delivery.Payload))
 	})
 
 	for name, tc := range map[string]struct {

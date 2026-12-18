@@ -60,6 +60,21 @@ type hookMatch struct {
 	eventType string
 }
 
+// maxEventVersion is the newest payload shape the decoders read. Raise it with the decoder, one release before any
+// writer sets the new version: a relay of the release before may still lead while a writer of the new one runs.
+const maxEventVersion = 1
+
+// readEvent decodes an event for a pass. One of a shape this relay does not know fails like an event whose rows
+// cannot be built: it is tried again, perhaps by a newer relay, and holds back its own aggregate only.
+func readEvent(event store.OutboxEvent) *batchEvent {
+	if event.Version > maxEventVersion {
+		return &batchEvent{event: event, err: &sinkError{
+			sink: sinkVersion, err: fmt.Errorf("payload version %d is newer than %d", event.Version, maxEventVersion),
+		}}
+	}
+	return decodeEvent(event)
+}
+
 func decodeEvent(event store.OutboxEvent) *batchEvent {
 	e := &batchEvent{event: event, stale: invalidation(event)}
 	switch event.Topic {
@@ -147,11 +162,11 @@ func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announ
 	waiting := make(map[aggregateKey]bool)
 	var forwarded int64
 	for i := range batch {
-		e := decodeEvent(batch[i])
+		e := readEvent(batch[i])
 		if waiting[e.aggregate()] {
 			continue
 		}
-		if appended, ok := r.announces(batch[i]); ok {
+		if appended, ok := r.announces(batch[i]); ok && e.err == nil {
 			size := appended.LastSeq - appended.FirstSeq + 1
 			if forwarded > 0 && forwarded+size > int64(r.cfg.BatchSize) {
 				waiting[e.aggregate()] = true
@@ -189,7 +204,10 @@ func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*ba
 		if held[e.aggregate()] {
 			return true
 		}
-		if e.err = r.buildRows(e, details, stages, waits, due); e.err != nil {
+		if e.err == nil {
+			e.err = r.buildRows(e, details, stages, waits, due)
+		}
+		if e.err != nil {
 			held[e.aggregate()] = true
 			return false
 		}
@@ -353,7 +371,10 @@ func (r *Relay) build(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 	}
 	e.entry, e.webhooks, e.notifications = entry, webhooks, notifications
 	if e.drained {
-		e.drainRun = &store.OutboxLogDrainRun{ProjectID: e.event.ProjectID, RunID: e.run.RunID}
+		e.drainRun = &store.OutboxLogDrainRun{
+			ProjectID: e.event.ProjectID, RunID: e.run.RunID,
+			EventID: e.event.ID, EventSeq: e.event.Seq, EventVersion: e.event.Version,
+		}
 	}
 	return nil
 }

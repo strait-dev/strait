@@ -101,7 +101,10 @@ A pipeline delivery carries the change of state. A pipeline run ends once, so it
   "reason": "",
   "failure_reason": "job_error",
   "undo_state": "running",
-  "timestamp": "2026-03-15T10:00:00Z"
+  "timestamp": "2026-03-15T10:00:00Z",
+  "event_id": "evt_01ma47ahe7fhfrztc0j3r8me8g",
+  "seq": 48213,
+  "version": 1
 }
 ```
 
@@ -120,7 +123,10 @@ The undo of a run is sent when it ends, with the type `pipeline_undo_change`. Th
   "reason": "",
   "failure_reason": "job_error",
   "undo_state": "done",
-  "timestamp": "2026-03-15T10:02:00Z"
+  "timestamp": "2026-03-15T10:02:00Z",
+  "event_id": "evt_01ma47ahe9f5y8f1eydvgg26r8",
+  "seq": 48214,
+  "version": 1
 }
 ```
 
@@ -136,7 +142,10 @@ An approval delivery names the approval, its run and what waits: a held action i
   "state": "rejected",
   "reason_code": "too_risky",
   "expires_at": "2026-03-22T10:00:00Z",
-  "timestamp": "2026-03-15T10:00:00Z"
+  "timestamp": "2026-03-15T10:00:00Z",
+  "event_id": "evt_01ma47ahebfxrranh84rrpp8sh",
+  "seq": 48215,
+  "version": 1
 }
 ```
 
@@ -150,7 +159,10 @@ A `workflow_run.version_held` delivery names the run, its workflow, and the vers
   "workflow_id": "019b2f6e-d46f-7b80-9c9d-4e5f60718293",
   "version_id": "019b2f6e-e570-7c91-8dae-5f60718293a4",
   "code_version": "3f2c9e1",
-  "timestamp": "2026-03-15T10:00:00Z"
+  "timestamp": "2026-03-15T10:00:00Z",
+  "event_id": "evt_01ma47aheeev49h2q807ke76dn",
+  "seq": 48216,
+  "version": 1
 }
 ```
 
@@ -172,9 +184,21 @@ While you upgrade a self-hosted deployment, instances of the earlier and the new
 
 ## Event IDs
 
-A delivery made from a change in Strait carries the id of that change in an `X-Strait-Event-ID` header, such as `evt_01j...`. Every delivery of one event has the same id: to each of your subscriptions, on every retry, and on a replay you ask for. Use it to match a request to what happened, or to act once per event even when you replay a delivery. When Strait batches deliveries, each item carries it in `event_id`.
+A delivery made from a change in Strait carries the id of that change in an `X-Strait-Event-ID` header, such as `evt_01j...`, and in the `event_id` field of the body. Every delivery of one event has the same id: to each of your subscriptions, on every retry, and on a replay you ask for. Use it to match a request to what happened, or to act once per event even when you replay a delivery. When Strait batches deliveries, each item carries it in `event_id`.
 
-Subscription deliveries for runs, pipelines and approvals and [event wait notifications](/concepts/webhooks) carry the header. A job's own callback URL, `slo.budget_warning`, and deliveries written before an upgrade, or by an instance of the earlier version during one, do not. The body is the same either way.
+Three fields of the body say which event it is about:
+
+| Field | Meaning |
+| :--- | :--- |
+| `event_id` | The id in the header. |
+| `seq` | The number of the event. It grows with each change of one run, pipeline run, or approval. |
+| `version` | The shape of the event, `1` today. |
+
+Deliveries can arrive out of order: when one is retried, a later one can reach you first. To keep the newest state of an object, remember the highest `seq` you handled for it and ignore a body with a lower one. Compare `seq` only within one object. The [project activity feed](/concepts/real-time#project-activity-feed) and [log drains](/concepts/log-drains#log-event-format) carry the same three fields for the same event.
+
+New fields can be added to a body without a new `version`, so ignore the ones you do not know. The `version` changes only when a field that is there changes its meaning. The keys of one kind of body always come in the same order. Verify the signature over the raw bytes you received, not over JSON you parsed and wrote again.
+
+Subscription deliveries for runs, pipelines and approvals and [event wait notifications](/concepts/webhooks) carry the header and the three fields. A job's own callback URL, `slo.budget_warning`, and deliveries written before an upgrade, or by an instance of the earlier version during one, do not.
 
 ## Circuit Breaker
 

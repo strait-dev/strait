@@ -29,10 +29,12 @@ func TestRelayWorkflowRunVersionHeld(t *testing.T) {
 		sub.ID = testutil.ID("relay-held-sub-" + url)
 		memory.subscriptions = append(memory.subscriptions, sub)
 	}
-	want := map[string]any{
-		"type": domain.WebhookEventWorkflowRunVersionHeld, "project_id": project, "run_id": run,
-		"workflow_id": payload["workflow_id"], "version_id": payload["version_id"], "code_version": "build-41",
-		"timestamp": "2026-03-04T05:06:07Z",
+	want := func(event store.OutboxEvent) map[string]any {
+		return map[string]any{
+			"type": domain.WebhookEventWorkflowRunVersionHeld, "project_id": project, "run_id": run,
+			"workflow_id": payload["workflow_id"], "version_id": payload["version_id"], "code_version": "build-41",
+			"timestamp": "2026-03-04T05:06:07Z", "event_id": domain.PublicEventID(event.ID), "seq": float64(1), "version": float64(1),
+		}
 	}
 
 	t.Run("WFL-242 a held run reaches the subscriptions that ask for it and the project's channels", func(t *testing.T) {
@@ -53,14 +55,14 @@ func TestRelayWorkflowRunVersionHeld(t *testing.T) {
 		for _, delivery := range memory.webhooks {
 			var body map[string]any
 			require.NoError(t, json.Unmarshal(delivery.Payload, &body))
-			assert.Equal(t, want, body)
+			assert.Equal(t, want(memory.events[0]), body)
 		}
 		require.Len(t, memory.notifications, 1)
 		assert.Equal(t, relayChannel(project).ID, memory.notifications[0].ChannelID)
 		assert.Equal(t, domain.WebhookEventWorkflowRunVersionHeld, memory.notifications[0].EventType)
 		var body map[string]any
 		require.NoError(t, json.Unmarshal(memory.notifications[0].Payload, &body))
-		assert.Equal(t, want, body)
+		assert.Equal(t, want(memory.events[0]), body)
 	})
 
 	t.Run("WFL-242 a project with no subscription and no channel gets nothing", func(t *testing.T) {

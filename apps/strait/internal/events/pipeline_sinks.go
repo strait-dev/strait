@@ -65,14 +65,17 @@ type pipelineStepPayload struct {
 // transition itself is in From and To, which the end of an undo does not have: the
 // run stays as it ended.
 type pipelineWebhookPayload struct {
+	EventID       string    `json:"event_id,omitempty"`
 	FailureReason string    `json:"failure_reason,omitempty"`
 	From          string    `json:"from"`
 	ProjectID     string    `json:"project_id"`
 	Reason        string    `json:"reason"`
+	Seq           int64     `json:"seq"`
 	Timestamp     time.Time `json:"timestamp"`
 	To            string    `json:"to"`
 	Type          string    `json:"type"`
 	UndoState     string    `json:"undo_state,omitempty"`
+	Version       int       `json:"version"`
 	PipelineID    string    `json:"pipeline_id"`
 	PipelineRunID string    `json:"pipeline_run_id"`
 }
@@ -142,13 +145,16 @@ func (r *Relay) pipelineWebhookRows(e *batchEvent, due time.Time) ([]store.Outbo
 		return nil, nil
 	}
 	payload, err := json.Marshal(pipelineWebhookPayload{
+		EventID:       domain.PublicEventID(e.event.ID),
 		FailureReason: string(e.pipeline.FailureReason),
 		From:          string(e.pipeline.From),
 		ProjectID:     e.event.ProjectID,
+		Seq:           e.event.Seq,
 		Timestamp:     e.event.CreatedAt.UTC(),
 		To:            string(e.pipeline.State),
 		Type:          lo.Ternary(e.pipeline.undoChange, pipelineUndoType, pipelineStatusType),
 		UndoState:     string(e.pipeline.UndoState),
+		Version:       e.event.Version,
 		PipelineID:    e.pipeline.PipelineID,
 		PipelineRunID: e.pipeline.PipelineRunID,
 	})

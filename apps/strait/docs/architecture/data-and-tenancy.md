@@ -567,6 +567,8 @@ write the others. The relay in
 
 - The payload holds ids, states, and times, and for a project, environment, or secret change its
   name. Inputs, outputs, errors, tags, and secret values stay in their own tables, and a sink reads what it needs when it delivers.
+- `version` is the shape of the payload, 1 by default. Writers do not name it, and receivers get it with the event's
+  public id and `seq`.
 - The table is partitioned by day on the time inside the UUIDv7 id. Published partitions are
   dropped after a day; a partition with a failed event is kept for 14 days.
 - Its policy is in `000011_events_outbox`. Reads follow the rules above. An insert is also

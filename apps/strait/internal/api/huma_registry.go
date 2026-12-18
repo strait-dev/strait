@@ -738,7 +738,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-webhook-subscription", Method: http.MethodPost, Path: "/v1/webhooks/subscriptions",
-		Summary: "Create a webhook subscription", Description: "Creates a new webhook subscription to receive event notifications.",
+		Summary: "Create a webhook subscription", Description: "Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version.",
 		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateWebhookSubscription)
 
@@ -812,7 +812,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-log-drain", Method: http.MethodPost, Path: "/v1/log-drains",
-		Summary: "Create a log drain", Description: "Creates a new log drain to forward job execution logs to an external destination. Requires a project-wide API key; a key bound to one environment is refused with 403.",
+		Summary: "Create a log drain", Description: "Creates a new log drain to forward job execution logs to an external destination. Each line carries the event that ended its run: its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. Requires a project-wide API key; a key bound to one environment is refused with 403.",
 		Tags: []string{tagLogDrains}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500},
 	}, s.handleCreateLogDrain)
 

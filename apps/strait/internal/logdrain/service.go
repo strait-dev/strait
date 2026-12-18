@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/httputil"
 )
@@ -142,14 +144,40 @@ func drainDedupeToken(drainID string, events []domain.RunEvent) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// DrainRunEvents sends a batch of events to the drain endpoint. Errors never
-// carry the drain's credentials or URL query.
+// drainLine is one line of a drain's request: an entry of a run's timeline and, after its fields, the event that
+// announced the run's end. The lines of one run name the same event.
+type drainLine struct {
+	domain.RunEvent
+
+	EventID string `json:"event_id,omitempty"`
+	Seq     int64  `json:"seq,omitempty"`
+	Version int    `json:"version,omitempty"`
+}
+
+// DrainRunEvents is DrainBatch for events that no outbox event announced.
 func (s *Service) DrainRunEvents(ctx context.Context, drain *domain.LogDrain, events []domain.RunEvent) error {
+	return s.DrainBatch(ctx, drain, lo.Map(events, func(event domain.RunEvent, _ int) domain.LogDrainEvent {
+		return domain.LogDrainEvent{Event: event}
+	}))
+}
+
+// DrainBatch sends a batch of events to the drain endpoint. Errors never
+// carry the drain's credentials or URL query.
+func (s *Service) DrainBatch(ctx context.Context, drain *domain.LogDrain, batch []domain.LogDrainEvent) error {
 	if err := s.validate(ctx, drain.EndpointURL); err != nil {
 		return redactDrainError(drain, fmt.Errorf("drain endpoint rejected: %w", err))
 	}
 
-	payload, err := jsonMarshal(events)
+	events := make([]domain.RunEvent, len(batch))
+	lines := make([]drainLine, len(batch))
+	for i := range batch {
+		item := &batch[i]
+		events[i] = item.Event
+		lines[i] = drainLine{
+			RunEvent: item.Event, EventID: domain.PublicEventID(item.EventID), Seq: item.EventSeq, Version: item.EventVersion,
+		}
+	}
+	payload, err := jsonMarshal(lines)
 	if err != nil {
 		return fmt.Errorf("marshal events: %w", err)
 	}
