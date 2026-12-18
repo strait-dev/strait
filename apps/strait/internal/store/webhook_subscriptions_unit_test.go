@@ -243,7 +243,7 @@ func TestWebhookSubscriptionListGetDeleteAndSecretsUnit(t *testing.T) {
 	db.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 		deleteExecs = append(deleteExecs, sql)
 		switch {
-		case strings.Contains(sql, "UPDATE webhook_deliveries SET subscription_id = NULL"):
+		case strings.Contains(sql, "SET status = 'canceled'"):
 			require.Equal(t, []any{"sub-1", unitScopeProjectID}, args)
 			return pgconn.NewCommandTag("UPDATE 2"), nil
 		case strings.Contains(sql, "DELETE FROM webhook_subscriptions"):
@@ -339,16 +339,16 @@ func TestWebhookSubscriptionErrorPathsUnit(t *testing.T) {
 			},
 		},
 		{
-			name: "delete detach error wraps",
+			name: "delete cancel error wraps",
 			run: func(t *testing.T) {
 				t.Helper()
-				execErr := errors.New("detach failed")
+				execErr := errors.New("cancel failed")
 				db := &mockDBTX{execFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					return pgconn.CommandTag{}, execErr
 				}}
 				err := New(db).DeleteWebhookSubscription(context.Background(), scopedProject(unitScopeProjectID), "sub-1")
 				require.ErrorIs(t, err, execErr)
-				require.Contains(t, err.Error(), "detach webhook deliveries")
+				require.Contains(t, err.Error(), "cancel the deliveries")
 			},
 		},
 		{

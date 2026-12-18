@@ -55,8 +55,10 @@ const (
 	// sent before it is split too, since the run behind the error is still ahead.
 	failuresToSplitAgain = 3
 
-	// feedRetention bounds how far behind a drain can fall and still catch up.
-	feedRetention = 7 * 24 * time.Hour
+	// feedRetention bounds how far behind a working drain can fall and still catch up.
+	feedRetention = domain.LogDrainRetention
+	// stopAfter is how long a drain may fail before it is turned off.
+	stopAfter     = domain.LogDrainStopAfter
 	sweepInterval = time.Minute
 	sweepLimit    = 10_000
 )
@@ -68,14 +70,21 @@ var (
 
 // DrainStore holds the feed of finished runs and one cursor per drain.
 type DrainStore interface {
-	ClaimLogDrains(ctx context.Context, system store.SystemScope, limit, batchRuns int, lease time.Duration) ([]domain.LogDrainClaim, error)
+	ClaimLogDrains(ctx context.Context, system store.SystemScope, limit, batchRuns int, lease, retention time.Duration) ([]domain.LogDrainClaim, error)
 	ListLogDrainBatch(ctx context.Context, system store.SystemScope, claim domain.LogDrainClaim, limit int) ([]domain.LogDrainEvent, error)
 	PinLogDrainBatch(ctx context.Context, claim domain.LogDrainClaim, upTo int64) (bool, error)
-	AdvanceLogDrain(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int) (bool, error)
+	AdvanceLogDrain(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int, answer domain.LogDrainAnswer) (bool, error)
 	DeferLogDrain(ctx context.Context, claim domain.LogDrainClaim, retry domain.LogDrainRetry) (bool, error)
 	// RecordLogDrainDead tells the project, in its audit record, that the drain
 	// gave up on runs.
 	RecordLogDrainDead(ctx context.Context, system store.SystemScope, claim domain.LogDrainClaim, dead domain.LogDrainDead) error
+	// DropOverdueLogDrainRuns passes runs a working drain is too far behind to
+	// send, and tells the project, in one transaction.
+	DropOverdueLogDrainRuns(ctx context.Context, system store.SystemScope, claim domain.LogDrainClaim, retention time.Duration) (int64, bool, error)
+	// StopLogDrain turns off a drain that kept failing, and tells the project, in
+	// one transaction. It reports false when the claim lost its lease or the drain
+	// is off already.
+	StopLogDrain(ctx context.Context, system store.SystemScope, claim domain.LogDrainClaim, stop domain.LogDrainStop) (bool, error)
 	SweepLogDrainFeed(ctx context.Context, system store.SystemScope, retention time.Duration, limit int) (domain.LogDrainSweep, error)
 }
 
@@ -203,7 +212,7 @@ func (w *Worker) claim(ctx context.Context, limit int) []domain.LogDrainClaim {
 	defer cancel()
 	// An error can come with claims: one unreadable drain does not hold back the
 	// others.
-	claims, err := w.store.ClaimLogDrains(claimCtx, drainScope, limit, w.batchRuns, leaseDuration)
+	claims, err := w.store.ClaimLogDrains(claimCtx, drainScope, limit, w.batchRuns, leaseDuration, feedRetention)
 	if err != nil && ctx.Err() == nil {
 		slog.Error("log drain worker: claim drains", "error", err)
 	}
@@ -261,6 +270,10 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 	defer span.End()
 	crashpoint.Hit(crashpoint.LogDrainAfterClaim)
 	w.reportUnknownLevels(ctx, claim.Drain)
+	if claim.Overdue {
+		w.dropOverdue(ctx, claim)
+		return
+	}
 
 	batch, err := w.read(ctx, claim)
 	switch {
@@ -277,7 +290,7 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: claim.UpTo, Failures: failures, Delay: retryDelay(failures)})
 		return
 	case len(batch.events) == 0:
-		w.advance(ctx, claim, batch.upTo, claim.Failures)
+		w.advance(ctx, claim, batch.upTo, claim.Failures, domain.LogDrainAnswer{})
 		return
 	}
 
@@ -290,6 +303,40 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 		span.SetStatus(codes.Error, err.Error())
 	}
 	w.settle(ctx, claim, batch, err)
+}
+
+// dropOverdue passes the runs of a working drain that are older than the feed keeps them.
+func (w *Worker) dropOverdue(ctx context.Context, claim domain.LogDrainClaim) {
+	dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	runs, held, err := w.store.DropOverdueLogDrainRuns(dropCtx, drainScope, claim, feedRetention)
+	switch {
+	case err != nil:
+		slog.Error("log drain worker: drop overdue runs, trying again", "drain_id", claim.Drain.ID, "error", err)
+		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: claim.UpTo, Failures: claim.Failures, Delay: retryDelay(claim.Failures + 1)})
+	case !held:
+		slog.Warn("log drain worker: lease lost before overdue runs were dropped", "drain_id", claim.Drain.ID)
+	case runs > 0:
+		drainMetrics().expired.Add(dropCtx, runs)
+		slog.Error("log drain worker: drain is too far behind, runs dropped",
+			"drain_id", claim.Drain.ID, "project_id", claim.Drain.ProjectID, "runs", runs, "retention", feedRetention)
+	}
+}
+
+// stopDrain turns off a drain that has failed for stopAfter. It reports false when the drain goes on.
+func (w *Worker) stopDrain(ctx context.Context, claim domain.LogDrainClaim, stop domain.LogDrainStop) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
+	defer cancel()
+	stopped, err := w.store.StopLogDrain(ctx, drainScope, claim, stop)
+	if err != nil {
+		slog.Error("log drain worker: stop drain, trying again", "drain_id", claim.Drain.ID, "error", err)
+	}
+	if stopped {
+		drainMetrics().stopped.Add(ctx, 1)
+		slog.Error("log drain worker: drain turned off, it kept failing", "drain_id", claim.Drain.ID,
+			"project_id", claim.Drain.ProjectID, "failing_for", claim.FailingFor, "last_error", stop.Error)
+	}
+	return stopped
 }
 
 // read loads the claimed batch. When its runs hold more events than a request
@@ -353,7 +400,7 @@ func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch d
 		if claim.Failures >= failuresBeforeSplit {
 			failures = failuresBeforeSplit - failuresToSplitAgain
 		}
-		w.advance(ctx, claim, batch.upTo, failures)
+		w.advance(ctx, claim, batch.upTo, failures, domain.LogDrainAnswer{Verdict: domain.LogDrainAccepted})
 		return
 	}
 	if ctx.Err() != nil {
@@ -384,9 +431,21 @@ func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch d
 	// failures to reach the endpoint never are, so they are retried for as long
 	// as the feed keeps the runs.
 	stuck := status == http.StatusInternalServerError && failures >= failuresBeforeSplit
+
+	// A refusal of the content is about the events. Any other answer, and none, is
+	// about the endpoint, also when the batch is given up on.
+	answer := domain.LogDrainAnswer{Verdict: domain.LogDrainFailed, Error: publicReason(sendErr)}
+	if refusesContent {
+		answer.Verdict = domain.LogDrainRefusedContent
+	} else if claim.FailingFor >= stopAfter && w.stopDrain(ctx, claim, domain.LogDrainStop{
+		UpTo: batch.upTo, Failures: failures, StatusCode: status, Error: answer.Error,
+	}) {
+		w.count(ctx, "error", len(batch.events))
+		return
+	}
 	switch {
 	case (refusesContent || stuck) && len(batch.seqs) > 1:
-		retry := domain.LogDrainRetry{UpTo: batch.seqs[len(batch.seqs)/2-1], Failures: claim.Failures}
+		retry := domain.LogDrainRetry{UpTo: batch.seqs[len(batch.seqs)/2-1], Failures: claim.Failures, Answer: answer}
 		if stuck {
 			retry.Failures, retry.Delay = failures, retryDelay(failures)
 		}
@@ -407,17 +466,17 @@ func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch d
 			append(attrs, "run_id", runIDs[0], "run_count", len(runIDs), "reason", dead.Reason)...)
 		if err := w.recordDead(ctx, claim, dead); err != nil {
 			slog.Error("log drain worker: record runs given up on, trying again", "drain_id", claim.Drain.ID, "error", err)
-			w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: failures, Delay: retryDelay(failures)})
+			w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: failures, Delay: retryDelay(failures), Answer: answer})
 			return
 		}
 		w.count(ctx, "dead", len(batch.events))
 		drainMetrics().deadRuns.Add(context.WithoutCancel(ctx), int64(len(runIDs)),
 			metric.WithAttributes(attribute.String("reason", dead.Reason)))
-		w.advance(ctx, claim, batch.upTo, 0)
+		w.advance(ctx, claim, batch.upTo, 0, answer)
 	default:
 		slog.Error("log drain worker: drain events", append(attrs, "attempt", failures)...)
 		w.count(ctx, "error", len(batch.events))
-		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: failures, Delay: retryDelay(failures)})
+		w.postpone(ctx, claim, domain.LogDrainRetry{UpTo: batch.upTo, Failures: failures, Delay: retryDelay(failures), Answer: answer})
 	}
 }
 
@@ -450,10 +509,10 @@ func (w *Worker) count(ctx context.Context, status string, events int) {
 
 // advance and postpone write an outcome even while the worker stops. A write
 // that fails leaves the lease to expire, and the batch is sent again.
-func (w *Worker) advance(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int) {
+func (w *Worker) advance(ctx context.Context, claim domain.LogDrainClaim, upTo int64, failures int, answer domain.LogDrainAnswer) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
-	held, err := w.store.AdvanceLogDrain(ctx, claim, upTo, failures)
+	held, err := w.store.AdvanceLogDrain(ctx, claim, upTo, failures, answer)
 	reportOutcomeWrite(claim, held, err)
 }
 
@@ -488,7 +547,7 @@ func (w *Worker) sweep(ctx context.Context) {
 	drainMetrics().behind.Record(ctx, swept.Behind)
 	if swept.Expired > 0 {
 		drainMetrics().expired.Add(ctx, swept.Expired)
-		slog.Warn("log drain worker: runs expired from the feed before a drain received them",
+		slog.Warn("log drain worker: drains that are off passed runs over the retention",
 			"runs", swept.Expired, "retention", feedRetention)
 	}
 }

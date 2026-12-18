@@ -18,9 +18,8 @@ func TestCFG123_EverySettingIsRead(t *testing.T) {
 	t.Parallel()
 
 	unread := map[string]string{
-		"OTLP_METRIC_ENDPOINT":     "the docs say it is reserved",
-		"OTLP_METRIC_ENABLED":      "the docs say it is reserved",
-		"WEBHOOK_DISPATCH_TIMEOUT": "the webhook package has a fixed timeout and does not take this one",
+		"OTLP_METRIC_ENDPOINT": "the docs say it is reserved",
+		"OTLP_METRIC_ENABLED":  "the docs say it is reserved",
 	}
 
 	var code strings.Builder

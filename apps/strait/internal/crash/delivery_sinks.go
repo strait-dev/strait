@@ -28,6 +28,8 @@ type SinkHit struct {
 	// notification, or the Idempotency-Key token of a log drain batch. A webhook
 	// batch request makes one hit for each delivery it carries.
 	Key string
+	// ReplayKey is the key a receiver drops a repeated webhook by.
+	ReplayKey string
 	// Items are the ids of the run events a log drain request carried, in order.
 	Items []string
 	// Refused reports that the sink answered the request with an error.
@@ -108,7 +110,9 @@ func (d *DeliverySinks) serveWebhook(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	d.record(SinkWebhook, SinkHit{At: now, Key: r.Header.Get("X-Strait-Delivery-Id")})
+	d.record(SinkWebhook, SinkHit{
+		At: now, Key: r.Header.Get("X-Strait-Delivery-Id"), ReplayKey: r.Header.Get("X-Strait-Replay-Key"),
+	})
 	w.WriteHeader(http.StatusOK)
 }
 

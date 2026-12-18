@@ -56,6 +56,12 @@ Response:
 
 A `secret` field in the request body is ignored. Server-side generation guarantees a sufficiently strong, randomly distributed signing key. Existing subscriptions are unaffected; rotate them with `POST /v1/webhooks/subscriptions/{id}/rotate-secret` if you want to migrate to a freshly generated secret.
 
+A project can have at most 100 active subscriptions. One more is refused with `409`.
+
+## Deleting a Subscription
+
+When you delete a subscription, Strait cancels its deliveries that are still waiting, and their status becomes `canceled`. A request that is already on its way can still arrive, and it is signed. The deliveries that ended before stay in the list, but you cannot retry or replay them, because the signing secret is deleted with the subscription. Both calls answer `409`.
+
 ## Event Types
 
 | Event Type | Description |
@@ -235,6 +241,30 @@ Each server node sends at most `WEBHOOK_CONCURRENCY` (default 50) requests at on
 A fifth of a node's slots, and at least one, are kept for hosts with no request open on that node, one request each. Several slow hosts together therefore cannot take every slot either: with the defaults, nine hung hosts still leave room for the rest. The same rule means that while only a few hosts have deliveries waiting, a node keeps about 40 of its 50 slots busy.
 
 A new delivery starts as soon as the change that created it commits. A retry is picked up within half a second of its scheduled time when a slot is free.
+
+## Reviewing New URLs
+
+A project can hold back deliveries to a webhook URL until a project admin approves the URL. The review is off by default. Turn it on with a key that has the `projects:manage` scope and is not bound to an environment:
+
+```bash
+curl -sS -X PUT "$STRAIT_BASE_URL/v1/webhooks/url-review" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"enabled": true}' | jq
+```
+
+The review covers every place where you set a webhook URL: subscriptions, the `webhook_url` of a job, the `notify_url` of a wait, and the `event_notify_url` of a pipeline step. The URLs in use when you turn it on are approved at once, so nothing that works today stops. After that, a delivery to a new or changed URL stays `pending` with `waiting_for` set to `url_approval`. It uses none of its attempts and is kept until you decide.
+
+`GET /v1/webhooks/url-review` lists the URLs that wait. Approve one by its `id`, and its deliveries are sent:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/url-review/approvals" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"id": "'"$WAITING_URL_ID"'"}' | jq
+```
+
+An approval covers the whole URL, with its path and query. To drop the deliveries of a subscription whose URL you do not want, delete the subscription. Turning the review off sends every delivery that waits and forgets the approvals. Test sends are not reviewed. The [Record](/concepts/audit-logging) keeps each change and each approval.
 
 ## Security
 

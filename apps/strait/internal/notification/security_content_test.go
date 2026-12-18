@@ -49,6 +49,18 @@ func TestSecurityNotificationContent(t *testing.T) {
 		assert.LessOrEqual(t, len(msg.Content), maxNotificationPayloadBytes+64)
 	})
 
+	t.Run("SEC-035 a pagerduty alert carries the event and cuts a huge payload", func(t *testing.T) {
+		t.Parallel()
+
+		body, err := marshalPagerDutyEvent("key", &domain.NotificationDelivery{ID: "del-1", EventType: "run.failed", Payload: payload})
+		require.NoError(t, err)
+		var msg pagerDutyEvent
+		require.NoError(t, json.Unmarshal(body, &msg))
+		assert.Equal(t, "Strait run.failed", msg.Payload.Summary[:len("Strait run.failed")])
+		assert.Contains(t, msg.Payload.CustomDetails.Event, "run-1")
+		assert.LessOrEqual(t, len(msg.Payload.CustomDetails.Event), maxNotificationPayloadBytes+64)
+	})
+
 	t.Run("SEC-035 an email for an unknown event cuts a huge payload", func(t *testing.T) {
 		t.Parallel()
 

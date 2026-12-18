@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -28,12 +29,8 @@ func (s *Server) handleListWebhookDeliveries(ctx context.Context, input *ListWeb
 		return nil, err
 	}
 	status := input.Status
-	if status != "" {
-		switch status {
-		case domain.WebhookStatusPending, domain.WebhookStatusDelivered, domain.WebhookStatusFailed, domain.WebhookStatusDead:
-		default:
-			return nil, huma.Error400BadRequest("status is invalid")
-		}
+	if status != "" && !slices.Contains(domain.WebhookStatuses(), status) {
+		return nil, huma.Error400BadRequest("status is invalid")
 	}
 	limit, cursor, err := parsePaginationFromStrings(input.Limit, input.Cursor)
 	if err != nil {
@@ -174,6 +171,9 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 		if errors.Is(err, store.ErrWebhookDeliveryNotRetriable) {
 			return nil, huma.Error409Conflict("only failed or dead deliveries can be retried")
 		}
+		if errors.Is(err, store.ErrWebhookDeliveryUnsubscribed) {
+			return nil, huma.Error409Conflict(deliveryUnsubscribed)
+		}
 		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "delivery not found", "failed to retry delivery")
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryRetried, "webhook_delivery", deliveryID, map[string]any{
@@ -182,6 +182,9 @@ func (s *Server) handleRetryWebhookDelivery(ctx context.Context, input *RetryWeb
 	})
 	return &RetryWebhookDeliveryOutput{Body: sanitizeWebhookDeliveryResponsePtr(retried)}, nil
 }
+
+// deliveryUnsubscribed refuses to send a delivery again when the secret that signed it is gone.
+const deliveryUnsubscribed = "the webhook subscription of this delivery is deleted"
 
 func sanitizeWebhookDeliveryResponses(deliveries []domain.WebhookDelivery) []domain.WebhookDelivery {
 	for i := range deliveries {

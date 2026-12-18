@@ -130,15 +130,16 @@ func (r *Relay) buildWait(e *batchEvent, wait store.OutboxEventWait, due time.Ti
 	return nil
 }
 
-func waitRecord(triggerID string, wait store.OutboxEventWait) clickhouse.EventTriggerEventRecord {
+func waitRecord(environmentID, triggerID string, wait store.OutboxEventWait) clickhouse.EventTriggerEventRecord {
 	return clickhouse.EventTriggerEventRecord{
-		TriggerID:   triggerID,
-		EventKey:    wait.EventKey,
-		ProjectID:   wait.ProjectID,
-		SourceType:  wait.SourceType,
-		Status:      domain.EventTriggerStatusWaiting,
-		TimeoutSecs: uint32(min(max(wait.TimeoutSecs, 0), math.MaxInt32)),
-		CreatedAt:   wait.RequestedAt,
+		TriggerID:     triggerID,
+		EventKey:      wait.EventKey,
+		ProjectID:     wait.ProjectID,
+		EnvironmentID: environmentID,
+		SourceType:    wait.SourceType,
+		Status:        domain.EventTriggerStatusWaiting,
+		TimeoutSecs:   uint32(min(max(wait.TimeoutSecs, 0), math.MaxInt32)),
+		CreatedAt:     wait.RequestedAt,
 	}
 }
 
@@ -150,7 +151,7 @@ func closedWaitRecord(event store.OutboxEvent, closed closedWaitPayload, wait st
 	if received && wait.TriggerType == domain.TriggerTypeSleep {
 		return clickhouse.EventTriggerEventRecord{}, false
 	}
-	record := waitRecord(closed.TriggerID, wait)
+	record := waitRecord(event.EnvironmentID, closed.TriggerID, wait)
 	record.Status = closed.State
 	// A timeout stamps no time on the wait: it ended when the change was made.
 	ended := event.CreatedAt
@@ -167,6 +168,7 @@ func approvalRecord(event store.OutboxEvent, approval approvalPayload) clickhous
 		PipelineRunID: approval.RunID,
 		StepRunID:     approval.StepRunID,
 		ProjectID:     event.ProjectID,
+		EnvironmentID: event.EnvironmentID,
 		Status:        approval.State,
 		RequestedAt:   approval.RequestedAt,
 		ApprovedAt:    approval.DecidedAt,

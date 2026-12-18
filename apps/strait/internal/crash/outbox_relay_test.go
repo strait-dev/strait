@@ -238,46 +238,50 @@ func TestOutboxRelayLeaderKill(t *testing.T) {
 		assert.Equal(t, ids, p.Feed.Seen())
 	})
 
-	t.Run("EVT-051 a failed event keeps its attempts and next attempt time across a kill", func(t *testing.T) {
+	t.Run("EVT-051 EVT-239 an event a sink is owed keeps its attempts and next attempt time across a kill", func(t *testing.T) {
 		p := s.leaderA(ctx, t)
-		stuck, other := uuid.NewString(), uuid.NewString()
+		stuck := uuid.NewString()
 		repair, err := s.FailRelayDelivery(ctx, stuck)
 		require.NoError(t, err)
 		t.Cleanup(func() { assert.NoError(t, repair(context.WithoutCancel(ctx))) })
 		first := publishRuns(ctx, t, p, stuck)[0]
-		unrelated := publishRuns(ctx, t, p, other)[0]
 		second := publishRuns(ctx, t, p, stuck)[0]
+		ids := []string{first, second}
 
-		// The fourth attempt backs off 8 s, long enough to kill and take over.
-		var before RelayRow
-		require.Eventually(t, func() bool {
-			before, err = s.RelayRow(ctx, first)
-			return err == nil && before.Attempts >= 4
-		}, time.Minute, 100*time.Millisecond)
-		require.NotNil(t, before.NextAttemptAt)
+		// A try counts when the sink took another row since the last one, so other runs go on. The fourth
+		// attempt backs off 8 s, long enough to kill and take over.
+		var before RelayOwed
+		for deadline := time.Now().Add(time.Minute); before.Attempts < 4; time.Sleep(250 * time.Millisecond) {
+			require.True(t, time.Now().Before(deadline), "attempts: %d", before.Attempts)
+			ids = append(ids, publishRuns(ctx, t, p, uuid.NewString())...)
+			before, _, err = s.RelayOwed(ctx, first)
+			require.NoError(t, err)
+		}
 
 		_, err = s.KillRelayLeader(ctx, s.a)
 		require.NoError(t, err)
 		later := publishRuns(ctx, t, p, uuid.NewString())[0]
+		ids = append(ids, later)
 		require.NoError(t, p.Feed.Wait(ctx, relayPollBound, []string{later}), "the successor ran a pass")
 
-		after, err := s.RelayRow(ctx, first)
+		after, owed, err := s.RelayOwed(ctx, first)
 		require.NoError(t, err)
+		require.True(t, owed)
 		assert.Equal(t, before, after, "the successor tried the event before it was due")
-		held, err := s.RelayRow(ctx, second)
+		held, owed, err := s.RelayOwed(ctx, second)
 		require.NoError(t, err)
-		assert.Nil(t, held.PublishedAt, "a later event of the run passed the failed one")
+		assert.True(t, owed, "a later event of the run passed the owed one")
 		assert.Zero(t, held.Attempts)
+		requirePublished(ctx, t, p, RelayFailoverBound)
+		require.NoError(t, p.Feed.Wait(ctx, relayPollBound, ids), "the other sinks have every event")
 
 		require.NoError(t, repair(ctx))
-		requirePublished(ctx, t, p, RelayFailoverBound)
-		published, err := s.RelayRow(ctx, first)
-		require.NoError(t, err)
-		require.NotNil(t, published.PublishedAt)
-		assert.False(t, published.PublishedAt.Before(*before.NextAttemptAt), "published at %s, due at %s", published.PublishedAt, before.NextAttemptAt)
-		ids := []string{first, unrelated, second, later}
+		require.Eventually(t, func() bool {
+			_, owed, err := s.RelayOwed(ctx, second)
+			return err == nil && !owed
+		}, RelayFailoverBound, 100*time.Millisecond)
+		assert.False(t, time.Now().Before(before.NextAttemptAt), "written before it was due at %s", before.NextAttemptAt)
 		assertDeliveredOnce(ctx, t, p, ids)
-		require.NoError(t, p.Feed.Wait(ctx, relayPollBound, ids))
 		assert.Equal(t, []string{first, second}, p.Feed.SeenOf([]string{first, second}))
 	})
 

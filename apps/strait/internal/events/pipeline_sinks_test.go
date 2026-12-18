@@ -187,12 +187,10 @@ func TestRelayPipelineRunWebhooks(t *testing.T) {
 // relayRecords collects every record the export inserts.
 type relayRecords struct{ records []any }
 
-func (r *relayRecords) Insert(_ context.Context, records []any) error {
+func (r *relayRecords) Insert(_ context.Context, _ clickhouse.Batch, records []any) error {
 	r.records = append(r.records, records...)
 	return nil
 }
-
-func (r *relayRecords) Healthy(context.Context) bool { return true }
 
 func TestRelayPipelineAnalytics(t *testing.T) {
 	t.Parallel()
@@ -238,7 +236,9 @@ func TestRelayPipelineAnalytics(t *testing.T) {
 		done, failed := testutil.ID("relay-wfa-done"), testutil.ID("relay-wfa-failed")
 		foreign := testutil.ID("relay-wfa-foreign")
 		memory := newRelayMemory()
-		memory.stepErrors = map[string]store.OutboxStepError{
+		memory.steps = map[string]store.OutboxStepRun{
+			// Left over from the try before the one that completed.
+			done:    {ProjectID: project, Error: "exit status 2"},
 			failed:  {ProjectID: project, Error: "exit status 1"},
 			foreign: {ProjectID: testutil.ID("relay-wfa-elsewhere"), Error: "another project's error"},
 		}
@@ -264,8 +264,8 @@ func TestRelayPipelineAnalytics(t *testing.T) {
 		testutil.AssertEqual(t, records, []any{
 			row(done, "completed", ""), row(failed, "failed", "exit status 1"), row(foreign, "canceled", ""),
 		})
-		require.Len(t, memory.stepErrorReads, 1, "one read for the pass")
-		assert.ElementsMatch(t, []string{failed, foreign}, memory.stepErrorReads[0], "only steps that did not complete")
+		require.Len(t, memory.stepReads, 1, "one read for the pass")
+		assert.ElementsMatch(t, []string{done, failed, foreign}, memory.stepReads[0])
 	})
 }
 

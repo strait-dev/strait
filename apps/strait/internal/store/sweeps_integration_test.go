@@ -533,7 +533,7 @@ func TestSweepInboundEvents(t *testing.T) {
 		kept := []string{addEvent(t, byDefault, 29*day), addEvent(t, week, 6*day)}
 		gone := []string{addEvent(t, byDefault, 31*day), addEvent(t, week, 8*day)}
 
-		deleted, err := q.SweepRetainedEvents(ctx, system, 100)
+		deleted, err := q.SweepRetainedEvents(ctx, system, time.Now(), 100)
 
 		require.NoError(t, err)
 		assert.EqualValues(t, len(gone), deleted)
@@ -545,6 +545,22 @@ func TestSweepInboundEvents(t *testing.T) {
 		}
 	})
 
+	t.Run("EVT-069 the age is counted at the time of the pass and not of the delete", func(t *testing.T) {
+		mustClean(t, ctx)
+		sweepExec(t, ctx, `DELETE FROM events`)
+		project := mustCreateJob(t, ctx, q, testutil.ID("project-events-as-of")).ProjectID
+		event := addEvent(t, project, 30*24*time.Hour+time.Minute)
+
+		deleted, err := q.SweepRetainedEvents(ctx, system, time.Now().Add(-time.Hour), 100)
+		require.NoError(t, err)
+		assert.Zero(t, deleted, "it was too young an hour ago, when the pass asked for the export lag")
+		assert.True(t, exists(t, event))
+
+		deleted, err = q.SweepRetainedEvents(ctx, system, time.Now(), 100)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, deleted)
+	})
+
 	t.Run("DB-078 one sweep deletes no more than its limit", func(t *testing.T) {
 		mustClean(t, ctx)
 		sweepExec(t, ctx, `DELETE FROM events`)
@@ -553,7 +569,7 @@ func TestSweepInboundEvents(t *testing.T) {
 			addEvent(t, project, 40*24*time.Hour)
 		}
 
-		deleted, err := q.SweepRetainedEvents(ctx, system, 2)
+		deleted, err := q.SweepRetainedEvents(ctx, system, time.Now(), 2)
 
 		require.NoError(t, err)
 		assert.EqualValues(t, 2, deleted)

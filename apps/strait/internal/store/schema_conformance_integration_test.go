@@ -26,13 +26,15 @@ var schemaNaturalKeys = map[string]string{
 	"cost_holds":                 "run_id",
 	"cost_reservations":          "run_id",
 	"cost_stats_hourly":          "project_id,hour",
-	"endpoint_circuit_state":     "endpoint_url",
-	"endpoint_health_scores":     "endpoint_url",
-	"idempotency_keys":           "project_id,key",
-	"job_cost_estimates":         "job_id",
-	"run_stats":                  "project_id,job_id,span_secs,bucket,outcome,latency_bin",
-	"job_stats_hourly":           "job_id,hour",
-	"log_drain_cursors":          "project_id,drain_id",
+	// One row while deliveries are paused, none otherwise.
+	"delivery_pause":         "only_row",
+	"endpoint_circuit_state": "endpoint_url",
+	"endpoint_health_scores": "endpoint_url",
+	"idempotency_keys":       "project_id,key",
+	"job_cost_estimates":     "job_id",
+	"run_stats":              "project_id,job_id,span_secs,bucket,outcome,latency_bin",
+	"job_stats_hourly":       "job_id,hour",
+	"log_drain_cursors":      "project_id,drain_id",
 	// seq is the order drain cursors resume from.
 	"log_drain_feed":            "project_id,seq",
 	"outbox_claims":             "outbox_id",
@@ -56,6 +58,9 @@ var schemaNaturalKeys = map[string]string{
 	"timers":                    "kind,subject_id",
 	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
+	"event_sink_owed":           "event_id,sink",
+	"webhook_url_approvals":     "project_id,url_hash",
+	"webhook_url_reviews":       "project_id",
 	"workflow_run_steps":        "run_id,step_key",
 	"workflow_run_pauses":       "run_id",
 	// One cleanup run for each parent.
@@ -71,6 +76,7 @@ var schemaOtherIDs = map[string]string{
 	// Append-only ledgers whose readers resume from the highest id seen.
 	"outbox_batches": "bigint",
 	// Single-row tables.
+	"event_export_batch": "boolean",
 	"event_outbox_relay": "boolean",
 	"schema_version":     "integer",
 	// Ids issued outside Strait or built from other values.
@@ -84,6 +90,7 @@ var schemaOtherIDs = map[string]string{
 var schemaTextReferences = map[string]bool{
 	// An event trigger's id is text, so the column that names any aggregate is too.
 	"event_outbox.aggregate_id":           true,
+	"event_sink_owed.aggregate_id":        true,
 	"anomaly_settings.org_id":             true,
 	"api_keys.org_id":                     true,
 	"billing_cost_events.org_id":          true,

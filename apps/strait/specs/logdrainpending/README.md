@@ -33,7 +33,7 @@ The cursor, the lease and the batch themselves are [logdrain](../logdrain/README
 | `Feed` | `CreateOutboxLogDrainRuns`: one statement inserts the feed rows and writes `fed_seq` on the cursor rows of the project's drains, inside the fenced relay pass |
 | `Claim` | `ClaimLogDrains`, which reads the listed drains, locks them in key order and leases them only while `last_seq` is what it read |
 | `Advance` | `AdvanceLogDrain` |
-| `Expire` | the retention delete of `SweepLogDrainFeed` |
+| `Expire` | rows that leave the feed without being sent. `SweepLogDrainFeed` removes a row only after every drain passed it, so this stands for a deleted project or a repair by hand |
 | `MissedFeed` | a drain created while a relay pass ran: the pass wrote no mark for it |
 | `Fix` | the repair statement of `SweepLogDrainFeed`: it raises `fed_seq` for a drain with a fed row past both marks |
 | `SweepRead`, `SweepWrite` | the last statement of `SweepLogDrainFeed`: its snapshot picks drains with nothing past the cursor, and its update writes only while `fed_seq` and `last_seq` are still what it read |

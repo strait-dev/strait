@@ -1,9 +1,13 @@
 # Event outbox relay model
 
 `Outbox.tla` models the events of one or two aggregates (runs): producers that take a `seq` before
-they commit, relays that elect a leader and fence their passes and exports, the write of a batch's
-delivery rows together and its fallback, and a client of the live updates. Model last confirmed
-against the code at `73832ab9c`.
+they commit, relays that elect a leader and fence their passes and exports, a batch in which an event
+fails, and a client of the live updates.
+
+A row of a sink here means the row, or the note that the sink is owed it, which commits in its place.
+A sink that cannot take its rows does not fail the event; [sinkowed](../sinkowed/README.md) models that. An event
+fails here when it cannot go to any sink: Redis refused the cache barrier of a permission change, or its
+rows cannot be built.
 
 ```sh
 cd apps/strait
@@ -19,10 +23,10 @@ says about each:
 |---|---|---|---|
 | Every committed event reaches the sink at least once | holds; an event is given up on after 10 failed tries (by design) | holds; a refused row goes to `event_export_dead` | does not hold: an event is marked published although Redis refused it (by design) |
 | Events of one aggregate arrive in order | holds while producers of the aggregate are serialized, which `events.Publish` requires | not checked | a replaced relay can send an older event again (by design); a client that ignores a lower `seq` never goes back |
-| A fenced-off old leader writes nothing to PostgreSQL | holds | holds for `exported_at` and `event_export_dead`; its ClickHouse rows can remain | not a database write |
+| A fenced-off old leader writes nothing to PostgreSQL | holds | holds for `exported_at` and `event_export_dead`; its ClickHouse rows can remain, and its successor's batch drops them as a repeat | not a database write |
 | A leader that lost its session cannot fence off its successor | holds | | |
 | A rolled back transaction yields no event | holds | holds | holds |
-| An event that cannot be written holds back its own aggregate only, and only it counts an attempt | holds | not checked | |
+| An event that fails as a whole holds back its own aggregate only, and only it counts an attempt | holds | not checked | |
 
 Delivery rows are also written exactly once per published event, and a relay that stops running at
 any point, in or between passes, does not stop delivery: the database ends its session (30 s) and
@@ -31,8 +35,8 @@ waits in `TakeFence` while a lost pass still holds the fence row, and goes on on
 
 ## An export that writes its batches down
 
-The code inserts a batch again after a fault, so ClickHouse can hold a row twice. `OutboxFixedExport.cfg`
-models the design that ends this, which the code does not have yet: the export writes a batch down under
+`OutboxFixedExport.cfg` models the export as the code does it (`writeDown`, `send` and `closeBatch` in
+`internal/events/export.go`). The other configurations leave the token out. The export writes a batch down under
 the fence before it sends it, sends it with its id as the dedupe token, and closes it in the transaction that
 marks its events. `ExportedOnce` then holds next to `ExportedHasRow` and `EveryEventDelivered`, for a relay
 that is killed at any step, one that stops running and wakes up later, and an insert whose answer is lost.
@@ -93,12 +97,12 @@ The mutations, each removing one guard of the code:
   leader keeps the lock and nothing is delivered.
 - `OutboxBrokenWatermark.cfg`: scan after the highest published `seq`. A lower `seq` that commits
   late is never delivered.
-- `OutboxBrokenBulkIsolation.cfg`: no fallback after the write of a batch fails. Every event of the
+- `OutboxBrokenBulkIsolation.cfg`: one event that fails fails the batch. Every event of the
   batch counts an attempt and waits.
 - `OutboxBrokenExportAtPublish.cfg`: the publishing pass marks every event exported, one that has
   an analytics row too. Its row is never written.
-- `OutboxBrokenBulkOrder.cfg`: a fallback that writes the events behind the one that failed. The
-  failed one is later written after a newer one of its aggregate.
+- `OutboxBrokenBulkOrder.cfg`: a pass that delivers the events behind the one that failed. The
+  failed one is later delivered after a newer one of its aggregate.
 - `OutboxBrokenExportNoToken.cfg`, `OutboxBrokenExportNewBatch.cfg`, `OutboxBrokenExportMarkFirst.cfg`: the
   design above with no token, with a new batch on a retry, or with the mark before the insert. The first two
   put a row in ClickHouse twice. The last one marks an event whose row is not there.
@@ -130,23 +134,21 @@ run once before the bulk write was added.
 
 ## What each action stands for
 
-Line numbers are at the commit above.
-
 | Action | Code |
 |---|---|
-| `Insert`, `End` | `InsertOutboxEvents`, `internal/store/event_outbox.go:114`, or a capture trigger, `migrations/000011_events_outbox.up.sql:131` to `240`; then the producer's commit or rollback |
+| `Insert`, `End` | `InsertOutboxEvents`, `internal/store/event_outbox.go`, or a capture trigger, `migrations/000011_events_outbox.up.sql:131` to `240`; then the producer's commit or rollback |
 | `TryLead` | `Relay.awaitLeadership`, `internal/events/relay.go`; `internal/store/event_outbox_listener.go:70` |
-| `TakeFence` | `Relay.session`, `internal/events/relay.go`; `OutboxListener.TakeFence`, `internal/store/event_outbox_listener.go:83`; `AcquireOutboxFence`, `internal/store/event_outbox.go:163` |
+| `TakeFence` | `Relay.session`, `internal/events/relay.go`; `OutboxListener.TakeFence`, `internal/store/event_outbox_listener.go:83`; `AcquireOutboxFence`, `internal/store/event_outbox.go` |
 | `Notice` | `TakeFence` fails in `Relay.session` or `Wait` in `Relay.lead`, `internal/events/relay.go` |
-| `Hold` | `holdFence`, `internal/events/relay.go`; `HoldOutboxFence`, `internal/store/event_outbox.go:176` |
-| `List` | `ListPendingOutboxEvents`, `internal/store/event_outbox.go:196`; `admit` and `plan`, `internal/events/plan.go:87` and `112` |
-| `Bulk` | `write`: `writeRows` for every event under one savepoint, `internal/events/relay.go` |
-| `Fallback` | `writeApart` per event and the `blocked` aggregates, `internal/events/relay.go` |
-| `Broadcast` | `r.broadcast`, called by `Relay.publishBatch`, `internal/events/relay.go`; `internal/events/sinks.go:423` |
-| `Commit` | `MarkOutboxEvents`, called by `Relay.publishBatch`, `internal/events/relay.go`; `internal/store/event_outbox.go:262`. With analytics, an event the export would only mark (`exportsNothing`, `internal/events/export.go`) is marked exported in the same write; `NoRow` is those events |
+| `Hold` | `holdFence`, `internal/events/relay.go`; `HoldOutboxFence`, `internal/store/event_outbox.go` |
+| `List` | `ListPendingOutboxEvents`, `internal/store/event_outbox.go`; `admit` and `plan`, `internal/events/plan.go` |
+| `Bulk` | `Relay.settle` finds an event that fails, or none, then `Relay.deliver` writes the rows of the rest, `internal/events/relay.go` |
+| `Fallback` | the `blocked` aggregates in `Relay.settle`, and `Relay.deliverApart` when a sink refuses the rows, `internal/events/relay.go` |
+| `Broadcast` | `Relay.broadcast`, `internal/events/sinks.go`, called by `Relay.deliver` |
+| `Commit` | `MarkOutboxEvents`, `internal/store/event_outbox.go`, called by `Relay.deliver`. With analytics, an event the export would only mark (`exportsNothing`, `internal/events/export.go`) is marked exported in the same write; `NoRow` is those events |
 | `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go` |
-| `ExportRead` | `export` and `exportBacklog`, `internal/events/export.go`; the reading transaction of `exportPass`, `readExportBatch` |
-| `ExportMark` | `insertAnalytics`, `internal/events/export.go`; the marking transaction, `markExported` |
+| `ExportRead` | `export` and `exportBacklog`, `internal/events/export.go`; the reading transaction of `exportPass`, `writeDown` |
+| `ExportMark` | `send`, `internal/events/export.go`; the marking transaction, `closeBatch` |
 | `Applies` | `activityStreamOrder.admit`, `internal/api/activity_stream.go`; the client rule in `apps/docs/concepts/real-time.mdx` |
 | `SessionEnds` | `idle_session_timeout`, `internal/store/event_outbox_listener.go:61`, or a lost connection |
 | `TxEnds` | `idle_in_transaction_session_timeout`, `internal/store/pool.go:116`, or a lost connection |
@@ -154,16 +156,14 @@ Line numbers are at the commit above.
 
 ## Left out
 
-More than two aggregates and batches larger than the events at hand; a delivery that cannot be
-built in memory, which waits like one that cannot be written; the log drain's bound on a pass; the
+More than two aggregates and batches larger than the events at hand; the log drain's bound on a pass; the
 500-event batch and the
 keepalive between batches; the leader's session ending its drain after a pass that read less than a
 batch (the wake notification and the poll bring the next pass; the model lets a pass run whenever
 an event is due, which covers any such pacing); cache invalidations and SLO wakes (both best effort); partitions and
 pruning (`maintain` is not fenced; its statements are safe to repeat); `Event.ID` repeats;
 `Relay.Drain` and `Relay.ExportPending`, which take the fence without the lock (no caller in
-`cmd/strait` reaches it); what the sinks put in their rows, so ClickHouse can hold a row twice
-(`run_analytics` is a `MergeTree`) after a relay is replaced or fails between its insert and its
-mark, except in `OutboxFixedExport.cfg`; the delivery workers that send the rows to customers; the activity stream forgetting
+`cmd/strait` reaches it); what the sinks put in their rows, and the token
+that keeps ClickHouse from holding a row twice, except in `OutboxFixedExport.cfg`; the delivery workers that send the rows to customers; the activity stream forgetting
 aggregates it has not seen for a long time. Timeouts are not timed: a session or transaction can end
 at any moment, which allows more than PostgreSQL does.

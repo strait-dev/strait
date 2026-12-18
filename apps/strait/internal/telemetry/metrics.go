@@ -89,6 +89,8 @@ type Metrics struct {
 
 	// Operational depth gauges.
 	WebhookBacklogDepth       metric.Int64Gauge
+	DeliveriesOldestDue       metric.Float64Gauge
+	DeliveriesPaused          metric.Float64Gauge
 	ClickHouseExporterPending metric.Int64Gauge
 
 	// Run lifecycle metrics.
@@ -641,6 +643,14 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		"strait_webhook_backlog_depth",
 		metric.WithDescription("Number of pending webhook deliveries"),
 	)
+	deliveriesOldestDue, _ := meter.Float64Gauge(
+		"strait_deliveries_oldest_due_seconds",
+		metric.WithDescription("How long the delivery that is due the longest has waited to be sent, by sink, 0 while deliveries are paused"),
+	)
+	deliveriesPaused, _ := meter.Float64Gauge(
+		"strait_deliveries_paused_seconds",
+		metric.WithDescription("How long an operator has had deliveries paused, 0 when they are sent"),
+	)
 	clickhouseExporterPending, _ := meter.Int64Gauge(
 		"strait_clickhouse_exporter_pending",
 		metric.WithDescription("Number of records buffered in ClickHouse exporter"),
@@ -867,6 +877,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		HTTPInflightRequests:        httpInflightRequests,
 		PprofRequests:               pprofRequests,
 		WebhookBacklogDepth:         webhookBacklogDepth,
+		DeliveriesOldestDue:         deliveriesOldestDue,
+		DeliveriesPaused:            deliveriesPaused,
 		ClickHouseExporterPending:   clickhouseExporterPending,
 		RunDuration:                 runDuration,
 		RunEndToEnd:                 runEndToEnd,

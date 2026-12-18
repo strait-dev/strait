@@ -21,6 +21,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_big_values_sweep_after", "idx_cli_device_codes_expires_at",
 		"idx_connections_revoked", "idx_debounce_pending_fire", "idx_enqueue_outbox_unconsumed",
 		"idx_event_outbox_failed", "idx_event_outbox_pending", "idx_event_outbox_unexported",
+		"idx_event_sink_owed_due", "idx_event_sink_owed_failed", "idx_event_sink_owed_oldest",
 		"idx_idempotency_keys_expires", "idx_job_memory_ttl", "idx_jobs_on_batch_window_secs_batch_max_size",
 		"idx_outbox_history_consumed_at", "idx_run_cost_owed_owed_at",
 		"idx_run_parked_gated", "idx_runs_due", "idx_runs_expires", "idx_runs_held", "idx_runs_live",
@@ -73,7 +74,7 @@ var schemaIndexesNotByProject = map[string][]string{
 	},
 	"sinks, notifications, SLOs and log drains, reshaped in phase 6": {
 		"idx_log_drain_cursors_behind", "idx_log_drain_feed_created", "idx_log_drains_enabled_created",
-		"idx_notification_deliveries_dedupe_key", "idx_notification_deliveries_pending",
+		"idx_notification_deliveries_dedupe_key", "idx_notification_deliveries_final", "idx_notification_deliveries_pending",
 		"idx_notification_deliveries_processing_lease", "idx_webhook_deliveries_claim_lease",
 		"idx_webhook_deliveries_claim_walk", "idx_webhook_deliveries_dedupe_key", "idx_webhook_deliveries_job_id",
 		"idx_webhook_deliveries_pending", "idx_webhook_deliveries_pending_claim",
@@ -94,7 +95,7 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
-		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_pipeline_dead_letters_project",
+		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_webhook_deliveries_waiting", "idx_pipeline_dead_letters_project",
 	},
 	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
 		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",

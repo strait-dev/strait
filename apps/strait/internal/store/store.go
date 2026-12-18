@@ -82,6 +82,11 @@ var (
 	ErrWorkerTaskNotFound               = errors.New("worker task not found")
 	// ErrWebhookDeliveryNotRetriable is a delivery in scope whose status is neither failed nor dead.
 	ErrWebhookDeliveryNotRetriable = errors.New("webhook delivery not retriable")
+	// ErrWebhookDeliveryUnsubscribed is a delivery of a subscription that is deleted. Its secret went
+	// with the subscription, so sending it again would send it unsigned.
+	ErrWebhookDeliveryUnsubscribed = errors.New("the webhook subscription of the delivery is deleted")
+	// ErrWebhookURLNotWaiting is an approval of a URL that no delivery of the project waits for.
+	ErrWebhookURLNotWaiting = errors.New("no webhook delivery waits for this url")
 )
 
 type DBTX interface {

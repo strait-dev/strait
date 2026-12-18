@@ -177,6 +177,7 @@ func pipelineRunRecord(event store.OutboxEvent, run pipelineRunPayload) clickhou
 		PipelineRunID: run.PipelineRunID,
 		PipelineID:    run.PipelineID,
 		ProjectID:     event.ProjectID,
+		EnvironmentID: event.EnvironmentID,
 		Status:        string(run.State),
 		TriggeredBy:   run.TriggeredBy,
 		DurationMs:    elapsedMs(run.StartedAt, run.FinishedAt, event.CreatedAt),
@@ -204,9 +205,10 @@ func decodeRanStep(event store.OutboxEvent) (pipelineStepPayload, bool) {
 	return step, step.State.IsTerminal() && step.StartedAt != nil
 }
 
-// stepRecord is the analytics row of a finished step. The error is what was read
-// about the step run, when its pipeline run is in the event's project.
-func stepRecord(event store.OutboxEvent, step pipelineStepPayload, stepError store.OutboxStepError) clickhouse.PipelineStepAnalyticsRecord {
+// stepRecord is the analytics row of a finished step. The environment and the
+// error are what was read about the step run, when its pipeline run is in the
+// event's project.
+func stepRecord(event store.OutboxEvent, step pipelineStepPayload, stored store.OutboxStepRun) clickhouse.PipelineStepAnalyticsRecord {
 	record := clickhouse.PipelineStepAnalyticsRecord{
 		StepRunID:     step.StepRunID,
 		PipelineRunID: step.PipelineRunID,
@@ -220,8 +222,12 @@ func stepRecord(event store.OutboxEvent, step pipelineStepPayload, stepError sto
 		StartedAt:     step.StartedAt,
 		FinishedAt:    step.FinishedAt,
 	}
-	if stepError.ProjectID == event.ProjectID {
-		record.Error = stepError.Error
+	if stored.ProjectID == event.ProjectID {
+		record.EnvironmentID = stored.EnvironmentID
+		// A step that failed, was retried and completed still holds the error of the failed try.
+		if step.State != domain.StepCompleted {
+			record.Error = stored.Error
+		}
 	}
 	return record
 }

@@ -52,7 +52,7 @@ func TestLogDrainBatchesWithOneTimestamp(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, first, again)
 			got = append(got, lo.Map(batch, func(e domain.LogDrainEvent, _ int) string { return e.Event.ID })...)
-			_, err = f.q.AdvanceLogDrain(ctx, claims[0], claims[0].UpTo, 0)
+			_, err = f.q.AdvanceLogDrain(ctx, claims[0], claims[0].UpTo, 0, domain.LogDrainAnswer{})
 			require.NoError(t, err)
 		}
 		assert.Equal(t, want, got, "an event was skipped or repeated, or left its run's order")

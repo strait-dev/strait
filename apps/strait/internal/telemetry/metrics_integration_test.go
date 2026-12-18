@@ -123,6 +123,7 @@ func TestOBS024_OneRunRecordsTheStandardMetrics(t *testing.T) {
 		}
 		for _, name := range []string{
 			"strait_events_outbox_oldest_unpublished_seconds",
+			"strait_events_outbox_oldest_unexported_seconds",
 			"strait_events_outbox_pending",
 			"strait_db_pool_acquired_conns",
 			"strait_db_pool_max_conns",

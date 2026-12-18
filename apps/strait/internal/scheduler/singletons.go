@@ -25,6 +25,7 @@ const (
 	retentionAlertsLockID            int64 = 900_100_056
 	retentionEventsLockID            int64 = 900_100_057
 	retentionRecordsLockID           int64 = 900_100_058
+	retentionDeliveriesLockID        int64 = 900_100_059
 	cronLeaderLockID                 int64 = 900_100_061
 	dependencyReleaseLockID          int64 = 900_100_070
 	pipelineRepairLockID             int64 = 900_100_071
@@ -123,6 +124,7 @@ func Singletons() []Singleton {
 		{Name: "sweep_keys", LockID: retentionKeysLockID, Bound: 5 * time.Minute},
 		{Name: "slo_evaluator", LockID: sloEvaluatorLockID, Bound: defaultSLOEvaluatorInterval},
 		{Name: "retention_events", LockID: retentionEventsLockID, Bound: 10 * time.Minute},
+		{Name: "retention_deliveries", LockID: retentionDeliveriesLockID, Bound: 10 * time.Minute},
 		{Name: "sweep_engine", LockID: retentionEngineLockID, Bound: 15 * time.Minute},
 		{Name: "sweep_buffers", LockID: retentionBuffersLockID, Bound: 15 * time.Minute},
 		{Name: "anomaly_monitor", LockID: anomalyMonitorLockID, Bound: 15 * time.Minute},

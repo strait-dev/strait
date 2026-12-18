@@ -326,9 +326,8 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS for webhook destinations: webhook test and subscription URLs, notification webhook channels, workflow step `event_notify_url`, and SDK wait `notify_url`. API key rotation webhooks always require HTTPS. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs, and for the URL of a workflow registration. Job dispatch injects decrypted secrets and the run-token JWT, and a workflow call carries its call token, so enable this to reject plaintext HTTP endpoints. A run whose stored endpoint is HTTP fails without a call. |
 | `ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow private endpoint URLs. Not recommended unless the network is trusted. Cloud metadata and link-local addresses (`169.254.0.0/16`, `fe80::/10`) are never reachable, with this on or off; see [Cloud metadata and link-local addresses](/guides/security#cloud-metadata-and-link-local-addresses). With it on, a host name that does not resolve yet is accepted when a URL is saved, and checked on every connection. IPv4 addresses written in any form other than four decimal numbers (for example `2130706433` or `127.1`) are refused either way. |
-| `WEBHOOK_TIMEOUT` | `10s` | HTTP client timeout for webhook setup checks. `0` sets no client timeout. |
+| `WEBHOOK_TIMEOUT` | `10s` | Max time for one webhook request, with the answer. Whatever the value, a first attempt stops after 5 seconds and a later one after 15. `0` leaves only those two limits. |
 | `WEBHOOK_IDLE_CONN_TIMEOUT` | `1m` | Idle connection timeout for webhook transports. |
-| `WEBHOOK_DISPATCH_TIMEOUT` | `15s` | Max time for one webhook delivery attempt. |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `1048576` | Max webhook payload size. |
 | `WEBHOOK_MAX_ATTEMPTS` | `3` | Max attempts for webhook delivery. |
 | `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. A fifth of these slots, and at least one, are kept for endpoint hosts with no delivery in progress, so a few slow hosts cannot take them all. |
@@ -353,7 +352,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 
 | Variable | Default | Description |
 |---|---|---|
-| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection, never a pooler, for migrations (at start and in `strait migrate`) and for the sessions that listen for wake-ups: the job executors, one listener in every process that hears of new job dependencies, and the event relay, the timer leader and the leader that releases delayed runs, which also hold a session lock. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. Its role needs `UPDATE` on `event_outbox_relay`: the relay raises a fence there when it takes over and locks that row before it marks events published. |
+| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection, never a pooler, for migrations (at start and in `strait migrate`) and for the sessions that listen for wake-ups: the job executors, one listener in every process that hears of new job dependencies, and the event relay, the timer leader and the leader that releases delayed runs, which also hold a session lock. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. Its role needs `UPDATE` on `event_outbox_relay`: the relay raises a fence there when it takes over and locks that row before it marks events published. With ClickHouse export on, it also needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `event_export_batch`. |
 
 ## Retention
 
@@ -362,7 +361,11 @@ default), with an optional `retention_dead_letter_days` for dead-letter runs. A 
 deleted after the job runs of its steps and after its child pipeline runs. The `run_retention_days` limit caps
 both. A run is never deleted while it still answers its idempotency key (24 hours) or while its
 job's dedup or rate limit window counts it, and a replay is kept as long as the run it replays. Inbound events are kept for `retention_events_days`, 7 to
-30 and 30 by default. A deleted project is purged 30 days after the delete.
+30 and 30 by default. Webhook and notification deliveries that ended are deleted 30 days after they
+were made; one that is still pending is kept. A deleted project is purged 30 days after the delete.
+
+With the ClickHouse export on, runs and inbound events are not deleted while the export is more than 6
+hours behind. See [Analytics Export Lag](/operations/analytics-export-lag).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -370,7 +373,7 @@ job's dedup or rate limit window counts it, and a replay is kept as long as the 
 | `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
 | `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
 | `PIPELINE_RETENTION` | `30d` | How long the finished pipeline runs of a project are kept while the project has changed no setting. After that its `retention_runs_days` counts for them too. `0` uses `retention_runs_days` from the start. |
-| `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. Empty or `0` keeps them `30` days. |
+| `EVENT_TRIGGER_RETENTION` | - | How long an event wait that ended is kept. Empty or `0` keeps it `30` days. It is kept longer while the analytics export is more than 6 hours behind. |
 | `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. `0` is the same as not set. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |

@@ -66,7 +66,7 @@ Start ==
     /\ refusedSeen' = IF ResumeFromCursor THEN refusedSeen ELSE {}
     /\ UNCHANGED <<page, stored, summaries, dead, exported, faults>>
 
-\* insertAnalytics of the run rows.
+\* send, in export.go, of the run rows.
 InsertSummaries ==
     /\ phase = "summaries"
     /\ summaries' = summaries \cup (Runs \ exported)
@@ -85,7 +85,7 @@ ReadPage ==
     /\ cursor' = IF ResumeFromCursor /\ NextPage # {} THEN Max(NextPage) ELSE cursor
     /\ UNCHANGED <<stored, summaries, refusedSeen, dead, exported, faults>>
 
-\* insertAnalytics of one page: a refused run's rows are set aside for
+\* send, in export.go, of one page: a refused run's rows are set aside for
 \* event_export_dead, the others are inserted.
 InsertPage ==
     /\ phase = "insert"
@@ -94,7 +94,7 @@ InsertPage ==
     /\ phase' = "mark"
     /\ UNCHANGED <<cursor, page, summaries, dead, exported, faults>>
 
-\* markExported, in one fenced transaction: a short page ends every timeline, a
+\* closeBatch, in one fenced transaction: a short page ends every timeline, a
 \* full one ends those of the runs ordered before its last row.
 Mark ==
     /\ phase = "mark"
@@ -257,7 +257,7 @@ TooLate(r) ==
     /\ UNCHANGED <<phase, cursor, page, stored, summaries, refusedSeen, dead, exported, faults>>
     /\ UNCHANGED <<fence, batch, nextId, tokens, twice, day>>
 
-\* markExported, in one transaction that holds the fence: the runs whose last row is
+\* closeBatch, in one transaction that holds the fence: the runs whose last row is
 \* in, the runs refused, the place of the next batch, and the end of this one. A
 \* relay that was replaced writes nothing and stops.
 MarkBatch(r) ==

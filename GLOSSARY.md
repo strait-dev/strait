@@ -319,6 +319,16 @@ Each event, step and run that refers to it is an **owner**, and it is deleted af
 _Avoid_: Blob, attachment, artifact
 _In code today_: `domain.ValueRef` and [bigvalue](apps/strait/internal/bigvalue/README.md), where it is a big value.
 
+**Delivery pause**:
+The stop of every delivery to customers, held by an operator. What is due waits without using an attempt.
+_Avoid_: Maintenance mode, kill switch
+_In code today_: table `delivery_pause`, `store.DeliveriesPaused`.
+
+**URL review**:
+The setting of a project under which a delivery to a new webhook URL waits until a project admin approves the URL.
+_Avoid_: Allowlist, URL verification
+_In code today_: tables `webhook_url_reviews` and `webhook_url_approvals`, `store.ApproveWebhookURL`.
+
 ## Engine
 
 **Mode**:

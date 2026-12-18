@@ -63,6 +63,12 @@
     "seconds": 182
   },
   {
+    "name": "delivery-takeover",
+    "job": 6,
+    "run": "^TestDeliveryTakenOverByAnotherNode$",
+    "seconds": 30
+  },
+  {
     "name": "log-drain",
     "job": 5,
     "run": "^TestLogDrainKills$",
@@ -168,6 +174,19 @@
     "job": 2,
     "run": "^TestWorkflowGatewayKill$",
     "seconds": 120
+  },
+  {
+    "name": "clickhouse-export",
+    "job": 2,
+    "run": "^TestClickHouseExportKills?$",
+    "kills": "20",
+    "seconds": 100
+  },
+  {
+    "name": "clickhouse-export-outage",
+    "job": 1,
+    "run": "^TestClickHouseExportStartsDuringOutage$",
+    "seconds": 40
   },
   {
     "name": "workflows-cleanup-waits",

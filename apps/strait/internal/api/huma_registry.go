@@ -752,7 +752,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "create-webhook-subscription", Method: http.MethodPost, Path: "/v1/webhooks/subscriptions",
-		Summary: "Create a webhook subscription", Description: "Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version.",
+		Summary: "Create a webhook subscription", Description: "Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version. A project has at most 100 active subscriptions.",
 		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
 	}, s.handleCreateWebhookSubscription)
 
@@ -764,7 +764,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-webhook-subscription", Method: http.MethodDelete, Path: "/v1/webhooks/subscriptions/{id}",
-		Summary: "Delete a webhook subscription", Description: "Removes a webhook subscription, stopping further deliveries.",
+		Summary: "Delete a webhook subscription", Description: "Removes a webhook subscription and cancels its pending deliveries. A request that is already under way may still arrive, signed.",
 		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleDeleteWebhookSubscription)
 
@@ -779,6 +779,42 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "Test a webhook subscription", Description: "Sends a test payload to a saved subscription's stored URL, signed with its signing secret.",
 		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 429, 500},
 	}, s.handleTestWebhookSubscription)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-webhook-url-review", Method: http.MethodGet, Path: "/v1/webhooks/url-review",
+		Summary: "Get the webhook URL review", Description: "Returns whether the project reviews new webhook URLs, and the URLs whose deliveries wait for an approval. Requires the webhooks:read scope and a key that is not bound to an environment.",
+		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleGetWebhookURLReview)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "set-webhook-url-review", Method: http.MethodPut, Path: "/v1/webhooks/url-review",
+		Summary: "Turn the webhook URL review on or off", Description: "With the review on, a delivery to a new or changed webhook URL waits until a project admin approves the URL. It covers the URLs of subscriptions, jobs, waits and pipeline steps. Turning it on approves the URLs in use. Turning it off sends what waits and forgets the approvals. Requires the projects:manage scope and a key that is not bound to an environment.",
+		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleSetWebhookURLReview)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "approve-webhook-url", Method: http.MethodPost, Path: "/v1/webhooks/url-review/approvals",
+		Summary: "Approve a webhook URL", Description: "Approves a URL that deliveries wait for, and sends them. Requires the projects:manage scope and a key that is not bound to an environment.",
+		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleApproveWebhookURL)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "get-delivery-pause", Method: http.MethodGet, Path: pathDeliveryPause,
+		Summary: "Get the delivery pause", Description: "Returns whether deliveries to customers are paused for every project. Requires the internal secret and no X-Project-Id.",
+		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleGetDeliveryPause)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "pause-deliveries", Method: http.MethodPut, Path: pathDeliveryPause,
+		Summary: "Pause every delivery", Description: "Stops deliveries to customers in every project. They wait without using attempts. A request that has left is not called back. Requires the internal secret and no X-Project-Id.",
+		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handlePauseDeliveries)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "resume-deliveries", Method: http.MethodDelete, Path: pathDeliveryPause,
+		Summary: "Resume deliveries", Description: "Lifts the pause. The deliveries that waited are sent, the oldest first. Requires the internal secret and no X-Project-Id.",
+		Tags: []string{tagWebhooks}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleResumeDeliveries)
 
 	// -- Notifications --
 	RegisterTypedOp(api, OpMeta{

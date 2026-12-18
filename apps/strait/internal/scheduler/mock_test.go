@@ -59,6 +59,7 @@ type mockReaperStore struct {
 	deleteOutboxHistoryFn                     func(context.Context, time.Time, int) (int64, error)
 	purgeQuarantinedOutboxFn                  func(context.Context, time.Time, int) (int64, error)
 	deleteEventTriggersFinishedBeforeFn       func(ctx context.Context, before time.Time, limit int) (int64, error)
+	analyticsExportLaggingFn                  func(ctx context.Context, system store.SystemScope, before time.Time) (bool, error)
 	cancelNonTerminalStepRunsFn               func(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 	cancelJobRunsByPipelineRunFn              func(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 }
@@ -463,6 +464,13 @@ func (m *mockReaperStore) ListReceivedEventTriggersWithStaleSteps(ctx context.Co
 		return m.listReceivedEventTriggersWithStaleStepsFn(ctx)
 	}
 	return nil, nil
+}
+
+func (m *mockReaperStore) AnalyticsExportLagging(ctx context.Context, system store.SystemScope, before time.Time) (bool, error) {
+	if m.analyticsExportLaggingFn != nil {
+		return m.analyticsExportLaggingFn(ctx, system, before)
+	}
+	return false, nil
 }
 
 func (m *mockReaperStore) DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {

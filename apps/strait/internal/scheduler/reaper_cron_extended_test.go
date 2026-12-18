@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 // Section separator.
@@ -34,6 +35,46 @@ func TestReaper_ReapOldEventTriggers_DeletesFinished(t *testing.T) {
 	r.ReapOnce(context.Background())
 	require.True(t, deleteCalled.
 		Load())
+}
+
+// EVT-069: the export reads an event wait from its row, so ended waits stay while the export is behind.
+func TestReaperKeepsEventWaitsForTheExport_EVT069(t *testing.T) {
+	t.Parallel()
+	const window = 30 * 24 * time.Hour
+
+	for name, tc := range map[string]struct {
+		lagging bool
+		err     error
+		deletes bool
+	}{
+		"the export is up to date":    {deletes: true},
+		"the export is behind":        {lagging: true},
+		"the export cannot be judged": {err: errors.New("no answer")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var asked, before time.Time
+			ms := &mockReaperStore{
+				analyticsExportLaggingFn: func(_ context.Context, _ store.SystemScope, at time.Time) (bool, error) {
+					asked = at
+					return tc.lagging, tc.err
+				},
+				deleteEventTriggersFinishedBeforeFn: func(_ context.Context, at time.Time, _ int) (int64, error) {
+					before = at
+					return 1, nil
+				},
+			}
+
+			NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil).WithEventTriggerRetention(window).
+				ReapOnce(context.Background())
+
+			require.False(t, asked.IsZero(), "the pass asks for the lag of the export")
+			assert.Equal(t, tc.deletes, !before.IsZero())
+			if tc.deletes {
+				assert.Equal(t, window-retentionExportLag, asked.Sub(before), "both ages count from one clock reading")
+			}
+		})
+	}
 }
 
 func TestReaper_ReapOldEventTriggers_DeleteError_NoPanic(t *testing.T) {

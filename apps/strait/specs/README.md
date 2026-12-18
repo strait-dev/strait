@@ -26,6 +26,7 @@ which function or statement each action stands for.
 | [child-limit](child-limit/README.md) | the limit on the runs one run starts: racing spawns, rollbacks, retention |
 | [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against reconnects whose row write is lost or late, disconnect cleanup and the lost-worker sweep |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
+| [sinkowed](sinkowed/README.md) | one sink of the relay that cannot take its rows: what it is owed, its retries, outages, rows that can never be written, and a relay that is replaced |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
@@ -36,11 +37,12 @@ which function or statement each action stands for.
 | [usage-admit-order](usage-admit-order/README.md) | the locks of transactions that admit several runs on usage limits: leases, the exact path and the order of the projects |
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
 | [replay-retention](replay-retention/README.md) | a dead letter, its replay and the two retention ages: the replay is kept while its original exists |
-| [logdrain](logdrain/README.md) | a log drain's durable cursor: the relay's feed, leases on several nodes, retries and refused runs |
+| [logdrain](logdrain/README.md) | a log drain's durable cursor: the relay's feed, leases on several nodes, retries and refused runs, a pause, a drain that stops after it failed for long, and the age of its runs |
 | [logdrainpending](logdrainpending/README.md) | which log drains a claim reads: the fed mark beside the cursor, and the sweep that clears it |
 | [webhooks](webhooks/README.md) | webhook delivery claims: leases, the per-host bulkhead and outcomes written together |
 | [webhookclaim](webhookclaim/README.md) | which hosts one node claims webhook deliveries from: the window, the bounded host walk and reserved slots |
 | [rowclaim](rowclaim/README.md) | how nodes lease rows without SKIP LOCKED: a lock-free read, key-ordered locks, a check after the lock |
+| [webhookreview](webhookreview/README.md) | the approval of a webhook URL against deliveries to it that are being written |
 | [webhookbreaker](webhookbreaker/README.md) | one endpoint's circuit breaker on several nodes, with half-open probes |
 | [debounce](debounce/README.md) | a debounce key's pending row: triggers, the poller and the sweep |
 | [batch-flush](batch-flush/README.md) | the buffered batches of a job: flushes beside a pause, the queued run quota, an API trigger and a failure |

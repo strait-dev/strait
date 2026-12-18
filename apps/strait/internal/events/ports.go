@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/pubsub"
 	"strait/internal/store"
@@ -21,7 +22,20 @@ type Store interface {
 	HoldOutboxFence(ctx context.Context, system store.SystemScope, fence int64) (bool, error)
 	ListPendingOutboxEvents(ctx context.Context, system store.SystemScope, limit int) ([]store.OutboxEvent, error)
 	MarkOutboxEvents(ctx context.Context, system store.SystemScope, outcomes []store.OutboxOutcome, exportDone bool) error
-	ListUnexportedOutboxEvents(ctx context.Context, system store.SystemScope, limit int) ([]store.OutboxEvent, error)
+	// LimitSinkWrites shortens the time limits of the statements that follow in the
+	// transaction.
+	LimitSinkWrites(ctx context.Context) error
+	NoteOwedSinks(ctx context.Context, system store.SystemScope, owed []store.OwedSinkEvent, now time.Time) error
+	ListOwedSinkEvents(ctx context.Context, system store.SystemScope, sink string, now time.Time, limit int) ([]store.OwedSinkEvent, error)
+	SettleOwedSinkEvents(ctx context.Context, system store.SystemScope, sink string, done []string, failed []store.OwedSinkEvent, now time.Time) error
+	OldestOwedSinkEvents(ctx context.Context, system store.SystemScope, sinks []string) (map[string]time.Time, error)
+	ListUnexportedOutboxEvents(ctx context.Context, system store.SystemScope, maxVersion, limit int) ([]store.OutboxEvent, error)
+	ReadExportBatch(ctx context.Context, system store.SystemScope) (store.ExportBatch, error)
+	OpenExportBatch(ctx context.Context, system store.SystemScope, batch store.ExportBatch) (store.ExportBatch, error)
+	SplitExportBatch(ctx context.Context, system store.SystemScope, batchID, table string) error
+	CloseExportBatch(ctx context.Context, system store.SystemScope, batchID string, left []string) error
+	ListExportBatchEvents(ctx context.Context, system store.SystemScope, ids []string) ([]store.OutboxEvent, error)
+	ListExportBatchRunEvents(ctx context.Context, system store.SystemScope, ids []string) ([]store.OutboxRunEvent, error)
 	MarkOutboxExported(ctx context.Context, system store.SystemScope, ids []string) error
 	RecordDeadExport(ctx context.Context, scope store.ProjectScope, e store.OutboxEvent, reason string) error
 	ReadOutboxBacklog(ctx context.Context, system store.SystemScope) (store.OutboxBacklog, error)
@@ -31,7 +45,7 @@ type Store interface {
 	ListOutboxSinkTargets(ctx context.Context, system store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error)
 	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs, withResult []string, withCosts bool) (map[string]store.OutboxRunDetail, error)
 	ListOutboxRunEvents(ctx context.Context, system store.SystemScope, runIDs []string, after store.OutboxRunEvent, limit int) ([]store.OutboxRunEvent, error)
-	ListOutboxStepErrors(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepError, error)
+	ListOutboxStepRuns(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepRun, error)
 	ListOutboxStepStages(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepStage, error)
 	ListOutboxEventWaits(ctx context.Context, system store.SystemScope, triggerIDs []string) (map[string]store.OutboxEventWait, error)
 	CreateOutboxWebhookDeliveries(ctx context.Context, system store.SystemScope, deliveries []store.OutboxWebhookDelivery) error
@@ -114,7 +128,8 @@ type SLOWaker interface {
 // Analytics stores the analytics rows of finished runs, pipeline runs and steps,
 // of new event waits, and of approvals.
 type Analytics interface {
-	// Insert writes the records now and reports whether they were accepted.
-	Insert(ctx context.Context, records []any) error
-	Healthy(ctx context.Context) bool
+	// Insert writes the records of one table now. The same batch sent again lands
+	// once. clickhouse.ErrRefused means that the rows are at fault and none of them
+	// is in; any other error says nothing about where they are.
+	Insert(ctx context.Context, batch clickhouse.Batch, records []any) error
 }

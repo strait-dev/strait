@@ -551,6 +551,8 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, room N
 	// two claims wait on each other in a cycle. The model is specs/rowclaim.
 	// A channel with no room is left out before the limit is applied, and so is
 	// what another has beyond its room, so neither hides the rows behind it.
+	// While an operator has paused deliveries nothing is claimed, so what waits
+	// uses no attempt and goes out when the pause is lifted.
 	query := `
 		WITH sending AS MATERIALIZED (
 			SELECT * FROM unnest($4::uuid[], $5::bigint[]) AS s(channel_id, sends)
@@ -566,7 +568,7 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, room N
 				n.status = 'processing'
 				AND n.lease_expires_at IS NOT NULL
 				AND n.lease_expires_at <= NOW()
-			)) AND COALESCE(s.sends, 0) < $6
+			)) AND COALESCE(s.sends, 0) < $6 AND NOT deliveries_paused()
 		), picked AS MATERIALIZED (
 			SELECT id
 			FROM due

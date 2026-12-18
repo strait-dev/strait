@@ -392,7 +392,7 @@ func TestConform_TheSweepKeepsEveryEventAnOpenWorkflowRunMayTake(t *testing.T) {
 	owed := stored(35 * day)
 	record(t, rec, "EventCommit", []any{2}, wftrace.Set("log", []any{1, 2}))
 
-	_, err = w.q.SweepRetainedEvents(t.Context(), store.NewSystemScope("workflow_wait_test"), 100)
+	_, err = w.q.SweepRetainedEvents(t.Context(), store.NewSystemScope("workflow_wait_test"), time.Now(), 100)
 	require.NoError(t, err)
 	var left []string
 	rows, err := w.Pool.Query(t.Context(), `SELECT id::text FROM events WHERE project_id = $1 ORDER BY received_at`, w.project)

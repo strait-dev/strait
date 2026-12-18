@@ -28,15 +28,16 @@ type ExporterConfig struct {
 
 // RunEventRecord maps to the run_events ClickHouse table.
 type RunEventRecord struct {
-	EventID   string
-	RunID     string
-	ProjectID string
-	JobID     string
-	EventType string
-	Level     string
-	Message   string
-	Metadata  string
-	CreatedAt time.Time
+	EventID       string
+	RunID         string
+	ProjectID     string
+	EnvironmentID string // empty for the whole project
+	JobID         string
+	EventType     string
+	Level         string
+	Message       string
+	Metadata      string
+	CreatedAt     time.Time
 }
 
 // RunAnalyticsRecord maps to the run_analytics ClickHouse table.
@@ -44,6 +45,7 @@ type RunAnalyticsRecord struct {
 	RunID               string
 	JobID               string
 	ProjectID           string
+	EnvironmentID       string // empty for the whole project
 	Status              string
 	ExecutionMode       string
 	Attempt             int
@@ -65,6 +67,7 @@ type PipelineApprovalEventRecord struct {
 	PipelineRunID string
 	StepRunID     string
 	ProjectID     string
+	EnvironmentID string // empty for the whole project
 	Status        string
 	RequestedAt   time.Time
 	ApprovedAt    *time.Time
@@ -82,6 +85,7 @@ type EventTriggerEventRecord struct {
 	TriggerID      string
 	EventKey       string
 	ProjectID      string
+	EnvironmentID  string // empty for the whole project
 	SourceType     string
 	Status         string
 	TimeoutSecs    uint32
@@ -95,6 +99,7 @@ type PipelineRunAnalyticsRecord struct {
 	PipelineRunID string
 	PipelineID    string
 	ProjectID     string
+	EnvironmentID string // empty for the whole project
 	Status        string
 	TriggeredBy   string
 	StepCount     uint16
@@ -110,6 +115,7 @@ type PipelineStepAnalyticsRecord struct {
 	PipelineRunID string
 	PipelineID    string
 	ProjectID     string
+	EnvironmentID string // empty for the whole project
 	StepRef       string
 	Status        string
 	DurationMs    uint64
@@ -301,21 +307,6 @@ func (e *Exporter) Stop() {
 	}
 }
 
-// Insert writes records now, bypassing the buffer, for a caller that must know
-// whether they were accepted.
-func (e *Exporter) Insert(ctx context.Context, records []any) error {
-	if e == nil {
-		return errors.New("clickhouse insert: exporter is not configured")
-	}
-	return e.insertBatch(ctx, records)
-}
-
-// Healthy reports whether ClickHouse answers, so a caller can tell a refused
-// record from an outage.
-func (e *Exporter) Healthy(ctx context.Context) bool {
-	return e != nil && e.client != nil && e.client.Healthy(ctx)
-}
-
 // PendingCount returns the number of records waiting to be flushed.
 func (e *Exporter) PendingCount() int {
 	if e == nil {
@@ -418,7 +409,11 @@ func (e *Exporter) flushWithin(ctx context.Context, timeout time.Duration) {
 	batch := taken.records()
 	flushCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := e.insertBatch(flushCtx, batch); err != nil {
+	err := e.client.EnsureSchema(flushCtx)
+	if err == nil {
+		err = e.insertBatch(flushCtx, batch)
+	}
+	if err != nil {
 		e.logger.Error("clickhouse exporter flush failed", "count", len(batch), "error", err)
 		if e.metrics != nil && e.metrics.FlushFailures != nil {
 			e.metrics.FlushFailures.Add(ctx, 1)
@@ -514,26 +509,27 @@ func (b *exportRecordBatch) add(logger *slog.Logger, rec any) {
 	}
 }
 
-func (b *exportRecordBatch) insert(ctx context.Context, e *Exporter) error {
+func (b *exportRecordBatch) insert(ctx context.Context, e *Exporter, insertedAt time.Time) error {
 	var errs []error
-	errs = appendBatchInsertError(ctx, errs, tableRunEvents, b.events, e.insertRunEvents)
-	errs = appendBatchInsertError(ctx, errs, tableRunAnalytics, b.analytics, e.insertRunAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "pipeline_approval_events", b.approvals, e.insertPipelineApprovalEvents)
+	errs = appendBatchInsertError(ctx, errs, tableRunEvents, b.events, at(insertedAt, e.insertRunEvents))
+	errs = appendBatchInsertError(ctx, errs, tableRunAnalytics, b.analytics, at(insertedAt, e.insertRunAnalytics))
+	errs = appendBatchInsertError(ctx, errs, tablePipelineApprovals, b.approvals, at(insertedAt, e.insertPipelineApprovalEvents))
 	errs = appendBatchInsertError(ctx, errs, "job_metadata", b.jobMeta, e.insertJobMetadata)
 	errs = appendBatchInsertError(ctx, errs, "webhook_delivery_events", b.webhookDeliveries, e.insertWebhookDeliveryEvents)
-	errs = appendBatchInsertError(ctx, errs, "pipeline_run_analytics", b.pipelineRuns, e.insertPipelineRunAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "pipeline_step_analytics", b.pipelineSteps, e.insertPipelineStepAnalytics)
-	errs = appendBatchInsertError(ctx, errs, "event_trigger_events", b.eventTriggers, e.insertEventTriggerEvents)
+	errs = appendBatchInsertError(ctx, errs, tablePipelineRuns, b.pipelineRuns, at(insertedAt, e.insertPipelineRunAnalytics))
+	errs = appendBatchInsertError(ctx, errs, tablePipelineSteps, b.pipelineSteps, at(insertedAt, e.insertPipelineStepAnalytics))
+	errs = appendBatchInsertError(ctx, errs, tableEventTriggers, b.eventTriggers, at(insertedAt, e.insertEventTriggerEvents))
 	errs = appendBatchInsertError(ctx, errs, "billing_events", b.billing, e.insertBillingEvents)
 
 	if len(errs) > 0 {
-		msgs := make([]string, len(errs))
-		for i, err := range errs {
-			msgs[i] = err.Error()
-		}
-		return fmt.Errorf("batch insert errors: %s", strings.Join(msgs, "; "))
+		return fmt.Errorf("batch insert errors: %w", errors.Join(errs...))
 	}
 	return nil
+}
+
+// at gives an insert the time its rows are filed under.
+func at[T any](insertedAt time.Time, insert func(context.Context, time.Time, []T) error) func(context.Context, []T) error {
+	return func(ctx context.Context, records []T) error { return insert(ctx, insertedAt, records) }
 }
 
 func appendBatchInsertError[T any](
@@ -575,6 +571,10 @@ func (e *Exporter) maxBufferBytes() int {
 
 // insertBatch writes a batch of records to ClickHouse, grouped by record type.
 func (e *Exporter) insertBatch(ctx context.Context, batch []any) error {
+	return e.insertBatchAt(ctx, time.Now(), batch)
+}
+
+func (e *Exporter) insertBatchAt(ctx context.Context, insertedAt time.Time, batch []any) error {
 	if len(batch) == 0 || e.client == nil {
 		return nil
 	}
@@ -584,57 +584,58 @@ func (e *Exporter) insertBatch(ctx context.Context, batch []any) error {
 		records.add(e.logger, rec)
 	}
 
-	if err := records.insert(ctx, e); err != nil {
+	if err := records.insert(ctx, e, insertedAt); err != nil {
 		return err
 	}
 	records.logFlush(e.logger)
 	return nil
 }
 
-func (e *Exporter) insertRunEvents(ctx context.Context, records []RunEventRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO run_events (event_id, run_id, project_id, job_id, event_type, level, message_class, metadata_redacted, created_at) VALUES "
+func (e *Exporter) insertRunEvents(ctx context.Context, insertedAt time.Time, records []RunEventRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO run_events (event_id, run_id, project_id, environment_id, job_id, event_type, level, message_class, metadata_redacted, created_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*9)
+	args := make([]any, 0, len(records)*11)
 
 	for i := range records {
 		r := sanitizeRunEventRecord(records[i])
 		placeholders[i] = row
-		args = append(args, r.EventID, r.RunID, r.ProjectID, r.JobID, r.EventType, r.Level, r.Message, r.Metadata, r.CreatedAt)
+		args = append(args, r.EventID, r.RunID, r.ProjectID, r.EnvironmentID, r.JobID, r.EventType, r.Level, r.Message, r.Metadata, r.CreatedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertRunAnalytics(ctx context.Context, records []RunAnalyticsRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+func (e *Exporter) insertRunAnalytics(ctx context.Context, insertedAt time.Time, records []RunAnalyticsRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 	query := "INSERT INTO run_analytics " +
-		"(run_id, job_id, project_id, status, execution_mode, attempt, duration_ms, queue_wait_ms, " +
-		"cost_microusd, compute_cost_microusd, triggered_by, tags, job_version_id, created_at, started_at, finished_at) VALUES "
+		"(run_id, job_id, project_id, environment_id, status, execution_mode, attempt, duration_ms, queue_wait_ms, " +
+		"cost_microusd, compute_cost_microusd, triggered_by, tags, job_version_id, created_at, started_at, finished_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*16)
+	args := make([]any, 0, len(records)*18)
 
 	for i := range records {
 		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.RunID, r.JobID, r.ProjectID, r.Status, r.ExecutionMode,
+		args = append(args, r.RunID, r.JobID, r.ProjectID, r.EnvironmentID, r.Status, r.ExecutionMode,
 			r.Attempt, r.DurationMs, r.QueueWaitMs, r.CostMicrousd, r.ComputeCostMicrousd, r.TriggeredBy,
-			r.Tags, r.JobVersionID, r.CreatedAt, r.StartedAt, r.FinishedAt)
+			r.Tags, r.JobVersionID, r.CreatedAt, r.StartedAt, r.FinishedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertPipelineApprovalEvents(ctx context.Context, records []PipelineApprovalEventRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO pipeline_approval_events (approval_id, pipeline_run_id, step_run_id, project_id, status, requested_at, approved_at) VALUES "
+func (e *Exporter) insertPipelineApprovalEvents(ctx context.Context, insertedAt time.Time, records []PipelineApprovalEventRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO pipeline_approval_events (approval_id, pipeline_run_id, step_run_id, project_id, environment_id, status, requested_at, approved_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*7)
+	args := make([]any, 0, len(records)*9)
 
-	for i, r := range records {
+	for i := range records {
+		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.ApprovalID, r.PipelineRunID, r.StepRunID, r.ProjectID,
-			r.Status, r.RequestedAt, r.ApprovedAt)
+		args = append(args, r.ApprovalID, r.PipelineRunID, r.StepRunID, r.ProjectID, r.EnvironmentID,
+			r.Status, r.RequestedAt, r.ApprovedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
@@ -654,52 +655,52 @@ func (e *Exporter) insertJobMetadata(ctx context.Context, records []JobMetadataR
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertEventTriggerEvents(ctx context.Context, records []EventTriggerEventRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?)"
+func (e *Exporter) insertEventTriggerEvents(ctx context.Context, insertedAt time.Time, records []EventTriggerEventRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 	query := "INSERT INTO event_trigger_events " +
-		"(trigger_id, event_key, project_id, source_type, status, timeout_secs, wait_duration_ms, created_at, received_at) VALUES "
+		"(trigger_id, event_key, project_id, environment_id, source_type, status, timeout_secs, wait_duration_ms, created_at, received_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*9)
+	args := make([]any, 0, len(records)*11)
 
 	for i := range records {
 		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.TriggerID, r.EventKey, r.ProjectID, r.SourceType,
-			r.Status, r.TimeoutSecs, r.WaitDurationMs, r.CreatedAt, r.ReceivedAt)
+		args = append(args, r.TriggerID, r.EventKey, r.ProjectID, r.EnvironmentID, r.SourceType,
+			r.Status, r.TimeoutSecs, r.WaitDurationMs, r.CreatedAt, r.ReceivedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertPipelineRunAnalytics(ctx context.Context, records []PipelineRunAnalyticsRecord) error {
-	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO pipeline_run_analytics " +
-		"(pipeline_run_id, pipeline_id, project_id, status, triggered_by, step_count, duration_ms, created_at, started_at, finished_at) VALUES "
-	placeholders := make([]string, len(records))
-	args := make([]any, 0, len(records)*10)
-
-	for i := range records {
-		r := &records[i]
-		placeholders[i] = row
-		args = append(args, r.PipelineRunID, r.PipelineID, r.ProjectID, r.Status, r.TriggeredBy,
-			r.StepCount, r.DurationMs, r.CreatedAt, r.StartedAt, r.FinishedAt)
-	}
-
-	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
-}
-
-func (e *Exporter) insertPipelineStepAnalytics(ctx context.Context, records []PipelineStepAnalyticsRecord) error {
+func (e *Exporter) insertPipelineRunAnalytics(ctx context.Context, insertedAt time.Time, records []PipelineRunAnalyticsRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO pipeline_step_analytics " +
-		"(step_run_id, pipeline_run_id, pipeline_id, project_id, step_ref, status, duration_ms, attempt, error, created_at, started_at, finished_at) VALUES "
+	query := "INSERT INTO pipeline_run_analytics " +
+		"(pipeline_run_id, pipeline_id, project_id, environment_id, status, triggered_by, step_count, duration_ms, created_at, started_at, finished_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*12)
 
 	for i := range records {
 		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.StepRunID, r.PipelineRunID, r.PipelineID, r.ProjectID, r.StepRef,
-			r.Status, r.DurationMs, r.Attempt, r.Error, r.CreatedAt, r.StartedAt, r.FinishedAt)
+		args = append(args, r.PipelineRunID, r.PipelineID, r.ProjectID, r.EnvironmentID, r.Status, r.TriggeredBy,
+			r.StepCount, r.DurationMs, r.CreatedAt, r.StartedAt, r.FinishedAt, insertedAt)
+	}
+
+	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
+}
+
+func (e *Exporter) insertPipelineStepAnalytics(ctx context.Context, insertedAt time.Time, records []PipelineStepAnalyticsRecord) error {
+	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	query := "INSERT INTO pipeline_step_analytics " +
+		"(step_run_id, pipeline_run_id, pipeline_id, project_id, environment_id, step_ref, status, duration_ms, attempt, error, created_at, started_at, finished_at, inserted_at) VALUES "
+	placeholders := make([]string, len(records))
+	args := make([]any, 0, len(records)*14)
+
+	for i := range records {
+		r := &records[i]
+		placeholders[i] = row
+		args = append(args, r.StepRunID, r.PipelineRunID, r.PipelineID, r.ProjectID, r.EnvironmentID, r.StepRef,
+			r.Status, r.DurationMs, r.Attempt, r.Error, r.CreatedAt, r.StartedAt, r.FinishedAt, insertedAt)
 	}
 
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)

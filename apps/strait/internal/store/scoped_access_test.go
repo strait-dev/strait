@@ -506,9 +506,9 @@ var platformAccess = map[string]int{
 	// One transaction each.
 	"internal/bigvalue/sweep.go Backlog":                                                       1,
 	"internal/bigvalue/sweep.go Sweep":                                                         1,
-	"internal/events/export.go copyTimelinePage":                                               1,
-	"internal/events/export.go markExported":                                                   1,
-	"internal/events/export.go readExportBatch":                                                1,
+	"internal/events/export.go fenced":                                                         1,
+	"internal/events/owed.go oldestOwed":                                                       1,
+	"internal/events/owed.go retrySink":                                                        1,
 	"internal/events/relay.go checkBacklog":                                                    1,
 	"internal/events/relay.go publishBatch":                                                    1,
 	"internal/store/audit_record_purge.go PurgeRecordBatch":                                    1,
@@ -524,9 +524,11 @@ var platformAccess = map[string]int{
 	"internal/store/project_purge.go PurgeProjectBatch":                                        1,
 	"internal/store/sweeps.go inEveryProject":                                                  1,
 	"internal/store/webhook_subscriptions.go countWebhookSubscriptionsByOrgIgnoringProjectRLS": 1,
-	"internal/store/org_members.go RemoveOrgMember":                                            1,
-	"internal/store/org_members.go SyncOrgMembers":                                             1,
-	"internal/store/audit_record_retention.go inRecordChainScope":                              1,
+	// The prune of the outbox, so that row level security hides no note of what a sink is owed.
+	"internal/store/event_outbox.go asPlatform":                   1,
+	"internal/store/org_members.go RemoveOrgMember":               1,
+	"internal/store/org_members.go SyncOrgMembers":                1,
+	"internal/store/audit_record_retention.go inRecordChainScope": 1,
 }
 
 // TestPlatformAccessIsListed keeps the paths that skip a project scope few and

@@ -604,6 +604,11 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 	statusCode := resp.StatusCode
 	span.SetAttributes(attribute.Int("status_code", statusCode))
 
+	answer := storedResponseBody(resp.Body)
+	for i := range deliveries {
+		deliveries[i].LastResponseBody = &answer
+	}
+
 	if n.handleBatchResponseStatus(ctx, webhookURL, deliveries, now, statusCode, retryAfterDelay(resp.Header, now), span) {
 		return
 	}
@@ -1076,6 +1081,8 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	}
 	defer closeDeliveryResponseBody(resp)
 
+	answer := storedResponseBody(resp.Body)
+	d.LastResponseBody = &answer
 	n.handleDeliveryResponse(ctx, d, now, retryPolicy, resp.StatusCode, retryAfterDelay(resp.Header, now), span)
 }
 
@@ -1121,6 +1128,10 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	if err != nil {
 		cancel()
 		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
+		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
+			n.cancelUnsubscribed(ctx, d)
+			return preparedDeliveryRequest{}, false
+		}
 		errMsg := "webhook subscription signing secret unavailable"
 		n.recordFailure(ctx, d, now, true, errMsg)
 		span.SetStatus(codes.Error, errMsg)
@@ -1128,6 +1139,32 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	}
 	applyDeliverySignatureHeaders(req, d, body, signatureTimestamp, secrets, now)
 	return preparedDeliveryRequest{request: req, cancel: cancel}, true
+}
+
+// cancelUnsubscribed ends a delivery whose subscription is gone. The delete cancels the deliveries it
+// sees. This one was queued while the delete was under way. Nothing was sent, so it uses no attempt.
+func (n *DeliveryWorker) cancelUnsubscribed(ctx context.Context, d *domain.WebhookDelivery) {
+	d.Attempts--
+	d.Status = domain.WebhookStatusCanceled
+	d.NextRetryAt = nil
+	d.LastError = store.ErrWebhookDeliveryUnsubscribed.Error()
+	updated, err := n.updateWebhookDelivery(ctx, d)
+	if err != nil {
+		// The claim runs out and the next one cancels it.
+		n.logger.Error("failed to cancel webhook delivery of a deleted subscription", "delivery_id", d.ID, "error", err)
+		return
+	}
+	if !updated {
+		return
+	}
+	if n.metrics != nil {
+		n.metrics.WebhookDeliveriesTotal.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("status", domain.WebhookStatusCanceled),
+			attribute.String("retry_policy", retryPolicyForDelivery(d)),
+		))
+	}
+	n.logger.Info("webhook delivery canceled because its subscription is deleted",
+		"delivery_id", d.ID, "subscription_id", d.SubscriptionID)
 }
 
 func (n *DeliveryWorker) recordAndValidatePayloadSize(
@@ -1150,6 +1187,14 @@ func (n *DeliveryWorker) recordAndValidatePayloadSize(
 	n.recordFailure(ctx, d, now, false, errMsg)
 	span.SetStatus(codes.Error, errMsg)
 	return false
+}
+
+// storedResponseBody reads the part of an answer that the delivery keeps. The status decides what
+// becomes of the delivery, so a body that breaks off or comes too late is kept as far as it came. The
+// timeout of the request bounds the read. PostgreSQL stores neither a NUL nor invalid UTF-8 as text.
+func storedResponseBody(body io.Reader) string {
+	kept, _ := io.ReadAll(io.LimitReader(body, domain.MaxStoredWebhookResponseBytes))
+	return strings.ToValidUTF8(strings.ReplaceAll(string(kept), "\x00", ""), "")
 }
 
 func closeDeliveryResponseBody(resp *http.Response) {

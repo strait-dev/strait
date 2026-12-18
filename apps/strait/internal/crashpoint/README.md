@@ -61,6 +61,8 @@ kill a process there.
 | `NotificationAfterSend` | `notification.after_send` | a notification was sent, outcome not written |
 | `LogDrainAfterClaim` | `logdrain.after_claim` | a claim leased a log drain, batch not read |
 | `LogDrainAfterSend` | `logdrain.after_send` | a log drain batch was sent, cursor not moved |
+| `ExportAfterWriteDown` | `export.after_write_down` | an analytics export batch was written down, nothing sent |
+| `ExportAfterInsert` | `export.after_insert` | ClickHouse answered an insert of the batch, events not marked |
 
 - `Parse(spec) (map[Point]float64, error)` (crash build): reads the spec. Entries are comma separated `name=probability`
   with probability in [0, 1]; a bare name means 1; `*` sets every point; a later entry
@@ -80,7 +82,8 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
 `internal/workers` (the task row of a run sent to a worker, and its answer), `internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
 fire transaction), `internal/pipelines` (step transition and timer batch), and `internal/webhook`,
-`internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery). Read by
+`internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery), and `internal/events` (the
+analytics export). Read by
 `internal/crash` for the names and the hit marker.
 Imports only the standard library.
 

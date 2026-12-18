@@ -11,12 +11,18 @@ works in full. `internal/events` (the relay's export step) and the webhook worke
 
 - `New(Config, logger) (*Client, error)`: nil client when disabled (a valid state). `Healthy`, `Close`,
   `DB`, `Exec`, `Query`, `QueryRow`.
-- `CreateSchema(ctx, client)`: creates the tables below if they are missing.
+- `CreateSchema(ctx, client)`: creates the tables below if they are missing, adds later columns, and sets the
+  token windows.
+- `Client.EnsureSchema(ctx)`: `CreateSchema`, once in the life of a client made by `New`. `Ping(ctx)` says why the server
+  does not answer. `New` does not connect, so a server that is down gives a client all the same.
 - `NewExporter(client, ExporterConfig, logger)`, `Start(ctx)`, `Stop()`, `Enqueue(record) bool`,
-  `Insert(ctx, records)`, `Healthy`, `PendingCount`, `PendingSnapshot`, `WithMetrics`. Record types:
+  `PendingCount`, `PendingSnapshot`, `WithMetrics`. Record types:
   `RunEventRecord`, `RunAnalyticsRecord`, `PipelineApprovalEventRecord`, `JobMetadataRecord`,
   `EventTriggerEventRecord`, `PipelineRunAnalyticsRecord`, `PipelineStepAnalyticsRecord`,
   `WebhookDeliveryEventRecord`.
+- `Exporter.Insert(ctx, Batch{Token, InsertedAt}, records)` writes the records of one table (`TableOf`) now. The same
+  batch sent again lands once, in the table and in the daily tables. `ErrRefused` means the rows are at fault and none
+  is in; any other error says nothing about where they are.
 - `NewAnalyticsStore(client, pgFallback)`: the `Get*` analytics reads (performance, cost, run
   timelines and failures, job and tag rankings, pipeline and webhook stats, event volume), plus
   `...Scoped` forms that take a `store.ProjectScope`. `PgHealthQuerier` and `PgHealthAdapter` supply
@@ -30,7 +36,7 @@ The ClickHouse driver, the DDL, batching, the ring buffer, and size accounting.
 
 - `PgHealthQuerier`: Postgres answers job counts, queue depth and reported cost.
 - The exporter's `Enqueue` is the one entry for writers; `Insert` is the synchronous path the outbox
-  relay uses so it can mark an event exported only after the insert.
+  relay uses, under the id of its batch, so it can mark an event exported only after the insert.
 
 ## Edges
 
@@ -44,22 +50,34 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
 
 ## How it works
 
-1. `cmd/strait` builds the client and exporter when enabled, calls `CreateSchema`, and starts the
-   exporter before the workers.
+1. `cmd/strait` builds the client and exporter when enabled, calls `EnsureSchema`, and starts the
+   exporter before the workers. When the server is down, the start goes on, and `Insert` and the flush call
+   `EnsureSchema` again before they write: without the token windows a repeated batch would be counted twice.
 2. `Enqueue` appends to a bounded ring and returns false when the record is dropped; a flush runs every
    `CLICKHOUSE_FLUSH_INTERVAL` or `CLICKHOUSE_BATCH_SIZE` records.
 3. A failed batch is requeued until it is over the byte cap or out of retries, then dropped and
    counted.
-4. The relay's export step uses `Insert` for run rows and timelines in pages, and marks its outbox
+4. The relay's export step uses `Insert` for its rows and for timelines in pages, and marks its outbox
    events exported after the insert ([specs/timeline-export](../../specs/timeline-export/README.md)).
 5. Analytics reads run SQL against ClickHouse with a project filter.
 
 ## Invariants and gotchas
 
 - ClickHouse is best effort for analytics, never for correctness. A drop is a metric and a log, not an
-  error to the caller. Run retention waits when the export lags more than six hours.
+  error to the caller. The retention of runs and inbound events waits when the export lags more than six hours.
 - ClickHouse has no row level security. Every analytics query must filter by `project_id`; use the
   `...Scoped` form so the scope, not a string, names the project.
+- **A repeated batch is dropped by its token.** A table remembers the tokens of its last inserts, for one partition each.
+  So `inserted_at`, which the partitions are cut by, is the time of the batch and not of the insert, and
+  `tokenWindows` (`schema.go`) sets how many a table keeps: 50,000, and 200,000 for `run_stats_daily` and `cost_daily`,
+  which keep one token for every month an insert touches. The default is none at all. A full window costs a few MB.
+- **`Insert` sets every setting it depends on**, because a server profile can turn it off. `deduplicate_insert` overrides
+  `insert_deduplicate` on servers that have it, and older servers refuse it, so the client asks once.
+- **An error from a view is not a refusal.** The rows are in the table by then, and the same batch sent again completes
+  the daily tables.
+- Rows of the relay carry `environment_id`, empty for the whole project and for rows written before the column.
+  `webhook_delivery_events`, `job_metadata` and the daily tables have none, and no read filters by it yet.
+- What goes through `Enqueue` (webhook deliveries) has no token and can be lost with the process or land twice.
 - Record fields carry no payload bodies: `message_class` and `metadata_redacted` exist so a log line
   or a secret never lands in analytics.
 - The exporter buffer is bounded by bytes. A stalled ClickHouse costs `Enqueue` no more than a healthy
@@ -71,7 +89,7 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
 ## Testing
 
 Unit tests cover the ring, the exporter's retry and drop rules, and query shapes. Integration tests
-run a real ClickHouse from `testutil.SetupTestClickHouse`. Crash and chaos tests read it through
+run a real ClickHouse from `testutil.SetupTestClickHouse`; `batch_integration_test.go` proves what the export rests on. Crash and chaos tests read it through
 `crash.ReadAnalytics`. The export order is modelled in `specs/timeline-export`.
 
 ## Changing it

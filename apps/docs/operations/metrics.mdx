@@ -73,6 +73,8 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_db_pool_max_conns` | gauge | Maximum pool size |
 | `strait_db_pool_total_conns` | gauge | Total connections in the pool (acquired, idle and being opened) |
 | `strait_db_stale_replication_slots` | gauge | Number of inactive replication slots that may pin the xmin horizon |
+| `strait_deliveries_oldest_due_seconds` | gauge | How long the delivery that is due the longest has waited to be sent, by sink, 0 while deliveries are paused |
+| `strait_deliveries_paused_seconds` | gauge | How long an operator has had deliveries paused, 0 when they are sent |
 | `strait_dispatch_attempts_total` | counter | Dispatch attempts by execution mode and outcome |
 | `strait_dispatch_canceled_before_send_total` | counter | Calls not made because the run was canceled after its claim, by mode and call |
 | `strait_dispatch_errors_total` | counter | Total dispatch errors |
@@ -85,10 +87,12 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_event_triggers_wait_duration_seconds` | histogram | Duration between trigger creation and event receipt |
 | `strait_events_job_stats_runs_total` | counter | Finished runs the relay added to the job health rollup |
 | `strait_events_outbox_failed` | gauge | Events the relay gave up on |
+| `strait_events_outbox_oldest_unexported_seconds` | gauge | Age of the oldest published event still to be exported to ClickHouse |
 | `strait_events_outbox_oldest_unpublished_seconds` | gauge | Age of the oldest event still to be published |
 | `strait_events_outbox_pending` | gauge | Events still to be published |
 | `strait_events_outbox_published_total` | counter | Events the relay published |
 | `strait_events_outbox_sink_errors_total` | counter | Failed deliveries to a sink, by sink |
+| `strait_events_outbox_sink_oldest_owed_seconds` | gauge | How long a sink has been owed its oldest event, by sink, 0 when it is owed none |
 | `strait_events_outbox_timeline_rows_total` | counter | Run timeline rows the analytics export copied |
 | `strait_execution_trace_dispatch_duration_seconds` | histogram | HTTP dispatch roundtrip duration from execution trace |
 | `strait_execution_trace_queue_wait_duration_seconds` | histogram | Queue wait duration from execution trace |
@@ -115,10 +119,11 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_log_drain_batches_total` | counter | Log drain batches, by outcome |
 | `strait_log_drain_behind` | gauge | Drains with fed runs they have not received, at the last sweep |
 | `strait_log_drain_events_total` | counter | Total log drain events by status |
-| `strait_log_drain_feed_expired_total` | counter | Fed runs removed by retention before every drain received them |
+| `strait_log_drain_feed_expired_total` | counter | Runs a log drain passed without sending because they were over 7 days old, once for each drain |
 | `strait_log_drain_in_flight` | gauge | Drains this node is sending a batch for |
 | `strait_log_drain_lag_seconds` | histogram | Age of the oldest run of a delivered batch since it was fed |
 | `strait_log_drain_runs_given_up_total` | counter | Runs a log drain gave up on and passed without sending, by reason |
+| `strait_log_drain_stopped_total` | counter | Log drains turned off because they failed for 7 days |
 | `strait_notification_deliveries_total` | counter | Total notification deliveries by status |
 | `strait_notification_delivery_failures_total` | counter | Total notification delivery creation failures |
 | `strait_permission_cache_entries` | gauge | Entries in the permission cache |

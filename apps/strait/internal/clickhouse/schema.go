@@ -3,12 +3,46 @@ package clickhouse
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 const (
 	tableRunAnalytics = "run_analytics"
 	tableRunEvents    = "run_events"
+
+	tablePipelineApprovals = "pipeline_approval_events"
+	tablePipelineRuns      = "pipeline_run_analytics"
+	tablePipelineSteps     = "pipeline_step_analytics"
+	tableEventTriggers     = "event_trigger_events"
 )
+
+// How many of its last inserts a table remembers the tokens of. A repeat is dropped only while its token is remembered,
+// so a window has to outlast every insert that can overtake one that was read in time and sent late: the relay gives up
+// on an insert 30 seconds after its read. The fastest insert measured took 2 ms, so 15,000 can overtake one. The windows
+// are over three times what is needed, and a full one costs a few MB and no time.
+const (
+	exportTokens = 50_000
+	// A view's table keeps a token for every month the rows of an insert span, so it forgets sooner than the table the
+	// view reads. At most 1,151 a second were measured, so 34,530 can overtake one.
+	dailyTokens = 200_000
+	// A replicated table also forgets by age. An open batch can wait out an outage of this length.
+	tokenMaxAge = 30 * 24 * time.Hour
+)
+
+// tokenWindows are the tables the relay writes, and the ones views fill from them.
+var tokenWindows = []struct {
+	table  string
+	tokens int
+}{
+	{tableRunEvents, exportTokens},
+	{tableRunAnalytics, exportTokens},
+	{tablePipelineApprovals, exportTokens},
+	{tablePipelineRuns, exportTokens},
+	{tablePipelineSteps, exportTokens},
+	{tableEventTriggers, exportTokens},
+	{"run_stats_daily", dailyTokens},
+	{"cost_daily", dailyTokens},
+}
 
 // RunEventsTable is the DDL for the run_events ClickHouse table.
 const RunEventsTable = `
@@ -16,6 +50,7 @@ CREATE TABLE IF NOT EXISTS run_events (
     event_id String,
     run_id String,
     project_id String,
+    environment_id String DEFAULT '',
     job_id String,
     event_type LowCardinality(String),
     level LowCardinality(String),
@@ -35,6 +70,7 @@ CREATE TABLE IF NOT EXISTS run_analytics (
     run_id String,
     job_id String,
     project_id String,
+    environment_id String DEFAULT '',
     status LowCardinality(String),
     execution_mode LowCardinality(String),
     attempt UInt8,
@@ -62,6 +98,7 @@ CREATE TABLE IF NOT EXISTS pipeline_approval_events (
     pipeline_run_id String,
     step_run_id String,
     project_id String,
+    environment_id String DEFAULT '',
     status LowCardinality(String),
     requested_at DateTime64(3),
     approved_at Nullable(DateTime64(3)),
@@ -89,6 +126,7 @@ CREATE TABLE IF NOT EXISTS event_trigger_events (
     trigger_id String,
     event_key String,
     project_id String,
+    environment_id String DEFAULT '',
     source_type LowCardinality(String),
     status LowCardinality(String),
     timeout_secs UInt32,
@@ -108,6 +146,7 @@ CREATE TABLE IF NOT EXISTS pipeline_run_analytics (
     pipeline_run_id String,
     pipeline_id String,
     project_id String,
+    environment_id String DEFAULT '',
     status LowCardinality(String),
     triggered_by LowCardinality(String),
     step_count UInt16,
@@ -129,6 +168,7 @@ CREATE TABLE IF NOT EXISTS pipeline_step_analytics (
     pipeline_run_id String,
     pipeline_id String,
     project_id String,
+    environment_id String DEFAULT '',
     step_ref String,
     status LowCardinality(String),
     duration_ms UInt64,
@@ -258,6 +298,30 @@ var schemaAlterations = []struct {
 		"webhook_delivery_events",
 		"ALTER TABLE webhook_delivery_events ADD COLUMN IF NOT EXISTS webhook_host String DEFAULT ''",
 	},
+	{
+		tableRunEvents,
+		"ALTER TABLE run_events ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
+	},
+	{
+		tableRunAnalytics,
+		"ALTER TABLE run_analytics ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
+	},
+	{
+		tablePipelineApprovals,
+		"ALTER TABLE pipeline_approval_events ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
+	},
+	{
+		tablePipelineRuns,
+		"ALTER TABLE pipeline_run_analytics ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
+	},
+	{
+		tablePipelineSteps,
+		"ALTER TABLE pipeline_step_analytics ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
+	},
+	{
+		tableEventTriggers,
+		"ALTER TABLE event_trigger_events ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
+	},
 }
 
 // BillingEventsTable is the DDL for the billing_events ClickHouse table.
@@ -288,12 +352,12 @@ func CreateSchema(ctx context.Context, c *Client) error {
 	}{
 		{tableRunEvents, RunEventsTable},
 		{tableRunAnalytics, RunAnalyticsTable},
-		{"pipeline_approval_events", PipelineApprovalEventsTable},
+		{tablePipelineApprovals, PipelineApprovalEventsTable},
 		{"job_metadata", JobMetadataTable},
 		{"webhook_delivery_events", WebhookDeliveryEventsTable},
-		{"pipeline_run_analytics", PipelineRunAnalyticsTable},
-		{"pipeline_step_analytics", PipelineStepAnalyticsTable},
-		{"event_trigger_events", EventTriggerEventsTable},
+		{tablePipelineRuns, PipelineRunAnalyticsTable},
+		{tablePipelineSteps, PipelineStepAnalyticsTable},
+		{tableEventTriggers, EventTriggerEventsTable},
 		{"run_stats_daily", RunStatsDailyTable},
 		{"cost_daily", CostDailyTable},
 		{"billing_events", BillingEventsTable},
@@ -312,6 +376,10 @@ func CreateSchema(ctx context.Context, c *Client) error {
 		}
 	}
 
+	if err := setTokenWindows(ctx, c); err != nil {
+		return err
+	}
+
 	// Create materialized views (must come after tables they write to).
 	views := []struct {
 		name string
@@ -326,5 +394,18 @@ func CreateSchema(ctx context.Context, c *Client) error {
 		}
 	}
 
+	return nil
+}
+
+func setTokenWindows(ctx context.Context, c *Client) error {
+	for _, w := range tokenWindows {
+		// Both names, because a deployment can run on either engine and each reads its own.
+		ddl := fmt.Sprintf("ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d, "+
+			"replicated_deduplication_window = %d, replicated_deduplication_window_seconds = %d",
+			w.table, w.tokens, w.tokens, int(tokenMaxAge.Seconds()))
+		if err := c.Exec(ctx, ddl); err != nil {
+			return fmt.Errorf("set the token window of %s: %w", w.table, err)
+		}
+	}
 	return nil
 }

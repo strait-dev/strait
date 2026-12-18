@@ -193,8 +193,8 @@ func TestPrometheusRules_RecordingRulesPresent(t *testing.T) {
 		"the lag metric is in seconds and the rule name and alert threshold are in milliseconds")
 }
 
-// TestPrometheusRules_Promtool runs `promtool check rules` when the
-// binary is available. Skips otherwise: CI is not required to install
+// TestPrometheusRules_Promtool runs `promtool check rules`, and the rule unit
+// tests of prometheus-rules.test.yaml, when the binary is available. Skips otherwise: CI is not required to install
 // it.
 func TestPrometheusRules_Promtool(t *testing.T) {
 	t.Parallel()
@@ -215,6 +215,9 @@ func TestPrometheusRules_Promtool(t *testing.T) {
 	_ = tmp.Close()
 	cmd := exec.CommandContext(context.Background(), bin, "check", "rules", tmp.Name())
 	out, err := cmd.CombinedOutput()
+	require.NoErrorf(t, err, "%s", out)
+
+	out, err = exec.CommandContext(t.Context(), bin, "test", "rules", filepath.Join(filepath.Dir(rulesPath), "prometheus-rules.test.yaml")).CombinedOutput()
 	require.NoErrorf(t, err, "%s", out)
 }
 

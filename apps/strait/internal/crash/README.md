@@ -181,7 +181,8 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   `RelayFailoverBound`, 45 s), `TerminateBackend`, and `WaitBackendGone`.
 - `HoldRelayAt(ctx, point)` stops a pass inside the database at `RelayAfterDeliveryRows(runID)`
   or `RelayBeforeMark()`, with `RelayGate.WaitHeld`, `Release`, and `Remove`.
-  `FailRelayDelivery(ctx, runID)` makes one run's delivery fail until repaired.
+  `FailRelayDelivery(ctx, runID)` makes one run's notification fail until repaired, and `RelayOwed` reads what
+  the relay noted about it.
   `LockRelayFence` and `RelayStandIn.TakeOver` move the fence as a successor would, and
   `Process.LogsStaleFenceBesides` reads the log line of the relay that lost it.
 - `NewRelayProject` or `RelayProjectFor` give a project with a webhook subscription and a
@@ -378,9 +379,15 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   bound only has to have its lock free for the next pass. `postgres_replica_test.go`: the proxy's repoint.
 - `ticker_test.go`: the engine that runs the queue ticker killed three times under load, and a fourth
   time with its lock kept from the others for 8 s: no run is lost and starts are as fast (DUR-437, DUR-438).
+- `clickhouse_export_test.go`: relays killed before, during and after an insert into a real ClickHouse, once each and
+  again and again under load. Every run and timeline event is there once, in the rows and in the daily sums. Processes that start while
+  ClickHouse is down export once it answers, with no restart (EVT-069).
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).
+- `outbox_export_outage_test.go`: ClickHouse cut off for hours and the leading relay killed: the lag shows,
+  nothing is deleted before it was exported, the catch-up goes in batches, and a relay that starts during the
+  outage marks nothing exported (DUR-071, EVT-069).
 - `pipeline_status_test.go`: what follows a pipeline run's status change when every process dies
   with the commit (PIPE-191).
 - `parked_test.go`: a worker killed between freeing a concurrency slot and sending the next parked

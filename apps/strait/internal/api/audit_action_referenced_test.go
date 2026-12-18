@@ -28,6 +28,7 @@ var auditActionReferenceAllowlist = map[string]string{
 	"AuditActionDeadletterAged":      "emitted from internal/store/audit_deadletter.go (outside scanned audit emitter set)",
 	"AuditActionCleanupFailed":       "emitted from internal/store/workflow_cleanup.go (outside scanned audit emitter set)",
 	"AuditActionLogDrainRunsDropped": "emitted from internal/store/log_drain_cursors.go (outside scanned audit emitter set)",
+	"AuditActionLogDrainStopped":     "emitted from internal/store/log_drain_cursors.go (outside scanned audit emitter set)",
 
 	// The following actions are defined for future use in billing/scheduler
 	// hooks and are not yet wired to call sites.

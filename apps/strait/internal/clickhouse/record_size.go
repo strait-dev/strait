@@ -47,18 +47,18 @@ func optionalTimeBytes(t *time.Time) int {
 }
 
 func (r RunEventRecord) sizeBytes() int {
-	return len(r.EventID) + len(r.RunID) + len(r.ProjectID) + len(r.JobID) + len(r.EventType) +
+	return len(r.EventID) + len(r.RunID) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.JobID) + len(r.EventType) +
 		len(r.Level) + len(r.Message) + len(r.Metadata) + timeBytes
 }
 
 func (r RunAnalyticsRecord) sizeBytes() int {
-	return len(r.RunID) + len(r.JobID) + len(r.ProjectID) + len(r.Status) + len(r.ExecutionMode) +
+	return len(r.RunID) + len(r.JobID) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.Status) + len(r.ExecutionMode) +
 		len(r.TriggeredBy) + len(r.Tags) + len(r.JobVersionID) + 5*numberBytes +
 		timeBytes + optionalTimeBytes(r.StartedAt) + optionalTimeBytes(r.FinishedAt)
 }
 
 func (r PipelineApprovalEventRecord) sizeBytes() int {
-	return len(r.ApprovalID) + len(r.PipelineRunID) + len(r.StepRunID) + len(r.ProjectID) + len(r.Status) +
+	return len(r.ApprovalID) + len(r.PipelineRunID) + len(r.StepRunID) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.Status) +
 		timeBytes + optionalTimeBytes(r.ApprovedAt)
 }
 
@@ -67,17 +67,17 @@ func (r JobMetadataRecord) sizeBytes() int {
 }
 
 func (r EventTriggerEventRecord) sizeBytes() int {
-	return len(r.TriggerID) + len(r.EventKey) + len(r.ProjectID) + len(r.SourceType) + len(r.Status) +
+	return len(r.TriggerID) + len(r.EventKey) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.SourceType) + len(r.Status) +
 		2*numberBytes + timeBytes + optionalTimeBytes(r.ReceivedAt)
 }
 
 func (r PipelineRunAnalyticsRecord) sizeBytes() int {
-	return len(r.PipelineRunID) + len(r.PipelineID) + len(r.ProjectID) + len(r.Status) + len(r.TriggeredBy) +
+	return len(r.PipelineRunID) + len(r.PipelineID) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.Status) + len(r.TriggeredBy) +
 		2*numberBytes + timeBytes + optionalTimeBytes(r.StartedAt) + optionalTimeBytes(r.FinishedAt)
 }
 
 func (r PipelineStepAnalyticsRecord) sizeBytes() int {
-	return len(r.StepRunID) + len(r.PipelineRunID) + len(r.PipelineID) + len(r.ProjectID) + len(r.StepRef) +
+	return len(r.StepRunID) + len(r.PipelineRunID) + len(r.PipelineID) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.StepRef) +
 		len(r.Status) + len(r.Error) + 2*numberBytes +
 		timeBytes + optionalTimeBytes(r.StartedAt) + optionalTimeBytes(r.FinishedAt)
 }

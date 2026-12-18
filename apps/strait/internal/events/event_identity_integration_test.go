@@ -385,7 +385,7 @@ func TestRelayFeedsADrainTheEvent(t *testing.T) {
 			WHERE topic = 'run.state_changed' AND aggregate_id = $1`, run.ID).Scan(&eventID, &seq))
 		system := store.NewSystemScope("test")
 		read := func() []domain.LogDrainEvent {
-			claims, err := f.queries.ClaimLogDrains(f.ctx, system, 10, 10, time.Minute)
+			claims, err := f.queries.ClaimLogDrains(f.ctx, system, 10, 10, time.Minute, 7*24*time.Hour)
 			require.NoError(t, err)
 			require.Len(t, claims, 1)
 			lines, err := f.queries.ListLogDrainBatch(f.ctx, system, claims[0], 10)

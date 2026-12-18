@@ -19,12 +19,10 @@ import (
 
 type collectedRecords struct{ records []any }
 
-func (c *collectedRecords) Insert(_ context.Context, records []any) error {
+func (c *collectedRecords) Insert(_ context.Context, _ clickhouse.Batch, records []any) error {
 	c.records = append(c.records, records...)
 	return nil
 }
-
-func (c *collectedRecords) Healthy(context.Context) bool { return true }
 
 // The status writes below are the ones the engine, the API and the reaper make.
 // Nothing but the relay turns them into deliveries, live updates and analytics.

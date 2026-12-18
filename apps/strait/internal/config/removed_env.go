@@ -8,8 +8,8 @@ import (
 // removedEnvVars lists variables that earlier releases read and that no
 // longer have any effect: the billing, plan, edition, and dashboard email settings
 // removed when Strait became a single edition, the change data capture
-// settings removed with the event outbox, and the lifetimes of two caches that no
-// longer exist. A deployment that still sets one
+// settings removed with the event outbox, the lifetimes of two caches that no
+// longer exist, and a webhook timeout that nothing read. A deployment that still sets one
 // keeps starting; Load logs one warning that names the variable so the
 // operator can delete it.
 var removedEnvVars = []string{
@@ -55,6 +55,7 @@ var removedEnvVars = []string{
 	"STRIPE_STARTER_YEARLY_PRICE_ID",
 	"STRIPE_WEBHOOK_SECRET",
 	"TRANSACTIONAL_EMAIL_TIMEOUT",
+	"WEBHOOK_DISPATCH_TIMEOUT",
 }
 
 // RemovedEnvVarsSet returns the removed variables that lookup reports as set,

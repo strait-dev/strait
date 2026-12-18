@@ -182,6 +182,10 @@ const (
 	AuditActionWebhookSubscriptionUpdated      = "webhook_subscription.updated"
 	AuditActionWebhookSubscriptionDeleted      = "webhook_subscription.deleted"
 	AuditActionWebhookSubscriptionRotateSecret = "webhook_subscription.rotate_secret"
+	AuditActionWebhookURLReviewUpdated         = "webhook_url_review.updated"
+	AuditActionWebhookURLApproved              = "webhook_url.approved"
+	AuditActionDeliveriesPaused                = "deliveries.paused"
+	AuditActionDeliveriesResumed               = "deliveries.resumed"
 
 	// Log drains.
 	AuditActionLogDrainCreated = "log_drain.created"
@@ -189,6 +193,8 @@ const (
 	AuditActionLogDrainDeleted = "log_drain.deleted"
 	// AuditActionLogDrainRunsDropped records runs a log drain gave up on.
 	AuditActionLogDrainRunsDropped = "log_drain.runs_dropped"
+	// AuditActionLogDrainStopped records that Strait turned a log drain off because it kept failing.
+	AuditActionLogDrainStopped = "log_drain.stopped"
 
 	// Notification channels.
 	AuditActionNotificationChannelCreated = "notification_channel.created"
@@ -378,10 +384,15 @@ var allAuditActions = map[string]struct{}{
 	AuditActionWebhookSubscriptionUpdated:      {},
 	AuditActionWebhookSubscriptionDeleted:      {},
 	AuditActionWebhookSubscriptionRotateSecret: {},
+	AuditActionWebhookURLReviewUpdated:         {},
+	AuditActionWebhookURLApproved:              {},
+	AuditActionDeliveriesPaused:                {},
+	AuditActionDeliveriesResumed:               {},
 	AuditActionLogDrainCreated:                 {},
 	AuditActionLogDrainUpdated:                 {},
 	AuditActionLogDrainDeleted:                 {},
 	AuditActionLogDrainRunsDropped:             {},
+	AuditActionLogDrainStopped:                 {},
 	AuditActionNotificationChannelCreated:      {},
 	AuditActionNotificationChannelUpdated:      {},
 	AuditActionNotificationChannelDeleted:      {},

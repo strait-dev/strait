@@ -47,6 +47,9 @@ func TestRelayJobStats(t *testing.T) {
 			outcome.NextAttemptAt = &past
 			memory.outcomes[id] = outcome
 		}
+		for i := range memory.owed {
+			memory.owed[i].NextAttemptAt = time.Now().Add(-time.Second)
+		}
 		clear(memory.fail)
 		drain(t, memory)
 	}
@@ -94,7 +97,7 @@ func TestRelayJobStats(t *testing.T) {
 
 	for name, failing := range map[string]string{
 		"INS-052 a failed fold leaves the run for a later pass, which counts it once": "job stats",
-		"INS-052 a run is counted once when another sink of its event fails first":    "notification",
+		"INS-052 a run is counted once when another sink of its event fails":          "notification",
 		"INS-052 a run is counted once when the pass that folded it does not commit":  "mark",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -107,8 +110,8 @@ func TestRelayJobStats(t *testing.T) {
 			memory.fail[failing] = errors.New("refused")
 			relay, _ := newTestRelay(t, memory)
 			_ = relay.Drain(ctx)
-			require.Empty(t, memory.samples)
-			require.Empty(t, memory.published)
+			require.Equal(t, failing == "notification", len(memory.samples) == 1, "only the sink that failed waits")
+			require.Equal(t, failing == "mark", len(memory.published) == 0)
 
 			retry(t, memory)
 

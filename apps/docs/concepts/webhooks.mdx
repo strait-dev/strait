@@ -96,7 +96,7 @@ Strait can send one delivery more than once, for example when a server stops aft
 
 ## Failed Deliveries
 
-Failed event trigger deliveries are stored in the database. You can inspect and replay them:
+Failed event trigger deliveries are stored in the database. You can inspect and replay them until they are deleted, 30 days after they were made:
 
 ```bash
 # List failed deliveries

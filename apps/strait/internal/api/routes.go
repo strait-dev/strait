@@ -476,6 +476,11 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/{id}/retry", TypedHandler(s, http.StatusOK, s.handleRetryWebhookDelivery))
 				r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/{id}/replay", TypedHandler(s, http.StatusCreated, s.handleReplayWebhookDelivery))
 			})
+			r.Route("/url-review", func(r chi.Router) {
+				r.With(s.requirePermission(domain.ScopeWebhooksRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetWebhookURLReview))
+				r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/", TypedHandler(s, http.StatusOK, s.handleSetWebhookURLReview))
+				r.With(s.requirePermission(domain.ScopeProjectsManage)).Post("/approvals", TypedHandler(s, http.StatusOK, s.handleApproveWebhookURL))
+			})
 			r.Route("/subscriptions", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopeWebhooksWrite)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateWebhookSubscription))
 				r.With(s.requirePermission(domain.ScopeWebhooksRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListWebhookSubscriptions))
@@ -627,6 +632,12 @@ func (s *Server) routes() chi.Router {
 			r.Get("/deadletter", TypedHandler(s, http.StatusOK, s.handleListDeadletter))
 			r.Post("/deadletter/{id}/replay", TypedHandler(s, http.StatusOK, s.handleReplayDeadletter))
 			r.Delete("/deadletter/{id}", TypedHandler(s, http.StatusOK, s.handleDropDeadletter))
+		})
+		r.Route("/deliveries/pause", func(r chi.Router) {
+			r.Use(s.requireInternalSecretMiddleware)
+			r.Get("/", TypedHandler(s, http.StatusOK, s.handleGetDeliveryPause))
+			r.Put("/", TypedHandler(s, http.StatusOK, s.handlePauseDeliveries))
+			r.Delete("/", TypedHandler(s, http.StatusOK, s.handleResumeDeliveries))
 		})
 		r.Route("/projects/{id}/audit", func(r chi.Router) {
 			r.Use(s.requireInternalSecretMiddleware)

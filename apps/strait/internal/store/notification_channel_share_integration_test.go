@@ -113,3 +113,45 @@ func TestNotificationClaimKeepsAChannelToItsShare(t *testing.T) {
 		assert.ElementsMatch(t, []string{ids[0], ids[2], ids[25]}, lo.Map(claimed, func(d domain.NotificationDelivery, _ int) string { return d.ID }))
 	})
 }
+
+func TestNotificationsWaitWhileDeliveriesArePaused_EVT134(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+	ch := &domain.NotificationChannel{
+		ProjectID: testutil.ID("proj-pause-" + newID()), ChannelType: domain.ChannelTypeWebhook, Name: "ops",
+		Config: []byte(`{}`), Enabled: true,
+	}
+	require.NoError(t, q.CreateNotificationChannel(ctx, ch))
+	var ids []string
+	for range 2 {
+		d := &domain.NotificationDelivery{
+			ChannelID: ch.ID, ProjectID: ch.ProjectID, EventType: domain.NotificationEventApprovalRequested,
+			Payload: json.RawMessage(`{}`), Status: "pending", MaxAttempts: 3,
+		}
+		require.NoError(t, q.CreateNotificationDelivery(ctx, d))
+		ids = append(ids, d.ID)
+	}
+	// One of the two was being sent by a node that died.
+	_, err := testDB.Pool.Exec(ctx, `
+		UPDATE notification_deliveries SET status = 'processing', claim_token = 'dead', lease_expires_at = now() - interval '1 second'
+		WHERE id = $1`, ids[0])
+	require.NoError(t, err)
+	_, err = q.PauseDeliveries(ctx, "operator", "incident")
+	require.NoError(t, err)
+	room := store.NotificationRoom{Total: 8}
+
+	claimed, err := q.ClaimPendingNotificationDeliveries(ctx, room, time.Minute)
+
+	require.NoError(t, err)
+	assert.Empty(t, claimed)
+
+	_, err = q.ResumeDeliveries(ctx)
+	require.NoError(t, err)
+	claimed, err = q.ClaimPendingNotificationDeliveries(ctx, room, time.Minute)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, ids, lo.Map(claimed, func(d domain.NotificationDelivery, _ int) string { return d.ID }))
+	for _, d := range claimed {
+		assert.Zero(t, d.Attempts, "the pause used an attempt")
+	}
+}

@@ -36,6 +36,7 @@ var schemaStateColumns = map[string][]string{
 	"run_attempts.outcome":         stateNames(domain.AttemptOutcomes()),
 	"run_stats.outcome":            stateNames(domain.RunStatsOutcomes()),
 	"run_waits.status":             stateNames(domain.EventTriggerStatuses()),
+	"webhook_deliveries.status":    stateNames(domain.WebhookStatuses()),
 	"worker_tasks.status":          stateNames(domain.WorkerTaskStatuses()),
 	"workers.status":               stateNames(domain.WorkerStatuses()),
 	"workflow_run_steps.state":     stateNames(domain.StepStates()),
@@ -49,7 +50,6 @@ var schemaUncheckedStateColumns = map[string]string{
 	"compensation_runs.status":       "P5",
 	"run_waits.notify_status":        "P5",
 	"notification_deliveries.status": "P6",
-	"webhook_deliveries.status":      "P6",
 	"worker_tasks.result_status":     "P4",
 	"pipeline_step_runs.status":      "P5",
 }

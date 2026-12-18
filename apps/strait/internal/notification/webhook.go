@@ -43,8 +43,8 @@ var _ ChannelSender = (*WebhookSender)(nil)
 // WebhookSenderOption configures a WebhookSender.
 type WebhookSenderOption func(*WebhookSender)
 
-// WithWebhookRetryPolicy overrides the default retry policy. With the zero value a notification is
-// sent once. If p has no RetryIf, the default one decides which answers are worth another attempt. The
+// WithWebhookRetryPolicy overrides the default retry policy, in a Worker for PagerDuty too. With the
+// zero value a notification is sent once. If p has no RetryIf, the default one decides which answers are worth another attempt. The
 // wait is that of p alone: the default policy honors Retry-After, p does so only if its Delay does.
 func WithWebhookRetryPolicy(p guard.RetryPolicy) WebhookSenderOption {
 	return func(w *WebhookSender) {
@@ -106,14 +106,22 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 		body = []byte("{}")
 	}
 
+	return sendWithRetries(ctx, w.retryPolicy, "webhook", func(ctx context.Context) error {
+		return w.post(ctx, &cfg, delivery, body)
+	})
+}
+
+// sendWithRetries calls post until it succeeds or policy gives up, and names receiver in the error of a
+// post that got no answer. The error holds no address of the receiver.
+func sendWithRetries(ctx context.Context, policy guard.RetryPolicy, receiver string, post func(context.Context) error) error {
 	// The error of the last attempt is the one to report, whatever ended the retries.
 	var last error
 	attempt := func(ctx context.Context) (tick.None, error) {
-		last = w.post(ctx, &cfg, delivery, body)
+		last = post(ctx)
 		return tick.None{}, last
 	}
-	if w.retryPolicy.Attempts >= 1 {
-		attempt = guard.Retry(w.retryPolicy, attempt)
+	if policy.Attempts >= 1 {
+		attempt = guard.Retry(policy, attempt)
 	}
 	_, err := attempt(ctx)
 	if err == nil {
@@ -122,13 +130,13 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 	if last == nil { // an error that is not from an attempt
 		last = err
 	}
-	if _, ok := errors.AsType[*webhookStatusError](last); ok {
+	if _, ok := errors.AsType[*receiverStatusError](last); ok {
 		return last
 	}
-	return fmt.Errorf("send webhook notification: %s", sanitizeWebhookError(last))
+	return fmt.Errorf("send %s notification: %s", receiver, sanitizeDeliveryError(last))
 }
 
-// post sends body once. Any answer but a 2xx is a webhookStatusError.
+// post sends body once. Any answer but a 2xx is a receiverStatusError.
 func (w *WebhookSender) post(ctx context.Context, cfg *webhookConfig, delivery *domain.NotificationDelivery, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(body))
 	if err != nil {
@@ -147,7 +155,12 @@ func (w *WebhookSender) post(ctx context.Context, cfg *webhookConfig, delivery *
 		}
 	}
 
-	resp, err := w.client.Do(req)
+	return postOnce(w.client, req, "webhook")
+}
+
+// postOnce sends req. Any answer but a 2xx is a receiverStatusError that names receiver.
+func postOnce(client *http.Client, req *http.Request, receiver string) error {
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -156,20 +169,21 @@ func (w *WebhookSender) post(ctx context.Context, cfg *webhookConfig, delivery *
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &webhookStatusError{status: resp.StatusCode, retryAfter: retryAfter(resp.Header, time.Now())}
+		return &receiverStatusError{receiver: receiver, status: resp.StatusCode, retryAfter: retryAfter(resp.Header, time.Now())}
 	}
 	return nil
 }
 
-// webhookStatusError is the answer of a receiver that did not take the notification.
-type webhookStatusError struct {
-	status int
+// receiverStatusError is the answer of a receiver that did not take the notification.
+type receiverStatusError struct {
+	receiver string
+	status   int
 	// retryAfter is the wait the receiver asked for, or zero.
 	retryAfter time.Duration
 }
 
-func (e *webhookStatusError) Error() string {
-	return fmt.Sprintf("webhook returned status %d", e.status)
+func (e *receiverStatusError) Error() string {
+	return fmt.Sprintf("%s returned status %d", e.receiver, e.status)
 }
 
 // retryAfter reads a Retry-After header, in seconds or as a date. A value that is missing, malformed
@@ -195,7 +209,7 @@ func defaultWebhookRetry() guard.RetryPolicy {
 		Backoff:  tick.Backoff{Min: webhookRetryDelay, Max: webhookMaxRetryDelay},
 		Delay: func(attempt int, err error) time.Duration {
 			wait := min(webhookRetryDelay<<(attempt-1), webhookMaxRetryDelay)
-			if answer, ok := errors.AsType[*webhookStatusError](err); ok {
+			if answer, ok := errors.AsType[*receiverStatusError](err); ok {
 				wait = max(wait, answer.retryAfter)
 			}
 			return wait
@@ -206,7 +220,7 @@ func defaultWebhookRetry() guard.RetryPolicy {
 
 // webhookWorthRetrying is false for an answer that a repeat cannot change.
 func webhookWorthRetrying(err error) bool {
-	answer, ok := errors.AsType[*webhookStatusError](err)
+	answer, ok := errors.AsType[*receiverStatusError](err)
 	return !ok || answer.status == http.StatusTooManyRequests || answer.status >= http.StatusInternalServerError
 }
 

@@ -1,0 +1,94 @@
+---
+title: "Event Sink Behind"
+description: "Diagnose one sink of the event relay that does not take its rows while the others go on."
+icon: "split"
+---
+
+Use this runbook when `StraitEventSinkBehind` fires, or when the log says `a sink of the outbox relay does not take its rows`.
+
+The event relay turns each committed change into rows for several sinks. When one sink cannot take its rows, the relay publishes the event to the others on time and notes what the broken one missed in `event_sink_owed`. It writes those rows once the sink takes them again, each of them once, and in order for each run. An outage of a sink makes the relay give up on nothing, however long it lasts.
+
+The `sink` label says what is late:
+
+| `sink` | Table | What is late |
+|---|---|---|
+| `webhook deliveries` | `webhook_deliveries` | Webhooks to customers |
+| `notification deliveries` | `notification_deliveries` | Email, Slack and other notifications |
+| `log drain feed` | `log_drain_feed` | What log drains send |
+| `job stats` | `run_stats` | Job health, adaptive timeouts and SLOs |
+| `audit` | `record_entries`, `record_heads` | Run entries in the audit log |
+
+## Prerequisites
+
+- Access to service logs and metrics
+- Read access to the database. The queries below read `event_sink_owed`.
+
+## 1. See What Is Owed
+
+| Metric | Meaning |
+|---|---|
+| `strait_events_outbox_sink_oldest_owed_seconds` | How long the sink has been owed its oldest event. `StraitEventSinkBehind` fires above 300 for 5 minutes. |
+| `strait_events_outbox_sink_errors_total` | Failed writes, by sink. |
+| `strait_events_outbox_oldest_unpublished_seconds` | Age of the oldest event that is not published at all. When this one is high, start with [Live Updates Outage](/operations/live-updates-outage). |
+
+```sql
+SELECT sink, count(*), min(created_at) AS oldest, max(last_error) AS example
+FROM event_sink_owed
+WHERE failed_at IS NULL
+GROUP BY sink;
+```
+
+## 2. Find the Cause
+
+`last_error` names the sink and the kind of failure.
+
+| Kind of failure | Usual cause | What to do |
+|---|---|---|
+| lock or statement timeout | Another session holds a lock on the table, for example a long migration or an open transaction | Find it with the query below and let it finish, or end it. |
+| missing table, column or permission | A migration that was not applied, or a changed database role | Apply the migrations, or restore the permission. |
+| constraint or check | One event the table refuses. Others of the same sink still arrive. | Read the row of the event. The relay gives up on it for this sink after 10 tries. |
+
+```sql
+SELECT pid, usename, state, now() - xact_start AS open_for, left(query, 80) AS query
+FROM pg_stat_activity
+WHERE pid IN (
+  SELECT pid FROM pg_locks
+  WHERE granted AND relation = 'webhook_deliveries'::regclass
+)
+ORDER BY xact_start;
+```
+
+## 3. Let It Catch Up
+
+Nothing has to be replayed or restarted. The relay tries a sink that is down again after 1 second, and waits longer after each failure, up to 5 seconds, or 30 seconds when the sink does not answer in time.
+
+Expected result: the log says `a sink of the outbox relay takes its rows again`, and the age falls to 0.
+
+Do not delete rows of `event_sink_owed`. A row that is deleted is a webhook, a notification or an audit entry that is never written.
+
+## 4. If the Relay Gave Up on an Event
+
+`StraitEventOutboxFailed` fires for an event that one sink refused 10 times while it took others. The note is kept for 14 days.
+
+```sql
+SELECT event_id, sink, project_id, aggregate_id, attempts, last_error, failed_at
+FROM event_sink_owed
+WHERE failed_at IS NOT NULL
+ORDER BY failed_at;
+```
+
+Fix the cause first. To have the sink tried with the event again, which the relay does within a minute:
+
+```sql
+UPDATE event_sink_owed
+SET failed_at = NULL, attempts = 0, next_attempt_at = now()
+WHERE event_id = '<event id>' AND sink = '<sink>';
+```
+
+The sink has had later events of the same run by then, so this one arrives after them.
+
+## Next
+
+- [Live Updates Outage](/operations/live-updates-outage)
+- [Webhook Delivery Backlog](/operations/webhook-delivery-backlog)
+- [Database Saturation](/operations/database-saturation)

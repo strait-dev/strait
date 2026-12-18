@@ -188,9 +188,87 @@ groups:
           summary: Events could not be published
           runbook_url: https://docs.strait.dev/operations/live-updates-outage
           description: |
-            At least one outbox event reached its attempt limit and is no longer
-            retried. Read last_error on the event_outbox rows with failed_at set
-            before the retention window removes them.
+            At least one outbox event reached its attempt limit, for every sink
+            or for one, and is no longer retried. Read last_error on the rows of
+            event_outbox and event_sink_owed with failed_at set before the
+            retention window removes them.
+
+      - alert: StraitEventSinkBehind
+        expr: max by (sink) (strait_events_outbox_sink_oldest_owed_seconds) > 300
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: A sink of the event relay does not take its rows
+          runbook_url: https://docs.strait.dev/operations/event-sink-behind
+          description: |
+            The relay could not write to the {{ $labels.sink }} sink for more
+            than 5 minutes. The other sinks are served. What this one misses is
+            kept in event_sink_owed and written once the sink takes its rows.
+
+      - alert: StraitDeliveriesBehind
+        expr: max by (sink) (strait_deliveries_oldest_due_seconds) > 900
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Deliveries to customers are late
+          runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+          description: |
+            A {{ $labels.sink }} delivery has been due for more than 15 minutes
+            and was not sent. A delivery that waits for its next attempt is not
+            counted. Check the delivery workers, and whether one slow receiver
+            holds a long queue of its own.
+
+      - alert: StraitDeliveriesPausedLong
+        expr: max(strait_deliveries_paused_seconds) > 3600
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Deliveries have been paused for over an hour
+          runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+          description: |
+            An operator paused webhooks, notifications and log drains more than
+            an hour ago. Nothing is lost and no attempt is used, but customers
+            hear of nothing until the pause is lifted.
+
+      - alert: StraitAnalyticsExportBehind
+        expr: max(strait_events_outbox_oldest_unexported_seconds) > 900
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: The analytics export is behind
+          runbook_url: https://docs.strait.dev/operations/analytics-export-lag
+          description: |
+            The oldest event still to be exported to ClickHouse is more than 15
+            minutes old. Runs are not affected. Reports miss recent work, and
+            the events stay in PostgreSQL until they are exported. After 6
+            hours the retention of runs and events stops.
+
+      - alert: StraitRetentionWaitsForExport
+        expr: max(strait_events_outbox_oldest_unexported_seconds) > 21600
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Retention is stopped until the analytics export catches up
+          runbook_url: https://docs.strait.dev/operations/analytics-export-lag
+          description: |
+            The analytics export is more than 6 hours behind, so finished runs
+            and inbound events are no longer deleted. PostgreSQL grows until
+            the export catches up or is switched off.
 
   - name: strait.big_values
     interval: 30s

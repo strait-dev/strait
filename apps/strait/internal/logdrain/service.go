@@ -76,6 +76,33 @@ func (e *drainStatusError) permanent() bool {
 	}
 }
 
+// endpointRejectedError is an endpoint the SSRF guard does not let through, or
+// whose name does not resolve.
+type endpointRejectedError struct{ cause error }
+
+func (e *endpointRejectedError) Error() string { return "drain endpoint rejected: " + e.cause.Error() }
+func (e *endpointRejectedError) Unwrap() error { return e.cause }
+
+// publicReason is the error a project may read. It says what kind of failure it
+// was and nothing of what the network answered: the text of a connection error
+// names the address a host resolves to inside the operator's network.
+func publicReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if status, ok := errors.AsType[*drainStatusError](err); ok {
+		return fmt.Sprintf("the endpoint answered %d", status.statusCode)
+	}
+	if _, ok := errors.AsType[*endpointRejectedError](err); ok {
+		return "the address of the endpoint does not resolve or is not allowed"
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return "the endpoint did not answer in time"
+	}
+	return "could not connect to the endpoint"
+}
+
 // Service dispatches run events to log drain endpoints.
 type Service struct {
 	client      *http.Client
@@ -154,6 +181,12 @@ type drainLine struct {
 	Version int    `json:"version,omitempty"`
 }
 
+func newDrainLine(item *domain.LogDrainEvent) drainLine {
+	return drainLine{
+		RunEvent: item.Event, EventID: domain.PublicEventID(item.EventID), Seq: item.EventSeq, Version: item.EventVersion,
+	}
+}
+
 // DrainRunEvents is DrainBatch for events that no outbox event announced.
 func (s *Service) DrainRunEvents(ctx context.Context, drain *domain.LogDrain, events []domain.RunEvent) error {
 	return s.DrainBatch(ctx, drain, lo.Map(events, func(event domain.RunEvent, _ int) domain.LogDrainEvent {
@@ -161,28 +194,31 @@ func (s *Service) DrainRunEvents(ctx context.Context, drain *domain.LogDrain, ev
 	}))
 }
 
-// DrainBatch sends a batch of events to the drain endpoint. Errors never
-// carry the drain's credentials or URL query.
+// DrainBatch sends a batch of events to the drain endpoint, in the shape of the
+// drain's type and in as many requests as the vendor's limits ask for. It ends at
+// the first request that fails, and the whole batch is then sent again, each
+// request with the token it had. Errors never carry the drain's credentials or
+// URL query.
 func (s *Service) DrainBatch(ctx context.Context, drain *domain.LogDrain, batch []domain.LogDrainEvent) error {
 	if err := s.validate(ctx, drain.EndpointURL); err != nil {
-		return redactDrainError(drain, fmt.Errorf("drain endpoint rejected: %w", err))
+		return redactDrainError(drain, &endpointRejectedError{cause: err})
 	}
 
-	events := make([]domain.RunEvent, len(batch))
-	lines := make([]drainLine, len(batch))
-	for i := range batch {
-		item := &batch[i]
-		events[i] = item.Event
-		lines[i] = drainLine{
-			RunEvent: item.Event, EventID: domain.PublicEventID(item.EventID), Seq: item.EventSeq, Version: item.EventVersion,
+	parts, err := drainParts(drain.DrainType, batch, time.Now())
+	if err != nil {
+		return err
+	}
+	for _, part := range parts {
+		if err := s.sendPart(ctx, drain, part); err != nil {
+			return err
 		}
 	}
-	payload, err := jsonMarshal(lines)
-	if err != nil {
-		return fmt.Errorf("marshal events: %w", err)
-	}
+	return nil
+}
 
-	token := drainDedupeToken(drain.ID, events)
+// sendPart makes one request, with the retries of WithRetryBackoff.
+func (s *Service) sendPart(ctx context.Context, drain *domain.LogDrain, part drainPart) error {
+	payload, token := part.payload, drainDedupeToken(drain.ID, part.events)
 	sleep := s.sleep
 	if sleep == nil {
 		sleep = sleepContext
@@ -296,6 +332,8 @@ func (s *Service) sendOnce(ctx context.Context, drain *domain.LogDrain, payload 
 			req.Header.Set(k, v)
 		}
 	}
+
+	setVendorHeaders(req.Header, drain)
 
 	// Set after the auth config so a drain cannot override the token.
 	req.Header.Set(drainDedupeHeader, token)

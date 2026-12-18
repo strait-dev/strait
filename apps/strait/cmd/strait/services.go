@@ -373,6 +373,7 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	if deps.sloEvaluator != nil {
 		relayCfg.SLO = deps.sloEvaluator
 	}
+	relayCfg.ExportConfigured = cfg.ClickHouseEnabled && cfg.ClickHouseExportEnabled
 	if deps.clickHouseExporter != nil {
 		relayCfg.Analytics = deps.clickHouseExporter
 	}
@@ -1541,9 +1542,29 @@ func recordWorkerBacklogMetrics(
 				if err == nil {
 					metrics.WebhookBacklogDepth.Record(ctx, count)
 				}
+				recordDeliveryLag(ctx, metrics, queries)
 			})
 		}
 	}
+}
+
+var deliveryLagScope = store.NewSystemScope("delivery-lag")
+
+// recordDeliveryLag reports every sink, so that one that has caught up reads 0.
+func recordDeliveryLag(ctx context.Context, metrics *telemetry.Metrics, queries *store.Queries) {
+	lag, err := queries.ReadDeliveryLag(ctx, deliveryLagScope)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("read how late deliveries are", "error", err)
+		}
+		return
+	}
+	for sink, late := range map[string]time.Duration{
+		"webhook": lag.Webhook, "notification": lag.Notification, "log_drain": lag.LogDrain,
+	} {
+		metrics.DeliveriesOldestDue.Record(ctx, late.Seconds(), metric.WithAttributes(attribute.String("sink", sink)))
+	}
+	metrics.DeliveriesPaused.Record(ctx, lag.Paused.Seconds())
 }
 
 func runMigrations(databaseURL, mode string, lockTimeout time.Duration) error {

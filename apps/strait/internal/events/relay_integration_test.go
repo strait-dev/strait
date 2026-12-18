@@ -550,7 +550,7 @@ func TestRelayOrderOnPostgres(t *testing.T) {
 }
 
 func TestRelayAppendFallbackOnPostgres(t *testing.T) {
-	t.Run("EVT-060 an entry the record refuses holds back its own event only", func(t *testing.T) {
+	t.Run("EVT-060 EVT-239 an entry the record refuses is owed alone", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		runs := []string{testutil.ID("relay-fallback-a"), testutil.ID("relay-fallback-b"), testutil.ID("relay-fallback-c")}
 		published := make([]events.Event, len(runs))
@@ -575,17 +575,15 @@ func TestRelayAppendFallbackOnPostgres(t *testing.T) {
 
 		assert.Equal(t, 2, f.count(t,
 			`SELECT count(*) FROM record_entries WHERE project_id = $1 AND actor_id = 'system:events'`, f.project))
-		assert.Equal(t, 2, f.count(t,
+		assert.Equal(t, 3, f.count(t,
 			`SELECT count(*) FROM event_outbox WHERE topic = 'run.created' AND published_at IS NOT NULL`))
 		var lastError string
 		var attempts int
 		require.NoError(t, eventsDB.Pool.QueryRow(f.ctx,
-			`SELECT last_error, attempts FROM event_outbox WHERE id = $1 AND published_at IS NULL`, refused).Scan(&lastError, &attempts))
+			`SELECT last_error, attempts FROM event_sink_owed WHERE event_id = $1`, refused).Scan(&lastError, &attempts))
 		assert.Equal(t, "audit: database error 23505", lastError)
 		assert.Equal(t, 1, attempts)
-		// The pass announces before its append: the try with all three announces three, and the
-		// retry announces the two it delivers again.
-		assert.Len(t, sinks.envelopes(t), 5)
+		assert.Len(t, sinks.envelopes(t), 3)
 		verification, err := f.queries.VerifyAuditChain(f.ctx, f.project)
 		require.NoError(t, err)
 		assert.True(t, verification.Valid, verification.Error)
@@ -606,23 +604,29 @@ func TestRelayFailureOnPostgres(t *testing.T) {
 		f.exec(t, `UPDATE event_outbox SET next_attempt_at = now() WHERE next_attempt_at IS NOT NULL`)
 	}
 
-	t.Run("EVT-034 EVT-059 EVT-062 a failed sink rolls back its rows and is retried", func(t *testing.T) {
+	// A payload version the relay does not know fails the event for every sink.
+	version := func(t *testing.T, f outboxFixture, run *domain.JobRun, version int) {
+		t.Helper()
+		f.exec(t, `UPDATE event_outbox SET version = $2 WHERE aggregate_id = $1 AND topic = 'run.state_changed'`, run.ID, version)
+	}
+
+	t.Run("EVT-034 EVT-059 an event that fails as a whole writes nothing and is retried", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		f.addDeliveryTargets(t, f.project)
 		run := f.finishedRun(t, f.job)
-		repair := f.breakNotifications(t)
+		version(t, f, run, 99)
 		relay, _ := f.relay(t)
 
 		require.NoError(t, relay.Drain(f.ctx))
 
 		attempts, message, failed := lastError(t, f)
 		assert.Equal(t, 1, attempts)
-		assert.Equal(t, "notification deliveries: database error P0001", message)
+		assert.Equal(t, "event version: failed", message)
 		assert.False(t, failed)
 		assert.Zero(t, f.count(t, `SELECT count(*) FROM webhook_deliveries WHERE run_id = $1`, run.ID))
 		assert.Equal(t, 1, f.pending(t))
 
-		repair()
+		version(t, f, run, 1)
 		due(t, f)
 		require.NoError(t, relay.Drain(f.ctx))
 
@@ -631,11 +635,33 @@ func TestRelayFailureOnPostgres(t *testing.T) {
 		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM notification_deliveries`))
 	})
 
+	t.Run("EVT-062 EVT-239 a sink that refuses its rows is owed them and keeps no secret", func(t *testing.T) {
+		f := newOutboxFixture(t)
+		f.addDeliveryTargets(t, f.project)
+		run := f.finishedRun(t, f.job)
+		repair := f.breakNotifications(t)
+		clock := time.Now()
+		relay, _ := f.relay(t, func(c *events.Config) { c.Now = func() time.Time { return clock } })
+
+		require.NoError(t, relay.Drain(f.ctx))
+
+		var message string
+		require.NoError(t, eventsDB.Pool.QueryRow(f.ctx, `SELECT last_error FROM event_sink_owed`).Scan(&message))
+		assert.Equal(t, "notification deliveries: database error P0001", message)
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM webhook_deliveries WHERE run_id = $1`, run.ID))
+		assert.Zero(t, f.pending(t))
+
+		repair()
+		clock = clock.Add(time.Minute)
+		require.NoError(t, relay.Drain(f.ctx))
+		assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM notification_deliveries`))
+		assert.Zero(t, f.count(t, `SELECT count(*) FROM event_sink_owed`))
+	})
+
 	t.Run("EVT-060 EVT-061 a poison row is given up on and kept", func(t *testing.T) {
 		f := newOutboxFixture(t)
 		f.addDeliveryTargets(t, f.project)
-		f.finishedRun(t, f.job)
-		f.breakNotifications(t)
+		version(t, f, f.finishedRun(t, f.job), 99)
 		relay, _ := f.relay(t, func(c *events.Config) { c.MaxAttempts = 2 })
 
 		require.NoError(t, relay.Drain(f.ctx))

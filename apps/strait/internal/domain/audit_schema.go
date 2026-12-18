@@ -566,6 +566,22 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Forbidden:   []string{"secret", "new_secret"},
 		Description: "Webhook signing secret rotated.",
 	},
+	AuditActionWebhookURLReviewUpdated: {
+		Required:    []string{"enabled"},
+		Description: "Review of new webhook URLs turned on or off for the project. Turning it on approves the URLs in use.",
+	},
+	AuditActionWebhookURLApproved: {
+		Required:    []string{"url_host"},
+		Forbidden:   []string{"url"},
+		Description: "Webhook URL approved and its waiting deliveries released. Host only; the resource id is the SHA-256 of the URL.",
+	},
+	AuditActionDeliveriesPaused: {
+		Required:    []string{"reason"},
+		Description: "Every delivery to customers paused by an operator; written to the platform chain.",
+	},
+	AuditActionDeliveriesResumed: {
+		Description: "Delivery pause lifted by an operator; written to the platform chain.",
+	},
 
 	// Log drains.
 	AuditActionLogDrainCreated: {
@@ -584,7 +600,12 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionLogDrainRunsDropped: {
 		Required:    []string{"run_count", "reason"},
 		Forbidden:   []string{"endpoint_url", "auth_config", "auth_token"},
-		Description: "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused or server_error_outlasted_retries.",
+		Description: "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused, server_error_outlasted_retries or older_than_retention.",
+	},
+	AuditActionLogDrainStopped: {
+		Required:    []string{"drain_name", "failing_since", "last_error"},
+		Forbidden:   []string{"endpoint_url", "auth_config", "auth_token"},
+		Description: "Strait turned a log drain off because it failed for 7 days. Its unsent runs wait until they are 7 days old; a person turns the drain on again.",
 	},
 
 	// Notification channels.

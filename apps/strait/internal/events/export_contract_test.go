@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -179,7 +180,14 @@ func TestRelayNeverMarksAnUnexportedRow(t *testing.T) {
 		for _, sample := range samples {
 			memory.events = append(memory.events, sample.event)
 		}
-		testutil.AssertEqual(t, export(memory, true), want)
+		// A batch goes out one table at a time, in event order within a table.
+		var grouped []any
+		for _, group := range byTable(lo.Map(want, func(row any, _ int) pendingExport { return pendingExport{rows: []any{row}} })) {
+			for _, pending := range group.events {
+				grouped = append(grouped, pending.rows...)
+			}
+		}
+		testutil.AssertEqual(t, export(memory, true), grouped)
 		for _, sample := range samples {
 			assert.True(t, memory.exported[sample.event.ID], "%s is left unmarked", sample.name)
 		}
@@ -205,7 +213,7 @@ func (s *waitReadStore) ListOutboxEventWaits(ctx context.Context, system store.S
 func TestRelayExportBatch(t *testing.T) {
 	t.Parallel()
 
-	t.Run("EVT-294 a batch of every kind writes its rows in event order from one read of each source", func(t *testing.T) {
+	t.Run("EVT-294 a batch of every kind writes its rows table by table from one read of each source", func(t *testing.T) {
 		t.Parallel()
 		ctx := context.Background()
 		project := testutil.ID("export-batch-project")
@@ -229,7 +237,7 @@ func TestRelayExportBatch(t *testing.T) {
 			"wait-1": {ProjectID: project, EventKey: "new", SourceType: "job_run", TimeoutSecs: 60, RequestedAt: created},
 			"wait-2": {ProjectID: project, EventKey: "old", SourceType: "job_run", TimeoutSecs: 30, RequestedAt: pipelineEventTime},
 		}
-		memory.stepErrors = map[string]store.OutboxStepError{step: {ProjectID: project, Error: "boom"}}
+		memory.steps = map[string]store.OutboxStepRun{step: {ProjectID: project, Error: "boom"}}
 		memory.events = []store.OutboxEvent{
 			runEvent(1, run),
 			relayStepEvent(t, 2, project, step, "failed", true),
@@ -263,6 +271,10 @@ func TestRelayExportBatch(t *testing.T) {
 				TriggeredBy: "api", Tags: `{"a":"b"}`, JobVersionID: "v1", CreatedAt: created, StartedAt: &started,
 				FinishedAt: &finished, DurationMs: 2000, QueueWaitMs: 1000, ComputeCostMicrousd: 3, CostMicrousd: 4,
 			},
+			clickhouse.RunAnalyticsRecord{
+				RunID: gone, JobID: "job", ProjectID: project, Status: "completed", ExecutionMode: "http", Attempt: 2,
+				CreatedAt: pipelineEventTime, StartedAt: &started, FinishedAt: &finished, DurationMs: 2000,
+			},
 			clickhouse.PipelineStepAnalyticsRecord{
 				StepRunID: step, PipelineRunID: testutil.ID("relay-step-pipeline-run"), PipelineID: testutil.ID("relay-pipeline"),
 				ProjectID: project, StepRef: "ref-failed", Status: "failed", DurationMs: 500, Attempt: 255, Error: "boom",
@@ -272,28 +284,24 @@ func TestRelayExportBatch(t *testing.T) {
 				TriggerID: "wait-2", EventKey: "old", ProjectID: project, SourceType: "job_run", Status: "received",
 				TimeoutSecs: 30, WaitDurationMs: 5000, CreatedAt: pipelineEventTime, ReceivedAt: &received,
 			},
-			clickhouse.PipelineApprovalEventRecord{
-				ApprovalID: "approval", PipelineRunID: "wfr", StepRunID: "sr", ProjectID: project,
-				Status: "pending", RequestedAt: created,
-			},
 			clickhouse.EventTriggerEventRecord{
 				TriggerID: "wait-1", EventKey: "new", ProjectID: project, SourceType: "job_run", Status: "waiting",
 				TimeoutSecs: 60, CreatedAt: created,
 			},
+			clickhouse.PipelineApprovalEventRecord{
+				ApprovalID: "approval", PipelineRunID: "wfr", StepRunID: "sr", ProjectID: project,
+				Status: "pending", RequestedAt: created,
+			},
 			clickhouse.PipelineRunAnalyticsRecord{
 				PipelineRunID: pipelineRun, PipelineID: testutil.ID("relay-pipeline"), ProjectID: project, Status: "completed",
 				TriggeredBy: "manual", DurationMs: 2000, CreatedAt: pipelineEventTime, StartedAt: &wfStarted, FinishedAt: &wfFinished,
-			},
-			clickhouse.RunAnalyticsRecord{
-				RunID: gone, JobID: "job", ProjectID: project, Status: "completed", ExecutionMode: "http", Attempt: 2,
-				CreatedAt: pipelineEventTime, StartedAt: &started, FinishedAt: &finished, DurationMs: 2000,
 			},
 		})
 		runIDs := []string{run, gone}
 		slices.Sort(runIDs)
 		assert.Equal(t, [][]string{runIDs}, memory.detailIDs)
 		assert.Equal(t, [][]string{{"wait-1", "wait-2"}}, recorded.reads)
-		assert.Equal(t, [][]string{{step}}, memory.stepErrorReads)
+		assert.Equal(t, [][]string{{step}}, memory.stepReads)
 		assert.Len(t, memory.exported, len(memory.events))
 	})
 }

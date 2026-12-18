@@ -27,6 +27,7 @@ func TestEVT248_ChannelSinkKeepsSecretsOutOfLastErrorAndLogs(t *testing.T) {
 	const (
 		token   = "url-token-5e21c8"
 		signing = "signing-secret-9d03b7"
+		routing = "R0UT1NGKEYCANARY0123456789ABCDEF"
 	)
 
 	channels := []struct {
@@ -37,6 +38,7 @@ func TestEVT248_ChannelSinkKeepsSecretsOutOfLastErrorAndLogs(t *testing.T) {
 		{domain.ChannelTypeSlack, `{"webhook_url":"https://hooks.slack.com/services/T00/B00/` + token + `"}`, "https://hooks.slack.com/services/T00/B00/" + token},
 		{domain.ChannelTypeDiscord, `{"webhook_url":"https://discord.com/api/webhooks/1/` + token + `"}`, "https://discord.com/api/webhooks/1/" + token},
 		{domain.ChannelTypeWebhook, `{"url":"https://example.com/hook?token=` + token + `","secret":"` + signing + `"}`, "https://example.com/hook?token=" + token},
+		{domain.ChannelTypePagerDuty, `{"routing_key":"` + routing + `"}`, pagerDutyEventsURL},
 	}
 
 	faults := []struct {
@@ -82,7 +84,7 @@ func TestEVT248_ChannelSinkKeepsSecretsOutOfLastErrorAndLogs(t *testing.T) {
 
 				require.Len(t, saved, 1)
 				assert.NotEmpty(t, saved[0].LastError)
-				for _, secret := range []string{token, signing, ch.url} {
+				for _, secret := range []string{token, signing, routing, ch.url} {
 					assert.NotContains(t, saved[0].LastError, secret, "last_error")
 					assert.NotContains(t, logBuf.String(), secret, "log output")
 				}

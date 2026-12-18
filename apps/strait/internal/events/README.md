@@ -41,7 +41,7 @@ Every webhook body, live update and log drain line names its event: `event_id` (
 
 Sinks the relay calls, each an interface so tests record them: `Realtime.PublishBatch`,
 `CacheInvalidator.PublishInvalidations`, `BarrierWriter.WriteBarrier`,
-`ProjectClearer.ClearProject`, `SLOWaker.Wake`, `Analytics.Insert` and `Healthy`, and
+`ProjectClearer.ClearProject`, `SLOWaker.Wake`, `Analytics.Insert`, and
 `LogDrain.Enqueue`. `SLOWaker` and `LogDrain` must not block.
 
 ## Hides
@@ -60,16 +60,18 @@ partitions and their retention, and the shape of the rows the sinks write.
 ## Edges
 
 Imports `store`, `domain`, `deadletter`, `pubsub` (the message type), `clickhouse` (the analytics row)
-and `telemetry`.
+`crashpoint` and `telemetry`.
 Imported by `api`, `runs`, `cmd/strait` and the crash harness.
 
 ## Data
 
 Owns `event_outbox` (partitioned by day on the time in the UUIDv7 id, pages filled to 50 percent so
-the two marks of a row land on its page), `event_outbox_relay` (the fence) and `event_export_dead`
-(events whose analytics row ClickHouse refused).
+the two marks of a row land on its page), `event_outbox_relay` (the fence), `event_sink_owed` (a published event
+and a sink that has not taken its rows; ids only), `event_export_dead`
+(events whose analytics row ClickHouse refused) and `event_export_batch` (one row: the batch the export has
+open, or where its next one starts; ids only).
 
-Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `run_waits`, webhook
+Reads runs, `run_events`, `billing_cost_events`, the environments and errors of step runs, `run_waits`, webhook
 subscriptions, notification channels, which projects have a log drain, and the Record entries a
 `record.appended` event names. Writes `webhook_deliveries`, `notification_deliveries`,
 `run_stats` (finished runs per job, which health scores, adaptive timeouts and SLOs read instead
@@ -103,24 +105,30 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    write-to-dashboard under a second when a notification is lost.
 3. A pass is one transaction. In order, it holds the fence; reads up to 500 due events in `seq` order;
    plans every row in memory from one read of the delivery targets, one of the runs something is to be
-   sent about and one of the new event waits; reads the announced Record entries; then, under one
+   sent about and one of the new event waits; reads the announced Record entries; settles the cache barriers; then, under one
    savepoint, writes the webhook deliveries, the notification deliveries, the `run_stats` upsert
-   and the log drain feed, one statement per table; settles the cache barriers; publishes the
-   invalidations and the live updates, one Redis round trip each; marks the events; and appends the Record entries last (`passAppendingLast`), so
+   and the log drain feed, one statement per table; publishes the
+   invalidations and the live updates, one Redis round trip each; marks the events; and appends the Record entries last, so
    a chain's head is locked only for that append and the commit. Round trips do not grow with the
    batch. With an analytics store, the same mark also sets exported on an event that would write no
-   row.
+   row; with none configured, on every event. `Config.ExportConfigured` without `Analytics` is a process that
+   could not make its client: it marks nothing that has a row, so the events wait for one that can export.
 4. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record entries
    the pass appended or announced are queued on the log drain.
 5. A loop on the leader exports finished runs, pipeline runs, steps, event waits and approvals to
    ClickHouse every 2 s. A finished run is one row with its queue wait, duration and costs, then its
-   timeline, read for the whole batch 5,000 rows at a time. A run's event is marked once its last
-   timeline row is in, so a pass given up keeps what it finished ([the model](../../specs/timeline-export/README.md)).
-6. Hourly the leader creates partitions 7 days ahead and drops those whose events were published more
-   than 24 hours ago (14 days when one has a failed event). Both go through database functions,
+   timeline, read for the whole batch 5,000 rows at a time. Each batch is written down in `event_export_batch`
+   under the fence, sent, and closed in the transaction that marks its events. Its id is the token of its
+   inserts, one for each table, so whoever finds it open sends it again and ClickHouse drops what it has. A
+   run's event is marked once its last timeline row is in ([the model](../../specs/timeline-export/README.md)).
+6. Between passes the leader retries the sinks that are owed events (`owed.go`), one transaction for a batch of one
+   sink: it plans the events again, writes the rows and clears their notes
+   ([the model](../../specs/sinkowed/README.md)).
+7. Hourly the leader creates partitions 7 days ahead and drops those whose events were published more
+   than 24 hours ago (14 days when one has a failed event, and for as long as a sink is owed one). Both go through database functions,
    because the server's role owns no table.
 
-The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/job-stats/README.md),
+The models are [outbox](../../specs/outbox/README.md), [sinkowed](../../specs/sinkowed/README.md), [job-stats](../../specs/job-stats/README.md),
 [timeline-export](../../specs/timeline-export/README.md), [logdrain](../../specs/logdrain/README.md),
 [wake](../../specs/wake/README.md) and [leader-failover](../../specs/leader-failover/README.md).
 
@@ -128,6 +136,13 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
 
 - **At least once, in order per aggregate.** Clients drop repeats by event id; delivery rows carry a
   dedupe key built from it. An event in backoff holds back later events of its aggregate only.
+- **An event is done for a sink only when its rows are saved.** The mark on the event and the note of what a sink
+  missed commit together, and so do the late rows and the end of the note. `run_stats` has no key that would drop a
+  second row, so nothing else keeps it right.
+- **An event behind one that a sink is owed joins it** (`share`), so a sink gets the events of one object in order
+  also when it is late. Passes and retries never run side by side.
+- **Only a try with proof that the sink works counts toward the 10 attempts**: it took another row in the same
+  transaction, or since the last try of this event. An outage thus gives up on nothing.
 - **Order needs serialised producers.** `seq` is taken at insert, not at commit, so every producer of
   one aggregate takes a common lock before it publishes and holds it to commit: run statements write
   the `runs` row in the statement that inserts the event, and Record appends lock the chain's
@@ -148,8 +163,15 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
 - **What is exported is defined once**, in `exportRow` (`export.go`): the pass marks an event with no
   row exported and the export builds the row of every other. Add a new analytics row there and
   nowhere else (`TestRelayNeverMarksAnUnexportedRow` fails when a marked event has a row).
+- **An export batch is sent whole until ClickHouse refuses it.** Only `clickhouse.ErrRefused` splits it into an
+  insert per event, and the table is noted in `split_tables` first. After any other error the rows can be in, and
+  other inserts would put them in twice. When every one of several events is refused nothing is marked and the
+  batch stays open: that is a wrong table, not bad rows.
+- **An insert starts and ends within `exportTimeout` (30 s) of the moment the fence was seen held**, by the wall clock
+  too, since ClickHouse remembers a token for a bounded number of inserts. The windows in `internal/clickhouse` are
+  sized for it: raise one with the other.
 - **`run_stats` adds to what a row holds**, so only the transaction that marks the event may run
-  it. Health figures lag a finished run by one pass; a run whose event is given up on is never counted.
+  it, or the one that clears its note. Health figures lag a finished run by one pass; a run whose event is given up on is never counted.
 - **`log_drain_feed` is written only here**, and passes run one at a time behind the fence, so its
   `seq` is in commit order, which the drain cursors rely on. An outbox `seq` is not.
 - **The keys of a payload come in one order**, because a receiver may hash the bytes, and fields are only
@@ -184,19 +206,33 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
   `DB_IDLE_IN_TRANSACTION_TIMEOUT`.
 - **A pass of the backlog monitor or of the analytics export panics.** It is logged and the next pass
   runs. A panic of the publishing loop reaches the caller of `Run`, after both have stopped.
-- **A write in a pass fails.** The pass rolls back the savepoint and writes the events one at a time,
-  each under its own savepoint, so one that cannot be written holds back its own aggregate only. That
-  costs a few round trips per event. Live updates of the failed try were already published, so they go
-  out again; a consumer deduplicates on the event id.
-- **An event keeps failing.** It keeps `attempts`, `last_error` and `next_attempt_at` (backoff from 1 s,
+- **A sink refuses rows.** The pass rolls back the savepoint and writes each sink on its own (`deliverApart`),
+  with a limit of 1 s for a lock and 5 s for a statement. The sinks that work get everything. The one that does not
+  is tried one event at a time (`tryOut`), so one event it refuses holds back only its own aggregate in that sink.
+  After 5 failures with nothing written, or one timeout, the sink is down: passes note its events and do not
+  try it, and only the retries do, after 1 s, doubling to 5 s, or to 30 s when they time out. One event at fault, alone in a
+  quiet sink, looks like an outage, so the events after it can be up to 5 s late there. The leader keeps this in memory (`sinkStates`), so a
+  new leader finds out again with its first pass. The first pass that meets a locked table waits for the pool's
+  `lock_timeout` once.
+- **A sink refuses one event for good.** After 10 counted tries its note gets `failed_at` and the later events of
+  the object go on. It is kept 14 days and counted in `strait_events_outbox_failed`.
+- **A late row is built from the targets of that moment.** A webhook or channel that was added while the sink was down gets the
+  event, and one that was removed does not.
+- **An event keeps failing as a whole**: a permission barrier that Redis refuses, a payload version this relay does not know, rows that
+  cannot be built. It reaches no sink and holds back its aggregate. It keeps `attempts`, `last_error` and `next_attempt_at` (backoff from 1 s,
   doubling to 5 min). After 10 attempts (`deadletter.OutboxAttempts`) it gets `failed_at` and is not
   tried again.
-- **ClickHouse insert after a replaced relay or a pass given up mid-timeline.** The rows go in again; a
-  run that finishes a second time (a dead letter replayed in place) has its whole timeline exported
-  again.
+- **ClickHouse is down, slow, or its answer is lost.** The batch stays open and the events unmarked, and the same
+  batch is sent again after 2 s, then 4 s, doubling to 60 s. Nothing else waits for it. A relay that dies or is
+  replaced leaves the batch to its successor. Each row lands once, also in the daily tables.
+- **A run finishes a second time** (a dead letter replayed in place). That is another event, so the run gets a second
+  row, its whole timeline is exported again, and the daily tables count it twice.
 - **The log drain buffers in memory**, so a process that dies can lose what it queued.
 - **Alerts:** `strait_events_outbox_oldest_unpublished_seconds` over 60 and `strait_events_outbox_failed`
-  over 0, reported by every node. Also `strait_events_outbox_sink_errors_total{sink}` and
+  over 0, reported by every node, and `strait_events_outbox_oldest_unexported_seconds` over 900 (the export is
+  behind) and over 21600 (retention has stopped). `strait_events_outbox_sink_oldest_owed_seconds{sink}` over 300: a
+  sink does not take its rows. Whether the rows are then sent is watched by `strait_deliveries_oldest_due_seconds{sink}`,
+  over 900, and `strait_deliveries_paused_seconds`, over 3600, from `cmd/strait`. Also `strait_events_outbox_sink_errors_total{sink}` and
   `strait_events_job_stats_runs_total`.
 
 ### Tuning
@@ -210,7 +246,7 @@ defaults set in `relay.go`, and `cmd/strait` leaves them at the default.
 | `Config.PassSpacing` | 35 ms | Least time between starts of two busy passes; the most it adds to a delivery. Negative turns it off. |
 | `Config.PollInterval` | 250 ms | How long an idle relay waits for a wake before it looks. |
 | `Config.BatchSize` | 500 | Events one pass reads. |
-| `Config.ExportInterval` | 2 s | Spacing of analytics inserts. |
+| `Config.ExportInterval` | 2 s | Spacing of analytics inserts, doubled for each failure in a row after the first, to 60 s. |
 | `Config.BarrierPassBudget` | 4 s | Time a pass may spend on cache barriers. |
 
 The measured effect of the pass spacing and of appending the Record last is in the messages of the
@@ -221,7 +257,7 @@ The measured effect of the pass spacing and of appending the Record last is in t
 
 Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real store
 against PostgreSQL and Redis. `internal/crash/outbox_relay_test.go` (`-tags crash`) kills, pauses and
-cuts off relays of the real binary, and `pipeline_status_test.go` and `outbox_waits_test.go` there
+cuts off relays of the real binary, `clickhouse_export_test.go` there kills them around an export, and `pipeline_status_test.go` and `outbox_waits_test.go` there
 kill every process as a pipeline change, an approval decision or a new event wait commits. A unit
 test here checks that every strong cache policy has a capture trigger and an invalidation topic. The
 TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
@@ -232,11 +268,13 @@ TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.
 - A new payload shape gets a new `version`. Ship the decoder and the raised `maxEventVersion` one release before
   any writer sets the version, because a relay of the release before can still lead. A field that is only added
   needs no new version.
-- A new sink needs a `Config` field, its wiring in `cmd/strait`, and a tenant test.
+- A new sink needs a `Config` field, its wiring in `cmd/strait`, and a tenant test. One with rows in PostgreSQL goes in
+  `rowSinks` (`owed.go`), before the Record, and then fails on its own like the others. Its name is stored in
+  `event_sink_owed`, so do not rename one.
 - A new cached table needs a trigger, an entry in the cache key map, and a strong cache policy.
 - New event types for subscriptions go in `domain.SubscribableWebhookEventTypes` and
   `apps/docs/concepts/webhook-subscriptions.mdx`.
-- A change to the pass order changes `specs/outbox`; one to the export changes `specs/timeline-export`.
+- A change to what a sink is owed changes `specs/sinkowed`; one to the pass order changes `specs/outbox`; one to the export changes `specs/timeline-export`.
 
 What not to do: do not send a request or call a customer URL from the relay; do not publish
 from a goroutine outside the writing transaction; do not write `log_drain_feed`, `run_stats` or

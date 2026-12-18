@@ -13,7 +13,7 @@ Strait runs as a single Go binary. You can run everything in one process or spli
 | PostgreSQL | Stores projects, jobs, runs, pipelines, and queued work. |
 | Redis | Powers the worker transport plane, rate limiting, and pub/sub notifications. |
 
-Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. Read [Database Connections](#database-connections) before you put a connection pooler or a standby in front of PostgreSQL. If you give the relay its own database role, that role needs `UPDATE` on `event_outbox_relay`.
+Use managed PostgreSQL and Redis if you want the lowest operational overhead. Strait fails fast when PostgreSQL or Redis is missing or unreachable. Read [Database Connections](#database-connections) before you put a connection pooler or a standby in front of PostgreSQL. If you give the relay its own database role, that role needs `UPDATE` on `event_outbox_relay`, and all of `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `event_export_batch`.
 
 ### When Redis stops answering
 

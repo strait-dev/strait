@@ -226,8 +226,11 @@ func (s *Server) handleReplayWebhookDelivery(ctx context.Context, input *ReplayW
 		return nil, internalError("failed to get webhook delivery job", err)
 	}
 	replay, err := s.webhookDeliveryStore().ReplayWebhookDeliveryScoped(ctx, scope, input.ID)
+	if errors.Is(err, store.ErrWebhookDeliveryUnsubscribed) {
+		return nil, huma.Error409Conflict(deliveryUnsubscribed)
+	}
 	if err != nil {
-		return nil, internalError("failed to create replay delivery", err)
+		return nil, lookupError(err, store.ErrWebhookDeliveryNotFound, "webhook delivery not found", "failed to create replay delivery")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionWebhookDeliveryReplayed, "webhook", input.ID, map[string]any{

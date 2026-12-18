@@ -89,7 +89,7 @@ var unscopedReads = map[string][]string{
 		"GetAPIKeyByHash", "GetDeviceCodeByDeviceCode", "GetDeviceCodeByUserCode",
 	},
 	"reads no tenant row": {
-		"GetCacheNamespaceVersion", "GetEndpointCircuitState", "GetEndpointHealthScore",
+		"GetCacheNamespaceVersion", "GetDeliveryPause", "GetEndpointCircuitState", "GetEndpointHealthScore",
 		"GetKnownActor", "GetPlanBaseline", "ListOutboxHistoryPartitions",
 	},
 	"reads nothing: Postgres serves no such analytics": {
@@ -196,17 +196,17 @@ var unscopedStatements = map[string][]string{
 	},
 	"writes no tenant row, or creates the tenant": {
 		"AdvisoryXactLock", "AtomicRecordHealthResult", "AuditEventsDMLRestricted", "BumpCacheNamespaceVersion",
-		"CanDispatchEndpoint", "CheckMigrationState", "ClaimEndpointHealthProbe", "CreateProject", "DatabaseTime",
+		"CanDispatchEndpoint", "CheckMigrationState", "ClaimEndpointHealthProbe", "CreateProject", "DatabaseTime", "DeliveriesPaused",
 		"DropPartitionIfEmptyWithTimeout", "DropPartitionWithTimeout", "EnsureCacheNamespaceVersion",
 		"EnsureOutboxHistoryPartitions", "Explain", "IsSessionRevoked", "LockAdmission",
-		"PartitionEstimatedRowCount", "PartitionExists", "PartitionRowCount", "Ping", "PostgresSettings",
+		"PartitionEstimatedRowCount", "PartitionExists", "PartitionRowCount", "PauseDeliveries", "Ping", "PostgresSettings",
 		"RecordEndpointCircuitFailure", "RecordEndpointCircuitSuccess", "ReindexIndexConcurrently",
-		"ReleaseAdvisoryLock", "RevokeSessions", "TryAdvisoryLock", "UpsertEndpointHealthScore",
+		"ReleaseAdvisoryLock", "ResumeDeliveries", "RevokeSessions", "TryAdvisoryLock", "UpsertEndpointHealthScore",
 		"UpsertKnownActor", "UpsertPlanBaseline",
 	},
 	"runs the caller's statements, or sets the session up for them": {
 		"AcquireConn", "CheckPoolScope", "ContextReadingFrom", "ContextWithTx", "ContextWithTxEnd", "Defer",
-		"EnterPlatformScope", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
+		"EnterPlatformScope", "LimitSinkWrites", "OutboxScope", "ResetAdmissionTimeouts", "RunInTx", "RunInTxAnnouncingWorkflows", "RunWithAdvisoryLock", "ScanAll", "ScanOne",
 		"SetAdmissionTimeouts", "WithSavepoint", "WithTx", "WithTxQueries",
 	},
 }

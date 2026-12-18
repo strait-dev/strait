@@ -407,7 +407,7 @@ func TestDeleteWebhookSubscription(t *testing.T) {
 		ErrWebhookSubscriptionNotFound)
 }
 
-func TestDeleteWebhookSubscription_WithDeliveriesDetachesHistory(t *testing.T) {
+func TestDeleteWebhookSubscription_KeepsDeliveryHistory(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -440,9 +440,8 @@ func TestDeleteWebhookSubscription_WithDeliveriesDetachesHistory(t *testing.T) {
 	}
 	gotDelivery, err := q.GetWebhookDeliveryScoped(ctx, scopedProject(sub.ProjectID), delivery.ID)
 	require.NoError(t, err)
-	require.Empty(t, gotDelivery.
-		SubscriptionID,
-	)
+	require.Equal(t, sub.ID, gotDelivery.SubscriptionID)
+	require.Equal(t, domain.WebhookStatusDelivered, gotDelivery.Status)
 	require.Equal(t, sub.ProjectID,
 
 		gotDelivery.

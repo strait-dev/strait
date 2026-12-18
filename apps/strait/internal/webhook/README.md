@@ -2,8 +2,8 @@
 
 Durable outbound webhook delivery and inbound signature checks. A delivery is a row in
 `webhook_deliveries`; the `DeliveryWorker` claims due rows with a lease, POSTs each to its endpoint
-with a signed body, and writes the outcome: delivered, rescheduled with backoff, or dead (the
-dead-letter state). Rows are written by the store in the transactions that change what they announce (run moves,
+with a signed body, and writes the outcome: delivered, rescheduled with backoff, dead (the
+dead-letter state), or canceled when its subscription is gone. Rows are written by the store in the transactions that change what they announce (run moves,
 the outbox relay's sinks) and by the API; `cmd/strait` runs the worker in every mode, and `internal/api` calls
 `ValidateSignature` for inbound event sources.
 
@@ -56,7 +56,9 @@ trigger's notify status when a delivery of a wait ends. It owns no table of the 
    the per-host bulkhead (`defaultHostConcurrency` requests to one host from one node). The claim is a
    lock-free read followed by key-ordered locks and a check
    ([specs/rowclaim](../../specs/rowclaim/README.md), [specs/webhookclaim](../../specs/webhookclaim/README.md)).
-   It leases the rows for two minutes, covering one attempt and the write of its outcome.
+   It leases the rows for two minutes, covering one attempt and the write of its outcome. It takes nothing while
+   deliveries are paused (`store.PauseDeliveries`), and no row that waits for the approval of its URL
+   (`waiting_for`, [specs/webhookreview](../../specs/webhookreview/README.md)). Neither uses an attempt.
 2. **Guard.** The circuit breaker is asked per tenant and endpoint; an open endpoint is released and
    its rows wait. A 429 never counts against it, a 5xx does. `WithRequireTLS` rechecks stored destinations
    at send time when the deployment requires https. The SSRF-guarded transport (`httputil.NewExternalTransport`) refuses private addresses unless
@@ -77,6 +79,11 @@ trigger's notify status when a delivery of a wait ends. It owns no table of the 
   changes nothing. Delivery is at least once: a kill after the send and before the outcome write
   sends again, so receivers must drop repeats by `X-Strait-Dedupe-Key`. `X-Strait-Idempotency-Key`
   changes with the attempt and does not catch a retry.
+- The delete of a subscription cancels its pending deliveries, claimed ones too, in the delete's transaction. A request
+  already under way can still arrive, signed. A delivery queued during the delete is canceled when the worker finds
+  no secret to sign with: nothing of a subscription ever leaves unsigned.
+- A row keeps the first 2 KB of the last answer in `last_response_body`, without what Postgres cannot store as text.
+  The API does not return it.
 - The dedupe key is a plain hash, not keyed by the secret, so rotating the secret between two
   requests does not change it. Do not mix the secret into it.
 - The breaker keeps counts per node and shares only an expiring open flag per endpoint through
@@ -92,10 +99,12 @@ trigger's notify status when a delivery of a wait ends. It owns no table of the 
 
 - Unit tests with fakes cover signing (including fuzz), the breaker, backoff, headers and the
   outbound security guards. Integration tests (`-tags integration`) run claims and delivery
-  against Postgres: `webhook_integration_test.go`, `delivery_load_integration_test.go`.
+  against Postgres: `webhook_integration_test.go`, `pause_integration_test.go`, `review_integration_test.go`,
+  `delivery_load_integration_test.go`.
 - Crash tests in `internal/crash/delivery_kills_test.go` kill at `WebhookAfterClaim` and
-  `WebhookAfterSend` and compare what reached the receiver with the delivery rows (EVT prefix).
-- Specs: `webhooks`, `webhookclaim`, `webhookbreaker`, `rowclaim` and the relay's `outbox`.
+  `WebhookAfterSend` and compare what reached the receiver with the delivery rows (EVT prefix), and `delivery_takeover_test.go` has
+  another node send what a dead one held.
+- Specs: `webhooks`, `webhookclaim`, `webhookreview`, `webhookbreaker`, `rowclaim` and the relay's `outbox`.
 
 ## Changing it
 

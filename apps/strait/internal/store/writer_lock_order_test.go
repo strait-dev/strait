@@ -49,6 +49,7 @@ var claimedTableWriters = map[writerKey]string{
 	{"DeleteOldWebhookDeliveries", "webhook_deliveries"}:      lockOrdered,
 	{"ResetStuckWebhookDeliveries", "webhook_deliveries"}:     lockOrdered,
 	{"deleteWebhookSubscriptionLocked", "webhook_deliveries"}: lockOrdered,
+	{"releaseWaitingWebhooksOnce", "webhook_deliveries"}:      lockOrdered,
 	{"QueueApprovalNotices", "notification_deliveries"}:       lockInsert,
 	{"EnqueueRunWebhook", "webhook_deliveries"}:               lockInsert,
 	{"ReplayWebhookDeliveryScoped", "webhook_deliveries"}:     lockInsert,
@@ -58,6 +59,7 @@ var claimedTableWriters = map[writerKey]string{
 
 	{"ClaimPendingNotificationDeliveries", "notification_deliveries"}: lockOrdered,
 	{"UpdateClaimedNotificationDelivery", "notification_deliveries"}:  lockSingle,
+	{"SweepNotificationDeliveries", "notification_deliveries"}:        lockOrdered,
 	{"CreateOutboxNotificationDeliveries", "notification_deliveries"}: lockInsert,
 	{"CreateNotificationDelivery", "notification_deliveries"}:         lockInsert,
 	{"CreateNotificationDeliveries", "notification_deliveries"}:       lockInsert,
@@ -67,6 +69,9 @@ var claimedTableWriters = map[writerKey]string{
 	{"PinLogDrainBatch", "log_drain_cursors"}:         lockSingle,
 	{"AdvanceLogDrain", "log_drain_cursors"}:          lockSingle,
 	{"DeferLogDrain", "log_drain_cursors"}:            lockSingle,
+	{"DropOverdueLogDrainRuns", "log_drain_cursors"}:  lockSingle,
+	{"StopLogDrain", "log_drain_cursors"}:             lockSingle,
+	{"applyLogDrainPatch", "log_drain_cursors"}:       lockSingle,
 	{"SweepLogDrainFeed", "log_drain_cursors"}:        lockOrdered,
 
 	{"AcknowledgeWorkerTask", "worker_tasks"}:                     lockSingle,

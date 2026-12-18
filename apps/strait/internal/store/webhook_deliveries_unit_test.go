@@ -25,7 +25,11 @@ func webhookDeliveryScanFn(now time.Time, withOptionalFields bool) func(dest ...
 		*mustBe[*time.Time](dest[12]) = now
 		*mustBe[*time.Time](dest[13]) = now.Add(time.Second)
 		*mustBe[*string](dest[18]) = "project-1"
-		if len(dest) > 19 {
+		if len(dest) == 20 {
+			// A read for the API ends with what the delivery waits for.
+			*mustBe[**string](dest[19]) = nil
+		}
+		if len(dest) > 20 {
 			*mustBe[*string](dest[19]) = "project-1"
 		}
 		if len(dest) > 20 {
@@ -282,16 +286,21 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "delivery-1", got.ID)
 
+		subscribed := true
 		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
-			return &mockRow{scanFn: func(...any) error {
+			return &mockRow{scanFn: func(dest ...any) error {
 				if strings.Contains(sql, "UPDATE webhook_deliveries") {
 					return pgx.ErrNoRows
 				}
+				*mustBe[*bool](dest[0]) = subscribed
 				return nil
 			}}
 		}
 		_, err = New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
 		require.ErrorIs(t, err, ErrWebhookDeliveryNotRetriable)
+		subscribed = false
+		_, err = New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
+		require.ErrorIs(t, err, ErrWebhookDeliveryUnsubscribed)
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}

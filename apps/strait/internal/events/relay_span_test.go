@@ -36,7 +36,7 @@ func TestEVT270_FannedOutDeliverySpanRecordsBarrierError(t *testing.T) {
 		stale: &staleEntry{namespace: "worker_job", key: "job-1", version: 1},
 	}
 
-	done, err := relay.settle(context.Background(), []*batchEvent{e}, time.Now(), nil)
+	done, err := relay.settle(context.Background(), []*batchEvent{e}, time.Now())
 	require.NoError(t, err)
 	require.Len(t, done.failed, 1)
 

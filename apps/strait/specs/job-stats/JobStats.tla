@@ -87,7 +87,7 @@ FoldAlone(r) ==
     /\ phase' = [phase EXCEPT ![r] = "folded"]
     /\ UNCHANGED <<finished, published, fence, held, mine, batch, aborts>>
 
-\* writeRows (FoldJobRunStats) and MarkOutboxEvents commit together.
+\* deliver: FoldJobRunStats and MarkOutboxEvents commit together.
 Commit(r) ==
     /\ phase[r] = IF FoldWithMark THEN "listed" ELSE "folded"
     /\ counted' = IF FoldWithMark THEN Add(batch[r]) ELSE counted

@@ -65,6 +65,8 @@ var (
 		"openWorkflowWaits", "lockWorkflowWaitRun", "holdWorkflowEventKeys",
 		"lockWorkflowControl", "pauseWorkflowRunNow", "workflowRunNotCanceled",
 		"changeConfig", "insertJob", "writeJobVersion", "deleteEnvironmentRow",
+		"startWebhookURLReview", "endWebhookURLReview", "releaseWaitingWebhooks", "releaseWaitingWebhooksOnce", "lockWebhookURLReview",
+		"insertWebhookSubscription", "requireWebhookSubscriptionRoom", "requireRoomToActivate", "refusedDeliveryReplay",
 	}
 )
 

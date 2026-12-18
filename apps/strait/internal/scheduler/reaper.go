@@ -41,6 +41,8 @@ type ReaperStore interface {
 	ResumeFromReceivedWait(ctx context.Context, triggerID, runID string) (bool, error)
 	ListReceivedEventTriggersWithStaleSteps(ctx context.Context) ([]domain.EventTrigger, error)
 	DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error)
+	// AnalyticsExportLagging says if an event written before the given time still waits for the export.
+	AnalyticsExportLagging(ctx context.Context, system store.SystemScope, before time.Time) (bool, error)
 	// DatabaseTime is the clock every retention window of the reaper is counted on.
 	DatabaseTime(ctx context.Context) (time.Time, error)
 	ListAuditEventsDeadletter(ctx context.Context, limit int) ([]domain.AuditEvent, []string, error)
@@ -577,8 +579,24 @@ func (r *Reaper) reapOldEventTriggers(ctx context.Context) {
 
 	r.deleteAged(ctx, agedDelete{
 		operation: "reap_old_event_triggers", records: "event_triggers",
-		window: r.eventTriggerRetention, delete: r.store.DeleteEventTriggersFinishedBefore,
+		window: r.eventTriggerRetention, delete: r.deleteExportedEventTriggers,
 	})
+}
+
+// deleteExportedEventTriggers deletes the event waits that ended before the given time, unless the analytics
+// export is behind: it reads a wait from its row, as it does a run. Both ages are counted from the same clock
+// reading, so a pass that stalls in between deletes nothing the export still reads.
+func (r *Reaper) deleteExportedEventTriggers(ctx context.Context, before time.Time, limit int) (int64, error) {
+	passStart := before.Add(r.eventTriggerRetention)
+	lagging, err := r.store.AnalyticsExportLagging(ctx, store.NewSystemScope("event_wait_retention"), passStart.Add(-retentionExportLag))
+	if err != nil {
+		return 0, err
+	}
+	if lagging {
+		slog.Warn("retention is waiting for the analytics export", "job", "event_waits", "older_than", retentionExportLag)
+		return 0, nil
+	}
+	return r.store.DeleteEventTriggersFinishedBefore(ctx, before, limit)
 }
 
 func (r *Reaper) reapStale(ctx context.Context) {

@@ -1,0 +1,83 @@
+---
+title: "Analytics Export Lag"
+description: "Diagnose an analytics export that is behind, and retention that waits for it."
+icon: "hourglass"
+---
+
+Use this runbook when `StraitAnalyticsExportBehind` or `StraitRetentionWaitsForExport` fires, or when the log says `analytics export is behind` or `retention is waiting for the analytics export`.
+
+Finished work is copied to [ClickHouse](/concepts/clickhouse-analytics) from an outbox in PostgreSQL. Strait keeps what the export still has to read:
+
+- An event of the outbox stays until it is exported.
+- When the oldest waiting event is more than 6 hours old, the retention of runs, pipeline runs, inbound events and event waits that ended stops until the export catches up.
+
+No run is affected, but PostgreSQL grows for as long as the export is behind.
+
+## Prerequisites
+
+- Access to service logs and metrics
+- Read access to the database. The query below reads `event_outbox`.
+- Access to ClickHouse
+
+## 1. Check the Lag
+
+| Metric | Meaning |
+|---|---|
+| `strait_events_outbox_oldest_unexported_seconds` | Age of the oldest published event that still has to be exported. `StraitAnalyticsExportBehind` fires above 900 for 10 minutes, `StraitRetentionWaitsForExport` above 21600. |
+| `strait_events_outbox_oldest_unpublished_seconds` | Age of the oldest event that is not published. When this one is high too, start with [Live Updates Outage](/operations/live-updates-outage). |
+
+```sql
+SELECT count(*), min(created_at) AS oldest
+FROM event_outbox
+WHERE published_at IS NOT NULL AND exported_at IS NULL;
+```
+
+## 2. Read the Log Line
+
+The `engine` and `all` mode processes log `analytics export is behind` with two fields:
+
+| `export_configured` | `exporter_running` | Meaning |
+|---|---|---|
+| `true` | `true` | The process can export. Go to step 3. |
+| `true` | `false` | The process could not make its ClickHouse client, so it does not export. Look for `clickhouse client cannot be made` in its log, correct `CLICKHOUSE_URL`, then restart it. |
+| `false` | `false` | The export is switched off while events still wait. Go to step 4. |
+
+Only the process that leads the event relay exports. When the leader has no exporter, nothing is exported until another process leads or this one is restarted. A process that started while ClickHouse was down has an exporter, and exports once ClickHouse answers.
+
+## 3. If the Export Fails
+
+Check:
+
+- ClickHouse is up, and `CLICKHOUSE_URL` is reachable from the `engine` or `all` mode processes
+- the logs for `export outbox events`, which carries the error of ClickHouse
+- free disk space on ClickHouse, and the permissions of its user
+
+Expected result: once ClickHouse answers, the age falls without a restart. The export tries again after 2 seconds, and waits longer after each failure, up to 60 seconds. The backlog is sent one batch after another, and the next retention pass deletes what is due.
+
+## 4. If ClickHouse Was Removed on Purpose
+
+Events that were published while the export was on keep waiting, because Strait cannot know that you no longer want them. Retention stays stopped until you decide.
+
+Switch the export on again and let it catch up. If you are sure that you do not need these rows in ClickHouse, mark them as exported after every process runs with the export off:
+
+<Warning>
+This gives up the analytics of every event it marks. It cannot be undone.
+</Warning>
+
+```sql
+UPDATE event_outbox
+SET exported_at = now()
+WHERE published_at IS NOT NULL AND exported_at IS NULL;
+```
+
+## 5. Communicate User Impact
+
+- Runs, webhooks and live updates are not affected.
+- Reports that read ClickHouse miss recent work until the export catches up.
+- Runs and inbound events stay longer than the retention of their project says. Tell whoever answers for data deletion if that lasts.
+
+## Next
+
+- [ClickHouse Analytics](/concepts/clickhouse-analytics)
+- [Retention settings](/configuration/environment-variables#retention)
+- [Incident Response](/operations/incident-response)

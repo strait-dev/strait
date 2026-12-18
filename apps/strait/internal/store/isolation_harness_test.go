@@ -90,6 +90,9 @@ var isolationScoped = map[string]isolationCase{
 	"approval_routes":   isolationApprovalRoute,
 	"approval_settings": isolationApprovalSettings,
 	"approvals":         isolationApproval,
+
+	"webhook_url_approvals": isolationWebhookURLApproval,
+	"webhook_url_reviews":   isolationWebhookURLReview,
 }
 
 var isolationUnscoped = map[string]string{
@@ -147,6 +150,7 @@ var isolationUnscoped = map[string]string{
 	// projects under a system scope. No query lists them for a caller.
 	"event_outbox":      "event relay",
 	"event_export_dead": "event relay",
+	"event_sink_owed":   "event relay",
 	// Written by the event relay and read by the log drain worker, which works
 	// across projects. No query lists them for a caller.
 	"log_drain_feed":    "log drain worker",

@@ -71,7 +71,7 @@ else; the import rules are enforced by `internal/depguardcheck`.
 
 Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, `run_parked`, the child
 tables), jobs and versions, pipelines and their step runs, `timers` and dead letters, the event outbox
-and the Record, webhook and notification deliveries, API keys, RBAC, projects, environments and secrets,
+and the Record, webhook and notification deliveries, the delivery pause and the review of webhook URLs, API keys, RBAC, projects, environments and secrets,
 usage and cost (`usage_daily`, `usage_leases`, `billing_cost_events`, `cost_*`), idempotency keys, workers,
 and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`); a database
 created by Strait v1 is refused.

@@ -229,6 +229,9 @@ func (s *tenancySweep) body(method, pattern string) string {
 	bodies := map[string]string{
 		"PATCH /v1/secrets/{secretID}":                                          `{"value":"v2"}`,
 		"PUT /v1/projects/{projectID}/settings":                                 `{"default_run_ttl_secs":60}`,
+		"PUT /v1/webhooks/url-review":                                           `{"enabled":false}`,
+		"POST /v1/webhooks/url-review/approvals":                                `{"id":"00"}`,
+		"PUT /v1/deliveries/pause":                                              `{"reason":"r"}`,
 		"PUT /v1/projects/{projectID}/suspension":                               `{"reason":"r"}`,
 		"PUT /v1/projects/{id}/audit/retention":                                 `{"retention_days":30}`,
 		"PUT /v1/projects/{id}/quotas/audit-export-cap":                         `{"audit_export_cap":10}`,
