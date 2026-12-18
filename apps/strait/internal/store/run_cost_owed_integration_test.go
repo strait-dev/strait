@@ -226,10 +226,41 @@ func TestRunCostOwed(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, execSQL(ctx, `UPDATE run_cost_owed SET owed_at = now() - interval '5 minutes' WHERE run_id = $1`, old.ID))
 
-		owed, err := q.ListOwedRunCosts(ctx, store.NewSystemScope("test"), time.Minute, 10)
+		owed, err := q.ListOwedRunCosts(ctx, store.NewSystemScope("test"), time.Minute, store.OwedRunCost{}, 10)
 
 		require.NoError(t, err)
-		assert.Equal(t, []store.OwedRunCost{{ProjectID: project, RunID: old.ID, WorkerMode: true}}, owed)
+		require.Len(t, owed, 1)
+		assert.Equal(t, store.OwedRunCost{ProjectID: project, RunID: old.ID, WorkerMode: true, OwedAt: owed[0].OwedAt}, owed[0])
+	})
+
+	t.Run("USE-208 pages of debts name each debt once, also those owed at the same moment", func(t *testing.T) {
+		mustClean(t, ctx)
+		project := testutil.ID("project-owed-pages")
+		budgetProject(t, ctx, q, project)
+		want := map[string]bool{}
+		for range 5 {
+			run, claim := batchRun(t, ctx, q, project)
+			_, err := q.MoveRuns(ctx, []store.RunMove{completion(run, claim)})
+			require.NoError(t, err)
+			want[run.ID] = true
+		}
+		require.NoError(t, execSQL(ctx, `UPDATE run_cost_owed SET owed_at = date_trunc('day', now()) - interval '1 day'`))
+
+		got := map[string]bool{}
+		var after store.OwedRunCost
+		for {
+			page, err := q.ListOwedRunCosts(ctx, store.NewSystemScope("test"), time.Minute, after, 2)
+			require.NoError(t, err)
+			for _, debt := range page {
+				assert.False(t, got[debt.RunID], "a debt is listed twice")
+				got[debt.RunID] = true
+				after = debt
+			}
+			if len(page) < 2 {
+				break
+			}
+		}
+		assert.Equal(t, want, got)
 	})
 }
 

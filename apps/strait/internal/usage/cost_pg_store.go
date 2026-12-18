@@ -56,9 +56,10 @@ func (s *CostPGStore) UpsertCostRecord(ctx context.Context, rec *CostRecord) err
 	return upsertCostRecord(ctx, s.pool, rec)
 }
 
-// ListOwedRunCosts lists the finished runs whose cost has been owed for longer than grace.
-func (s *CostPGStore) ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, limit int) ([]store.OwedRunCost, error) {
-	return store.New(s.pool).ListOwedRunCosts(ctx, system, grace, limit)
+// ListOwedRunCosts lists the finished runs whose cost has been owed for longer than grace, after
+// the debt after.
+func (s *CostPGStore) ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, after store.OwedRunCost, limit int) ([]store.OwedRunCost, error) {
+	return store.New(s.pool).ListOwedRunCosts(ctx, system, grace, after, limit)
 }
 
 // OrgFromProject marks the store as one that takes an organization the record leaves out from

@@ -411,11 +411,13 @@ type OwedRunCost struct {
 	ProjectID  string
 	RunID      string
 	WorkerMode bool
+	OwedAt     time.Time
 }
 
-// ListOwedRunCosts returns up to limit debts older than grace, oldest first. A debt younger than
-// grace belongs to a process that is still writing it.
-func (q *Queries) ListOwedRunCosts(ctx context.Context, system SystemScope, grace time.Duration, limit int) ([]OwedRunCost, error) {
+// ListOwedRunCosts returns up to limit debts older than grace, oldest first, after the debt after
+// of the page before. The zero debt starts at the oldest. A debt younger than grace belongs to a
+// process that is still writing it.
+func (q *Queries) ListOwedRunCosts(ctx context.Context, system SystemScope, grace time.Duration, after OwedRunCost, limit int) ([]OwedRunCost, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOwedRunCosts")
 	defer span.End()
 
@@ -423,16 +425,17 @@ func (q *Queries) ListOwedRunCosts(ctx context.Context, system SystemScope, grac
 		return nil, fmt.Errorf("list owed run costs: %w", err)
 	}
 	rows, err := q.db.Query(ctx, `
-		SELECT project_id::text, run_id::text, worker_mode FROM run_cost_owed
+		SELECT project_id::text, run_id::text, worker_mode, owed_at FROM run_cost_owed
 		WHERE owed_at < now() - $1::interval
+		  AND (owed_at, run_id) > ($2, COALESCE(NULLIF($3, ''), '00000000-0000-0000-0000-000000000000')::uuid)
 		ORDER BY owed_at, run_id
-		LIMIT $2`, grace, limit)
+		LIMIT $4`, grace, after.OwedAt, after.RunID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list owed run costs: %w", err)
 	}
 	owed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OwedRunCost, error) {
 		var o OwedRunCost
-		err := row.Scan(&o.ProjectID, &o.RunID, &o.WorkerMode)
+		err := row.Scan(&o.ProjectID, &o.RunID, &o.WorkerMode, &o.OwedAt)
 		return o, err
 	})
 	if err != nil {
