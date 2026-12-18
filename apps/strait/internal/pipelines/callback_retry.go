@@ -48,6 +48,14 @@ func (s *StepCallback) failPipelineAndCancel(ctx context.Context, wfRun *domain.
 }
 
 func (s *StepCallback) cancelRemainingSteps(ctx context.Context, projectID, pipelineRunID string) error {
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		return err
+	}
+	jobRuns, err := lockStepTrees(ctx, s.store, scope, []string{pipelineRunID})
+	if err != nil {
+		return fmt.Errorf("lock runs of the pipeline run: %w", err)
+	}
 	now := time.Now()
 	canceled, err := s.cancelNonTerminalStepRuns(ctx, projectID, pipelineRunID, now, "")
 	if err != nil {
@@ -55,18 +63,18 @@ func (s *StepCallback) cancelRemainingSteps(ctx context.Context, projectID, pipe
 	}
 	// The job runs of the open steps end with their rows, as when the cancel route ends the run:
 	// a queued one ends canceled and a running one gets the cancel its worker or endpoint receives.
-	scope, err := projectScopeOf(projectID)
-	if err != nil {
-		return err
-	}
 	if _, err := s.store.CancelJobRunsByPipelineRunScoped(ctx, scope, pipelineRunID, now, ""); err != nil {
 		return fmt.Errorf("cancel job runs of open steps: %w", err)
+	}
+	jobsBelow, err := cancelBelowSteps(ctx, s.store, scope, jobRuns, now)
+	if err != nil {
+		return err
 	}
 	canceledJobs, err := s.store.ListCanceledStepJobIDsScoped(ctx, scope, pipelineRunID)
 	if err != nil {
 		return fmt.Errorf("read the jobs of the canceled runs: %w", err)
 	}
-	s.ReleaseDependents(ctx, canceledJobs...)
+	s.ReleaseDependents(ctx, append(canceledJobs, jobsBelow...)...)
 	if canceled.AskedPeople {
 		return s.cancelRunApprovals(ctx, projectID, pipelineRunID)
 	}

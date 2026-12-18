@@ -454,7 +454,11 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 			}
 			continue
 		case errors.Is(err, domain.ErrPipelineRunLimit):
-			if err := s.waitForChildRoom(ctx, wc, &stepRun, &ready, err); err != nil {
+			if err := s.waitForChild(ctx, wc, &stepRun, &ready, waitChildRoom, err); err != nil {
+				return nil, err
+			}
+		case errors.Is(err, errProjectSuspended):
+			if err := s.waitForChild(ctx, wc, &stepRun, &ready, waitProjectActive, err); err != nil {
 				return nil, err
 			}
 		default:

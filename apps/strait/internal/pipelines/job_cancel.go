@@ -21,6 +21,7 @@ import (
 const (
 	reasonParentCanceled       = "parent run canceled"
 	reasonParentCanceledInBulk = "parent run canceled (bulk)"
+	reasonPipelineEnded        = "pipeline run ended"
 )
 
 // CancelJobRun cancels one job run that is in state from, as

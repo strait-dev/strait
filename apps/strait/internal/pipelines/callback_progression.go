@@ -108,6 +108,9 @@ func (s *StepCallback) failPipelineRun(ctx context.Context, scope storepkg.Proje
 	s.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, -1) })
 	wfRun.Status = domain.WfStatusFailed
 	wfRun.FinishedAt = &now
+	if err := s.cancelRunsBelowSteps(ctx, scope, wfRun.ID, now); err != nil {
+		return err
+	}
 	if err := s.beginUndoAtEnd(ctx, wfRun); err != nil {
 		return err
 	}
@@ -118,6 +121,20 @@ func (s *StepCallback) failPipelineRun(ctx context.Context, scope storepkg.Proje
 		}
 		return s.propagateToParent(ctx, wfRun, stepRuns)
 	}
+	return nil
+}
+
+// cancelRunsBelowSteps cancels the runs that the steps of a failed run started. The steps are over.
+func (s *StepCallback) cancelRunsBelowSteps(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, now time.Time) error {
+	jobRuns, err := lockStepTrees(ctx, s.store, scope, []string{pipelineRunID})
+	if err != nil {
+		return fmt.Errorf("lock runs of the pipeline run: %w", err)
+	}
+	jobs, err := cancelBelowSteps(ctx, s.store, scope, jobRuns, now)
+	if err != nil {
+		return err
+	}
+	s.ReleaseDependents(ctx, jobs...)
 	return nil
 }
 

@@ -147,7 +147,9 @@ Canceling the job run of one step counts as a failure of that step. The step sho
 
 A step that cannot start fails too, and its `error` says why: for example, the `event_key` of an event wait is empty once its template is filled in, or the pipeline of a `sub_pipeline` step is disabled. This includes the first steps: the trigger answers with a run that is already `failed`.
 
-A `sub_pipeline` step whose pipeline is at `max_concurrent_runs` does not fail. It waits, and starts within about ten seconds of a place becoming free.
+A `sub_pipeline` step whose pipeline is at `max_concurrent_runs` does not fail. It waits, and starts within about ten seconds of a place becoming free. It waits the same way while the [project is suspended](/concepts/projects), and starts once the project is active again.
+
+When a pipeline run is canceled, fails, or times out, the runs its steps [spawned](/concepts/runs) are canceled with it, also those of a step that had already completed. Runs in another project go on.
 
 | Policy | Behavior |
 |---|---|

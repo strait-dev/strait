@@ -1,7 +1,8 @@
 ----------------------------- MODULE CancelTree -----------------------------
 (* The cancel of runs with the runs below them, single or bulk. One request   *)
 (* names two runs, "p" and "q". Below "p" is "c", below that "g"; "f" is a     *)
-(* child of "p" in another project; below "q" is "k". Runs spawn and finish    *)
+(* child of "p" in another project; below "q" is "k". With PipelineRoot "p" is *)
+(* a pipeline run and "c" the job run of its step. Runs spawn and finish       *)
 (* while the cancel works, and the process that cancels may stop at any step.  *)
 (*                                                                             *)
 (* A statement reads the runs it will move (Read), then locks them one by one  *)
@@ -16,7 +17,9 @@ CONSTANTS
   PastFinished,     \* the walk goes on below a run that has finished
   OnlyCanceled,     \* it starts at the runs this request canceled, not at all it named
   UntilNoneLeft,    \* the walk runs again until it finds no unfinished run
-  OwnProject        \* it leaves out the runs of another project
+  OwnProject,       \* it leaves out the runs of another project
+  PipelineRoot,     \* "p" is a pipeline run: its end cancels the job runs of its steps with it
+  BelowSteps        \* the end of a pipeline run walks on below those job runs
 
 VARIABLES
   st,        \* the committed state of each run, "none" before it exists
@@ -70,13 +73,17 @@ Cancel(runs) ==
   ELSE /\ st' = [r \in Runs |-> IF r \in runs THEN "canceled" ELSE st[r]]
        /\ UNCHANGED <<held, moved>>
 
-(* The named runs that have not finished are canceled.                         *)
+\* The unfinished job runs of the steps of a pipeline run among runs.
+StepRuns(runs) == IF PipelineRoot /\ "p" \in runs THEN {r \in {"c"} : st[r] = "running"} ELSE {}
+
+(* The named runs that have not finished are canceled. A pipeline run that     *)
+(* fails or times out ends the same way.                                       *)
 CancelNamed ==
   /\ pc = "idle"
   /\ asked < MaxRequests
   /\ asked' = asked + 1
   /\ roots' = {r \in Named : st[r] = "running"}
-  /\ Cancel(roots')
+  /\ Cancel(roots' \cup StepRuns(roots'))
   /\ ended' = IF OneTransaction THEN ended ELSE ended \cup roots'
   /\ pc' = "read"
   /\ UNCHANGED seen
@@ -89,6 +96,7 @@ Reached(r) ==
   /\ EveryLevel \/ Parent[r] \in From
   /\ PastFinished \/ \A a \in Above(r) \ From : st[a] # "completed"
   /\ OwnProject => r \notin Foreign
+  /\ (PipelineRoot /\ ~BelowSteps) => "p" \notin Above(r)
 
 Left == {r \in Runs : st[r] = "running" /\ r \notin moved /\ Reached(r)}
 

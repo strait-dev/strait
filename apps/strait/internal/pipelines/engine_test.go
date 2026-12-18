@@ -83,12 +83,12 @@ func (m *mockEngineStore) GetPipelinePolicyByProjectScoped(ctx context.Context, 
 	return nil, nil
 }
 
-func (m *mockEngineStore) CheckPipelineStart(ctx context.Context, scope store.ProjectScope, _ string, _ int) (runnable, archived bool, err error) {
+func (m *mockEngineStore) CheckPipelineStart(ctx context.Context, scope store.ProjectScope, _ string, _ int) (store.PipelineStart, error) {
 	if m.isProjectRunnableFn != nil {
-		runnable, err = m.isProjectRunnableFn(ctx, scope.ProjectID())
-		return runnable, false, err
+		runnable, err := m.isProjectRunnableFn(ctx, scope.ProjectID())
+		return store.PipelineStart{ProjectExists: runnable}, err
 	}
-	return true, false, nil
+	return store.PipelineStart{ProjectExists: true}, nil
 }
 
 func (m *mockEngineStore) ListStepsByPipelineVersion(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error) {

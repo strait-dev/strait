@@ -57,7 +57,7 @@ type EngineStore interface {
 	// CreatePipelineRunBootstrap stores a running pipeline run with its step runs
 	// and takes one of the maxRunning places, all in one transaction.
 	CreatePipelineRunBootstrap(ctx context.Context, run *domain.PipelineRun, stepRuns []domain.PipelineStepRun, startedAt time.Time, maxRunning int) error
-	CheckPipelineStart(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (projectRunnable, environmentArchived bool, err error)
+	CheckPipelineStart(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (store.PipelineStart, error)
 	GetLatestPipelineCanary(ctx context.Context, scope store.ProjectScope, pipelineID string) (*domain.CanaryDeployment, error)
 	GetPipelineVersionScoped(ctx context.Context, scope store.ProjectScope, pipelineID string, version int) (*domain.PipelineVersion, error)
 	GetPipelinePolicyByProjectScoped(ctx context.Context, scope store.ProjectScope) (*domain.PipelinePolicy, error)
@@ -80,6 +80,9 @@ type EngineQueue interface {
 // ErrProjectNotRunnable refuses a pipeline run in a project that does not exist,
 // was deleted or is suspended.
 var ErrProjectNotRunnable = errors.New("project is not active for pipeline execution")
+
+// errProjectSuspended is ErrProjectNotRunnable for a project that may become active again.
+var errProjectSuspended = fmt.Errorf("%w: it is suspended", ErrProjectNotRunnable)
 
 // NewPipelineEngine creates a new pipeline engine for triggering and managing pipeline runs.
 func NewPipelineEngine(engineStore EngineStore, queue EngineQueue, logger *slog.Logger) *PipelineEngine {
@@ -461,13 +464,15 @@ func (e *PipelineEngine) checkStart(ctx context.Context, projectID, pipelineID s
 	if err != nil {
 		return fmt.Errorf("check pipeline start: %w", err)
 	}
-	runnable, archived, err := e.store.CheckPipelineStart(ctx, scope, pipelineID, version)
+	start, err := e.store.CheckPipelineStart(ctx, scope, pipelineID, version)
 	switch {
 	case err != nil:
 		return fmt.Errorf("check pipeline start: %w", err)
-	case !runnable:
+	case !start.ProjectExists:
 		return fmt.Errorf("%w: %s", ErrProjectNotRunnable, projectID)
-	case archived:
+	case start.ProjectSuspended:
+		return fmt.Errorf("%w: %s", errProjectSuspended, projectID)
+	case start.EnvironmentArchived:
 		return unstartable(fmt.Errorf("%w: pipeline %s runs a job in it", domain.ErrEnvironmentArchived, pipelineID))
 	}
 	return nil

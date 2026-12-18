@@ -16,20 +16,58 @@ import (
 
 // A pipeline run that is ended from outside its steps (a cancel, its timeout or
 // a recovery policy) is closed the same way every time: the run takes its status,
-// its open steps, job runs and waits are canceled, the child runs below it are
-// canceled with it, its undo starts if it has one, and the pipeline run waiting for it as a step hears of it.
+// its open steps, job runs and waits are canceled, the child runs below it and the
+// runs its steps started by themselves are canceled with it, its undo starts if it has one, and the pipeline run waiting for it as a step hears of it.
 
 // runCloser is what closing a pipeline run writes.
 type runCloser interface {
+	stepTreeCanceler
 	LockPipelineRunTreesScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.PipelineRun, error)
 	UpdatePipelineRunStatusScoped(ctx context.Context, scope storepkg.ProjectScope, id string, from, to domain.PipelineRunStatus, fields map[string]any) error
 	CancelNonTerminalStepRunsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (storepkg.CanceledSteps, error)
 	CancelJobRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 }
 
+// stepTreeCanceler ends the runs that the job runs of steps started.
+type stepTreeCanceler interface {
+	ListStepJobRunIDsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunIDs []string) ([]string, error)
+	LockRunTreesScoped(ctx context.Context, scope storepkg.TenantScope, ids []string) error
+	CancelDescendantsOfRunsScoped(ctx context.Context, scope storepkg.TenantScope, parentIDs []string, finishedAt time.Time, reason string) (storepkg.CanceledDescendants, error)
+}
+
+// lockStepTrees locks the job runs of the steps of the pipeline runs, which the caller holds, with every
+// run below them, before any of them is moved (specs/lockorder, CancelLocksTreeFirst). It returns the job
+// runs: no step starts another one while the pipeline runs are held.
+func lockStepTrees(ctx context.Context, w stepTreeCanceler, scope storepkg.ProjectScope, pipelineRunIDs []string) ([]string, error) {
+	jobRuns, err := w.ListStepJobRunIDsScoped(ctx, scope, pipelineRunIDs)
+	if err != nil || len(jobRuns) == 0 {
+		return nil, err
+	}
+	if err := w.LockRunTreesScoped(ctx, scope, jobRuns); err != nil {
+		return nil, err
+	}
+	return jobRuns, nil
+}
+
+// cancelBelowSteps cancels the runs that the job runs of ended steps started, also those of a job run that
+// had finished (specs/cancel-tree). It follows the cancel of the job runs: until then one may start another.
+// It returns the jobs of the runs it canceled.
+func cancelBelowSteps(ctx context.Context, w stepTreeCanceler, scope storepkg.ProjectScope, jobRuns []string, now time.Time) ([]string, error) {
+	if len(jobRuns) == 0 {
+		return nil, nil
+	}
+	below, err := w.CancelDescendantsOfRunsScoped(ctx, scope, jobRuns, now, reasonPipelineEnded)
+	if err != nil {
+		return nil, fmt.Errorf("cancel runs below the steps of the pipeline run: %w", err)
+	}
+	return below.JobIDs, nil
+}
+
 // closedRun is a run closeRun closed, as it is now.
 type closedRun struct {
 	run domain.PipelineRun
+	// jobsBelow are the jobs of the runs canceled below the steps. The first run of a tree carries those of all.
+	jobsBelow []string
 	// requested is a run the caller named, not one ended with its parent.
 	requested bool
 	// askedPeople is a run with an approval that still waits, which reportClosedRun cancels.
@@ -80,7 +118,7 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 		From:   []domain.PipelineRunStatus{domain.WfStatusRunning, domain.WfStatusPaused},
 	}
 
-	var closed []closedRun
+	var closing []pendingEnd
 	ending := make(map[string]bool, len(runs))
 	// A child is locked before its parent, so parents come first from the end.
 	for i := range slices.Backward(runs) {
@@ -99,14 +137,35 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 		if !apply.Applies(run.Status) {
 			continue
 		}
-		one, err := closeRun(ctx, w, *run, apply)
+		closing = append(closing, pendingEnd{run: *run, end: apply})
+	}
+	if len(closing) == 0 {
+		return nil, nil
+	}
+
+	jobRuns, err := lockStepTrees(ctx, w, scope, lo.Map(closing, func(p pendingEnd, _ int) string { return p.run.ID }))
+	if err != nil {
+		return nil, fmt.Errorf("lock runs of the pipeline runs to end: %w", err)
+	}
+	closed := make([]closedRun, 0, len(closing))
+	for i := range closing {
+		one, err := closeRun(ctx, w, closing[i].run, closing[i].end)
 		if err != nil {
 			return nil, err
 		}
-		one.requested = requested[run.ID]
+		one.requested = requested[one.run.ID]
 		closed = append(closed, one)
 	}
+	if closed[0].jobsBelow, err = cancelBelowSteps(ctx, w, scope, jobRuns, time.Now()); err != nil {
+		return nil, err
+	}
 	return closed, nil
+}
+
+// pendingEnd is a locked run and the end it takes.
+type pendingEnd struct {
+	run domain.PipelineRun
+	end domain.PipelineRunEnd
 }
 
 // reportClosedRun tells the rest of the engine about a run closeRun closed, in
@@ -126,7 +185,7 @@ func (s *StepCallback) reportClosedRun(ctx context.Context, closed *closedRun) e
 	if err != nil {
 		return fmt.Errorf("read the jobs of the canceled runs: %w", err)
 	}
-	s.ReleaseDependents(ctx, canceledJobs...)
+	s.ReleaseDependents(ctx, append(canceledJobs, closed.jobsBelow...)...)
 	if err := s.beginUndoAtEnd(ctx, &closed.run); err != nil {
 		return err
 	}

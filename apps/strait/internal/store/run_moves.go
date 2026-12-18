@@ -806,6 +806,32 @@ func (q *Queries) ListCanceledStepJobIDsScoped(ctx context.Context, scope Projec
 	return ids, nil
 }
 
+// ListStepJobRunIDsScoped lists the job runs that the steps of the project's pipeline runs executed, also
+// those that have finished.
+func (q *Queries) ListStepJobRunIDsScoped(ctx context.Context, scope ProjectScope, pipelineRunIDs []string) ([]string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListStepJobRunIDsScoped")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list step job runs: %w", err)
+	}
+	// run-kinds: job, workflow, agent, external. The job run of a step.
+	rows, err := q.db.Query(ctx, `
+		SELECT DISTINCT r.id::text FROM pipeline_step_runs wsr
+		JOIN runs r ON r.id = wsr.job_run_id
+		WHERE wsr.pipeline_run_id = ANY($1::uuid[]) AND r.project_id = $2::uuid`,
+		pipelineRunIDs, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list step job runs: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list step job runs: %w", err)
+	}
+	return ids, nil
+}
+
 func (q *Queries) cancelJobRunsByPipelineRun(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason, projectID string) (int64, error) {
 	within := ""
 	args := []any{finishedAt, reason, pipelineRunID}
