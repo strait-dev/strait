@@ -32,7 +32,7 @@ var (
 		"CreateDeviceCode":            "cli_device_codes has no project policy: a device code exists before a project does, and its project id is an input to approval, not the tenant of the row",
 		"ApproveDeviceCode":           "cli_device_codes has no project policy; the project id is the value the approval writes into the row",
 		"ApproveDeviceCodeByUserCode": "cli_device_codes has no project policy; the project id is the value the approval writes into the row",
-		"cancelChildRuns":             "the one body of CancelChildRunsByParentIDs, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
+		"cancelDescendantsOf":         "the one body of CancelDescendantsOfRuns, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
 		"cancelJobRunsByPipelineRun":  "the one body of CancelJobRunsByPipelineRun, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
 		"updatePipelineRunStatus":     "the one body of UpdatePipelineRunStatus, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",
 		"updateStepRunStatus":         "the one body of UpdateStepRunStatus, which runs for the engine under the platform scope with no project, and of the scoped form, which binds through forWrite before the call; the project id only filters",

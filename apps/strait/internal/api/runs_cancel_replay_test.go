@@ -195,48 +195,24 @@ func TestRunsCancelOfAnotherProjectsRun(t *testing.T) {
 	assert.Zero(t, moves.Load(), "RUNS-158 the other project's run is not canceled")
 }
 
+// The store walks the whole tree in one call that starts at the canceled run. What it reaches is proven in
+// cancel_descendants_integration_test.go.
 func TestRunsCancelReachesEveryDescendant(t *testing.T) {
 	t.Parallel()
 
-	var mu sync.Mutex
-	var cancelCalls [][]string
-	getRunCalls := 0
+	run := domain.JobRun{ID: "run-parent", ProjectID: "proj-1", Status: domain.RunStateRunning}
+	var walks [][]string
 	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			getRunCalls++
-			if getRunCalls == 1 {
-				return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateRunning}, nil
-			}
-			return &domain.JobRun{ID: id, ProjectID: "proj-1", Status: domain.RunStateCanceled}, nil
-		},
+		GetRunFunc: func(context.Context, string) (*domain.JobRun, error) { return new(run), nil },
 		UpdateRunStatusScopedFunc: func(context.Context, store.TenantScope, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+			run.Status = domain.RunStateCanceled
 			return nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			cancelCalls = append(cancelCalls, append([]string(nil), parentIDs...))
-			switch len(cancelCalls) {
-			case 1, 2:
-				return 1, nil
-			default:
-				return 0, nil
-			}
-		},
-		ListChildRunsFunc: func(_ context.Context, parentID string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-			if cursor != nil {
-				return nil, nil
-			}
-			switch parentID {
-			case "run-parent":
-				return []domain.JobRun{{ID: "run-child", CreatedAt: time.Now()}}, nil
-			case "run-child":
-				return []domain.JobRun{{ID: "run-grandchild", CreatedAt: time.Now()}}, nil
-			default:
-				return nil, nil
-			}
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, scope store.TenantScope, parentIDs []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
+			assert.Equal(t, "proj-1", scope.ProjectID(), "RUNS-233 the walk stays in the project of the run")
+			assert.Equal(t, domain.RunStateCanceled, run.Status, "RUNS-233 the run is canceled first, so it starts no further child")
+			walks = append(walks, parentIDs)
+			return store.CanceledDescendants{Count: 2}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -244,12 +220,38 @@ func TestRunsCancelReachesEveryDescendant(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-parent", ""))
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	assert.Equal(t, [][]string{{"run-parent"}}, walks, "RUNS-233 one walk from the canceled run")
+}
 
-	mu.Lock()
-	defer mu.Unlock()
-	require.GreaterOrEqual(t, len(cancelCalls), 2)
-	assert.Equal(t, []string{"run-parent"}, cancelCalls[0], "RUNS-233 the children of the canceled parent are canceled")
-	assert.Equal(t, []string{"run-child"}, cancelCalls[1], "RUNS-233 the grandchildren follow")
+func TestRunsCancelFailsWhenTheRunsBelowCannotBeCanceled(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, method, path, body string }{
+		{"RUNS-476 one run", http.MethodDelete, "/v1/runs/run-parent", ""},
+		{"RUNS-476 bulk", http.MethodPost, "/v1/runs/bulk-cancel", `{"run_ids":["run-parent"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			run := &domain.JobRun{ID: "run-parent", ProjectID: "proj-1", Status: domain.RunStateRunning}
+			ms := &APIStoreMock{
+				GetRunFunc: func(context.Context, string) (*domain.JobRun, error) { return run, nil },
+				GetRunsByIDsFunc: func(context.Context, []string) (map[string]*domain.JobRun, error) {
+					return map[string]*domain.JobRun{run.ID: run}, nil
+				},
+				BulkCancelRunsScopedFunc: func(context.Context, store.TenantScope, []string, time.Time, string) ([]store.BulkCancelResult, error) {
+					return []store.BulkCancelResult{{ID: run.ID, Canceled: true}}, nil
+				},
+				CancelDescendantsOfRunsScopedFunc: func(context.Context, store.TenantScope, []string, time.Time, string) (store.CanceledDescendants, error) {
+					return store.CanceledDescendants{}, errors.New("connection lost")
+				},
+			}
+			srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(tc.method, tc.path, tc.body))
+			assert.Equal(t, http.StatusInternalServerError, w.Code, "the caller is told, so it can send the cancel again: %s", w.Body.String())
+		})
+	}
 }
 
 func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
@@ -286,7 +288,9 @@ func TestRunsBulkCancelRepeatChangesNothing(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(context.Context, store.ProjectScope, []string, time.Time, string) (int64, error) { return 0, nil },
+		CancelDescendantsOfRunsScopedFunc: func(context.Context, store.TenantScope, []string, time.Time, string) (store.CanceledDescendants, error) {
+			return store.CanceledDescendants{}, nil
+		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 

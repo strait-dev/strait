@@ -29,7 +29,6 @@ var runWriters = map[string]string{
 	// Set cancels, built by moveRunsSQL, which charges.
 	"internal/store/run_deadline.go:cancelDescendantsOf":             "charges: moveRunsSQL",
 	"internal/store/run_moves.go:BulkCancelRuns":                     "charges: moveRunsSQL",
-	"internal/store/run_moves.go:cancelChildRuns":                    "charges: moveRunsSQL",
 	"internal/store/run_moves.go:BulkCancelByFilterScoped":           "charges: moveRunsSQL",
 	"internal/store/run_moves.go:cancelActiveRunsForJob":             "charges: moveRunsSQL",
 	"internal/store/run_moves.go:cancelJobRunsByPipelineRun":         "charges: moveRunsSQL",

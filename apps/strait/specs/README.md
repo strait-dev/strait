@@ -18,6 +18,7 @@ which function or statement each action stands for.
 | [handoffbatch](handoffbatch/README.md) | finished job runs handed on to their pipelines in batches: the bounded queue, its workers, a batch that fails, the step_advance timer and kills |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
 | [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch, single moves, the end of an awaited child and the spawn counter, and the same with pipeline runs in `runs` |
+| [cancel-tree](cancel-tree/README.md) | the cancel of runs with the runs below them: spawns and ends during the walk, another project, a process that stops |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |

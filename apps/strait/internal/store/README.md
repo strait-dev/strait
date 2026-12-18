@@ -140,6 +140,11 @@ created by Strait v1 is refused.
 - **Batched moves.** A batch writes only the fields in `runMoveFields`, answers each move alone, and its
   second return is a failure of the batch itself, after which some moves may have committed and a repeat is
   safe. A move into `dead_letter` trims the queue in the same transaction.
+- **One walk cancels the runs below a run** (`cancelDescendantsOf`, `run_deadline.go`). It goes on below a finished
+  run and repeats until it reads no unfinished run, because a child may start a run while the statement waits for
+  that child (`specs/cancel-tree`). `CancelDescendantsOfRunsScoped` stays in one project. A caller that cancels
+  the runs above in the same transaction calls `LockRunTreesScoped` first, so that it cannot deadlock with the end of
+  an awaited child (`specs/lockorder`).
 - **Every statement that ends a run records its cost** (`run_charge.go`): the move of one run, the batch and
   the set cancels, so a caller cannot leave it out. A run that made a call is charged once, however it ends,
   with the ledger row when no budget or reservation applies and a debt row otherwise (`RunMove.Charge` reports

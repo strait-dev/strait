@@ -29,6 +29,8 @@ npx everystate specs/lockorder/LockOrder.tla                                    
 npx everystate -config specs/lockorder/LockOrderBrokenBeat.cfg specs/lockorder/LockOrder.tla      # must deadlock
 npx everystate -config specs/lockorder/LockOrderBrokenLone.cfg specs/lockorder/LockOrder.tla      # must deadlock
 npx everystate -config specs/lockorder/LockOrderBrokenChildEnd.cfg specs/lockorder/LockOrder.tla  # must deadlock
+npx everystate -config specs/lockorder/LockOrderCancel.cfg specs/lockorder/LockOrder.tla          # passes
+npx everystate -config specs/lockorder/LockOrderBrokenCancel.cfg specs/lockorder/LockOrder.tla    # must deadlock
 npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/LockOrder.tla       # passes, 286,080 states
 ```
 
@@ -41,6 +43,7 @@ npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/Lo
 | `beat` | `Queries.BatchUpdateHeartbeat` (`internal/store/run_moves.go`) with more than one run. |
 | `lone` | `beatRuns` with one run: a plain update of its open attempt (`runHeartbeatOneSQL`), which holds that one row and waits for no other. |
 | none | `Queries.RecordCallsSent` (`internal/store/run_charge.go`) locks several open attempts, by run id, and with `NOWAIT`: it never waits for a lock, so it cannot be part of a cycle and has no actor. |
+| `cancel` | the cancel of job runs with the runs below them, in one transaction (`StepCallback.cancelJobRuns`, `internal/pipelines/job_cancel.go`): with the guard `store.Queries.LockRunTreesScoped` takes the counters of the awaiting parents, then every unfinished run of the tree and those parents by id, then their open attempts, before the first move; without it the move of the runs and that of the runs below them take their locks in turn. |
 | `single` | `moveRun` of a run no parent awaits: the run it updates, then the attempt its effects close, or the one a claim opened while it waited for the run. |
 | `ends` | the statement that ends a child its parent awaits (`runChildEndEffect`, `end_awaited_child`): with the guard, `runChildEndCounters` takes the parent's counter, then the child, then the parent in the function, then the child's attempt; without it the child, then the counter and the parent inside the function. |
 | `spawn` | `store.CountChildRunsForUpdate`: the counter of the parent, then the parent. |
@@ -56,6 +59,7 @@ npx everystate -config specs/lockorder/LockOrderPipelines.cfg specs/lockorder/Lo
 | `BeatOrdered` | the heartbeat batch takes attempts in plan order | `LockOrderBrokenBeat.cfg` |
 | `LoneBeatHoldsOne` | the statement that takes no explicit lock is used for two runs, whose update takes attempts in plan order | `LockOrderBrokenLone.cfg` |
 | `EndLocksParentFirst` | the end of a child holds the child and waits for its parent, which a bulk move of both holds while it waits for the child (RUNS-269) | `LockOrderBrokenChildEnd.cfg` |
+| `CancelLocksTreeFirst` | the cancel has moved the parent and waits for its counter, which the end of a child holds while it waits for the parent (RUNS-480) | `LockOrderBrokenCancel.cfg` |
 | `ChildStartAdmitsFirst` | the timer batch holds the parent of an invoke and waits for the admission lock, which a trigger of a child of that parent holds while it waits for the parent (found by J2) | `LockOrderBrokenChildStart.cfg` |
 
 ## The writers of pipeline runs
@@ -104,8 +108,13 @@ holds would otherwise wait for it, as the function takes the parent last. The ga
 that names no column, so Postgres evaluates it before it reads the rows it guards. A set move does
 this in its one statement; the single move takes only the counter. A statement that ends no awaited
 child finds no parent and locks as before. The promotion and pause moves, which end nothing, skip the step. A transaction that locks
-a run itself before it ends a child keeps its own order: the model covers statements, not the
-transactions that wrap them.
+a run itself before it ends a child keeps its own order: the model covers statements, and of the
+transactions that wrap them only `cancel`.
+
+The cancel of a tree may still take a lock out of order in two cases: a run spawned after the lock of the tree
+was taken, and a cancel by filter, which does not know its runs before it moves them. Postgres breaks a deadlock
+this allows and `Queries.RunInTx` runs the transaction again. The cancel of a workflow run, a run timeout and a
+cron overlap also end a run and then the runs below it, without the first lock, and rely on the same retry.
 
 The heartbeat statement (`runHeartbeatSQL`) keeps `BeatOrdered` by locking its attempts
 `ORDER BY a.run_id` in a materialized step and updating what that step returns. That lock is a

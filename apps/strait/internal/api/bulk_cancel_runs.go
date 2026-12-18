@@ -77,10 +77,6 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 		}
 		canceled = selection.appendStoreResults(cancelResults)
 		s.reportMissedBulkCancels(ctx, &selection, cancelResults)
-
-		// Child cancellation is best-effort: parent cancellation has already
-		// succeeded, and retrying the whole request would duplicate results.
-		s.cancelChildrenOfSelectedRuns(ctx, selection.cancelableIDs, runsMap, now)
 	}
 
 	s.recordBulkCancelAudit(ctx, len(req.RunIDs), canceled, selection, canceledByProject)
@@ -148,27 +144,6 @@ func (s *Server) cancelSelectedRuns(ctx context.Context, ids []string, runsMap m
 		results = append(results, canceled...)
 	}
 	return results, nil
-}
-
-// cancelChildrenOfSelectedRuns cancels the children of the selected runs one project at a time, each
-// under that project's scope.
-func (s *Server) cancelChildrenOfSelectedRuns(ctx context.Context, ids []string, runsMap map[string]*domain.JobRun, finishedAt time.Time) {
-	byProject := lo.GroupBy(ids, func(id string) string { return runsMap[id].ProjectID })
-	for _, projectID := range slices.Sorted(maps.Keys(byProject)) {
-		scope, err := requestProjectScope(projectID)
-		if err != nil {
-			slog.Error("failed to cancel child runs in bulk", fieldError, err)
-			continue
-		}
-		canceled, err := s.runStore().CancelChildRunsByParentIDsScoped(ctx, scope, byProject[projectID], finishedAt, "parent run canceled (bulk)")
-		if err != nil {
-			slog.Error("failed to cancel child runs in bulk", fieldProjectID, projectID, fieldError, err)
-			continue
-		}
-		if canceled > 0 {
-			s.releaseDependentsOf(ctx, s.nextChildCancellationParents(ctx, scope, byProject[projectID]))
-		}
-	}
 }
 
 type bulkCancelSelection struct {
@@ -273,8 +248,9 @@ func (s *Server) reportMissedBulkCancels(ctx context.Context, selection *bulkCan
 	}
 }
 
-// jobRunCanceler cancels many job runs of a tenant.
+// jobRunCanceler cancels job runs of a tenant with the unfinished runs of the project below them.
 type jobRunCanceler interface {
+	CancelJobRun(ctx context.Context, scope store.TenantScope, id string, from domain.RunStateName, finishedAt time.Time, reason string) (int64, error)
 	CancelJobRuns(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
 	CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 }
@@ -293,10 +269,29 @@ func (s *Server) runCanceler() jobRunCanceler {
 
 type storeRunCanceler struct{ runs RunStore }
 
+const reasonParentCanceledInBulk = "parent run canceled (bulk)"
+
 func (c storeRunCanceler) CancelJobRuns(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error) {
-	return c.runs.BulkCancelRunsScoped(ctx, scope, ids, finishedAt, reason)
+	results, err := c.runs.BulkCancelRunsScoped(ctx, scope, ids, finishedAt, reason)
+	if err != nil {
+		return nil, err
+	}
+	canceled := lo.Map(results, func(result store.BulkCancelResult, _ int) string { return result.ID })
+	return results, c.cancelBelow(ctx, scope, canceled, finishedAt)
 }
 
 func (c storeRunCanceler) CancelJobRunsByFilter(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error) {
-	return c.runs.BulkCancelByFilterScoped(ctx, scope, f, now, reason)
+	ids, err := c.runs.BulkCancelByFilterScoped(ctx, scope, f, now, reason)
+	if err != nil {
+		return nil, err
+	}
+	return ids, c.cancelBelow(ctx, scope, ids, now)
+}
+
+func (c storeRunCanceler) cancelBelow(ctx context.Context, scope store.TenantScope, canceled []string, finishedAt time.Time) error {
+	if len(canceled) == 0 {
+		return nil
+	}
+	_, err := c.runs.CancelDescendantsOfRunsScoped(ctx, scope, canceled, finishedAt, reasonParentCanceledInBulk)
+	return err
 }

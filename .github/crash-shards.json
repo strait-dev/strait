@@ -118,8 +118,8 @@
   {
     "name": "undo",
     "job": 1,
-    "run": "^(TestUndoKills|TestPipelineStepRetryKilledBeforeDue)$",
-    "seconds": 80
+    "run": "^(TestUndoKills|TestPipelineStepRetryKilledBeforeDue|TestRunsCancelKilledBetweenParentAndChildren)$",
+    "seconds": 95
   },
   {
     "name": "singletons",

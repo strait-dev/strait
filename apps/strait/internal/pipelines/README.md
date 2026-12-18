@@ -45,12 +45,13 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   takes the status, its open steps, job runs and event waits are canceled, the child runs below it are
   canceled the same way, and the pipeline run waiting for it as a step hears of it, all in one transaction.
   A child run that already ended is left alone; the undo of the parent starts its undo.
-- `CancelJobRuns` and `CancelJobRunsByFilter` cancel many job runs for the bulk cancel routes and move the
-  pipeline steps they executed in the same transaction (`job_cancel.go`). Dependents of the canceled runs'
+- `CancelJobRun`, `CancelJobRuns` and `CancelJobRunsByFilter` cancel job runs for the cancel routes. The same
+  transaction cancels every unfinished run of the project below those it canceled
+  (`store.CancelDescendantsOfRunsScoped`) and moves the pipeline steps they executed (`job_cancel.go`). Dependents of the canceled runs'
   jobs are released after the commit. A step that cannot move does not hold the cancel back: the cancel runs
   alone and the `step_advance` timer moves the step.
 - A cancel that does not report each job run to `OnJobRunTerminal` calls `ReleaseDependents` with the jobs of
-  the runs it canceled: the bulk cancels, the cancel of child runs, and the end of a pipeline run.
+  the runs it canceled: the cancels of job runs with the runs below them, and the end of a pipeline run.
 - `OnJobRunsTerminal` is the reaper's batched hand-off: it records the step ends of one project together, up to
   `handoffGroupLimit` in a transaction, on one connection. A group that fails goes through `OnJobRunTerminal`
   run by run, and it joins the failures instead of stopping at the first.
@@ -204,7 +205,8 @@ are applied to that copy.
   parent's, so `EndRuns` and a run timeout lock the runs they end, the child runs below them and every run
   above them in that order (`store.LockPipelineRunTreesScoped`) before they write. A bulk job cancel locks
   the runs of its steps and those above them the same way, before any job run
-  (`store.LockPipelineRunsOfJobRunsScoped`). Event batches and the other timers of a batch lock in id order and
+  (`store.LockPipelineRunsOfJobRunsScoped`), and then the job runs with the runs below them
+  (`store.LockRunTreesScoped`). Event batches and the other timers of a batch lock in id order and
   rely on the transaction running again after a deadlock.
 - **Writes go through the `...Scoped` store methods** with the project of the run (`scoped_writes.go`). A run
   without a project fails the write, and a row of another project is never reached, whichever scope the

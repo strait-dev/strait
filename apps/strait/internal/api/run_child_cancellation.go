@@ -2,72 +2,49 @@ package api
 
 import (
 	"context"
-	"log/slog"
 	"time"
-
-	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/pipelines"
 	"strait/internal/store"
 )
 
-// maxCancelDepth limits recursive child cancellation to prevent runaway traversal.
-const maxCancelDepth = 20
-
-const childCancelPageLimit = 100
-
-// cancelChildRunsRecursive uses CancelChildRunsByParentIDs to bulk-cancel
-// children at each depth level, avoiding N+1 individual UpdateRunStatus calls.
-func (s *Server) cancelChildRunsRecursive(ctx context.Context, scope store.ProjectScope, parentRunID string) int64 {
-	now := time.Now()
-	parentIDs := []string{parentRunID}
-	var total int64
-
-	for depth := range maxCancelDepth {
-		select {
-		case <-ctx.Done():
-			return total
-		default:
-		}
-
-		if len(parentIDs) == 0 {
-			break
-		}
-
-		canceled, err := s.runStore().CancelChildRunsByParentIDsScoped(ctx, scope, parentIDs, now, "parent run canceled")
-		if err != nil {
-			slog.Error("failed to bulk cancel child runs", "depth", depth, "parent_count", len(parentIDs), fieldError, err)
-			break
-		}
-		if canceled == 0 {
-			break
-		}
-		total += canceled
-
-		children := s.nextChildCancellationParents(ctx, scope, parentIDs)
-		s.releaseDependentsOf(ctx, children)
-		parentIDs = lo.Map(children, func(child domain.JobRun, _ int) string { return child.ID })
+// cancelUnfinishedBelow cancels the unfinished runs of the project below a run that is canceled
+// already. A cancel ends a run with the runs below it, so there is nothing to cancel unless they were
+// left when the run was canceled another way.
+func (s *Server) cancelUnfinishedBelow(ctx context.Context, run *domain.JobRun) error {
+	scope, err := requestProjectScope(run.ProjectID)
+	if err != nil {
+		return err
 	}
-
-	return total
+	canceled, err := s.runStore().CancelDescendantsOfRunsScoped(ctx, scope, []string{run.ID}, time.Now(), reasonParentCanceled)
+	if err != nil {
+		return internalError("failed to cancel child runs", err)
+	}
+	if canceled.Count == 0 {
+		return nil
+	}
+	if releaser, ok := s.pipelineCallback.(dependentReleaser); ok {
+		releaser.ReleaseDependents(ctx, canceled.JobIDs...)
+	}
+	s.recordChildCancellations(ctx, canceled.Count)
+	s.emitAuditEvent(ctx, domain.AuditActionRunCancelled, "run", run.ID, map[string]any{
+		fieldJobID:            run.JobID,
+		fieldPreviousStatus:   string(run.Status),
+		fieldChildrenCanceled: canceled.Count,
+	})
+	return nil
 }
 
-func (s *Server) nextChildCancellationParents(ctx context.Context, scope store.ProjectScope, parentIDs []string) []domain.JobRun {
-	var all []domain.JobRun
-	for _, parentID := range parentIDs {
-		var cursor *domain.PageCursor
-		for {
-			children, err := s.runStore().ListChildRunsScoped(ctx, scope, parentID, childCancelPageLimit, cursor)
-			if err != nil || len(children) == 0 {
-				break
-			}
-			all = append(all, children...)
-			last := children[len(children)-1]
-			cursor = new(domain.NewPageCursor(last.CreatedAt, last.ID))
-		}
+const (
+	reasonParentCanceled  = "parent run canceled"
+	fieldChildrenCanceled = "children_canceled"
+)
+
+func (s *Server) recordChildCancellations(ctx context.Context, count int64) {
+	if count > 0 && s.metrics != nil {
+		s.metrics.ChildCancellationsTotal.Add(ctx, count)
 	}
-	return all
 }
 
 // dependentReleaser queues the runs that waited for jobs whose runs have ended.
@@ -77,10 +54,23 @@ type dependentReleaser interface {
 
 var _ dependentReleaser = (*pipelines.StepCallback)(nil)
 
-// releaseDependentsOf releases what waited for the jobs of the runs, which a cancel
-// ended without reporting each one to the pipeline callback.
-func (s *Server) releaseDependentsOf(ctx context.Context, runs []domain.JobRun) {
-	if releaser, ok := s.pipelineCallback.(dependentReleaser); ok {
-		releaser.ReleaseDependents(ctx, lo.Map(runs, func(run domain.JobRun, _ int) string { return run.JobID })...)
+// cancelRunForRequest cancels a run that is in run.Status together with the runs below it, and
+// returns how many of those it canceled.
+func (s *Server) cancelRunForRequest(ctx context.Context, run *domain.JobRun, finishedAt time.Time, reason string) (int64, error) {
+	scope, err := requestScopeIn(ctx, run.ProjectID)
+	if err != nil {
+		return 0, err
 	}
+	return s.runCanceler().CancelJobRun(ctx, scope, run.ID, run.Status, finishedAt, reason)
+}
+
+func (c storeRunCanceler) CancelJobRun(ctx context.Context, scope store.TenantScope, id string, from domain.RunStateName, finishedAt time.Time, reason string) (int64, error) {
+	if err := c.runs.UpdateRunStatusScoped(ctx, scope, id, from, domain.RunStateCanceled, map[string]any{
+		fieldFinishedAt: finishedAt,
+		fieldError:      reason,
+	}); err != nil {
+		return 0, err
+	}
+	below, err := c.runs.CancelDescendantsOfRunsScoped(ctx, scope, []string{id}, finishedAt, reasonParentCanceled)
+	return below.Count, err
 }

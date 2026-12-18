@@ -182,7 +182,7 @@ func (q *Queries) cancelReplacedRuns(ctx context.Context, jobID, replacementRunI
 		return canceled, err
 	}
 	parentIDs := lo.Map(canceled, func(run CanceledRun, _ int) string { return run.ID })
-	if _, err := q.cancelDescendantsOf(ctx, parentIDs, time.Now().UTC(), "parent canceled by cron overlap policy"); err != nil {
+	if _, err := q.cancelDescendantsOf(ctx, parentIDs, time.Now().UTC(), "parent canceled by cron overlap policy", ""); err != nil {
 		return nil, err
 	}
 	return canceled, nil

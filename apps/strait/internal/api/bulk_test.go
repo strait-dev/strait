@@ -464,8 +464,8 @@ func TestHandleBulkCancel_Success_RUNS161(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
-			return 0, nil
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
+			return store.CanceledDescendants{}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -510,8 +510,8 @@ func TestHandleBulkCancel_PartialFailure(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
-			return 0, nil
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
+			return store.CanceledDescendants{}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -645,12 +645,12 @@ func TestHandleBulkCancel_WithChildren(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, parentIDs []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
 			require.False(t, len(parentIDs) != 1 ||
 				parentIDs[0] != "run-parent")
 
 			childCancelCalled = true
-			return 1, nil
+			return store.CanceledDescendants{Count: 1}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

@@ -44,8 +44,8 @@ func TestEndOfAwaitedChildAndBulkMoveOfBothInOppositeOrders(t *testing.T) {
 			_, err := q.BulkCancelRuns(ctx, []string{kidID}, time.Now(), "stop")
 			return err
 		},
-		"bulk move of the children of the parent": func(ctx context.Context, q *store.Queries, parentID, _ string) error {
-			_, err := q.CancelChildRunsByParentIDs(ctx, []string{parentID}, time.Now(), "stop")
+		"cancel of the runs below the parent": func(ctx context.Context, q *store.Queries, parentID, _ string) error {
+			_, err := q.CancelDescendantsOfRuns(ctx, []string{parentID}, time.Now(), "stop")
 			return err
 		},
 	}

@@ -94,11 +94,11 @@ func TestHandleBulkCancelRunsSkipsStoreCancelWhenNoRunsCancelable(t *testing.T) 
 				"BulkCancelRuns must not be called when no runs are cancelable")
 			return nil, nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(context.Context, store.ProjectScope, []string, time.Time, string) (int64, error) {
+		CancelDescendantsOfRunsScopedFunc: func(context.Context, store.TenantScope, []string, time.Time, string) (store.CanceledDescendants, error) {
 			require.Fail(t,
 
-				"CancelChildRunsByParentIDs must not be called when no parent runs were canceled")
-			return 0, nil
+				"CancelDescendantsOfRunsScoped must not be called when no parent runs were canceled")
+			return store.CanceledDescendants{}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

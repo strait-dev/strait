@@ -488,8 +488,8 @@ func TestConcurrentBulkCancel(t *testing.T) {
 			}
 			return results, nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
-			return 0, nil
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
+			return store.CanceledDescendants{}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

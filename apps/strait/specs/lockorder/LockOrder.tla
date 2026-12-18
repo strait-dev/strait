@@ -36,7 +36,9 @@ CONSTANTS
   EndLeavesTimer,
   \* The timer batch that starts the child of a workflow invoke takes the project's admission lock before it
   \* locks the parent, as every trigger does.
-  ChildStartAdmitsFirst
+  ChildStartAdmitsFirst,
+  \* The cancel of a run with the runs below it locks all of them before it moves the first.
+  CancelLocksTreeFirst
 
 \* Run1 is a parent that waits for its child Run2, and Cnt is the counter row of Run1. The parent
 \* is older than its child, so a statement that moves both takes the parent first.
@@ -101,6 +103,10 @@ Plans(a) ==
          \* The timer batch that starts the child of an invoke of Run1 (workflows.fireWaitTimers): with the guard,
          \* store.LockChildAdmission first, then LockWorkflowRuns and StartWorkflowChild on the parent.
          IF ChildStartAdmitsFirst THEN {<<Adm, Run1>>} ELSE {<<Run1, Adm>>}
+    [] a = "cancel" ->
+         \* The cancel of Run1 and then of Run2 below it, in one transaction: with the guard
+         \* store.LockRunTreesScoped comes first, without it the two moves take their locks in turn.
+         IF CancelLocksTreeFirst THEN {<<Cnt>> \o Runs \o InOrder} ELSE {<<Run1, Att1, Cnt, Run2, Att2>>}
     [] a = "step" ->
          \* The end of a job run and of its step in Pipe1, in one transaction.
          IF PipelineRowsFirst THEN {<<Pipe1, Run1, Att1, Step1>>} ELSE {<<Run1, Att1, Step1, Pipe1>>}
