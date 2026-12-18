@@ -525,10 +525,12 @@ var platformAccess = map[string]int{
 	"internal/store/sweeps.go inEveryProject":                                                  1,
 	"internal/store/webhook_subscriptions.go countWebhookSubscriptionsByOrgIgnoringProjectRLS": 1,
 	// The prune of the outbox, so that row level security hides no note of what a sink is owed.
-	"internal/store/event_outbox.go asPlatform":                   1,
-	"internal/store/org_members.go RemoveOrgMember":               1,
-	"internal/store/org_members.go SyncOrgMembers":                1,
-	"internal/store/audit_record_retention.go inRecordChainScope": 1,
+	"internal/store/event_outbox.go asPlatform": 1,
+	// A drop of an empty partition, so that row level security does not make a full one look empty.
+	"internal/store/partitions.go DropPartitionIfEmptyWithTimeout": 1,
+	"internal/store/org_members.go RemoveOrgMember":                1,
+	"internal/store/org_members.go SyncOrgMembers":                 1,
+	"internal/store/audit_record_retention.go inRecordChainScope":  1,
 }
 
 // TestPlatformAccessIsListed keeps the paths that skip a project scope few and

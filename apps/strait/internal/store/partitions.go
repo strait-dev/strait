@@ -193,6 +193,10 @@ func (q *Queries) DropPartitionIfEmptyWithTimeout(ctx context.Context, partition
 		return false, fmt.Errorf("drop empty partition %s: not a managed history partition", partition)
 	}
 
+	// Row level security would hide the rows of another scope, and a full partition would look empty.
+	if err := q.withDB(tx).EnterPlatformScope(ctx); err != nil {
+		return false, fmt.Errorf("drop empty partition %s: %w", partition, err)
+	}
 	var count int64
 	if err := tx.QueryRow(ctx, "SELECT COUNT(*) FROM "+quoted).Scan(&count); err != nil {
 		return false, fmt.Errorf("drop empty partition count %s: %w", partition, err)

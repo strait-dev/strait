@@ -91,7 +91,8 @@ const journalDropLockWait = "1s"
 // time is no error: the day stays for the next pass.
 func (q *Queries) dropEmptyJournalDay(ctx context.Context, name, table string) (bool, error) {
 	gone := false
-	err := q.withTx(ctx, func(tx *Queries) error {
+	// The platform scope: row level security would hide the rows of another, and a full day would look empty.
+	err := q.asPlatform(ctx, func(tx *Queries) error {
 		if _, err := tx.db.Exec(ctx, "SET LOCAL lock_timeout = '"+journalDropLockWait+"'"); err != nil {
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
