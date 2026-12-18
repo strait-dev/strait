@@ -79,7 +79,7 @@ None.
   delete a purged project's Record. Empty means the server uses the application role and keeps the
   Record. Do not widen what these roles do here; the grants live in migrations.
 - A new setting needs a default that is safe for production, a validator when a bad value can
-  silently misbehave, and a `secret:"true"` tag when it is a credential.
+  silently misbehave, and a `secret:"true"` tag when it is a credential or a URL that can hold one.
 
 ## Testing
 

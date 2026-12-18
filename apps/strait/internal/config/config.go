@@ -85,7 +85,7 @@ type Config struct {
 	PollerInterval            time.Duration `env:"POLLER_INTERVAL" default:"1s"`
 	RunRetentionShort         time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
 	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
-	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
+	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT" secret:"true"`
 	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
 	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
 	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
@@ -372,7 +372,7 @@ type Config struct {
 	ClickHouseExportEnabled bool          `env:"CLICKHOUSE_EXPORT_ENABLED" default:"false"`
 
 	// OTel metrics push
-	OTLPMetricEndpoint string `env:"OTLP_METRIC_ENDPOINT"`
+	OTLPMetricEndpoint string `env:"OTLP_METRIC_ENDPOINT" secret:"true"`
 	OTLPMetricEnabled  bool   `env:"OTLP_METRIC_ENABLED" default:"false"`
 
 	// Email notification channel sender
@@ -393,7 +393,7 @@ type Config struct {
 	SentrySchedulerCheckInPrefix  string  `env:"SENTRY_SCHEDULER_CHECKIN_PREFIX" default:"strait-scheduler"`
 
 	// Pyroscope continuous profiling
-	PyroscopeEndpoint  string `env:"PYROSCOPE_ENDPOINT"`
+	PyroscopeEndpoint  string `env:"PYROSCOPE_ENDPOINT" secret:"true"`
 	PyroscopeAuthToken string `env:"PYROSCOPE_AUTH_TOKEN" secret:"true"`
 
 	// Debug tools
