@@ -531,17 +531,24 @@ func (s *Server) handleRotateAPIKey(ctx context.Context, input *RotateAPIKeyInpu
 		}
 		return nil, internalError("failed to rotate api key", err)
 	}
-	s.apiKeyCache.Set(ctx, newKey)
 	rotatedOldKey, getErr := s.apiKeyStore().GetAPIKeyByID(ctx, scope, oldKey.ID)
 	oldKeyVersion := apiKeyCacheVersionAfterMutation(oldKey.CacheVersion, rotatedOldKey, getErr)
-	if err := s.apiKeyCache.InvalidateWithVersion(ctx, oldKey.KeyHash, oldKeyVersion); err != nil {
-		// The old key stays valid for its grace period regardless, and the new raw
-		// key is only returned here, so this is logged, not refused. The stale
-		// entry lasts at most the cache TTL.
-		slog.Error("api key rotate: old key cache entry not cleared",
-			"key_id", oldKey.ID,
-			fieldError, err,
-		)
+	// The shared cache hears of the rotation once it has committed. Told before, it refuses the
+	// row that every other request still reads, and keeps refusing it when the rotation rolls back.
+	cacheRotation := func(ctx context.Context) {
+		s.apiKeyCache.Set(ctx, newKey)
+		if err := s.apiKeyCache.InvalidateWithVersion(ctx, oldKey.KeyHash, oldKeyVersion); err != nil {
+			// The old key stays valid for its grace period regardless, and the new raw
+			// key is only returned here, so this is logged, not refused. The relay clears
+			// the entry from the outbox row the rotation committed.
+			slog.Error("api key rotate: old key cache entry not cleared",
+				"key_id", oldKey.ID,
+				fieldError, err,
+			)
+		}
+	}
+	if !registerTxCompletionHooks(ctx, cacheRotation, nil) {
+		cacheRotation(ctx)
 	}
 	if s.pubsub != nil && oldKey.ID != "" {
 		expireChannel := apiKeyExpiresChannel(oldKey.ID)

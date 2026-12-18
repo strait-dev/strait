@@ -149,6 +149,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - `databaseScope` decides what the database shows a statement outside the request transaction: the
   caller's project, every project for the internal secret naming none, organization routes at
   organization scope, else nothing. Do not add a route that widens it.
+- A rotation clears the old key from the shared cache after it commits (`registerTxCompletionHooks`),
+  so the old key keeps working while the rotation runs and when it rolls back. A revocation clears it
+  before the answer, because it answers `503` when it cannot (`specs/revoke-barrier`).
 - A write holds one connection from its first statement to its commit. Keep slow work (outbound
   calls, large reads) out of the transaction. It must not wait for work of another request either (a
   cache load in flight): that request may be waiting for one of the connections such writers hold.
