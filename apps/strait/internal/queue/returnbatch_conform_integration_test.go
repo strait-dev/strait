@@ -39,7 +39,6 @@ type batchTrace struct {
 	t        *testing.T
 	consumer string
 	log      tracelog.Log
-	lines    []traceLine
 	names    map[string]string
 	runs     []string
 }
@@ -127,9 +126,12 @@ func (b *batchTrace) state() tracelog.State {
 // step records one step with the rows as they are now, and no name for a line that only looks.
 func (b *batchTrace) step(action string, params ...any) {
 	b.t.Helper()
-	line := traceLine{action: action, params: params, state: b.state()}
-	b.lines = append(b.lines, line)
-	line.addTo(b.t, &b.log)
+	state := b.state()
+	if action == "" {
+		b.log.See(state)
+		return
+	}
+	require.NoError(b.t, b.log.Do(action, func() (tracelog.State, error) { return state, nil }, params...))
 }
 
 // batchConsumer is one engine process. Each transaction of its claims is a step.
@@ -286,14 +288,7 @@ func TestConform_ReturnBatch(t *testing.T) {
 		tracelog.Conform(t, &b.log, batchModel("ReturnBatch"))
 
 		// The same run with a slot that stays free while two runs wait for it.
-		stuck := b.lines[:0:0]
-		for _, line := range b.lines {
-			stuck = append(stuck, line)
-			if line.action == "Finish" {
-				break
-			}
-		}
-		requireRefused(t, withLastLine(t, stuck, func(state tracelog.State) {
+		tracelog.Refused(t, b.log.Until("Finish").WithLast(1, func(state tracelog.State) {
 			state["park"] = map[string]any{"r1": "none", "r2": "parked", "r3": "parked"}
 			state["queued"] = []any{}
 		}), batchModel("ReturnBatch"))
@@ -305,10 +300,8 @@ func TestConform_ReturnBatch(t *testing.T) {
 		p.claimForAnother()
 		// The same run with one event left out of the return, and the batch finished all the same.
 		lose := func(state tracelog.State) { state["retry"] = map[string]any{"r1": 1, "r2": 0, "r3": 1} }
-		last := len(b.lines) - 1
-		require.Equal(t, "Return", b.lines[last-1].action)
-		tracelog.Conform(t, withLastLine(t, b.lines[:last], lose), batchModel("ReturnBatch"))
-		requireRefused(t, withLastLine(t, append(changeLast(b.lines[:last], lose), b.lines[last]), lose), batchModel("ReturnBatch"))
+		tracelog.Conform(t, b.log.Until("Return").WithLast(1, lose), batchModel("ReturnBatch"))
+		tracelog.Refused(t, b.log.WithLast(2, lose), batchModel("ReturnBatch"))
 
 		b.redeliver(3)
 		p.claimForAnother()

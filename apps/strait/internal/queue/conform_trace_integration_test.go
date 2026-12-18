@@ -5,19 +5,12 @@ package queue_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
-	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/stretchr/testify/require"
-
-	"strait/internal/testutil/tracelog"
 )
 
 // claimStage is one of the transactions a claim is made of. Each is a step of specs/claim and
@@ -177,50 +170,4 @@ func unfinishedEvents(ctx context.Context, consumer string) ([]readyEvent, error
 		return nil
 	})
 	return found, err
-}
-
-// requireRefused fails the test unless the model refuses the recorded run. Without the checker the
-// test is skipped, as Conform does, and fails in CI there.
-func requireRefused(t *testing.T, l *tracelog.Log, m tracelog.Model) {
-	t.Helper()
-	err := tracelog.Check(t.Context(), t.TempDir(), l, m)
-	if errors.Is(err, tracelog.ErrNoChecker) {
-		tracelog.Conform(t, l, m)
-	}
-	require.ErrorIs(t, err, tracelog.ErrNotAllowed)
-}
-
-// traceLine is one line of a recorded run, kept so that a test can change it.
-type traceLine struct {
-	action string
-	params []any
-	state  tracelog.State
-}
-
-func (l traceLine) addTo(t *testing.T, log *tracelog.Log) {
-	t.Helper()
-	if l.action == "" {
-		log.See(l.state)
-		return
-	}
-	require.NoError(t, log.Do(l.action, func() (tracelog.State, error) { return l.state, nil }, l.params...))
-}
-
-// changeLast is a copy of the recorded run with another state after its last step.
-func changeLast(lines []traceLine, change func(tracelog.State)) []traceLine {
-	changed := slices.Clone(lines)
-	last := &changed[len(changed)-1]
-	last.state = maps.Clone(last.state)
-	change(last.state)
-	return changed
-}
-
-// withLastLine is the log of changeLast.
-func withLastLine(t *testing.T, lines []traceLine, change func(tracelog.State)) *tracelog.Log {
-	t.Helper()
-	var log tracelog.Log
-	for _, line := range changeLast(lines, change) {
-		line.addTo(t, &log)
-	}
-	return &log
 }

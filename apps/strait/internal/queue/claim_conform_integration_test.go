@@ -49,7 +49,6 @@ type claimTrace struct {
 	t        *testing.T
 	consumer string
 	log      tracelog.Log
-	lines    []traceLine
 	names    map[string]string
 
 	inbox, toAck, tok, seen map[string]any
@@ -148,13 +147,16 @@ func (c *claimTrace) see() {
 // step records one step with the rows as they are now, and no name for a line that only looks.
 func (c *claimTrace) step(action string, params ...any) {
 	c.t.Helper()
-	c.record(traceLine{action: action, params: params, state: c.state()})
+	c.record(c.state(), action, params...)
 }
 
-func (c *claimTrace) record(line traceLine) {
+func (c *claimTrace) record(state tracelog.State, action string, params ...any) {
 	c.t.Helper()
-	c.lines = append(c.lines, line)
-	line.addTo(c.t, &c.log)
+	if action == "" {
+		c.log.See(state)
+		return
+	}
+	require.NoError(c.t, c.log.Do(action, func() (tracelog.State, error) { return state, nil }, params...))
 }
 
 // engineProcess is one engine process that claims. Each transaction of its claims is a step.
@@ -271,7 +273,7 @@ func (c *claimTrace) lapse(name string) {
 	c.t.Helper()
 	halfway := c.state()
 	halfway["age"] = map[string]any{"...": 0}
-	c.record(traceLine{action: "Tick", params: []any{name}, state: halfway})
+	c.record(halfway, "Tick", name)
 	c.silence(name)
 	c.step("Tick", name)
 }
@@ -402,9 +404,9 @@ func TestConform_Claim(t *testing.T) {
 
 		// The same run with the slot still there at the end, which is what a cancel leaves behind when
 		// it frees only the slot its snapshot shows.
-		leaked := withLastLine(t, c.lines, func(state tracelog.State) { state["slot"] = map[string]any{"a": 2, "b": 0} })
-		requireRefused(t, leaked, claimModel("ClaimCancel", reclaimSteps))
-		requireRefused(t, leaked, claimModel("ClaimBrokenLateSlot", reclaimSteps))
+		leaked := c.log.WithLast(1, func(state tracelog.State) { state["slot"] = map[string]any{"a": 2, "b": 0} })
+		tracelog.Refused(t, leaked, claimModel("ClaimCancel", reclaimSteps))
+		tracelog.Refused(t, leaked, claimModel("ClaimBrokenLateSlot", reclaimSteps))
 	})
 
 	t.Run("TOOL-300 two processes claim two runs of a job with one slot at the same time", func(t *testing.T) {
@@ -448,7 +450,7 @@ func TestConform_Claim(t *testing.T) {
 		// The same write without its claim, so nothing tells the old holder from the new one.
 		lost.ClaimGeneration = 0
 		require.NoError(t, old.complete(lost))
-		requireRefused(t, &c.log, claimModel("Claim", 0))
+		tracelog.Refused(t, &c.log, claimModel("Claim", 0))
 	})
 }
 

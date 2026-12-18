@@ -16,7 +16,9 @@ model that passes says nothing about code that has moved away from it; this is t
   for `specs/gatewayroute` and `specs/workerresult`.
 - [pipetrace](pipetrace/README.md) logs every move of a pipeline run in its database, and checks each run against
   `specs/pipelinerun`.
-- `Check` is `Conform` for a test that expects a refusal: it returns the error.
+- `Refused` fails the test when the model allows the run. `Log.Until` and `Log.WithLast` make the run to refuse from a
+  recorded one: a copy cut after a step, and a copy with another state in its last lines.
+- `Check` is `Conform` for a test that reads the refusal itself: it returns the error.
 
 ## Invariants and gotchas
 
