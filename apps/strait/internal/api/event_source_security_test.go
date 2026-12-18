@@ -2,9 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -228,32 +225,6 @@ func TestEventSource_SignatureVerificationWrongAlgorithm(t *testing.T) {
 	}
 }
 
-// TestEventSource_SignatureVerificationReplay_TRIG057 verifies that replaying a valid signature
-// from one payload with a different payload fails validation.
-func TestEventSource_SignatureVerificationReplay_TRIG057(t *testing.T) {
-	t.Parallel()
-
-	secret := "test-secret-key"
-	payloadA := []byte(`{"event":"deploy","version":"1.0"}`)
-	payloadB := []byte(`{"event":"deploy","version":"2.0"}`)
-
-	// Compute valid HMAC for payload A.
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(payloadA)
-	sigForA := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-
-	// Compute expected HMAC for payload B.
-	mac2 := hmac.New(sha256.New, []byte(secret))
-	mac2.Write(payloadB)
-	expectedForB := hex.EncodeToString(mac2.Sum(nil))
-
-	// The signature from A should not match the HMAC for B.
-	actualFromHeader := strings.TrimPrefix(sigForA, "sha256=")
-	require.NotEqual(t, expectedForB,
-		actualFromHeader,
-	)
-}
-
 // TestEventSource_MissingSignatureHeaderDoesNotLeakName is the regression guard
 // for the header-name disclosure: a 401 for a missing signature header must not
 // echo the configured (privileged) header name to unauthenticated callers.
@@ -278,54 +249,6 @@ func TestEventSource_MissingSignatureHeaderDoesNotLeakName(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, w.Code)
 	require.NotContains(t, w.Body.String(), "X-Secret-Signing-Header",
 		"401 must not echo the configured signature header name")
-}
-
-// TestEventSource_SignatureReplayReleasedOnDispatchFailure_TRIG060 is the regression
-// guard for the replay-guard premature-commit bug: the replay key is claimed
-// before dispatch, so when a dispatch step fails the key must be released, or a
-// retry would be rejected as a replay and the event silently dropped.
-func TestEventSource_SignatureReplayReleasedOnDispatchFailure_TRIG060(t *testing.T) {
-	t.Parallel()
-
-	secret := "replay-secret"
-	payload := `{"data":"test"}`
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(payload))
-	sig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-
-	var acquiredKey, deletedKey string
-	ms := &APIStoreMock{
-		GetEventSourceByNameFunc: func(_ context.Context, projectID, name string) (*domain.EventSource, error) {
-			return &domain.EventSource{
-				ID: "src-replay", ProjectID: projectID, Name: name, Enabled: true,
-				SignatureHeader: "X-Custom-Sig", SignatureAlgorithm: "hmac-sha256",
-				SignatureSecretEnc: []byte("encrypted:" + secret),
-			}, nil
-		},
-		TryAcquireIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string, _ string, _ time.Duration) (string, int, http.Header, []byte, error) {
-			acquiredKey = key
-			return store.IdempotencyAcquired, 0, nil, nil, nil
-		},
-		ListEventSubscriptionsBySourceFunc: func(_ context.Context, _ store.TenantScope, _ string) ([]domain.EventSubscription, error) {
-			return nil, errors.New("db down")
-		},
-		DeleteIdempotencyKeyFunc: func(_ context.Context, _ store.ProjectScope, key string) (int64, error) {
-			deletedKey = key
-			return 1, nil
-		},
-	}
-	srv := newTestServerWithEncryptor(t, ms, &mockQueue{}, &mockEncryptor{})
-
-	body := `{"source":"sig-source","project_id":"proj-1","payload":` + payload + `}`
-	req := authedRequest(http.MethodPost, "/v1/events/dispatch", body)
-	req.Header.Set("X-Custom-Sig", sig)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, req)
-
-	require.Equal(t, http.StatusServiceUnavailable, w.Code)
-	require.NotEmpty(t, acquiredKey, "replay key should have been claimed")
-	require.Equal(t, acquiredKey, deletedKey,
-		"replay key must be released when dispatch fails so a retry is not blocked")
 }
 
 // TestEventSource_DispatchWithNullPayload_TRIG062 verifies dispatching with a null payload

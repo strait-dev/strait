@@ -776,3 +776,17 @@ func (mock *APIStoreMock) SharePipelineSimulation(context.Context, store.Project
 func (mock *APIStoreMock) RevokePipelineSimulationShare(context.Context, store.ProjectScope, string, string) error {
 	return store.ErrPipelineSimulationNotFound
 }
+
+// ClaimEventSignature is the manual implementation of the replay claim on the moq-generated
+// APIStoreMock. The production store keeps the claim as an idempotency key, so the mock takes it
+// through the configured TryAcquireIdempotencyKeyFunc.
+func (mock *APIStoreMock) ClaimEventSignature(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) error {
+	status, _, _, _, err := mock.TryAcquireIdempotencyKey(ctx, scope, key, "", ttl)
+	if err != nil {
+		return err
+	}
+	if status != store.IdempotencyAcquired {
+		return store.ErrEventSignatureUsed
+	}
+	return nil
+}

@@ -158,6 +158,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
   and never memoized. A non-2xx response releases the key, and so does a 2xx whose handler called
   `forgetIdempotentResult` because the server failed part of the work.
+- A signed event takes the replay claim of its signature in the transaction that stores it
+  (`specs/event-signature`): a request that does not commit leaves no claim, and a delivery that overlaps
+  another is told to send again. Do not take or release that claim on another connection.
 - A bulk route keeps what each item locks until the request commits, so it locks in one order, and
   takes a lock that several items need before the first of them:
   - batch job create: the jobs, cron schedule and `max_jobs` limit locks by project, then the inserts
@@ -208,7 +211,7 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - `internal/crash/scope_test.go` drives every operation as the application role and fails on a
   statement without a scope (DB-025). Worker plane kills are in `grpcworker.go` and the crash
   matrix.
-- Specs: `db-admission`, `request-keys`, `key-hint`, `project-state`, `revoke-barrier`, `ratelease`,
+- Specs: `db-admission`, `request-keys`, `event-signature`, `key-hint`, `project-state`, `revoke-barrier`, `ratelease`,
   `connlease`, `workerliveness`, `auditgroup`, `triggers`, `admission`.
 
 ## Changing it

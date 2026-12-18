@@ -585,10 +585,9 @@ func (s *Server) loadDispatchEventSource(ctx context.Context, req DispatchEventR
 	return source, nil
 }
 
-// verifyEventSourceSignature validates the inbound signature and, for replayable
-// algorithms, durably claims a replay key. It returns that claimed key (empty
-// when no replay guard applies) so the caller can release it if a later dispatch
-// step fails.
+// verifyEventSourceSignature validates the inbound signature and returns the replay
+// key of a replayable algorithm (empty when no replay guard applies), which the
+// caller claims in the transaction that stores the event.
 func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.EventSource, payload json.RawMessage) (string, error) {
 	if source.SignatureAlgorithm == "" {
 		// Fail closed if a header or secret is configured but the algorithm is
@@ -632,12 +631,12 @@ func (s *Server) verifyEventSourceSignature(ctx context.Context, source *domain.
 		slog.Warn("event source signature validation failed", "source_id", source.ID, fieldError, err)
 		return "", huma.Error401Unauthorized("signature validation failed")
 	}
-	return s.claimEventSourceSignatureReplay(ctx, source, replayMaterial)
+	return eventSourceReplayClaim(source, replayMaterial), nil
 }
 
-// claimEventSourceSignatureReplay durably claims a replay key for the validated
-// signature material and returns it (empty for non-replayable algorithms).
-func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *domain.EventSource, sigHeader string) (string, error) {
+// eventSourceReplayClaim is the key of the replay claim of a verified signature, empty when its algorithm
+// has none.
+func eventSourceReplayClaim(source *domain.EventSource, replayMaterial string) string {
 	switch source.SignatureAlgorithm {
 	// stripe-v1 carries a timestamp and is accepted within a +/-300s window, so a
 	// captured request is replayable until the TTL covers that window; claim a
@@ -646,47 +645,27 @@ func (s *Server) claimEventSourceSignatureReplay(ctx context.Context, source *do
 	// signature replayed after that window cannot be distinguished from a fresh
 	// one; callers that need a hard freshness bound use stripe-v1).
 	case signatureAlgorithmHMACSHA256, signatureAlgorithmGitHubSHA256, signatureAlgorithmStripeV1:
+		return eventSourceSignatureReplayKey(source.ID, source.SignatureAlgorithm, replayMaterial)
 	default:
-		return "", nil
+		return ""
 	}
-	key := eventSourceSignatureReplayKey(source.ID, source.SignatureAlgorithm, sigHeader)
-	scope, err := store.NewProjectScope(source.ProjectID)
-	if err != nil {
-		slog.Error("event source has no project", "source_id", source.ID, fieldError, err)
-		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
-	}
-	status, _, _, _, err := s.idempotencyStore().TryAcquireIdempotencyKey(
-		store.ContextWithoutTx(ctx),
-		scope,
-		key,
-		"",
-		eventSourceReplayTTL(source.SignatureAlgorithm),
-	)
-	if err != nil {
-		slog.Error("event source signature replay guard failed", "source_id", source.ID, fieldError, err)
-		return "", huma.Error503ServiceUnavailable("signature replay guard unavailable")
-	}
-	if status != store.IdempotencyAcquired {
-		slog.Warn("event source signature replay rejected", "source_id", source.ID)
-		return "", huma.Error401Unauthorized("signature replay rejected")
-	}
-	return key, nil
 }
 
-// releaseEventSourceSignatureReplay deletes a previously claimed replay key so a
-// failed dispatch can be retried. Best-effort: on error the short-lived replay
-// key simply lingers until its TTL expires.
-func (s *Server) releaseEventSourceSignatureReplay(ctx context.Context, projectID, key string) {
-	if key == "" {
-		return
-	}
-	scope, err := store.NewProjectScope(projectID)
-	if err != nil {
-		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
-		return
-	}
-	if _, err := s.idempotencyStore().DeleteIdempotencyKey(store.ContextWithoutTx(ctx), scope, key); err != nil {
-		slog.Warn("failed to release event source signature replay key", fieldProjectID, projectID, fieldError, err)
+// claimEventSourceSignature takes the replay claim of a verified signature on the transaction of ctx,
+// which stores the event.
+func (s *Server) claimEventSourceSignature(ctx context.Context, scope store.ProjectScope, source *domain.EventSource, key string) error {
+	err := s.eventSourceStore().ClaimEventSignature(ctx, scope, key, eventSourceReplayTTL(source.SignatureAlgorithm))
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, store.ErrInboundEventInFlight):
+		return errEventInFlight()
+	case errors.Is(err, store.ErrEventSignatureUsed):
+		slog.Warn("event source signature replay rejected", "source_id", source.ID)
+		return huma.Error401Unauthorized("signature replay rejected")
+	default:
+		slog.Error("event source signature replay guard failed", "source_id", source.ID, fieldError, err)
+		return huma.Error503ServiceUnavailable("signature replay guard unavailable")
 	}
 }
 

@@ -56,4 +56,5 @@ modelled: the quiet period, the 24 hour key window and the dedupe window each en
 - Admission: quotas, rate limits and budgets decide whether a trigger is accepted, not how many
   runs an accepted one makes.
 - Pipeline targets of an event: they claim a key of their own kind the same way.
+- The signature of an event and its replay claim ([event-signature](../event-signature/README.md)).
 - The enqueue outbox and batch buffering.

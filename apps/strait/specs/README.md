@@ -41,6 +41,7 @@ which function or statement each action stands for.
 | [purge](purge/README.md) | the purge of a deleted project against a revive, a run insert and a crash, and the delete of its Record |
 | [delete-alert](delete-alert/README.md) | the sweep that tells the operator about a project delete, against revives, a second scheduler and a crash |
 | [triggers](triggers/README.md) | idempotency keys under concurrent triggers, debounce bursts, event fan-out under redelivery |
+| [event-signature](event-signature/README.md) | the replay claim of a signed event beside the commit of its request: overlapping deliveries, failed commits, kills |
 | [redelivery](redelivery/README.md) | which stored event outcomes a redelivery by another key may replace |
 | [drain](drain/README.md) | one executor's shutdown while it claims and runs jobs, and a cancel between a claim and the call |
 | [timeline-export](timeline-export/README.md) | the relay's analytics export of run rows and paged timelines, against outages and refused rows |
