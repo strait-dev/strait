@@ -340,17 +340,7 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 		return true, nil
 	}
 
-	dependencyKey := ""
-	if run.Metadata != nil {
-		dependencyKey = run.Metadata["dependency_key"]
-	}
-
-	// The key of an event's run names the event and the subscription, which no
-	// upstream run shares, so it pairs nothing.
-	idempotencyKey := run.IdempotencyKey
-	if run.TriggeredBy == domain.TriggerEvent {
-		idempotencyKey = ""
-	}
+	idempotencyKey, dependencyKey := dependencyPairing(run)
 
 	for _, dep := range deps {
 		matchedRun, matchErr := q.findLatestTerminalDependencyRun(ctx, dep.DependsOnJobID, idempotencyKey, dependencyKey)
@@ -368,6 +358,16 @@ func (q *Queries) AreJobDependenciesSatisfied(ctx context.Context, run *domain.J
 	}
 
 	return true, nil
+}
+
+// dependencyPairing returns the key that picks which run of a dependency decides for run: its idempotency key, or
+// else its dependency key. With neither, the last run to end decides. The key of an event's run names the event and
+// the subscription, which no upstream run shares, so it pairs nothing.
+func dependencyPairing(run *domain.JobRun) (idempotencyKey, dependencyKey string) {
+	if run.IdempotencyKey != "" && run.TriggeredBy != domain.TriggerEvent {
+		return run.IdempotencyKey, ""
+	}
+	return "", run.Metadata["dependency_key"]
 }
 
 // dependencyConditionMet reports whether the run that decides a dependency ended
@@ -390,7 +390,7 @@ func dependencyConditionMet(condition string, state domain.RunStateName) (bool, 
 // met, in the order given. A run with a dependency it cannot read is left out
 // and reported, without holding back the others.
 //
-//nolint:cyclop,gocognit,gocyclo,maintidx // Mirrors AreJobDependenciesSatisfied: one decision per dependency condition.
+//nolint:gocognit,maintidx // Mirrors AreJobDependenciesSatisfied: one decision per dependency condition.
 func (q *Queries) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []domain.JobRun) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsWithSatisfiedDependencies")
 	defer span.End()
@@ -402,10 +402,7 @@ func (q *Queries) ListRunsWithSatisfiedDependencies(ctx context.Context, runs []
 	keys, dependencyKeys := make([]string, len(runs)), make([]string, len(runs))
 	for i := range runs {
 		ids[i], jobIDs[i] = runs[i].ID, runs[i].JobID
-		// An idempotency key picks the deciding run over a dependency key.
-		if keys[i] = runs[i].IdempotencyKey; keys[i] == "" {
-			dependencyKeys[i] = runs[i].Metadata["dependency_key"]
-		}
+		keys[i], dependencyKeys[i] = dependencyPairing(&runs[i])
 	}
 
 	// One deciding run is read for each distinct job and key, however many runs
