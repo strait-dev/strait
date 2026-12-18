@@ -539,13 +539,13 @@ type tableExport struct {
 
 // byTable groups the rows, in the order the tables first come up.
 func byTable(pending []pendingExport) []tableExport {
-	var groups []tableExport
+	groups := make([]tableExport, 0, 1)
 	for i := range pending {
 		table := clickhouse.TableOf(pending[i].rows[0])
 		at := slices.IndexFunc(groups, func(g tableExport) bool { return g.table == table })
 		if at < 0 {
-			at = len(groups)
-			groups = append(groups, tableExport{table: table})
+			groups = append(groups, tableExport{table: table, events: []pendingExport{pending[i]}})
+			continue
 		}
 		groups[at].events = append(groups[at].events, pending[i])
 	}

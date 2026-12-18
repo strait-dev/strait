@@ -460,7 +460,7 @@ func TestLogDrainStateMigrationKeepsTheShapeOfADrain(t *testing.T) {
 	mustClean(t, ctx)
 	f := newLogDrainFixture(t, ctx)
 	read := func(direction string) string {
-		sql, err := os.ReadFile("../../migrations/900900_log_drain_state." + direction + ".sql")
+		sql, err := os.ReadFile("../../migrations/000140_log_drain_state." + direction + ".sql")
 		require.NoError(t, err)
 		return string(sql)
 	}

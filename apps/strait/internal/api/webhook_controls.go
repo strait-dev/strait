@@ -200,14 +200,15 @@ func (s *Server) handleApproveWebhookURL(ctx context.Context, input *ApproveWebh
 	if err != nil {
 		return nil, err
 	}
-	var approved *domain.ApprovedWebhookURL
+	var approved domain.ApprovedWebhookURL
 	details := map[string]any{}
 	err = s.recordedChange(ctx, domain.AuditActionWebhookURLApproved, "webhook_url", input.Body.ID, details,
 		func(tx APIStore) (bool, error) {
-			var err error
-			if approved, err = tx.ApproveWebhookURL(ctx, scope, input.Body.ID, controlActor(ctx)); err != nil {
+			found, err := tx.ApproveWebhookURL(ctx, scope, input.Body.ID, controlActor(ctx))
+			if err != nil {
 				return false, err
 			}
+			approved = *found
 			details[fieldURLHost] = urlHost(approved.WebhookURL)
 			return true, nil
 		})

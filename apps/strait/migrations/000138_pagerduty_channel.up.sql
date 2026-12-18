@@ -1,4 +1,4 @@
--- PagerDuty is a fifth kind of notification channel. The new check is added NOT VALID and validated by 900801.
+-- PagerDuty is a fifth kind of notification channel. The new check is added NOT VALID and validated by 000139.
 ALTER TABLE notification_channels
     DROP CONSTRAINT notification_channels_channel_type_check,
     ADD CONSTRAINT notification_channels_channel_type_check

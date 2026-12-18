@@ -236,7 +236,7 @@ func TestWebhookURLReview_DownMigration(t *testing.T) {
 		f := newReviewFixture(t)
 		id := queueFor(t, f.q, f.sub, domain.WebhookStatusPending)
 		require.Equal(t, parked, factsOf(t, id))
-		down, err := os.ReadFile("../../migrations/900701_webhook_url_review.down.sql")
+		down, err := os.ReadFile("../../migrations/000135_webhook_url_review.down.sql")
 		require.NoError(t, err)
 
 		tx := f.begin()
