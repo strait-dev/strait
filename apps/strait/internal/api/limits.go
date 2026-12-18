@@ -270,8 +270,14 @@ func (s *Server) admitCreateJob(ctx context.Context, job *domain.Job) error {
 	if err := s.admitCreate(ctx, job.ProjectID, usage.LimitJobs); err != nil {
 		return err
 	}
-	if job.Cron != "" {
-		return s.admitCreate(ctx, job.ProjectID, usage.LimitCronSchedules)
+	return s.admitSchedule(ctx, job.ProjectID, "", job.Cron)
+}
+
+// admitSchedule applies the cron schedule limit to a job or pipeline whose cron expression goes from before
+// to after. Only a row that gains a schedule counts: changing or removing one adds none.
+func (s *Server) admitSchedule(ctx context.Context, projectID, before, after string) error {
+	if before != "" || after == "" {
+		return nil
 	}
-	return nil
+	return s.admitCreate(ctx, projectID, usage.LimitCronSchedules)
 }

@@ -132,7 +132,7 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | `runs_per_day`, `runs_per_month` | Runs started. Retries and idempotent repeats do not count. |
 | `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Model turns and actions. |
 | `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month`, `reported_cost_per_day`, `reported_cost_per_month` | Cost in microusd. |
-| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. |
+| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. So does an update or a clone that adds a cron schedule. |
 | `subscriptions_per_source` | Subscriptions one event source may hold, so that one event starts at most that many targets. `100` when not set; `"unlimited"` removes it. A subscribe at the limit returns `409` with code `limit_exceeded`. |
 | `workers` | Worker streams a project may have open at once, over all gateways. `1000` when not set. A stream counts from the moment it authenticates. Past the limit it is refused with `ERROR_CODE_QUOTA_EXCEEDED`; open streams stay. |
 | `workers_per_key` | Worker streams one API key may have open at once. `100` when not set. |

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	otelattr "go.opentelemetry.io/otel/attribute"
@@ -65,7 +67,7 @@ func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID stri
 	case err == nil:
 		return nil
 	case errors.Is(err, runs.ErrCostBudget):
-		return huma.Error429TooManyRequests("project daily cost budget exceeded")
+		return newTriggerLimit429After("project daily cost budget exceeded", secondsToNextDay(time.Now(), projectQuota.Timezone))
 	default:
 		return internalError("failed to evaluate daily cost budget", fmt.Errorf("project %s: %w", projectID, err))
 	}
@@ -81,9 +83,8 @@ func (s *Server) checkTriggerDailyCostBudget(ctx context.Context, projectID stri
 //
 // 5s is long enough for callers to back off without piling on, short
 // enough that legitimately throttled traffic recovers quickly when
-// capacity frees up. Pre-existing huma.StatusError values (e.g. the
-// daily-cost-budget 429 that resets at midnight) intentionally bypass
-// this constant: see triggerLimitAPIErrorWithDatabaseAdmission.
+// capacity frees up. The daily cost budget resets at midnight, so its
+// refusal carries the time until then: see checkTriggerDailyCostBudget.
 const triggerLimitFallbackRetryAfterSeconds = 5
 
 func (s *Server) triggerLimitAPIError(err error, fallback string) error {
@@ -114,7 +115,11 @@ func triggerLimitAPIErrorWithDatabaseAdmission(err error, fallback string, datab
 }
 
 func newTriggerLimit429(msg string) error {
-	retryAfter := strconv.Itoa(triggerLimitFallbackRetryAfterSeconds)
+	return newTriggerLimit429After(msg, triggerLimitFallbackRetryAfterSeconds)
+}
+
+func newTriggerLimit429After(msg string, seconds int) error {
+	retryAfter := strconv.Itoa(seconds)
 	return &typedAPIError{
 		status: http.StatusTooManyRequests,
 		apiError: APIError{
@@ -126,4 +131,16 @@ func newTriggerLimit429(msg string) error {
 			headerRetryAfter: retryAfter,
 		},
 	}
+}
+
+// secondsToNextDay is the time from now to the next midnight in timezone, rounded up. The daily cost budget
+// counts the cost of one such day. The database already refused a timezone it does not know.
+func secondsToNextDay(now time.Time, timezone string) int {
+	loc, err := time.LoadLocation(timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	local := now.In(loc)
+	midnight := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
+	return max(1, int(math.Ceil(midnight.Sub(now).Seconds())))
 }

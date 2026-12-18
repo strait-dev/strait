@@ -14,6 +14,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -384,15 +386,28 @@ func (s *Service) RunLeases(ctx context.Context) error {
 		case <-ctx.Done():
 			return s.drainLeases(ctx, leases)
 		case <-s.leases.wake:
-			s.refillLeases(ctx, leases)
+			runRecovered("usage lease refill", func() { s.refillLeases(ctx, leases) })
 		case <-ticker.C:
-			s.flushLeases(ctx, leases)
-			if time.Since(reaped) >= s.leaseOptions.TTL/6 {
-				s.reapLeases(ctx, leases)
-				reaped = time.Now()
-			}
+			runRecovered("usage lease pass", func() {
+				s.flushLeases(ctx, leases)
+				if time.Since(reaped) >= s.leaseOptions.TTL/6 {
+					s.reapLeases(ctx, leases)
+					reaped = time.Now()
+				}
+			})
 		}
 	}
+}
+
+// runRecovered is telemetry.RunRecovered, which imports this package: a pass that panics is logged and ends only
+// itself.
+func runRecovered(task string, pass func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("background task panicked", "task", task, "panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	pass()
 }
 
 // leaseContext lets a lease operation finish when the node starts to stop, so the node

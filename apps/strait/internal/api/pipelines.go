@@ -18,7 +18,6 @@ import (
 	"strait/internal/domain"
 	"strait/internal/pipelines"
 	"strait/internal/store"
-	"strait/internal/usage"
 )
 
 type pipelineStepRequest struct {
@@ -200,10 +199,8 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		return nil, err
 	}
 
-	if wf.Cron != "" {
-		if err := s.admitCreate(ctx, wf.ProjectID, usage.LimitCronSchedules); err != nil {
-			return nil, err
-		}
+	if err := s.admitSchedule(ctx, wf.ProjectID, "", wf.Cron); err != nil {
+		return nil, err
 	}
 
 	if err := s.pipelineStore().CreatePipeline(ctx, wf, candidateSteps...); err != nil {
@@ -542,6 +539,9 @@ func (s *Server) applyPipelineUpdate(ctx context.Context, state *updatePipelineS
 	}
 	if req.Cron != nil {
 		if err := s.checkProjectScheduleInterval(ctx, wf.ProjectID, wf.Cron); err != nil {
+			return err
+		}
+		if err := s.admitSchedule(ctx, wf.ProjectID, state.previousCron, wf.Cron); err != nil {
 			return err
 		}
 	}
@@ -1056,6 +1056,9 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 	}
 	// The source may predate the project's minimum interval.
 	if err := s.checkProjectScheduleInterval(ctx, newWf.ProjectID, newWf.Cron); err != nil {
+		return nil, err
+	}
+	if err := s.admitSchedule(ctx, newWf.ProjectID, "", newWf.Cron); err != nil {
 		return nil, err
 	}
 

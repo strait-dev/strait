@@ -1553,7 +1553,7 @@ func (s *Server) resolveRateLimit(ctx context.Context, r *http.Request, projectI
 	// 5. Fall back to per-IP rate limit when no key/project limits matched.
 	if s.config.RateLimitRequests > 0 {
 		ip := clientIPFromRequest(r, s.trustedProxies)
-		return resolvedRateLimit{limit: s.config.RateLimitRequests, windowSecs: int(time.Minute.Seconds()), key: "rl:ip:" + ip}
+		return resolvedRateLimit{limit: s.config.RateLimitRequests, windowSecs: s.addressRateLimitWindowSecs(), key: "rl:ip:" + ip}
 	}
 
 	return resolvedRateLimit{}
@@ -1729,6 +1729,16 @@ func (s *Server) applyConfigRateLimit(base resolvedRateLimit, projectID string) 
 		}
 	}
 	return cfg, resolvedRateLimit{}, 1
+}
+
+// addressRateLimitWindowSecs is RATE_LIMIT_WINDOW in whole seconds, the unit the request limiter counts in.
+// A window under a second counts as one second, and no window as a minute.
+func (s *Server) addressRateLimitWindowSecs() int {
+	window := s.config.RateLimitWindow
+	if window <= 0 {
+		window = time.Minute
+	}
+	return int(math.Ceil(window.Seconds()))
 }
 
 // configRateLimit is the REST request limit that USAGE_LIMITS sets for the project, counted
