@@ -183,20 +183,27 @@ func isIdempotencyTransientError(err error) bool {
 // connection for as long as the first request runs: it answers from the committed
 // row, or "pending" when there is none. Transient failures (40001/40P01/55P03)
 // are retried up to idempotencyMaxAttempts times.
-//
-//nolint:gocognit,maintidx // the retry and backoff arms stay on one locked path
 func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (outcome string, code int, headers http.Header, body []byte, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.TryAcquireIdempotencyKey")
 	defer span.End()
 
+	answer, err := q.acquireIdempotencyKey(ctx, scope, key, requestHash, ttl)
+	if err != nil {
+		return "", 0, nil, nil, err
+	}
+	return answer.status, answer.code, answer.headers, answer.body, nil
+}
+
+//nolint:gocognit // the retry and backoff arms stay on one locked path
+func (q *Queries) acquireIdempotencyKey(ctx context.Context, scope ProjectScope, key, requestHash string, ttl time.Duration) (idempotencyAnswer, error) {
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return "", 0, nil, nil, fmt.Errorf("idempotency acquire: %w", err)
+		return idempotencyAnswer{}, fmt.Errorf("idempotency acquire: %w", err)
 	}
 
 	beginner, ok := q.db.(TxBeginner)
 	if !ok {
-		return "", 0, nil, nil, errors.New("idempotency acquire requires transactional database handle")
+		return idempotencyAnswer{}, errors.New("idempotency acquire requires transactional database handle")
 	}
 
 	claim := idempotencyClaim{
@@ -223,7 +230,7 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 			}
 			select {
 			case <-ctx.Done():
-				return "", 0, nil, nil, ctx.Err()
+				return idempotencyAnswer{}, ctx.Err()
 			case <-timer.C:
 			}
 		}
@@ -232,14 +239,14 @@ func (q *Queries) TryAcquireIdempotencyKey(ctx context.Context, scope ProjectSco
 		claim.allowSplit = attempt == idempotencyMaxAttempts-1
 		answer, err := q.tryAcquireWithAdvisoryLock(ctx, beginner, projectID, claim)
 		if err == nil {
-			return answer.status, answer.code, answer.headers, answer.body, nil
+			return answer, nil
 		}
 		if !errors.Is(err, errIdempotencyLockSplit) && !isIdempotencyTransientError(err) {
-			return "", 0, nil, nil, err
+			return idempotencyAnswer{}, err
 		}
 		lastErr = err
 	}
-	return "", 0, nil, nil, fmt.Errorf("idempotency acquire: retries exhausted: %w", lastErr)
+	return idempotencyAnswer{}, fmt.Errorf("idempotency acquire: retries exhausted: %w", lastErr)
 }
 
 // idempotencyClaim is one request's attempt to take a key. Its project travels
@@ -259,6 +266,8 @@ type idempotencyAnswer struct {
 	code    int
 	headers http.Header
 	body    []byte
+	// inFlight means the request that has the key has not committed, so its work may still be undone.
+	inFlight bool
 }
 
 func (q *Queries) tryAcquireWithAdvisoryLock(ctx context.Context, beginner TxBeginner, projectID string, claim idempotencyClaim) (idempotencyAnswer, error) {
@@ -311,7 +320,7 @@ func (q *Queries) claimIdempotencyKey(ctx context.Context, tx pgx.Tx, projectID 
 	}
 	if !first && !second {
 		// Without a committed row the other request is still running.
-		return idempotencyAnswer{status: IdempotencyPending}, nil
+		return idempotencyAnswer{status: IdempotencyPending, inFlight: true}, nil
 	}
 	// The existing row has expired. The advisory locks keep this serialized;
 	// replace the stale row in-place.

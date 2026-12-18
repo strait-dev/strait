@@ -55,6 +55,7 @@ type EventSourceStore interface {
 	GetEventSubscription(ctx context.Context, scope store.TenantScope, subID string) (*domain.EventSubscription, error)
 	ListEventSubscriptionsBySource(ctx context.Context, scope store.TenantScope, sourceID string) ([]domain.EventSubscription, error)
 	DeleteEventSubscription(ctx context.Context, scope store.TenantScope, subID string) error
+	ClaimEventSignature(ctx context.Context, scope store.ProjectScope, key string, ttl time.Duration) error
 	AcceptEvent(ctx context.Context, scope store.ProjectScope, event *domain.InboundEvent, window time.Duration) (bool, error)
 	AddressEvent(ctx context.Context, scope store.ProjectScope, event *domain.KeyEvent) error
 	SetEventOutcomes(ctx context.Context, scope store.ProjectScope, eventID string, outcomes []domain.InboundEventOutcome) error

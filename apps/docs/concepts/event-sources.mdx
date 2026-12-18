@@ -114,7 +114,7 @@ A stored event, with its payload and per-target results, is deleted after the pr
 
 A project keeps at most its [`stored_events`](/configuration/environment-variables#usage-limits) limit of events, 1,000,000 by default. At the limit, a dispatch, a send and a send by prefix answer `429` with code `limit_exceeded` and kind `stored_events`, and nothing is stored or started. No stored event is deleted to make room; new events are taken again as older ones are deleted. `GET /v1/events/storage` and the Events page of the dashboard show how many events the project keeps and its limit.
 
-A delivery that arrives while another with the same key is still being dispatched is answered `409 Conflict`; wait and send it again.
+A delivery that arrives while another with the same key or the same signature is still being dispatched is answered `409 Conflict`; wait and send it again.
 
 ### Environment-scoped API keys
 

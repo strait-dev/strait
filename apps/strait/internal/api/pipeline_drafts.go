@@ -189,10 +189,32 @@ func (s *Server) handleValidatePipelineDraft(ctx context.Context, input *Pipelin
 
 // handlePublishPipelineDraft makes the draft the next version of the pipeline.
 func (s *Server) handlePublishPipelineDraft(ctx context.Context, input *PipelineDraftInput) (*UpdatePipelineOutput, error) {
-	wf, draft, req, err := s.loadPipelineDraft(ctx, input.PipelineID)
+	var req updatePipelineRequest
+	state, err := editRow(ctx, s, store.EditedPipeline, input.PipelineID, func(ctx context.Context) (*updatePipelineState, string, error) {
+		wf, draft, draftReq, err := s.loadPipelineDraft(ctx, input.PipelineID)
+		if err != nil {
+			return nil, "", err
+		}
+		req = draftReq
+		state, err := s.publishPipelineDraft(ctx, wf, draft, req)
+		if err != nil {
+			return nil, wf.ProjectID, err
+		}
+		return state, wf.ProjectID, nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	resp, err := s.updatedPipelineResponse(ctx, state, req)
+	if err != nil {
+		return nil, err
+	}
+	return &UpdatePipelineOutput{Body: resp}, nil
+}
+
+func (s *Server) publishPipelineDraft(
+	ctx context.Context, wf *domain.Pipeline, draft *domain.PipelineDraft, req updatePipelineRequest,
+) (*updatePipelineState, error) {
 	if err := s.requirePipelineEnvironment(ctx, wf.ID); err != nil {
 		return nil, err
 	}
@@ -207,9 +229,5 @@ func (s *Server) handlePublishPipelineDraft(ctx context.Context, input *Pipeline
 	if err := s.pipelineStore().PublishPipelineDraft(ctx, draft, wf, state.candidateSteps); err != nil {
 		return nil, pipelineWriteError(err, wf.Slug, "failed to publish pipeline draft")
 	}
-	resp, err := s.updatedPipelineResponse(ctx, state, req)
-	if err != nil {
-		return nil, err
-	}
-	return &UpdatePipelineOutput{Body: resp}, nil
+	return state, nil
 }

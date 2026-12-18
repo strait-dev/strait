@@ -464,7 +464,7 @@ func TestHandlePauseRun_AlreadyPaused(t *testing.T) {
 		w.Code)
 }
 
-func TestHandlePauseRun_TerminalRun_RUNS163(t *testing.T) {
+func TestHandlePauseRun_TerminalRun(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

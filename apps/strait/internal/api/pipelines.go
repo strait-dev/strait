@@ -315,36 +315,19 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 	if err := validateUpdatePipelineRequest(&req); err != nil {
 		return nil, err
 	}
-	wf, err := s.ownedPipeline(ctx, input.PipelineID)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.requirePipelineEnvironment(ctx, wf.ID); err != nil {
-		return nil, err
-	}
-
-	state, err := s.preparePipelineUpdate(ctx, wf, req)
-	if err != nil {
-		return nil, err
-	}
-	unchanged, err := s.pipelineUpdateIsNoop(ctx, state, req)
-	if err != nil {
-		return nil, err
-	}
-	if unchanged {
-		scope, err := requestProjectScope(wf.ProjectID)
+	state, err := editRow(ctx, s, store.EditedPipeline, input.PipelineID, func(ctx context.Context) (*updatePipelineState, string, error) {
+		wf, err := s.ownedPipeline(ctx, input.PipelineID)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		steps, err := s.pipelineStore().ListStepsByPipelineScoped(ctx, scope, wf.ID)
-		if err != nil {
-			return nil, internalError("failed to list pipeline steps", err)
-		}
-		wf.UpdatedBy = state.before.UpdatedBy
-		return &UpdatePipelineOutput{Body: updatePipelineResponseBody{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
-	}
-	if err := s.persistPipelineUpdate(ctx, state, req); err != nil {
+		state, err := s.editPipeline(ctx, wf, req)
+		return state, wf.ProjectID, err
+	})
+	if err != nil {
 		return nil, err
+	}
+	if state.unchanged {
+		return s.unchangedPipelineOutput(ctx, state)
 	}
 
 	resp, err := s.updatedPipelineResponse(ctx, state, req)
@@ -352,6 +335,41 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 		return nil, err
 	}
 	return &UpdatePipelineOutput{Body: resp}, nil
+}
+
+// editPipeline checks an edit of wf and writes it as the next version, unless it changes nothing.
+func (s *Server) editPipeline(ctx context.Context, wf *domain.Pipeline, req updatePipelineRequest) (*updatePipelineState, error) {
+	if err := s.requirePipelineEnvironment(ctx, wf.ID); err != nil {
+		return nil, err
+	}
+	state, err := s.preparePipelineUpdate(ctx, wf, req)
+	if err != nil {
+		return nil, err
+	}
+	if state.unchanged, err = s.pipelineUpdateIsNoop(ctx, state, req); err != nil {
+		return nil, err
+	}
+	if state.unchanged {
+		return state, nil
+	}
+	if err := s.persistPipelineUpdate(ctx, state, req); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+func (s *Server) unchangedPipelineOutput(ctx context.Context, state *updatePipelineState) (*UpdatePipelineOutput, error) {
+	wf := state.pipeline
+	scope, err := requestProjectScope(wf.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	steps, err := s.pipelineStore().ListStepsByPipelineScoped(ctx, scope, wf.ID)
+	if err != nil {
+		return nil, internalError("failed to list pipeline steps", err)
+	}
+	wf.UpdatedBy = state.before.UpdatedBy
+	return &UpdatePipelineOutput{Body: updatePipelineResponseBody{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
 }
 
 // preparePipelineUpdate checks an edit of wf and applies its settings to wf. It writes nothing.
@@ -373,6 +391,8 @@ type updatePipelineState struct {
 	previousVersionID string
 	previousVersion   int
 	previousCron      string
+	// unchanged means the request changes nothing, so no version was written.
+	unchanged bool
 }
 
 func newUpdatePipelineState(wf *domain.Pipeline) *updatePipelineState {
@@ -543,10 +563,13 @@ func (s *Server) persistPipelineUpdate(ctx context.Context, state *updatePipelin
 	return nil
 }
 
-// pipelineWriteError answers a pipeline version that could not be written.
+// pipelineWriteError answers a pipeline version that could not be written. editRow answers
+// store.ErrRowChanged, which passes through.
 func pipelineWriteError(err error, slug, message string) error {
 	var loop *store.PipelineLoopError
 	switch {
+	case errors.Is(err, store.ErrRowChanged):
+		return err
 	case errors.Is(err, store.ErrPipelineNotFound):
 		return huma.Error404NotFound("pipeline not found")
 	case errors.Is(err, store.ErrPipelineSlugConflict):

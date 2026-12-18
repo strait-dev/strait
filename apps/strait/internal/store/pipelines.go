@@ -221,7 +221,7 @@ func (q *Queries) ListPipelinesScoped(ctx context.Context, scope TenantScope, li
 }
 
 // UpdatePipeline writes the settings of w as the next version of the pipeline, with the steps of the
-// version before it.
+// version before it. It returns ErrRowChanged when the pipeline was changed after w was read.
 func (q *Queries) UpdatePipeline(ctx context.Context, w *domain.Pipeline) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdatePipeline")
 	defer span.End()
@@ -254,17 +254,21 @@ func (q *Queries) publishPipeline(ctx context.Context, w *domain.Pipeline, steps
 
 //nolint:maintidx // One statement with a parameter per column.
 func (q *Queries) publishPipelineLocked(ctx context.Context, w *domain.Pipeline, steps []domain.PipelineStep) error {
-	if err := q.lockPipelineGraph(ctx, w.ProjectID, steps); err != nil {
+	if err := q.lockPipelineGraphFor(ctx, w.ProjectID, steps); err != nil {
 		return fmt.Errorf("update pipeline: %w", err)
 	}
-	// Two edits queue on the row. The statement below then starts after the first one committed, and
-	// numbers its version from the row, not from the caller's copy.
-	var locked bool
-	if err := q.db.QueryRow(ctx, `SELECT TRUE FROM pipelines WHERE id = $1 FOR UPDATE`, w.ID).Scan(&locked); err != nil {
+	// Two edits queue on the row. An edit raises the version and any other change updated_at, so the second
+	// finds that its copy is old.
+	var current bool
+	if err := q.db.QueryRow(ctx, `SELECT version = $2 AND updated_at = $3 FROM pipelines WHERE id = $1 FOR UPDATE`,
+		w.ID, w.Version, w.UpdatedAt).Scan(&current); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrPipelineNotFound
 		}
 		return fmt.Errorf("update pipeline lock: %w", err)
+	}
+	if !current {
+		return ErrRowChanged
 	}
 	if err := q.checkPipelineLoop(ctx, w.ProjectID, w.ID, subPipelinesOf(steps)); err != nil {
 		return fmt.Errorf("update pipeline: %w", err)

@@ -127,9 +127,9 @@ func TestPipeline_TriggerDisabledPipeline(t *testing.T) {
 			String(), "disabled")
 }
 
-// TestPipeline_StepOverrideInjection_PIPE064 verifies that a step_ref with malicious
+// TestPipeline_OddStepRefs verifies that a step_ref with malicious
 // characters is handled safely by the create pipeline endpoint.
-func TestPipeline_StepOverrideInjection_PIPE064(t *testing.T) {
+func TestPipeline_OddStepRefs(t *testing.T) {
 	t.Parallel()
 
 	malicious := []string{

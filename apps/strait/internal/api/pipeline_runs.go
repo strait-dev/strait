@@ -210,7 +210,10 @@ func (s *Server) handlePausePipelineRun(ctx context.Context, input *PausePipelin
 		return nil, err
 	}
 	if err := s.pipelineRunStore().UpdatePipelineRunStatusScoped(ctx, scope, run.ID, domain.WfStatusRunning, domain.WfStatusPaused, nil); err != nil {
-		return nil, huma.Error409Conflict("failed to pause pipeline run")
+		if errors.Is(err, store.ErrPipelineRunStatusConflict) {
+			return nil, huma.Error409Conflict("failed to pause pipeline run")
+		}
+		return nil, lookupError(err, store.ErrPipelineRunNotFound, "pipeline run not found", "failed to pause pipeline run")
 	}
 
 	// Mark affected job runs so resume knows to re-dispatch them (non-fatal).

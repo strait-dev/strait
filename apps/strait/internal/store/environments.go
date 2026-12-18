@@ -119,6 +119,13 @@ func (q *Queries) atomically(ctx context.Context, fn func(ctx context.Context, q
 	return q.RunInTx(ctx, fn)
 }
 
+func (q *Queries) lockEnvironmentTree(ctx context.Context, projectID string) error {
+	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "environment_tree:"+projectID); err != nil {
+		return fmt.Errorf("lock environment tree: %w", err)
+	}
+	return nil
+}
+
 // checkEnvironmentParent refuses a parent outside the project, a cycle, and a
 // chain longer than maxEnvironmentDepth. It locks the project's environment
 // tree until the transaction ends, so two changes cannot close a cycle between
@@ -127,8 +134,8 @@ func (q *Queries) checkEnvironmentParent(ctx context.Context, projectID, id, par
 	if parentID == id {
 		return ErrEnvironmentParentCycle
 	}
-	if _, err := q.db.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "environment_tree:"+projectID); err != nil {
-		return fmt.Errorf("lock environment tree: %w", err)
+	if err := q.lockEnvironmentTree(ctx, projectID); err != nil {
+		return err
 	}
 	var ancestors, height int
 	var cycle bool
@@ -341,7 +348,8 @@ func (q *Queries) ListEnvironments(ctx context.Context, scope TenantScope, limit
 }
 
 // UpdateEnvironment writes env's name, slug, parent, and key ARN. A non-nil
-// env.Variables replaces the environment's variables; nil leaves them.
+// env.Variables replaces the environment's variables; nil leaves them. It
+// returns ErrRowChanged when the row was changed after env was read.
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // One write of the row and, when given, of its variables.
 func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env *domain.Environment) error {
@@ -375,14 +383,14 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 			    parent_environment_id = $6,
 			    kms_key_arn = $7,
 			    updated_at = NOW()
-			WHERE id = $1 AND `+environmentInScope()+`
+			WHERE id = $1 AND `+environmentInScope()+` AND updated_at = $8
 			RETURNING updated_at`,
 			env.ID, projectID, environmentID, env.Name, env.Slug,
-			dbscan.NilIfEmptyString(env.ParentID), dbscan.NilIfEmptyString(env.KMSKeyARN),
+			dbscan.NilIfEmptyString(env.ParentID), dbscan.NilIfEmptyString(env.KMSKeyARN), env.UpdatedAt,
 		).Scan(&env.UpdatedAt)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrEnvironmentNotFound
+				return q.refusedEnvironmentUpdate(ctx, projectID, environmentID, env.ID)
 			}
 			if violatesUnique(err, environmentSlugIndex) {
 				return refusedAs(ErrEnvironmentSlugTaken, err)
@@ -404,18 +412,28 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 		return q.writeVariables(ctx, projectID, env.ID, variables)
 	}
 
-	if env.ParentID == "" && env.Variables == nil {
-		err = update(ctx, q)
-	} else {
-		err = q.atomically(ctx, update)
-	}
-	if err != nil {
+	// A refused update can leave the row locked. Rolling it back releases the row, which a second try
+	// locks after the tree.
+	if err := q.atomically(ctx, update); err != nil {
 		return fmt.Errorf("update environment: %w", err)
 	}
 	if env.Variables != nil {
 		env.VariableKeys = sortedKeys(env.Variables)
 	}
 	return nil
+}
+
+// refusedEnvironmentUpdate tells an environment outside the scope from one that was changed meanwhile.
+func (q *Queries) refusedEnvironmentUpdate(ctx context.Context, projectID, environmentID, id string) error {
+	var found bool
+	if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM environments WHERE id = $1 AND `+environmentInScope()+`)`,
+		id, projectID, environmentID).Scan(&found); err != nil {
+		return err
+	}
+	if !found {
+		return ErrEnvironmentNotFound
+	}
+	return ErrRowChanged
 }
 
 // ArchiveEnvironment stops new runs in an environment: its jobs are paused,

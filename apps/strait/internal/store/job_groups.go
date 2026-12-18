@@ -116,6 +116,8 @@ func (q *Queries) ListJobGroups(ctx context.Context, scope ProjectScope, limit i
 	return groups, nil
 }
 
+// UpdateJobGroup writes the settings of group. It returns ErrRowChanged when the group was changed after
+// it was read.
 func (q *Queries) UpdateJobGroup(ctx context.Context, scope ProjectScope, group *domain.JobGroup) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJobGroup")
 	defer span.End()
@@ -134,7 +136,7 @@ func (q *Queries) UpdateJobGroup(ctx context.Context, scope ProjectScope, group 
 		    slug = $2,
 		    description = $3,
 		    updated_at = NOW()
-		WHERE id = $4 AND project_id = $5 AND ` + liveProject("$5") + `
+		WHERE id = $4 AND project_id = $5 AND ` + liveProject("$5") + ` AND updated_at = $6
 		RETURNING updated_at`
 
 	err = q.db.QueryRow(
@@ -145,10 +147,15 @@ func (q *Queries) UpdateJobGroup(ctx context.Context, scope ProjectScope, group 
 		dbscan.NilIfEmptyString(group.Description),
 		group.ID,
 		projectID,
+		group.UpdatedAt,
 	).Scan(&group.UpdatedAt)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrJobGroupNotFound
+			// The group is gone, or it was changed meanwhile.
+			if _, err := q.GetJobGroup(ctx, scope, group.ID); err != nil {
+				return err
+			}
+			return ErrRowChanged
 		}
 		return fmt.Errorf("update job group: %w", err)
 	}
@@ -170,7 +177,7 @@ func (q *Queries) DeleteJobGroup(ctx context.Context, scope ProjectScope, id str
 	query := `WITH target AS (
 		SELECT id FROM job_groups WHERE id = $1 AND project_id = $2 AND ` + liveProject("$2") + `
 	), nullify AS (
-		UPDATE jobs SET group_id = NULL WHERE group_id IN (SELECT id FROM target)
+		UPDATE jobs SET group_id = NULL, updated_at = NOW() WHERE group_id IN (SELECT id FROM target)
 	)
 	DELETE FROM job_groups WHERE id IN (SELECT id FROM target)`
 	tag, err := q.db.Exec(ctx, query, id, projectID)

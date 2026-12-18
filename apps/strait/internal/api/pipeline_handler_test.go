@@ -1833,7 +1833,7 @@ func TestHandlePausePipelineRun_ErrorPaths(t *testing.T) {
 				return &domain.PipelineRun{ProjectID: "proj-1", ID: id, Status: domain.WfStatusRunning}, nil
 			},
 			UpdatePipelineRunStatusScopedFunc: func(_ context.Context, _ store.ProjectScope, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
-				return errors.New("conflict")
+				return store.ErrPipelineRunStatusConflict
 			},
 		}
 

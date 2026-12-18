@@ -319,9 +319,10 @@ func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cu
 	return collectList(rows, "list jobs", limit, scanJob)
 }
 
-// UpdateJob writes the job of the scope that has the version job was read at.
-// A scope bound to an environment cannot move the job out of it. It returns
-// ErrJobVersionConflict when the scope has no such job at that version.
+// UpdateJob writes every setting of the job, which must be as it was read: an
+// edit raises its version and any other change its updated_at. A scope bound to
+// an environment cannot move the job out of it. It returns
+// ErrJobVersionConflict when the job of the scope was changed meanwhile.
 //
 //nolint:maintidx // One versioned update with a parameter per column.
 func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error {
@@ -346,7 +347,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 		WITH current_job AS (
 			SELECT *
 			FROM jobs
-			WHERE id = $25 AND version = $45 AND project_id = $49
+			WHERE id = $25 AND version = $45 AND updated_at = $51 AND project_id = $49
 			  AND ($50::text = '' OR environment_id = NULLIF($50::text, '')::uuid)
 			  AND ` + liveProject("$49") + `
 			FOR UPDATE
@@ -476,6 +477,7 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 		dbscan.NilIfZeroInt(job.RunTimeoutSecs),
 		projectID,
 		environmentID,
+		job.UpdatedAt,
 	).Scan(&job.UpdatedAt, &job.Version, &job.VersionID, &job.CacheVersion)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -536,8 +538,8 @@ func (q *Queries) updateJobWithCronScheduleLimitLocked(ctx context.Context, scop
 }
 
 // ErrJobVersionConflict is returned when an UpdateJob call fails because the
-// job was modified concurrently (optimistic locking via version column).
-var ErrJobVersionConflict = errors.New("job version conflict")
+// job was modified concurrently. It is the ErrRowChanged of a job.
+var ErrJobVersionConflict = fmt.Errorf("job version conflict: %w", ErrRowChanged)
 
 // ErrJobVersionNotFound is returned when a job has no such version. It is also an
 // ErrJobNotFound: what the caller named does not exist.

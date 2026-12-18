@@ -200,18 +200,22 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 	if err != nil {
 		return nil, err
 	}
-	env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
+	req := input.Body
+	env, err := editRow(ctx, s, store.EditedEnvironment, input.EnvID, func(ctx context.Context) (*domain.Environment, string, error) {
+		env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
+		if err != nil {
+			return nil, "", err
+		}
+		if err := s.applyEnvironmentUpdate(ctx, env, &req); err != nil {
+			return nil, "", err
+		}
+		if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
+			return nil, env.ProjectID, environmentAPIError(err, "update")
+		}
+		return env, env.ProjectID, nil
+	})
 	if err != nil {
 		return nil, err
-	}
-
-	req := input.Body
-	if err := s.applyEnvironmentUpdate(ctx, env, &req); err != nil {
-		return nil, err
-	}
-
-	if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
-		return nil, environmentAPIError(err, "update")
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentUpdated, fieldEnvironment, env.ID, map[string]any{
@@ -477,6 +481,8 @@ func (s *Server) setEnvironmentArchived(
 
 func environmentAPIError(err error, action string) error {
 	switch {
+	case errors.Is(err, store.ErrRowChanged):
+		return err
 	case errors.Is(err, projects.ErrSlugTaken):
 		return huma.Error409Conflict("environment slug already in use in this project")
 	case errors.Is(err, store.ErrEnvironmentParentNotFound):

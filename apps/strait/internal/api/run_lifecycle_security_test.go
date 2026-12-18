@@ -399,13 +399,15 @@ func TestRunLifecycle_DoubleCompletion(t *testing.T) {
 			callCount++
 			if callCount <= 1 {
 				return &domain.JobRun{
-					ID:     "run-double",
-					Status: domain.RunStateRunning,
+					ID:        "run-double",
+					ProjectID: "proj-1",
+					Status:    domain.RunStateRunning,
 				}, nil
 			}
 			return &domain.JobRun{
-				ID:     "run-double",
-				Status: domain.RunStateCanceled,
+				ID:        "run-double",
+				ProjectID: "proj-1",
+				Status:    domain.RunStateCanceled,
 			}, nil
 		},
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {

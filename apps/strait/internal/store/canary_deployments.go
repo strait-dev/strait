@@ -37,7 +37,7 @@ func (q *Queries) CreateCanaryDeployment(ctx context.Context, canary *domain.Can
 		return q.createCanaryDeployment(ctx, canary)
 	}
 	return q.withTxInheritKeys(ctx, func(tx *Queries) error {
-		if err := tx.lockPipelineGraph(ctx, canary.ProjectID, routed); err != nil {
+		if err := tx.lockPipelineGraphFor(ctx, canary.ProjectID, routed); err != nil {
 			return fmt.Errorf("create canary deployment: %w", err)
 		}
 		if err := tx.checkPipelineLoop(ctx, canary.ProjectID, canary.PipelineID, subPipelinesOf(routed)); err != nil {

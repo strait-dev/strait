@@ -5,7 +5,11 @@ package crash
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 
@@ -125,5 +129,73 @@ func TestTriggersFanoutKilledBetweenTargets(t *testing.T) {
 		for _, runID := range started {
 			assert.Len(t, s.Endpoint.CallsFor(runID), 1, "calls of run %s", runID)
 		}
+	})
+}
+
+// TestTriggersSignedEventKilledBeforeCommit kills the API after a signed event took its replay claim
+// and wrote its run, before the commit. The sender got no answer, so it sends the same event again.
+func TestTriggersSignedEventKilledBeforeCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(5*time.Minute))
+	defer cancel()
+
+	s := Start(t, Config{})
+	const secret = "whsec-crash-signed-event"
+	var source struct {
+		ID string `json:"id"`
+	}
+	_, err := s.post(ctx, "/v1/event-sources", "", map[string]any{
+		"project_id": s.ProjectID(), "name": "signed",
+		"signature_header": "X-Signature", "signature_algorithm": "hmac-sha256", "signature_secret": secret,
+	}, &source)
+	require.NoError(t, err)
+	job, err := s.CreateJob(ctx, JobSpec{Name: "signed-subscriber"})
+	require.NoError(t, err)
+	_, err = s.post(ctx, "/v1/event-sources/"+source.ID+"/subscribe", "",
+		map[string]any{"target_type": "job", "target_id": job}, nil)
+	require.NoError(t, err)
+	gate, err := s.HoldRelayAt(ctx, RelayPoint{
+		table: "runs", timing: "AFTER INSERT", level: triggerRowLevel,
+		when: fmt.Sprintf("WHEN (NEW.definition_id = '%s')", uuid.MustParse(job)),
+	})
+	require.NoError(t, err)
+
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(`{"version":1}`))
+	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	deliver := func(ctx context.Context) (triggersFanoutAnswer, int, error) {
+		var answer triggersFanoutAnswer
+		status, err := s.postWithHeader(ctx, "/v1/events/dispatch", http.Header{"X-Signature": {signature}}, map[string]any{
+			"source": "signed", "project_id": s.ProjectID(), "payload": map[string]any{"version": 1},
+		}, &answer)
+		return answer, status, err
+	}
+
+	api := s.Process("api")
+	sending := tasks.New(t)
+	var lost error
+	sending.Go(func() { _, _, lost = deliver(ctx) })
+	backend, err := gate.WaitHeld(ctx)
+	require.NoError(t, err)
+	require.NoError(t, api.Kill())
+	sending.Wait()
+	require.Error(t, lost, "the killed API answered")
+	require.NoError(t, gate.Remove(ctx))
+	require.NoError(t, s.WaitBackendGone(ctx, backend))
+	require.NoError(t, api.Start(ctx))
+
+	t.Run("TRIG-126 a signed event killed before its commit starts its run on the retry", func(t *testing.T) {
+		answer, _, err := deliver(ctx)
+		require.NoError(t, err)
+		started := answer.runsByTarget()
+		require.Len(t, started, 1)
+
+		_, replay, err := deliver(ctx)
+		require.Error(t, err)
+		assert.Equal(t, http.StatusUnauthorized, replay)
+
+		runID := started[job]
+		report, err := s.WaitFinished(ctx, map[string]string{runID: runID}, recoveryBound)
+		require.NoError(t, err)
+		assert.Equal(t, 1, report.ByStatus[domain.RunStateCompleted], report.String())
 	})
 }

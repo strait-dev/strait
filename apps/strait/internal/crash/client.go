@@ -192,6 +192,18 @@ func (s *Stack) post(ctx context.Context, path, idempotencyKey string, body, out
 // postAs is post with an optional actor. The internal management secret
 // trusts X-Actor-Id, which the approve route needs as the approver.
 func (s *Stack) postAs(ctx context.Context, path, idempotencyKey, actor string, body, out any) (int, error) {
+	header := http.Header{}
+	if idempotencyKey != "" {
+		header.Set("Idempotency-Key", idempotencyKey)
+	}
+	if actor != "" {
+		header.Set("X-Actor-Id", actor)
+	}
+	return s.postWithHeader(ctx, path, header, body, out)
+}
+
+// postWithHeader is post with headers of the caller's own.
+func (s *Stack) postWithHeader(ctx context.Context, path string, header http.Header, body, out any) (int, error) {
 	p := s.apiProcess()
 	if p == nil {
 		return 0, ErrNoAPI
@@ -204,15 +216,10 @@ func (s *Stack) postAs(ctx context.Context, path, idempotencyKey, actor string, 
 	if err != nil {
 		return 0, fmt.Errorf("build request: %w", err)
 	}
+	maps.Copy(req.Header, header)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", s.internalSecret)
 	req.Header.Set("X-Project-Id", s.projectID)
-	if idempotencyKey != "" {
-		req.Header.Set("Idempotency-Key", idempotencyKey)
-	}
-	if actor != "" {
-		req.Header.Set("X-Actor-Id", actor)
-	}
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("post %s: %w", path, err)

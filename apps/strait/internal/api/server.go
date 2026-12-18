@@ -61,6 +61,7 @@ type APIStore interface {
 	EnvironmentStore
 	JobSecretStore
 	JobDependencyStore
+	RowEditStore
 
 	// Runs. activeRunMutationStore is the fenced half an SDK call uses.
 	RunStore

@@ -46,9 +46,11 @@ const PostgresImage = "postgres:19.0"
 // testPostgresSettings are the server settings of test databases, in the order
 // they are passed. Tests run on the settings production runs on (see
 // internal/pgtuning), except that fsync is off: a test needs no durability and
-// a disk flush would only slow it down.
+// a disk flush would only slow it down. Packages that run at the same time share one
+// server, and some start every process of a deployment, so it takes more connections.
 var testPostgresSettings = [][2]string{
 	{"fsync", "off"},
+	{"max_connections", "300"},
 	{"wal_level", "replica"},
 	{"wal_compression", "lz4"},
 	{"checkpoint_timeout", "15min"},

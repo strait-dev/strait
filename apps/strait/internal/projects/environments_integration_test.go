@@ -79,12 +79,12 @@ func TestEnvironmentInheritance(t *testing.T) {
 
 	t.Run("DB-018 inheritance never crosses projects", func(t *testing.T) {
 		foreign := f.environmentID(t, other.ID, "production")
-		require.NoError(t, f.svc.UpdateEnvironment(ctx, otherScope, &domain.Environment{
-			ID: foreign, Name: "Production", Slug: "production",
-			Variables: map[string]string{"FOREIGN": "value"},
-		}))
+		production, err := f.svc.Environment(ctx, otherScope, foreign)
+		require.NoError(t, err)
+		production.Variables = map[string]string{"FOREIGN": "value"}
+		require.NoError(t, f.svc.UpdateEnvironment(ctx, otherScope, production))
 
-		err := f.svc.CreateEnvironment(ctx, scope, &domain.Environment{Name: "thief", Slug: "thief", ParentID: foreign})
+		err = f.svc.CreateEnvironment(ctx, scope, &domain.Environment{Name: "thief", Slug: "thief", ParentID: foreign})
 		require.ErrorIs(t, err, projects.ErrEnvironmentNotFound)
 
 		child := create(t, "own", "", nil)

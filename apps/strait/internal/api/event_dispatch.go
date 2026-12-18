@@ -126,11 +126,6 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		dedupeKey, window = eventDispatchSignatureKeyName+replayKey, eventSourceReplayTTL(source.SignatureAlgorithm)
 	}
 
-	// A project at its stored_events limit takes no new event, so nothing of this one is stored or started.
-	if err := s.admitStoredEvent(ctx, source.ProjectID); err != nil {
-		s.releaseEventSourceSignatureReplay(ctx, source.ProjectID, replayKey)
-		return nil, err
-	}
 	d := &eventDispatch{
 		source:   source,
 		scope:    scope,
@@ -143,17 +138,36 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 			Payload:   req.Payload,
 		},
 	}
+	// The replay claim, the event and its runs share one transaction, so a delivery that does not
+	// commit leaves no claim and the sender may send it again.
+	var refusal error
 	err = s.inSavepoint(ctx, nil, func(txCtx context.Context, tx store.DBTX) error {
-		return s.fanOutEvent(txCtx, tx, d, window)
+		if replayKey != "" {
+			refusal = s.claimEventSourceSignature(txCtx, scope, source, replayKey)
+		}
+		// A project at its stored_events limit takes no new event, so nothing of this one is stored or started.
+		if refusal == nil {
+			refusal = s.admitStoredEvent(txCtx, source.ProjectID)
+		}
+		if refusal != nil {
+			return refusal
+		}
+		if err := s.fanOutEvent(txCtx, tx, d, window); err != nil {
+			return err
+		}
+		// The sender is asked to send the event again for the targets that failed.
+		if d.failed > 0 && replayKey != "" {
+			if _, err := s.idempotencyStore().DeleteIdempotencyKey(txCtx, scope, replayKey); err != nil {
+				return fmt.Errorf("release the replay claim: %w", err)
+			}
+		}
+		return nil
 	})
-	if errors.Is(err, store.ErrInboundEventInFlight) {
-		return nil, triggerRefusal(http.StatusConflict, ErrorCodeConflict,
-			"this event is being dispatched; retry", "event_in_flight")
+	if refusal != nil {
+		return nil, refusal
 	}
-	// The replay claim was committed on its own. Release it when the sender has a
-	// reason to send the same delivery again, or the retry would be refused.
-	if err != nil || d.failed > 0 {
-		s.releaseEventSourceSignatureReplay(ctx, source.ProjectID, replayKey)
+	if errors.Is(err, store.ErrInboundEventInFlight) {
+		return nil, errEventInFlight()
 	}
 	if err != nil {
 		// An event the database refuses would be refused again, so the sender
@@ -198,6 +212,12 @@ func (s *Server) handleDispatchEvent(ctx context.Context, input *DispatchEventIn
 		return nil, &rawStatusError{status: http.StatusServiceUnavailable, body: response}
 	}
 	return &DispatchEventOutput{Body: response}, nil
+}
+
+// errEventInFlight answers a delivery that overlaps another of the same event, which may still fail.
+func errEventInFlight() error {
+	return triggerRefusal(http.StatusConflict, ErrorCodeConflict,
+		"this event is being dispatched; retry", "event_in_flight")
 }
 
 // fanOutEvent stores the event and hands it to every target. Each target writes

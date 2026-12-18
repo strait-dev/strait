@@ -554,7 +554,7 @@ func FuzzLogDrainAuthConfig(f *testing.F) {
 }
 
 // FuzzDeploymentManifest fuzzes the deployment manifest JSON to verify
-// that marshalRaw does not panic on arbitrary input.
+// that any JSON document is stored as it was sent.
 func FuzzDeploymentManifest(f *testing.F) {
 	f.Add(`{"jobs":1}`)
 	f.Add(`null`)
@@ -570,12 +570,10 @@ func FuzzDeploymentManifest(f *testing.F) {
 			return
 		}
 
-		// marshalRaw must not panic.
-		result := marshalRaw(value)
-		require.NotNil(t, result)
-		require.True(
-			t, json.Valid(result))
-
-		// The result must be valid JSON.
+		result := manifestOrEmpty(json.RawMessage(manifest))
+		require.True(t, json.Valid(result))
+		if value != nil {
+			require.Equal(t, manifest, string(result))
+		}
 	})
 }

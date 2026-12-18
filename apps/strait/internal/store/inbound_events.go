@@ -19,7 +19,32 @@ var (
 	// ErrInboundEventInFlight means another delivery of the same dedupe key is
 	// being dispatched.
 	ErrInboundEventInFlight = errors.New("event is being dispatched")
+	// ErrEventSignatureUsed means a committed delivery carried the same signature.
+	ErrEventSignatureUsed = errors.New("event signature was already used")
 )
+
+// ClaimEventSignature takes the replay claim of a verified signature for ttl.
+//
+// It must run in the transaction that stores the event: the claim then stands exactly when the event
+// does, and a delivery whose request does not commit can be sent again (specs/event-signature). A
+// committed claim gives ErrEventSignatureUsed. A delivery that overlaps the one holding the claim gets
+// ErrInboundEventInFlight at once, because the other may still fail.
+func (q *Queries) ClaimEventSignature(ctx context.Context, scope ProjectScope, key string, ttl time.Duration) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimEventSignature")
+	defer span.End()
+
+	answer, err := q.acquireIdempotencyKey(ctx, scope, key, "", ttl)
+	switch {
+	case err != nil:
+		return fmt.Errorf("claim event signature: %w", err)
+	case answer.status == IdempotencyAcquired:
+		return nil
+	case answer.inFlight:
+		return ErrInboundEventInFlight
+	default:
+		return ErrEventSignatureUsed
+	}
+}
 
 // AcceptEvent stores event. When the source already holds an event with
 // the same dedupe key received less than window ago, nothing is stored: event is
