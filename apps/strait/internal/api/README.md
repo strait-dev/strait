@@ -190,8 +190,11 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   export, organization, group, API key, and event trigger responses and streams; audit details are
   redacted before they reach logs or dead letters. A saved webhook subscription is therefore tested
   by id (`POST /v1/webhooks/subscriptions/{id}/test`), which sends to the stored URL with the stored
-  secret; like `POST /v1/webhooks/test` it runs outside the request transaction
-  (`bypassRLSTxBuffer`) so a slow receiver holds no database connection.
+  secret.
+- A route that calls a customer's address and waits for the answer (`POST /v1/webhooks/test`,
+  `POST /v1/webhooks/subscriptions/{id}/test`, `POST /v1/jobs/{id}/endpoint/verify`) runs outside the
+  request transaction (`isCustomerTestCallPath`), so a slow receiver holds no database connection. Its
+  reads name the project themselves, and its audit entry commits on its own after the call.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.
 - A job's secrets go only where a caller with `secrets:write` sent them. Every route that can change where

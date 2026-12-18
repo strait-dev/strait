@@ -248,7 +248,9 @@ const (
 )
 
 // handleVerifyJobEndpoint sends a signed HMAC test ping to the job's stored
-// endpoint URL and returns the outcome. Mirrors handleTestWebhook.
+// endpoint URL and returns the outcome. Mirrors handleTestWebhook, and like it runs
+// outside the request transaction (isCustomerTestCallPath), so it holds no database
+// connection while the customer answers.
 //
 //nolint:maintidx // The SSRF guard and the outbound call stay in one place.
 func (s *Server) handleVerifyJobEndpoint(ctx context.Context, input *VerifyJobEndpointInput) (*VerifyJobEndpointOutput, error) {
