@@ -20,6 +20,11 @@ import (
 // minAuditAsyncBuffer is the smallest accepted AUDIT_ASYNC_BUFFER_SIZE.
 const minAuditAsyncBuffer = 256
 
+// Config is the settings of the process, one field per variable.
+//
+// A number or a duration must be above zero, or the start is refused. A field whose zero means
+// something, such as off or no limit, says so with min:"0", and its row in the docs says what.
+// min:"none" is for a field with a check of its own.
 type Config struct {
 	// BlobConfig holds the object storage settings; see blob.go.
 	BlobConfig
@@ -44,18 +49,18 @@ type Config struct {
 	RedisSentinelMaster        string        `env:"REDIS_SENTINEL_MASTER"`
 	RedisSentinelAddrs         []string      `env:"REDIS_SENTINEL_ADDRS"`
 	RedisPoolSize              int           `env:"REDIS_POOL_SIZE" default:"30"`
-	RedisMinIdleConns          int           `env:"REDIS_MIN_IDLE_CONNS" default:"5"`
+	RedisMinIdleConns          int           `env:"REDIS_MIN_IDLE_CONNS" default:"5" min:"0"`
 	RedisReadTimeout           time.Duration `env:"REDIS_READ_TIMEOUT" default:"3s"`
 	RedisWriteTimeout          time.Duration `env:"REDIS_WRITE_TIMEOUT" default:"3s"`
-	RedisConnMaxLifetime       time.Duration `env:"REDIS_CONN_MAX_LIFETIME" default:"30m"`
+	RedisConnMaxLifetime       time.Duration `env:"REDIS_CONN_MAX_LIFETIME" default:"30m" min:"0"`
 	RedisCallTimeout           time.Duration `env:"REDIS_CALL_TIMEOUT" default:"50ms"`
 	RedisGuardedCallTimeout    time.Duration `env:"REDIS_GUARDED_CALL_TIMEOUT" default:"500ms"`
 	RedisBreakerFailures       int           `env:"REDIS_BREAKER_FAILURES" default:"5"`
 	RedisBreakerCooldown       time.Duration `env:"REDIS_BREAKER_COOLDOWN" default:"1s"`
 	Mode                       string        `env:"MODE" default:"all"`
-	Port                       int           `env:"PORT" default:"8080"`
+	Port                       int           `env:"PORT" default:"8080" min:"none"`
 	OpsBindAddr                string        `env:"OPS_BIND_ADDR" default:"0.0.0.0"`
-	OpsPort                    int           `env:"OPS_PORT" default:"8081"`
+	OpsPort                    int           `env:"OPS_PORT" default:"8081" min:"none"`
 	// WorkerConcurrency is how many runs an executor may have going when it starts, and what it goes
 	// back to when idle. The default is AdaptiveConcurrencyMax: the limit grows one step every three
 	// seconds, so a lower start makes the first burst wait for it.
@@ -86,9 +91,9 @@ type Config struct {
 	RunRetentionShort         time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
 	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
 	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT" secret:"true"`
-	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
-	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
-	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
+	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1" min:"0"`
+	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS" min:"0"`
+	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365" min:"0"`
 	AuditAsyncBufferSize      int           `env:"AUDIT_ASYNC_BUFFER_SIZE" default:"16384"`
 	// OperatorAlertWebhookURL receives alerts meant for whoever runs the server,
 	// such as a project delete. Empty sends none; the log and the Record stay.
@@ -102,26 +107,26 @@ type Config struct {
 	// DLQ retention reaper drops it. 0 disables the sweep, useful for
 	// installations where operators want to retain forever and rely on
 	// manual triage. Default is 30 days.
-	AuditDLQMaxAgeDays int `env:"AUDIT_DLQ_MAX_AGE_DAYS" default:"30"`
+	AuditDLQMaxAgeDays int `env:"AUDIT_DLQ_MAX_AGE_DAYS" default:"30" min:"0"`
 	// AuditDLQMaxReclaimAttempts caps how many times the reclaimer will retry
 	// a single DLQ row's chain insert. After this many failures the row is
 	// skipped (it stays in the DLQ for operator triage) and the
 	// strait_audit_reclaimer_abandoned_total metric is bumped. 0 disables
 	// the cap entirely (legacy behavior). Default is 10.
-	AuditDLQMaxReclaimAttempts int   `env:"AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS" default:"10"`
+	AuditDLQMaxReclaimAttempts int   `env:"AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS" default:"10" min:"0"`
 	AuditExportRowCapDefault   int64 `env:"AUDIT_EXPORT_ROW_CAP_DEFAULT" default:"1000000"`
 
 	// Database connection pool tuning. DBMaxConns is the budget of one process,
 	// split into one pool per path; a per-path size of 0 takes that path's share.
-	DBMaxConns           int32 `env:"DB_MAX_CONNS" default:"50"`
-	DBMinConns           int32 `env:"DB_MIN_CONNS" default:"10"`
-	DBAPIMaxConns        int32 `env:"DB_API_MAX_CONNS" default:"0"`
-	DBTriggerMaxConns    int32 `env:"DB_TRIGGER_MAX_CONNS" default:"0"`
-	DBDispatchMaxConns   int32 `env:"DB_DISPATCH_MAX_CONNS" default:"0"`
-	DBTimerMaxConns      int32 `env:"DB_TIMER_MAX_CONNS" default:"0"`
-	DBBackgroundMaxConns int32 `env:"DB_BACKGROUND_MAX_CONNS" default:"0"`
-	DBAnalyticsMaxConns  int32 `env:"DB_ANALYTICS_MAX_CONNS" default:"0"`
-	DBLockMaxConns       int32 `env:"DB_LOCK_MAX_CONNS" default:"0"`
+	DBMaxConns           int32 `env:"DB_MAX_CONNS" default:"50" min:"1"`
+	DBMinConns           int32 `env:"DB_MIN_CONNS" default:"10" min:"0"`
+	DBAPIMaxConns        int32 `env:"DB_API_MAX_CONNS" default:"0" min:"0"`
+	DBTriggerMaxConns    int32 `env:"DB_TRIGGER_MAX_CONNS" default:"0" min:"0"`
+	DBDispatchMaxConns   int32 `env:"DB_DISPATCH_MAX_CONNS" default:"0" min:"0"`
+	DBTimerMaxConns      int32 `env:"DB_TIMER_MAX_CONNS" default:"0" min:"0"`
+	DBBackgroundMaxConns int32 `env:"DB_BACKGROUND_MAX_CONNS" default:"0" min:"0"`
+	DBAnalyticsMaxConns  int32 `env:"DB_ANALYTICS_MAX_CONNS" default:"0" min:"0"`
+	DBLockMaxConns       int32 `env:"DB_LOCK_MAX_CONNS" default:"0" min:"0"`
 
 	DBMaxConnLifetime   time.Duration `env:"DB_MAX_CONN_LIFETIME" default:"30m"`
 	DBMaxConnIdleTime   time.Duration `env:"DB_MAX_CONN_IDLE_TIME" default:"5m"`
@@ -136,21 +141,21 @@ type Config struct {
 	// from pinning pg_xmin and blocking autovacuum on hot queue tables.
 	DBIdleInTransactionTimeout         time.Duration `env:"DB_IDLE_IN_TRANSACTION_TIMEOUT" default:"30s"`
 	DBLockTimeout                      time.Duration `env:"DB_LOCK_TIMEOUT" default:"5s"`
-	DBTransactionTimeout               time.Duration `env:"DB_TRANSACTION_TIMEOUT" default:"60s"`
+	DBTransactionTimeout               time.Duration `env:"DB_TRANSACTION_TIMEOUT" default:"60s" min:"0"`
 	DBLongTxnAlertThreshold            time.Duration `env:"DB_LONG_TXN_ALERT_THRESHOLD" default:"60s"`
 	DBWatchdogInterval                 time.Duration `env:"DB_WATCHDOG_INTERVAL" default:"15s"`
 	DBWatchdogEnabled                  bool          `env:"DB_WATCHDOG_ENABLED" default:"true"`
 	DBBackpressureDisabled             bool          `env:"DB_BACKPRESSURE_DISABLED" default:"false"`
 	DBBackpressureSampleInterval       time.Duration `env:"DB_BACKPRESSURE_SAMPLE_INTERVAL" default:"100ms"`
-	DBBackpressureAcquireWaitThreshold time.Duration `env:"DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD" default:"50ms"`
-	DBBackpressureOccupancyThreshold   float64       `env:"DB_BACKPRESSURE_OCCUPANCY_THRESHOLD" default:"0.90"`
+	DBBackpressureAcquireWaitThreshold time.Duration `env:"DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD" default:"50ms" min:"0"`
+	DBBackpressureOccupancyThreshold   float64       `env:"DB_BACKPRESSURE_OCCUPANCY_THRESHOLD" default:"0.90" min:"none"`
 	// DBBackpressureReadOccupancyThreshold is the share of the pool that reads
 	// may occupy. DBBackpressureOccupancyThreshold is the share for writes.
-	DBBackpressureReadOccupancyThreshold float64 `env:"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD" default:"0.85"`
+	DBBackpressureReadOccupancyThreshold float64 `env:"DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD" default:"0.85" min:"none"`
 	// DBBackpressureMaxWait is how long a request waits for a slot before it is
 	// shed. Zero sheds a request that finds the pool full without waiting. The
 	// analytics pool has a longer wait of its own, which zero turns off too.
-	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms"`
+	DBBackpressureMaxWait time.Duration `env:"DB_BACKPRESSURE_MAX_WAIT" default:"75ms" min:"none"`
 
 	// QueuePgQueTickInterval is how often the ready-event log closes a batch.
 	QueuePgQueTickInterval time.Duration `env:"QUEUE_PGQUE_TICK_INTERVAL" default:"50ms"`
@@ -160,14 +165,14 @@ type Config struct {
 	// QueueWakePollGap is the least time between two polls that a wake causes. It is what a run
 	// that arrives among others waits for its poll; the gap doubles up to QueueWakePollGapMax
 	// while polls claim many runs.
-	QueueWakePollGap              time.Duration `env:"QUEUE_WAKE_POLL_GAP" default:"40ms"`
-	QueueWakePollGapMax           time.Duration `env:"QUEUE_WAKE_POLL_GAP_MAX" default:"40ms"`
+	QueueWakePollGap              time.Duration `env:"QUEUE_WAKE_POLL_GAP" default:"40ms" min:"0"`
+	QueueWakePollGapMax           time.Duration `env:"QUEUE_WAKE_POLL_GAP_MAX" default:"40ms" min:"0"`
 	QueuePgQueMaintenanceInterval time.Duration `env:"QUEUE_PGQUE_MAINTENANCE_INTERVAL" default:"30s"`
 	QueuePgQueRotationPeriod      time.Duration `env:"QUEUE_PGQUE_ROTATION_PERIOD" default:"5m"`
 
 	// DLQ caps and overflow policy.
-	DLQMaxPerProject  int    `env:"DLQ_MAX_PER_PROJECT" default:"10000"`
-	DLQMaxPerJob      int    `env:"DLQ_MAX_PER_JOB" default:"1000"`
+	DLQMaxPerProject  int    `env:"DLQ_MAX_PER_PROJECT" default:"10000" min:"0"`
+	DLQMaxPerJob      int    `env:"DLQ_MAX_PER_JOB" default:"1000" min:"0"`
 	DLQOverflowPolicy string `env:"DLQ_OVERFLOW_POLICY" default:"drop_oldest"`
 
 	// RateLimitRequests is the per-IP flood guard for requests that carry no API key and
@@ -175,13 +180,13 @@ type Config struct {
 	// The per-key default below is off until an operator sets it: a project with no
 	// configured limit is not throttled by a built-in number (REST-107). The supported
 	// way to cap every project is `default.rest_requests_per_minute` in USAGE_LIMITS.
-	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"100"`
+	RateLimitRequests int           `env:"RATE_LIMIT_REQUESTS" default:"100" min:"0"`
 	RateLimitWindow   time.Duration `env:"RATE_LIMIT_WINDOW" default:"1m"`
 
-	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0" secret:"false"`
+	DefaultAPIKeyRateLimit      int `env:"DEFAULT_API_KEY_RATE_LIMIT" default:"0" secret:"false" min:"0"`
 	DefaultAPIKeyRateWindowSecs int `env:"DEFAULT_API_KEY_RATE_WINDOW_SECS" default:"60" secret:"false"`
 
-	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"10"`
+	TriggerRateLimitRequests int           `env:"TRIGGER_RATE_LIMIT_REQUESTS" default:"10" min:"0"`
 	TriggerRateLimitWindow   time.Duration `env:"TRIGGER_RATE_LIMIT_WINDOW" default:"1m"`
 
 	// RouteRateLimitMultiplier scales the fixed per-route limits, such as the 30 job creations
@@ -218,7 +223,7 @@ type Config struct {
 	// WorkerCompletionWindow is how long a run completion waits for others
 	// before they are written as one batch. It applies only while another batch
 	// is being written; zero writes each completion alone.
-	WorkerCompletionWindow time.Duration `env:"WORKER_COMPLETION_WINDOW" default:"5ms"`
+	WorkerCompletionWindow time.Duration `env:"WORKER_COMPLETION_WINDOW" default:"5ms" min:"none"`
 
 	// WorkerEventChannelSize configures the buffered capacity of the executor's
 	// internal run-lifecycle event channel. Increasing this value trades memory
@@ -235,7 +240,7 @@ type Config struct {
 	// per-project backpressure token buckets to populate the
 	// strait.queue.backpressure_tokens_available gauge. Set to 0 to disable
 	// the sampler; the gauge will simply report no points.
-	BackpressureSamplerInterval time.Duration `env:"BACKPRESSURE_SAMPLER_INTERVAL" default:"15s"`
+	BackpressureSamplerInterval time.Duration `env:"BACKPRESSURE_SAMPLER_INTERVAL" default:"15s" min:"0"`
 
 	// BackpressureEnabled gates the per-project enqueue token bucket. Keep this
 	// enabled in production unless an upstream limiter is enforcing equivalent
@@ -244,24 +249,24 @@ type Config struct {
 
 	// BackpressureDefaultMaxTokens controls the initial burst capacity for
 	// projects without an explicit project_rate_limits row.
-	BackpressureDefaultMaxTokens int `env:"BACKPRESSURE_DEFAULT_MAX_TOKENS" default:"1000" secret:"false"`
+	BackpressureDefaultMaxTokens int `env:"BACKPRESSURE_DEFAULT_MAX_TOKENS" default:"1000" secret:"false" min:"0"`
 
 	// BackpressureDefaultRefillPerSec controls the steady-state accepted enqueue
 	// rate per project for projects without an explicit project_rate_limits row.
-	BackpressureDefaultRefillPerSec int `env:"BACKPRESSURE_DEFAULT_REFILL_PER_SEC" default:"500"`
+	BackpressureDefaultRefillPerSec int `env:"BACKPRESSURE_DEFAULT_REFILL_PER_SEC" default:"500" min:"0"`
 
 	// BackpressureLocalLeaseSize controls how many DB-backed project tokens a
 	// process reserves at once before serving single-run admissions from memory.
 	// Set to 1 for strict per-trigger DB accounting.
-	BackpressureLocalLeaseSize int `env:"BACKPRESSURE_LOCAL_LEASE_SIZE" default:"32"`
+	BackpressureLocalLeaseSize int `env:"BACKPRESSURE_LOCAL_LEASE_SIZE" default:"32" min:"1"`
 
 	// RBAC permission cache
 	PermissionCacheTTL time.Duration `env:"PERMISSION_CACHE_TTL" default:"5m"`
 
 	// ProjectQuotaCacheTTL bounds how long a cached project quota row may be
 	// reused before refetching. Quotas change rarely (admin updates) so a short TTL is a safe trade-off against fresh
-	// reads on every trigger/SDK call. Set to 0 to disable caching.
-	ProjectQuotaCacheTTL time.Duration `env:"PROJECT_QUOTA_CACHE_TTL" default:"60s"`
+	// reads on every trigger/SDK call. 0 keeps the default.
+	ProjectQuotaCacheTTL time.Duration `env:"PROJECT_QUOTA_CACHE_TTL" default:"60s" min:"0"`
 
 	// UsageLimits is the per-project usage limit config as JSON: an instance-wide
 	// "default" set and a "projects" map keyed by project id. Empty means no limits.
@@ -272,7 +277,7 @@ type Config struct {
 	UsageEnforcement string `env:"USAGE_ENFORCEMENT" default:"enforce"`
 
 	// Worker/Executor timeouts
-	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" default:"10s"`
+	WebhookTimeout             time.Duration `env:"WEBHOOK_TIMEOUT" default:"10s" min:"0"`
 	WebhookIdleConnTimeout     time.Duration `env:"WEBHOOK_IDLE_CONN_TIMEOUT" default:"1m"`
 	ExecutorHTTPTimeout        time.Duration `env:"EXECUTOR_HTTP_TIMEOUT" default:"5m"`
 	ExecutorIdleConnTimeout    time.Duration `env:"EXECUTOR_IDLE_CONN_TIMEOUT" default:"1m30s"`
@@ -283,7 +288,7 @@ type Config struct {
 	WebhookConcurrency         int           `env:"WEBHOOK_CONCURRENCY" default:"50"`
 	WebhookHostConcurrency     int           `env:"WEBHOOK_HOST_CONCURRENCY" default:"10"`
 	WebhookMaxIdleConns        int           `env:"WEBHOOK_MAX_IDLE_CONNS" default:"100"`
-	WebhookMaxIdleConnsPerHost int           `env:"WEBHOOK_MAX_IDLE_CONNS_PER_HOST" default:"50"`
+	WebhookMaxIdleConnsPerHost int           `env:"WEBHOOK_MAX_IDLE_CONNS_PER_HOST" default:"50" min:"0"`
 	WebhookBatchEnabled        bool          `env:"WEBHOOK_BATCH_ENABLED" default:"false"`
 	WebhookMaxBatchSize        int           `env:"WEBHOOK_MAX_BATCH_SIZE" default:"50"`
 
@@ -291,13 +296,13 @@ type Config struct {
 	WebhookMaxAttempts       int `env:"WEBHOOK_MAX_ATTEMPTS" default:"3"`
 	DefaultJobMaxAttempts    int `env:"DEFAULT_JOB_MAX_ATTEMPTS" default:"3"`
 	DefaultJobTimeoutSecs    int `env:"DEFAULT_JOB_TIMEOUT_SECS" default:"300"`
-	DefaultJobMaxConcurrency int `env:"DEFAULT_JOB_MAX_CONCURRENCY" default:"0"`
-	WorkerQueueSize          int `env:"WORKER_QUEUE_SIZE" default:"1024"`
-	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"50"`
+	DefaultJobMaxConcurrency int `env:"DEFAULT_JOB_MAX_CONCURRENCY" default:"0" min:"0"`
+	WorkerQueueSize          int `env:"WORKER_QUEUE_SIZE" default:"1024" min:"0"`
+	MaxDequeueBatchSize      int `env:"MAX_DEQUEUE_BATCH_SIZE" default:"50" min:"0"`
 
 	// Scheduler settings
-	PipelineRetention        time.Duration `env:"PIPELINE_RETENTION" default:"720h"`
-	EventTriggerRetention    time.Duration `env:"EVENT_TRIGGER_RETENTION"`
+	PipelineRetention        time.Duration `env:"PIPELINE_RETENTION" default:"720h" min:"0"`
+	EventTriggerRetention    time.Duration `env:"EVENT_TRIGGER_RETENTION" min:"0"`
 	IndexMaintenanceInterval time.Duration `env:"INDEX_MAINTENANCE_INTERVAL" default:"24h"`
 	ReaperDeleteBatchSize    int           `env:"REAPER_DELETE_BATCH_SIZE" default:"5000"`
 	TerminalArchiveEnabled   bool          `env:"TERMINAL_ARCHIVE_ENABLED" default:"true"`
@@ -331,31 +336,31 @@ type Config struct {
 	// private and loopback drain endpoint. It applies to log drains only; the
 	// SSRF guard of webhooks, job dispatch, and notifications is not affected.
 	LogDrainAllowedPrivateHosts []string      `env:"LOG_DRAIN_ALLOWED_PRIVATE_HOSTS"`
-	MemoryPressureThresholdPct  float64       `env:"MEMORY_PRESSURE_THRESHOLD_PCT" default:"0"`
-	JobCacheTTL                 time.Duration `env:"JOB_CACHE_TTL" default:"5m"`
-	VersionCacheTTL             time.Duration `env:"VERSION_CACHE_TTL" default:"30m"`
-	RunVersionCacheTTL          time.Duration `env:"RUN_VERSION_CACHE_TTL" default:"10m"`
-	APIKeyCacheTTL              time.Duration `env:"API_KEY_CACHE_TTL" default:"60s" secret:"false"`
-	JobHealthCacheTTL           time.Duration `env:"JOB_HEALTH_CACHE_TTL" default:"5m"`
-	EndpointGuardCacheTTL       time.Duration `env:"ENDPOINT_GUARD_CACHE_TTL" default:"1s"`
+	MemoryPressureThresholdPct  float64       `env:"MEMORY_PRESSURE_THRESHOLD_PCT" default:"0" min:"0"`
+	JobCacheTTL                 time.Duration `env:"JOB_CACHE_TTL" default:"5m" min:"0"`
+	VersionCacheTTL             time.Duration `env:"VERSION_CACHE_TTL" default:"30m" min:"0"`
+	RunVersionCacheTTL          time.Duration `env:"RUN_VERSION_CACHE_TTL" default:"10m" min:"0"`
+	APIKeyCacheTTL              time.Duration `env:"API_KEY_CACHE_TTL" default:"60s" secret:"false" min:"0"`
+	JobHealthCacheTTL           time.Duration `env:"JOB_HEALTH_CACHE_TTL" default:"5m" min:"0"`
+	EndpointGuardCacheTTL       time.Duration `env:"ENDPOINT_GUARD_CACHE_TTL" default:"1s" min:"0"`
 
-	EndpointHealthSuccessSampleInterval  time.Duration `env:"ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
-	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
+	EndpointHealthSuccessSampleInterval  time.Duration `env:"ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL" default:"1s" min:"0"`
+	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s" min:"0"`
 
-	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m"`
-	StatusReadModelTTL     time.Duration `env:"CACHE_STATUS_READMODEL_TTL" default:"5m"`
-	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0"`
-	MaxResultSize          int64         `env:"MAX_RESULT_SIZE" default:"1048576"`
+	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m" min:"0"`
+	StatusReadModelTTL     time.Duration `env:"CACHE_STATUS_READMODEL_TTL" default:"5m" min:"0"`
+	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0" min:"0"`
+	MaxResultSize          int64         `env:"MAX_RESULT_SIZE" default:"1048576" min:"0"`
 	MigrationMode          string        `env:"MIGRATION_MODE" default:"auto"`
-	MigrationLockTimeout   time.Duration `env:"MIGRATION_LOCK_TIMEOUT" default:"30s"`
-	MaxSnoozeCount         int           `env:"MAX_SNOOZE_COUNT" default:"50"`
+	MigrationLockTimeout   time.Duration `env:"MIGRATION_LOCK_TIMEOUT" default:"30s" min:"0"`
+	MaxSnoozeCount         int           `env:"MAX_SNOOZE_COUNT" default:"50" min:"0"`
 	DebouncePollerInterval time.Duration `env:"DEBOUNCE_POLLER_INTERVAL" default:"1s"`
 	// CronFireWorkers is how many schedule fire transactions the schedule leader
 	// runs at once. Each owns the projects of one shard, and holds one
 	// background pool connection while it fires, so the scheduler lowers the
 	// count to half of that pool at start. Zero fires one at a time. The default
 	// is the most the default DB_MAX_CONNS allows, so a default start never lowers it.
-	CronFireWorkers       int           `env:"CRON_FIRE_WORKERS" default:"3"`
+	CronFireWorkers       int           `env:"CRON_FIRE_WORKERS" default:"3" min:"none"`
 	BatchFlushInterval    time.Duration `env:"BATCH_FLUSH_INTERVAL" default:"1s"`
 	WebhookRequireTLS     bool          `env:"WEBHOOK_REQUIRE_TLS" default:"false"`
 	EndpointRequireTLS    bool          `env:"ENDPOINT_REQUIRE_TLS" default:"false"`
@@ -382,10 +387,10 @@ type Config struct {
 	// Sentry error tracking
 	SentryDSN                     string  `env:"SENTRY_DSN" secret:"true"`
 	SentryEnvironment             string  `env:"SENTRY_ENVIRONMENT" default:"development"`
-	SentryTracesSampleRate        float64 `env:"SENTRY_TRACES_SAMPLE_RATE" default:"0.1"`
+	SentryTracesSampleRate        float64 `env:"SENTRY_TRACES_SAMPLE_RATE" default:"0.1" min:"0"`
 	SentryRelease                 string  `env:"SENTRY_RELEASE"`
 	SentryDebug                   bool    `env:"SENTRY_DEBUG" default:"false"`
-	SentryMaxBreadcrumbs          int     `env:"SENTRY_MAX_BREADCRUMBS" default:"100"`
+	SentryMaxBreadcrumbs          int     `env:"SENTRY_MAX_BREADCRUMBS" default:"100" min:"none"`
 	SentryMaxSpans                int     `env:"SENTRY_MAX_SPANS" default:"1000"`
 	SentryMaxErrorDepth           int     `env:"SENTRY_MAX_ERROR_DEPTH" default:"100"`
 	SentryStrictTraceContinuation bool    `env:"SENTRY_STRICT_TRACE_CONTINUATION" default:"false"`
@@ -401,9 +406,9 @@ type Config struct {
 	ProfilingAPIEnabled         bool     `env:"STRAIT_PROFILING_API_ENABLED" default:"true"`
 	ProfilingManagementEnabled  bool     `env:"STRAIT_PROFILING_MANAGEMENT_ENABLED" default:"false"`
 	ProfilingManagementBindAddr string   `env:"STRAIT_PROFILING_MANAGEMENT_BIND_ADDR" default:"127.0.0.1"`
-	ProfilingManagementPort     int      `env:"STRAIT_PROFILING_MANAGEMENT_PORT" default:"18080"`
-	ProfilingMutexFraction      int      `env:"STRAIT_PROFILING_MUTEX_FRACTION" default:"100"`
-	ProfilingBlockRate          int      `env:"STRAIT_PROFILING_BLOCK_RATE" default:"100000"`
+	ProfilingManagementPort     int      `env:"STRAIT_PROFILING_MANAGEMENT_PORT" default:"18080" min:"none"`
+	ProfilingMutexFraction      int      `env:"STRAIT_PROFILING_MUTEX_FRACTION" default:"100" min:"0"`
+	ProfilingBlockRate          int      `env:"STRAIT_PROFILING_BLOCK_RATE" default:"100000" min:"0"`
 	ProfilingSecret             string   `env:"STRAIT_PROFILING_SECRET" secret:"true"`
 	ProfilingAllowedCIDRs       []string `env:"STRAIT_PROFILING_ALLOWED_CIDRS"`
 	DebugStatsviz               bool     `env:"DEBUG_STATSVIZ" default:"false"`
@@ -417,7 +422,7 @@ type Config struct {
 	// GatewayID names a gateway in the database. Each process adds a random end to it. Empty uses the hostname.
 	GatewayID                string        `env:"GATEWAY_ID"`
 	GRPCBindAddr             string        `env:"GRPC_BIND_ADDR" default:"127.0.0.1"`
-	GRPCPort                 int           `env:"GRPC_PORT" default:"50051"`
+	GRPCPort                 int           `env:"GRPC_PORT" default:"50051" min:"none"`
 	GRPCAllowPlaintext       bool          `env:"GRPC_ALLOW_PLAINTEXT" default:"false"`
 	GRPCTLSCertPath          string        `env:"GRPC_TLS_CERT_PATH"`
 	GRPCTLSKeyPath           string        `env:"GRPC_TLS_KEY_PATH" secret:"false"`
@@ -523,7 +528,6 @@ func validateLoaded(cfg *Config) error {
 		validateAuditConfig,
 		validateOperatorAlertConfig,
 		validateEmailConfig,
-		validateWorkerStreamConfig,
 		validateUsageConfig,
 		validateBlobConfig,
 	}
@@ -808,29 +812,6 @@ func isFromAddress(from string) bool {
 // ordinary whitespace.
 func isInvisible(r rune) bool {
 	return r != '\t' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
-}
-
-func validateWorkerStreamConfig(cfg *Config) error {
-	if cfg.WorkerDBSyncInterval <= cfg.HeartbeatInterval {
-		return &domain.ConfigError{
-			Field:   envWorkerDBSyncInterval,
-			Message: fmt.Sprintf("must be > HEARTBEAT_INTERVAL (%v), got %v", cfg.HeartbeatInterval, cfg.WorkerDBSyncInterval),
-		}
-	}
-	if cfg.WorkerDBSyncInterval >= cfg.StaleThreshold {
-		return &domain.ConfigError{
-			Field:   envWorkerDBSyncInterval,
-			Message: fmt.Sprintf("must be < STALE_THRESHOLD (%v), got %v", cfg.StaleThreshold, cfg.WorkerDBSyncInterval),
-		}
-	}
-	if cfg.WorkerDisconnectAckTimeout <= 0 {
-		return &domain.ConfigError{Field: "WORKER_DISCONNECT_ACK_TIMEOUT", Message: mustBePositive}
-	}
-	if cfg.GRPCPubsubStartupTimeout <= 0 {
-		return &domain.ConfigError{Field: "GRPC_PUBSUB_STARTUP_TIMEOUT", Message: mustBePositive}
-	}
-
-	return nil
 }
 
 func validateProfilingConfig(cfg *Config) error {

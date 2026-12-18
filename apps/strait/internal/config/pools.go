@@ -28,7 +28,7 @@ func validateLockSessions(c *Config) []error {
 	return errs
 }
 
-// validatePoolSizes checks the sizes set for single pools.
+// validatePoolSizes refuses a size for a single pool when there is no split.
 func validatePoolSizes(c *Config) []error {
 	var errs []error
 	for _, size := range []struct {
@@ -43,10 +43,7 @@ func validatePoolSizes(c *Config) []error {
 		{name: "DB_ANALYTICS_MAX_CONNS", conns: c.DBAnalyticsMaxConns},
 		{name: "DB_LOCK_MAX_CONNS", conns: c.DBLockMaxConns},
 	} {
-		switch {
-		case size.conns < 0:
-			errs = append(errs, fmt.Errorf("%s must be >= 0, got %d", size.name, size.conns))
-		case size.conns > 0 && c.DBMaxConns < DBMinConnsForPoolSplit:
+		if size.conns > 0 && c.DBMaxConns < DBMinConnsForPoolSplit {
 			errs = append(errs, fmt.Errorf("%s needs DB_MAX_CONNS of at least %d, got %d",
 				size.name, DBMinConnsForPoolSplit, c.DBMaxConns))
 		}

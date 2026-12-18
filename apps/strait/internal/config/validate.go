@@ -3,8 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,15 +19,14 @@ import (
 )
 
 const (
-	envBlobS3KMSKeyID       = "BLOB_S3_KMS_KEY_ID"
-	envBlobS3Endpoint       = "BLOB_S3_ENDPOINT"
-	envAuditRetentionDays   = "AUDIT_RETENTION_DEFAULT_DAYS"
-	envWorkerDBSyncInterval = "WORKER_DB_SYNC_INTERVAL"
-	schemeHTTP              = "http"
-	schemeHTTPS             = "https"
-	mustBeNonNegative       = "must be >= 0"
-	mustBePositive          = "must be > 0"
-	mustBePort              = "must be between 1 and 65535"
+	envBlobS3KMSKeyID     = "BLOB_S3_KMS_KEY_ID"
+	envBlobS3Endpoint     = "BLOB_S3_ENDPOINT"
+	envAuditRetentionDays = "AUDIT_RETENTION_DEFAULT_DAYS"
+	schemeHTTP            = "http"
+	schemeHTTPS           = "https"
+	mustBeNonNegative     = "must be >= 0"
+	mustBePositive        = "must be > 0"
+	mustBePort            = "must be between 1 and 65535"
 )
 
 // Config invariants.
@@ -34,7 +35,7 @@ const (
 // code handle garbage. A `Validate()` call at the end of Load catches
 // whole classes of misconfiguration at startup instead of at runtime:
 //
-//   - Zero and negative durations where positive is required
+//   - A number or duration of zero or less where it has no meaning
 //   - Cross-field relationships (poll interval < heartbeat interval)
 //   - Counts with impossible bounds
 //
@@ -52,6 +53,7 @@ const maxWorkerCompletionWindow = 5 * time.Millisecond
 func (c Config) Validate() error {
 	return errors.Join(slices.Concat(
 		connectionErrors(&c),
+		numberErrors(&c),
 		durationErrors(&c),
 		timingErrors(&c),
 		capacityErrors(&c),
@@ -175,38 +177,57 @@ func databasePorts(databaseURL string) []string {
 	return ports
 }
 
-// durationErrors checks each duration on its own.
-func durationErrors(c *Config) []error {
-	var errs []error
+// minElsewhere is the min tag of a number that numberErrors leaves to a check of its own.
+const minElsewhere = "none"
 
-	// Positive-required durations.
-	requirePositive := map[string]time.Duration{
-		"HEARTBEAT_INTERVAL":               c.HeartbeatInterval,
-		"REAPER_INTERVAL":                  c.ReaperInterval,
-		"STALE_THRESHOLD":                  c.StaleThreshold,
-		"POLLER_INTERVAL":                  c.PollerInterval,
-		"REQUEST_TIMEOUT":                  c.RequestTimeout,
-		"WORKER_DRAIN_TIMEOUT":             c.WorkerDrainTimeout,
-		"DB_STATEMENT_TIMEOUT":             c.DBStatementTimeout,
-		"DB_MAX_CONN_LIFETIME":             c.DBMaxConnLifetime,
-		"DB_MAX_CONN_IDLE_TIME":            c.DBMaxConnIdleTime,
-		"DB_HEALTH_CHECK_PERIOD":           c.DBHealthCheckPeriod,
-		"DB_IDLE_IN_TRANSACTION_TIMEOUT":   c.DBIdleInTransactionTimeout,
-		"DB_LOCK_TIMEOUT":                  c.DBLockTimeout,
-		"DB_LONG_TXN_ALERT_THRESHOLD":      c.DBLongTxnAlertThreshold,
-		"DB_WATCHDOG_INTERVAL":             c.DBWatchdogInterval,
-		"DB_BACKPRESSURE_SAMPLE_INTERVAL":  c.DBBackpressureSampleInterval,
-		envWorkerDBSyncInterval:            c.WorkerDBSyncInterval,
-		"WORKER_HEARTBEAT_TIMEOUT":         c.WorkerHeartbeatTimeout,
-		"WORKER_DISCONNECT_SWEEP_INTERVAL": c.WorkerDisconnectSweepInterval,
-		"WORKER_DISCONNECT_ACK_TIMEOUT":    c.WorkerDisconnectAckTimeout,
-		"GRPC_PUBSUB_STARTUP_TIMEOUT":      c.GRPCPubsubStartupTimeout,
-	}
-	for name, d := range requirePositive {
-		if d <= 0 {
-			errs = append(errs, fmt.Errorf("%s must be > 0, got %v", name, d))
+// numberErrors refuses each number and duration below the least value it takes: the one of its
+// min tag, or anything above zero without the tag. Many of the readers of these settings replace
+// a value they cannot use by a default of their own, so a bad one that got past the start would
+// run as another value than the operator wrote.
+func numberErrors(c *Config) []error {
+	var errs []error
+	config := reflect.ValueOf(c).Elem()
+	for _, field := range configFields() {
+		value := config.FieldByIndex(field.Index)
+		number, ok := numberOf(value)
+		least, tagged := field.Tag.Lookup("min")
+		if !ok || least == minElsewhere {
+			continue
+		}
+		name := field.Tag.Get("env")
+		if !tagged {
+			if math.IsNaN(number) || number <= 0 {
+				errs = append(errs, fmt.Errorf("%s must be > 0, got %v", name, value))
+			}
+			continue
+		}
+		bound, err := strconv.ParseFloat(least, 64)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("min tag of %s: %w", name, err))
+			continue
+		}
+		if math.IsNaN(number) || number < bound {
+			errs = append(errs, fmt.Errorf("%s must be >= %s, got %v", name, least, value))
 		}
 	}
+	return errs
+}
+
+// numberOf reads a setting that is a number or a duration.
+func numberOf(value reflect.Value) (float64, bool) {
+	switch {
+	case value.CanInt():
+		return float64(value.Int()), true
+	case value.CanFloat():
+		return value.Float(), true
+	default:
+		return 0, false
+	}
+}
+
+// durationErrors checks the durations that have an upper bound.
+func durationErrors(c *Config) []error {
+	var errs []error
 
 	// Sanity upper bounds. Durations that are absurdly large are almost
 	// always a typo (24h1ms vs 24h, etc.).
@@ -262,17 +283,8 @@ func timingErrors(c *Config) []error {
 func capacityErrors(c *Config) []error {
 	var errs []error
 
-	if c.WorkerConcurrency <= 0 {
-		errs = append(errs, fmt.Errorf("WORKER_CONCURRENCY must be > 0, got %d", c.WorkerConcurrency))
-	}
 	if c.CronFireWorkers < 0 || c.CronFireWorkers > MaxCronFireWorkers {
 		errs = append(errs, fmt.Errorf("CRON_FIRE_WORKERS must be between 0 and %d, got %d", MaxCronFireWorkers, c.CronFireWorkers))
-	}
-	if c.WorkerQueueSize < 0 {
-		errs = append(errs, fmt.Errorf("WORKER_QUEUE_SIZE must be >= 0, got %d", c.WorkerQueueSize))
-	}
-	if c.DBMaxConns < 1 {
-		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= 1, got %d", c.DBMaxConns))
 	}
 	errs = append(errs, validatePoolSizes(c)...)
 	errs = append(errs, validateLockSessions(c)...)
@@ -284,9 +296,6 @@ func capacityErrors(c *Config) []error {
 func databaseBackpressureErrors(c *Config) []error {
 	var errs []error
 
-	if c.DBBackpressureAcquireWaitThreshold < 0 {
-		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD must be >= 0, got %v", c.DBBackpressureAcquireWaitThreshold))
-	}
 	if c.DBBackpressureReadOccupancyThreshold <= 0 || c.DBBackpressureReadOccupancyThreshold > 1 {
 		errs = append(errs, fmt.Errorf("DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD must be > 0 and <= 1, got %v", c.DBBackpressureReadOccupancyThreshold))
 	}
@@ -300,24 +309,12 @@ func databaseBackpressureErrors(c *Config) []error {
 	return errs
 }
 
-// enqueueBackpressureErrors checks the per-project enqueue token settings.
+// enqueueBackpressureErrors checks the per-project enqueue token settings against each other.
 func enqueueBackpressureErrors(c *Config) []error {
-	var errs []error
-
-	if c.BackpressureDefaultMaxTokens < 0 {
-		errs = append(errs, fmt.Errorf("BACKPRESSURE_DEFAULT_MAX_TOKENS must be >= 0, got %d", c.BackpressureDefaultMaxTokens))
-	}
-	if c.BackpressureDefaultRefillPerSec < 0 {
-		errs = append(errs, fmt.Errorf("BACKPRESSURE_DEFAULT_REFILL_PER_SEC must be >= 0, got %d", c.BackpressureDefaultRefillPerSec))
-	}
-	if c.BackpressureLocalLeaseSize < 1 {
-		errs = append(errs, fmt.Errorf("BACKPRESSURE_LOCAL_LEASE_SIZE must be >= 1, got %d", c.BackpressureLocalLeaseSize))
-	}
 	if c.BackpressureEnabled && c.BackpressureDefaultMaxTokens == 0 {
-		errs = append(errs, errors.New("BACKPRESSURE_DEFAULT_MAX_TOKENS must be > 0 when BACKPRESSURE_ENABLED=true"))
+		return []error{errors.New("BACKPRESSURE_DEFAULT_MAX_TOKENS must be > 0 when BACKPRESSURE_ENABLED=true")}
 	}
-
-	return errs
+	return nil
 }
 
 // choice is a setting that takes one of a list of values, spelled as the docs spell them.

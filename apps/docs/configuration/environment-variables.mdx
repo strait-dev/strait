@@ -6,6 +6,8 @@ sidebarTitle: "Environment Variables"
 
 This page lists the settings most deployments need. The full runtime has additional tuning flags, but most teams should start here.
 
+The server does not start with a setting it cannot use, and the error names the variable and the values it takes. A number or a duration below zero is refused unless its row gives it a meaning, and so is `0`.
+
 For local development, copy `.env.example` to `.env`, generate the blank
 required secrets, and keep the default Compose URLs. For self-hosted Compose
 deployments, run `./packages/scripts/selfhost-init.sh` to generate
@@ -51,7 +53,7 @@ export STRAIT_ENV="production"
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. With [object storage](#object-storage), the trigger of one job takes a payload of up to 10 MB on top of it. |
 | `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. Migrations connect to `DATABASE_DIRECT_URL`, or to `DATABASE_URL` when it is not set, and refuse a connection pooler port (`6432` or `6543`). Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 19 or newer. |
-| `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. |
+| `MIGRATION_LOCK_TIMEOUT` | `30s` | How long startup waits for the migration advisory lock. `0` waits without a limit. |
 | `DATABASE_ALLOW_INSECURE_LOCAL` | `false` | Allow `sslmode=disable` outside development, only in a `postgres://` URL whose every host is a loopback address, a unix socket, or a name with no dot such as a Compose service. It covers `DATABASE_URL`, `DATABASE_DIRECT_URL`, `DATABASE_PLATFORM_URL`, `DATABASE_PURGE_URL`, and `strait migrate`. Leave it off where a single-label name can resolve to another machine. |
 
 ## Scheduler
@@ -67,7 +69,7 @@ export STRAIT_ENV="production"
 | `LOG_DRAIN_WORKER_INTERVAL` | `1s` | How often a log drain worker looks for finished runs when nothing else prompts it. It looks at once when new runs are ready and when a send of its own ends. |
 | `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS` | - | Private destinations a log drain may reach, as comma-separated host names, IP addresses, or CIDR ranges. Empty refuses every private and loopback drain endpoint. It applies to log drains only; webhooks, job dispatch, and notifications keep refusing them. Link-local, cloud metadata, and unspecified addresses stay refused even when a listed range spans them, and a listed name never reaches loopback unless a loopback address or range (`127.0.0.0/8`, `::1`) is listed too. A bad entry refuses startup, naming the setting. See [Log drains](/concepts/log-drains#reach-a-private-collector). |
 | `DEBOUNCE_POLLER_INTERVAL` | `1s` | Poll interval for debounced delayed work. |
-| `CRON_FIRE_WORKERS` | `3` | How many schedule fire transactions the schedule leader runs at once, 1 to 32. Each worker owns the projects of one shard, so a project is never fired by two workers, and holds one connection of the [timer pool](#connection-pools) while it fires. The runs that pipeline schedules start count toward the same limit. Raise it when many schedules are due in the same minute and the fire lag grows. The workers always leave two connections of the timer pool to step timers and scheduled runs (and take a quarter of the one pool when `DB_MAX_CONNS` is below 16): a larger value is lowered at start and a warning says to what. Raise `DB_MAX_CONNS` or `DB_TIMER_MAX_CONNS` to allow more. The default of 3 is the most the default `DB_MAX_CONNS` of 50 allows. |
+| `CRON_FIRE_WORKERS` | `3` | How many schedule fire transactions the schedule leader runs at once, 1 to 32. Each worker owns the projects of one shard, so a project is never fired by two workers, and holds one connection of the [timer pool](#connection-pools) while it fires. The runs that pipeline schedules start count toward the same limit. Raise it when many schedules are due in the same minute and the fire lag grows. The workers always leave two connections of the timer pool to step timers and scheduled runs (and take a quarter of the one pool when `DB_MAX_CONNS` is below 16): a larger value is lowered at start and a warning says to what. Raise `DB_MAX_CONNS` or `DB_TIMER_MAX_CONNS` to allow more. The default of 3 is the most the default `DB_MAX_CONNS` of 50 allows. `0` fires one at a time, like `1`. |
 | `DEFAULT_REGION` | `iad` | Default region label for new regional metadata. |
 
 ## Worker Settings
@@ -86,13 +88,13 @@ export STRAIT_ENV="production"
 | `EXECUTOR_HTTP_TIMEOUT` | `5m` | Max time for HTTP job execution. |
 | `EXECUTOR_IDLE_CONN_TIMEOUT` | `1m30s` | Idle connection timeout for executor HTTP transports. |
 | `EXECUTION_TRACE_MODE` | `off` | Persist per-run execution trace JSON. Use `off`, `errors`, or `full`. |
-| `MAX_DEQUEUE_BATCH_SIZE` | `50` | Max runs one worker polls from PgQue at once. |
+| `MAX_DEQUEUE_BATCH_SIZE` | `50` | Max runs one worker polls from PgQue at once. `0` sets no limit but the free slots of the worker. |
 | `DEFAULT_JOB_TIMEOUT_SECS` | `300` | Default timeout for jobs without an explicit timeout. |
 | `DEFAULT_JOB_MAX_ATTEMPTS` | `3` | Default retry attempts for jobs without an explicit value. |
 | `DEFAULT_JOB_MAX_CONCURRENCY` | `0` | Default per-job concurrency cap. `0` means no default cap. |
 | `DEFAULT_RUN_TTL_SECS` | `0` | Default run TTL in seconds. `0` keeps runs until retention jobs remove them. |
-| `MAX_RESULT_SIZE` | `1048576` | Max bytes accepted for stored run results. |
-| `MAX_SNOOZE_COUNT` | `50` | Max number of times one run is snoozed for a setup error that may pass. Waiting for an endpoint or for job capacity is not counted. |
+| `MAX_RESULT_SIZE` | `1048576` | Max bytes accepted for stored run results. `0` sets no limit. |
+| `MAX_SNOOZE_COUNT` | `50` | Max number of times one run is snoozed for a setup error that may pass. Waiting for an endpoint or for job capacity is not counted. `0` sets no limit. |
 | `BATCH_FLUSH_INTERVAL` | `1s` | Interval for flushing buffered batch work. |
 | `MEMORY_PRESSURE_THRESHOLD_PCT` | `0` | Optional memory pressure threshold. `0` disables this guard. |
 
@@ -103,18 +105,18 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | Variable | Default | Description |
 |---|---|---|
 | `JOB_CACHE_TTL` | `5m` | Current job definition cache TTL for worker dispatch. Set to `0` to disable. |
-| `VERSION_CACHE_TTL` | `30m` | Immutable job and pipeline definition cache TTL. |
-| `RUN_VERSION_CACHE_TTL` | `10m` | TTL for immutable pipeline run version lookups used by worker execution policy resolution. |
-| `API_KEY_CACHE_TTL` | `60s` | API key auth cache TTL. Revocation and rotation invalidate immediately; cached values exclude secret material. |
+| `VERSION_CACHE_TTL` | `30m` | Immutable job and pipeline definition cache TTL. `0` turns the cache off. |
+| `RUN_VERSION_CACHE_TTL` | `10m` | TTL for immutable pipeline run version lookups used by worker execution policy resolution. `0` turns the cache off. |
+| `API_KEY_CACHE_TTL` | `60s` | API key auth cache TTL. Revocation and rotation invalidate immediately; cached values exclude secret material. `0` turns the cache off. |
 | `ADAPTIVE_TIMEOUT_ENABLED` | `false` | Enables worker adaptive HTTP timeouts from job health percentiles: a job whose p95 times 1.5 is above its timeout gets that instead, and a run without a run timeout gets a run token that lasts as long plus 60 seconds. The percentiles come from a per-job rollup of finished runs and are within 5% of the exact value. |
-| `JOB_HEALTH_CACHE_TTL` | `5m` | How long, at most, a worker keeps a job's health figures for adaptive timeouts. A job dispatched often is reloaded in the background after about half of it. |
+| `JOB_HEALTH_CACHE_TTL` | `5m` | How long, at most, a worker keeps a job's health figures for adaptive timeouts. A job dispatched often is reloaded in the background after about half of it. `0` turns the cache off. |
 | `ENDPOINT_GUARD_CACHE_TTL` | `1s` | TTL for worker-local allowed endpoint circuit and health guard decisions. Set `0` to disable. |
-| `ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint health writes per worker and endpoint. Failures always write immediately. |
-| `ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint circuit writes per worker and endpoint. Failures always write immediately. |
-| `JOB_DEPS_CACHE_TTL` | `5m` | Job dependency list cache TTL. Dependency create and delete invalidate affected entries. |
-| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and pipeline runs. Updates use version compare-and-set so status does not move backward. |
+| `ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint health writes per worker and endpoint. Failures always write immediately. `0` writes every success. |
+| `ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint circuit writes per worker and endpoint. Failures always write immediately. `0` writes every success. |
+| `JOB_DEPS_CACHE_TTL` | `5m` | Job dependency list cache TTL. Dependency create and delete invalidate affected entries. `0` turns the cache off. |
+| `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and pipeline runs. Updates use version compare-and-set so status does not move backward. `0` turns the read model off. |
 | `PERMISSION_CACHE_TTL` | `5m` | RBAC permission cache TTL. |
-| `PROJECT_QUOTA_CACHE_TTL` | `60s` | Project quota cache TTL. |
+| `PROJECT_QUOTA_CACHE_TTL` | `60s` | Project quota cache TTL. `0` keeps the default. |
 
 ## Usage limits
 
@@ -171,8 +173,8 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 |---|---|---|
 | `QUEUE_PGQUE_TICK_INTERVAL` | `50ms` | How often the ready-event log closes a batch while events are arriving. One `engine` or `all` process ticks for the whole deployment, and another one takes over about a second after it dies. A claim forces its own tick, so neither this interval nor a takeover delays the start of a run. |
 | `QUEUE_PGQUE_TICK_IDLE_INTERVAL` | `1s` | The longest the ticker waits between ticks when nothing is arriving. The wait doubles from `QUEUE_PGQUE_TICK_INTERVAL` after each tick that made no tick and returns to it after one that did. A claim forces its own tick, so this bounds only how late an event is found when no claim comes, such as the one a replica makes. It cannot be set below `QUEUE_PGQUE_TICK_INTERVAL`. |
-| `QUEUE_WAKE_POLL_GAP` | `40ms` | The least time between two claim polls that a wake causes. A claim costs the database the same fixed statements for one run as for many, so wakes inside the gap become one poll; a run that arrives among others waits up to this long for its poll, and the first wake after a quiet spell polls at once. |
-| `QUEUE_WAKE_POLL_GAP_MAX` | `40ms` | How wide the gap may grow while polls claim many runs. At the default it equals `QUEUE_WAKE_POLL_GAP`, so the gap does not grow: a wider gap claims a backlog in fewer, larger polls, but a poll can claim no more runs than the pool has free slots, so a gap wider than slots divided by the arrival rate lets the backlog grow without bound. It halves back to `QUEUE_WAKE_POLL_GAP` as polls claim few. |
+| `QUEUE_WAKE_POLL_GAP` | `40ms` | The least time between two claim polls that a wake causes. A claim costs the database the same fixed statements for one run as for many, so wakes inside the gap become one poll; a run that arrives among others waits up to this long for its poll, and the first wake after a quiet spell polls at once. `0` polls on every wake. |
+| `QUEUE_WAKE_POLL_GAP_MAX` | `40ms` | How wide the gap may grow while polls claim many runs. At the default it equals `QUEUE_WAKE_POLL_GAP`, so the gap does not grow: a wider gap claims a backlog in fewer, larger polls, but a poll can claim no more runs than the pool has free slots, so a gap wider than slots divided by the arrival rate lets the backlog grow without bound. It halves back to `QUEUE_WAKE_POLL_GAP` as polls claim few. `0`, like any value up to `QUEUE_WAKE_POLL_GAP`, keeps the gap from growing. |
 | `QUEUE_PGQUE_MAINTENANCE_INTERVAL` | `30s` | PgQue maintenance interval. Strait runs PgQue maintenance from its ticker, on one process, so ready-event tables rotate without operator-managed cron. |
 | `QUEUE_PGQUE_ROTATION_PERIOD` | `5m` | PgQue event-table rotation period for Strait queue routes. Shorter periods reclaim acknowledged ready-event rows sooner. |
 
@@ -182,7 +184,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 |---|---|---|
 | `RATE_LIMIT_REQUESTS` | `100` | Requests allowed per IP per window, for requests with no API key. `0` turns the limit off. |
 | `RATE_LIMIT_WINDOW` | `1m` | Global rate-limit window. |
-| `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. |
+| `TRIGGER_RATE_LIMIT_REQUESTS` | `10` | Trigger requests allowed per window. `0` keeps the limit of `10`, unless `RATE_LIMIT_REQUESTS` is `0` too: then this limit and every per-route limit are off. |
 | `TRIGGER_RATE_LIMIT_WINDOW` | `1m` | Trigger rate-limit window. |
 | `ROUTE_RATE_LIMIT_MULTIPLIER` | `1` | Scales the fixed per-route limits, such as 30 job creations a minute per address. For a test backend that serves a whole suite from one address. The server refuses to start with a value below `1` or above `1000`, and with a value above `1` unless `STRAIT_ENV` is `development`, `dev`, or `test`. |
 | `DEFAULT_API_KEY_RATE_LIMIT` | `0` | Requests per API key window for a key whose project has no configured limit. `0` turns the limit off. |
@@ -191,12 +193,12 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `IDEMPOTENCY_FAIL_OPEN` | `false` | When `false`, idempotent writes return `503` if the idempotency store is unavailable instead of risking duplicate execution. |
 | `IDEMPOTENCY_CLEANUP_TIMEOUT` | `5s` | Cleanup budget for pending idempotency rows after a failed request. |
 | `BACKPRESSURE_ENABLED` | `true` | Enable the per-project enqueue token bucket. Keep enabled unless an upstream limiter enforces equivalent tenant isolation. |
-| `BACKPRESSURE_DEFAULT_MAX_TOKENS` | `1000` | Initial enqueue burst capacity for projects without an explicit project rate-limit row. |
-| `BACKPRESSURE_DEFAULT_REFILL_PER_SEC` | `500` | Steady-state accepted enqueue refill rate per project for projects without an explicit project rate-limit row. |
+| `BACKPRESSURE_DEFAULT_MAX_TOKENS` | `1000` | Initial enqueue burst capacity for projects without an explicit project rate-limit row. `0` is refused while `BACKPRESSURE_ENABLED` is `true`. |
+| `BACKPRESSURE_DEFAULT_REFILL_PER_SEC` | `500` | Steady-state accepted enqueue refill rate per project for projects without an explicit project rate-limit row. `0` never refills a project's burst. |
 | `BACKPRESSURE_LOCAL_LEASE_SIZE` | `32` | DB-backed token lease size reserved per process before serving single-run admissions from memory. A single job trigger takes its token before its request transaction begins, in a statement of its own, so the bucket row is locked for that statement and not until the request commits; the lease fills then. A run enqueued inside a request transaction that took no token in advance fills the lease when that transaction commits, and a rollback never leaves tokens in memory. A token taken for a request that then fails is not given back. Set to `1` for strict per-trigger DB accounting. |
 | `DB_BACKPRESSURE_DISABLED` | `false` | Disable API database admission backpressure. Use only for controlled capacity tests or when an upstream limiter protects Postgres. |
 | `DB_BACKPRESSURE_SAMPLE_INTERVAL` | `100ms` | Interval for sampling Postgres pool acquire-wait pressure. |
-| `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` | `50ms` | Average wait for a connection of a fully opened pool that starts database admission shedding. |
+| `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` | `50ms` | Average wait for a connection of a fully opened pool that starts database admission shedding. `0` keeps `50ms` for API requests, and stops the job executor from slowing its claims on a busy pool. |
 | `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` | `0.90` | Share of [their pool](#connection-pools) that write requests (POST, PUT, PATCH, DELETE) may occupy, rounded up to a whole connection. A write over the share waits in line for `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. |
 | `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` | `0.85` | Share of their pool that read requests (GET, HEAD, OPTIONS) may occupy, rounded up. Lower than the write share so reads are shed first. |
 | `DB_BACKPRESSURE_MAX_WAIT` | `75ms` | Longest a request waits in line for a database slot before it is shed, at most `2s`. Reads of `/v1/analytics` wait up to 2 seconds whatever the value, because a page sends several at once to a small pool. `0` sheds a request that finds the pool full at once, analytics included. The 429 carries a `Retry-After` taken from the queue depth, 1 to 30 seconds. |
@@ -261,7 +263,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `SENTRY_TRACES_SAMPLE_RATE` | `0.1` | Sentry trace sample rate from `0.0` to `1.0`. Tracing is enabled when this is greater than zero, and high-volume stream transactions are dropped by the Sentry sampler before send. |
 | `SENTRY_RELEASE` | - | Release identifier attached to Sentry events. Defaults to the binary version when unset. Use the same value for frontend sourcemap uploads. |
 | `SENTRY_DEBUG` | `false` | Enable Sentry SDK debug logging for troubleshooting. Keep disabled in production unless actively diagnosing ingestion. |
-| `SENTRY_MAX_BREADCRUMBS` | `100` | Maximum breadcrumbs attached to an event. Set negative to disable breadcrumbs. |
+| `SENTRY_MAX_BREADCRUMBS` | `100` | Maximum breadcrumbs attached to an event. Set negative to disable breadcrumbs. `0` keeps the default. |
 | `SENTRY_MAX_SPANS` | `1000` | Maximum spans attached to a Sentry transaction. |
 | `SENTRY_MAX_ERROR_DEPTH` | `100` | Maximum wrapped-error chain depth reported by the Sentry SDK. |
 | `SENTRY_STRICT_TRACE_CONTINUATION` | `false` | Require incoming Sentry baggage org IDs to match before continuing third-party traces. |
@@ -324,7 +326,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS for webhook destinations: webhook test and subscription URLs, notification webhook channels, workflow step `event_notify_url`, and SDK wait `notify_url`. API key rotation webhooks always require HTTPS. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs, and for the URL of a workflow registration. Job dispatch injects decrypted secrets and the run-token JWT, and a workflow call carries its call token, so enable this to reject plaintext HTTP endpoints. A run whose stored endpoint is HTTP fails without a call. |
 | `ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow private endpoint URLs. Not recommended unless the network is trusted. Cloud metadata and link-local addresses (`169.254.0.0/16`, `fe80::/10`) are never reachable, with this on or off; see [Cloud metadata and link-local addresses](/guides/security#cloud-metadata-and-link-local-addresses). With it on, a host name that does not resolve yet is accepted when a URL is saved, and checked on every connection. IPv4 addresses written in any form other than four decimal numbers (for example `2130706433` or `127.1`) are refused either way. |
-| `WEBHOOK_TIMEOUT` | `10s` | HTTP client timeout for webhook setup checks. |
+| `WEBHOOK_TIMEOUT` | `10s` | HTTP client timeout for webhook setup checks. `0` sets no client timeout. |
 | `WEBHOOK_IDLE_CONN_TIMEOUT` | `1m` | Idle connection timeout for webhook transports. |
 | `WEBHOOK_DISPATCH_TIMEOUT` | `15s` | Max time for one webhook delivery attempt. |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `1048576` | Max webhook payload size. |
@@ -334,7 +336,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `WEBHOOK_BATCH_ENABLED` | `false` | Enable batch webhook delivery when supported by the target. |
 | `WEBHOOK_MAX_BATCH_SIZE` | `50` | Max webhook events in one batch. |
 | `WEBHOOK_MAX_IDLE_CONNS` | `100` | Max idle webhook HTTP connections. |
-| `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. Raised to `WEBHOOK_HOST_CONCURRENCY` when lower, so a burst to one endpoint reuses its connections instead of dialing again. |
+| `WEBHOOK_MAX_IDLE_CONNS_PER_HOST` | `50` | Max idle webhook HTTP connections per host. Raised to `WEBHOOK_HOST_CONCURRENCY` when lower, so a burst to one endpoint reuses its connections instead of dialing again. `0` is raised like any lower value. |
 
 ## ClickHouse
 
@@ -367,9 +369,9 @@ job's dedup or rate limit window counts it. Inbound events are kept for `retenti
 | `DATABASE_PURGE_URL` | - | PostgreSQL connection as the `strait_purge` role, which deletes the audit log of a purged project. Unset keeps those logs. Needs the same `sslmode` as `DATABASE_URL`. See [the purge role](/guides/deployment#purge-role). |
 | `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
 | `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
-| `PIPELINE_RETENTION` | `30d` | How long the finished pipeline runs of a project are kept while the project has changed no setting. After that its `retention_runs_days` counts for them too. |
-| `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. |
-| `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. |
+| `PIPELINE_RETENTION` | `30d` | How long the finished pipeline runs of a project are kept while the project has changed no setting. After that its `retention_runs_days` counts for them too. `0` uses `retention_runs_days` from the start. |
+| `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. Empty or `0` keeps them `30` days. |
+| `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. `0` is the same as not set. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |
 | `TERMINAL_ARCHIVE_ENABLED` | `true` | Move consumed enqueue outbox rows to history. When `false`, they are not moved and history is not trimmed. |
@@ -412,7 +414,7 @@ Use these when running connected workers.
 | Variable | Default | Description |
 |---|---|---|
 | `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. An `engine` or `all` process needs at least `3`. |
-| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. |
+| `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. `0` keeps none. |
 | `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests other than triggers and analytics. `0` takes its share of `DB_MAX_CONNS`. |
 | `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, pipeline, and workflow triggers, and event sends. `0` takes its share. |
 | `DB_DISPATCH_MAX_CONNS` | `0` | Size of the pool for claims, heartbeats, and completions. `0` takes its share. |
@@ -429,17 +431,17 @@ Use these when running connected workers.
 | `DB_STATEMENT_TIMEOUT` | `30s` | Default PostgreSQL statement timeout set by Strait sessions. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | `30s` | PostgreSQL idle-in-transaction timeout set by Strait sessions. |
 | `DB_LOCK_TIMEOUT` | `5s` | PostgreSQL lock timeout set by Strait sessions. |
-| `DB_TRANSACTION_TIMEOUT` | `60s` | PostgreSQL transaction timeout set by Strait sessions. |
+| `DB_TRANSACTION_TIMEOUT` | `60s` | PostgreSQL transaction timeout set by Strait sessions. `0` sets no timeout. |
 | `DB_LONG_TXN_ALERT_THRESHOLD` | `60s` | Age threshold for long-transaction warnings. |
 | `DB_WATCHDOG_INTERVAL` | `15s` | Interval for the database watchdog sampler. |
 | `DB_WATCHDOG_ENABLED` | `true` | Enable database guardrail monitoring. |
 | `DB_PGBOUNCER_MODE` | `false` | Connect `DATABASE_URL` through a transaction-mode PgBouncer. For `api` mode only: every other mode refuses it, and refuses a pooler port (`6432` or `6543`) in any database URL. Needs `DATABASE_DIRECT_URL`. See [Database Connections](/guides/deployment#database-connections). The pool sends no timeouts in the startup message and issues no session `SET`, because the pooler drops the first and shares each server connection between clients. Set `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on the database role with `ALTER ROLE ... SET`; startup logs a warning when a pooled connection does not carry the configured values. Without `DB_PGBOUNCER_PREPARED_STATEMENTS`, PostgreSQL parses each statement every time. |
 | `DB_PGBOUNCER_PREPARED_STATEMENTS` | `false` | Keep pgx prepared statement caching on when PgBouncer 1.21 or newer has `max_prepared_statements` configured. Use this with `DB_PGBOUNCER_MODE=true`. |
 | `REDIS_POOL_SIZE` | `30` | Maximum Redis connections per Strait process. One of them is kept for the limits of worker streams. A command that finds no free connection waits for one, for as long as its own deadline at most, and the deadline begins once it has one. |
-| `REDIS_MIN_IDLE_CONNS` | `5` | Minimum warm Redis connections per Strait process. |
+| `REDIS_MIN_IDLE_CONNS` | `5` | Minimum warm Redis connections per Strait process. `0` keeps none. |
 | `REDIS_READ_TIMEOUT` | `3s` | Redis read timeout. Also the deadline of the failed-authentication lockout, cache invalidation, and revocation signals. |
 | `REDIS_WRITE_TIMEOUT` | `3s` | Redis write timeout. |
-| `REDIS_CONN_MAX_LIFETIME` | `30m` | Maximum lifetime for one Redis connection. |
+| `REDIS_CONN_MAX_LIFETIME` | `30m` | Maximum lifetime for one Redis connection. `0` sets no limit. |
 | `REDIS_CALL_TIMEOUT` | `50ms` | Deadline of a Redis command a request can do without: the general rate limit, cache reads and fills (usage counts included), realtime publishes a request waits for, concurrency slots, and the webhook endpoint breaker. |
 | `REDIS_GUARDED_CALL_TIMEOUT` | `500ms` | Deadline of every other Redis command, including the sensitive rate limits, connection limits, and the live updates the event relay sends. |
 | `REDIS_BREAKER_FAILURES` | `5` | Consecutive Redis commands without an answer that open the breaker. |
