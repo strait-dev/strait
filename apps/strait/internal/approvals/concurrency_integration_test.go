@@ -178,7 +178,7 @@ func TestRemovedWhileDeciding(t *testing.T) {
 
 // APPR-097: self approval is turned off after the look at the approval. The write reads the setting again, and a
 // change that comes later waits for the answer.
-func TestSelfApprovalTurnedOffWhileDeciding(t *testing.T) {
+func TestSelfApprovalTurnedOffWhileDeciding_APPR097(t *testing.T) {
 	setup := func(t *testing.T) (*world, *approvals.Approval) {
 		t.Helper()
 		w := newWorld(t)
