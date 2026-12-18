@@ -35,6 +35,8 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
   `HashHiddenField` with `NewHiddenFieldKey` (`ErrHiddenFieldKey`) for low-entropy values;
   `SHA256Hex` and `SHA256HexReader` for plain digests.
 - **Secret**: holds bytes that print as `[redacted]`. `Reveal` copies them out.
+- **Secret formats**: `SecretShapes()` lists the known ones, such as a provider key or a Slack webhook, and
+  `HoldsSecretShape(text)` looks for them. The Record and the export of a bundle remove what matches.
 - **Application-key ciphers**: `Encryptor`, `KeyRotator`, `EncryptField`, `DecryptField`.
 - `ConstantTimeEqual` and `ConstantTimeEqualString`: false when either side is empty.
 
@@ -52,7 +54,7 @@ errors.
 
 ## Edges
 
-Imports only `domain` from this module. `access`, `api`, `workers`, `config`, `dispatch`, `notification`,
+Imports only `domain` from this module. `access`, `api`, `bundle`, `workers`, `config`, `dispatch`, `notification`,
 `projects`, `scheduler`, `store`, `webhook`, `worker` and `cmd/strait` import it.
 
 ## Data

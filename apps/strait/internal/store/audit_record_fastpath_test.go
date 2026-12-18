@@ -25,7 +25,7 @@ func referenceRedact(value any, found map[string]struct{}) (any, bool) {
 	switch v := value.(type) {
 	case string:
 		out := v
-		for _, shape := range recordSecretShapes {
+		for _, shape := range recordShapes {
 			if shape.Pattern.MatchString(out) {
 				found[shape.Name] = struct{}{}
 				out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
@@ -39,7 +39,7 @@ func referenceRedact(value any, found map[string]struct{}) (any, bool) {
 		keyChanged := false
 		for _, key := range keys {
 			out := key
-			for _, shape := range recordSecretShapes {
+			for _, shape := range recordShapes {
 				if shape.Pattern.MatchString(out) {
 					found[shape.Name] = struct{}{}
 					out = shape.Pattern.ReplaceAllString(out, "[redacted:"+shape.Name+"]")
@@ -197,26 +197,27 @@ var secretShapeSamples = map[string]string{
 	"private_key_block":       "-----BEGIN RSA PRIVATE KEY-----",
 	"strait_api_key_raw":      "strait_" + strings.Repeat("a", 40),
 	"endpoint_signing_secret": "esec_" + strings.Repeat("a", 64),
+	"slack_webhook_url":       "https://hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/" + strings.Repeat("i", 24),
 }
 
 // Every string a shape's pattern matches passes that shape's guard, so a guard
 // can only skip what the pattern would have skipped.
 func TestSecretShapeGuardsAdmitWhatEachPatternMatches(t *testing.T) {
 	t.Parallel()
-	require.Len(t, secretShapeSamples, len(recordSecretShapes))
-	for _, shape := range recordSecretShapes {
+	require.Len(t, secretShapeSamples, len(recordShapes))
+	for _, shape := range recordShapes {
 		sample, ok := secretShapeSamples[shape.Name]
 		require.True(t, ok, shape.Name)
-		variants := []string{sample, "prefix " + sample + " suffix", `{"note":"` + sample + `"}`}
-		if shape.foldCase {
-			variants = append(variants, strings.ToUpper(sample), strings.ToLower(sample), "bEaReR "+strings.Repeat("h", 20))
+		variants := []string{
+			sample, "prefix " + sample + " suffix", `{"note":"` + sample + `"}`,
+			strings.ToUpper(sample), strings.ToLower(sample), "bEaReR " + strings.Repeat("h", 20),
 		}
 		for _, text := range variants {
 			if !shape.Pattern.MatchString(text) {
 				continue
 			}
-			assert.True(t, shape.mayMatch(text), "%s guard rejected %q", shape.Name, text)
-			assert.True(t, shape.mayMatchBytes([]byte(text)), "%s byte guard rejected %q", shape.Name, text)
+			assert.True(t, shape.MayMatch(text), "%s guard rejected %q", shape.Name, text)
+			assert.True(t, shape.MayMatchBytes([]byte(text)), "%s byte guard rejected %q", shape.Name, text)
 		}
 		assert.True(t, shape.Pattern.MatchString(sample), "sample of %s must match its pattern", shape.Name)
 	}
@@ -302,28 +303,6 @@ func TestRecordEntryHashMatchesTheCanonicalForm(t *testing.T) {
 	}
 	for i := range entries {
 		assert.Equal(t, referenceRecordHash(&entries[i]), entries[i].hash(), "entry %d", i)
-	}
-}
-
-func TestContainsFoldChecksTheWholeLiteralWindow(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		text  string
-		lower string
-		want  bool
-	}{
-		{"bearer", "bearer ", false},
-		{"bearer x", "bearer ", true},
-		{"aBEARER x", "bearer ", true},
-		{"xxbearer", "bearer ", false},
-		{"xxbearer ", "bearer ", true},
-		{"", "bearer ", false},
-		{"a", "bearer ", false},
-		{"BEARER abcd", "bearer ", true},
-	}
-	for _, tc := range cases {
-		assert.Equal(t, tc.want, containsFold(tc.text, tc.lower), "string %q", tc.text)
-		assert.Equal(t, tc.want, containsFoldBytes([]byte(tc.text), tc.lower), "bytes %q", tc.text)
 	}
 }
 

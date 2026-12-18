@@ -9,13 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
-	"strait/internal/store"
 )
 
 // scanForSecrets is the test-facing helper that surfaces shape hits as
 // labeled strings for easier debug output. It delegates to the production
-// scanner (store.SecretShapes + scanAndRedact) so regressions in either
+// scanner (crypto.SecretShapes + scanAndRedact) so regressions in either
 // the pattern set or the walker surface here.
 func scanForSecrets(value any) []string {
 	var hits []string
@@ -23,7 +23,7 @@ func scanForSecrets(value any) []string {
 	walk = func(v any) {
 		switch x := v.(type) {
 		case string:
-			for _, shape := range store.SecretShapes() {
+			for _, shape := range crypto.SecretShapes() {
 				if shape.Pattern.MatchString(x) {
 					hits = append(hits, shape.Name+"="+truncateForLog(x))
 				}

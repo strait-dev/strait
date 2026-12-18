@@ -317,13 +317,16 @@ func TestBUN014_NoSettingLeaksASecret(t *testing.T) {
 		assert.NotContains(t, text, mark)
 	}
 
-	t.Run("BUN-053 the checksum does not depend on the value of a secret", func(t *testing.T) {
+	t.Run("BUN-053 a change that the diff hides changes the checksum", func(t *testing.T) {
 		t.Parallel()
-		first, err := Checksum(mustDiff(t, b, mustSnapshot(t, in)))
+		first, second := mustDiff(t, b, mustSnapshot(t, in)), mustDiff(t, b, mustSnapshot(t, everySetting("another")))
+		assert.Equal(t, first[0].CurrentDigest, second[0].CurrentDigest)
+		assert.NotEqual(t, mustChecksum(t, first), mustChecksum(t, second))
+		stale, err := Stale(testKey, "project", mustChecksum(t, first), second)
 		require.NoError(t, err)
-		second, err := Checksum(mustDiff(t, b, mustSnapshot(t, everySetting("another"))))
-		require.NoError(t, err)
-		assert.Equal(t, first, second)
+		for _, i := range stale {
+			assert.Contains(t, []string{KindJob, KindPipeline, KindWebhookSubscription}, second[i].ResourceType)
+		}
 	})
 }
 

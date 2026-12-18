@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("version: \"1\"\nresources:\n pipelines:\n    - {slug: 0,steps: []}")

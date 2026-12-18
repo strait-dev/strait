@@ -27,7 +27,9 @@ checksum. It is a library: no route or loop calls it in the server today.
   (`CREATE`, `UPDATE` or `SKIP`), the fields that change and the fields that need a value. A field of a step is
   `steps.<step_ref>.<field>`. `DependencyOrder()` is the order of the kinds; a parent environment and a
   sub-pipeline come before what uses them.
-- `Checksum(entries)`: names a diff, so that an apply can prove it does what a person saw.
+- `Desired[T](entry)`: the resource an apply has to leave in the project, with the stored secrets in place.
+- `Checksum(key, projectID, entries)`: names a diff, so that an apply can prove it does what a person saw.
+  `Stale(key, projectID, checksum, entries)` names the entries that changed since.
 - `NewImportResult(diff, failures)`: tallies an apply, marking failed entries by index.
 - `RedactWebhookURL(raw)` and `RedactedPlaceholder`: what takes the place of a secret.
 
@@ -42,7 +44,7 @@ None. It takes plain slugs and rows, not a store.
 
 ## Edges
 
-Imports `domain`, whose checks `api` uses on the same fields. Imported by nothing in the server yet
+Imports `domain`, whose checks `api` uses on the same fields, and `crypto` for the secret formats. Imported by nothing in the server yet
 (only the depguard model lists it).
 
 ## Data
@@ -62,13 +64,17 @@ None. It reads rows its caller passes and writes nothing.
 
 - An exported bundle, a problem, a diff and a checksum never hold a secret. Add a new sensitive field
   to `secrets.go` in the same change that adds it to a spec. `Snapshot` does hold full URLs, and so does
-  `DiffEntry.CurrentURL`, a `domain.SecretValue`: never store or return them. The payload of a step, tags, run
+  `DiffEntry.CurrentURL`, a `domain.SecretValue`, and what `Desired` returns: never return or log them. The payload of a step, tags, run
   metadata and schemas are written as they are, as the API returns them.
 - The signing secret and the webhook secret of a job never travel. `has_endpoint_signing_secret` and
   `has_webhook_secret` say that the job has one, and `NeedsValue` names it when the project has none. The server
   makes the signing secret of a new job, so that one is not asked for.
 - A new job that calls an endpoint is refused when its `endpoint_url` is redacted: it has no URL to call.
-- The checksum does not see a change to the value of a secret, only to which values are set.
+- The checksum counts what the diff hides, such as the token of a URL, so it is made with a key of the server:
+  a plain hash would let a caller try tokens. No read has the value of a stored variable, so a change of only
+  that value is not seen, and a variable that the bundle gives a value is an `UPDATE` each time.
+- `RedactWebhookURL` hides the user and the password, the query values, a query part without a key, and a part of the
+  path in a format `crypto.SecretShapes` knows. A secret of another format in a path is exported.
 - Never store `RedactedPlaceholder`. A placeholder keeps the stored value; `NeedsValue` lists those
   with no value to keep.
 - A diff never removes. A resource or a variable the bundle does not name is left alone, so an apply

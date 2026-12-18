@@ -3,13 +3,14 @@ package bundle
 import (
 	"net/url"
 	"strings"
+
+	"strait/internal/crypto"
 )
 
-// RedactWebhookURL returns raw with every query value and any userinfo
-// password replaced by RedactedPlaceholder, so a token carried in a webhook
-// URL never reaches a bundle. Query keys, their order, the scheme, host and
-// path are kept. An empty URL stays empty. A URL that does not parse is
-// replaced whole, because it cannot be redacted safely.
+// RedactWebhookURL returns raw without what in it can be a secret: the user name and the password, the value
+// of each query key, a query part that has no key, and a part of the path that has a known secret format.
+// Query keys, their order, the scheme, the host and the rest of the path are kept. An empty URL stays empty.
+// A URL that does not parse is replaced whole, because it cannot be redacted safely.
 func RedactWebhookURL(raw string) string {
 	if raw == "" {
 		return ""
@@ -20,13 +21,42 @@ func RedactWebhookURL(raw string) string {
 	}
 	if u.User != nil {
 		if _, hasPassword := u.User.Password(); hasPassword {
-			u.User = url.UserPassword(u.User.Username(), RedactedPlaceholder)
+			u.User = url.UserPassword(RedactedPlaceholder, RedactedPlaceholder)
+		} else {
+			u.User = url.User(RedactedPlaceholder)
 		}
+	}
+	if redacted := redactPath(u.Host, u.EscapedPath()); redacted != u.EscapedPath() {
+		if u.Path, err = url.PathUnescape(redacted); err != nil {
+			return RedactedPlaceholder
+		}
+		u.RawPath = redacted
 	}
 	u.RawQuery = redactQuery(u.RawQuery)
 	u.Fragment = ""
 	u.RawFragment = ""
 	return u.String()
+}
+
+// redactPath replaces each segment of an escaped path that has a known secret format. A format can also span
+// the host and the path, such as the address of a Slack webhook: its secret is the last segment.
+func redactPath(host, escaped string) string {
+	segments := strings.Split(escaped, "/")
+	last, found := -1, false
+	for i, segment := range segments {
+		if segment == "" {
+			continue
+		}
+		last = i
+		if text, err := url.PathUnescape(segment); err != nil || crypto.HoldsSecretShape(text) {
+			segments[i] = url.PathEscape(RedactedPlaceholder)
+			found = true
+		}
+	}
+	if !found && last >= 0 && crypto.HoldsSecretShape(strings.ToLower(host)+strings.Join(segments, "/")) {
+		segments[last] = url.PathEscape(RedactedPlaceholder)
+	}
+	return strings.Join(segments, "/")
 }
 
 func redactQuery(rawQuery string) string {
@@ -36,8 +66,11 @@ func redactQuery(rawQuery string) string {
 	parts := strings.Split(rawQuery, "&")
 	for i, part := range parts {
 		key, _, hasValue := strings.Cut(part, "=")
-		if hasValue {
+		switch {
+		case hasValue:
 			parts[i] = key + "=" + url.QueryEscape(RedactedPlaceholder)
+		case part != "":
+			parts[i] = url.QueryEscape(RedactedPlaceholder)
 		}
 	}
 	return strings.Join(parts, "&")
@@ -64,23 +97,24 @@ func matchesURL(raw, stored string) bool {
 	if want.Fragment != "" && want.Fragment != have.Fragment {
 		return false
 	}
-	return matchesPassword(want.User, have.User) && matchesQuery(want.RawQuery, have.RawQuery)
+	return matchesUser(want.User, have.User) &&
+		matchesParts(want.EscapedPath(), have.EscapedPath(), "/") &&
+		matchesParts(want.RawQuery, have.RawQuery, "&")
 }
 
-func matchesPassword(want, have *url.Userinfo) bool {
-	password, ok := want.Password()
-	if !ok || password == RedactedPlaceholder {
-		return true
+func matchesUser(want, have *url.Userinfo) bool {
+	if name := want.Username(); name != RedactedPlaceholder && name != have.Username() {
+		return false
 	}
+	password, _ := want.Password()
 	stored, _ := have.Password()
-	return stored == password
+	return password == RedactedPlaceholder || password == stored
 }
 
-// matchesQuery takes two queries whose redacted forms are equal, so they have the same keys in the
-// same order.
-func matchesQuery(want, have string) bool {
-	haveParts := strings.Split(have, "&")
-	for i, part := range strings.Split(want, "&") {
+// matchesParts takes two paths or two queries whose redacted forms are equal, so they have as many parts.
+func matchesParts(want, have, separator string) bool {
+	haveParts := strings.Split(have, separator)
+	for i, part := range strings.Split(want, separator) {
 		if part != haveParts[i] && !holdsRedacted(part) {
 			return false
 		}

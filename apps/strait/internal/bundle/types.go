@@ -226,6 +226,9 @@ type DiffEntry struct {
 	// CurrentURL is the full URL of the stored subscription this entry matched: the active one with
 	// this URL, of which a project has at most one, or else the newest.
 	CurrentURL domain.SecretValue `json:"-"`
+
+	// content is behind a pointer, so that printing an entry does not print it.
+	content *entryContent
 }
 
 // ImportResult summarizes the outcome of an import operation.

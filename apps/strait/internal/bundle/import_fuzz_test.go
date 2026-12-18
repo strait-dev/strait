@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,11 +52,21 @@ func FuzzTOOL112ImportBundle(f *testing.F) {
 		require.NoError(t, err, "wrote a bundle it cannot read:\n%s", written)
 		planAgain, errAgain := Diff(again, current)
 		assert.Equal(t, errPlan, errAgain)
-		assert.Equal(t, plan, planAgain)
-		first, err := Checksum(plan)
+		assert.Equal(t, shownEntries(plan), shownEntries(planAgain))
+		first, err := Checksum(testKey, "project", plan)
 		require.NoError(t, err)
-		second, err := Checksum(planAgain)
+		second, err := Checksum(testKey, "project", planAgain)
 		require.NoError(t, err)
 		assert.Equal(t, first, second)
 	})
+}
+
+// shownEntries leaves out the content of each entry, where a missing list and an empty one differ. The
+// checksum covers it.
+func shownEntries(entries []DiffEntry) []DiffEntry {
+	shown := slices.Clone(entries)
+	for i := range shown {
+		shown[i].content = nil
+	}
+	return shown
 }

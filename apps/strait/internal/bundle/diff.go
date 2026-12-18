@@ -115,37 +115,6 @@ func Diff(b *Bundle, current *Resources) ([]DiffEntry, error) {
 	return d.entries, nil
 }
 
-const checksumDomain = "strait.bundle.diff.v1\n"
-
-// Checksum names what a diff would do and the content it was computed from. It changes when the
-// bundle or one of the resources it names changes, and not when another resource of the project
-// does. Secrets do not take part, because the checksum is shown to the caller.
-func Checksum(entries []DiffEntry) (string, error) {
-	type part struct {
-		Type       string     `json:"type"`
-		Slug       string     `json:"slug"`
-		Action     DiffAction `json:"action"`
-		Current    string     `json:"current"`
-		Desired    string     `json:"desired"`
-		Fields     []string   `json:"fields"`
-		NeedsValue []string   `json:"needs_value"`
-	}
-	parts := make([]part, len(entries))
-	for i := range entries {
-		e := &entries[i]
-		parts[i] = part{
-			Type: e.ResourceType, Slug: e.Slug, Current: e.CurrentDigest, Desired: e.DesiredDigest,
-			Action: e.Action, Fields: e.Fields, NeedsValue: e.NeedsValue,
-		}
-	}
-	encoded, err := json.Marshal(parts)
-	if err != nil {
-		return "", fmt.Errorf("checksum of bundle diff: %w", err)
-	}
-	sum := sha256.Sum256(append([]byte(checksumDomain), encoded...))
-	return hex.EncodeToString(sum[:]), nil
-}
-
 type differ struct {
 	desired, current *Resources
 
@@ -160,6 +129,10 @@ type differ struct {
 // for the digests. A nil current is a CREATE.
 func compare[T any](d *differ, entry DiffEntry, desired, current *T, shown func(T) T) {
 	var err error
+	if entry.content, err = contentOf(desired, current); err != nil {
+		d.fail(err)
+		return
+	}
 	if entry.DesiredDigest, err = digest(shown(*desired)); err != nil {
 		d.fail(err)
 		return
@@ -191,12 +164,19 @@ func (d *differ) fail(err error) {
 }
 
 func digest(value any) (string, error) {
-	encoded, err := json.Marshal(value)
+	sum, err := contentSum(value)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+func contentSum(value any) ([sha256.Size]byte, error) {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return sha256.Sum256(encoded), nil
 }
 
 // changedFields returns the names of the fields that differ, in alphabetical order. It reads the

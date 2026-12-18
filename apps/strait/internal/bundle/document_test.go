@@ -426,9 +426,9 @@ func TestBUN046_ResourcesOutsideTheBundleAreLeftAlone(t *testing.T) {
 	after := mustDiff(t, b, mustSnapshot(t, in))
 
 	assert.Equal(t, before, after)
-	first, err := Checksum(before)
+	first, err := Checksum(testKey, "project", before)
 	require.NoError(t, err)
-	second, err := Checksum(after)
+	second, err := Checksum(testKey, "project", after)
 	require.NoError(t, err)
 	assert.Equal(t, first, second, "a resource the bundle does not name does not make a diff stale")
 }
@@ -438,14 +438,11 @@ func TestBUN053_ChecksumFollowsTheContent(t *testing.T) {
 
 	sum := func(t *testing.T, b *Bundle, in ExportInput) string {
 		t.Helper()
-		got, err := Checksum(mustDiff(t, b, mustSnapshot(t, in)))
-		require.NoError(t, err)
-		return got
+		return mustChecksum(t, mustDiff(t, b, mustSnapshot(t, in)))
 	}
 	b := mustExport(t, fullExport())
 	b.Resources.Jobs[0].TimeoutSecs = 120
 	base := sum(t, b, fullExport())
-	assert.Len(t, base, 64)
 	assert.Equal(t, base, sum(t, b, fullExport()))
 
 	project := fullExport()
