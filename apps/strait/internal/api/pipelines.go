@@ -1035,14 +1035,8 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 
 	req := input.Body
 
-	newName := sourceWf.Name + " (copy)"
-	if req.Name != "" {
-		newName = req.Name
-	}
-	newSlug := sourceWf.Slug + "-copy"
-	if req.Slug != "" {
-		newSlug = req.Slug
-	}
+	newName := cmp.Or(req.Name, sourceWf.Name+" (copy)")
+	newSlug := cmp.Or(req.Slug, sourceWf.Slug+"-copy")
 	if err := requireSlug(newSlug); err != nil {
 		return nil, err
 	}

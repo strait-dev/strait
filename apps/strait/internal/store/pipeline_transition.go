@@ -507,7 +507,8 @@ func (q *Queries) takeStepOutputs(ctx context.Context, steps []StepResolution, a
 	byProject := make(map[string][]ValueTake)
 	for i := range steps {
 		step := &steps[i]
-		if step.OutputRef == nil || !slices.Contains(advances[step.PipelineRunID].Resolved, step.StepRunID) {
+		advance := advances[step.PipelineRunID]
+		if step.OutputRef == nil || advance == nil || !slices.Contains(advance.Resolved, step.StepRunID) {
 			continue
 		}
 		projectID := step.OutputFrom.ProjectID
