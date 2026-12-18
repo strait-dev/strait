@@ -104,6 +104,25 @@ func (q *Queries) UsageCommitted(ctx context.Context, scope ProjectScope, meter 
 	return out, nil
 }
 
+// CountUsageToCheck takes the advisory lock named lockKey and returns what is counted in each window
+// [froms[i], tos[i]) of the project's meter, in one statement. A lock that is not free in time, or a
+// read that fails, is returned as failure and leaves the caller's transaction able to go on; err is
+// for a statement that could not be run at all.
+func (q *Queries) CountUsageToCheck(ctx context.Context, scope ProjectScope, lockKey string, meter domain.UsageMeter,
+	froms, tos []time.Time,
+) (used []int64, failure string, err error) {
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return nil, "", fmt.Errorf("check usage: %w", err)
+	}
+	err = q.db.QueryRow(ctx, `SELECT used, COALESCE(failure, '') FROM usage_check_counts($1, $2, $3, $4::date[], $5::date[])`,
+		lockKey, projectID, string(meter), froms, tos).Scan(&used, &failure)
+	if err != nil {
+		return nil, "", fmt.Errorf("check usage: %w", err)
+	}
+	return used, failure, nil
+}
+
 // ListUsageDaily returns the project's totals per day and meter with day in [from, to),
 // including what leases have not flushed, oldest first.
 func (q *Queries) ListUsageDaily(ctx context.Context, scope ProjectScope, from, to time.Time) ([]domain.UsageDailyAmount, error) {

@@ -346,14 +346,25 @@ func budgetWindow(period domain.CostBudgetPeriod, timezone string, now time.Time
 	local := now.In(location)
 	switch period {
 	case domain.CostPeriodDay:
-		from := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location)
-		to := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, location)
-		return costWindow{From: from, To: to, Key: from.Format(time.DateOnly)}, nil
+		from := startOfDay(local.Year(), local.Month(), local.Day(), location)
+		to := startOfDay(local.Year(), local.Month(), local.Day()+1, location)
+		return costWindow{From: from, To: to, Key: local.Format(time.DateOnly)}, nil
 	case domain.CostPeriodMonth:
-		from := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, location)
-		to := time.Date(local.Year(), local.Month()+1, 1, 0, 0, 0, 0, location)
-		return costWindow{From: from, To: to, Key: from.Format("2006-01")}, nil
+		from := startOfDay(local.Year(), local.Month(), 1, location)
+		to := startOfDay(local.Year(), local.Month()+1, 1, location)
+		return costWindow{From: from, To: to, Key: local.Format("2006-01")}, nil
 	default:
 		return costWindow{}, fmt.Errorf("budget period %q has no window", period)
 	}
+}
+
+// startOfDay returns the first instant of a calendar day. Where the clocks skip midnight, time.Date may
+// answer with an instant of the day before; the day then starts when the clocks change.
+func startOfDay(year int, month time.Month, day int, location *time.Location) time.Time {
+	const noon = 12
+	start := time.Date(year, month, day, 0, 0, 0, 0, location)
+	if start.Hour() > noon {
+		_, start = start.ZoneBounds()
+	}
+	return start
 }

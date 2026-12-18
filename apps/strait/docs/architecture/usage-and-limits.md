@@ -27,10 +27,11 @@ modules.
 
 ## How callers use it
 
-**A run is triggered.** The trigger path opens the transaction that inserts the run, calls
-`usage.AdmitRun` with it, then inserts the run. When a limit refuses, the caller returns the
-`*OverLimitError` and nothing was written. When the insert fails, the transaction rolls back and
-the meter with it. An idempotency-key match skips the call (`RunMeta.Repeat`).
+**A run is triggered.** The queue counts each run it creates (`queue.UsageRunAdmission`, which calls
+`usage.Admit` for the `runs` meter) in the transaction that inserts the run. When a limit refuses,
+the caller returns the `*OverLimitError` and nothing was written. When the insert fails, the
+transaction rolls back and the meter with it. An idempotency-key match, a retry and a step create
+no run, so they count nothing. A pipeline run counts nothing either: the job runs of its steps do.
 
 Every node runs `usage.Service.RunLeases`, so most triggers are counted on a slice of the limit
 that the node leased from Postgres, with one statement and no lock. The last stretch of a limit
@@ -146,7 +147,7 @@ read the meters through the API.
 
 Hard limits fail closed, and so do cost budgets that block or hold. If the usage store cannot
 answer, `Admit` and `AdmitResource` return `*DegradedError` (REST 503 `service_degraded`) and the
-caller writes nothing. `warn` mode lets the call through and reports the breach; `disabled` mode
+caller writes nothing. `warn` mode lets the call through, also when the check fails, and reports a breach; `disabled` mode
 skips the check but still records. For the gateway limits both modes keep refusing past the larger
 of the configured and the built-in value. The mode applies to usage limits, not to cost budgets, which
 each carry their own `on_breach`.

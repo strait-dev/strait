@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
@@ -313,9 +314,9 @@ func (q *Queries) SettleCostCounted(ctx context.Context, scope ProjectScope, cha
 const costSweepBatch = 500
 
 // DeleteStaleCostReservations removes reservations that no longer count, and reports how
-// many. A batch that meets a row another transaction is working on stops there and is left for
-// the next sweep: the sweep never waits, because a wait could invert the lock order of the
-// paths that settle and reserve.
+// many. It never waits for a row another transaction is working on, because a wait could invert
+// the lock order of the paths that settle and reserve: such a row is left for the next sweep, and
+// every other one is deleted.
 func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system SystemScope, grace time.Duration) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteStaleCostReservations")
 	defer span.End()
@@ -324,36 +325,81 @@ func (q *Queries) DeleteStaleCostReservations(ctx context.Context, system System
 		return 0, fmt.Errorf("delete stale cost reservations: %w", err)
 	}
 	var deleted int64
+	after := uuid.Nil.String()
 	for {
-		var tag pgconn.CommandTag
-		// A reservation whose run is out of sight reads as stale, so the sweep
-		// asks for every project itself.
-		err := q.inEveryProject(ctx, func(ctx context.Context, q *Queries) error {
-			var err error
-			// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-			tag, err = q.db.Exec(ctx, `
-			WITH stale AS (
-				SELECT r.run_id FROM cost_reservations r
-				WHERE NOT EXISTS (SELECT 1 FROM runs u WHERE `+fmt.Sprintf(costRunCounts, "$1")+`)
-				FOR UPDATE OF r NOWAIT
-				LIMIT $2
-			)
-			DELETE FROM cost_reservations r USING stale WHERE r.run_id = stale.run_id`,
-				grace.Seconds(), costSweepBatch)
-			return err
-		})
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgLockNotAvailable {
-			return deleted, nil
-		}
+		ids, err := q.listStaleCostReservations(ctx, grace, after)
 		if err != nil {
 			return deleted, fmt.Errorf("delete stale cost reservations: %w", err)
 		}
-		deleted += tag.RowsAffected()
-		if tag.RowsAffected() < costSweepBatch {
+		n, err := q.deleteFreeStaleReservations(ctx, grace, ids)
+		deleted += n
+		if err != nil {
+			return deleted, fmt.Errorf("delete stale cost reservations: %w", err)
+		}
+		if len(ids) < costSweepBatch {
 			return deleted, nil
 		}
+		after = ids[len(ids)-1]
 	}
+}
+
+// staleCostReservation is true for a reservation r that counts for nothing. The argument is the
+// placeholder of the grace in seconds.
+func staleCostReservation(grace string) string {
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+	return `NOT EXISTS (SELECT 1 FROM runs u WHERE ` + fmt.Sprintf(costRunCounts, grace) + `)`
+}
+
+// listStaleCostReservations reads the next batch of runs after the run after whose reservation
+// counts for nothing, in key order and without a lock.
+func (q *Queries) listStaleCostReservations(ctx context.Context, grace time.Duration, after string) (ids []string, err error) {
+	// A reservation whose run is out of sight reads as stale, so the sweep asks for every
+	// project itself.
+	err = q.inEveryProject(ctx, func(ctx context.Context, q *Queries) error {
+		rows, err := q.db.Query(ctx, `
+			SELECT r.run_id::text FROM cost_reservations r
+			WHERE r.run_id > $2::uuid AND `+staleCostReservation("$1")+`
+			ORDER BY r.run_id LIMIT $3`, grace.Seconds(), after, costSweepBatch)
+		if err != nil {
+			return err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	return ids, err
+}
+
+// deleteFreeStaleReservations deletes the reservations of ids that still count for nothing. When
+// another transaction holds one of them it deletes each half on its own, down to the held row.
+func (q *Queries) deleteFreeStaleReservations(ctx context.Context, grace time.Duration, ids []string) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, q *Queries) error {
+		if _, err := q.db.Exec(ctx, `SELECT 1 FROM cost_reservations WHERE run_id = ANY($1::uuid[])
+			ORDER BY run_id FOR UPDATE NOWAIT`, ids); err != nil {
+			return err
+		}
+		// Checked again by a statement that begins under the locks: a claim may have reserved anew.
+		tag, err := q.db.Exec(ctx, `DELETE FROM cost_reservations r WHERE r.run_id = ANY($2::uuid[]) AND `+
+			staleCostReservation("$1"), grace.Seconds(), ids)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != pgLockNotAvailable {
+		return deleted, err
+	}
+	if len(ids) == 1 {
+		return 0, nil
+	}
+	half := len(ids) / 2
+	first, err := q.deleteFreeStaleReservations(ctx, grace, ids[:half])
+	if err != nil {
+		return first, err
+	}
+	second, err := q.deleteFreeStaleReservations(ctx, grace, ids[half:])
+	return first + second, err
 }
 
 // AnnounceCostBreach publishes the breach once for its budget and period key, in the
@@ -411,11 +457,13 @@ type OwedRunCost struct {
 	ProjectID  string
 	RunID      string
 	WorkerMode bool
+	OwedAt     time.Time
 }
 
-// ListOwedRunCosts returns up to limit debts older than grace, oldest first. A debt younger than
-// grace belongs to a process that is still writing it.
-func (q *Queries) ListOwedRunCosts(ctx context.Context, system SystemScope, grace time.Duration, limit int) ([]OwedRunCost, error) {
+// ListOwedRunCosts returns up to limit debts older than grace, oldest first, after the debt after
+// of the page before. The zero debt starts at the oldest. A debt younger than grace belongs to a
+// process that is still writing it.
+func (q *Queries) ListOwedRunCosts(ctx context.Context, system SystemScope, grace time.Duration, after OwedRunCost, limit int) ([]OwedRunCost, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOwedRunCosts")
 	defer span.End()
 
@@ -423,16 +471,17 @@ func (q *Queries) ListOwedRunCosts(ctx context.Context, system SystemScope, grac
 		return nil, fmt.Errorf("list owed run costs: %w", err)
 	}
 	rows, err := q.db.Query(ctx, `
-		SELECT project_id::text, run_id::text, worker_mode FROM run_cost_owed
+		SELECT project_id::text, run_id::text, worker_mode, owed_at FROM run_cost_owed
 		WHERE owed_at < now() - $1::interval
+		  AND (owed_at, run_id) > ($2, COALESCE(NULLIF($3, ''), '00000000-0000-0000-0000-000000000000')::uuid)
 		ORDER BY owed_at, run_id
-		LIMIT $2`, grace, limit)
+		LIMIT $4`, grace, after.OwedAt, after.RunID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list owed run costs: %w", err)
 	}
 	owed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OwedRunCost, error) {
 		var o OwedRunCost
-		err := row.Scan(&o.ProjectID, &o.RunID, &o.WorkerMode)
+		err := row.Scan(&o.ProjectID, &o.RunID, &o.WorkerMode, &o.OwedAt)
 		return o, err
 	})
 	if err != nil {

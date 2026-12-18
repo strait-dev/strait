@@ -154,25 +154,68 @@ func TestCostRowsHeldByAnotherTransaction(t *testing.T) {
 		assert.EqualValues(t, 2, deleted)
 	})
 
-	t.Run("USE-056 the sweep stops at a held reservation and finishes at the next one", func(t *testing.T) {
-		a, _, _ := stale(t)
+	t.Run("USE-209 the sweep leaves a held reservation and deletes the others", func(t *testing.T) {
+		held, free, _ := stale(t)
 		holder, err := testDB.Pool.Begin(ctx)
 		require.NoError(t, err)
 		defer func() { _ = holder.Rollback(ctx) }()
-		_, err = holder.Exec(ctx, `SELECT 1 FROM cost_reservations WHERE run_id = $1 FOR UPDATE`, a.ID)
+		_, err = holder.Exec(ctx, `SELECT 1 FROM cost_reservations WHERE run_id = $1 FOR UPDATE`, held.ID)
 		require.NoError(t, err)
 
 		waitFor, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		_, err = st.DeleteStaleCostReservations(waitFor, system, time.Minute)
+		deleted, err := st.DeleteStaleCostReservations(waitFor, system, time.Minute)
 		require.NoError(t, err, "a held reservation made the sweep wait or fail")
-		assert.Positive(t, reservations(t), "the batch with the held row is left")
+		assert.EqualValues(t, 1, deleted)
+		var left string
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT run_id::text FROM cost_reservations`).Scan(&left))
+		assert.Equal(t, held.ID, left, "the reservation of run %s is free", free.ID)
 
 		require.NoError(t, holder.Rollback(ctx))
-		deleted, err := st.DeleteStaleCostReservations(ctx, system, time.Minute)
+		deleted, err = st.DeleteStaleCostReservations(ctx, system, time.Minute)
 		require.NoError(t, err)
-		assert.EqualValues(t, 2, deleted)
+		assert.EqualValues(t, 1, deleted)
 		assert.Zero(t, reservations(t))
+	})
+
+	t.Run("USE-209 the sweep goes through every batch past held rows and keeps a reservation that counts", func(t *testing.T) {
+		run, _, _ := stale(t)
+		// More than two batches of the sweep.
+		require.NoError(t, execSQL(ctx, `
+			WITH more AS (
+				INSERT INTO runs (id, project_id, kind, definition_id, version_id, state, attempt, max_attempts, queue_name,
+					dispatch_mode, payload, triggered_by)
+				SELECT gen_random_uuid(), project_id, kind, definition_id, version_id, state, attempt, max_attempts, queue_name,
+					dispatch_mode, payload, triggered_by FROM runs, generate_series(1, 1100) WHERE id = $1
+				RETURNING id, project_id, definition_id, ready_generation
+			)
+			INSERT INTO cost_reservations (run_id, project_id, job_id, claim_generation, amount_microusd)
+			SELECT id, project_id, definition_id, ready_generation + 5, 1 FROM more`, run.ID))
+		holder, err := testDB.Pool.Begin(ctx)
+		require.NoError(t, err)
+		defer func() { _ = holder.Rollback(ctx) }()
+		_, err = holder.Exec(ctx, `SELECT 1 FROM cost_reservations WHERE run_id IN (
+			SELECT run_id FROM (SELECT run_id, row_number() OVER (ORDER BY run_id) AS n FROM cost_reservations) r
+			WHERE n IN (1, 2, 700)) FOR UPDATE`)
+		require.NoError(t, err)
+		var counts string
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `
+			UPDATE cost_reservations r SET claim_generation = u.ready_generation FROM runs u
+			WHERE u.id = r.run_id AND r.run_id = (SELECT run_id FROM cost_reservations ORDER BY run_id OFFSET 10 LIMIT 1)
+			RETURNING r.run_id::text`).Scan(&counts))
+
+		deleted, err := st.DeleteStaleCostReservations(ctx, system, time.Minute)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 1102-4, deleted)
+		assert.Equal(t, 4, reservations(t), "the three held ones and the one that counts")
+		require.NoError(t, holder.Rollback(ctx))
+		deleted, err = st.DeleteStaleCostReservations(ctx, system, time.Minute)
+		require.NoError(t, err)
+		assert.EqualValues(t, 3, deleted)
+		var left string
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT run_id::text FROM cost_reservations`).Scan(&left))
+		assert.Equal(t, counts, left)
 	})
 
 	t.Run("USE-036 reaping takes back an expired lease and folds what it counted", func(t *testing.T) {

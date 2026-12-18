@@ -279,6 +279,7 @@ func (f *fakeBudgetData) OpenCostHold(_ context.Context, scope store.ProjectScop
 	if before, ok := f.holds[hold.RunID]; ok {
 		hold.ApprovedBudgetIDs = before.ApprovedBudgetIDs
 	}
+	hold.HeldGeneration = f.runs[hold.RunID].generation
 	f.holds[hold.RunID] = &fakeBudgetHold{CostHold: hold, open: true}
 	return nil
 }

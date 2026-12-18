@@ -120,6 +120,10 @@ func (r *RunCostRecorder) RecordRunCost(ctx context.Context, projectID, runID st
 //
 // The Redis claim of the run is not asked: the process that took it may be the dead one, and
 // the ledger key is what keeps the cost from being written twice.
+//
+// Each debt is tried once. One that cannot be written keeps its row for the next sweep and does
+// not keep the debts after it waiting; the error counts the debts that failed and names the first
+// ones.
 func (r *RunCostRecorder) SweepOwed(ctx context.Context) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "usage.SweepOwedRunCosts")
 	defer span.End()
@@ -131,38 +135,50 @@ func (r *RunCostRecorder) SweepOwed(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	system := store.NewSystemScope("run-cost-sweep")
-	swept := 0
+	once := *r
+	once.maxRecordAttempts = 1
+	var (
+		swept, failed int
+		after         store.OwedRunCost
+		errs          []error
+	)
 	for ctx.Err() == nil {
-		debts, err := owed.ListOwedRunCosts(ctx, system, owedCostGrace, owedCostBatch)
+		debts, err := owed.ListOwedRunCosts(ctx, system, owedCostGrace, after, owedCostBatch)
 		if err != nil {
-			span.RecordError(err)
-			return swept, fmt.Errorf("sweeping owed run costs: %w", err)
+			errs = append(errs, err)
+			break
 		}
-		var errs []error
-		recorded := 0
-		for _, debt := range debts {
-			if err := r.recordRunCost(ctx, debt.ProjectID, debt.RunID, debt.WorkerMode, false); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			recorded++
-		}
-		swept += recorded
-		if err := errors.Join(errs...); err != nil {
-			span.RecordError(err)
-			return swept, fmt.Errorf("sweeping owed run costs: %w", err)
-		}
+		failures := once.recordDebts(ctx, debts)
+		swept += len(debts) - len(failures)
+		errs = append(errs, failures[:min(len(failures), max(owedCostErrors-failed, 0))]...)
+		failed += len(failures)
 		if len(debts) < owedCostBatch {
 			break
 		}
+		after = debts[len(debts)-1]
 	}
 	span.SetAttributes(attribute.Int("recorded", swept))
+	if err := errors.Join(errs...); err != nil {
+		span.RecordError(err)
+		return swept, fmt.Errorf("sweeping owed run costs, %d not recorded: %w", failed, err)
+	}
 	return swept, nil
+}
+
+// recordDebts records each debt and returns the errors of those it could not write.
+func (r *RunCostRecorder) recordDebts(ctx context.Context, debts []store.OwedRunCost) []error {
+	var failures []error
+	for _, debt := range debts {
+		if err := r.recordRunCost(ctx, debt.ProjectID, debt.RunID, debt.WorkerMode, false); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return failures
 }
 
 // owedCostStore lists the finished runs whose cost no process has recorded.
 type owedCostStore interface {
-	ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, limit int) ([]store.OwedRunCost, error)
+	ListOwedRunCosts(ctx context.Context, system store.SystemScope, grace time.Duration, after store.OwedRunCost, limit int) ([]store.OwedRunCost, error)
 }
 
 const (
@@ -170,6 +186,8 @@ const (
 	// its retries, which take about a second.
 	owedCostGrace = 30 * time.Second
 	owedCostBatch = 200
+	// owedCostErrors bounds the failed debts that the error of one sweep names.
+	owedCostErrors = 5
 )
 
 func (r *RunCostRecorder) recordRunCost(ctx context.Context, projectID, runID string, workerMode, viaRedis bool) error {

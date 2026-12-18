@@ -212,6 +212,15 @@ type CostHold struct {
 	// was read.
 	RunState      RunStateName `json:"run_state,omitempty"`
 	RunGeneration int64        `json:"-"`
+	// HeldGeneration is the claim generation the hold left the run at, or 0 when the hold
+	// does not say.
+	HeldGeneration int64 `json:"-"`
+}
+
+// Holds reports whether the run is still paused by this hold. A run that moved on since,
+// also one that a person resumed and paused again, is not the budget's to release.
+func (h CostHold) Holds() bool {
+	return h.RunState == RunStatePaused && (h.HeldGeneration == 0 || h.HeldGeneration == h.RunGeneration)
 }
 
 // CostBreach announces that a budget was breached. PeriodKey names the period and

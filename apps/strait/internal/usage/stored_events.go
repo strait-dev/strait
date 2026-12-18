@@ -53,7 +53,12 @@ func (s *Service) AdmitStoredEvents(ctx context.Context, tx DBTX, projectID stri
 	if !limited {
 		return nil
 	}
-	stored, err := CountResource(ctx, s.txOrDB(tx), projectID, LimitStoredEvents)
+	var stored int64
+	err := s.keepCallerTx(ctx, tx, tx != nil, func() error {
+		var err error
+		stored, err = CountResource(ctx, s.txOrDB(tx), projectID, LimitStoredEvents)
+		return err
+	})
 	if err != nil {
 		return s.checkFailed("count "+string(LimitStoredEvents), err)
 	}

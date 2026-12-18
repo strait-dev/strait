@@ -11,7 +11,8 @@ seeding of the counter row from the ledger, held runs, and the two ways a hold i
 Concurrent runs against one budget pass it by less than the price of one run. A run's cost is
 counted once (as a reservation or as spend, never both), and the counter row always says what the
 ledger and the reservation rows say. Every hold is released at most once. A run whose budget check
-fails is not called, and a run is held only when the counted use has reached the limit.
+fails is not called, and a run is held only when the counted use has reached the limit. A pause that a
+person made is ended by a person, not by a budget that has room (`PersonPauseKept`).
 
 Two things can take spend further, and `NoOverspend` names them: a person approving a held run,
 and a claim holder that lost its run (it stalled and the reaper requeued the run) and still
@@ -44,10 +45,11 @@ organization, or the project when it has none) and the run's lock before it touc
 | `SeedRead`, `SeedWrite` | `store.Queries.SeedCostBudgetCounters`: the seed lock exclusive, then the ledger and reservation sums, then the row. Migration `000023` fills the rows of existing budgets the same way. |
 | `Invalidate` | a new day or month, or a timezone change: the row no longer covers the current window and is seeded again. |
 | `SweepList` | `store.Queries.ListOpenCostHolds`. |
-| `SweepRelease` | `usage.Budgets.ReleaseHeld`: per run, one transaction that closes the open hold (`store.Queries.CloseCostHold`), moves the run to `queued` and reserves for its next claim only if there is room. |
+| `SweepRelease` | `usage.Budgets.ReleaseHeld`: per run, one transaction that closes the open hold (`store.Queries.CloseCostHold`), moves the run to `queued` and reserves for its next claim only if there is room. A hold that is over (`domain.CostHold.Holds`) is closed and its run is left as it is. |
 | `Approve` | `usage.Budgets.Approve`: the same, reserving whatever the room. |
 | `Raise` | a budget change. |
-| `Resume` | `POST /v1/runs/{runID}/resume`: the next claim is checked again. |
+| `Resume` | `POST /v1/runs/{runID}/resume`: the next claim is checked again. The hold stays open, also when that claim is admitted, until a sweep closes it. |
+| `Pause` | `POST /v1/runs/{runID}/pause` on a running job run. It writes no hold. |
 
 ## Workflow runs
 
@@ -82,6 +84,7 @@ nothing: its reservation stops counting and expires (`WfCallLate`). A per-run bu
 | `BudgetsBrokenSeed.cfg` (`SeedLock`) | a cost written while the row is seeded is lost from it | `CountedOnce` |
 | `BudgetsBrokenFinishing.cfg` (`CountFinishing`) | a run that ended frees its room before its cost lands | `NoOverspend` |
 | `BudgetsBrokenRelease.cfg` (`ReleaseCas`) | a hold is released twice | `ReleasedOnce` |
+| `BudgetsBrokenPersonPause.cfg` (`HoldNamesClaim`) | the open hold of a resumed run takes a later pause by a person for its own, and a sweep queues the run | `PersonPauseKept` |
 | `BudgetsBrokenFailOpen.cfg` (`FailClosed`) | a run whose check failed is called with nothing reserved | `NoOverspend` |
 
 ## Bounds and assumptions
@@ -89,7 +92,8 @@ nothing: its reservation stops counting and expires (`WfCallLate`). A per-run bu
 `Budgets.cfg`: 3 runs of price 2 against a budget of 3, 2 releasing processes, 1 crashed or
 stalled holder, 1 cancel, 1 approval, 1 raise, 1 ordinary resume, 1 reseed, no failed check.
 `BudgetsFailedCheck.cfg` adds 1 failed check, with 1 releasing process, no ordinary resume and no
-reseed.
+reseed. `BudgetsPersonPause.cfg` adds 1 pause by a person, with 2 runs and 1 releasing process. The hold's pause does
+not change the claim generation in the model, where the code raises it: the model tells fewer pauses apart.
 
 - A finished run's reservation counts for a grace period (`usage.BudgetCostGrace`). The model
   assumes a cost write that is coming lands inside it.

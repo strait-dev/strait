@@ -16,7 +16,7 @@ var ErrCostHoldNotFound = errors.New("cost hold not found")
 
 const costHoldColumns = `h.run_id::text, h.project_id::text, COALESCE(h.job_id::text, ''), COALESCE(h.workflow_id::text, ''),
 	h.budget_ids::text[], h.reason, h.held_at,
-	h.approved_budget_ids::text[], COALESCE(u.state, ''), COALESCE(u.ready_generation, 0)`
+	h.approved_budget_ids::text[], COALESCE(u.state, ''), COALESCE(u.ready_generation, 0), COALESCE(h.run_generation, 0)`
 
 // run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 const costHoldFrom = ` FROM cost_holds h LEFT JOIN runs u ON u.id = h.run_id `
@@ -24,7 +24,7 @@ const costHoldFrom = ` FROM cost_holds h LEFT JOIN runs u ON u.id = h.run_id `
 func scanCostHold(row pgx.Row) (domain.CostHold, error) {
 	var h domain.CostHold
 	err := row.Scan(&h.RunID, &h.ProjectID, &h.JobID, &h.WorkflowID, &h.BudgetIDs, &h.Reason, &h.HeldAt, &h.ApprovedBudgetIDs,
-		&h.RunState, &h.RunGeneration)
+		&h.RunState, &h.RunGeneration, &h.HeldGeneration)
 	return h, err
 }
 
@@ -46,8 +46,9 @@ func (q *Queries) listCostHolds(ctx context.Context, tail string, args ...any) (
 	return out, rows.Err()
 }
 
-// OpenCostHold records that budgets paused the run. A run held again keeps the approvals
-// it was given before.
+// OpenCostHold records that budgets paused the run, in the transaction that paused it, so
+// that the hold carries the claim generation of that pause. A run held again keeps the
+// approvals it was given before.
 func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold domain.CostHold) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.OpenCostHold")
 	defer span.End()
@@ -58,12 +59,13 @@ func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold dom
 	}
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	_, err = q.db.Exec(ctx, `
-		INSERT INTO cost_holds AS h (run_id, project_id, environment_id, job_id, workflow_id, budget_ids, reason)
+		INSERT INTO cost_holds AS h (run_id, project_id, environment_id, job_id, workflow_id, budget_ids, reason, run_generation)
 		VALUES ($2, $1, (SELECT u.environment_id FROM runs u WHERE u.id = $2 AND u.project_id = $1),
-		        NULLIF($3, '')::uuid, NULLIF($6, '')::uuid, $4::text[]::uuid[], $5)
+		        NULLIF($3, '')::uuid, NULLIF($6, '')::uuid, $4::text[]::uuid[], $5,
+		        (SELECT u.ready_generation FROM runs u WHERE u.id = $2 AND u.project_id = $1))
 		ON CONFLICT (run_id) DO UPDATE
 		SET budget_ids = EXCLUDED.budget_ids, reason = EXCLUDED.reason, held_at = now(),
-		    released_at = NULL, released_by = NULL
+		    released_at = NULL, released_by = NULL, run_generation = EXCLUDED.run_generation
 		WHERE h.project_id = EXCLUDED.project_id`,
 		projectID, hold.RunID, hold.JobID, hold.BudgetIDs, hold.Reason, hold.WorkflowID)
 	if err != nil {

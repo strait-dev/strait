@@ -89,7 +89,7 @@ func TestRecordIntegration(t *testing.T) {
 		svc := newService(t, "", nil)
 		runErr := errors.New("run insert failed")
 		err := inTx(t, func(tx pgx.Tx) error {
-			if _, err := svc.AdmitRun(ctx, tx, usage.RunMeta{ProjectID: project, Kind: usage.RunKindJob, Attempt: 1}); err != nil {
+			if _, err := svc.Admit(ctx, tx, project, usage.MeterRuns, 1); err != nil {
 				return err
 			}
 			return runErr // the run row failed to commit
@@ -117,20 +117,6 @@ func TestRecordIntegration(t *testing.T) {
 		require.Error(t, err)
 		assert.EqualValues(t, 0, usedTotal(t, testDB.Pool, project, usage.MeterRuns))
 		assert.EqualValues(t, 0, usedTotal(t, testDB.Pool, project, usage.MeterComputeCost))
-	})
-
-	t.Run("USE-006 an idempotent repeat in a second transaction adds nothing", func(t *testing.T) {
-		project := newProject()
-		svc := newService(t, "", nil)
-		require.NoError(t, inTx(t, func(tx pgx.Tx) error {
-			_, err := svc.AdmitRun(ctx, tx, usage.RunMeta{ProjectID: project, Kind: usage.RunKindJob, Attempt: 1})
-			return err
-		}))
-		require.NoError(t, inTx(t, func(tx pgx.Tx) error {
-			_, err := svc.AdmitRun(ctx, tx, usage.RunMeta{ProjectID: project, Kind: usage.RunKindJob, Attempt: 1, Repeat: true})
-			return err
-		}))
-		assert.EqualValues(t, 1, usedTotal(t, testDB.Pool, project, usage.MeterRuns))
 	})
 
 	t.Run("USE-016 records across midnight and a month end keep one row per day and meter", func(t *testing.T) {
@@ -201,7 +187,7 @@ func TestCheckIntegration(t *testing.T) {
 			for range 2 {
 				wg.Go(func() {
 					err := inTx(t, func(tx pgx.Tx) error {
-						_, err := svc.AdmitRun(ctx, tx, usage.RunMeta{ProjectID: project, Kind: usage.RunKindJob, Attempt: 1})
+						_, err := svc.Admit(ctx, tx, project, usage.MeterRuns, 1)
 						return err
 					})
 					switch {
@@ -228,7 +214,7 @@ func TestCheckIntegration(t *testing.T) {
 		for range 60 {
 			wg.Go(func() {
 				_ = inTx(t, func(tx pgx.Tx) error {
-					_, err := svc.AdmitRun(ctx, tx, usage.RunMeta{ProjectID: project, Kind: usage.RunKindJob, Attempt: 1})
+					_, err := svc.Admit(ctx, tx, project, usage.MeterRuns, 1)
 					return err
 				})
 			})

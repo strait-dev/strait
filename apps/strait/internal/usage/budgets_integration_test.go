@@ -170,6 +170,29 @@ func TestBudgetsPostgres(t *testing.T) {
 		require.ErrorIs(t, budgets.Approve(ctx, f.scope, claim.RunID, usage.BudgetApprover{ID: "late", Project: true}), store.ErrCostHoldNotFound)
 	})
 
+	t.Run("USE-210 sweeps at once keep a held run paused while its budget has no room", func(t *testing.T) {
+		f := newBudgetFixture(t)
+		f.projectBudget(t, domain.CostPeriodDay, 0, domain.CostBudgetHold)
+		budgets := newPGBudgets()
+		claim := f.claim(t)
+		require.ErrorIs(t, budgets.Admit(ctx, claim), usage.ErrBudgetHeld)
+
+		wg := tasks.New(t)
+		for range 4 {
+			wg.Go(func() {
+				_, err := budgets.ReleaseHeld(ctx)
+				assert.NoError(t, err)
+			})
+		}
+		wg.Wait()
+
+		assert.Equal(t, "paused", runState(t, claim.RunID))
+		holds, err := store.New(testDB.Pool).ListCostHolds(ctx, f.scope, 10)
+		require.NoError(t, err)
+		require.Len(t, holds, 1, "the hold a person can approve stays open")
+		assert.Equal(t, claim.RunID, holds[0].RunID)
+	})
+
 	t.Run("USE-061 a run budget ends the run non_retryable and keeps its cost", func(t *testing.T) {
 		f := newBudgetFixture(t)
 		_, err := store.New(testDB.Pool).UpsertCostBudget(ctx, f.scope, domain.CostBudget{

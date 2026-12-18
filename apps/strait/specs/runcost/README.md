@@ -25,7 +25,9 @@ broken configuration fails:
 - `RunCostBrokenSettledNoLedgerKey`: the same, when the result already wrote the row: the recorder
   that runs anyway writes a second one.
 
-Bounds: one run, at most two ledger rows counted. Left out: the 30 second grace (the sweep may act at
+Bounds: one run, at most two ledger rows counted. The model assumes that a sweep reaches the run: `SweepOwed`
+reads the debts in pages and goes past one that cannot be written, so other runs do not keep it waiting
+(`TestSweepOwedGoesPastFailedDebts_USE208`). Left out: the 30 second grace (the sweep may act at
 any time in the model, which is stronger), the usage meter and budget counters written with the ledger
 row in the same transaction, and the retry loop of the writer.
 

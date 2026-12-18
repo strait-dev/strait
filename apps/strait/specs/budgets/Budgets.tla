@@ -30,6 +30,8 @@ CONSTANTS
   WorkflowRuns,     \* the runs of Runs that are workflow runs: each claim is one call
   MaxCalls,         \* calls a workflow run makes before it ends
   WorkflowAdmits,   \* a call of a workflow run takes usage.Budgets.Admit at its claim, as a job run does
+  MaxPauses,        \* times a person pauses a run
+  HoldNamesClaim,   \* a hold is over once the run has left the claim generation it was held at
   CallSettles,      \* the end of a call charges it and deletes its reservation in one transaction
   HoldKeepsRow      \* a workflow run held at its claim gets its open cost_holds row, as a job run does
 
@@ -46,8 +48,11 @@ VARIABLES
   seedPc, seedSpent, seedReserved,
   limit,
   hold,             \* cost_holds: none, open, closed
+  holdGen,          \* the claim generation the run was held at
   held, released,   \* times a run was held, and released from a hold
   approved,         \* a person approved the run past the hold budget
+  byPerson,         \* a person paused the run, and nobody resumed it
+  overruled,        \* a sweep queued a run that a person had paused
   falseHold,        \* a run was held although the budget had room
   pc, seen,         \* the claim holder of each run
   stray,            \* a claim that lost its run and may still record its cost
@@ -59,7 +64,8 @@ resvVars == <<resv, resvAmt>>
 ledgerVars == <<charged, spend, approvedCharged, strayCharged, wfCharged, calls>>
 rowVars == <<cSpent, cReserved, seeded>>
 seedVars == <<seedPc, seedSpent, seedReserved>>
-holdVars == <<hold, held, released, approved, falseHold>>
+personVars == <<byPerson, overruled>>
+holdVars == <<hold, holdGen, held, released, approved, falseHold, personVars>>
 claimVars == <<pc, seen, stray>>
 sweepVars == <<spc, target>>
 
@@ -75,6 +81,11 @@ Counted(r) ==
 
 (* The sum of the reservation rows of a set of runs. *)
 Rows(S) == Price * Cardinality({r \in S : resv[r] # 0 /\ resvAmt[r] > 0})
+
+(* domain.CostHold.Holds: the open hold is the one that paused the run. *)
+Held(r) ==
+  /\ hold[r] = "open" /\ state[r] = "paused"
+  /\ HoldNamesClaim => holdGen[r] = gen[r]
 
 Own(r) == IF resv[r] # 0 THEN resvAmt[r] ELSE 0
 
@@ -111,6 +122,9 @@ Init ==
   /\ seedReserved = 0
   /\ limit = StartLimit
   /\ hold = [r \in Runs |-> "none"]
+  /\ holdGen = [r \in Runs |-> 0]
+  /\ byPerson = [r \in Runs |-> FALSE]
+  /\ overruled = FALSE
   /\ held = [r \in Runs |-> 0]
   /\ released = [r \in Runs |-> 0]
   /\ approved = [r \in Runs |-> FALSE]
@@ -121,7 +135,7 @@ Init ==
   /\ spc = [s \in Sweepers |-> "idle"]
   /\ target = [s \in Sweepers |-> NoOne]
   /\ n = [lost |-> 0, cancels |-> 0, approvals |-> 0, raises |-> 0,
-          resumes |-> 0, fails |-> 0, reseeds |-> 0]
+          resumes |-> 0, fails |-> 0, reseeds |-> 0, pauses |-> 0]
 
 -----------------------------------------------------------------------------
 (* Writes to the reservation rows and what they do to the counter. *)
@@ -176,11 +190,12 @@ AdmitDecide(r) ==
      IN
        IF state[r] # "running"
          THEN /\ pc' = [pc EXCEPT ![r] = "idle"]
-              /\ UNCHANGED <<state, resvVars, cReserved, hold, held, falseHold>>
+              /\ UNCHANGED <<state, resvVars, cReserved, hold, holdGen, held, falseHold>>
          ELSE IF fresh >= limit /\ ~approved[r]
                 THEN /\ state' = [state EXCEPT ![r] = "paused"]
                      /\ hold' = [hold EXCEPT ![r] =
                                     IF r \in WorkflowRuns /\ ~HoldKeepsRow THEN @ ELSE "open"]
+                     /\ holdGen' = [holdGen EXCEPT ![r] = gen[r]]
                      /\ held' = [held EXCEPT ![r] = IF hold[r] = "open" THEN @ ELSE @ + 1]
                      /\ DropRows(stale \cup {r})
                      /\ cReserved' = cReserved - Off(stale \cup {r})
@@ -188,11 +203,10 @@ AdmitDecide(r) ==
                           spend + Rows({x \in Runs \ {r} : Counted(x)}) < limit)
                      /\ pc' = [pc EXCEPT ![r] = "idle"]
                 ELSE /\ ReserveAfter(r, gen[r], stale)
-                     /\ hold' = [hold EXCEPT ![r] = IF @ = "open" THEN "closed" ELSE @]
                      /\ pc' = [pc EXCEPT ![r] = "exec"]
-                     /\ UNCHANGED <<state, held, falseHold>>
+                     /\ UNCHANGED <<state, hold, holdGen, held, falseHold>>
   /\ UNCHANGED <<gen, lapsed, ledgerVars, cSpent, seeded, seedVars, limit, released,
-                 approved, stray, sweepVars, n>>
+                 approved, personVars, stray, sweepVars, n>>
 
 (* The check fails with a database error, and its transaction rolls back:
    worker.Executor.deferRun queues the run again with a delay. When that write
@@ -370,24 +384,28 @@ SweepRelease(s) ==
   /\ spc[s] = "release" /\ Decidable
   /\ LET r == target[s] IN
        IF /\ cSpent + cReserved - Own(r) < limit
-          /\ ReleaseCas => (hold[r] = "open" /\ state[r] = "paused")
+          /\ ReleaseCas => Held(r)
           /\ state[r] \in {"paused", "queued"}
          THEN /\ hold' = [hold EXCEPT ![r] = "closed"]
               /\ released' = [released EXCEPT ![r] = @ + 1]
               /\ state' = [state EXCEPT ![r] = "queued"]
               /\ gen' = [gen EXCEPT ![r] = IF state[r] = "paused" THEN @ + 1 ELSE @]
               /\ ReserveAfter(r, gen'[r], {})
-         ELSE UNCHANGED <<state, gen, resvVars, cReserved, hold, released>>
+              /\ overruled' = (overruled \/ byPerson[r])
+              /\ byPerson' = [byPerson EXCEPT ![r] = FALSE]
+         ELSE /\ hold' = [hold EXCEPT ![r] = IF ReleaseCas /\ @ = "open" /\ ~Held(r)
+                                              THEN "closed" ELSE @]
+              /\ UNCHANGED <<state, gen, resvVars, cReserved, released, personVars>>
   /\ spc' = [spc EXCEPT ![s] = "idle"]
   /\ target' = [target EXCEPT ![s] = NoOne]
-  /\ UNCHANGED <<lapsed, ledgerVars, cSpent, seeded, seedVars, limit, held, approved,
-                 falseHold, claimVars, n>>
+  /\ UNCHANGED <<lapsed, ledgerVars, cSpent, seeded, seedVars, limit, holdGen, held,
+                 approved, falseHold, claimVars, n>>
 
 (* usage.Budgets.Approve: one transaction that reserves whatever the room. *)
 Approve(r) ==
   /\ n.approvals < MaxApprovals
   /\ Decidable
-  /\ hold[r] = "open" /\ state[r] = "paused"
+  /\ Held(r)
   /\ hold' = [hold EXCEPT ![r] = "closed"]
   /\ released' = [released EXCEPT ![r] = @ + 1]
   /\ approved' = [approved EXCEPT ![r] = TRUE]
@@ -395,8 +413,8 @@ Approve(r) ==
   /\ gen' = [gen EXCEPT ![r] = @ + 1]
   /\ ReserveAfter(r, gen[r] + 1, {})
   /\ n' = [n EXCEPT !.approvals = @ + 1]
-  /\ UNCHANGED <<lapsed, ledgerVars, cSpent, seeded, seedVars, limit, held, falseHold,
-                 claimVars, sweepVars>>
+  /\ UNCHANGED <<lapsed, ledgerVars, cSpent, seeded, seedVars, limit, holdGen, held,
+                 falseHold, personVars, claimVars, sweepVars>>
 
 Raise ==
   /\ n.raises < MaxRaises
@@ -412,8 +430,21 @@ Resume(r) ==
   /\ state' = [state EXCEPT ![r] = "queued"]
   /\ gen' = [gen EXCEPT ![r] = @ + 1]
   /\ n' = [n EXCEPT !.resumes = @ + 1]
-  /\ UNCHANGED <<lapsed, resvVars, ledgerVars, rowVars, seedVars, limit, holdVars,
-                 claimVars, sweepVars>>
+  /\ byPerson' = [byPerson EXCEPT ![r] = FALSE]
+  /\ UNCHANGED <<lapsed, resvVars, ledgerVars, rowVars, seedVars, limit, hold, holdGen,
+                 held, released, approved, falseHold, overruled, claimVars, sweepVars>>
+
+(* POST /v1/runs/{id}/pause on a running run. It writes no hold. *)
+Pause(r) ==
+  /\ n.pauses < MaxPauses
+  /\ state[r] = "running" /\ pc[r] = "exec" /\ r \in Jobs
+  /\ state' = [state EXCEPT ![r] = "paused"]
+  /\ gen' = [gen EXCEPT ![r] = @ + 1]
+  /\ pc' = [pc EXCEPT ![r] = "idle"]
+  /\ byPerson' = [byPerson EXCEPT ![r] = TRUE]
+  /\ n' = [n EXCEPT !.pauses = @ + 1]
+  /\ UNCHANGED <<lapsed, resvVars, ledgerVars, rowVars, seedVars, limit, hold, holdGen,
+                 held, released, approved, falseHold, overruled, seen, stray, sweepVars>>
 
 -----------------------------------------------------------------------------
 (* Workflow runs. Each claim is one call: the executor admits it (admitRun,
@@ -471,7 +502,7 @@ Next ==
        \/ Settle(r) \/ SettleDrop(r) \/ Finish(r) \/ Cancel(r) \/ Die(r)
        \/ WfSkipAdmit(r) \/ WfCallEnd(r) \/ WfCallLate(r)
        \/ \E stalled \in BOOLEAN : Lose(r, stalled)
-       \/ StraySettle(r) \/ Lapse(r) \/ Expire(r) \/ Approve(r) \/ Resume(r)
+       \/ StraySettle(r) \/ Lapse(r) \/ Expire(r) \/ Approve(r) \/ Resume(r) \/ Pause(r)
   \/ \E s \in Sweepers :
        \/ \E r \in Runs : SweepList(s, r)
        \/ SweepRelease(s)
@@ -513,8 +544,9 @@ CallSettledOnce ==
   \A r \in WorkflowRuns : ~(resv[r] # 0 /\ resvAmt[r] > 0 /\ <<r, resv[r]>> \in wfCharged)
 
 (* A run the budget held is never lost: while it is paused its hold is open, so
-   usage.Budgets.ReleaseHeld and an approval can find it. *)
-HeldRunKept == \A r \in Runs : state[r] = "paused" => hold[r] = "open"
+   usage.Budgets.ReleaseHeld and an approval can find it. A run that a person paused is
+   theirs to resume. *)
+HeldRunKept == \A r \in Runs : state[r] = "paused" => Held(r) \/ byPerson[r]
 
 (* Every hold is released at most once. *)
 ReleasedOnce == \A r \in Runs : released[r] <= held[r]
@@ -522,5 +554,8 @@ ReleasedOnce == \A r \in Runs : released[r] <= held[r]
 (* The counter over-counts rows that no longer count, and that never holds a run
    the sum over counted reservations would have admitted. *)
 NoFalseHold == ~falseHold
+
+(* A pause that a person made ends when a person says so, not when a budget has room. *)
+PersonPauseKept == ~overruled
 
 =============================================================================
