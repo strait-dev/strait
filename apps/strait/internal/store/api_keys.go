@@ -256,38 +256,6 @@ func scanAPIKey(scanner scanTarget) (*domain.APIKey, error) {
 	return &key, nil
 }
 
-func (q *Queries) ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListAPIKeysDueRotation")
-	defer span.End()
-
-	query := `SELECT id, project_id, org_id, name, key_hash, key_prefix, scopes, expires_at, last_used_at, created_at, revoked_at, replaced_by_key_id, grace_expires_at,
-	                 rate_limit_requests, rate_limit_window_secs,
-	                 environment_id, rotation_interval_days, next_rotation_at, rotation_webhook_url, rotation_webhook_secret, cache_version
-			  FROM api_keys
-			  WHERE rotation_interval_days IS NOT NULL
-			    AND next_rotation_at <= NOW()
-			    AND revoked_at IS NULL
-			    AND replaced_by_key_id IS NULL
-			  LIMIT 100`
-
-	rows, err := q.db.Query(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("list api keys due rotation: %w", err)
-	}
-	defer rows.Close()
-
-	keys := make([]domain.APIKey, 0, 8)
-	for rows.Next() {
-		key, scanErr := scanAPIKey(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list api keys due rotation scan: %w", scanErr)
-		}
-		keys = append(keys, *key)
-	}
-
-	return keys, rows.Err()
-}
-
 // DisableAPIKeyAutoRotation clears scheduler eligibility for a key whose
 // auto-rotation configuration cannot be completed safely, such as legacy rows
 // that have a rotation interval but no webhook URL to deliver the new secret.

@@ -658,7 +658,7 @@ func (*mockReaperStore) ListQueueDepthByJob(context.Context) ([]store.QueueJobDe
 	return nil, nil
 }
 
-func (*mockReaperStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+func (*mockReaperStore) ClaimAPIKeysDueRotation(context.Context, store.SystemScope, int64, int) ([]domain.APIKey, error) {
 	return nil, nil
 }
 

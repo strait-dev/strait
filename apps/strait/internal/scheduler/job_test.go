@@ -107,7 +107,8 @@ func TestJob(t *testing.T) {
 		}
 		assert.Equal(t, []string{
 			"cron_leader", "poller", "reaper", "index_maintainer", "debounce_poller",
-			"batch_flusher", "stats_aggregator", "pipeline_repair", "reaper_housekeeping", "added",
+			"batch_flusher", "stats_aggregator", "pipeline_repair", "reaper_housekeeping",
+			"api_key_rotation", "added",
 		}, names)
 	})
 

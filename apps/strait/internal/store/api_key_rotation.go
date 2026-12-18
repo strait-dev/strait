@@ -34,6 +34,70 @@ func revokeUnfinishedReplacement(project string) string {
 
 const afterUnfinished = ` AND (SELECT count(*) FROM unfinished) >= 0`
 
+// A claimed key is due again after rotationRetryBase, and after twice as long each further time, up to
+// rotationRetryMax. The base is longer than one rotation may take, so a key has one rotation at a time.
+const (
+	rotationRetryBase = 5 * time.Minute
+	rotationRetryMax  = 6 * time.Hour
+)
+
+// ClaimAPIKeysDueRotation takes up to limit keys that are due for an automatic rotation and puts their next
+// rotation off, so a rotation that is not finished is tried again later and no other process starts one
+// meanwhile. Every project has its first key taken before any has its second.
+//
+// Earlier releases hold the advisory lock earlierLock from their read of the due keys to the last rotation, and
+// read only keys whose time has come. The claim takes nothing while another process holds that lock.
+func (q *Queries) ClaimAPIKeysDueRotation(ctx context.Context, system SystemScope, earlierLock int64, limit int) ([]domain.APIKey, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimAPIKeysDueRotation")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("claim api keys due rotation: %w", err)
+	}
+	keys := make([]domain.APIKey, 0, limit)
+	err := q.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
+		var free bool
+		if err := tx.db.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, earlierLock).Scan(&free); err != nil || !free {
+			return err
+		}
+		rows, err := tx.db.Query(ctx, `
+			WITH due AS (
+				SELECT id, next_rotation_at,
+				       row_number() OVER (PARTITION BY project_id ORDER BY next_rotation_at, id) AS turn
+				FROM api_keys
+				WHERE rotation_interval_days IS NOT NULL AND next_rotation_at <= now()
+				  AND revoked_at IS NULL AND replaced_by_key_id IS NULL
+			), taken AS (
+				SELECT id FROM due ORDER BY turn, next_rotation_at, id LIMIT $1
+			)
+			UPDATE api_keys AS k
+			SET next_rotation_at = now() + LEAST($2::float8 * power(2, LEAST(rotation_attempts, 30)), $3::float8) * interval '1 second',
+			    rotation_attempts = rotation_attempts + 1
+			FROM taken
+			WHERE k.id = taken.id AND k.next_rotation_at <= now() AND k.revoked_at IS NULL AND k.replaced_by_key_id IS NULL
+			RETURNING k.id, project_id, org_id, name, key_hash, key_prefix, scopes, expires_at, last_used_at, created_at, revoked_at, replaced_by_key_id, grace_expires_at,
+			          rate_limit_requests, rate_limit_window_secs,
+			          environment_id, rotation_interval_days, k.next_rotation_at, rotation_webhook_url, rotation_webhook_secret, cache_version`,
+			limit, rotationRetryBase.Seconds(), rotationRetryMax.Seconds())
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			key, err := scanAPIKey(rows)
+			if err != nil {
+				return err
+			}
+			keys = append(keys, *key)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("claim api keys due rotation: %w", err)
+	}
+	return keys, nil
+}
+
 // StartAPIKeyRotation stores newKey as the unfinished replacement of the old key and revokes the one an
 // earlier rotation left behind, so at most one works. It returns ErrAPIKeyNotRotatable when the old key
 // was revoked or rotated.

@@ -441,7 +441,7 @@ func TestMarkAPIKeyRotated_Lifecycle(t *testing.T) {
 	// Marking an already-revoked key returns error.
 }
 
-func TestListAPIKeysDueRotation(t *testing.T) {
+func TestClaimAPIKeysDueRotation(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -485,7 +485,7 @@ func TestListAPIKeysDueRotation(t *testing.T) {
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, noRot))
 
-	keys, err := q.ListAPIKeysDueRotation(ctx)
+	keys, err := q.ClaimAPIKeysDueRotation(ctx, store.NewSystemScope("test"), 1, 100)
 	require.NoError(t, err)
 
 	found := false
@@ -529,7 +529,7 @@ func TestDisableAPIKeyAutoRotationClearsSchedulerEligibility(t *testing.T) {
 		NextRotationAt,
 	)
 
-	keys, err := q.ListAPIKeysDueRotation(ctx)
+	keys, err := q.ClaimAPIKeysDueRotation(ctx, store.NewSystemScope("test"), 1, 100)
 	require.NoError(t, err)
 
 	for _, due := range keys {

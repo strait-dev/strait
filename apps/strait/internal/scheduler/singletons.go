@@ -32,6 +32,7 @@ const (
 	LateResultsLockID                int64 = 900_100_073
 	QueueTickerLockID                int64 = 900_100_074
 	bigValueSweepLockID              int64 = 900_100_075
+	apiKeyRotationLockID             int64 = 900_100_076
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
 	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
@@ -58,6 +59,7 @@ const (
 	reaperName             = "reaper"
 	pipelineRepairName     = "pipeline_repair"
 	reaperHousekeepingName = "reaper_housekeeping"
+	apiKeyRotationName     = "api_key_rotation"
 	statsAggregatorName    = "stats_aggregator"
 )
 
@@ -111,6 +113,7 @@ func Singletons() []Singleton {
 		{Name: "dependency_release", LockID: dependencyReleaseLockID, Bound: defaultDependencyReleaseInterval},
 		{Name: pipelineRepairName, LockID: pipelineRepairLockID, Bound: 30 * time.Second},
 		{Name: reaperHousekeepingName, LockID: reaperHousekeepingLockID, Bound: 30 * time.Second},
+		{Name: apiKeyRotationName, LockID: apiKeyRotationLockID, Bound: 30 * time.Second},
 		{Name: "retention_records", LockID: retentionRecordsLockID, Bound: 30 * time.Second},
 		{Name: "priority_promoter", LockID: promoterAdvisoryLockID, Bound: defaultPromoteInterval},
 		{Name: bigValueSweepName, LockID: bigValueSweepLockID, Bound: bigValueSweepInterval, Owner: "bigvalue"},

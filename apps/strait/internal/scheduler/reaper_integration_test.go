@@ -190,7 +190,7 @@ func (baseReaperStore) ListQueueDepthByJob(context.Context) ([]store.QueueJobDep
 	return nil, nil
 }
 
-func (baseReaperStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+func (baseReaperStore) ClaimAPIKeysDueRotation(context.Context, store.SystemScope, int64, int) ([]domain.APIKey, error) {
 	return nil, nil
 }
 

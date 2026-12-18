@@ -89,16 +89,22 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    batch commits; the starts and the fire transactions of all workers share `CRON_FIRE_WORKERS` slots, so
    cron never holds more background connections than that. A leader holds the lock for one 30 s term
    and asks again.
-3. **Reaper** (`reaper.go`). Three jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
+3. **Reaper** (`reaper.go`). Four jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
    recovers runs: stale runs (heartbeat lost) are requeued with backoff or ended with failure reason
    `crash` once their attempts are spent, using batched run moves; expired runs end; stuck webhook
-   deliveries are reset; API keys due are rotated (`api_key_rotation.go`): the mark and its audit event are one transaction, and a rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). Stale detection runs on shorter scan ticks than
+   deliveries are reset. No step of it waits for an endpoint of a customer. Stale detection runs on shorter scan ticks than
    the rest so a lost run is found within a quarter of the stale threshold. `pipeline_repair`
    handles stalled pipelines, orphaned step runs and received events a step
    missed; orphaned step job runs and waiting step reopens are read in one batch per
    pass, with single reads as the fallback when a batch read fails.
    `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
-   reports job queue depth.
+   reports job queue depth. `api_key_rotation` (`api_key_rotation.go`) rotates the API keys that are
+   due. `ClaimAPIKeysDueRotation` takes them in batches in which projects take turns, and puts the next
+   try of each key off, from 5 minutes to 6 hours, so keys that cannot rotate hold up no other. A pass
+   claims for one minute at most. The mark of the old key and its audit event are one transaction, and a
+   rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). The
+   claim takes nothing while a process holds the `reaper` lock, because the release before this one
+   rotates under it; it can go once no such release runs.
 4. **Ready-run reconciler** (`ready_run_reconciler.go`). Every 10 s it re-emits ready events for
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
    gates that opened. It is the repair for a crash between a run's row and its event.

@@ -641,7 +641,7 @@ func (*mockSchedulerStore) ListQueueDepthByJob(context.Context) ([]store.QueueJo
 	return nil, nil
 }
 
-func (*mockSchedulerStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+func (*mockSchedulerStore) ClaimAPIKeysDueRotation(context.Context, store.SystemScope, int64, int) ([]domain.APIKey, error) {
 	return nil, nil
 }
 
