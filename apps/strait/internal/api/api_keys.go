@@ -239,6 +239,9 @@ func (s *Server) apiKeyExpiryFromProjectPolicy(ctx context.Context, projectID st
 		maxLifetimeDays = quota.MaxKeyLifetimeDays
 	}
 	expiresAt, err := domain.ApplyAPIKeyLifetimePolicy(time.Now(), requested, maxLifetimeDays)
+	if errors.Is(err, domain.ErrAPIKeyExpired) {
+		return nil, huma.Error409Conflict(err.Error())
+	}
 	if err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
