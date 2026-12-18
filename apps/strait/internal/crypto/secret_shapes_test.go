@@ -42,3 +42,28 @@ func TestHoldsSecretShape(t *testing.T) {
 		assert.Equal(t, want, HoldsSecretShape(text), "%q", text)
 	}
 }
+
+func TestSecretShapesOfProviders(t *testing.T) {
+	t.Parallel()
+	tail := strings.Repeat("aB3", 12)
+	for name, secret := range map[string]string{
+		"a restricted key of Stripe":             "rk_live_" + tail,
+		"an OAuth token of GitHub":               "gho_" + tail,
+		"a token of a GitHub app":                "ghs_" + tail,
+		"a fine-grained token of GitHub":         "github_pat_" + tail + "_" + tail,
+		"an app token of Slack":                  "xapp-1-" + tail,
+		"a temporary access key of AWS":          "ASIA" + strings.Repeat("A", 16),
+		"a key of Anthropic":                     "sk-ant-api03-" + tail,
+		"a project key of OpenAI":                "sk-proj-" + tail,
+		"a service account key of OpenAI":        "sk-svcacct-" + tail,
+		"a key in the middle of an error text":   "refused: sk-ant-api03-" + tail + ", try again",
+		"a key of Anthropic that ends in a dash": "sk-ant-api03-" + tail + "-",
+	} {
+		assert.True(t, HoldsSecretShape(secret), name)
+	}
+	for _, text := range []string{
+		"task-project-" + tail, "sk-proj-short", "ghost_" + tail, "github_path_" + tail, "EURASIA" + strings.Repeat("A", 16),
+	} {
+		assert.False(t, HoldsSecretShape(text), "%q", text)
+	}
+}
