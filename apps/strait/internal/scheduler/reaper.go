@@ -66,6 +66,8 @@ type ReaperStore interface {
 	ListStalledPipelineRuns(ctx context.Context, threshold time.Duration) ([]domain.PipelineRun, error)
 	// PurgeDeadAPIKeys deletes keys that stopped working before the cutoff.
 	PurgeDeadAPIKeys(ctx context.Context, cutoff time.Time, limit int) (int64, error)
+	// SweepIdleCircuits deletes the circuits of endpoints that are no longer called.
+	SweepIdleCircuits(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	DeleteAuditDeadletterOlderThanWithAudit(ctx context.Context, cutoff time.Time, maxAgeDays int) (map[string]int64, error)
 
 	ReconciliationStore
@@ -423,6 +425,7 @@ func (r *Reaper) keepHouse(ctx context.Context) {
 	r.monitorQueueDepth(ctx)
 	r.monitorWorkflows(ctx)
 	r.purgeDeadAPIKeys(ctx)
+	r.sweepIdleCircuits(ctx)
 	r.reclaimAuditDeadletter(ctx)
 	r.reapDeadletter(ctx)
 }

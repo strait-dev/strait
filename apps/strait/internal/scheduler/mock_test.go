@@ -632,6 +632,10 @@ func (m *mockReaperStore) ListDLQDepthByJob(context.Context) ([]store.DLQJobDept
 	return nil, nil
 }
 
+func (*mockReaperStore) SweepIdleCircuits(context.Context, store.SystemScope, int) (int64, error) {
+	return 0, nil
+}
+
 func (*mockReaperStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (int64, error) {
 	return 0, nil
 }

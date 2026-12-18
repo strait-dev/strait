@@ -97,8 +97,8 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    handles stalled pipelines, orphaned step runs and received events a step
    missed; orphaned step job runs and waiting step reopens are read in one batch per
    pass, with single reads as the fallback when a batch read fails.
-   `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
-   reports job queue depth. `api_key_rotation` (`api_key_rotation.go`) rotates the API keys that are
+   `reaper_housekeeping` deletes what is past its window (with the circuits of endpoints that no call changed for
+   30 days), replays the audit dead letter and reports job queue depth. `api_key_rotation` (`api_key_rotation.go`) rotates the API keys that are
    due. `ClaimAPIKeysDueRotation` takes them in batches in which projects take turns, and puts the next
    try of each key off, from 5 minutes to 6 hours, so keys that cannot rotate hold up no other. A pass
    claims for one minute at most. The mark of the old key and its audit event are one transaction, and a
