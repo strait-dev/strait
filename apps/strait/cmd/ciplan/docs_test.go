@@ -104,6 +104,6 @@ func TestTheContributingPagesMatchTheWorkflows(t *testing.T) {
 		for _, word := range words {
 			assert.Contains(t, ci, word)
 		}
-		assert.Contains(t, ci, "the repository scan, which runs on every pull request and push")
+		assert.Contains(t, ci, "the repository scan, which runs on every pull request")
 	})
 }

@@ -1,7 +1,7 @@
 # CI
 
-Every pull request runs fast checks. The slow suites run when a label asks for them, and all of
-them run on the release pull request. Nothing runs on a schedule.
+Every pull request runs lint and the unit tests its change reaches. A slow suite runs once when a label
+asks for it, and all of them run on the release pull request. Nothing runs on a schedule.
 
 One workflow, [`ci.yml`](../../../../.github/workflows/ci.yml), does this. Its `plan` job runs
 [`cmd/ciplan`](../../cmd/ciplan/README.md) to decide what the event needs, the other jobs call
@@ -15,14 +15,14 @@ a cache restore. So a run puts more work into each job instead of starting more 
 
 | Run | Jobs | Limit |
 |---|---|---|
-| A pull request with no label | 7 | 8 |
-| The same, for a change to a model or to code a model names | 8 | 8 |
-| A push to `master` or `v2` | 11 | 30 |
+| A pull request, and every push to it, labeled or not | 7 | 7 |
+| A push to `master` or `v2` | 9 | 30 |
 | `ci:test` | 7 | 30 |
 | `ci:integration` | 9 | 30 |
 | `ci:e2e` | 9 | 30 |
 | `ci:crash` | 13 | 30 |
 | `ci:load` | 12 | 30 |
+| `ci:specs` | 8 | 30 |
 | `ci:full`, the release pull request, a manual full run | 27 | 30 |
 
 The counts include `plan`, `ci-gate` and every matrix leg of every called workflow, for a change
@@ -41,16 +41,17 @@ branch; `React Doctor` on a pull request, or a push to `master`, that touches `a
 
 ## Fast checks
 
-They run on every pull request and on pushes to `master` and `v2`, aiming at under five minutes
-with warm caches. A pull request skips the ones whose files it does not touch. A push runs them for
-the whole repository, without the three that need a pull request: `changed packages`, gitleaks
-(`Secret Scan` runs it on a push) and commitlint. So a push runs no unit suite, only the guards
-below.
+They run on every push to a pull request, which skips the ones whose files it does not touch, and aim
+at under five minutes with warm caches.
+
+A push to `master` or `v2` runs no test: its pull request passed. It runs `golangci-lint` and `build and
+vet`, which also write the linter cache that pull requests restore, and the jobs that write the build
+caches.
 
 | Job | Check | Runs when the change touches |
 |---|---|---|
 | `static checks` | gitleaks, commitlint | anything in a pull request |
-| | the scan of every tracked file, Markdown and workflows included, for the removed change feed and for a new em or en dash | anything, and every push |
+| | the scan of every tracked file, Markdown and workflows included, for the removed change feed and for a new em or en dash | anything |
 | | actionlint, zizmor | `.github/` |
 | | gofumpt, `go mod tidy -diff`, `depguardcheck`, the lint rule tests, `migrationlint`, the crash shard split and where crash tests live, OpenAPI parity, buf lint, the generated protocol code and `buf breaking` against the released protocol, nilaway, the tests of the load framework that need no running server, the guards | Go inputs: `apps/strait`, `packages/configs`, compose files, `.env.example`, `.env.selfhost.example`, the root `Makefile` and `packages/scripts/selfhost-init.sh`, but no `.md` file |
 | | docs lint, and the repository checks of `internal/docscheck` (READMEs, links, service image and Go releases, dependency policy, specs) | any `.md` file, `apps/docs`, `apps/strait/docs`, or Go inputs |
@@ -59,11 +60,11 @@ below.
 | | the `.trivyignore` expiry report, a warning | `ci:full` and the release pull request |
 | `golangci-lint` | the whole module and, in parallel, the packages the `crash` tag changes, the load packages under their tags, and the `nolint` comments of the files the `integration` tag adds (no other linter reads those files) | Go inputs |
 | `build and vet` | `go build` and `go vet` for every tag set, [`deadcode`](../../scripts/deadcode.sh) with its [allowlist](../../deadcode.allow), then `coveragecheck` against the private plan, printing no matrix text | Go inputs |
-| `security` | govulncheck, gosec, license check | Go inputs |
+| `security` | govulncheck, gosec, license check. `golangci-lint` runs gosec too, on every Go change | `go.mod`, `go.sum` or the license script |
 | `changed packages` | `go test` of the changed packages and their importers (no race detector, no containers) | a package with unit tests |
 
 A change under `.github/` runs all of them. Markdown (`.md` and `.mdx`) alone starts no Go job,
-and the docs checks read it, as does the repository scan, which runs on every pull request and push
+and the docs checks read it, as does the repository scan, which runs on every pull request
 whatever changed. The exceptions are the pages a unit test loads, which run that package
 in `changed packages`: `apps/docs/concepts/webhooks.mdx` (`internal/webhook`),
 `apps/docs/configuration/environment-variables.mdx` (`internal/config`),
@@ -93,16 +94,19 @@ case: the linter and the build jobs read almost everything again.
 
 The `specs` job checks every TLA+ model of [`specs/`](../../specs/README.md) with
 `scripts/check-specs.sh`, and runs the `TestConform_*` tests, which compare recorded runs of the
-real code with a model. The models take about 13 minutes, so the job has no label and starts in two
-cases: in a full run, and on a pull request that changes a model, the script, the workflow
-`specs.yml` or Go code that a table in the README of a model names. It is the only job with the
-model checker, which it installs at a fixed version and checksum.
-[`specs.go`](../../cmd/ciplan/specs.go) decides.
+real code with a model. The models take about 19 minutes, so the job runs for the label
+`ci:specs` and in a full run only. A change to a model needs `make specs` or that label before it merges.
+It is the only job with the model checker, which it installs at a fixed version and checksum.
 
 ## Labels
 
-Add a label to run a suite on the pull request's current commit. It runs again on every push
-while the label stays.
+Add a label to run its suite once, on the pull request's current commit. A later push runs the fast
+checks only, and cancels a suite that still runs, so add the label when the branch is ready to merge. To run
+a suite again, remove its label and add it again; a run that a label starts runs the suites of every `ci:`
+label the pull request has.
+
+`ci-gate` then passes on a later push although the suite did not run on it. Whoever merges decides
+whether what changed since needs the suite again.
 
 | Label | Runs |
 |---|---|
@@ -111,9 +115,10 @@ while the label stays.
 | `ci:e2e` | the Playwright suite in two shards, and the dashboard image build and smoke test |
 | `ci:crash` | the crash suite at 200 kills, but for the [shards with their own count](../testing.md#in-ci) |
 | `ci:load` | the Vegeta tests, the quick validation, the `internal/e2e` load tests, and the quick P0 baseline |
+| `ci:specs` | every TLA+ model and the `TestConform_*` tests |
 | `ci:full` | all of the above, with the integration suite under the race detector instead of the plain one, every fuzz test for up to 30 s, every model, the production-lease crash shard, and the `.trivyignore` expiry report |
 
-Removing a label starts a new run without that suite. When the integration suite runs, race or
+Removing a label starts nothing. When the integration suite runs, race or
 not, it already runs the `internal/e2e` load tests, so the load jobs skip them.
 
 ## Runs by hand
@@ -221,7 +226,7 @@ an administrator to set them:
 - In the branch protection of `master` and `v2`, require one status check, `ci-gate`, from GitHub
   Actions. Require it only once the branch holds `ci.yml`: before that nothing reports the check and
   every pull request waits for it.
-- Create the labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, and `ci:full`.
+- Create the labels `ci:test`, `ci:integration`, `ci:e2e`, `ci:crash`, `ci:load`, `ci:specs`, and `ci:full`.
 - Optionally, set the secret `V2_PLAN_TOKEN` to a token that can read the private plan repository,
   for `coveragecheck`. Without it `build and vet` only warns, and a maintainer runs `coveragecheck`
   before a push.

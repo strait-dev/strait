@@ -119,7 +119,7 @@ func TestAnyPathReachesTheJobsThatReadIt(t *testing.T) {
 		t.Run("TOOL-147 "+name+" runs the Go jobs", func(t *testing.T) {
 			t.Parallel()
 			plan, _ := planFor(t, "pull_request", prPayload("feature"), file)
-			for _, job := range []string{"go-lint", "go-security", "go-changed", "static"} {
+			for _, job := range []string{"go-lint", "go-changed", "static"} {
 				assert.True(t, plan.Run[job], job)
 			}
 			assert.Contains(t, plan.Changed, "strait/internal/queue")

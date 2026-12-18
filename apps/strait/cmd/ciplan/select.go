@@ -11,13 +11,15 @@ import (
 type Event struct {
 	// Name is the event name, such as pull_request. The payload does not hold it.
 	Name string `json:"-"`
+	// Action is what happened to the pull request, such as synchronize for a push.
+	Action string `json:"action"`
+	// Label is the one a labeled event added.
+	Label label `json:"label"`
 
 	PullRequest *struct {
-		Draft  bool `json:"draft"`
-		Labels []struct {
-			Name string `json:"name"`
-		} `json:"labels"`
-		Head struct {
+		Draft  bool    `json:"draft"`
+		Labels []label `json:"labels"`
+		Head   struct {
 			Ref  string     `json:"ref"`
 			Repo repository `json:"repo"`
 		} `json:"head"`
@@ -27,6 +29,10 @@ type Event struct {
 	Inputs struct {
 		Suite string `json:"suite"`
 	} `json:"inputs"`
+}
+
+type label struct {
+	Name string `json:"name"`
 }
 
 type repository struct {
@@ -54,20 +60,21 @@ func (e Event) release() bool {
 		e.PullRequest.Head.Repo.FullName == e.Repository.FullName
 }
 
+// suiteLabel starts the name of every label that asks for a suite.
+const suiteLabel = "ci:"
+
 // asks reports whether the event asks for a suite by label or by manual input.
+// Labels ask when one of them is added and not on a later push, so a suite runs
+// once for each request. All suite labels count then, because two labels added
+// together start two runs and the second cancels the first.
 func (e Event) asks(suite string) bool {
 	if e.Inputs.Suite == suite {
 		return true
 	}
-	if e.PullRequest == nil {
+	if e.PullRequest == nil || e.Action != "labeled" || !strings.HasPrefix(e.Label.Name, suiteLabel) {
 		return false
 	}
-	for _, label := range e.PullRequest.Labels {
-		if label.Name == "ci:"+suite {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(e.PullRequest.Labels, label{Name: suiteLabel + suite})
 }
 
 // selection is which jobs of ci.yml run and how the suites run.
@@ -113,7 +120,7 @@ const releaseKills = "200"
 func choose(e Event, changed []string, known, changedTests bool) selection {
 	release := e.release()
 	full := release || e.asks("full")
-	pr := e.Name == eventPullRequest
+	pr, push := e.Name == eventPullRequest, e.Name == "push"
 	suite := func(name string) bool { return full || e.asks(name) }
 
 	// A change to CI itself runs every fast check.
@@ -135,9 +142,11 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		"repository": true,
 	}
 	run := map[string]bool{
-		"static":      slices.Contains(slices.Collect(maps.Values(checks)), true),
-		"go-lint":     goCode,
-		"go-security": goCode,
+		"static":  slices.Contains(slices.Collect(maps.Values(checks)), true),
+		"go-lint": goCode,
+		// golangci-lint runs gosec on every Go change. What this job adds depends
+		// on the modules.
+		"go-security": touches(isModuleInput),
 		"go-changed":  pr && !suite("test") && changedTests,
 		"unit":        suite("test"),
 		// A full run has the race shards, which run the same tests: no test file
@@ -148,9 +157,14 @@ func choose(e Event, changed []string, known, changedTests bool) selection {
 		"crash":            suite("crash"),
 		"load":             suite("load"),
 		"fuzz":             full,
-		"cache":            e.Name == "push",
-		// planCommand adds the changes of code that a model names.
-		specsJob: full || (pr && touchesSpecs(changed, known)),
+		"cache":            push,
+		specsJob:           suite(specsJob),
+	}
+	if push {
+		// The pull request passed these checks. A push to a protected branch writes
+		// what later pull requests restore: the build caches and the one of the linter.
+		clear(checks)
+		run["static"], run["go-security"] = false, false
 	}
 	s := selection{
 		Run:    run,
@@ -208,6 +222,12 @@ func isGoInput(path string) bool {
 	}
 	return under("apps/strait/", "packages/configs/")(path) || isComposeInput(path) ||
 		oneOf(path, "Makefile", ".env.example", ".env.selfhost.example", "packages/scripts/selfhost-init.sh")
+}
+
+// isModuleInput reports whether a file can change what govulncheck and the
+// license check find without a change of code.
+func isModuleInput(path string) bool {
+	return oneOf(path, "apps/strait/go.mod", "apps/strait/go.sum", "apps/strait/scripts/check-licenses.sh")
 }
 
 func isComposeInput(path string) bool {

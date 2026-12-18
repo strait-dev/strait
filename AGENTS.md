@@ -107,10 +107,11 @@ golangci-lint run --timeout=10m ./...
 - Touching `.github/`: also `.github/scripts/actionlint.sh` and `zizmor .github` from the repo root,
   and `go test ./cmd/ciplan ./cmd/testtimings`.
 
-CI runs fast checks on every pull request. A label adds a slow suite, which runs again on each push
-while the label stays: `ci:test` (unit under the race detector), `ci:integration`, `ci:e2e`,
-`ci:crash` (200 kills), `ci:load`, `ci:full` (all of them, with integration under the race detector, and fuzzing). A run
-starts at most 30 jobs, 8 for a pull request with no label: put new work in an existing job. Branch
+CI runs lint and the unit tests a change reaches on each push to a pull request. A slow suite runs once, when its
+label is added, so add it when the branch is ready to merge: `ci:test` (unit under the race detector),
+`ci:integration`, `ci:e2e`, `ci:crash` (200 kills), `ci:load`, `ci:specs` (TLA+ models), `ci:full` (all of them, with
+integration under the race detector, and fuzzing). A run starts at most 30 jobs, 7 for a push to a pull request: put
+new work in an existing job. Branch
 protection has to require only `ci-gate`, a GitHub setting the repository cannot show. A phase exit
 runs the `Crash` workflow by hand, which defaults to 1,000 kills, and `Chaos`. Details:
 `apps/strait/docs/contributing/ci.md`.

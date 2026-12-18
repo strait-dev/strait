@@ -14,6 +14,10 @@ const maxJobs = 30
 // integrationSuite names the integration suite as a job, a suite and a build tag.
 const integrationSuite = "integration"
 
+// specsJob checks every TLA+ model of specs/. It takes about 19 minutes, so it
+// runs only when a label or a full run asks for it.
+const specsJob = "specs"
+
 // The matrices the called workflows write out. A test counts the jobs of those
 // files against these.
 const (

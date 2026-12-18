@@ -26,15 +26,12 @@ func event(t *testing.T, name, payload string) Event {
 	return e
 }
 
+// pullRequest is a push to a pull request, or with labels the event that added the first of them.
 func pullRequest(t *testing.T, head string, draft bool, labels ...string) Event {
 	t.Helper()
-	named := make([]string, len(labels))
-	for i, l := range labels {
-		named[i] = fmt.Sprintf(`{"name":%q}`, l)
-	}
-	return event(t, "pull_request", fmt.Sprintf(
-		`{"repository":{"full_name":"o/r"},"pull_request":{"draft":%t,"labels":[%s],"head":{"ref":%q,"repo":{"full_name":"o/r"}}}}`,
-		draft, strings.Join(named, ","), head))
+	e := event(t, "pull_request", prPayload(head, labels...))
+	e.PullRequest.Draft = draft
+	return e
 }
 
 func planned(s selection) []string {
@@ -59,10 +56,7 @@ func checked(s selection) []string {
 	return checks
 }
 
-var (
-	suiteJobs = []string{"unit", "integration", "integration-race", "e2e", "crash", "load", "fuzz", specsJob}
-	goJobs    = []string{"go-lint", "go-security"}
-)
+var suiteJobs = []string{"unit", "integration", "integration-race", "e2e", "crash", "load", "fuzz", specsJob}
 
 func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 	t.Parallel()
@@ -74,7 +68,17 @@ func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 	}{
 		"a Go change": {
 			[]string{"apps/strait/internal/queue/claim.go"},
+			[]string{"go-changed", "go-lint", "static"},
+			[]string{"commits", "docs", "go", "repository", "secrets"},
+		},
+		"a change of the modules adds the security job": {
+			[]string{"apps/strait/go.sum"},
 			[]string{"go-changed", "go-lint", "go-security", "static"},
+			[]string{"commits", "docs", "go", "repository", "secrets"},
+		},
+		"a change of a model": {
+			[]string{"apps/strait/specs/runs/Runs.tla"},
+			[]string{"go-changed", "go-lint", "static"},
 			[]string{"commits", "docs", "go", "repository", "secrets"},
 		},
 		"a dashboard change runs no Go job": {
@@ -89,7 +93,7 @@ func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 		},
 		"a compose change": {
 			[]string{"docker-compose.base.yml"},
-			[]string{"go-changed", "go-lint", "go-security", "static"},
+			[]string{"go-changed", "go-lint", "static"},
 			[]string{"commits", "compose", "docs", "go", "repository", "secrets"},
 		},
 		"a CI change runs every fast check": {
@@ -111,16 +115,17 @@ func TestAPullRequestRunsTheFastChecksOfItsPaths(t *testing.T) {
 		t.Parallel()
 		assert.False(t, choose(pr, []string{"apps/app/a.ts"}, true, false).Run["go-changed"])
 	})
-	t.Run("TOOL-080 a push runs every fast check and warms the caches", func(t *testing.T) {
+	t.Run("TOOL-080 a push to a protected branch only writes the caches", func(t *testing.T) {
 		t.Parallel()
 		s := choose(event(t, "push", `{}`), nil, false, false)
-		for _, job := range append(slices.Clone(goJobs), "static", "cache") {
-			assert.True(t, s.Run[job], job)
-		}
+		assert.Equal(t, []string{"cache", "go-lint"}, planned(s))
+		assert.Empty(t, checked(s))
+	})
+	t.Run("TOOL-080 a manual run has every fast check", func(t *testing.T) {
+		t.Parallel()
+		s := choose(event(t, "workflow_dispatch", `{"inputs":{"suite":"none"}}`), nil, false, false)
+		assert.Equal(t, []string{"go-lint", "go-security", "static"}, planned(s))
 		assert.Equal(t, []string{"compose", "docs", "go", "repository", "typescript", "workflows"}, checked(s))
-		for _, job := range append(slices.Clone(suiteJobs), "go-changed") {
-			assert.False(t, s.Run[job], job)
-		}
 	})
 }
 
@@ -132,6 +137,7 @@ func TestLabelsAddSuites(t *testing.T) {
 		"ci:e2e":         {"e2e"},
 		"ci:crash":       {"crash"},
 		"ci:load":        {"load"},
+		"ci:specs":       {specsJob},
 		"ci:full":        slices.DeleteFunc(slices.Clone(suiteJobs), func(j string) bool { return j == "integration" }),
 	} {
 		t.Run("TOOL-080 "+label, func(t *testing.T) {
@@ -143,6 +149,23 @@ func TestLabelsAddSuites(t *testing.T) {
 		})
 	}
 
+	t.Run("TOOL-080 a label runs its suite once, and a later event runs none", func(t *testing.T) {
+		t.Parallel()
+		for _, action := range []string{"synchronize", "reopened", "edited", "opened"} {
+			e := pullRequest(t, "feature", false, "ci:full")
+			e.Action = action
+			s := choose(e, []string{"apps/strait/a.go"}, true, true)
+			assert.Equal(t, []string{"go-changed", "go-lint", "static"}, planned(s), action)
+		}
+	})
+	t.Run("TOOL-080 a run that a label started runs the suites of every label", func(t *testing.T) {
+		t.Parallel()
+		s := choose(pullRequest(t, "feature", false, "ci:load", "ci:crash"), []string{"README.md"}, true, false)
+		assert.True(t, s.Run["load"])
+		assert.True(t, s.Run["crash"])
+		other := pullRequest(t, "feature", false, "bug", "ci:crash")
+		assert.False(t, choose(other, []string{"README.md"}, true, false).Run["crash"], "another label asks for nothing")
+	})
 	t.Run("TOOL-080 a crash label runs 200 kills and skips known failures", func(t *testing.T) {
 		t.Parallel()
 		s := choose(pullRequest(t, "feature", false, "ci:crash"), nil, true, false)
