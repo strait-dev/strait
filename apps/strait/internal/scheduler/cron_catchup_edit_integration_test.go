@@ -57,6 +57,8 @@ func TestIntegration_TRIG029_AnEditThatLeavesTheScheduleAloneKeepsTheCatchUp(t *
 			_, err = f.pool.Exec(ctx, `UPDATE jobs SET updated_at = now() - interval '1 day' WHERE id = $1`, f.job.ID)
 			require.NoError(t, err)
 			f.makeDue(t, ctx, f.job.ID, missed)
+			f.job, err = f.st.GetJob(ctx, f.job.ID)
+			require.NoError(t, err)
 			if tc.edit != nil {
 				tc.edit(ctx, t, f, scope)
 			}
