@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"strait/internal/groupcommit"
+	"strait/internal/telemetry"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
 
@@ -33,6 +34,8 @@ func (s *workerService) handleStepSave(ctx context.Context, workerID, projectID 
 	if msg == nil {
 		return
 	}
+	ctx, span := s.startMessageSpan(ctx, workerMessageStepSave, projectID, workerID, msg.GetRunId())
+	defer span.End()
 	reply := &workerv1.StepSaveReply{RunId: msg.GetRunId(), AssignmentId: msg.GetAssignmentId(), SaveId: msg.GetSaveId()}
 	environmentID, connected := s.registry.environmentOf(projectID, workerID)
 	switch {
@@ -47,6 +50,11 @@ func (s *workerService) handleStepSave(ctx context.Context, workerID, projectID 
 	}
 	s.registry.tell(projectID, workerID, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_StepSaveReply{StepSaveReply: reply}})
 	if reply.GetError() != nil {
+		if code := reply.GetError().GetCode(); code == stepSaveCodeInternal {
+			telemetry.FailSpanDefect(span, code)
+		} else {
+			telemetry.FailSpanExpected(span, code)
+		}
 		slog.DebugContext(ctx, "grpc step save refused", fieldWorkerID, workerID, "code", reply.GetError().GetCode())
 	}
 }
@@ -80,6 +88,8 @@ const (
 	// stepSaveCodeRateLimited is the code of a save that was not taken and has to be sent again, with the
 	// same save_id (apps/strait/protocol/workflow/v1/errors.json).
 	stepSaveCodeRateLimited = "rate_limited"
+	// stepSaveCodeInternal is the code of a save that failed for a fault of the server.
+	stepSaveCodeInternal = "internal_error"
 	// stepSaveWaitLimit bounds how long the receive loop holds a result back for the saves of its run.
 	stepSaveWaitLimit = 10 * time.Second
 )

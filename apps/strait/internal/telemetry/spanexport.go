@@ -28,7 +28,10 @@ const (
 
 // NewTraceSampler returns the head sampler for the given rate. The decision
 // is a pure function of the trace id, so every span of one trace is in or out
-// together, and a child follows its parent. A trace the rate rejects is
+// together, and a child follows its parent in this process. A parent from outside
+// never decides, sampled or not: else a caller could fill the trace store, or hide
+// its errors from it. The trace context a run was stored with is such a parent too,
+// and the same trace id gives the same decision there. A trace the rate rejects is
 // recorded but not sampled, which lets BoundedSpanProcessor still export its
 // error spans: tail sampling is not possible in process, so error spans are
 // the one exception to the rate. A rate of 1 or more samples everything; 0 or
@@ -40,7 +43,13 @@ func NewTraceSampler(rate float64) sdktrace.Sampler {
 	if rate < 0 {
 		rate = 0
 	}
-	return sdktrace.ParentBased(recordOnlyInsteadOfDrop{inner: sdktrace.TraceIDRatioBased(rate)})
+	byTraceID := recordOnlyInsteadOfDrop{inner: sdktrace.TraceIDRatioBased(rate)}
+	return sdktrace.ParentBased(byTraceID,
+		sdktrace.WithRemoteParentSampled(byTraceID),
+		sdktrace.WithRemoteParentNotSampled(byTraceID),
+		// A local parent that is recorded and not sampled keeps its children recorded, for their errors.
+		sdktrace.WithLocalParentNotSampled(recordOnlyInsteadOfDrop{inner: sdktrace.NeverSample()}),
+	)
 }
 
 type recordOnlyInsteadOfDrop struct {

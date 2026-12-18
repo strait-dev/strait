@@ -6,11 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
-
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 const runTimedOutError = "run timeout exceeded"
@@ -59,9 +57,9 @@ func runContext(ctx context.Context, run *domain.JobRun) (context.Context, conte
 // handleRunTimeout ends a run whose run timeout passed during its call. No
 // attempt is left to spend, whatever the budget says.
 func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job *domain.Job, execTrace *domain.ExecutionTrace) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleRunTimeout")
+	ctx, span := telemetry.StartSpan(ctx, "executor.HandleRunTimeout")
 	defer span.End()
-	span.SetStatus(codes.Error, runTimedOutError)
+	telemetry.FailSpanExpected(span, telemetry.SpanCodeTimeout)
 	e.logger.WarnContext(ctx, "run timeout exceeded", "run_id", run.ID, "job_id", run.JobID, "attempt", run.Attempt)
 
 	now := time.Now()
@@ -70,7 +68,7 @@ func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job
 	run.Status = domain.RunStateTimedOut
 	e.addExecutionTraceField(fields, domain.RunStateTimedOut, execTrace)
 	if err := e.completeRunWithWebhook(ctx, run, job, domain.RunStateTimedOut, fields); err != nil {
-		span.RecordError(err)
+		telemetry.FailSpan(span, err)
 		e.logger.ErrorContext(ctx, "failed to end run past its run timeout", "run_id", run.ID, "job_id", run.JobID, "error", err)
 		return
 	}

@@ -207,7 +207,8 @@ func workflowChildRetryAt(openedAt, now time.Time, timeoutAt *time.Time) time.Ti
 
 const workflowInvokeLockSQL = `
 SELECT w.run_id::text, w.child_run_id::text, w.invoke::text, w.state, w.child_started_at IS NOT NULL,
-	r.state, r.project_id::text, r.environment_id::text, r.lineage_depth, r.deadline_at, w.opened_at, now()
+	r.state, r.project_id::text, r.environment_id::text, r.lineage_depth, r.deadline_at, w.opened_at, now(),
+	COALESCE(r.metadata->>'` + domain.RunMetadataTraceParent + `', ''), COALESCE(r.metadata->>'` + domain.RunMetadataTraceState + `', '')
 FROM workflow_run_waits w
 JOIN runs r ON r.id = w.run_id AND r.kind = 'workflow'
 WHERE w.id = $1::uuid AND w.kind = 'invoke'
@@ -236,9 +237,11 @@ func (q *Queries) StartWorkflowChildAdmitted(ctx context.Context, waitID string,
 		depth                  int32
 		parentDeadline         *time.Time
 		openedAt, now          time.Time
+		traceparent, state     string
 	)
 	err := q.db.QueryRow(ctx, workflowInvokeLockSQL, waitID).Scan(&start.ParentRunID, &start.ChildRunID, &invokeText,
-		&waitState, &started, &parentState, &projectID, &environmentID, &depth, &parentDeadline, &openedAt, &now)
+		&waitState, &started, &parentState, &projectID, &environmentID, &depth, &parentDeadline, &openedAt, &now,
+		&traceparent, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return start, nil
 	}
@@ -258,6 +261,8 @@ func (q *Queries) StartWorkflowChildAdmitted(ctx context.Context, waitID string,
 	child := workflowChild{
 		id: start.ChildRunID, parent: start.ParentRunID, projectID: projectID, environmentID: environmentID,
 		depth: int(depth) + 1, parentDeadline: parentDeadline, target: target, deadlineOf: deadline,
+		// The child is in the trace of its parent: the timer that starts it has no trace of its own.
+		metadata: WithRunTrace(ContextWithTrace(context.Background(), traceparent, state), nil), //nolint:contextcheck // See above.
 	}
 	inserted, missing, err := q.insertChild(ctx, child)
 	if err != nil || !inserted {
@@ -335,6 +340,8 @@ type workflowChild struct {
 	parentDeadline        *time.Time
 	target                WorkflowInvokeTarget
 	deadlineOf            WorkflowChildDeadline
+	// metadata holds the trace of the parent, or is nil.
+	metadata map[string]string
 }
 
 // inputRef is a copy of the reference to the input of the child, or nil for an inline input. The child takes the
@@ -374,7 +381,7 @@ func (q *Queries) insertJobChild(ctx context.Context, c workflowChild) error {
 	run := &domain.JobRun{
 		ID: c.id, JobID: c.target.DefinitionID, ProjectID: c.projectID, Payload: c.target.Input, PayloadRef: c.inputRef(),
 		ParentRunID: c.parent, LineageDepth: c.depth, TriggeredBy: domain.TriggerSpawn, NextRetryAt: &now,
-		IdempotencyKey: "invoke:" + c.id,
+		IdempotencyKey: "invoke:" + c.id, Metadata: c.metadata,
 	}
 	if c.target.Version != "" {
 		if version, err := strconv.Atoi(c.target.Version); err == nil {
@@ -407,18 +414,18 @@ func (q *Queries) insertWorkflowChild(ctx context.Context, c workflowChild) erro
 		moved AS (
 			INSERT INTO runs (id, project_id, environment_id, kind, definition_id, version_id, state, attempt, max_attempts,
 				queue_name, dispatch_mode, payload, parent_run_id, root_run_id, lineage_depth, triggered_by,
-				idempotency_key, queued_at, next_retry_at, deadline_at)
+				idempotency_key, queued_at, next_retry_at, deadline_at, metadata)
 			SELECT $1::uuid, $2::uuid, $3::uuid, 'workflow', v.workflow_id, v.version_id, 'queued', 1, v.max_attempts,
 				v.queue_name, v.dispatch_mode, $6::jsonb, $7::uuid,
 				COALESCE((SELECT COALESCE(p.root_run_id, p.id) FROM runs p WHERE p.id = $7::uuid AND p.kind = 'workflow'), $7::uuid),
-				$8, '`+domain.TriggerSpawn+`', 'invoke:' || $1::text, now(), CURRENT_TIMESTAMP, $9
+				$8, '`+domain.TriggerSpawn+`', 'invoke:' || $1::text, now(), CURRENT_TIMESTAMP, $9, $10::jsonb
 			FROM version v
 			ON CONFLICT (id) DO NOTHING
 			RETURNING `+runInsertMoved+`
 		)`+runInsertEffects(runInsertLinked, true)+`
 		SELECT EXISTS (SELECT 1 FROM moved)`,
 		c.id, c.projectID, c.environmentID, c.target.DefinitionID, c.target.VersionID, jsonText(c.target.Input), c.parent,
-		c.depth, deadline).Scan(&inserted)
+		c.depth, deadline, runTraceDocument(c.metadata)).Scan(&inserted)
 	if err != nil {
 		return err
 	}

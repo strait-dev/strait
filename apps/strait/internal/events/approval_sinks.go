@@ -27,14 +27,17 @@ type approvalNewsPayload struct {
 type approvalWebhookPayload struct {
 	ActionID   string     `json:"action_id,omitempty"`
 	ApprovalID string     `json:"approval_id"`
+	EventID    string     `json:"event_id,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	ProjectID  string     `json:"project_id"`
 	ReasonCode string     `json:"reason_code,omitempty"`
 	RunID      string     `json:"run_id"`
+	Seq        int64      `json:"seq"`
 	State      string     `json:"state"`
 	StepRunID  string     `json:"step_run_id,omitempty"`
 	Timestamp  time.Time  `json:"timestamp"`
 	Type       string     `json:"type"`
+	Version    int        `json:"version"`
 }
 
 // approvalNews is an approval event and the type a subscription asks for to get it.
@@ -104,6 +107,7 @@ func (r *Relay) approvalWebhookRows(e *batchEvent, due time.Time) ([]store.Outbo
 	payload, err := json.Marshal(approvalWebhookPayload{
 		ActionID: a.ActionID, ApprovalID: a.ApprovalID, ExpiresAt: a.ExpiresAt, ProjectID: e.event.ProjectID, ReasonCode: a.ReasonCode,
 		RunID: a.RunID, State: a.State, StepRunID: a.StepRunID, Timestamp: e.event.CreatedAt.UTC(), Type: a.eventType,
+		EventID: domain.PublicEventID(e.event.ID), Seq: e.event.Seq, Version: e.event.Version,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("marshal webhook payload: %w", err)

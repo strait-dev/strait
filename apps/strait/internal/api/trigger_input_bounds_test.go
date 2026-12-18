@@ -170,20 +170,3 @@ func TestTrigger_TraceHeadersAcceptBoundary_RUNS016(t *testing.T) {
 	require.Equal(t, http.StatusCreated,
 		w.Code)
 }
-
-func TestApplyRunTraceHeaderMetadata_TruncatesOversizeValues(t *testing.T) {
-	t.Parallel()
-
-	tooLongTraceparent := strings.Repeat("t", 300)
-	tooLongOther := strings.Repeat("x", 9000)
-
-	got := applyRunTraceHeaderMetadata(nil, tooLongTraceparent, tooLongOther, tooLongOther, tooLongOther)
-	require.Len(t, got[domain.
-		RunMetadataTraceParent], maxTraceparentLen)
-	require.Len(t, got[domain.
-		RunMetadataTraceState], maxTraceHeaderLen)
-	require.Len(t, got[domain.
-		RunMetadataSentryTrace], maxTraceHeaderLen)
-	require.Len(t, got[domain.
-		RunMetadataSentryBaggage], maxTraceHeaderLen)
-}

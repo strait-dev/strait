@@ -15,7 +15,8 @@ const (
 
 // pipelineRunEventColumns is what pipelineRunEvents reads of a row of runs, read as r.
 const pipelineRunEventColumns = `r.id, r.project_id, r.environment_id, r.definition_id, r.state, r.undo_state,
-	r.failure_reason, r.triggered_by, r.created_at, r.started_at, r.finished_at`
+	r.failure_reason, r.triggered_by, r.created_at, r.started_at, r.finished_at,
+	r.trace_context->>'` + traceparentKey + `' AS trace_parent`
 
 // pipelineRunEndFields are the payload fields that say how a run ended and how its undo stands.
 const pipelineRunEndFields = `'undo_state', w.undo_state, 'failure_reason', w.failure_reason, `
@@ -24,8 +25,8 @@ const pipelineRunEndFields = `'undo_state', w.undo_state, 'failure_reason', w.fa
 // expression that returns pipelineRunEventColumns. fields are payload fields beside the ones of every
 // event, as SQL that reads the rows as w and ends in a comma.
 func pipelineRunEvents(topic, rows, fields string) string {
-	return `INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
-		SELECT w.project_id, w.environment_id, '` + topic + `', 'pipeline_run', w.id::text,
+	return `INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
+		SELECT w.project_id, w.environment_id, '` + topic + `', 'pipeline_run', w.id::text, w.trace_parent,
 		       jsonb_build_object(` + fields + `
 		           'pipeline_run_id', w.id, 'pipeline_id', w.definition_id, 'project_id', w.project_id,
 		           'state', w.state, 'triggered_by', w.triggered_by,

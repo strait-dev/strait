@@ -84,6 +84,7 @@ var sourceGuards = []guard{
 	{dir: "internal/telemetry", tests: []string{
 		"TestAlertRules", "TestAuditAlerts_PromQLParses", "TestAuditAlerts_RequiredAlertsPresent", "TestAuditDashboardDrift",
 		"TestAuditDashboard_JSONValid_OBS045", "TestExportedMetricNames",
+		"TestOBS015_EverySpanAttributeIsInTheTable", "TestOBS015_EverySpanNameIsInTheTable",
 		"TestGrafanaDashboards_DatasourceAndIntervalVariables", "TestGrafanaDashboards_JSONValidAndRegisteredMetrics",
 		"TestGrafanaDashboards_MetricRefsRegistered", "TestGrafanaDashboards_PromQLShape",
 		"TestGrafanaProvisioningFiles", "TestGrafanaSmokeScriptSyntax", "TestMetricIDLabels",

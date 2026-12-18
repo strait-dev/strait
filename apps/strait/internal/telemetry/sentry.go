@@ -46,6 +46,12 @@ type SentryConfig struct {
 	MaxSpans                int
 	MaxErrorDepth           int
 	StrictTraceContinuation bool
+
+	// Mode, Region and Version tag the events whose capture site set no runtime
+	// tags, such as an error log outside a request. An empty Version is the Release.
+	Mode    string
+	Region  string
+	Version string
 }
 
 const sentryFlushTimeout time.Duration = 2 * time.Second
@@ -86,15 +92,19 @@ func EnsureSentryHub(ctx context.Context) context.Context {
 // with a fake transport so classifier behavior is exercised through the SDK.
 func SentryClientOptions(cfg SentryConfig, tracesSampleRate float64) sentry.ClientOptions {
 	tracesSampleRate = normalizeSentrySampleRate(tracesSampleRate)
+	runtime := SentryRuntime{Mode: cfg.Mode, Region: cfg.Region, Version: firstNonEmpty(cfg.Version, cfg.Release)}
+	limiter := newSentryLimiter()
 	opts := sentry.ClientOptions{
-		Dsn:                     cfg.DSN,
-		Environment:             cfg.Environment,
-		Release:                 cfg.Release,
-		Debug:                   cfg.Debug,
-		AttachStacktrace:        true,
-		SampleRate:              1.0,
-		EnableTracing:           tracesSampleRate > 0,
-		BeforeSend:              BeforeSend,
+		Dsn:              cfg.DSN,
+		Environment:      cfg.Environment,
+		Release:          cfg.Release,
+		Debug:            cfg.Debug,
+		AttachStacktrace: true,
+		SampleRate:       1.0,
+		EnableTracing:    tracesSampleRate > 0,
+		BeforeSend: func(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
+			return beforeSend(event, hint, runtime, limiter)
+		},
 		BeforeSendTransaction:   BeforeSendTransaction,
 		BeforeBreadcrumb:        BeforeBreadcrumb,
 		MaxBreadcrumbs:          cfg.MaxBreadcrumbs,
@@ -136,8 +146,15 @@ func normalizeSentrySampleRate(rate float64) float64 {
 	return rate
 }
 
-// BeforeSend applies Strait's event filter and redaction policy.
+// BeforeSend applies Strait's event filter, tags and redaction policy. The client that
+// SentryClientOptions describes also knows the process and limits each group of events.
 func BeforeSend(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
+	return beforeSend(event, hint, SentryRuntime{}, nil)
+}
+
+// beforeSend prepares an event, or drops it. The limiter comes after the filter, so an
+// expected error takes no place in its group, and before the redaction, the costly part.
+func beforeSend(event *sentry.Event, hint *sentry.EventHint, runtime SentryRuntime, limiter *sentryLimiter) *sentry.Event {
 	if event == nil {
 		return nil
 	}
@@ -146,6 +163,10 @@ func BeforeSend(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
 	}
 	ApplySentryFingerprint(event, hint)
 	ApplySentryErrorTags(event, hint)
+	if limiter != nil && !limiter.allow(event) {
+		return nil
+	}
+	fillEventTags(event, hint, runtime)
 	sanitizeSentryEvent(event)
 	return event
 }
@@ -221,6 +242,7 @@ func (h *SentryHandler) Handle(ctx context.Context, r slog.Record) error {
 
 	if hub := sentry.GetHubFromContext(ctx); hub != nil {
 		hub.WithScope(func(scope *sentry.Scope) {
+			setSentrySpanTags(ctx, scope)
 			captureErr := configureSentryLogScope(scope, r)
 			if captureErr != nil {
 				hub.CaptureException(captureErr)
@@ -232,6 +254,7 @@ func (h *SentryHandler) Handle(ctx context.Context, r slog.Record) error {
 	}
 
 	sentry.WithScope(func(scope *sentry.Scope) {
+		setSentrySpanTags(ctx, scope)
 		captureErr := configureSentryLogScope(scope, r)
 		if captureErr != nil {
 			sentry.CaptureException(captureErr)

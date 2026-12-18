@@ -3,7 +3,7 @@
 Traces, metrics, logs, profiles and error reports: OpenTelemetry tracing with a bounded exporter,
 the Prometheus metric set (`Metrics`), structured JSON logging with a log bridge, Pyroscope
 profiling, Sentry with scrubbing and fixed tags, and two probes (`DBWatchdog` for long
-transactions, `PoolSampler` for pool saturation). `cmd/strait` initializes it first; every module
+transactions, `PoolSampler` for the gauges of a connection pool). `cmd/strait` initializes it first; every module
 that records a span, a metric or a log uses it, and the dashboards and alert rules in
 `apps/strait/monitoring/` read what it exports.
 
@@ -18,6 +18,11 @@ that records a span, a metric or a log uses it, and the dashboards and alert rul
 - `InitSentry(SentryConfig)`, `NewSentryHandler`, `AddSentryBreadcrumb`, `SentryTag` constants,
   `SetSentryTag`, `RequiredSentryTags`, `DisableSentry`, `MarkExpectedNotFound`,
   `MarkRetryableResolved`, `ScrubSecrets`, `SanitizeValue`.
+- `EdgePropagator()`: reads the trace headers of a request from outside. Only the router uses it.
+- `span_table.go`: the one table of span names and attribute keys (`SpanExecutorExecute`, `SpanKeyRunID` and the
+  rest). `StartSpan` starts a span, and `FailSpan`, `FailSpanExpected` and `FailSpanDefect` mark one failed. An
+  error names itself on a span with `SpanErrorCode` (`SpanCoder`). `StepSpanID` and `RecordSpanWithID` give the span
+  of a step an id that every process can work out, which needs the generator of `NewSpanIDGenerator`.
 - `SetSpanTenant(ctx, projectID, environmentID)`: the only way tenant ids reach telemetry.
 - `RunRecovered(task, fn)`: runs one pass of background work, logs a panic in it with the stack and
   says whether there was one. Every background loop and pool task of the server goes through it.
@@ -56,9 +61,25 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
 3. Spans carry tenant ids through `SetSpanTenant`; the sampler is a pure function of the trace id, so a
    trace is in or out as a whole, and `BoundedSpanProcessor` still exports error spans of unsampled
    traces. Queue claims and enqueues, worker failures and timeouts, outbox delivery, webhook claims,
-   log drain delivery, and dispatch calls record their error and error status on the span.
-4. Sentry events pass `BeforeSend`: scrub secrets, apply the required tags (mode, region, version,
-   subsystem), fingerprint, and drop errors marked expected.
+   log drain delivery, and dispatch calls record their error and error status on the span. The last step
+   before the exporter (`spanscrub.go`) drops every key that is not in the table, renames a key to its one
+   exported name, writes ids in their public form, keeps only scheme and host of a URL, and replaces a value
+   that does not look like an id or a state. No error text leaves in a span: the log with the trace id has it.
+4. `EdgePropagator` accepts one valid `traceparent` and starts a new trace for anything else, with no error. It
+   keeps a valid `tracestate` of at most 512 bytes and reads no baggage. The sampled flag of a caller is ignored:
+   the trace id is continued and the sampler decides by it. `Init` sets the W3C propagator also without an
+   endpoint, so the trace of a caller reaches the customer's code on a server that exports nothing.
+5. Sentry events pass `BeforeSend`: drop errors marked expected, fingerprint, drop what is over the limit
+   of its group, fill the required tags that the capture site did not set (subsystem, mode, region,
+   version, and the status class when the error has one), and scrub secrets. An error log also takes
+   the project and environment of its span.
+6. The limit (`sentry_limit.go`) belongs to the client of `SentryClientOptions`: 60 events in any minute
+   for one group, which is the fingerprint, or else the error type and the line that reported it. It
+   decides from memory under a short lock, so it never makes a request wait, and
+   `strait_sentry_events_dropped_total` counts the drops. At most 256 groups are kept; the groups past
+   them share one limit. Transactions and check-ins are not limited.
+7. `PoolSampler` reads each database pool when it is scraped. It is the only source of
+   `strait_db_pool_*`; `store.PoolTuner` only logs advice.
 
 ## Invariants and gotchas
 
@@ -74,6 +95,8 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
   `pipeline_id`, `step_ref` or `url_host` on a metric label. The view strips them, but the call-site
   rule is the first defence: one value per tenant is one series per instrument. Those values belong on
   spans and logs.
+- A span name or attribute key that is not in `span_table.go` fails `span_names_test.go`, and the
+  exporter would drop the key. Use its constants in new code.
 - The span queue is bounded and drops under pressure rather than blocking a request; drops are
   counted and logged once a minute.
 - A panic in a task of a `tick.Scope` or a `pool.Pool` ends that task, and in a scope also the others.
@@ -88,6 +111,9 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
 
 ## Testing
 
+A test reads spans, metrics and logs with `internal/testutil/telemetrytest`. In a test binary `Init` and
+`InitLogBridge` return `ErrExportFromTest` for an address outside the machine.
+
 Unit tests cover the guards, redaction, sampling and shutdown drain. Policy tests read the repository:
 metric naming, the Prometheus rules (`monitoring/prometheus-rules.yaml`) and Grafana dashboards
 reference only registered metrics, each `runbook_url` of an alert opens a page of `apps/docs` that names
@@ -96,6 +122,8 @@ the alert (`alert_runbooks_test.go`), and audit dashboards do not drift. Integra
 
 ## Changing it
 
-A new metric goes on `Metrics` with its name and help, plus a panel or rule when on-call needs it, and
-the metric reference in `apps/docs`. A new Sentry tag goes in `sentry_tags.go` with its normalizer.
+A new span name or attribute key goes in `span_table.go`, an id with its public prefix.
+A new metric goes on `Metrics` with its name and help, plus a panel or rule when on-call needs it. The
+metric reference, `apps/docs/operations/metrics.mdx`, is written from the code: run
+`go test ./internal/telemetry -run TestExportedMetricNames -update-metric-reference`. A new Sentry tag goes in `sentry_tags.go` with its normalizer.
 A new setting goes in `internal/config`, `.env.example` and the environment variable page.

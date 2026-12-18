@@ -261,6 +261,7 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 	// concatenation keeps the planner on the primary key: while the statistics
 	// lag behind a burst, it would read every due row through a partial index to
 	// find these few. The model is specs/rowclaim.
+	// run-kinds: all. It reads the trace of the run that the delivery names.
 	query := `
 		WITH claimable AS (
 			SELECT locked.id, candidates.host, candidates.walked
@@ -293,7 +294,10 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 		       claimed.attempts, claimed.max_attempts, claimed.last_status_code, claimed.last_error, claimed.next_retry_at,
 		       claimed.delivered_at, claimed.created_at, claimed.updated_at, claimed.event_trigger_id, claimed.subscription_id,
 		       claimed.payload, claimed.webhook_secret, claimed.project_id AS delivery_project_id, claimed.project_id AS scope_project_id,
-		       COALESCE(org_ref_of(p.org_id), ''), claimed.claim_token, claimed.lease_expires_at, claimed.host, claimed.walked, claimed.event_id
+		       COALESCE(org_ref_of(p.org_id), ''), claimed.claim_token, claimed.lease_expires_at, claimed.host, claimed.walked, claimed.event_id,
+		       -- The trace of the event while its outbox row is kept, and then that of the run.
+		       COALESCE((SELECT o.trace_context FROM event_outbox o WHERE o.id = claimed.event_id),
+		                (SELECT ` + runTraceparentSQL("r") + ` FROM runs r WHERE r.id = claimed.run_id), '')
 		FROM claimed
 		LEFT JOIN projects p ON p.id = claimed.project_id
 		ORDER BY claimed.next_retry_at, claimed.created_at`
@@ -725,7 +729,7 @@ func scanClaimedWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, er
 		&d.Attempts, &d.MaxAttempts, &d.LastStatusCode, &lastError,
 		&d.NextRetryAt, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt,
 		&eventTriggerID, &subscriptionID, &payload, &webhookSecret, &d.ProjectID,
-		&d.ProjectID, &d.OrgID, &claimToken, &d.LeaseExpiresAt, &d.EndpointHost, &d.FromHostWalk, &eventID,
+		&d.ProjectID, &d.OrgID, &claimToken, &d.LeaseExpiresAt, &d.EndpointHost, &d.FromHostWalk, &eventID, &d.Traceparent,
 	)
 	if err != nil {
 		return nil, err

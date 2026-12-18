@@ -55,8 +55,9 @@ counted AS (
 	RETURNING a.versions_gone
 ),
 alert AS (
-	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
 	SELECT r.project_id, r.environment_id, '` + TopicWorkflowRunVersionHeld + `', 'run', r.id::text,
+		r.metadata->>'` + domain.RunMetadataTraceParent + `',
 		jsonb_build_object('run_id', r.id, 'workflow_id', r.definition_id, 'project_id', r.project_id,
 			'version_id', r.version_id, 'code_version', $3::text)
 	FROM runs r

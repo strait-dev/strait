@@ -37,6 +37,8 @@ type OutboxEvent struct {
 	TraceContext  string
 	CreatedAt     time.Time
 	Attempts      int
+	// Version is the shape of Payload. It is read only: an insert leaves it to the column's default.
+	Version int
 }
 
 // OutboxOutcome is what one relay pass did with one event. An event with no
@@ -202,7 +204,7 @@ func (q *Queries) HoldOutboxFence(ctx context.Context, system SystemScope, fence
 }
 
 const outboxColumns = `seq, id::text, project_id::text, COALESCE(environment_id::text, ''), topic,
-	aggregate_type, aggregate_id, payload, COALESCE(trace_context, ''), created_at, attempts`
+	aggregate_type, aggregate_id, payload, COALESCE(trace_context, ''), created_at, attempts, version`
 
 // ListPendingOutboxEvents returns the events due for publishing, oldest first.
 // An event waits while an earlier one of the same aggregate is backing off, so
@@ -263,7 +265,7 @@ func (q *Queries) queryOutbox(ctx context.Context, query string, limit int) ([]O
 	for rows.Next() {
 		var e OutboxEvent
 		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.EnvironmentID, &e.Topic,
-			&e.AggregateType, &e.AggregateID, &e.Payload, &e.TraceContext, &e.CreatedAt, &e.Attempts); err != nil {
+			&e.AggregateType, &e.AggregateID, &e.Payload, &e.TraceContext, &e.CreatedAt, &e.Attempts, &e.Version); err != nil {
 			return nil, fmt.Errorf("scan outbox event: %w", err)
 		}
 		events = append(events, e)

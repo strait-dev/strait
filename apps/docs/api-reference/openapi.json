@@ -5118,6 +5118,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "trace_id": {
+            "description": "W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace.",
+            "type": "string"
+          },
           "triggered_by": {
             "type": "string"
           }
@@ -6371,6 +6375,10 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "trace_id": {
+            "description": "W3C trace id of the run, the same for every job run of its steps. Absent when the run started with no trace.",
+            "type": "string"
           },
           "triggered_by": {
             "type": "string"
@@ -8117,6 +8125,10 @@
                 "timeout_secs_override": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "trace_id": {
+                  "description": "W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace.",
+                  "type": "string"
                 },
                 "triggered_by": {
                   "type": "string"
@@ -11524,6 +11536,10 @@
             "type": "string"
           },
           "state": {
+            "type": "string"
+          },
+          "trace_id": {
+            "description": "W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace.",
             "type": "string"
           },
           "version_id": {
@@ -28661,7 +28677,7 @@
         ]
       },
       "post": {
-        "description": "Creates a new log drain to forward job execution logs to an external destination. Requires a project-wide API key; a key bound to one environment is refused with 403.",
+        "description": "Creates a new log drain to forward job execution logs to an external destination. Each line carries the event that ended its run: its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. Requires a project-wide API key; a key bound to one environment is refused with 403.",
         "operationId": "create-log-drain",
         "requestBody": {
           "content": {
@@ -38266,7 +38282,7 @@
     },
     "/v1/projects/{projectID}/activity/stream": {
       "get": {
-        "description": "Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers.",
+        "description": "Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers. Each update carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today.",
         "operationId": "stream-project-activity",
         "parameters": [
           {
@@ -42403,7 +42419,7 @@
     },
     "/v1/runs/{runID}/stream": {
       "get": {
-        "description": "Opens an SSE stream for real-time updates on a run's execution.",
+        "description": "Opens an SSE stream for real-time updates on a run's execution. A status_change message carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today.",
         "operationId": "stream-run",
         "parameters": [
           {
@@ -45039,7 +45055,7 @@
         ]
       },
       "post": {
-        "description": "Creates a new webhook subscription to receive event notifications.",
+        "description": "Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version.",
         "operationId": "create-webhook-subscription",
         "requestBody": {
           "content": {

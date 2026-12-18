@@ -241,9 +241,10 @@ func TestUndoJobRun_RUNS349(t *testing.T) {
 	step.CompensationTimeoutSecs = 45
 	run := undoTestRun()
 	run.Tags = map[string]string{"env": "prod"}
+	run.TraceContext = map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "tracestate": "vendor=value"}
 	wc := testWfCtx(run, []domain.PipelineStep{step})
 
-	job := undoJobRun(wc, &domain.CompensationRun{
+	job := undoJobRun(t.Context(), wc, &domain.CompensationRun{
 		ID: "cr-1", StepRunID: "sr-1", StepRef: "charge", CompensationJobID: "job-refund", Input: json.RawMessage(`{"step_ref":"charge"}`),
 	})
 
@@ -255,6 +256,8 @@ func TestUndoJobRun_RUNS349(t *testing.T) {
 	assert.JSONEq(t, `{"step_ref":"charge"}`, string(job.Payload))
 	assert.Equal(t, "wfr-1", job.Metadata[domain.RunMetadataCompensationPipelineRunID])
 	assert.Equal(t, "cr-1", job.Metadata[domain.RunMetadataCompensationRunID])
+	assert.Equal(t, run.TraceContext["traceparent"], job.Metadata[domain.RunMetadataTraceParent], "OBS-013: the undo is in the trace of its run")
+	assert.Equal(t, "vendor=value", job.Metadata[domain.RunMetadataTraceState])
 	assert.Nil(t, job.ExpiresAt)
 	assert.Empty(t, job.PipelineStepRunID, "a step run would hand it the deadline of the pipeline run")
 	assert.Zero(t, job.JobVersion, "the insert pins the current version")

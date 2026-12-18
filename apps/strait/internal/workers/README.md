@@ -358,6 +358,10 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   its output (`declareError`). Only the server gives that status: a worker that sends it has failed. An error that
   cannot be read is dropped and the failure reason decides.
 - An assignment carries the deadline of its call and the trace context of its run. No other run metadata is sent.
+- Each message a worker sends has a span (`workerMessageSpans`) except heartbeats and log lines, which come too
+  often. A message about a run is in the trace of the assignment, which the gateway keeps in memory while the run is
+  on the stream; a run that another gateway sent gets a trace of its own. The connect span ends when the
+  worker is registered, not when its stream ends.
 - An assignment over the send limit is refused the same way before it is queued, because sending it would end
   the stream on every attempt. The send limit fits the largest payload a trigger accepts, as `jsonb` writes it.
 - A worker that closes its side gets the status `OK` once its results are stored, and `Unavailable` when the

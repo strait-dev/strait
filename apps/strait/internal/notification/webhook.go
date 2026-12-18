@@ -19,6 +19,7 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 )
 
 const (
@@ -137,6 +138,7 @@ func (w *WebhookSender) post(ctx context.Context, cfg *webhookConfig, delivery *
 	req.Header.Set("X-Event-Type", delivery.EventType)
 	// Delivery is at least once: receivers drop repeats by this id, signed or not.
 	req.Header.Set("X-Strait-Delivery-Id", delivery.ID)
+	store.SetTraceHeaders(ctx, req.Header)
 
 	if cfg.Secret != "" {
 		timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)

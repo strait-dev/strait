@@ -43,6 +43,7 @@ func (r *ConnectionRegistry) deliver(task *store.GatewayTask, msg *workerv1.Serv
 	r.changeLocked(w, func() { w.SlotsAvailable-- })
 	w.tasks[task.ID] = task.RunID
 	w.runs.add(task.RunID, task.ID)
+	w.runs.keepTrace(task.RunID, traceparentOf(msg))
 	return nil
 }
 

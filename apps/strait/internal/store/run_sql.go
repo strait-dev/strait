@@ -63,12 +63,13 @@ run_timeline AS (
 }
 
 // Outbox rows hold ids, states and times only: inputs, outputs, errors, tags and metadata stay on
-// the run. The insert has no RETURNING and no conflict target, which row level security on the
+// the run, all but its trace context. The insert has no RETURNING and no conflict target, which row level security on the
 // outbox requires.
 const runMovedOutboxEffect = `
 run_outbox AS (
-	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
 	SELECT m.project_id, m.environment_id, 'run.state_changed', 'run', m.id::text,
+	       m.metadata->>'` + domain.RunMetadataTraceParent + `',
 	       jsonb_build_object(
 	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
 	           'state', m.state, 'from_state', m.from_state, 'attempt', m.attempt, 'execution_mode', m.dispatch_mode,
@@ -480,8 +481,9 @@ gone_cleanups AS (
 	WHERE (x.parent_run_id = g.id OR x.cleanup_run_id = g.id) AND g.kind = 'workflow' AND ` + goneWorkflowRun + `
 ),
 ` + side.String() + releaseBigValues("gone", ValueOwnerRun) + deleteApprovalsOf("gone") + `run_outbox AS (
-	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
 	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,
+	       g.metadata->>'` + domain.RunMetadataTraceParent + `',
 	       jsonb_build_object(
 	           'run_id', g.id, 'job_id', g.definition_id, 'project_id', g.project_id,
 	           'state', g.state, 'attempt', g.attempt, 'execution_mode', g.dispatch_mode,

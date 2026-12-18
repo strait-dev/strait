@@ -228,6 +228,7 @@ type WorkflowRunResponse struct {
 	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
 	DeadlineAt     *time.Time `json:"deadline_at,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`
+	TraceID        string     `json:"trace_id,omitempty" doc:"W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace."`
 	// Created is false when the idempotency key returned the run of an earlier trigger.
 	Created bool `json:"created"`
 }
@@ -268,7 +269,7 @@ func (s *Server) handleTriggerWorkflow(ctx context.Context, input *TriggerWorkfl
 	return &TriggerWorkflowOutput{Body: &WorkflowRunResponse{
 		ID: run.ID, WorkflowID: run.WorkflowID, VersionID: run.VersionID, CodeVersion: run.CodeVersion, State: string(run.State),
 		IdempotencyKey: run.IdempotencyKey, ExpiresAt: run.ExpiresAt, DeadlineAt: run.DeadlineAt, CreatedAt: run.CreatedAt,
-		Created: fresh,
+		TraceID: run.TraceID, Created: fresh,
 	}}, nil
 }
 

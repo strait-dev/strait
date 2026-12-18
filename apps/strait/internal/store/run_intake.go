@@ -27,8 +27,8 @@ import (
 
 const runCreatedOutboxEffect = `
 run_outbox AS (
-	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, payload)
-	SELECT m.project_id, m.environment_id, 'run.created', 'run', m.id::text,
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
+	SELECT m.project_id, m.environment_id, 'run.created', 'run', m.id::text, m.trace_parent,
 	       jsonb_build_object(
 	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
 	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.dispatch_mode,
@@ -78,11 +78,12 @@ const runInsertColumns = `id, project_id, environment_id, kind, definition_id, v
 
 // runInsertMoved are the columns of moved that the effects, the writes made with an insert and
 // the answer read. The payload and the other documents are not among them: moved is stored once
-// per statement and read several times.
+// per statement and read several times. trace_parent is the trace the run was stored with, which its
+// created event carries on.
 const runInsertMoved = `NULL::text AS from_state, id, project_id, environment_id, definition_id, version_id,
 	job_version, state, failure_reason, attempt, max_attempts, queue_name, concurrency_key, dispatch_mode,
 	parent_run_id, continued_from_run_id, scheduled_at, started_at, finished_at, deadline_at,
-	ready_generation, created_at`
+	ready_generation, created_at, metadata->>'` + domain.RunMetadataTraceParent + `' AS trace_parent`
 
 // runInsertInputColumns are the columns a run brings, with their types, in parameter order from $1.
 // source is the place of the run's job in runInsertSources.
@@ -396,6 +397,7 @@ func fillRunInsertDefaults(run *domain.JobRun) {
 	if run.TriggeredBy == "" {
 		run.TriggeredBy = domain.TriggerManual
 	}
+	run.TraceID = domain.RunTraceID(run.Metadata)
 }
 
 // runInsertGuards are the guards one run adds to its statement.

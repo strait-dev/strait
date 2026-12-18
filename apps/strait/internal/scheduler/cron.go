@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -231,7 +232,9 @@ func isCronAdmissionLimitError(err error) bool {
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // the fire claim, admission and its keep or drop stay in one function so the durability order reads top to bottom
 func (cs *CronScheduler) startCronPipelineRun(ctx context.Context, pipeline domain.Pipeline, fire cronFire, now time.Time) bool {
-	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerPipeline")
+	// A trace of its own, linked to the pass, as traceJobFires gives a job.
+	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerPipeline",
+		trace.WithNewRoot(), trace.WithLinks(trace.LinkFromContext(ctx)))
 	defer span.End()
 
 	fireKey := cronFireKey(pipeline.ID, fire.scheduledAt)

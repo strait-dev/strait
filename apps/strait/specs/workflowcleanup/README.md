@@ -23,6 +23,9 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 5. A cleanup that used up its tries does not stop the others (`EachHasItsTurn`), and the cleanup run then ends `failed`
    (`FailureShows`).
 6. A cleanup call starts no step of the run that ended (`NoNewStep`).
+7. The failed end of a cleanup run, its event `cleanup.failed` and its Record entry are one step (`FailureIsTold`). There is one
+   of each, and none for a run that is not a cleanup run or did not fail (`OnlyFailuresAreTold`). **This is not built yet**
+   (WFL-149).
 
 ## Rules the code must follow
 
@@ -42,6 +45,10 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 7. **A cleanup call replays the parent first.** The cleanups are functions inside the customer's code, so the request holds two journals:
    the one of the parent, to build the functions again, and the one of the cleanup run. The client stops the replay at the
    first step that has no row, and never runs it. The request has a flag for this mode.
+8. **The transaction that ends the cleanup run failed writes the event and the Record entry.** An event in a transaction before it can
+   go out twice or for an end that never comes, and one after it is lost in a kill.
+9. **Only a cleanup run tells.** The run has to be one (`triggered_by` is `cleanup`). `workflows.cleanupFailed` looks only at the
+   error type today, so a customer's function that throws `strait.cleanup_failed` is taken for a cleanup.
 
 ## Where the design was not complete
 
@@ -60,6 +67,9 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 | `CreateLater`, `CreateLost` | a cleanup run created after the commit; only in a Broken configuration |
 | `Report`, `Dies`, `LeaseOut` | the last call reports its end, dies, or loses its lease |
 | `Release`, `Claim`, `Finish`, `CrashClean` | the cleanup run becomes due, is claimed, ends (`workflows.cleanupFailed` when one failed), or loses its call |
+| `TellAtEnd` | not built: the event and the Record entry in `store.Queries.EndWorkflowCall`, whose decision comes from `workflows.cleanupFailed` |
+| `Complete("failed")` | a run that is no cleanup run ends failed |
+| `TellLater`, `TellFirst` | the event or the entry in a transaction of its own; only in a Broken configuration |
 | `Begin`, `EndOne`, `NewStep` | one cleanup starts and is saved; a replay that runs on past the journal, which `workflows.Saver.Save` refuses for a call with the cleanup flag: the flag of the call token, or of the run for a save on a worker stream (`workflows.Saver.saveStream`) |
 
 ## Configurations
@@ -75,6 +85,12 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 | `WorkflowCleanupBrokenSaveAtEnd.cfg` | the cleanups are saved together | breaks `NoRepeat` |
 | `WorkflowCleanupBrokenStopAtFailure.cfg` | a failed cleanup ends the cleanup run | breaks `EachHasItsTurn` |
 | `WorkflowCleanupBrokenRunsOn.cfg` | the replay does not stop at the end of the journal | breaks `NoNewStep` |
+| `WorkflowCleanupBrokenEventLater.cfg` | the event is written after the commit of the end | breaks `FailureIsTold` |
+| `WorkflowCleanupBrokenRecordLater.cfg` | the Record entry is written after that commit | breaks `FailureIsTold` |
+| `WorkflowCleanupBrokenEventFirst.cfg` | the event is written before the end | breaks `OnlyFailuresAreTold` |
+| `WorkflowCleanupBrokenAnyRun.cfg` | any run that throws `strait.cleanup_failed` tells | breaks `OnlyFailuresAreTold` |
+
+A cleanup run that ends another way, at its deadline of 5 minutes or by a cancel, is not in the model.
 
 ## Run
 

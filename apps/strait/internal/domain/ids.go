@@ -224,6 +224,19 @@ func (p IDPrefix) Table() string {
 	return idPrefixTable[i].table
 }
 
+// PublicEventID is the public form of an outbox event's id, as receivers get it, or "" for an id that has none.
+func PublicEventID(eventID string) string {
+	id, err := uuid.Parse(eventID)
+	if err != nil {
+		return ""
+	}
+	public, err := EncodeID(IDPrefixOutboxEvent, id)
+	if err != nil {
+		return ""
+	}
+	return public
+}
+
 func (p IDPrefix) declared() bool { return p.Table() != "" }
 
 // IDErrorReason says which check an id failed.

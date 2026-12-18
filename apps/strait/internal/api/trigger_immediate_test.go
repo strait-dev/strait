@@ -14,6 +14,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -46,12 +47,13 @@ func TestNewImmediateTriggerRunBuildsRunEnvelope(t *testing.T) {
 	input := &TriggerJobInput{
 		Traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00",
 		Tracestate:  "vendor=value",
-		SentryTrace: "trace",
+		SentryTrace: "0123456789abcdef0123456789abcdef-0123456789abcdef-1",
 		Baggage:     "tenant=project-1",
 	}
 
 	state.req.ScheduledAt = &scheduledAt
 	state.req.TTLSecs = new(300)
+	ctx = store.ContextWithTrace(ctx, input.Traceparent, input.Tracestate)
 	run, err := srv.newTriggerRun(newTriggerRunBase(ctx, input, triggerJobRoute, scheduledAt.Add(-time.Hour)), state)
 	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
@@ -133,9 +135,10 @@ func TestNewTriggerRunMetadataIsIndependentAcrossRunsFromOneBase(t *testing.T) {
 	input := &TriggerJobInput{
 		Traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00",
 		Tracestate:  "vendor=value",
-		SentryTrace: "abc-def-1",
+		SentryTrace: "0123456789abcdef0123456789abcdef-0123456789abcdef-1",
 		Baggage:     "tenant=project-1",
 	}
+	ctx = store.ContextWithTrace(ctx, input.Traceparent, input.Tracestate)
 	base := newTriggerRunBase(ctx, input, bulkTriggerJobRoute, now)
 	req := TriggerRequest{Tags: map[string]string{"tier": "gold"}}
 	srv := &Server{config: &config.Config{}}

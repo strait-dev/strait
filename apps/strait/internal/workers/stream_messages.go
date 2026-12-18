@@ -58,6 +58,14 @@ type streamCloseError struct {
 
 func (e *streamCloseError) Error() string { return e.msg }
 
+// SpanErrorCode names the reason for a span. A defect of the server has none (telemetry.SpanCoder).
+func (e *streamCloseError) SpanErrorCode() string {
+	if e.detail == workerv1.ErrorCode_ERROR_CODE_UNSPECIFIED {
+		return ""
+	}
+	return e.reason
+}
+
 // GRPCStatus lets gRPC return the typed code to the worker.
 func (e *streamCloseError) GRPCStatus() *status.Status {
 	if e.detail == workerv1.ErrorCode_ERROR_CODE_UNSPECIFIED {

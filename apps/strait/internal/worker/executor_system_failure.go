@@ -5,17 +5,16 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
 
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 func (e *Executor) handleSystemFailure(ctx context.Context, run *domain.JobRun, reason string) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSystemFailure")
+	ctx, span := telemetry.StartSpan(ctx, "executor.HandleSystemFailure")
 	defer span.End()
-	span.SetStatus(codes.Error, reason)
+	telemetry.FailSpanDefect(span, string(domain.FailureReasonSystemError))
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run system failure", run, nil, map[string]any{
 		fieldFailureReason: string(domain.FailureReasonSystemError),
 	})

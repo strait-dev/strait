@@ -76,6 +76,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		if release == "" {
 			release = telemetry.BuildSentryRelease(version, commit)
 		}
+		//nolint:contextcheck // Sentry calls the hooks of its client with no context.
 		shutdownSentry, err := telemetry.InitSentry(telemetry.SentryConfig{
 			DSN:                     cfg.SentryDSN,
 			Environment:             cfg.SentryEnvironment,
@@ -85,6 +86,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 			MaxBreadcrumbs:          cfg.SentryMaxBreadcrumbs,
 			MaxSpans:                cfg.SentryMaxSpans,
 			MaxErrorDepth:           cfg.SentryMaxErrorDepth,
+			Mode:                    cfg.Mode,
+			Region:                  cfg.DefaultRegion,
 			StrictTraceContinuation: cfg.SentryStrictTraceContinuation,
 		})
 		if err != nil {

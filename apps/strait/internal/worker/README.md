@@ -232,6 +232,7 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
   storage is not checked.
 - **The notifier is down:** the loop falls back to the degraded poll interval.
 - Metrics and traces live in `metrics.go` and `heartbeat_metrics.go`; keep them on any new path.
+  Span names and keys come from `internal/telemetry/span_table.go`.
 
 ### Tuning
 

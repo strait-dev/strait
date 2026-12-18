@@ -36,6 +36,8 @@ const (
 	sinkCache        = "cache invalidation"
 	sinkBarrier      = "cache barrier"
 	sinkJobStats     = "job stats"
+	// sinkVersion is the failure of an event whose payload shape this relay does not know.
+	sinkVersion = "event version"
 )
 
 const (
@@ -121,18 +123,23 @@ type runAuditDetails struct {
 	Status        string    `json:"status"`
 }
 
+// Every webhook body and live update names its event: event_id is its public id, seq its number, which orders the
+// events of one object, and version the shape of what it carries. Fields are only added.
 type runWebhookPayload struct {
 	Attempt   int             `json:"attempt"`
 	Error     string          `json:"error"`
+	EventID   string          `json:"event_id,omitempty"`
 	JobID     string          `json:"job_id"`
 	ProjectID string          `json:"project_id"`
 	Result    json.RawMessage `json:"result"`
 	// ResultRef is set when the result is kept in object storage, and Result is null then.
 	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
 	RunID     string           `json:"run_id"`
+	Seq       int64            `json:"seq"`
 	Status    string           `json:"status"`
 	Timestamp time.Time        `json:"timestamp"`
 	Type      string           `json:"type"`
+	Version   int              `json:"version"`
 }
 
 type runNotificationPayload struct {
@@ -206,14 +213,17 @@ func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due tim
 			payload, err = json.Marshal(runWebhookPayload{
 				Attempt:   e.run.Attempt,
 				Error:     detail.Error,
+				EventID:   domain.PublicEventID(e.event.ID),
 				JobID:     e.run.JobID,
 				ProjectID: e.run.ProjectID,
 				Result:    detail.Result,
 				ResultRef: detail.ResultRef,
 				RunID:     e.run.RunID,
+				Seq:       e.event.Seq,
 				Status:    e.run.State,
 				Timestamp: e.event.CreatedAt.UTC(),
 				Type:      eventType,
+				Version:   e.event.Version,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("marshal webhook payload: %w", err)
@@ -329,7 +339,8 @@ func channelDeliveries(e *batchEvent, environmentID, eventType string, payload [
 
 // realtimeEnvelope is what a live subscriber receives. A client drops repeats by
 // id, and ignores a seq lower than one it has seen for the same table and
-// aggregate_id: a replaced relay can send an old batch after its successor.
+// aggregate_id: a replaced relay can send an old batch after its successor. ID is the raw id, which the feed has
+// always sent, and EventID the public form a webhook of the same event carries.
 type realtimeEnvelope struct {
 	ID          string          `json:"id"`
 	Seq         int64           `json:"seq"`
@@ -339,6 +350,8 @@ type realtimeEnvelope struct {
 	Action      string          `json:"action"`
 	Record      json.RawMessage `json:"record"`
 	Timestamp   time.Time       `json:"timestamp"`
+	EventID     string          `json:"event_id,omitempty"`
+	Version     int             `json:"version"`
 }
 
 // realtimeMessage returns the live update for an event, if it has one.
@@ -373,6 +386,8 @@ func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
 		Action:      action,
 		Record:      event.Payload,
 		Timestamp:   event.CreatedAt.UTC(),
+		EventID:     domain.PublicEventID(event.ID),
+		Version:     event.Version,
 	})
 	if err != nil {
 		return pubsub.PubSubMessage{}, false
@@ -392,6 +407,8 @@ type runStatusMessage struct {
 	Error     string    `json:"error,omitempty"`
 	Seq       int64     `json:"seq"`
 	Timestamp time.Time `json:"timestamp"`
+	EventID   string    `json:"event_id,omitempty"`
+	Version   int       `json:"version"`
 }
 
 // reportsError reports whether the run's stream is told the error of this state.
@@ -416,6 +433,8 @@ func statusMessage(e *batchEvent) (pubsub.PubSubMessage, bool) {
 		Error:     e.runError,
 		Seq:       e.event.Seq,
 		Timestamp: e.event.CreatedAt.UTC(),
+		EventID:   domain.PublicEventID(e.event.ID),
+		Version:   e.event.Version,
 	})
 	if err != nil {
 		return pubsub.PubSubMessage{}, false

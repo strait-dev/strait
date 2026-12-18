@@ -28,6 +28,9 @@ func InitLogBridge(ctx context.Context, serviceName, endpoint, environment strin
 	if err != nil {
 		return nil, nil, otlpEndpointParseError("log", err)
 	}
+	if err := refuseExportFromTest(u); err != nil {
+		return nil, nil, err
+	}
 	opts := []otlploghttp.Option{
 		otlploghttp.WithEndpoint(u.Host),
 	}

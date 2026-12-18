@@ -26,10 +26,13 @@ type versionHeldPayload struct {
 // keys.
 type versionHeldMessage struct {
 	CodeVersion string    `json:"code_version"`
+	EventID     string    `json:"event_id,omitempty"`
 	ProjectID   string    `json:"project_id"`
 	RunID       string    `json:"run_id"`
+	Seq         int64     `json:"seq"`
 	Timestamp   time.Time `json:"timestamp"`
 	Type        string    `json:"type"`
+	Version     int       `json:"version"`
 	VersionID   string    `json:"version_id"`
 	WorkflowID  string    `json:"workflow_id"`
 }
@@ -56,6 +59,7 @@ func (r *Relay) buildVersionHeld(e *batchEvent, due time.Time) error {
 	payload, err := json.Marshal(versionHeldMessage{
 		CodeVersion: h.CodeVersion, ProjectID: e.event.ProjectID, RunID: h.RunID, Timestamp: e.event.CreatedAt.UTC(),
 		Type: domain.WebhookEventWorkflowRunVersionHeld, VersionID: h.VersionID, WorkflowID: h.WorkflowID,
+		EventID: domain.PublicEventID(e.event.ID), Seq: e.event.Seq, Version: e.event.Version,
 	})
 	if err != nil {
 		return &sinkError{sink: sinkWebhook, err: fmt.Errorf("marshal version held payload: %w", err)}

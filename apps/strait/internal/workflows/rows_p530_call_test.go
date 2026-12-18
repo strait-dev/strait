@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
@@ -266,10 +265,6 @@ func TestEngineRunCall_WFL016_ACallOverItsTimeoutFailsAndMayRetry(t *testing.T) 
 //
 //nolint:paralleltest // sets the process-wide trace propagator
 func TestEngineRunCall_WFL025_EveryCallCarriesTheTraceOfTheRun(t *testing.T) {
-	previous := otel.GetTextMapPropagator()
-	otel.SetTextMapPropagator(propagation.TraceContext{})
-	t.Cleanup(func() { otel.SetTextMapPropagator(previous) })
-
 	const traceID = "4bf92f3577b34da6a3ce929d0e0e4736"
 	const parent = "00-" + traceID + "-00f067aa0ba902b7-01"
 	provider := sdktrace.NewTracerProvider()

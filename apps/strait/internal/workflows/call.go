@@ -18,14 +18,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/leonardomso/tick"
 	"github.com/leonardomso/tick/guard"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 
 	"strait/internal/crashpoint"
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 // The time a call may take, when the version of the workflow leaves it to the server (protocol 1.0). The budget is
@@ -74,6 +73,9 @@ type CallToken struct {
 	// Cleanup marks the call of a cleanup run: it saves only steps of type cleanup, and may read the journal of
 	// the run whose cleanups it carries out (specs/workflowcleanup, NoNewStep).
 	Cleanup bool `json:"cleanup,omitempty"`
+	// Traceparent is the span of the call, so the spans of the steps it saves are in the trace of the run whatever
+	// headers the customer's code sends.
+	Traceparent string `json:"tp,omitempty"`
 }
 
 // SignCallToken signs a token for one call that stops working at expiresAt.
@@ -122,7 +124,7 @@ func (t *CallToken) Caller() Caller {
 	return Caller{
 		RunID: t.Subject, ProjectID: t.ProjectID, EnvironmentID: t.EnvironmentID,
 		Attempt: t.Attempt, Claim: t.Claim, AssignmentID: t.AssignmentID, MaxSteps: t.MaxSteps,
-		Cleanup: t.Cleanup,
+		Cleanup: t.Cleanup, Traceparent: t.Traceparent,
 	}
 }
 
@@ -261,13 +263,18 @@ func (e *Engine) RunCall(ctx context.Context, runID string, claim int64) (store.
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("run workflow call: %w", err)
 	}
+	ctx, span := startCallSpan(ctx, open)
+	defer span.End()
 	var end CallEnd
 	if run.Mode == domain.ExecutionModeWorker {
 		end = e.workerCall(ctx, scope, open)
 	} else {
 		end = e.call(ctx, scope, open)
 	}
-	return e.End(ctx, scope, run, end)
+	markCallEnd(span, end)
+	move, err := e.End(ctx, scope, run, end)
+	telemetry.FailSpan(span, err)
+	return move, err
 }
 
 // End ends the call of run as end says, under the lock of the run (specs/workflowcall).
@@ -502,7 +509,7 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 	token, err := SignCallToken(e.runTokenKey, CallToken{
 		Subject: run.RunID, Attempt: run.Attempt, Claim: run.Claim,
 		ProjectID: run.ProjectID, EnvironmentID: run.EnvironmentID, MaxSteps: DefaultMaxSteps,
-		Cleanup: run.Cleanup,
+		Cleanup: run.Cleanup, Traceparent: store.Traceparent(ctx),
 	}, now, now.Add(timeout+tokenGrace))
 	if err != nil {
 		return CallEnd{Failure: err, FailureReason: domain.FailureReasonSystemError}
@@ -566,7 +573,7 @@ func NewCallRequest(ctx context.Context, secrets store.WorkflowSigningSecrets, b
 	if run.DeadlineAt != nil {
 		req.Header.Set(HeaderDeadline, run.DeadlineAt.UTC().Format(deadlineFormat))
 	}
-	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
+	store.SetTraceHeaders(ctx, req.Header)
 	return req, nil
 }
 

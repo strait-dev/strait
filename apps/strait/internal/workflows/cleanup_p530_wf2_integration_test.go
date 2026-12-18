@@ -193,3 +193,36 @@ func TestDefer_WFL238_ACleanupCallReadsTheJournalOfItsParentByTheCursor(t *testi
 	require.ErrorAs(t, err, &refusal)
 	assert.Equal(t, workflows.CodeNotFound, refusal.Code, "a run that is no cleanup run has no parent")
 }
+
+// OBS-010: the cleanup run that the database creates when a run ends stays in the trace of that run, and so do the
+// events of both.
+func TestOBS010_TheCleanupRunStaysInTheTraceOfItsParent(t *testing.T) {
+	s := newSelectDB(t, "workflows-obs010-cleanup")
+	const trace, traceparent = "4bf92f3577b34da6a3ce929d0e0e4736", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	run := s.registered(t, "")
+	_, err := s.pool.Exec(t.Context(), `UPDATE runs SET metadata = $2 WHERE id = $1`, run,
+		`{"_trace_parent":"`+traceparent+`","_trace_state":"a=1","other":"x"}`)
+	require.NoError(t, err)
+	claim := s.claim(t, run)
+	s.saveDefer(t, run, claim, "release")
+	s.endCall(t, run, claim, store.WorkflowCallMove{
+		To: domain.RunStateDeadLetter, Reason: domain.FailureReasonNonRetryable, Error: "card declined",
+	})
+	cleanup, ok := s.cleanupRunOf(t, run)
+	require.True(t, ok)
+
+	var metadata map[string]string
+	require.NoError(t, s.pool.QueryRow(t.Context(), `SELECT metadata FROM runs WHERE id = $1`, cleanup).Scan(&metadata))
+	assert.Equal(t, map[string]string{domain.RunMetadataTraceParent: traceparent, domain.RunMetadataTraceState: "a=1"}, metadata)
+	assert.Equal(t, trace, domain.RunTraceID(metadata))
+
+	untraced := s.registered(t, "")
+	claim = s.claim(t, untraced)
+	s.saveDefer(t, untraced, claim, "release")
+	s.endCall(t, untraced, claim, store.WorkflowCallMove{To: domain.RunStateFailed, Reason: domain.FailureReasonNonRetryable, Error: "x"})
+	cleanup, ok = s.cleanupRunOf(t, untraced)
+	require.True(t, ok)
+	metadata = nil
+	require.NoError(t, s.pool.QueryRow(t.Context(), `SELECT metadata FROM runs WHERE id = $1`, cleanup).Scan(&metadata))
+	assert.Empty(t, metadata, "a parent with no trace gives none")
+}

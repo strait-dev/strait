@@ -50,6 +50,9 @@ type waitNotifyPayload struct {
 	ProjectID   string    `json:"project_id"`
 	ExpiresAt   time.Time `json:"expires_at"`
 	CallbackURL string    `json:"callback_url"`
+	EventID     string    `json:"event_id,omitempty"`
+	Seq         int64     `json:"seq"`
+	Version     int       `json:"version"`
 }
 
 // decodeNewWait returns the id of the event wait a project's event says was
@@ -102,6 +105,9 @@ func (r *Relay) buildWait(e *batchEvent, wait store.OutboxEventWait, due time.Ti
 		ProjectID:   e.event.ProjectID,
 		ExpiresAt:   wait.ExpiresAt.UTC(),
 		CallbackURL: "/v1/events/" + wait.EventKey + "/send",
+		EventID:     domain.PublicEventID(e.event.ID),
+		Seq:         e.event.Seq,
+		Version:     e.event.Version,
 	})
 	if err != nil {
 		return &sinkError{sink: sinkWebhook, err: fmt.Errorf("marshal wait notification: %w", err)}

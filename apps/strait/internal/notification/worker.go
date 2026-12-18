@@ -13,6 +13,7 @@ import (
 	"github.com/leonardomso/tick/pool"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/crashpoint"
 	"strait/internal/deadletter"
@@ -298,9 +299,25 @@ func (w *Worker) claim(ctx context.Context, room store.NotificationRoom) ([]doma
 }
 
 //nolint:gocognit,maintidx,nestif // one status change per delivery outcome
-func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) error {
+func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) (err error) {
+	// The send is in the trace of the event it announces, which is that of the run.
+	ctx = store.ContextWithTrace(ctx, d.Traceparent, "")
+	ctx, span := telemetry.StartSpan(ctx, telemetry.SpanNotificationSend, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
+		attribute.String(telemetry.SpanKeyNotificationDeliveryID, d.ID),
+		attribute.String(telemetry.SpanKeyChannelID, d.ChannelID),
+		attribute.String(telemetry.SpanKeyProjectID, d.ProjectID),
+		attribute.Int(telemetry.SpanKeyAttempt, d.Attempts+1),
+		attribute.Int(telemetry.SpanKeyMaxAttempts, d.MaxAttempts),
+	))
+	defer func() {
+		span.SetAttributes(attribute.String(telemetry.SpanKeyStatus, d.Status))
+		telemetry.FailSpan(span, err)
+		span.End()
+	}()
+
 	ch, err := w.store.GetNotificationChannel(ctx, d.ChannelID, d.ProjectID)
 	if err != nil {
+		telemetry.FailSpan(span, err)
 		d.Attempts++
 		d.LastError = fmt.Sprintf("failed to get channel: %v", err)
 		d.Status = statusFailed
@@ -308,6 +325,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 		return w.finishClaim(ctx, d)
 	}
 	if !ch.Enabled {
+		telemetry.FailSpanExpected(span, "channel_disabled")
 		d.LastError = "notification channel disabled"
 		d.Status = statusFailed
 		d.NextRetryAt = nil
@@ -317,8 +335,10 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 		return w.finishClaim(ctx, d)
 	}
 
+	span.SetAttributes(attribute.String(telemetry.SpanKeyChannelType, ch.ChannelType))
 	sender, ok := w.senders[ch.ChannelType]
 	if !ok {
+		telemetry.FailSpanExpected(span, "channel_unsupported")
 		d.Attempts++
 		if ch.ChannelType == domain.ChannelTypeEmail {
 			d.LastError = ErrEmailTransportNotConfigured.Error()
@@ -335,6 +355,7 @@ func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) e
 	d.Attempts++
 
 	if sendErr != nil {
+		telemetry.FailSpanExpected(span, "send_failed")
 		d.LastError = sanitizeDeliveryError(sendErr)
 		if deadletter.Exhausted(d.Attempts, d.MaxAttempts) {
 			d.Status = statusFailed

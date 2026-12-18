@@ -48,7 +48,13 @@ CONSTANTS
     ChecksAtStart,   \* a run with no open step left at its start is checked at once
     GateReleases,    \* an approved cost lets the step start
     RepairKeepsStatus, \* the reaper repairs a waiting step without moving its status
-    FailCancelsJobs \* a step failure that fails the run cancels the job runs of the steps still open
+    FailCancelsJobs, \* a step failure that fails the run cancels the job runs of the steps still open
+    \* Outputs in object storage (PIPE-051).
+    Large,          \* the steps whose output is over the inline limit; {} leaves object storage out
+    AChild,         \* TRUE: step a is a child pipeline run, and its output comes from that run
+    Emits,          \* TRUE: a step that completes sends its output as an event (event_emit_key)
+    Takes,          \* the kinds of row that take the value in the transaction that writes its key
+    DeleteReleases  \* the delete of a run lets go of the values of its steps and of its undo
 
 VARIABLES
     run,       \* runs.state
@@ -61,9 +67,10 @@ VARIABLES
     paused,    \* pauses used so far
     retried,   \* retries used so far
     repaired,  \* repairs of the reaper so far
-    jobs       \* the job steps whose job run is queued or running
+    jobs,      \* the job steps whose job run is queued or running
+    val        \* the large outputs and who refers to them, see "Large outputs"
 
-vars == <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+vars == <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs, val>>
 
 Steps == {"a", "b", "c"}
 Kind(s) == IF s = "a" THEN AKind ELSE "job"
@@ -130,6 +137,32 @@ Init ==
     /\ begun = [s \in Steps |-> FALSE] /\ approved = {}
     /\ due = (ChecksAtStart /\ \A s \in Steps : sr[s] \in FinalSRStates)
     /\ kept = TRUE /\ paused = 0 /\ retried = 0 /\ repaired = 0 /\ jobs = {}
+    /\ val = [made |-> {}, gone |-> {}, ptr |-> {}, own |-> {}, srcGone |-> {}, emitGone |-> {},
+              retryGone |-> FALSE, planned |-> FALSE]
+
+-----------------------------------------------------------------------------
+\* Large outputs (PIPE-051). A value is named by the step that made it. A row that holds its key is <<kind, s, v>>:
+\*   "src"    what gave step s its output: its job run, the event of a wait, or the child pipeline run
+\*   "step"   the step run of s
+\*   "pay"    the job run or child run of s, whose payload holds the output of the step before it
+\*   "emit"   the event that step s sent
+\*   "undo"   the undo step of s (compensation_runs)
+\*   "retry"  the step run of s in the linked run of a retry or replay
+\* ptr are the rows that hold a key, own the rows of big_value_refs. A value that no row owns is deleted by a sweep. The
+\* upload, the grace of a value that nobody took yet and the race of a take and a sweep are in specs/bigvalue.
+Keep(old, rows) == [old EXCEPT !.ptr = @ \cup rows, !.own = @ \cup {x \in rows : x[1] \in Takes}]
+Make(v, rows) == [Keep(val, rows) EXCEPT !.made = @ \cup {v}]
+Drop(old, rows) == [old EXCEPT !.ptr = @ \ rows, !.own = @ \ rows]
+RowsOf(kinds) == {x \in val.ptr \cup val.own : x[1] \in kinds}
+
+\* What a step that completes with a large output writes. The output of a wait or a job may be the value of its source,
+\* or a new one: an output transform and the collected outputs of a child run are uploaded again.
+Finished(s) ==
+    IF s \notin Large THEN {val}
+    ELSE {Make(s, {<<"step", s, s>>} \cup src \cup (IF Emits THEN {<<"emit", s, s>>} ELSE {})) :
+            src \in {{}, {<<"src", s, s>>}}}
+\* The steps before s whose large output is in the payload of s.
+Inputs(s) == {d \in Deps(s) \cap Large : sr[d] = "completed"}
 
 \* startStep, for a step that is ready in a run that is running: a job step becomes running once
 \* its job run is enqueued, a wait step becomes waiting with a start time.
@@ -139,13 +172,14 @@ Begin(s) ==
     /\ begun' = [begun EXCEPT ![s] = TRUE]
     /\ jobs' = IF Kind(s) = "job" THEN jobs \cup {s} ELSE jobs
     /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, repaired>>
+    /\ val' = IF Kind(s) = "job" THEN Keep(val, {<<"pay", s, d>> : d \in Inputs(s)}) ELSE val
 
 \* holdAtCostGate: a job step whose job costs more than its limit asks for an approval and waits.
 Gate(s) ==
     /\ Gated(s) /\ s \notin approved
     /\ run = "running" /\ Startable(s)
     /\ sr' = [sr EXCEPT ![s] = "waiting"] /\ begun' = [begun EXCEPT ![s] = TRUE]
-    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, repaired, jobs, val>>
 
 \* resolveApprovals and ReleaseApprovedStepRuns: an approved cost clears the start time, and the
 \* step waits for its start as a step a limit holds back does. The run starts it when it may.
@@ -153,7 +187,7 @@ Release(s) ==
     /\ Gated(s) /\ sr[s] = "waiting" /\ begun[s] /\ s \notin approved
     /\ approved' = approved \cup {s}
     /\ begun' = IF GateReleases THEN [begun EXCEPT ![s] = FALSE] ELSE begun
-    /\ UNCHANGED <<run, undo, sr, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<run, undo, sr, due, kept, paused, retried, repaired, jobs, val>>
 
 \* startReady with holdAsWaiting (startFirstSteps): a first step that max_parallel_steps, its
 \* resource class or its concurrency key holds back goes from pending to waiting. A later step is
@@ -161,21 +195,24 @@ Release(s) ==
 Hold(s) ==
     /\ Holds /\ run = "running" /\ sr[s] = "pending" /\ Ready(s)
     /\ sr' = [sr EXCEPT ![s] = "waiting"]
-    /\ UNCHANGED <<run, undo, begun, approved, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<run, undo, begun, approved, due, kept, paused, retried, repaired, jobs, val>>
 
 \* startReady: the condition of a ready step is false, so the step is skipped, and finishSteps
 \* counts it and checks the run.
 Skip(s) ==
     /\ Conditions /\ run = "running" /\ Ready(s)
     /\ sr' = [sr EXCEPT ![s] = "skipped"] /\ due' = TRUE
-    /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired, jobs, val>>
 
 \* SkipStep and ForceCompleteStep (internal/pipelines/callback_progression.go): an operator ends a
 \* pending or waiting step, whatever its dependencies, in a run that is running or paused, and the
 \* step is counted and the run checked.
 Operate(s) ==
     /\ OperatorMoves /\ Open /\ sr[s] \in {"pending", "waiting"}
-    /\ \E to \in {"skipped", "completed"} : sr' = [sr EXCEPT ![s] = to]
+    /\ \E to \in {"skipped", "completed"} :
+         /\ sr' = [sr EXCEPT ![s] = to]
+         \* The operator can give the output, which the request uploaded.
+         /\ val' = IF to = "completed" /\ s \in Large THEN Make(s, {<<"step", s, s>>}) ELSE val
     /\ due' = TRUE
     /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired, jobs>>
 
@@ -186,6 +223,7 @@ StepOk(s) ==
     /\ sr' = [sr EXCEPT ![s] = "completed"]
     /\ due' = TRUE /\ jobs' = jobs \ {s}
     /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired>>
+    /\ val' \in Finished(s)
 
 \* handleFailedStep, by the step's on_failure policy.
 FailEnd(s) ==
@@ -213,14 +251,14 @@ FailEnd(s) ==
 JobFails(s) ==
     /\ Kind(s) = "job" /\ sr[s] = "running"
     /\ FailEnd(s)
-    /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired, val>>
 
 \* The timer driver's approval and event timeouts (TimerDriver.apply), a rejected approval or cost,
 \* and the canceled event trigger fail the step run of a step that waits with a start time.
 WaitFails(s) ==
     /\ WaitTimeouts /\ sr[s] = "waiting" /\ begun[s]
     /\ FailEnd(s)
-    /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired, val>>
 
 \* repairWaitingStepsWithoutWait (internal/scheduler/reaper.go) and ReopenWaitingStepRun(s): a step
 \* that waits with neither an approval nor an event trigger loses its start time, and
@@ -230,7 +268,7 @@ Repair(s) ==
     /\ repaired' = repaired + 1
     /\ begun' = [begun EXCEPT ![s] = FALSE]
     /\ sr' = IF RepairKeepsStatus THEN sr ELSE [sr EXCEPT ![s] = "pending"]
-    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, jobs>>
+    /\ UNCHANGED <<run, undo, approved, due, kept, paused, retried, jobs, val>>
 
 \* checkPipelineCompletion: no open step left, so the run completes, or fails when a failed step
 \* blocks. A run that is over is left alone.
@@ -239,25 +277,25 @@ Check ==
     /\ IF Open /\ AllFinal
           THEN run' = IF Blocking THEN "failed" ELSE "completed"
           ELSE UNCHANGED run
-    /\ UNCHANGED <<undo, sr, begun, approved, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<undo, sr, begun, approved, kept, paused, retried, repaired, jobs, val>>
 
 \* ReconcilePipelineRun, from the reaper's stalled-run pass: a running run is closed when every
 \* step is final.
 Reconcile_ ==
     /\ Reconcile /\ run = "running" /\ AllFinal
     /\ run' = IF Blocking THEN "failed" ELSE "completed"
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs, val>>
 
 \* The pause and resume routes.
 Pause ==
     /\ paused < Pauses /\ run = "running"
     /\ run' = "paused" /\ paused' = paused + 1
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, retried, repaired, jobs>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, retried, repaired, jobs, val>>
 
 \* ResumePipelineRun: paused -> running, then the runnable steps start. It does not check completion.
 Resume ==
     /\ run = "paused" /\ run' = "running"
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs, val>>
 
 \* The cancel route: a run that is open, and the steps still open. A run that is over is final,
 \* also while its undo runs.
@@ -266,27 +304,27 @@ Cancel ==
     /\ run' = "canceled" /\ sr' = CancelOpen(sr)
     /\ undo' = IF undo = "running" THEN "failed" ELSE undo
     /\ jobs' = JobsKept(CancelOpen(sr))
-    /\ UNCHANGED <<begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<begun, approved, due, kept, paused, retried, repaired, val>>
 
 \* TimerDriver.timeOutPipeline: a pipeline_timeout timer ends running and paused runs.
 Expire ==
     /\ ExpireRuns /\ Open
     /\ run' = "timed_out" /\ sr' = CancelOpen(sr)
     /\ jobs' = JobsKept(CancelOpen(sr))
-    /\ UNCHANGED <<undo, begun, approved, due, kept, paused, retried, repaired>>
+    /\ UNCHANGED <<undo, begun, approved, due, kept, paused, retried, repaired, val>>
 
 \* The compensation route, or a cancel, starts the undo beside the final state. It fails at once
 \* when it cannot start.
 BeginUndo ==
     /\ Undoes /\ kept /\ run \in UndoneStates /\ undo = "none"
     /\ undo' \in {"running", "failed"}
-    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired, jobs, val>>
 
 \* The callback of the undo jobs.
 EndUndo ==
     /\ kept /\ undo = "running"
     /\ undo' \in {"done", "failed"}
-    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<run, sr, begun, approved, due, kept, paused, retried, repaired, jobs, val>>
 
 \* The retry and replay routes. The new linked run is a row of its own, which starts as Init with
 \* Carries.
@@ -297,18 +335,74 @@ Retry(s) ==
     /\ IF RetryIsNewRun THEN UNCHANGED <<run, sr>>
                         ELSE run' = "running" /\ sr' = [sr EXCEPT ![s] = "pending"]
     /\ UNCHANGED <<undo, begun, approved, due, kept, paused, repaired, jobs>>
+    /\ val' = Keep(val, {<<"retry", x[2], x[3]>> : x \in {y \in RowsOf({"step"}) : sr[y[2]] = "completed"}})
 
 \* Retention and the delete of a project take a run that is over.
 Delete ==
     /\ kept /\ run \in FinalPipelineStates /\ (UndoIsOpen => undo # "running")
+    \* NOT EXISTS in DeleteRetainedPipelineRuns: the job runs and child runs below the run go first.
+    /\ Large # {} => \A s \in Steps : begun[s] /\ Kind(s) = "job" => s \in val.srcGone
     /\ kept' = FALSE
+    /\ val' = IF DeleteReleases THEN Drop(val, RowsOf({"step", "undo"}))
+                                ELSE [val EXCEPT !.ptr = @ \ RowsOf({"step", "undo"})]
     /\ UNCHANGED <<run, undo, sr, begun, approved, due, paused, retried, repaired, jobs>>
 
 \* A loop for job runs (a retry that is due, a reschedule, the promoter) that forgets the kind
 \* queues the run, and an engine would call it.
 JobLoop ==
     /\ ~KindFence /\ run = "running" /\ run' = "queued"
-    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+    /\ UNCHANGED <<undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs, val>>
+
+\* planUndo and CreateUndoSteps: the undo of a step gets the output the step or its late job run left.
+PlanUndo ==
+    /\ Large # {} /\ kept /\ undo = "running" /\ ~val.planned
+    /\ val' = [Keep(val, {<<"undo", x[2], x[3]>> : x \in {y \in RowsOf({"step", "src"}) : y[2] = y[3]}})
+                 EXCEPT !.planned = TRUE]
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+
+\* RecordLateRunResult: the job of a step that was canceled with its run answers after all.
+LateAnswer(s) ==
+    /\ s \in Large \ (val.made \cup val.srcGone) /\ Kind(s) = "job" /\ begun[s] /\ sr[s] = "canceled"
+    /\ val' = Make(s, {<<"src", s, s>>})
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+
+\* DeleteRetainedRuns keeps the job run of a step while its pipeline run is open or being undone. Nothing keeps a child
+\* pipeline run that is over, so it can go while its parent still works. The event of a wait may go here at any time after
+\* the step ended; the sweep of events keeps it longer, and not for as long as the step.
+SourceGone(s) ==
+    /\ Large # {} /\ begun[s] /\ s \notin val.srcGone /\ sr[s] \in FinalSRStates /\ s \notin jobs
+    /\ (Kind(s) = "job" /\ ~(AChild /\ s = "a")) => run \in FinalPipelineStates /\ undo # "running"
+    /\ val' = [Drop(val, {x \in RowsOf({"src", "pay"}) : x[2] = s}) EXCEPT !.srcGone = @ \cup {s}]
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+
+\* Retention deletes the event a step sent.
+EmitGone(s) ==
+    /\ <<"emit", s, s>> \in val.ptr
+    /\ val' = [Drop(val, {<<"emit", s, s>>}) EXCEPT !.emitGone = @ \cup {s}]
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+
+\* The linked run of a retry is deleted, before or after the run it retried.
+RetryGone ==
+    /\ Large # {} /\ retried > 0 /\ ~val.retryGone
+    /\ val' = [Drop(val, RowsOf({"retry"})) EXCEPT !.retryGone = TRUE]
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+
+\* Only in a Broken configuration: a step that ended with the key of its output takes the value in a later transaction.
+TakeLater(s) ==
+    /\ "step" \notin Takes /\ <<"step", s, s>> \in val.ptr \ val.own /\ s \notin val.gone
+    /\ val' = [val EXCEPT !.own = @ \cup {<<"step", s, s>>}]
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+
+Free(v) == \A x \in val.own : x[3] # v
+\* The sweep of big values deletes one that nobody owns.
+Sweep(v) ==
+    /\ v \in val.made \ val.gone /\ Free(v)
+    /\ val' = [val EXCEPT !.gone = @ \cup {v}]
+    /\ UNCHANGED <<run, undo, sr, begun, approved, due, kept, paused, retried, repaired, jobs>>
+
+ValueStep ==
+    \/ PlanUndo \/ RetryGone
+    \/ \E s \in Steps : LateAnswer(s) \/ SourceGone(s) \/ EmitGone(s) \/ TakeLater(s) \/ Sweep(s)
 
 Next ==
     \/ Check \/ Reconcile_ \/ Pause \/ Resume \/ Cancel \/ Expire
@@ -316,11 +410,12 @@ Next ==
     \/ \E s \in Steps :
          \/ Begin(s) \/ Gate(s) \/ Release(s) \/ Hold(s) \/ Skip(s) \/ Operate(s)
          \/ StepOk(s) \/ JobFails(s) \/ WaitFails(s) \/ Repair(s) \/ Retry(s)
+    \/ ValueStep
 
 Fairness ==
     /\ WF_vars(Check) /\ WF_vars(Reconcile_) /\ WF_vars(Resume) /\ WF_vars(EndUndo)
     /\ \A s \in Steps : WF_vars(Begin(s)) /\ WF_vars(StepOk(s)) /\ WF_vars(JobFails(s))
-                        /\ WF_vars(Release(s))
+                        /\ WF_vars(Release(s)) /\ WF_vars(Sweep(s))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -330,6 +425,8 @@ TypeOK ==
     /\ sr \in [Steps -> SRStates] /\ begun \in [Steps -> BOOLEAN] /\ approved \subseteq Steps
     /\ due \in BOOLEAN /\ kept \in BOOLEAN /\ paused \in 0..Pauses /\ retried \in 0..Retries
     /\ repaired \in 0..Repairs /\ jobs \subseteq Steps
+    /\ val.made \subseteq Large /\ val.gone \subseteq val.made
+    /\ \A x \in val.ptr \cup val.own : x \in {"src", "step", "pay", "emit", "undo", "retry"} \X Steps \X val.made
 
 \* Every write of the run, of a step run and of the undo is an edge of its table.
 RunMovesLegal == [][PipelineStep(run, run')]_vars
@@ -372,6 +469,23 @@ NothingAfterSkippedFailure ==
 \* A running run ends, under fair steps, fair completion checks and the stalled-run pass, and so
 \* does an undo.
 PipelineEnds == (run = "running") ~> (run \in FinalPipelineStates)
+\* PIPE-051. A row that holds the key of a value finds it: no step, payload, undo, retry or event points to one that is gone.
+KeyHasItsValue == \A x \in val.ptr : x[3] \notin val.gone
+
+\* A step that completed with a large output still has it while its run is there, so the next step gets it.
+OutputIsKept == kept => \A s \in Large : sr[s] = "completed" => <<"step", s, s>> \in val.ptr /\ s \notin val.gone
+
+\* Only rows that exist own a value, so nothing is kept for a row that is gone.
+RowThere(x) ==
+    CASE x[1] \in {"src", "pay"} -> x[2] \notin val.srcGone
+      [] x[1] \in {"step", "undo"} -> kept
+      [] x[1] = "emit" -> x[2] \notin val.emitGone
+      [] OTHER -> ~val.retryGone
+OwnersExist == \A x \in val.own : RowThere(x)
+
+\* A value that nobody owns goes.
+FreeValuesGo == \A v \in Steps : (v \in val.made /\ Free(v)) ~> (v \in val.gone)
+
 UndoEnds == (undo = "running") ~> (undo \in {"done", "failed"})
 
 =============================================================================

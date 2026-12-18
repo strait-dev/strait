@@ -145,7 +145,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		OperationID: "stream-run",
 		Path:        "/v1/runs/{runID}/stream",
 		Summary:     "Stream run updates",
-		Description: "Opens an SSE stream for real-time updates on a run's execution.",
+		Description: "Opens an SSE stream for real-time updates on a run's execution. A status_change message carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today.",
 		Tags:        []string{tagRuns},
 		Errors:      []int{401, 404, 500},
 	})
@@ -179,7 +179,7 @@ func (s *Server) registerStreamOps(api huma.API) {
 		OperationID: "stream-project-activity",
 		Path:        "/v1/projects/{projectID}/activity/stream",
 		Summary:     "Stream project activity",
-		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers.",
+		Description: "Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers. Each update carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today.",
 		Tags:        []string{tagProjects},
 		Errors:      []int{400, 401, 500, 503},
 	})

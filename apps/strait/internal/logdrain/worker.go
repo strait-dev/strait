@@ -247,7 +247,7 @@ func (w *Worker) reportUnknownLevels(ctx context.Context, drain domain.LogDrain)
 
 // drainBatch is what one request carries.
 type drainBatch struct {
-	events []domain.RunEvent
+	events []domain.LogDrainEvent
 	// seqs are the feed rows the events came from, ascending.
 	seqs []int64
 	// upTo is where the cursor stands once the batch is done with.
@@ -283,7 +283,7 @@ func (w *Worker) deliver(ctx context.Context, claim domain.LogDrainClaim) {
 
 	sendCtx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	err = w.service.DrainRunEvents(sendCtx, &claim.Drain, batch.events)
+	err = w.service.DrainBatch(sendCtx, &claim.Drain, batch.events)
 	crashpoint.Hit(crashpoint.LogDrainAfterSend)
 	if err != nil {
 		span.RecordError(err)
@@ -338,9 +338,7 @@ func (w *Worker) read(ctx context.Context, claim domain.LogDrainClaim) (drainBat
 	batch.fedAt = rows[0].FedAt
 	batch.seqs = lo.Uniq(lo.Map(rows, func(row domain.LogDrainEvent, _ int) int64 { return row.Seq }))
 	// A run fed twice is sent once.
-	batch.events = lo.UniqBy(
-		lo.Map(rows, func(row domain.LogDrainEvent, _ int) domain.RunEvent { return row.Event }),
-		func(event domain.RunEvent) string { return event.ID })
+	batch.events = lo.UniqBy(rows, func(row domain.LogDrainEvent) string { return row.Event.ID })
 	return batch, nil
 }
 
@@ -400,7 +398,7 @@ func (w *Worker) settle(ctx context.Context, claim domain.LogDrainClaim, batch d
 		// answering a lone run with a server error. The runs are given up on:
 		// the project's audit record, the counters and this line say so, and the
 		// cursor passes them only once the record is written.
-		runIDs := lo.Uniq(lo.Map(batch.events, func(e domain.RunEvent, _ int) string { return e.RunID }))
+		runIDs := lo.Uniq(lo.Map(batch.events, func(e domain.LogDrainEvent, _ int) string { return e.Event.RunID }))
 		dead := domain.LogDrainDead{RunIDs: runIDs, Reason: domain.LogDrainDeadRefused, StatusCode: status, Events: len(batch.events)}
 		if stuck {
 			dead.Reason = domain.LogDrainDeadServerError

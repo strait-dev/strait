@@ -48,8 +48,8 @@ The call:
   `GET /sdk/v1/runs/{runID}/steps`, which `api` mounts (`Server.SetWorkflowStepRoutes`). They check the protocol
   header, read the caller from the bearer run token and refuse a token of another run.
 - `SignCallToken`, `ParseCallToken` and `CallToken.Caller()`: the run token of a call. It is a run token as every
-  SDK route reads it, with the project, environment and step limit of the run, and a flag for the call of a
-  cleanup run.
+  SDK route reads it, with the project, environment and step limit of the run, a flag for the call of a
+  cleanup run, and the span of the call.
 - `NewCallRequest`, `ReadAnswer`, `ParseOutcome`, `ParseRefusal`: the signed call and its answer.
 - `CheckLimits` and `Durations`: the depth and input limits, and the budget and timeout of a call.
 - `ProtocolError` and the `Code*` constants: the error document of the protocol and its HTTP status.
@@ -137,6 +137,10 @@ the store directly, with the same definition checks from `internal/domain`.
   signed token, over HTTP and on workers, so a replay of the parent that runs on past its journal starts no step of
   the parent (`specs/workflowcleanup`, NoNewStep). A save on a worker stream has no token and takes the flag of its
   run, read once for each run (`Saver.saveStream`). Only that token reads the parent's journal, found from its own run.
+- A call is a `workflow.call` span. The work of each step it saves is a `workflow.step` span under it, recorded by
+  the save that wrote the row and not by one sent again. A result the call gets back is a span with `replay=true`
+  that links to the first: the id of that one comes from the run, the step and the try, so nothing is stored for
+  it. A call records at most 100 replays. A step name is the customer's text, so a span has only the step key.
 - A move of a run to waiting or paused gives its open attempt the new claim number, so a late save of the old call
   is refused (`run_sql.go`, `run_attempt_close`). Ending the run closes the attempt in the same statement.
 - A refusal of one save is an answer of that save, never an error of the statement, so one bad save does not fail

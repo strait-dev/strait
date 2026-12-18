@@ -486,7 +486,7 @@ func scanNotificationDelivery(scanner scanTarget, includeClaimFields bool) (*dom
 		if err := scanner.Scan(
 			&d.ID, &d.ChannelID, &d.ProjectID, &d.EventType, &d.Payload,
 			&d.Status, &d.Attempts, &d.MaxAttempts,
-			&lastError, &d.NextRetryAt, &d.DeliveredAt, &d.ClaimToken, &d.LeaseExpiry, &d.CreatedAt, &d.UpdatedAt,
+			&lastError, &d.NextRetryAt, &d.DeliveredAt, &d.ClaimToken, &d.LeaseExpiry, &d.CreatedAt, &d.UpdatedAt, &d.Traceparent,
 		); err != nil {
 			return nil, err
 		}
@@ -522,6 +522,10 @@ func (r NotificationRoom) perChannel() int64 {
 	}
 	return int64(r.PerChannel)
 }
+
+// notificationEventIDPattern finds the id of the outbox event in the dedupe key of a delivery,
+// "event:<event id>:<channel id>". A key of another form has none.
+const notificationEventIDPattern = `'^event:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):'`
 
 //nolint:maintidx // One claim statement and its rows.
 func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, room NotificationRoom, leaseDuration time.Duration) ([]domain.NotificationDelivery, error) {
@@ -590,7 +594,9 @@ func (q *Queries) ClaimPendingNotificationDeliveries(ctx context.Context, room N
 		  AND ((d.status = 'pending' AND (d.next_retry_at IS NULL OR d.next_retry_at <= NOW()))
 		    OR (d.status = 'processing' AND d.lease_expires_at IS NOT NULL AND d.lease_expires_at <= NOW()))
 		RETURNING d.id, d.channel_id, d.project_id, d.event_type, d.payload, d.status, d.attempts, d.max_attempts,
-		          d.last_error, d.next_retry_at, d.delivered_at, d.claim_token, d.lease_expires_at, d.created_at, d.updated_at`
+		          d.last_error, d.next_retry_at, d.delivered_at, d.claim_token, d.lease_expires_at, d.created_at, d.updated_at,
+		          COALESCE((SELECT o.trace_context FROM event_outbox o
+		                    WHERE o.id = substring(d.dedupe_key FROM ` + notificationEventIDPattern + `)::uuid), '')`
 
 	channels := lo.Keys(room.Sending)
 	sends := lo.Map(channels, func(id string, _ int) int64 { return int64(room.Sending[id]) })

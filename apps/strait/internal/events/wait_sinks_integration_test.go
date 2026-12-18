@@ -4,6 +4,7 @@ package events_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -83,13 +84,17 @@ func TestRelayApprovalAndEventWaitSinksOnPostgres(t *testing.T) {
 		assert.Equal(t, domain.WebhookRetryPolicyExponential, retryPolicy)
 		assert.Equal(t, 5, maxAttempts)
 		assert.Equal(t, f.project, projectID)
-		var body map[string]string
+		var body map[string]any
 		require.NoError(t, json.Unmarshal([]byte(payload), &body))
-		sentExpiry, err := time.Parse(time.RFC3339Nano, body["expires_at"])
+		sentExpiry, err := time.Parse(time.RFC3339Nano, fmt.Sprint(body["expires_at"]))
 		require.NoError(t, err)
 		assert.True(t, expires.Equal(sentExpiry), "expires_at %s", body["expires_at"])
 		delete(body, "expires_at")
-		assert.Equal(t, map[string]string{
+		for _, identity := range []string{"event_id", "seq", "version"} {
+			assert.NotEmpty(t, body[identity], "the body names its event by %s", identity)
+			delete(body, identity)
+		}
+		assert.Equal(t, map[string]any{
 			"event_key": "announced", "trigger_id": announced.ID, "project_id": f.project,
 			"callback_url": "/v1/events/announced/send",
 		}, body)

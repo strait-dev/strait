@@ -58,7 +58,7 @@ func subscribeRequiredWorkerControlChannel(ctx context.Context, pub pubsub.Publi
 //  8. On disconnect: server deregisters the worker and emits an audit event.
 //
 //nolint:gocognit,gocyclo,maintidx,cyclop // Authentication, registration and cleanup of a worker stream stay in order.
-func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksServer) error {
+func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksServer) (ended error) {
 	ctx := stream.Context()
 	if !s.streams.enter() {
 		return errGatewayDraining
@@ -129,6 +129,12 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	if err != nil {
 		return err
 	}
+	// The span covers the registration and not the life of the stream, which may be days.
+	connectCtx, connect := s.startMessageSpan(ctx, workerMessageRegistration, projectID, reg.GetWorkerId(), "")
+	defer func() {
+		failMessageSpan(connect, ended)
+		connect.End()
+	}()
 	// The version comes first: what another version means by a field is not known.
 	upgradeNotice, err := checkProtocolVersion(s.protocolReleases(), reg.GetProtocolVersion())
 	if err != nil {
@@ -149,14 +155,14 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	// one whose open tasks are in another environment.
 	// Workflows are registered before the worker has its entry, so a gateway never routes a call
 	// to it on a registration that is not stored. A refused workflow does not refuse the stream.
-	served := s.registerWorkerWorkflows(ctx, apiKey, reg)
+	served := s.registerWorkerWorkflows(connectCtx, apiKey, reg)
 	err = s.registry.writeRow(func() error {
 		defer s.registry.takeTurn(projectID, reg.GetWorkerId())()
-		registered, err = s.registerWorkerStream(ctx, apiKey, projectID, reg, token, connection, served)
+		registered, err = s.registerWorkerStream(connectCtx, apiKey, projectID, reg, token, connection, served)
 		if err != nil {
 			return err
 		}
-		return s.dbUpsertWorker(ctx, registered.worker)
+		return s.dbUpsertWorker(connectCtx, registered.worker)
 	})
 	switch {
 	case registered.worker == nil:
@@ -177,7 +183,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 
 	// Reconcile in-flight tasks from the registration (reconnect recovery).
 	// Passing workerID enables the adversarial ownership check.
-	closed, err := s.settleTasksOfWorker(ctx, registered.worker, reg.GetInFlightTasks())
+	closed, err := s.settleTasksOfWorker(connectCtx, registered.worker, reg.GetInFlightTasks())
 	if err != nil {
 		recordWorkerStreamsOpen(ctx, reg.GetQueues(), -1)
 		recordWorkerStreamDisconnect(ctx, streamDisconnectReason(err))
@@ -205,6 +211,7 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	sendWorkerRegistrationAck(stream, reg.GetWorkerId())
 	s.sendConnected(stream, issued, upgradeNotice, served.answer)
 	s.stopClosedCalls(stream, registered.worker, closed)
+	connect.End()
 
 	// Clean up on any exit path. Pass the per-registration token so a stale
 	// goroutine cannot evict a live replacement that registered under the

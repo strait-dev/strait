@@ -131,6 +131,8 @@ func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jo
 		if err != nil {
 			return err
 		}
+		traceparent, links := store.BatchTrace(txCtx, items)
+		run.Metadata = withTriggerTrace(txCtx, "batch.FlushRun", traceparent, links, run.Metadata)
 		err = triggerAcceptedRun(txCtx, f.queue, tx, run)
 		if errors.Is(err, domain.ErrIdempotencyConflict) {
 			return nil

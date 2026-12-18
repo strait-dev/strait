@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strings"
+	"testing"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -23,7 +25,7 @@ const (
 
 // Init sets up OpenTelemetry tracing with an OTLP HTTP exporter.
 // Returns a shutdown function that should be deferred.
-// If endpoint is empty, tracing is disabled (noop).
+// If endpoint is empty, no span is recorded and the trace context of a caller is still passed on.
 func Init(ctx context.Context, serviceName, endpoint, environment string) (func(context.Context) error, error) {
 	return InitWithOptions(ctx, serviceName, endpoint, environment, TraceOptions{SampleRate: 1})
 }
@@ -39,6 +41,10 @@ type TraceOptions struct {
 
 // InitWithOptions is Init with a sampling rate and a queue bound.
 func InitWithOptions(ctx context.Context, serviceName, endpoint, environment string, opts TraceOptions) (func(context.Context) error, error) {
+	// Set without an exporter too: the trace of a caller goes through this server to the code it calls,
+	// whether or not this server reports spans of its own.
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
 	if endpoint == "" {
 		slog.Info("otel tracing disabled (no endpoint configured)")
 		return func(context.Context) error { return nil }, nil
@@ -47,6 +53,9 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, otlpEndpointParseError("trace", err)
+	}
+	if err := refuseExportFromTest(u); err != nil {
+		return nil, err
 	}
 	exporterOpts := []otlptracehttp.Option{
 		otlptracehttp.WithEndpoint(u.Host),
@@ -79,19 +88,35 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithSampler(NewTraceSampler(opts.SampleRate)),
-		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(exporter, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())),
+		sdktrace.WithIDGenerator(NewSpanIDGenerator()),
+		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(scrubbingExporter{exporter}, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())),
 		sdktrace.WithResource(res),
 	)
 
 	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	))
 
 	slog.Info("otel tracing enabled", "endpoint", redactOTLPEndpoint(u))
 
 	return tp.Shutdown, nil
+}
+
+// ErrExportFromTest is the refusal to build an exporter in a test binary.
+var ErrExportFromTest = errors.New("a test exports telemetry only to this machine; record it with internal/testutil/telemetrytest")
+
+// refuseExportFromTest keeps the telemetry of a test on the machine: an endpoint from the
+// environment of the developer or of CI must not receive it.
+func refuseExportFromTest(u *url.URL) error {
+	if !testing.Testing() {
+		return nil
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return ErrExportFromTest
 }
 
 // otlpEndpointParseError reports an unusable OTLP endpoint without repeating

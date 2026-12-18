@@ -12,6 +12,10 @@
 \* (JournalWithRun), and the day partition of the run's id may be dropped once
 \* it is empty (DropOnlyEmpty). A step saved after its day is dropped goes to the
 \* default partition, so it is still the run's.
+\*
+\* With Events there is also one event with a retention of its own. The sweep of
+\* events first asks how far the analytics export is behind, in a read of its own,
+\* and deletes nothing while an event older than ExportLag waits for it.
 
 EXTENDS Naturals, RunFSM
 
@@ -24,7 +28,12 @@ CONSTANTS
   Recheck,       \* TRUE: the delete rechecks the row it locked
   InPlaceReplay, \* TRUE: a replay requeues the dead letter in place (not the code)
   JournalWithRun, \* TRUE: the delete of a run deletes its journal rows (runDeleteSQL)
-  DropOnlyEmpty   \* TRUE: a day partition is dropped only when it holds no row
+  DropOnlyEmpty,  \* TRUE: a day partition is dropped only when it holds no row
+  Events,         \* TRUE: an event with its export and its sweep is modelled too
+  EventKeep,      \* ticks an event is kept
+  ExportLag,      \* ticks the export may be behind before the sweep of events stops
+  EventGate,      \* TRUE: the sweep asks for the lag before it deletes
+  CutoffOfGate    \* TRUE: what is old enough is counted from the moment the lag was read
 
 VARIABLES
   now,
@@ -39,11 +48,18 @@ VARIABLES
   journal,      \* the run has journal rows
   inDay,        \* those rows sit in the day partition of the run's id (else the default one)
   day,          \* "live" or "dropped": the day partition of the run's id
-  lostSteps     \* TRUE once a drop took journal rows of a run that was not deleted
+  lostSteps,    \* TRUE once a drop took journal rows of a run that was not deleted
+  event,        \* "none", "waiting" for the export, "exported" or "gone"
+  receivedAt,
+  sweepAt,      \* when the running sweep of events read the lag, or NoSweep
+  lostEvent     \* TRUE once an event was deleted that the export had not read
 
+evars == <<event, receivedAt, sweepAt, lostEvent>>
 vars == <<now, run, finishedAt, emitted, picked, starts, keyEnds, doubled, killedLive,
-          journal, inDay, day, lostSteps>>
+          journal, inDay, day, lostSteps, evars>>
 jvars == <<journal, inDay, day, lostSteps>>
+rvars == <<run, finishedAt, emitted, picked, starts, keyEnds, doubled, killedLive, jvars>>
+NoSweep == MaxTime + 1
 
 Init ==
   /\ now = 0
@@ -59,6 +75,7 @@ Init ==
   /\ inDay = FALSE
   /\ day = "live"
   /\ lostSteps = FALSE
+  /\ event = "none" /\ receivedAt = 0 /\ sweepAt = NoSweep /\ lostEvent = FALSE
 
 Tick ==
   /\ now < MaxTime
@@ -152,7 +169,41 @@ DropDay ==
   /\ journal' = (journal /\ ~inDay)
   /\ UNCHANGED <<now, run, finishedAt, emitted, picked, starts, keyEnds, doubled, killedLive>>
 
-Next == Tick \/ Finish \/ Replay \/ Pick \/ Delete \/ Trigger \/ SweepEngine \/ Save \/ DropDay
+Receive ==
+  /\ Events /\ event = "none"
+  /\ event' = "waiting" /\ receivedAt' = now
+  /\ UNCHANGED <<now, rvars, sweepAt, lostEvent>>
+
+\* The export reads the event and marks it. An outage is this step not happening.
+Export ==
+  /\ event = "waiting"
+  /\ event' = "exported"
+  /\ UNCHANGED <<now, rvars, receivedAt, sweepAt, lostEvent>>
+
+\* A pass of the sweep starts: it reads the clock and the lag. It stops here when an
+\* event older than ExportLag waits.
+StartSweep ==
+  /\ Events /\ sweepAt = NoSweep
+  /\ EventGate => ~(event = "waiting" /\ now > receivedAt + ExportLag)
+  /\ sweepAt' = now
+  /\ UNCHANGED <<now, rvars, event, receivedAt, lostEvent>>
+
+\* A batch of the pass, in a transaction of its own and at any later time.
+DeleteEvent ==
+  /\ sweepAt # NoSweep /\ event \in {"waiting", "exported"}
+  /\ (IF CutoffOfGate THEN sweepAt ELSE now) >= receivedAt + EventKeep
+  /\ event' = "gone"
+  /\ lostEvent' = (event = "waiting")
+  /\ UNCHANGED <<now, rvars, receivedAt, sweepAt>>
+
+EndSweep ==
+  /\ sweepAt # NoSweep /\ sweepAt' = NoSweep
+  /\ UNCHANGED <<now, rvars, event, receivedAt, lostEvent>>
+
+Next ==
+  \/ (Tick \/ Finish \/ Replay \/ Pick \/ Delete \/ Trigger \/ SweepEngine \/ Save \/ DropDay)
+       /\ UNCHANGED evars
+  \/ Receive \/ Export \/ StartSweep \/ DeleteEvent \/ EndSweep
 
 Spec == Init /\ [][Next]_vars
 
@@ -166,6 +217,7 @@ TypeOK ==
   /\ day \in {"live", "dropped"}
   /\ run \in {"queued", "final", "gone"}
   /\ starts \in 1..2
+  /\ event \in {"none", "waiting", "exported", "gone"} /\ sweepAt \in 0..NoSweep
 
 \* The first run only takes edges of the run move table, and is deleted only once final.
 RunMovesLegal ==
@@ -184,4 +236,7 @@ NoOrphanJournal == run = "gone" => ~journal
 
 \* Dropping a day never takes a step of a run that still exists.
 NoStepLost == ~lostSteps
+
+\* No event is deleted before the export read it.
+NoEventLostToTheExport == ~lostEvent
 =============================================================================

@@ -9,8 +9,10 @@ import (
 	"strait/internal/domain"
 )
 
+// InsertBatchBufferItem buffers one trigger of a batch, with the trace of the span in ctx.
 func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchBufferItem) error {
 	q = q.forRecord(ctx, item.ProjectID)
+	item.Traceparent = Traceparent(ctx)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.InsertBatchBufferItem")
 	defer span.End()
 
@@ -19,13 +21,13 @@ func (q *Queries) InsertBatchBufferItem(ctx context.Context, item *domain.BatchB
 	}
 
 	query := `
-		INSERT INTO batch_buffer (id, job_id, project_id, environment_id, batch_key, payload, tags, priority, triggered_by, created_by)
-		VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5, $6, $7, $8, $9)
+		INSERT INTO batch_buffer (id, job_id, project_id, environment_id, batch_key, payload, tags, priority, triggered_by, created_by, traceparent)
+		VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5, $6, $7, $8, $9, $10)
 		RETURNING created_at`
 
 	err := q.db.QueryRow(ctx, query,
 		item.ID, item.JobID, item.ProjectID, item.BatchKey, item.Payload, item.Tags,
-		item.Priority, item.TriggeredBy, nilIfEmpty(item.CreatedBy),
+		item.Priority, item.TriggeredBy, nilIfEmpty(item.CreatedBy), nilIfEmpty(item.Traceparent),
 	).Scan(&item.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert batch buffer item: %w", err)
@@ -65,7 +67,7 @@ func (q *Queries) DrainBatchBuffer(ctx context.Context, jobID, batchKey string, 
 				LIMIT $3
 				FOR UPDATE
 			)
-			RETURNING id, job_id, project_id, batch_key, payload, tags, priority, triggered_by, created_by, created_at
+			RETURNING id, job_id, project_id, batch_key, payload, tags, priority, triggered_by, created_by, created_at, COALESCE(traceparent, '')
 		)
 		SELECT * FROM drained ORDER BY created_at ASC`
 
@@ -82,7 +84,7 @@ func (q *Queries) DrainBatchBuffer(ctx context.Context, jobID, batchKey string, 
 		if err := rows.Scan(
 			&item.ID, &item.JobID, &item.ProjectID, &item.BatchKey,
 			&item.Payload, &item.Tags, &item.Priority, &item.TriggeredBy,
-			&createdBy, &item.CreatedAt,
+			&createdBy, &item.CreatedAt, &item.Traceparent,
 		); err != nil {
 			return nil, fmt.Errorf("drain batch buffer scan: %w", err)
 		}
@@ -103,7 +105,7 @@ func (q *Queries) ListBatchBufferItems(ctx context.Context, jobID, batchKey stri
 	defer span.End()
 
 	rows, err := q.db.Query(ctx, `
-		SELECT id, job_id, project_id, batch_key, payload, tags, priority, triggered_by, created_by, created_at
+		SELECT id, job_id, project_id, batch_key, payload, tags, priority, triggered_by, created_by, created_at, COALESCE(traceparent, '')
 		FROM batch_buffer
 		WHERE job_id = $1 AND batch_key = $2
 		ORDER BY created_at ASC
@@ -120,7 +122,7 @@ func (q *Queries) ListBatchBufferItems(ctx context.Context, jobID, batchKey stri
 		if err := rows.Scan(
 			&item.ID, &item.JobID, &item.ProjectID, &item.BatchKey,
 			&item.Payload, &item.Tags, &item.Priority, &item.TriggeredBy,
-			&createdBy, &item.CreatedAt,
+			&createdBy, &item.CreatedAt, &item.Traceparent,
 		); err != nil {
 			return nil, fmt.Errorf("list batch buffer items scan: %w", err)
 		}

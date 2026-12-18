@@ -1,15 +1,19 @@
 package webhook
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -78,5 +82,63 @@ func TestDeliveryEventID(t *testing.T) {
 		require.Len(t, items, 2)
 		assert.Equal(t, public, items[0]["event_id"])
 		assert.NotContains(t, items[1], "event_id")
+	})
+}
+
+// Two events of one run go to one endpoint, and the first is refused once, so they arrive the wrong way round.
+func TestDeliveryOrderAfterARetry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("EVT-058 a consumer orders and dedupes deliveries that a retry put out of order", func(t *testing.T) {
+		t.Parallel()
+		type arrival struct {
+			EventID string `json:"event_id"`
+			Seq     int64  `json:"seq"`
+			Status  string `json:"status"`
+		}
+		const secret = "whsec_order"
+		var (
+			calls    atomic.Int32
+			arrivals = make(chan arrival, 4)
+		)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			body, err := io.ReadAll(r.Body)
+			signed := "v1=" + ComputeTimestampedHMACSHA256(secret, r.Header.Get("X-Strait-Timestamp"), body)
+			var got arrival
+			if err != nil || r.Header.Get("X-Strait-Signature") != signed || json.Unmarshal(body, &got) != nil ||
+				r.Header.Get("X-Strait-Event-Id") != got.EventID {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			arrivals <- got
+		}))
+		t.Cleanup(server.Close)
+		delivery := func(seq int64, status string) *domain.WebhookDelivery {
+			event := uuid.Must(uuid.NewV7()).String()
+			payload, err := json.Marshal(arrival{EventID: domain.PublicEventID(event), Seq: seq, Status: status})
+			require.NoError(t, err)
+			return &domain.WebhookDelivery{
+				ID: status, EventID: event, SubscriptionID: "sub", WebhookURL: server.URL,
+				Status: domain.WebhookStatusPending, MaxAttempts: 5, Payload: payload,
+			}
+		}
+		worker := NewDeliveryWorker(&mockDeliveryStore{subSecret: secret}, slog.Default())
+		running, completed := delivery(7, "running"), delivery(8, "completed")
+
+		worker.attemptDelivery(context.Background(), running)
+		worker.attemptDelivery(context.Background(), completed)
+		worker.attemptDelivery(context.Background(), running)
+		worker.attemptDelivery(context.Background(), completed)
+		close(arrivals)
+
+		received := lo.ChannelToSlice(arrivals)
+		assert.Equal(t, []int64{8, 7, 8}, lo.Map(received, func(a arrival, _ int) int64 { return a.Seq }), "as they arrived")
+		once := lo.UniqBy(received, func(a arrival) string { return a.EventID })
+		slices.SortFunc(once, func(a, b arrival) int { return cmp.Compare(a.Seq, b.Seq) })
+		assert.Equal(t, []string{"running", "completed"}, lo.Map(once, func(a arrival, _ int) string { return a.Status }))
 	})
 }

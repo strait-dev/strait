@@ -3,50 +3,36 @@ package worker
 import (
 	"context"
 
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/propagation"
 
-	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
-// TracingMiddleware creates the top-level executor.Execute span and injects
-// trace context from run metadata (W3C Traceparent/Tracestate).
+// TracingMiddleware creates the top-level executor.Execute span, in the trace
+// the run was stored with.
 func TracingMiddleware() ExecutionMiddleware {
 	return func(next ExecutionHandler) ExecutionHandler {
 		return func(ctx context.Context, ec *ExecutionContext) {
-			ctx = withRunTraceParent(ctx, ec.Run.Metadata)
-			ctx, span := otel.Tracer("strait").Start(ctx, "executor.Execute")
+			ctx = store.ContextWithRunTrace(ctx, ec.Run.Metadata)
+			ctx, span := telemetry.StartSpan(ctx, telemetry.SpanExecutorExecute)
 			defer span.End()
 
 			span.SetAttributes(
-				attribute.String("run.id", ec.Run.ID),
-				attribute.String("job.id", ec.Run.JobID),
-				attribute.String("project.id", ec.Run.ProjectID),
-				attribute.Int("run.attempt", ec.Run.Attempt),
+				attribute.String(telemetry.SpanKeyRunID, ec.Run.ID),
+				attribute.String(telemetry.SpanKeyJobID, ec.Run.JobID),
+				attribute.String(telemetry.SpanKeyProjectID, ec.Run.ProjectID),
+				attribute.Int(telemetry.SpanKeyAttempt, ec.Run.Attempt),
 			)
 			if ec.Job != nil {
 				span.SetAttributes(
-					attribute.String("job.endpoint", httputil.RedactURLForLog(ec.Job.EndpointURL)),
-					attribute.Int("job.version", ec.Job.Version),
+					attribute.String(telemetry.SpanKeyEndpoint, httputil.RedactURLForLog(ec.Job.EndpointURL)),
+					attribute.Int(telemetry.SpanKeyJobVersion, ec.Job.Version),
 				)
 			}
 
 			next(ctx, ec)
 		}
 	}
-}
-
-// withRunTraceParent continues the trace the run's metadata carries, if it carries one.
-func withRunTraceParent(ctx context.Context, metadata map[string]string) context.Context {
-	traceParent := metadata[domain.RunMetadataTraceParent]
-	if traceParent == "" {
-		return ctx
-	}
-	carrier := propagation.MapCarrier{"traceparent": traceParent}
-	if traceState := metadata[domain.RunMetadataTraceState]; traceState != "" {
-		carrier["tracestate"] = traceState
-	}
-	return otel.GetTextMapPropagator().Extract(ctx, carrier)
 }

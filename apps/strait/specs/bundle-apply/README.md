@@ -1,0 +1,93 @@
+# A bundle applied to a project
+
+A bundle is one file with the environments, jobs, pipelines and webhook subscriptions of a project. An apply writes all of
+it, while other callers write the same project: a second apply, the single create, update and delete routes, and the
+promote or rollback of a deployment, which applies the bundle in its manifest.
+
+**The apply is not built yet.** The model comes first (BUN-049 to 061, BUN-076). The single routes and the promote exist,
+and the rules below say what changes in them.
+
+## Promises
+
+| Property | Meaning |
+|---|---|
+| `AppliedIsSeen` | Until the commit of an apply, each resource it names stands as the dry run had read it. So what changed is the diff the caller saw (BUN-053) |
+| `AllOrNothing` | An apply that succeeded has its whole bundle in the project at its commit. One that was refused, failed or was killed left nothing (BUN-054, BUN-055) |
+| `ActiveIsApplied` | The active deployment is the one whose bundle was applied last, at every moment (BUN-076) |
+| `ReplacedIsNamed` | A promote names the deployment it replaced |
+| `JobsExist` | No pipeline runs a job that is not there |
+| `UpdateKeepsTheRest` | A single update changes only what it was asked to change, and never puts back what it read before an apply |
+| `EventWithApply` | An apply that others can see has its `bundle.applied` event and its audit entries (BUN-060) |
+| `EveryCallEnds` | Every call is answered: no two calls wait for each other |
+
+## Rules the code must follow
+
+1. **One lock for each project.** It is an advisory lock that lasts until the transaction ends. An apply, a promote and a
+   rollback take it alone. The single routes share it, so they wait for an apply and not for each other.
+2. **It is the first lock of the transaction**, before a row and before the locks of the limits, the environment tree, the
+   pipeline graph and the deployment rows. The promote locks the active deployment first today, and the single routes lock rows first.
+3. **The diff is computed again in a statement after the one that takes the lock.** A statement that waits for the lock reads
+   the project as it was before the wait.
+4. **The checksum covers what stands now**: for each change the resource, the old value and the new one. A diff entry has only
+   the resource and its action today, and with that an update of another definition has the same checksum. A value the diff
+   hides, such as a redacted URL, has to count in the checksum too, for example by its hash.
+5. **Everything in one transaction**: the resources, the deployment rows, the event and the audit entries. Cache and worker
+   updates run after the commit.
+6. **A single update checks that the row is still the one it read**, or reads it again after it has the lock. A lock alone is not
+   enough, because the handlers read the row before any transaction. The job update has this check, by its version. The updates of
+   an environment and of a pipeline write every column from the old copy and do not.
+7. **Every writer of a field that a bundle holds takes the lock**, not only the three single routes: the batch create, the clone,
+   the batch enable, the endpoint update, the publish of a pipeline draft, and the jobs that lower a project to its limits.
+
+## What each action stands for
+
+| Action | Code |
+|---|---|
+| `See` | the dry run of a bundle: not built. `ComputeDiffWithSubscriptions` in `internal/bundle/diff.go` compares names only |
+| `LockWhole`, `Compare`, `CompareEarly` | the lock and the second diff of an apply: not built. `CompareEarly` is only in a Broken configuration |
+| `Write`, `Commit`, `Fails` | the writes of an apply in the order of `DependencyOrder`, its commit, and a check, a limit, an outage or a kill that ends it: not built. The promote part of `Commit` is `promoteDeploymentVersion`, `internal/store/deployment_versions.go`, for `PromoteDeploymentVersionScoped` and `RollbackDeploymentVersionScoped` |
+| `SayLater` | the event after the commit; only in a Broken configuration |
+| `Ask` | `handleCreateJob`, `handleUpdateJob`, `handleDeleteJob`, `handleCreatePipeline`, `handleUpdatePipeline`, `handleDeletePipeline` and the routes of environments and webhook subscriptions: they read the row and change a copy before any transaction |
+| `LockSingle` | the shared lock of a single route: not built |
+| `WriteSingle`, `CommitSingle` | `CreateJob`, `UpdateJob`, `DeleteJob`, `CreatePipeline`, `PublishPipeline`, `DeletePipeline`. The locks of the rows are `pipelineStepJobs` for the jobs of a pipeline, and `FOR UPDATE` on the row. The checks are the unique slug, the version of a job, and `checkJobUnused` |
+| `RowsEarly` | a route that locks its row first; only in a Broken configuration |
+
+## Configurations
+
+| Configuration | What it is | Result |
+|---|---|---|
+| `BundleApply.cfg` | two applies of different bundles and one single call of any kind | hold, 16,855 states |
+| `BundleApplyWhole.cfg` | one apply and two single calls | hold, 24,093 states |
+| `BundleApplySingles.cfg` | one apply that names only the pipeline, and two single calls | hold, 21,888 states |
+| `BundleApplyPromote.cfg` | a promote, a rollback, an apply and a single call | hold, 97,664 states |
+| `BundleApplyBroken.cfg` | the checksum is compared before the lock | breaks `AppliedIsSeen` |
+| `BundleApplyBrokenApply.cfg` | an apply does not take the lock | breaks `AppliedIsSeen` |
+| `BundleApplyBrokenCreate.cfg`, `BundleApplyBrokenUpdate.cfg`, `BundleApplyBrokenDelete.cfg` | that single route does not take the lock | breaks `AppliedIsSeen` |
+| `BundleApplyBrokenDeleteJob.cfg` | the delete of a job does not take the lock | breaks `JobsExist` |
+| `BundleApplyBrokenPromote.cfg` | a promote does not take the lock | breaks `AllOrNothing`: the project ends with a part of each deployment |
+| `BundleApplyBrokenPromoteReplaced.cfg` | the same | breaks `ReplacedIsNamed` |
+| `BundleApplyBrokenPromoteTwoCommits.cfg` | the promote commits before the apply | breaks `ActiveIsApplied` |
+| `BundleApplyBrokenChecksum.cfg` | the checksum covers the resource and its action | breaks `AppliedIsSeen` |
+| `BundleApplyBrokenTwoCommits.cfg` | each resource has a transaction of its own | breaks `AllOrNothing` |
+| `BundleApplyBrokenEventLater.cfg` | the event is written after the commit | breaks `EventWithApply` |
+| `BundleApplyBrokenStaleUpdate.cfg` | a single update writes its old copy without a check | breaks `UpdateKeepsTheRest` |
+| `BundleApplyBrokenRowFirst.cfg` | a single route locks its row before the lock of the project | breaks `EveryCallEnds` |
+
+## Not in the model
+
+- One job and one pipeline that runs it stand for all four kinds. An environment and its jobs relate in the same way. A
+  webhook subscription has no row that depends on it.
+- A row is two fields: the one a single update changes, and the rest.
+- The deployments of one environment label. A bundle covers the whole project, so the active deployments of two labels
+  write the same resources. `ActiveIsApplied` then holds only for the label that was promoted last.
+- A deployment whose manifest is not a bundle: it is promoted and nothing is applied.
+- Permissions, limits and the size of a bundle, which are checked before the first write.
+- The same request sent twice with one `Idempotency-Key`: [request-keys](../request-keys/README.md).
+- The caches and the workers, which hear of an apply after its commit.
+
+## Run
+
+```sh
+cd apps/strait
+scripts/check-specs.sh bundle-apply
+```

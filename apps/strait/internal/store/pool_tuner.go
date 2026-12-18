@@ -3,15 +3,11 @@ package store
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/metric"
 )
 
 const (
@@ -44,6 +40,8 @@ type poolSnapshot struct {
 	WaitDuration time.Duration
 }
 
+// PoolTuner logs advice on the size of a connection pool. The metrics of the pool come
+// from telemetry.PoolSampler.
 type PoolTuner struct {
 	pool     poolProvider
 	logger   *slog.Logger
@@ -51,15 +49,8 @@ type PoolTuner struct {
 
 	maxConns int32
 	minConns int32
-	// attributes names the pool on every gauge once Named is called.
-	attributes []metric.RecordOption
 	// setting is the variable that sizes the pool.
 	setting string
-
-	acquiredGauge  metric.Int64Gauge
-	idleGauge      metric.Int64Gauge
-	totalGauge     metric.Int64Gauge
-	waitCountGauge metric.Int64Gauge
 
 	state poolTuningState
 }
@@ -72,56 +63,21 @@ func NewPoolTuner(pool *pgxpool.Pool, logger *slog.Logger, maxConns, minConns in
 		logger = slog.Default()
 	}
 
-	meter := otel.Meter("strait")
-	acquiredGauge, err := meter.Int64Gauge(
-		"strait_db_pool_acquired",
-		metric.WithDescription("Current number of acquired database connections"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("new pool tuner: create acquired gauge: %w", err)
-	}
-	idleGauge, err := meter.Int64Gauge(
-		"strait_db_pool_idle",
-		metric.WithDescription("Current number of idle database connections"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("new pool tuner: create idle gauge: %w", err)
-	}
-	totalGauge, err := meter.Int64Gauge(
-		"strait_db_pool_total",
-		metric.WithDescription("Current total number of database connections"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("new pool tuner: create total gauge: %w", err)
-	}
-	waitCountGauge, err := meter.Int64Gauge(
-		"strait_db_pool_wait_count",
-		metric.WithDescription("Cumulative count of waits for an available DB connection"),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("new pool tuner: create wait count gauge: %w", err)
-	}
-
 	return &PoolTuner{
-		pool:           pool,
-		logger:         logger,
-		interval:       defaultPoolTunerInterval,
-		maxConns:       maxConns,
-		minConns:       minConns,
-		setting:        "DB_MAX_CONNS",
-		acquiredGauge:  acquiredGauge,
-		idleGauge:      idleGauge,
-		totalGauge:     totalGauge,
-		waitCountGauge: waitCountGauge,
+		pool:     pool,
+		logger:   logger,
+		interval: defaultPoolTunerInterval,
+		maxConns: maxConns,
+		minConns: minConns,
+		setting:  "DB_MAX_CONNS",
 		state: poolTuningState{
 			lastWaitCount: -1,
 		},
 	}, nil
 }
 
-// Named labels the tuner's gauges and advice with the pool it watches.
+// Named labels the tuner's advice with the pool it watches.
 func (t *PoolTuner) Named(class PoolClass) *PoolTuner {
-	t.attributes = []metric.RecordOption{metric.WithAttributes(attribute.String("pool", string(class)))}
 	t.logger = t.logger.With("pool", class)
 	switch class {
 	case PoolShared:
@@ -134,7 +90,7 @@ func (t *PoolTuner) Named(class PoolClass) *PoolTuner {
 }
 
 func (t *PoolTuner) Run(ctx context.Context) error {
-	t.sample(ctx)
+	t.sample()
 
 	ticker := time.NewTicker(t.interval)
 	defer ticker.Stop()
@@ -144,12 +100,12 @@ func (t *PoolTuner) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			t.sample(ctx)
+			t.sample()
 		}
 	}
 }
 
-func (t *PoolTuner) sample(ctx context.Context) {
+func (t *PoolTuner) sample() {
 	stat := t.pool.Stat()
 	snapshot := poolSnapshot{
 		Acquired:     stat.AcquiredConns(),
@@ -158,11 +114,6 @@ func (t *PoolTuner) sample(ctx context.Context) {
 		WaitCount:    stat.EmptyAcquireCount(),
 		WaitDuration: stat.EmptyAcquireWaitTime(),
 	}
-
-	t.acquiredGauge.Record(ctx, int64(snapshot.Acquired), t.attributes...)
-	t.idleGauge.Record(ctx, int64(snapshot.Idle), t.attributes...)
-	t.totalGauge.Record(ctx, int64(snapshot.Total), t.attributes...)
-	t.waitCountGauge.Record(ctx, snapshot.WaitCount, t.attributes...)
 
 	recommendations := evaluatePoolRecommendations(snapshot, t.maxConns, t.minConns, &t.state)
 	for _, recommendation := range recommendations {

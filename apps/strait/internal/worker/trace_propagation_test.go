@@ -133,7 +133,7 @@ func TestTraceChain(t *testing.T) {
 				IsRemote(),
 		)
 
-		// dispatchToEndpoint should NOT set Traceparent header when metadata has no _trace_parent.
+		// A run with no stored trace: the call carries its own span.
 		var mu sync.Mutex
 		var capturedHeaders http.Header
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,11 +151,11 @@ func TestTraceChain(t *testing.T) {
 			t, err)
 
 		mu.Lock()
-		gotTP := capturedHeaders.Get("Traceparent")
-		mu.Unlock()
-		assert.Empty(t,
-			gotTP,
-		)
+		defer mu.Unlock()
+		assertNoForeignTrace(t, capturedHeaders)
+		calls := exporter.GetSpans()
+		assert.Contains(t, capturedHeaders.Get("Traceparent"), calls[len(calls)-1].SpanContext.SpanID().String(),
+			"the header names the span of the call")
 	})
 
 	t.Run("SpanParentChild", func(t *testing.T) {
@@ -365,13 +365,8 @@ func TestTraceAdversarial(t *testing.T) {
 			t, err)
 
 		mu.Lock()
-		gotTP := capturedHeaders.Get("Traceparent")
-		mu.Unlock()
-		assert.Equal(t,
-			overlong,
-			gotTP)
-
-		// The header is set (HTTP allows long headers); just verify no panic occurred.
+		defer mu.Unlock()
+		assertNoForeignTrace(t, capturedHeaders)
 	})
 
 	t.Run("NullBytesInMetadata", func(_ *testing.T) {

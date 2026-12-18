@@ -6,8 +6,11 @@ import (
 	"errors"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"strait/internal/domain"
 	"strait/internal/runs"
+	"strait/internal/store"
 )
 
 const triggerJobRoute = "POST /v1/jobs/{jobID}/trigger"
@@ -22,9 +25,12 @@ type batchFlushRunRequest struct {
 
 func (s *Server) newBatchFlushRun(ctx context.Context, request batchFlushRunRequest) *domain.JobRun {
 	batchPayload, _ := batchFlushPayload(request.items)
-	input := request.input
-	metadata := applyRunTraceHeaderMetadata(sentryRunMetadata(ctx, triggerJobRoute, nil),
-		input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage)
+	// The run is in the trace of the request that filled the batch. The earlier triggers lead to it by a link.
+	_, links := store.BatchTrace(ctx, request.items)
+	for _, link := range links {
+		trace.SpanFromContext(ctx).AddLink(link)
+	}
+	metadata := newTriggerRunMetadata(ctx, request.input, triggerJobRoute).newMap("")
 
 	return runs.NewRun(request.job, runs.Spec{
 		Run: domain.JobRun{

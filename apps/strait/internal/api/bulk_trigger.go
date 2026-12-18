@@ -144,7 +144,7 @@ func (s *Server) finishBulkTrigger(ctx context.Context, job *domain.Job, batchID
 	return nil
 }
 
-// bulkTriggerTrace reads the trace headers, which belong to the request, so
+// bulkTriggerTrace checks the trace headers, which belong to the request, so
 // every run of it carries them.
 func bulkTriggerTrace(input *BulkTriggerJobInput) (TriggerJobInput, error) {
 	trace := TriggerJobInput{

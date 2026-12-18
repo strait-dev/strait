@@ -14,11 +14,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 const (
@@ -72,12 +74,19 @@ type HTTPTarget struct {
 
 // Send signs payload and POSTs it once. Redirects are answers, not directions.
 func (t *HTTPTarget) Send(ctx context.Context, payload []byte, opts Options) (result Result, err error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "dispatch.http")
+	if !trace.SpanContextFromContext(ctx).IsValid() {
+		ctx = store.ContextWithRunTrace(ctx, opts.Metadata)
+	}
+	ctx, span := telemetry.StartSpan(ctx, telemetry.SpanDispatchHTTP, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
+		attribute.String(telemetry.SpanKeyRunID, opts.RunID),
+		attribute.String(telemetry.SpanKeyJobID, opts.JobID),
+		attribute.Int(telemetry.SpanKeyAttempt, opts.Attempt),
+	))
 	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
+		if result.StatusCode != 0 {
+			span.SetAttributes(attribute.Int(telemetry.SpanKeyStatusCode, result.StatusCode))
 		}
+		telemetry.FailSpan(span, err)
 		span.End()
 	}()
 
@@ -148,7 +157,7 @@ func (t *HTTPTarget) newRequest(ctx context.Context, payload []byte, opts Option
 	timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 	req.Header.Set(HeaderTimestamp, timestamp)
 	req.Header.Set(HeaderSignature, straitcrypto.SignRequest([]byte(t.SigningSecret), timestamp, opts.RunID, payload))
-	addTraceHeaders(req.Header, opts.Metadata)
+	addTraceHeaders(ctx, req.Header, opts.Metadata)
 	return req, nil
 }
 
@@ -228,15 +237,12 @@ func NormalizeResult(body []byte) json.RawMessage {
 	return json.RawMessage(encoded)
 }
 
-// addTraceHeaders forwards the trace context carried with the run. No other
-// metadata becomes a header.
-func addTraceHeaders(headers http.Header, metadata map[string]string) {
-	if tp, ok := metadata[domain.RunMetadataTraceParent]; ok && tp != "" {
-		headers.Set("Traceparent", tp)
-		if ts, ok := metadata[domain.RunMetadataTraceState]; ok && ts != "" {
-			headers.Set("Tracestate", ts)
-		}
-	}
+// addTraceHeaders sends the span of the call, which is in the trace of the run, so
+// what the customer does is under the call and not under the request that created
+// the run. The Sentry trace is the one stored with the run. No other metadata
+// becomes a header.
+func addTraceHeaders(ctx context.Context, headers http.Header, metadata map[string]string) {
+	store.SetTraceHeaders(ctx, headers)
 	if traceparent, ok := metadata[domain.RunMetadataSentryTrace]; ok && traceparent != "" {
 		headers.Set(sentry.SentryTraceHeader, traceparent)
 		if baggage, ok := metadata[domain.RunMetadataSentryBaggage]; ok && baggage != "" {

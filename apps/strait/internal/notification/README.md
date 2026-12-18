@@ -59,6 +59,9 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
 
 ## Invariants and gotchas
 
+- Each send is a `notification.Send` span in the trace of its event, and every HTTP sender puts it in
+  `Traceparent`. A send that fails marks the span with `send_failed`, `channel_disabled` or
+  `channel_unsupported`; the text is in `last_error` of the delivery.
 - Delivery is at least once. A kill between the send and the outcome write sends again when the
   lease ends (`NotificationAfterSend`), so receivers must drop repeats by the delivery id: every webhook
   channel sends it as `X-Strait-Delivery-ID`, signed or not, and email passes it to Resend as the

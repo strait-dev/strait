@@ -215,10 +215,10 @@ func TestTracingMiddleware(t *testing.T) {
 
 		spans := exporter.GetSpans()
 		attrs := spans[0].Attributes
-		assertAttr(t, attrs, "run.id", "run-42")
-		assertAttr(t, attrs, "job.id", "job-7")
-		assertAttr(t, attrs, "project.id", "proj-3")
-		assertAttrInt(t, attrs, "run.attempt", 2)
+		assertAttr(t, attrs, "run_id", "run-42")
+		assertAttr(t, attrs, "job_id", "job-7")
+		assertAttr(t, attrs, "project_id", "proj-3")
+		assertAttrInt(t, attrs, "attempt", 2)
 	})
 
 	t.Run("SetsJobAttributes", func(t *testing.T) {
@@ -232,8 +232,8 @@ func TestTracingMiddleware(t *testing.T) {
 
 		spans := exporter.GetSpans()
 		attrs := spans[0].Attributes
-		assertAttr(t, attrs, "job.endpoint", "https://api.example.com")
-		assertAttrInt(t, attrs, "job.version", 3)
+		assertAttr(t, attrs, "endpoint", "https://api.example.com")
+		assertAttrInt(t, attrs, "job_version", 3)
 	})
 
 	t.Run("NoJobAttributes_NilJob", func(t *testing.T) {
@@ -249,8 +249,8 @@ func TestTracingMiddleware(t *testing.T) {
 		for _, attr := range spans[0].Attributes {
 			require.False(t,
 				attr.Key ==
-					"job.endpoint" ||
-					attr.Key == "job.version",
+					"endpoint" ||
+					attr.Key == "job_version",
 			)
 		}
 	})

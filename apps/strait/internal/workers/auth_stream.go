@@ -295,7 +295,10 @@ func (w *streamKeyWatch) refresh(ctx context.Context, shown string) error {
 	}
 	readCtx, cancel := context.WithDeadline(ctx, endsAt)
 	defer cancel()
+	readCtx, span := w.service.startMessageSpan(readCtx, workerMessageTokenRefresh, w.projectID, w.workerID, "")
 	key, answer, err := w.service.refreshToken(readCtx, w.cw, shown)
+	failMessageSpan(span, err)
+	span.End()
 	if apiKeyEnded(err) {
 		return w.endKey(ctx, err, "token refresh")
 	}
