@@ -223,7 +223,8 @@ created by Strait v1 is refused.
 - **Session advisory locks live only where the session is kept alive.** `TestTRIG034_*` in `lock_guard_test.go` fails for a
   `pg_advisory_lock` outside `lock_session.go`, the relay and timer listeners, and the files it names.
 - **Sweeps are bounded.** Every background delete is a bounded statement in a short transaction of its own and
-  takes no queue-style locks (`sweeps.go`; `specs/retention`).
+  takes no queue-style locks (`sweeps.go`; `specs/retention`). It keeps a replay while its original exists,
+  because the replay is the only record that a dead letter was replayed (`specs/replay-retention`).
 - **A run's rows without a foreign key go with it.** `sweepRunSideTables` lists the tables that hang off a run by
   `run_id` with no foreign key, among them the workflow journal `workflow_run_steps` and `workflow_run_pauses`;
   `runDeleteSQL` and the project purge delete their rows with the run. A new such table goes in the list, or its
