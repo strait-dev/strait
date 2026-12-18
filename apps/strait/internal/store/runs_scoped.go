@@ -136,7 +136,7 @@ func (q *Queries) GetRunsByIDsScoped(ctx context.Context, scope TenantScope, ids
 	return found, nil
 }
 
-// ListRunsScoped lists the runs of the scope as summaries, newest first.
+// ListRunsScoped lists the visible runs of the scope as summaries, newest first.
 func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunsScoped")
 	defer span.End()
@@ -150,7 +150,7 @@ func (q *Queries) ListRunsScoped(ctx context.Context, scope TenantScope, limit i
 		SELECT ` + runSummaryColumns() + ` FROM runs r
 		WHERE r.project_id = $1 AND r.kind <> 'pipeline'
 		  AND ($2::text = '' OR r.environment_id = NULLIF($2::text, '')::uuid)
-		  AND ` + liveProject("$1") +
+		  AND ` + visibleRun + ` AND ` + liveProject("$1") +
 		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
 		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
 	return q.queryRuns(ctx, "list runs", query, args...)

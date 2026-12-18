@@ -481,6 +481,21 @@ func (mock *APIStoreMock) ListChildRunsScoped(ctx context.Context, scope store.T
 	return mock.runsInEnvironment(ctx, scope, runs), err
 }
 
+// hiddenRunOverrides is what ListHiddenRunIDs answers, per mock. Without one no run is hidden.
+var hiddenRunOverrides mockKeyed[func([]string) ([]string, error)]
+
+// SetHiddenRunsFunc sets which of the runs asked about are hidden.
+func (mock *APIStoreMock) SetHiddenRunsFunc(fn func([]string) ([]string, error)) {
+	hiddenRunOverrides.set(mock, fn)
+}
+
+func (mock *APIStoreMock) ListHiddenRunIDs(_ context.Context, _ store.TenantScope, ids []string) ([]string, error) {
+	if fn, ok := hiddenRunOverrides.get(mock); ok {
+		return fn(ids)
+	}
+	return nil, nil
+}
+
 func (mock *APIStoreMock) ListRunLineageScoped(ctx context.Context, scope store.TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	runs, err := mock.ListRunLineage(ctx, runID, limit, cursor)
 	return mock.runsInEnvironment(ctx, scope, runs), err

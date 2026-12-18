@@ -127,6 +127,12 @@ _Avoid_: DLQ, poison message
 _In code today_: run status `dead_letter`, whose replay creates a new linked run; and the
 `pipeline_dead_letters` table, whose replay tries the event again.
 
+**Hidden run**:
+A dead letter that the caps or the age limit of the dead letter queue took out of sight. Every read answers
+as if it did not exist, except the dead letter lists and an unmask, for a caller with `dlq:replay`.
+_Avoid_: Masked run, archived run
+_In code today_: `visible_until` on the run, set by a mask and cleared by an unmask.
+
 **Undo**:
 The jobs a pipeline run starts after it failed, timed out or was canceled, to reverse the work of its
 steps. The run keeps its status.

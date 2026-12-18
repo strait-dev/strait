@@ -553,7 +553,7 @@ export type paths = {
         };
         /**
          * List dead-letter runs (admin)
-         * @description Admin-only paginated listing of dead-letter runs with optional job_id and masked filters.
+         * @description Admin-only paginated listing of dead-letter runs with optional job_id and masked filters. Hidden runs are in it only for a caller with dlq:replay, and masked=true answers 403 without it.
          */
         get: operations["admin-list-dlq"];
         put?: never;
@@ -615,7 +615,7 @@ export type paths = {
         put?: never;
         /**
          * Unmask a dead-letter run (admin)
-         * @description Clears visible_until on a dead-letter run so it is no longer hidden by the age-out masker. Requires the dlq:replay scope.
+         * @description Clears visible_until on a dead-letter run so it is no longer hidden by the caps or the age limit of the queue. A hidden run answers 404 everywhere else. Requires the dlq:replay scope.
          */
         post: operations["admin-unmask-dlq"];
         delete?: never;
@@ -4793,7 +4793,7 @@ export type paths = {
         };
         /**
          * List dead-letter queue runs
-         * @description Returns runs that have exhausted all retry attempts.
+         * @description Returns runs that have exhausted all retry attempts. Hidden runs are in it only for a caller with dlq:replay.
          */
         get: operations["list-dead-letter-runs"];
         put?: never;

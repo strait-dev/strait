@@ -23,6 +23,7 @@ type RunStore interface {
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	ListRunsByProjectScoped(ctx context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error)
 	ListChildRunsScoped(ctx context.Context, scope store.TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListHiddenRunIDs(ctx context.Context, scope store.TenantScope, ids []string) ([]string, error)
 	ListRunLineageScoped(ctx context.Context, scope store.TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
 	KeepRunPaused(ctx context.Context, scope store.TenantScope, runID string) (bool, error)

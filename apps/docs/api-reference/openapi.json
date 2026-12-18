@@ -15477,7 +15477,7 @@
     },
     "/v1/admin/dlq": {
       "get": {
-        "description": "Admin-only paginated listing of dead-letter runs with optional job_id and masked filters.",
+        "description": "Admin-only paginated listing of dead-letter runs with optional job_id and masked filters. Hidden runs are in it only for a caller with dlq:replay, and masked=true answers 403 without it.",
         "operationId": "admin-list-dlq",
         "parameters": [
           {
@@ -15812,7 +15812,7 @@
     },
     "/v1/admin/dlq/{run_id}/unmask": {
       "post": {
-        "description": "Clears visible_until on a dead-letter run so it is no longer hidden by the age-out masker. Requires the dlq:replay scope.",
+        "description": "Clears visible_until on a dead-letter run so it is no longer hidden by the caps or the age limit of the queue. A hidden run answers 404 everywhere else. Requires the dlq:replay scope.",
         "operationId": "admin-unmask-dlq",
         "parameters": [
           {
@@ -41384,7 +41384,7 @@
     },
     "/v1/runs/dlq": {
       "get": {
-        "description": "Returns runs that have exhausted all retry attempts.",
+        "description": "Returns runs that have exhausted all retry attempts. Hidden runs are in it only for a caller with dlq:replay.",
         "operationId": "list-dead-letter-runs",
         "parameters": [
           {

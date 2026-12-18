@@ -189,6 +189,10 @@ created by Strait v1 is refused.
   one. A count that must stay inside an index names `RunCalledIndexStates` instead of `kind`. Three things take
   every kind: the sweep of idempotency keys, the check for open runs of `DeleteProject`, and the project purge.
   `run_kinds_integration_test.go` calls each group with pipeline runs beside the job runs.
+- **A read of runs for a caller leaves out the hidden ones** with `visibleRun`, and a read of event waits with
+  `visibleWait`. `GetRun`, `GetRunScoped` and `GetRunsByIDs` return a hidden run, because the engine reads the
+  parents and dependencies of other runs with them: a caller that serves one asks `ListHiddenRunIDs` first. The
+  dead letter lists show hidden runs on purpose.
 - **A pipeline run writes its own events.** The calls that create, move, undo and delete one name `runs` with
   kind `pipeline` and write one `pipeline_run.*` event in the same statement, with `pipelineRunEvents`. No
   trigger does: a new writer that leaves it out loses the event.

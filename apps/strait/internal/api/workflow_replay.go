@@ -77,6 +77,11 @@ func (s *Server) handleReplayWorkflowRun(ctx context.Context, input *WorkflowRep
 	if err != nil {
 		return nil, err
 	}
+	// Only a dead letter is replayed, so the run is asked about as one before anything is read of it.
+	original := &domain.JobRun{ID: id.String(), ProjectID: projectIDFromContext(ctx), Status: domain.RunStateDeadLetter}
+	if err := s.refuseHiddenRun(ctx, original); err != nil {
+		return nil, err
+	}
 	replay, err := s.workflowReplays.Replay(ctx, scope, id.String(), s.admitWorkflowReplay())
 	if errors.Is(err, runs.ErrLimitReached) || errors.Is(err, runs.ErrAdmissionBusy) {
 		return nil, s.triggerLimitAPIError(err, "failed to replay workflow run")

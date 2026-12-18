@@ -94,7 +94,8 @@ func (q *Queries) StreamRunsScoped(ctx context.Context, scope TenantScope, from,
 		WHERE r.project_id = $1
 		  AND r.kind <> 'pipeline'
 		  AND r.created_at >= $2
-		  AND r.created_at <= $3` + inEnvironment(&args, "r.environment_id", environmentID) + `
+		  AND r.created_at <= $3
+		  AND ` + visibleRun + inEnvironment(&args, "r.environment_id", environmentID) + `
 		ORDER BY r.created_at
 		LIMIT 1000000`
 

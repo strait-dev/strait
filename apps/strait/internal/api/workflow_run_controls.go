@@ -152,6 +152,12 @@ func (s *Server) controlWorkflowRun(ctx context.Context, runID, operation, actio
 	switch {
 	case errors.Is(err, store.ErrRunNotFound):
 		return nil, huma.Error404NotFound("run not found")
+	case errors.Is(err, store.ErrWorkflowRunFinal) && control.From.IsDeadLetter():
+		ended := &domain.JobRun{ID: runID, ProjectID: projectIDFromContext(ctx), Status: control.From}
+		if err := s.refuseHiddenRun(ctx, ended); err != nil {
+			return nil, err
+		}
+		return nil, invalidRunState(control.From, operation)
 	case errors.Is(err, store.ErrWorkflowRunFinal), errors.Is(err, store.ErrWorkflowRunNotPaused):
 		return nil, invalidRunState(control.From, operation)
 	case err != nil:

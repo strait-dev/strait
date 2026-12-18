@@ -468,7 +468,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	// -- Admin DLQ --
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-list-dlq", Method: http.MethodGet, Path: "/v1/admin/dlq",
-		Summary: "List dead-letter runs (admin)", Description: "Admin-only paginated listing of dead-letter runs with optional job_id and masked filters.",
+		Summary: "List dead-letter runs (admin)", Description: "Admin-only paginated listing of dead-letter runs with optional job_id and masked filters. Hidden runs are in it only for a caller with dlq:replay, and masked=true answers 403 without it.",
 		Tags: []string{tagAdminDLQ}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleAdminListDLQ)
 
@@ -480,7 +480,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "admin-unmask-dlq", Method: http.MethodPost, Path: "/v1/admin/dlq/{run_id}/unmask",
-		Summary: "Unmask a dead-letter run (admin)", Description: "Clears visible_until on a dead-letter run so it is no longer hidden by the age-out masker. Requires the dlq:replay scope.",
+		Summary: "Unmask a dead-letter run (admin)", Description: "Clears visible_until on a dead-letter run so it is no longer hidden by the caps or the age limit of the queue. A hidden run answers 404 everywhere else. Requires the dlq:replay scope.",
 		Tags: []string{tagAdminDLQ}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleAdminUnmaskDLQ)
 
@@ -499,7 +499,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "list-dead-letter-runs", Method: http.MethodGet, Path: "/v1/runs/dlq",
-		Summary: "List dead-letter queue runs", Description: "Returns runs that have exhausted all retry attempts.",
+		Summary: "List dead-letter queue runs", Description: "Returns runs that have exhausted all retry attempts. Hidden runs are in it only for a caller with dlq:replay.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleListDeadLetterRuns)
 

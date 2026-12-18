@@ -58,9 +58,12 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 	if err != nil {
 		return nil, internalError("failed to fetch runs", err)
 	}
+	if err := s.dropHiddenRuns(ctx, runsMap); err != nil {
+		return nil, err
+	}
 
 	canceled := 0
-	canceledByProject := make(map[string][]string)
+	var canceledByProject map[string][]string
 	selection := s.selectBulkCancelableRuns(ctx, runIDs, runsMap)
 
 	if len(selection.cancelableIDs) > 0 {
@@ -70,11 +73,7 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			return nil, internalError("failed to cancel runs", cancelErr)
 		}
 
-		for _, result := range cancelResults {
-			if run := runsMap[result.ID]; run != nil && run.ProjectID != "" {
-				canceledByProject[run.ProjectID] = append(canceledByProject[run.ProjectID], result.ID)
-			}
-		}
+		canceledByProject = canceledRunsByProject(cancelResults, runsMap)
 		canceled = selection.appendStoreResults(cancelResults)
 		s.reportMissedBulkCancels(ctx, &selection, cancelResults)
 	}
@@ -92,6 +91,16 @@ func (s *Server) handleBulkCancelRuns(ctx context.Context, input *BulkCancelRuns
 			Failed:   selection.failed,
 		},
 	}, nil
+}
+
+func canceledRunsByProject(results []store.BulkCancelResult, runs map[string]*domain.JobRun) map[string][]string {
+	byProject := make(map[string][]string)
+	for _, result := range results {
+		if run := runs[result.ID]; run != nil && run.ProjectID != "" {
+			byProject[run.ProjectID] = append(byProject[run.ProjectID], result.ID)
+		}
+	}
+	return byProject
 }
 
 func (s *Server) recordBulkCancelAudit(ctx context.Context, requested, canceled int, selection bulkCancelSelection, canceledByProject map[string][]string) {

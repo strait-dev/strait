@@ -230,7 +230,8 @@ func TestHandleListDeadLetterRuns_EnvironmentScopeFiltersForeignRuns(t *testing.
 	}
 
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	out, err := srv.handleListDeadLetterRuns(envScopedRunCtx(), &ListDeadLetterRunsInput{Limit: "10"})
+	ctx := context.WithValue(envScopedRunCtx(), ctxScopesKey, []string{domain.ScopeRunsRead, domain.ScopeDLQReplay})
+	out, err := srv.handleListDeadLetterRuns(ctx, &ListDeadLetterRunsInput{Limit: "10"})
 	require.NoError(t, err)
 
 	runs := out.Body.Data

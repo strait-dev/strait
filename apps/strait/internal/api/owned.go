@@ -100,13 +100,27 @@ func (s *Server) ownedPipelineRunToAct(ctx context.Context, id string) (*domain.
 	return run, nil
 }
 
-// ownedRun returns the run of the caller's project. An internal caller that
-// named no project reads by id.
+// ownedRun returns the run of the caller's project. A hidden dead letter is
+// answered as a missing run.
+func (s *Server) ownedRun(ctx context.Context, runID string) (*domain.JobRun, error) {
+	run, err := s.ownedRunOrHidden(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.refuseHiddenRun(ctx, run); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+// ownedRunOrHidden is ownedRun with the hidden dead letters, for an unmask and a
+// purge. Nothing else may call it: a hidden run is not read. An internal caller
+// that named no project reads by id.
 //
 // An environment-bound key is held to the run's own environment, which it keeps
 // when its job moves. The debug bundle embeds raw events, payloads and outputs,
 // so this gate keeps a staging key from reading production telemetry.
-func (s *Server) ownedRun(ctx context.Context, runID string) (*domain.JobRun, error) {
+func (s *Server) ownedRunOrHidden(ctx context.Context, runID string) (*domain.JobRun, error) {
 	var (
 		run *domain.JobRun
 		err error

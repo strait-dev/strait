@@ -238,7 +238,7 @@ func TestHandleAdminListDLQ_EnvironmentScopeFiltersForeignRuns(t *testing.T) {
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	ctx := context.WithValue(envScopedRunCtx(), ctxScopesKey, []string{domain.ScopeDLQRead})
+	ctx := context.WithValue(envScopedRunCtx(), ctxScopesKey, []string{domain.ScopeDLQRead, domain.ScopeDLQReplay})
 
 	out, err := srv.handleAdminListDLQ(ctx, &ListAdminDLQInput{Limit: "10"})
 	require.NoError(t, err)
@@ -283,7 +283,7 @@ func TestHandleAdminListDLQ_FilteredEnvironmentScopeFiltersForeignRuns(t *testin
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	ctx := context.WithValue(envScopedRunCtx(), ctxScopesKey, []string{domain.ScopeDLQRead})
+	ctx := context.WithValue(envScopedRunCtx(), ctxScopesKey, []string{domain.ScopeDLQRead, domain.ScopeDLQReplay})
 
 	out, err := srv.handleAdminListDLQ(ctx, &ListAdminDLQInput{Masked: "true", Limit: "10"})
 	require.NoError(t, err)

@@ -106,6 +106,9 @@ func (s *Server) handleAdminListDLQ(ctx context.Context, input *ListAdminDLQInpu
 	if err != nil {
 		return nil, err
 	}
+	if maskedFilter, err = s.maskedFilterFor(ctx, maskedFilter); err != nil {
+		return nil, err
+	}
 	var jobFilter *string
 	if input.JobID != "" {
 		jobFilter = new(input.JobID)
@@ -280,7 +283,7 @@ func (s *Server) changeDLQRun(ctx context.Context, runID string, change dlqChang
 		return nil, err
 	}
 
-	original, err := s.ownedRun(ctx, runID)
+	original, err := s.ownedRunOrHidden(ctx, runID)
 	if err != nil {
 		return nil, err
 	}

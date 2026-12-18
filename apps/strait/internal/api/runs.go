@@ -402,7 +402,17 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		return nil, err
 	}
 
-	runs, err := s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
+	masked, err := s.maskedFilterFor(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var runs []domain.JobRun
+	if masked == nil {
+		runs, err = s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
+	} else {
+		runs, err = s.deadLetterStore().ListDeadLetterRunsFilteredScoped(ctx, scope, nil, masked, limit+1, cursor)
+	}
 	if err != nil {
 		return nil, internalError("failed to list dead letter runs", err)
 	}

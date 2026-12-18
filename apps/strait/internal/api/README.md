@@ -162,6 +162,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   calls, large reads) out of the transaction. It must not wait for work of another request either (a
   cache load in flight): that request may be waiting for one of the connections such writers hold.
   The caches keep to this (`cache.LoadOnce`); a wait added beside them has to ask `store.HoldsConnection`.
+- A hidden dead letter answers 404 on every route as a missing run does. `ownedRun` checks it, and a handler
+  that reads a run another way calls `refuseHiddenRun` or `dropHiddenRuns`. Only an unmask and a purge may call
+  `ownedRunOrHidden`. `TestHiddenRunIsNotFound` walks every route, so a new one fails until it answers the same.
 - A route that runs an old run again calls `requireRunJobReach` after it has read the run: the job
   runs as it is configured now, and may have moved to an environment the key does not reach.
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed
