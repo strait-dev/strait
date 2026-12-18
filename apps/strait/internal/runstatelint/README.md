@@ -42,11 +42,13 @@ None. It reads Go files and `kinds_allowlist.txt`.
 
 1. `Check` walks `cmd/` and `internal/`. It skips `_test.go` files, `testdata`, and the test tools
    `internal/crash`, `internal/loadtest` and `internal/testutil`.
-2. Each string expression is joined across `+`. A package-level name in it is replaced by its value,
-   also one of another package; any other part is unknown and left out.
+2. Each string expression is joined across `+` and across the arguments of a `fmt.Sprintf`. A
+   package-level name in it is replaced by its value, also one of another package, and so is a
+   constant or a variable of the function that has one value; any other part is unknown and left out.
 3. Each query in the text, and each one inside it, is checked on its own. It is a finding when its
-   `WHERE` or `ON` compares the `state` of `runs` with `=`, `IN` or `= ANY`, and compares neither
-   `index_state` nor the `id` of the run.
+   `WHERE` or `ON` compares the `state` of `runs`, also a cast one, with `=`, `IN` or `= ANY`, and
+   compares neither `index_state` nor the `id` of the run. Each side of an `OR` has to compare one of
+   them, because one side without it reads the whole table.
 
 ## Exemptions
 
@@ -58,7 +60,8 @@ above the string:
 query := `SELECT id FROM runs WHERE parent_run_id = $1 AND state = 'queued'`
 ```
 
-The reason is required. A comment that exempts nothing is a finding too, so it goes away with its
+A local constant that is a finding on its own is exempted where it is declared, and not again where a
+longer statement uses it. The reason is required. A comment that exempts nothing is a finding too, so it goes away with its
 query.
 
 ## Run kinds

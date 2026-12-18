@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -159,15 +160,84 @@ type statement struct {
 }
 
 // statements returns every string expression of the file once, at its outermost concatenation.
-func (src source) statements(texts map[string]ast.Expr) []statement {
+// needsMark reports the texts that the caller makes a finding.
+func (src source) statements(texts map[string]ast.Expr, needsMark func(sql string) bool) []statement {
 	var all []statement
+	names := scope{pkg: texts, needsMark: needsMark}
 	ast.PreorderStack(src.file, nil, func(n ast.Node, parents []ast.Node) bool {
+		if len(parents) == 1 {
+			names.local = localTexts(n)
+		}
 		if expr, ok := n.(ast.Expr); ok && isText(expr) && !partOfText(parents) {
-			all = append(all, statement{sql: src.render(expr, texts, 0), pos: expr.Pos(), nodes: append(slices.Clone(parents), n)})
+			all = append(all, statement{sql: src.render(expr, names, 0), pos: expr.Pos(), nodes: append(slices.Clone(parents), n)})
 		}
 		return true
 	})
 	return all
+}
+
+// scope holds the values of the names a statement may be built from.
+type scope struct {
+	// pkg is what packageTexts returns.
+	pkg map[string]ast.Expr
+	// local holds the names declared in the function around the statement, with nil for a name that
+	// has no single value: a parameter, or a variable that is set more than once.
+	local map[string]ast.Expr
+	// needsMark is true for a text that is a finding on its own. Where a local name holds one, it is
+	// reported, or exempted, there and not again in each statement that uses the name.
+	needsMark func(sql string) bool
+}
+
+// localTexts returns the names that a top-level declaration declares inside itself.
+//
+//nolint:cyclop,gocognit,gocyclo // One case for each syntax that names a value.
+func localTexts(decl ast.Node) map[string]ast.Expr {
+	function, ok := decl.(*ast.FuncDecl)
+	if !ok {
+		return nil
+	}
+	local := map[string]ast.Expr{}
+	set := func(name string, value ast.Expr) {
+		if _, again := local[name]; again {
+			value = nil
+		}
+		local[name] = value
+	}
+	ast.Inspect(function, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Field:
+			for _, name := range n.Names {
+				set(name.Name, nil)
+			}
+		case *ast.ValueSpec:
+			for i, name := range n.Names {
+				if len(n.Values) == len(n.Names) {
+					set(name.Name, n.Values[i])
+				} else {
+					set(name.Name, nil)
+				}
+			}
+		case *ast.AssignStmt:
+			for i, target := range n.Lhs {
+				name, ok := target.(*ast.Ident)
+				switch {
+				case !ok:
+				case n.Tok == token.DEFINE && len(n.Lhs) == len(n.Rhs):
+					set(name.Name, n.Rhs[i])
+				default:
+					set(name.Name, nil)
+				}
+			}
+		case *ast.RangeStmt:
+			for _, target := range []ast.Expr{n.Key, n.Value} {
+				if name, ok := target.(*ast.Ident); ok {
+					set(name.Name, nil)
+				}
+			}
+		}
+		return true
+	})
+	return local
 }
 
 // problems checks every string expression of the file once, at its outermost concatenation.
@@ -175,7 +245,7 @@ func (src source) problems(texts map[string]ast.Expr) []Problem {
 	line := func(pos token.Pos) int { return src.fset.Position(pos).Line }
 	marks := src.exemptions(exemptionMark)
 	var problems []Problem
-	for _, text := range src.statements(texts) {
+	for _, text := range src.statements(texts, findsRunsByStateAlone) {
 		if findsRunsByStateAlone(text.sql) && !marks.cover(text.nodes, line) {
 			problems = append(problems, Problem{File: src.name, Line: line(text.pos), Message: missingIndexState})
 		}
@@ -235,7 +305,8 @@ func (marks exemptions) cover(nodes []ast.Node, line func(token.Pos) int) bool {
 	return covered
 }
 
-// isText reports whether an expression is a string literal or a concatenation with one.
+// isText reports whether an expression is a string literal, a concatenation with one, or a
+// fmt.Sprintf of one.
 func isText(expr ast.Expr) bool {
 	switch e := expr.(type) {
 	case *ast.BasicLit:
@@ -244,8 +315,19 @@ func isText(expr ast.Expr) bool {
 		return e.Op == token.ADD && (isText(e.X) || isText(e.Y))
 	case *ast.ParenExpr:
 		return isText(e.X)
+	case *ast.CallExpr:
+		return isFormat(e) && isText(e.Args[0])
 	}
 	return false
+}
+
+func isFormat(call *ast.CallExpr) bool {
+	function, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || function.Sel.Name != "Sprintf" || len(call.Args) == 0 {
+		return false
+	}
+	pkg, ok := function.X.(*ast.Ident)
+	return ok && pkg.Name == "fmt"
 }
 
 // partOfText reports whether the parent of a node is a text too, which is then read whole.
@@ -260,11 +342,13 @@ const unknownPart = " $0 "
 // maxNameDepth bounds how many names in a row are followed, so a cycle ends.
 const maxNameDepth = 5
 
-// render joins the parts of a string expression and follows the package-level names in it.
-func (src source) render(expr ast.Expr, texts map[string]ast.Expr, depth int) string {
-	named := func(key string) string {
-		if value, ok := texts[key]; ok && depth < maxNameDepth {
-			return src.render(value, texts, depth+1)
+// render joins the parts of a string expression and follows the names in it.
+//
+//nolint:cyclop,gocognit,gocyclo // One case for each kind of expression.
+func (src source) render(expr ast.Expr, names scope, depth int) string {
+	follow := func(value ast.Expr) string {
+		if value != nil && depth < maxNameDepth {
+			return src.render(value, names, depth+1)
 		}
 		return unknownPart
 	}
@@ -275,16 +359,50 @@ func (src source) render(expr ast.Expr, texts map[string]ast.Expr, depth int) st
 		}
 	case *ast.BinaryExpr:
 		if e.Op == token.ADD {
-			return src.render(e.X, texts, depth) + src.render(e.Y, texts, depth)
+			return src.render(e.X, names, depth) + src.render(e.Y, names, depth)
 		}
 	case *ast.ParenExpr:
-		return src.render(e.X, texts, depth)
+		return src.render(e.X, names, depth)
+	case *ast.CallExpr:
+		if isFormat(e) {
+			return src.renderFormat(e, names, depth)
+		}
 	case *ast.Ident:
-		return named(path.Dir(src.name) + "." + e.Name)
+		if value, ok := names.local[e.Name]; ok {
+			if text := follow(value); !names.needsMark(text) {
+				return text
+			}
+			return unknownPart
+		}
+		return follow(names.pkg[path.Dir(src.name)+"."+e.Name])
 	case *ast.SelectorExpr:
 		if pkg, ok := e.X.(*ast.Ident); ok {
-			return named(pkg.Name + "." + e.Sel.Name)
+			return follow(names.pkg[pkg.Name+"."+e.Sel.Name])
 		}
 	}
 	return unknownPart
+}
+
+// formatVerb matches one verb of a format, with the number of its argument when it names one.
+var formatVerb = regexp.MustCompile(`%[-+# 0]*[\d.]*(?:\[(\d+)\])?([a-zA-Z%])`)
+
+// renderFormat puts the arguments of a fmt.Sprintf in the place of their verbs.
+func (src source) renderFormat(call *ast.CallExpr, names scope, depth int) string {
+	format, args := src.render(call.Args[0], names, depth), call.Args[1:]
+	next := 0
+	return formatVerb.ReplaceAllStringFunc(format, func(verb string) string {
+		parts := formatVerb.FindStringSubmatch(verb)
+		if parts[2] == "%" {
+			return "%"
+		}
+		if number, err := strconv.Atoi(parts[1]); err == nil {
+			next = number - 1
+		}
+		at := next
+		next++
+		if at < 0 || at >= len(args) {
+			return unknownPart
+		}
+		return src.render(args[at], names, depth)
+	})
 }
