@@ -48,6 +48,12 @@ jobs:
       PORT: 8080
       E2E_USER_EMAIL: e2e-owner@example.com
       E2E_USER_PASSWORD: dogfood-local-password
+      # The dashboard charts read analytics, which only ClickHouse answers.
+      CLICKHOUSE_ENABLED: "true"
+      CLICKHOUSE_EXPORT_ENABLED: "true"
+      CLICKHOUSE_URL: clickhouse://strait:strait@localhost:9000
+      CLICKHOUSE_DATABASE: strait
+      CLICKHOUSE_FLUSH_INTERVAL: 1s
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -58,6 +64,20 @@ jobs:
         uses: $/.github/actions/service-images
         with:
           start: "true"
+
+      - name: Start ClickHouse
+        run: |
+          docker run -d --name ci-clickhouse -p 9000:9000 \
+            -e CLICKHOUSE_USER=strait -e CLICKHOUSE_PASSWORD=strait -e CLICKHOUSE_DB=strait \
+            clickhouse/clickhouse-server:26.11.16.15-alpine
+          for _ in $(seq 1 60); do
+            if docker exec ci-clickhouse clickhouse-client --user strait --password strait -q 'SELECT 1' >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs ci-clickhouse
+          exit 1
 
       - uses: $/.github/actions/setup-go
 
