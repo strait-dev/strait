@@ -38492,7 +38492,7 @@
         ]
       },
       "put": {
-        "description": "Updates the settings for a project.",
+        "description": "Updates the settings for a project. It needs projects:manage.",
         "operationId": "update-project-settings",
         "parameters": [
           {

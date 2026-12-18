@@ -155,12 +155,12 @@ export const SCOPE_DESCRIPTIONS: Record<
   },
   "projects:write": {
     label: "Modify projects",
-    description: "Update project settings",
+    description: "Reserved for project changes; does not change settings",
     level: "write",
   },
   "projects:manage": {
     label: "Manage projects",
-    description: "Full project management including deletion",
+    description: "Full project management including settings and deletion",
     level: "admin",
   },
 };

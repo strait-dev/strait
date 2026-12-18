@@ -88,7 +88,7 @@ func TestProjectSettings_KeyOfSiblingProjectRefused_PROJ017(t *testing.T) {
 
 	srv, writes := boundaryServer(t, domain.APIKey{
 		ID: "key-1", ProjectID: "proj-a",
-		Scopes: []string{domain.ScopeJobsRead, domain.ScopeJobsWrite},
+		Scopes: []string{domain.ScopeJobsRead, domain.ScopeProjectsManage},
 	})
 
 	read := serveWithAPIKey(srv, http.MethodGet, "/v1/projects/proj-b/settings", "")
@@ -104,12 +104,46 @@ func TestProjectSettings_OrgKeyReachesSiblingProject_PROJ016(t *testing.T) {
 
 	srv, writes := boundaryServer(t, domain.APIKey{
 		ID: "key-1", ProjectID: "proj-a", OrgID: "org-1",
-		Scopes: []string{domain.ScopeJobsRead, domain.ScopeJobsWrite},
+		Scopes: []string{domain.ScopeJobsRead, domain.ScopeProjectsManage},
 	})
 
 	write := serveWithAPIKey(srv, http.MethodPut, "/v1/projects/proj-b/settings", `{"timezone":"UTC"}`)
 	require.Equal(t, http.StatusOK, write.Code, write.Body.String())
 	assert.Equal(t, 1, writes.settings)
+}
+
+// The settings hold the key lifetime, the retention and the limits of a project, so changing them
+// takes the permission that administers it.
+func TestProjectSettings_ChangeNeedsProjectsManage_PROJ130(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		scopes []string
+		want   int
+	}{
+		{name: "jobs:write", scopes: []string{domain.ScopeJobsRead, domain.ScopeJobsWrite}, want: http.StatusForbidden},
+		{name: "projects:write", scopes: []string{domain.ScopeProjectsWrite}, want: http.StatusForbidden},
+		{name: "the operator role", scopes: domain.SystemRolePermissions["operator"], want: http.StatusForbidden},
+		{name: "the CLI default scopes", scopes: domain.CLIDefaultScopes, want: http.StatusForbidden},
+		{name: "projects:manage", scopes: []string{domain.ScopeProjectsManage}, want: http.StatusOK},
+		{name: "the admin role", scopes: domain.SystemRolePermissions["admin"], want: http.StatusOK},
+	} {
+		t.Run("PROJ-130 "+tt.name, func(t *testing.T) {
+			t.Parallel()
+			srv, writes := boundaryServer(t, domain.APIKey{ID: "key-1", ProjectID: "proj-a", Scopes: tt.scopes})
+
+			got := serveWithAPIKey(srv, http.MethodPut, "/v1/projects/proj-a/settings", `{"max_key_lifetime_days":365}`)
+
+			assert.Equal(t, tt.want, got.Code, got.Body.String())
+			if tt.want == http.StatusOK {
+				assert.Equal(t, 1, writes.settings)
+				return
+			}
+			assert.Contains(t, got.Body.String(), domain.ScopeProjectsManage)
+			assert.Zero(t, writes.settings)
+		})
+	}
 }
 
 func TestProjectWideWrites_EnvironmentKeyRefused_ACC137(t *testing.T) {

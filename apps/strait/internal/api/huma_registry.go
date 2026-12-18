@@ -216,7 +216,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-project-settings", Method: http.MethodPut, Path: "/v1/projects/{projectID}/settings",
-		Summary: "Update project settings", Description: "Updates the settings for a project.",
+		Summary: "Update project settings", Description: "Updates the settings for a project. It needs projects:manage.",
 		Tags: []string{tagProjects}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleUpdateProjectSettings)
 

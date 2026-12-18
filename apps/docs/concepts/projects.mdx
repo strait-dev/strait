@@ -130,7 +130,7 @@ API keys can also carry an `org_id`, granting read access across all projects in
 
 `GET` and `PUT /v1/projects/{projectID}/settings` read and change a project's settings. A `PUT` changes only the fields it names and ignores fields it does not know. Retention longer than the deployment's configured limit is refused with `400`.
 
-A key or user reaches only the settings of the project it is acting in. An organization API key reaches every project in its organization, unless it is bound to an environment. Settings apply to the whole project, so a key bound to one environment cannot change them. Both refusals return `403`.
+A key or user reaches only the settings of the project it is acting in. An organization API key reaches every project in its organization, unless it is bound to an environment. Settings apply to the whole project, so a key bound to one environment cannot change them. Reading needs `jobs:read`, and changing needs `projects:manage`, which the `admin` role has and the `operator` role does not. Each refusal returns `403`.
 
 | Field | Description |
 |---|---|
