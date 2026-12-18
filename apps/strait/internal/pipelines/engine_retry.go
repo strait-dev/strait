@@ -448,13 +448,7 @@ func applySingleDisabledStepOverride(steps []domain.PipelineStep, disabledRef st
 	copy(filtered[disabledIdx:], steps[disabledIdx+1:])
 
 	for i := range filtered {
-		deps := filtered[i].DependsOn
-		if at := slices.Index(deps, disabledRef); at >= 0 {
-			pruned := make([]string, 0, len(deps)-1)
-			pruned = append(pruned, deps[:at]...)
-			pruned = append(pruned, deps[at+1:]...)
-			filtered[i].DependsOn = pruned
-		}
+		filtered[i].DependsOn = withoutDependencies(filtered[i].DependsOn, func(ref string) bool { return ref == disabledRef })
 	}
 
 	return filtered, nil
