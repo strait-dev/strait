@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 	"unicode/utf8"
@@ -448,6 +449,8 @@ type workerStreamGuard struct {
 	token *streamToken
 	// worker is the registration of the stream, nil for a stream without one.
 	worker *ConnectedWorker
+	// answer tells the worker why a message was refused, nil for a stream without a registration.
+	answer func(*workerv1.ErrorDetail)
 }
 
 func newWorkerStreamGuard(superseded <-chan struct{}) *workerStreamGuard {
@@ -489,18 +492,18 @@ func (g *workerStreamGuard) admit(ctx context.Context, workerID string, msg *wor
 		// interpreted, so unknown values do not close the stream. The size bound
 		// still applies before the transport limit can be reached.
 		if proto.Size(msg) > protocol.MaxWorkerMessageBytes {
-			return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: string(kind), reason: "is too large"})
+			return false, g.refuse(workerID, kind, msg, &malformedWorkerMessageError{field: string(kind), reason: "is too large"})
 		}
 		slog.Debug("grpc worker message ignored on an open stream", fieldWorkerID, workerID, "message", string(kind))
 		// Paced like a handled message, so a flood of them cannot spin the loop.
 		g.paceControlMessage(ctx, kind, g.now())
 		return false, nil
 	case workerMessageRefuse:
-		return false, g.refuse(workerID, kind, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})
+		return false, g.refuse(workerID, kind, msg, &malformedWorkerMessageError{field: "payload", reason: "is not a message a registered worker may send"})
 	case workerMessageHandle:
 	}
 	if err := g.check(kind, msg); err != nil {
-		return false, g.refuse(workerID, kind, err)
+		return false, g.refuse(workerID, kind, msg, err)
 	}
 	if kind == workerMessageHeartbeat && g.streamSuperseded() {
 		// A revoked or replaced stream must not keep a lease alive.
@@ -560,7 +563,9 @@ func (g *workerStreamGuard) paceControlMessage(ctx context.Context, kind workerM
 	}
 }
 
-func (g *workerStreamGuard) refuse(workerID string, kind workerMessageKind, err error) error {
+// refuse drops a message that breaks a rule and tells the worker which one, so a worker whose result was not
+// taken does not wait for a run that only ends at its timeout. Too many of them close the stream.
+func (g *workerStreamGuard) refuse(workerID string, kind workerMessageKind, msg *workerv1.WorkerMessage, err error) error {
 	slog.Warn("grpc worker sent a malformed message",
 		fieldWorkerID, workerID,
 		"message", string(kind),
@@ -569,7 +574,26 @@ func (g *workerStreamGuard) refuse(workerID string, kind workerMessageKind, err 
 	if g.malformed.record(g.now()) {
 		return errTooManyMalformedMessages
 	}
+	// A replaced stream shares its worker id with the one that replaced it, which did not send this.
+	if g.answer != nil && !g.streamSuperseded() {
+		g.answer(refusalOfMessage(msg, err))
+	}
 	return nil
+}
+
+// refusalOfMessage is the error message for a refused message. A result names its call, unless the ids are what
+// is wrong.
+func refusalOfMessage(msg *workerv1.WorkerMessage, err error) *workerv1.ErrorDetail {
+	refusal := &workerv1.ErrorDetail{Code: workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE, Message: err.Error()}
+	if malformed, ok := errors.AsType[*malformedWorkerMessageError](err); ok {
+		refusal.Field = malformed.field
+	}
+	tr := msg.GetTaskResult()
+	if tr == nil || len(tr.GetRunId()) > maxRunIDLen || len(tr.GetAssignmentId()) > maxRunIDLen {
+		return refusal
+	}
+	refusal.RunId, refusal.AssignmentId = publicRunID(tr.GetRunId()), tr.GetAssignmentId()
+	return refusal
 }
 
 func (g *workerStreamGuard) streamSuperseded() bool {

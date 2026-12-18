@@ -212,6 +212,8 @@ When Strait closes a stream, the details of the gRPC status hold an `ErrorDetail
 
 {/* end generated:errors */}
 
+A message that breaks a rule, such as a result with an unknown `status`, is dropped. The worker gets an `error` message with `ERROR_CODE_INVALID_MESSAGE` and the `field`, and for a result also the `run_id` and `assignment_id`. The run is not over: send a correct result, or it ends at its timeout. Too many such messages close the stream.
+
 When a stream ends with no detail, use the gRPC status: connect again with backoff on `Unavailable` and `DeadlineExceeded`, and stop on any other status in the table.
 
 ## Related

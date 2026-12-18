@@ -307,7 +307,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - A stream replaced by a reconnect under the same worker ID closes with `ERROR_CODE_WORKER_ID_IN_USE`, never
   as a revoked key.
 - A refusal goes through `refuse` in `refusal.go`, so the worker gets an `ErrorDetail` to act on. A refused
-  field is named, and its value is not repeated.
+  field is named, and its value is not repeated. A refused message on an open stream is dropped and answered
+  with the same detail (`workerStreamGuard.refuse`); a result so refused leaves its run as it was.
 - `interceptors_limits.go` is the only place that enforces the stream and message limits; the registry counts
   nothing. A stream over a limit gets `ERROR_CODE_QUOTA_EXCEEDED`, and one whose limit cannot be checked
   `ERROR_CODE_UNAVAILABLE`.
