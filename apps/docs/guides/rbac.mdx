@@ -183,6 +183,8 @@ curl -X POST https://your-strait-instance/v1/tag-policies \
 
 After this, `user_def456` can read and trigger any job tagged `team:billing`.
 
+Creating a resource or tag policy again for the same user and the same resource or tag replaces its actions and keeps its `id`.
+
 ## How Permissions Resolve
 
 Strait checks access in three layers, in order: role permissions (including inherited permissions from parent roles), then resource policies for the specific resource, then tag policies matching the resource's tags. If any layer grants the required permission, access is allowed.

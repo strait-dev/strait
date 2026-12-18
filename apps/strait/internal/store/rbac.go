@@ -490,9 +490,10 @@ func (q *Queries) CreateResourcePolicy(ctx context.Context, p *domain.ResourcePo
 		INSERT INTO resource_policies (id, project_id, resource_type, resource_id, user_id, actions)
 		VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (project_id, resource_type, resource_id, user_id) DO UPDATE SET actions = EXCLUDED.actions
-		RETURNING created_at`
+		RETURNING id, created_at`
 
-	err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.ResourceID, p.UserID, p.Actions).Scan(&p.CreatedAt)
+	// Granting again keeps the stored row, so its id is the one that deletes the policy.
+	err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.ResourceID, p.UserID, p.Actions).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create resource policy: %w", err)
 	}
@@ -591,8 +592,8 @@ func (q *Queries) CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) erro
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (project_id, resource_type, user_id, tag_key, tag_value)
 		DO UPDATE SET actions = EXCLUDED.actions
-		RETURNING created_at`
-	if err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.UserID, p.TagKey, dbscan.NilIfEmptyString(p.TagValue), p.Actions).Scan(&p.CreatedAt); err != nil {
+		RETURNING id, created_at`
+	if err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.UserID, p.TagKey, dbscan.NilIfEmptyString(p.TagValue), p.Actions).Scan(&p.ID, &p.CreatedAt); err != nil {
 		return fmt.Errorf("create tag policy: %w", err)
 	}
 	return nil
