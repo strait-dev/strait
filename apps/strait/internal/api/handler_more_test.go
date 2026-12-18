@@ -85,7 +85,7 @@ func TestHandleUpdateJob_InvalidBody(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleUpdateJob_InvalidCron_TRIG007(t *testing.T) {
+func TestHandleUpdateJob_InvalidCron(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
 		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
