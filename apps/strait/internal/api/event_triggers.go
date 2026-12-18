@@ -229,7 +229,12 @@ func (s *Server) handleCancelEventTrigger(ctx context.Context, input *CancelEven
 	}
 	trigger.Status = domain.EventTriggerStatusCanceled
 	trigger.Error = "canceled by user"
-	s.publishTriggerStatusChange(ctx, trigger)
+	// The streams hear of the cancel once it has committed: one that rolls back leaves the wait open.
+	canceled := *trigger
+	publish := func(ctx context.Context) { s.publishTriggerStatusChange(ctx, &canceled) }
+	if !registerTxCompletionHooks(ctx, publish, nil) {
+		publish(ctx)
+	}
 	switch trigger.SourceType {
 	case domain.EventSourcePipelineStep:
 		if trigger.PipelineStepRunID != "" {
