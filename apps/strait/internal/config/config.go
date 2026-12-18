@@ -85,7 +85,7 @@ type Config struct {
 	PollerInterval            time.Duration `env:"POLLER_INTERVAL" default:"1s"`
 	RunRetentionShort         time.Duration `env:"RUN_RETENTION_SHORT" default:"720h"`
 	RunRetentionLong          time.Duration `env:"RUN_RETENTION_LONG" default:"2160h"`
-	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT"`
+	OTELEndpoint              string        `env:"OTEL_EXPORTER_OTLP_ENDPOINT" secret:"true"`
 	OTELTracesSampleRate      float64       `env:"OTEL_TRACES_SAMPLE_RATE" default:"1"`
 	EventTriggerRetentionDays int           `env:"EVENT_TRIGGER_RETENTION_DAYS"`
 	AuditRetentionDefaultDays int           `env:"AUDIT_RETENTION_DEFAULT_DAYS" default:"365"`
@@ -306,7 +306,6 @@ type Config struct {
 	PartitionReclaimSafety   int           `env:"PARTITION_RECLAIM_SAFETY_MONTHS" default:"2"`
 	StalledPipelineThreshold time.Duration `env:"WF_STALL_THRESHOLD" default:"15m"`
 	StalledPipelineAction    string        `env:"WF_STALL_ACTION" default:"reconcile"`
-	DependencyStatusCacheTTL time.Duration `env:"DEPENDENCY_STATUS_CACHE_TTL" default:"5s"`
 
 	// Pipeline settings
 	MaxPipelineNestingDepth int `env:"MAX_PIPELINE_NESTING_DEPTH" default:"10"`
@@ -343,10 +342,6 @@ type Config struct {
 	EndpointHealthSuccessSampleInterval  time.Duration `env:"ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
 	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
 
-	// JobHealthStatsCacheTTL is kept as a compatibility alias for the job
-	// health stats cache added before the generalized worker cache tiers. The
-	// executor uses JobHealthCacheTTL.
-	JobHealthStatsCacheTTL time.Duration `env:"JOB_HEALTH_STATS_CACHE_TTL" default:"5m"`
 	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m"`
 	StatusReadModelTTL     time.Duration `env:"CACHE_STATUS_READMODEL_TTL" default:"5m"`
 	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0"`
@@ -377,7 +372,7 @@ type Config struct {
 	ClickHouseExportEnabled bool          `env:"CLICKHOUSE_EXPORT_ENABLED" default:"false"`
 
 	// OTel metrics push
-	OTLPMetricEndpoint string `env:"OTLP_METRIC_ENDPOINT"`
+	OTLPMetricEndpoint string `env:"OTLP_METRIC_ENDPOINT" secret:"true"`
 	OTLPMetricEnabled  bool   `env:"OTLP_METRIC_ENABLED" default:"false"`
 
 	// Email notification channel sender
@@ -398,7 +393,7 @@ type Config struct {
 	SentrySchedulerCheckInPrefix  string  `env:"SENTRY_SCHEDULER_CHECKIN_PREFIX" default:"strait-scheduler"`
 
 	// Pyroscope continuous profiling
-	PyroscopeEndpoint  string `env:"PYROSCOPE_ENDPOINT"`
+	PyroscopeEndpoint  string `env:"PYROSCOPE_ENDPOINT" secret:"true"`
 	PyroscopeAuthToken string `env:"PYROSCOPE_AUTH_TOKEN" secret:"true"`
 
 	// Debug tools

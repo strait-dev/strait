@@ -49,7 +49,8 @@ None.
 3. Post-load fixes: `ENCRYPTION_KEY_OLD` is split as a comma list, the two encryption key names
    mirror each other, and `EVENT_TRIGGER_RETENTION_DAYS` becomes a duration.
 4. `warnRemovedEnvVars` logs one warning per removed variable still set (billing, plan, edition,
-   dashboard email, and the old change data capture settings). The server keeps starting.
+   dashboard email, the old change data capture settings, and the lifetimes of caches that are gone).
+   The server keeps starting.
 5. `checkUnknownStraitEnv` warns about each unknown `STRAIT_` variable and fails the start when
    `STRAIT_CONFIG_STRICT` is true. Names only; values can be secrets.
 6. `validateLoaded` runs independent validators (required fields, ports, auth and sign-in, Redis,
@@ -62,6 +63,8 @@ None.
   `.env.example`, and the table in `apps/docs/configuration/environment-variables.mdx`
   (`TestCFG043EnvDocsListEveryVariable`). A variable for the dashboard goes in the
   `exampleOnlyEnvNames` map of that test; one removed from the server goes in `removedEnvVars`.
+- A setting that nothing outside this package reads fails `TestCFG123_EverySettingIsRead`.
+  `WEBHOOK_DISPATCH_TIMEOUT` is listed there: webhook deliveries have a fixed timeout today.
 - Error messages never repeat a database URL, an endpoint or a key: those hold passwords.
 - A deployment that requires KMS never falls back to the local key, and KMS settings next to the
   local provider are an error, not silently unused. It also needs a KMS key for object storage, when there is a bucket.
@@ -76,7 +79,7 @@ None.
   delete a purged project's Record. Empty means the server uses the application role and keeps the
   Record. Do not widen what these roles do here; the grants live in migrations.
 - A new setting needs a default that is safe for production, a validator when a bad value can
-  silently misbehave, and a `secret:"true"` tag when it is a credential.
+  silently misbehave, and a `secret:"true"` tag when it is a credential or a URL that can hold one.
 
 ## Testing
 

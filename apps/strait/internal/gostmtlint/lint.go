@@ -151,15 +151,15 @@ func parse(module fs.FS, name string, mode parser.Mode) (source, error) {
 
 func (s source) line(n ast.Node) int { return s.fset.Position(n.Pos()).Line }
 
-// goroutines returns the go statements of the file, and its calls of Go on one of groups.
-func (s source) goroutines(groups map[string]bool) []Problem {
+// goroutines returns the go statements of the file, and its uses of the Go method of one of groups.
+func (s source) goroutines(groups *waitGroups) []Problem {
 	var found []Problem
 	ast.Inspect(s.file, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.GoStmt:
 			found = append(found, Problem{File: s.name, Line: s.line(n)})
-		case *ast.CallExpr:
-			if call, ok := n.Fun.(*ast.SelectorExpr); ok && call.Sel.Name == "Go" && groups[lastName(call.X)] {
+		case *ast.SelectorExpr:
+			if n.Sel.Name == "Go" && (groups.names[lastName(n.X)] || groups.isValue(s, n.X)) {
 				found = append(found, Problem{File: s.name, Line: s.line(n)})
 			}
 		}
@@ -168,41 +168,129 @@ func (s source) goroutines(groups map[string]bool) []Problem {
 	return found
 }
 
-// waitGroupNames returns the variables, parameters and fields that the files of one
-// package declare as a sync.WaitGroup. It goes by name and not by type, so a tick.Scope
-// with the name of a WaitGroup in the same package is a finding too: rename it.
-func waitGroupNames(files []source) map[string]bool {
-	names := map[string]bool{}
+// waitGroups holds what the files of one package call a sync.WaitGroup. It goes by name and not by
+// type, so a tick.Scope with the name of a WaitGroup in the same package is a finding too: rename it.
+type waitGroups struct {
+	// names are variables, parameters and fields.
+	names map[string]bool
+	// types are the aliases of a WaitGroup and the structs that embed one.
+	types map[string]bool
+}
+
+func waitGroupNames(files []source) *waitGroups {
+	groups := &waitGroups{names: map[string]bool{}, types: map[string]bool{}}
+	// A struct may embed one that is declared after it, so the types are read until none is added.
+	for known := -1; known != len(groups.types); {
+		known = len(groups.types)
+		for _, src := range files {
+			ast.Inspect(src.file, func(n ast.Node) bool {
+				if spec, ok := n.(*ast.TypeSpec); ok && groups.hasItsMethods(src, spec) {
+					groups.types[spec.Name.Name] = true
+				}
+				return true
+			})
+		}
+	}
 	for _, src := range files {
 		ast.Inspect(src.file, func(n ast.Node) bool {
-			switch n := n.(type) {
-			case *ast.Field:
-				addWaitGroups(names, n.Names, n.Type)
-			case *ast.ValueSpec:
-				addWaitGroups(names, n.Names, n.Type)
-			}
+			groups.addDeclared(src, n)
 			return true
 		})
 	}
-	return names
+	return groups
 }
 
-func addWaitGroups(names map[string]bool, declared []*ast.Ident, typ ast.Expr) {
-	if star, ok := typ.(*ast.StarExpr); ok {
-		typ = star.X
+// hasItsMethods reports whether a declared type has the methods of a WaitGroup: an alias of one, or
+// a struct that embeds one.
+func (g *waitGroups) hasItsMethods(src source, spec *ast.TypeSpec) bool {
+	if structure, ok := spec.Type.(*ast.StructType); ok {
+		return slices.ContainsFunc(structure.Fields.List, func(f *ast.Field) bool {
+			return len(f.Names) == 0 && g.isType(src, f.Type)
+		})
 	}
-	sel, ok := typ.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "WaitGroup" || lastName(sel.X) != "sync" {
-		return
+	return spec.Assign.IsValid() && g.isType(src, spec.Type)
+}
+
+// addDeclared adds the names that a declaration or an assignment gives to a WaitGroup.
+//
+//nolint:cyclop,gocognit,gocyclo // One case for each syntax that names a value.
+func (g *waitGroups) addDeclared(src source, n ast.Node) {
+	switch n := n.(type) {
+	case *ast.Field:
+		if !g.isType(src, n.Type) {
+			return
+		}
+		for _, name := range n.Names {
+			g.names[name.Name] = true
+		}
+		if len(n.Names) == 0 {
+			g.names[lastName(dereferenced(n.Type))] = true
+		}
+	case *ast.ValueSpec:
+		for i, name := range n.Names {
+			if n.Type != nil && g.isType(src, n.Type) || i < len(n.Values) && g.isValue(src, n.Values[i]) {
+				g.names[name.Name] = true
+			}
+		}
+	case *ast.AssignStmt:
+		for i, value := range n.Rhs {
+			if len(n.Lhs) == len(n.Rhs) && g.isValue(src, value) {
+				g.names[lastName(n.Lhs[i])] = true
+			}
+		}
 	}
-	for _, name := range declared {
-		names[name.Name] = true
+}
+
+// isType reports whether a type is a WaitGroup, or a pointer to one.
+func (g *waitGroups) isType(src source, typ ast.Expr) bool {
+	switch typ := dereferenced(typ).(type) {
+	case *ast.SelectorExpr:
+		pkg, ok := typ.X.(*ast.Ident)
+		return ok && typ.Sel.Name == "WaitGroup" && pkg.Name == src.syncName()
+	case *ast.Ident:
+		return g.types[typ.Name] || typ.Name == "WaitGroup" && src.syncName() == "."
 	}
+	return false
+}
+
+// isValue reports whether an expression makes a WaitGroup: a literal, its address, or new.
+func (g *waitGroups) isValue(src source, e ast.Expr) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.CompositeLit:
+		return e.Type != nil && g.isType(src, e.Type)
+	case *ast.UnaryExpr:
+		return e.Op == token.AND && g.isValue(src, e.X)
+	case *ast.CallExpr:
+		made, ok := e.Fun.(*ast.Ident)
+		return ok && made.Name == "new" && len(e.Args) == 1 && g.isType(src, e.Args[0])
+	}
+	return false
+}
+
+// syncName returns the name the file gives the package sync, or "" when it does not import it.
+func (s source) syncName() string {
+	for _, spec := range s.file.Imports {
+		if spec.Path.Value != `"sync"` {
+			continue
+		}
+		if spec.Name != nil {
+			return spec.Name.Name
+		}
+		return "sync"
+	}
+	return ""
+}
+
+func dereferenced(typ ast.Expr) ast.Expr {
+	if star, ok := ast.Unparen(typ).(*ast.StarExpr); ok {
+		return ast.Unparen(star.X)
+	}
+	return ast.Unparen(typ)
 }
 
 // lastName returns the last name of an expression such as s.owner.group, or "".
 func lastName(e ast.Expr) string {
-	switch e := e.(type) {
+	switch e := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		return e.Name
 	case *ast.SelectorExpr:

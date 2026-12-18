@@ -161,3 +161,38 @@ func TestCFG023EveryTaggedSecretIsHiddenFromRedacted(t *testing.T) {
 	}
 	assert.Contains(t, cfg.String(), "DatabaseURL="+redactedValue)
 }
+
+var addressName = regexp.MustCompile(`_(URL|ENDPOINT|ISSUER|DSN)$`)
+
+// publicAddresses lists the addresses that cannot hold a password, with the reason. Any other is
+// tagged secret:"true", because a URL can carry user:password@.
+var publicAddresses = map[string]string{
+	"OIDC_JWKS_URL":    "refused with a user or a password in it",
+	"SESSION_JWKS_URL": "refused with a user or a password in it",
+	"BLOB_S3_ENDPOINT": "refused with a user or a password in it",
+	"OIDC_ISSUER":      "a name that every token repeats",
+	"SESSION_ISSUER":   "a name that every token repeats",
+	"EXTERNAL_API_URL": "sent to workers and served without sign-in",
+}
+
+func TestCFG124_EveryAddressThatCanHoldAPasswordIsSecret(t *testing.T) {
+	t.Parallel()
+
+	seen := map[string]bool{}
+	for _, field := range configFields() {
+		name := field.Tag.Get("env")
+		if !addressName.MatchString(name) {
+			continue
+		}
+		seen[name] = true
+		secret := field.Tag.Get("secret") == "true"
+		if publicAddresses[name] != "" {
+			assert.False(t, secret, "%s is tagged secret and listed as public", name)
+			continue
+		}
+		assert.True(t, secret, "%s can hold a password: tag it secret:\"true\", or list it with a reason", name)
+	}
+	for name := range publicAddresses {
+		assert.True(t, seen[name], "%s is listed and is not a setting", name)
+	}
+}

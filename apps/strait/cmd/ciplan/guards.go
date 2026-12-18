@@ -46,7 +46,7 @@ var sourceGuards = []guard{
 	{dir: "internal/workflowclient"},
 	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
 	{dir: "internal/config", tests: []string{
-		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable",
+		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable", "TestCFG123_EverySettingIsRead",
 		"TestEnvExample_ListsAllAuditVars",
 	}},
 	{dir: "internal/crashpoint", tests: []string{"TestEveryPointHasOneCallSite"}},
@@ -64,7 +64,7 @@ var sourceGuards = []guard{
 	{dir: "internal/logdrain", tests: []string{"TestAuditSIEMDrain_PayloadMatchesSchema"}},
 	{dir: "internal/migrationlint", tests: []string{
 		"TestLintPairs_AllRepoMigrationsArePaired_TOOL013", "TestLint_NewMigrationsPassClean_TOOL012_TOOL024",
-		"TestRunReportAndExitCode", "TestV2RulesStartAfterTheBaseline",
+		"TestRunReportAndExitCode", "TestTOOL294_ShippedFindings", "TestV2RulesStartAfterTheBaseline",
 	}},
 	{dir: "internal/queue", tests: []string{
 		"TestReaderDiscipline_ASTWalkHasNoPanic", "TestReaderDiscipline_RunSelectsFilterVisibility",

@@ -16,8 +16,8 @@ package; its test runs in `go test ./...`.
 
 ## Hides
 
-How comments are removed from SQL and how Go literals joined with `+` are read as one
-string.
+How comments are removed from SQL, and how Go literals and constants joined with `+` or by
+`Sprintf` are read as one string.
 
 ## Seams
 
@@ -37,7 +37,10 @@ None. It reads `.sql` and `.go` files and `allowlist.txt`.
    `migrations/v1`, and the vendored PgQue SQL.
 2. SQL comments are blanked (quoted text stays, because dynamic SQL runs it), then the
    clause is matched in any case across any white space.
-3. `Check` compares the count per file with the allow-list.
+3. In Go code the value of a constant or a package-level variable takes the place of its name, and the
+   arguments of a `Sprintf` take the place of their verbs. A clause that lies in one constant counts
+   once, where the constant is declared.
+4. `Check` compares the count per file with the allow-list.
 
 ## Invariants and gotchas
 
@@ -45,7 +48,7 @@ None. It reads `.sql` and `.go` files and `allowlist.txt`.
   means lowering the entry.
 - The list only shrinks: the test caps the total of each owner.
 - A Go string that only mentions the clause, such as a metric description, counts.
-- A clause assembled at run time from variables is not seen.
+- A clause assembled at run time from local variables, or with a `strings.Builder`, is not seen.
 
 ## Testing
 

@@ -124,6 +124,10 @@ numbered above `migrationlint.BaselineCutoff` also follows these rules.
 | Rule | Refused | Write instead |
 |---|---|---|
 | `add-foreign-key-without-not-valid`, `add-check-without-not-valid` | A foreign key or `CHECK` added to an existing table without `NOT VALID` | Add it `NOT VALID`, then `VALIDATE CONSTRAINT` in a later migration |
+| `validate-in-same-migration` | `VALIDATE CONSTRAINT` in the file that adds the constraint. The file is one transaction, so the lock of the first statement is held for the scan | The `VALIDATE` in a later migration |
+| `add-constraint-builds-index` | A unique, primary key or exclusion constraint added to an existing table, or a new column with one | `CREATE UNIQUE INDEX CONCURRENTLY` in its own file, then `ADD CONSTRAINT ... USING INDEX` |
+| `add-column-not-null-without-default` | A new `NOT NULL` column without a default, which fails on a table with rows | The column without `NOT NULL`, then a batched backfill |
+| `truncate` | `TRUNCATE` of a table the file did not create | A delete in batches |
 | `alter-column-type` | `ALTER COLUMN ... TYPE` | A new column, a batched backfill, and a code switch |
 | `alter-type-add-value` | `ALTER TYPE ... ADD VALUE` beside other statements | The statement alone in its own file |
 | `drop-table` | `DROP TABLE` of a table the file did not create | Stop using the table in one release and drop it later, annotated |

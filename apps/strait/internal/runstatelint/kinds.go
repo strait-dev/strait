@@ -41,7 +41,7 @@ func (src source) kindProblems(texts map[string]ast.Expr) []Problem {
 	line := func(pos token.Pos) int { return src.fset.Position(pos).Line }
 	marks := src.exemptions(kindsMark)
 	var problems []Problem
-	for _, text := range src.statements(texts) {
+	for _, text := range src.statements(texts, leavesKindOpen) {
 		if leavesKindOpen(text.sql) && !marks.cover(text.nodes, line) {
 			problems = append(problems, Problem{File: src.name, Line: line(text.pos), Message: missingKinds, In: declaredIn(text.nodes)})
 		}
@@ -162,7 +162,7 @@ func (q *query) comparesKind(terms []term) bool {
 			continue
 		}
 		before, ok := q.beforeColumn(terms[:i], q.aliases)
-		if ok && (startsWith(terms[i+1:], "=", "<", "!", "in", "not") || endsWithEquals(before)) {
+		if ok && (startsWith(afterCast(terms[i+1:]), "=", "<", "!", "in", "not") || endsWithEquals(before)) {
 			return true
 		}
 	}
