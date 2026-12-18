@@ -1416,18 +1416,26 @@ func bypassRLSTxBuffer(r *http.Request) bool {
 	if r.Method != http.MethodPost {
 		return false
 	}
-	return r.URL.Path == "/v1/webhooks/test" || isWebhookSubscriptionTestPath(r.URL.Path)
+	return isCustomerTestCallPath(r.URL.Path)
 }
 
-// isWebhookSubscriptionTestPath matches /v1/webhooks/subscriptions/{id}/test.
-// A test delivery waits on a customer endpoint for up to its client timeout, so
-// it runs outside the request transaction instead of holding a connection.
-func isWebhookSubscriptionTestPath(path string) bool {
-	id, ok := strings.CutPrefix(path, "/v1/webhooks/subscriptions/")
+// isCustomerTestCallPath matches the routes that call a customer's address and wait for
+// the answer: /v1/webhooks/test, /v1/webhooks/subscriptions/{id}/test and
+// /v1/jobs/{id}/endpoint/verify. The wait lasts up to the client timeout, so they run
+// outside the request transaction instead of holding a connection.
+func isCustomerTestCallPath(path string) bool {
+	return path == "/v1/webhooks/test" ||
+		isPathOfOne(path, "/v1/webhooks/subscriptions/", "/test") ||
+		isPathOfOne(path, "/v1/jobs/", "/endpoint/verify")
+}
+
+// isPathOfOne reports whether path is prefix, one segment, and suffix.
+func isPathOfOne(path, prefix, suffix string) bool {
+	id, ok := strings.CutPrefix(path, prefix)
 	if !ok {
 		return false
 	}
-	id, ok = strings.CutSuffix(id, "/test")
+	id, ok = strings.CutSuffix(id, suffix)
 	return ok && id != "" && !strings.Contains(id, "/")
 }
 

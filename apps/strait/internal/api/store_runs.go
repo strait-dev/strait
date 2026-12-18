@@ -68,6 +68,7 @@ type DeadLetterStore interface {
 type RunDataStore interface {
 	CreateRunCheckpoint(ctx context.Context, checkpoint *domain.RunCheckpoint) error
 	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error)
+	GetRunCheckpointBySequence(ctx context.Context, scope store.ProjectScope, runID string, sequence int) (*domain.RunCheckpoint, error)
 	ListRunOutputs(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunOutput, error)
 	ListEvents(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)
 	ListEventsByRunFiltered(ctx context.Context, runID string, level, eventType string, limit int, cursor *domain.PageCursor) ([]domain.RunEvent, error)

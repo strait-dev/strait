@@ -91,11 +91,13 @@ The routes that list runs (`GET /v1/runs`, `GET /v1/runs/dlq`, `GET /v1/admin/dl
 | Stream run logs | `GET /v1/runs/{runID}/stream/logs` |
 | Stream run chunks | `GET /v1/runs/{runID}/stream/chunks` |
 
+A reschedule accepts what a trigger accepts. `scheduled_at` must not be in the past, or more than 30 days ahead. A new `payload` must match the `payload_schema` of the job version the run is on; without one, the run keeps its payload. Anything else answers `400`, and the run stays as it was.
+
 ## Failure Cases
 
 | Status | Meaning |
 |---|---|
-| `400` | Query, replay, or cancel request is invalid. |
+| `400` | Query, replay, reschedule, or cancel request is invalid. |
 | `401` | API key missing or invalid. |
 | `403` | The key is scoped to an environment, reads the run, and the run's job is now in another one. Replay, reschedule, resume and restart need both. |
 | `404` | Run does not exist in this project. |

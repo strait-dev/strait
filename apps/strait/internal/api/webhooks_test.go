@@ -284,6 +284,10 @@ func TestWebhookSubscriptionTestRunsOutsideTheRequestTx_EVT356(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/v1/webhooks/subscriptions/sub_1/test":          true,
 		"/v1/webhooks/test":                              true,
+		"/v1/jobs/job_1/endpoint/verify":                 true,
+		"/v1/jobs/job_1/endpoint":                        false,
+		"/v1/jobs//endpoint/verify":                      false,
+		"/v1/jobs/job_1/x/endpoint/verify":               false,
 		"/v1/webhooks/subscriptions//test":               false,
 		"/v1/webhooks/subscriptions/sub_1/x/test":        false,
 		"/v1/webhooks/subscriptions/sub_1/rotate-secret": false,

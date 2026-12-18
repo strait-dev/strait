@@ -641,6 +641,19 @@ func (mock *APIStoreMock) LockProjectAdmins(context.Context, store.ProjectScope)
 	return nil, nil
 }
 
+// GetRunCheckpointBySequence looks in the checkpoint listing a test set up.
+func (mock *APIStoreMock) GetRunCheckpointBySequence(ctx context.Context, _ store.ProjectScope, runID string, sequence int) (*domain.RunCheckpoint, error) {
+	checkpoints, err := mock.ListRunCheckpoints(ctx, runID, maxPageLimit, nil)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(checkpoints, func(c domain.RunCheckpoint) bool { return c.Sequence == sequence })
+	if i < 0 {
+		return nil, store.ErrCheckpointNotFound
+	}
+	return &checkpoints[i], nil
+}
+
 // ListMemberUserIDsByRolesScoped filters the member listing a test set up the
 // way the store's query filters the table.
 func (mock *APIStoreMock) ListMemberUserIDsByRolesScoped(ctx context.Context, scope store.ProjectScope, roleIDs []string) ([]string, error) {

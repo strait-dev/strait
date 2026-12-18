@@ -335,7 +335,7 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 
 	// Checkpoint-based replay: restore from a specific checkpoint sequence
 	if input.FromCheckpoint != "" {
-		state, err := s.checkpointState(ctx, input.RunID, input.FromCheckpoint)
+		state, err := s.checkpointState(ctx, originalRun, input.FromCheckpoint)
 		if err != nil {
 			return nil, err
 		}
@@ -358,21 +358,20 @@ func (s *Server) handleReplayRun(ctx context.Context, input *ReplayRunInput) (*R
 }
 
 // checkpointState returns what the run saved at the checkpoint with this sequence number.
-func (s *Server) checkpointState(ctx context.Context, runID, sequence string) (json.RawMessage, error) {
+func (s *Server) checkpointState(ctx context.Context, run *domain.JobRun, sequence string) (json.RawMessage, error) {
 	seq, err := strconv.Atoi(sequence)
 	if err != nil || seq <= 0 {
 		return nil, huma.Error400BadRequest("from_checkpoint must be a positive integer")
 	}
-	checkpoints, err := s.runDataStore().ListRunCheckpoints(ctx, runID, 1000, nil)
+	scope, err := requestProjectScope(run.ProjectID)
 	if err != nil {
-		return nil, internalError("failed to list checkpoints", err)
+		return nil, err
 	}
-	for i := range checkpoints {
-		if checkpoints[i].Sequence == seq {
-			return checkpoints[i].State, nil
-		}
+	checkpoint, err := s.runDataStore().GetRunCheckpointBySequence(ctx, scope, run.ID, seq)
+	if err != nil {
+		return nil, lookupError(err, store.ErrCheckpointNotFound, "checkpoint not found", "failed to read checkpoint")
 	}
-	return nil, huma.Error404NotFound("checkpoint not found")
+	return checkpoint.State, nil
 }
 
 // ListDeadLetterRunsInput is the typed input for listing dead letter runs.
@@ -862,6 +861,12 @@ func (s *Server) handleRescheduleRun(ctx context.Context, input *RescheduleRunIn
 		return nil, err
 	}
 	if err := s.refuseWorkflowRun(ctx, run, runOperationReschedule); err != nil {
+		return nil, err
+	}
+	if err := validateTriggerScheduledAt(&req.ScheduledAt); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+	if err := s.checkReschedulePayload(ctx, run, req.Payload); err != nil {
 		return nil, err
 	}
 
