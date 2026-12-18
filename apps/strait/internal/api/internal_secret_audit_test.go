@@ -606,7 +606,7 @@ func TestEmitInternalSecretBypassAudit_DetailKeysMatchSchema(t *testing.T) {
 }
 
 // Regression contract: no write made with the management secret goes
-// unrecorded, and a read leaves no audit event.
+// unrecorded, and neither does a read of run data. Another read leaves no audit event.
 func TestManagementSecretRequests(t *testing.T) {
 	t.Parallel()
 	const project = "55555555-5555-5555-5555-555555555555"
@@ -629,8 +629,61 @@ func TestManagementSecretRequests(t *testing.T) {
 		assert.Equal(t, project, event.ProjectID)
 		assert.Equal(t, "route", event.ResourceType)
 		assert.JSONEq(t,
-			`{"method":"POST","route":"`+event.ResourceID+`","path":"/v1/sessions/revocations","status":204}`,
+			`{"method":"POST","route":"`+event.ResourceID+`","path":"/v1/sessions/revocations","status":204,"authenticated_with":"internal_secret"}`,
 			string(event.Details))
+	})
+
+	t.Run("ACC-139 an entry of a request with the secret says so beside the user it names", func(t *testing.T) {
+		t.Parallel()
+		details := markInternalSecret(context.WithValue(t.Context(), ctxInternalCallerKey, true), map[string]any{"name": "a"})
+		assert.Equal(t, map[string]any{"name": "a", "authenticated_with": "internal_secret"}, details)
+		assert.Equal(t, map[string]any{"name": "a"}, markInternalSecret(t.Context(), map[string]any{"name": "a"}))
+	})
+
+	t.Run("ACC-139 a read of run data is recorded, and a refused one or another read is not", func(t *testing.T) {
+		t.Parallel()
+		audits := &auditCapture{}
+		srv := newTestServer(t, &APIStoreMock{
+			AppendAuditEventsFunc: perAuditEvent(audits.record),
+			GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+				return &domain.Job{ID: id, ProjectID: project}, nil
+			},
+			GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
+				if id != "run-1" {
+					return nil, store.ErrRunNotFound
+				}
+				return &domain.JobRun{ID: id, ProjectID: project, Status: domain.RunStateCompleted}, nil
+			},
+		}, &mockQueue{}, nil)
+		for path, code := range map[string]int{
+			"/v1/runs/run-1": http.StatusOK, "/v1/runs/run-2": http.StatusNotFound, "/v1/jobs/job-1": http.StatusOK,
+		} {
+			r := authedProjectRequest(http.MethodGet, path, "", project)
+			r.Header.Set("X-Actor-Id", "user-1")
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, r)
+			require.Equal(t, code, w.Code, "%s: %s", path, w.Body)
+		}
+		srv.Close()
+
+		events := audits.findByAction(domain.AuditActionInternalSecretRead)
+		require.Len(t, events, 1)
+		assert.Equal(t, project, events[0].ProjectID)
+		assert.Equal(t, "user-1", events[0].ActorID)
+		assert.JSONEq(t,
+			`{"method":"GET","route":"/v1/runs/{runID}","path":"/v1/runs/run-1","status":200,"authenticated_with":"internal_secret"}`,
+			string(events[0].Details))
+	})
+
+	t.Run("ACC-139 the routes that read run data", func(t *testing.T) {
+		t.Parallel()
+		for route, want := range map[string]bool{
+			"/v1/runs/": true, "/v1/runs/{runID}/payload": true, "/v1/pipeline-runs/{pipelineRunID}/steps": true,
+			"/v1/admin/dlq": true, "/v1/pipeline-dead-letters": true, "/v1/export/runs": true, "/v1/events/{eventKey}": true,
+			"/v1/events/stats": false, "/v1/event-sources/": false, "/v1/analytics/runs/summary": false, "/v1/jobs/{jobID}": false,
+		} {
+			assert.Equal(t, want, readsRunData(route), route)
+		}
 	})
 
 	t.Run("a write its handler audits is not recorded twice", func(t *testing.T) {

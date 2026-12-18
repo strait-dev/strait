@@ -51,7 +51,7 @@ func newDLQAuditEvent(ctx context.Context, projectID, action, runID string, befo
 		fieldBefore: before,
 		fieldAfter:  after,
 	}
-	raw, err := json.Marshal(details)
+	raw, err := json.Marshal(markInternalSecret(ctx, details))
 	if err != nil {
 		return nil, err
 	}
