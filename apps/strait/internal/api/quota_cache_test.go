@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -114,49 +114,37 @@ func TestQuotaCache_Invalidate(t *testing.T) {
 
 func TestQuotaCache_SingleflightDedupes(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const callers = 100
 
-	const goroutines = 100
-
-	var (
-		calls atomic.Int64
-		gate  = make(chan struct{})
-	)
-	c := newQuotaCache(5*time.Second, func(_ context.Context, _ string) (*store.ProjectQuota, error) {
-		<-gate
-		calls.Add(1)
-		return &store.ProjectQuota{ProjectID: "p1", MaxQueuedRuns: 42}, nil
-	})
-
-	ctx := t.Context()
-	var ready sync.WaitGroup
-	ready.Add(goroutines)
-	start := make(chan struct{})
-
-	wg := tasks.New(t)
-	results := make([]*store.ProjectQuota, goroutines)
-	errs := make([]error, goroutines)
-	for i := range goroutines {
-		wg.Go(func() {
-			ready.Done()
-			<-start
-			got, err := c.Get(ctx, "p1")
-			results[i] = got
-			errs[i] = err
+		var calls atomic.Int64
+		gate := make(chan struct{})
+		c := newQuotaCache(5*time.Second, func(context.Context, string) (*store.ProjectQuota, error) {
+			calls.Add(1)
+			<-gate
+			return &store.ProjectQuota{ProjectID: "p1", MaxQueuedRuns: 42}, nil
 		})
-	}
+		defer c.Stop()
 
-	ready.Wait()
-	close(start)
-	time.Sleep(50 * time.Millisecond)
-	close(gate)
-	wg.Wait()
-	require.EqualValues(t, 1, calls.Load())
+		wg := tasks.New(t)
+		results := make([]*store.ProjectQuota, callers)
+		errs := make([]error, callers)
+		for i := range callers {
+			wg.Go(func() { results[i], errs[i] = c.Get(t.Context(), "p1") })
+		}
 
-	for i, err := range errs {
-		require.NoError(t, err)
-		require.NotNil(t, results[i])
-		require.Equal(t, 42, results[i].MaxQueuedRuns)
-	}
+		// Every caller now waits for the one load, however slow the machine is.
+		synctest.Wait()
+		close(gate)
+		wg.Wait()
+		require.EqualValues(t, 1, calls.Load())
+
+		for i, err := range errs {
+			require.NoError(t, err)
+			require.NotNil(t, results[i])
+			require.Equal(t, 42, results[i].MaxQueuedRuns)
+		}
+	})
 }
 
 func TestQuotaCache_TTLExpiry(t *testing.T) {
