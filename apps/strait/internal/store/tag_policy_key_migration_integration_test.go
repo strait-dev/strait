@@ -15,7 +15,7 @@ import (
 	"strait/internal/store"
 )
 
-const beforeTagPolicyEmptyValueKey = 900299
+const beforeTagPolicyEmptyValueKey = 119
 
 // Rows an earlier release stored for one tag policy without a value become one row: the newest, which
 // holds what was asked for last. Every other policy stays.
