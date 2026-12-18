@@ -94,7 +94,7 @@ func TestWorkflowGatewayKill(t *testing.T) {
 	}
 	t.Logf("%d kills: %d runs were called again, %d were answered by the call the kill found", gatewayRounds, replayed, accepted)
 
-	t.Run("DUR-042 a gateway killed while a workflow step is on a worker: the journal has one entry per step, saved once", func(t *testing.T) {
+	t.Run("WFL-224 DUR-042 a gateway killed while a workflow step is on a worker: the journal has one entry per step, saved once", func(t *testing.T) {
 		for run, gate := range runs {
 			journal, err := g.WorkflowJournal(ctx, run)
 			require.NoError(t, err)
