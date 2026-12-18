@@ -42,6 +42,7 @@ kill a process there.
 | `PipelineAfterEventsReceived` | `pipeline.after_events_received` | inside the transaction that resumes a batch of event waits: waits marked received and their steps completed, steps not counted or advanced |
 | `PipelineRunCreated` | `pipeline.run_created` | inside a pipeline trigger: the run, its steps and event written, its first job runs not |
 | `PipelineBeforeStartReady` | `pipeline.before_start_ready` | inside a step transition: finished steps counted, job runs of the ready dependents not created |
+| `PipelineAfterValuesMoved` | `pipeline.after_values_moved` | large step values of a transition loaded and uploaded, the transaction that takes them not begun |
 | `TimersBeforeWaitedRunTimeout` | `timers.before_waited_run_timeout` | inside the timeout of an event wait: wait marked `timed_out`, run not ended |
 | `PipelineUndoPlanned` | `pipeline.undo_planned` | in the undo timer's transaction: plan saved, first undo jobs not created |
 | `PipelineUndoStepsStarted` | `pipeline.undo_steps_started` | in the undo timer's transaction: undo jobs created, nothing committed |

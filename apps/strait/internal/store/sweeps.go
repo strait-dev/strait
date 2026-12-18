@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -245,11 +246,18 @@ func (q *Queries) DeleteRetainedPipelineRuns(ctx context.Context, scope ProjectS
 }
 
 // deleteStepsOfPipelineRunsSQL deletes the rows that hang off the steps of the
-// pipeline runs $1 names, and the steps.
-const deleteStepsOfPipelineRunsSQL = `
+// pipeline runs $1 names, and the steps. It lets go of the outputs that the steps and the undo steps keep in
+// object storage.
+var deleteStepsOfPipelineRunsSQL = `
 	WITH decisions AS (DELETE FROM pipeline_step_decisions WHERE pipeline_run_id = ANY($1::uuid[])),
-	undone AS (DELETE FROM compensation_runs WHERE pipeline_run_id = ANY($1::uuid[]))
-	DELETE FROM pipeline_step_runs WHERE pipeline_run_id = ANY($1::uuid[])`
+	undone AS (DELETE FROM compensation_runs WHERE pipeline_run_id = ANY($1::uuid[]) RETURNING id, pipeline_run_id),
+	steps AS (DELETE FROM pipeline_step_runs WHERE pipeline_run_id = ANY($1::uuid[]) RETURNING id, pipeline_run_id),
+	step_owners AS (
+		SELECT r.project_id, s.id FROM (SELECT id, pipeline_run_id FROM steps UNION ALL SELECT id, pipeline_run_id FROM undone) s
+		JOIN runs r ON r.id = s.pipeline_run_id AND r.kind = 'pipeline'
+	),
+	` + strings.TrimSuffix(releaseBigValues("step_owners", ValueOwnerStep), ",\n") + `
+	SELECT count(*) FROM steps`
 
 // sweepWeight counts the rows that go with a run r, and is how many of them one
 // batch deletes. A run is deleted whole, so a batch may pass it by one run.

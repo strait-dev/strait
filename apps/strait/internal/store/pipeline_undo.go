@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -142,10 +143,15 @@ type UndoStepWork struct {
 	StepRef   string
 	Status    domain.StepRunStatus
 	Output    json.RawMessage
+	// OutputRef is set in place of Output, and ResultRef of Result, when the value is in object storage.
+	OutputRef *domain.ValueRef
+	// JobRunID is the step's job run, or empty for a step that has none.
+	JobRunID string
 	// State is the state of the step's job run, or empty for a step that has none.
 	State         domain.RunStateName
 	FailureReason domain.FailureReason
 	Result        json.RawMessage
+	ResultRef     *domain.ValueRef
 	// Late is what the job answered after its run was canceled or timed out.
 	Late json.RawMessage
 	// Started says that a worker had the job run at least once.
@@ -167,8 +173,8 @@ func (q *Queries) ListUndoStepWork(ctx context.Context, scope ProjectScope, pipe
 	}
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
 	rows, err := q.db.Query(ctx, `
-		SELECT s.id, s.step_ref, s.status, s.output,
-		       r.state, r.failure_reason, r.result, a.late_result, a.run_id IS NOT NULL,
+		SELECT s.id, s.step_ref, s.status, s.output, s.output_ref, COALESCE(r.id::text, ''),
+		       r.state, r.failure_reason, r.result, r.result_ref, a.late_result, a.run_id IS NOT NULL,
 		       COALESCE(r.state IN `+runUnfinishedStates+` OR (r.state IN ('canceled', 'timed_out')
 		           AND a.outcome IS DISTINCT FROM 'failed' AND a.late_result IS NULL
 		           AND a.heartbeat_at + a.lease_duration > now()), false),
@@ -188,8 +194,8 @@ func (q *Queries) ListUndoStepWork(ctx context.Context, scope ProjectScope, pipe
 		var output, result, late []byte
 		var state *domain.RunStateName
 		var left float64
-		err := row.Scan(&w.StepRunID, &w.StepRef, &w.Status, &output, &state, &w.FailureReason,
-			&result, &late, &w.Started, &w.UnderWay, &left)
+		err := row.Scan(&w.StepRunID, &w.StepRef, &w.Status, &output, &w.OutputRef, &w.JobRunID, &state, &w.FailureReason,
+			&result, &w.ResultRef, &late, &w.Started, &w.UnderWay, &left)
 		if state != nil {
 			w.State = *state
 		}
@@ -203,29 +209,47 @@ func (q *Queries) ListUndoStepWork(ctx context.Context, scope ProjectScope, pipe
 	return work, nil
 }
 
-// CreateUndoSteps stores the plan of an undo. A step the undo already has keeps its row.
-func (q *Queries) CreateUndoSteps(ctx context.Context, scope ProjectScope, steps []domain.CompensationRun) error {
+// CreateUndoSteps stores the plan of an undo. A step the undo already has keeps its row. Each new step with an
+// OriginalOutputRef takes the value from its owner in from, by the id of the undo step.
+func (q *Queries) CreateUndoSteps(ctx context.Context, scope ProjectScope, steps []domain.CompensationRun, from map[string]ValueOwner) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateUndoSteps")
 	defer span.End()
 
-	q, _, _, err := q.forWrite(ctx, scope)
+	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("create undo steps: %w", err)
 	}
 	ids, runs := make([]string, len(steps)), make([]string, len(steps))
 	stepRuns, refs := make([]string, len(steps)), make([]string, len(steps))
 	jobs, inputs := make([]string, len(steps)), make([]string, len(steps))
+	originals := make([]*string, len(steps))
 	for i := range steps {
 		ids[i], runs[i], stepRuns[i] = steps[i].ID, steps[i].PipelineRunID, steps[i].StepRunID
 		refs[i], jobs[i], inputs[i] = steps[i].StepRef, steps[i].CompensationJobID, string(steps[i].Input)
+		originals[i] = valueRefText(steps[i].OriginalOutputRef)
 	}
-	if _, err := q.db.Exec(ctx, `
-		INSERT INTO compensation_runs (id, pipeline_run_id, step_run_id, step_ref, compensation_job_id, status, input)
-		SELECT i.id, i.run_id, i.step_run_id, i.ref, i.job_id, 'pending', i.input::jsonb
-		FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::uuid[], $6::text[])
-			AS i(id, run_id, step_run_id, ref, job_id, input)
-		ON CONFLICT (pipeline_run_id, step_ref) DO NOTHING`, ids, runs, stepRuns, refs, jobs, inputs); err != nil {
+	rows, err := q.db.Query(ctx, `
+		INSERT INTO compensation_runs (id, pipeline_run_id, step_run_id, step_ref, compensation_job_id, status, input, original_output_ref)
+		SELECT i.id, i.run_id, i.step_run_id, i.ref, i.job_id, 'pending', i.input::jsonb, i.original_output_ref::jsonb
+		FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::uuid[], $6::text[], $7::text[])
+			AS i(id, run_id, step_run_id, ref, job_id, input, original_output_ref)
+		ON CONFLICT (pipeline_run_id, step_ref) DO NOTHING
+		RETURNING id::text`, ids, runs, stepRuns, refs, jobs, inputs, originals)
+	if err != nil {
 		return fmt.Errorf("create undo steps: %w", err)
+	}
+	created, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("create undo steps: %w", err)
+	}
+	var takes []ValueTake
+	for i := range steps {
+		if ref := steps[i].OriginalOutputRef; ref != nil && slices.Contains(created, ids[i]) {
+			takes = append(takes, ValueTake{Owner: StepValueOwner(projectID, ids[i]), From: from[ids[i]], Ref: *ref})
+		}
+	}
+	if err := TakeEachBigValue(ctx, q.db, takes); err != nil {
+		return fmt.Errorf("take outputs to undo: %w", err)
 	}
 	return nil
 }
@@ -241,22 +265,41 @@ func (q *Queries) SettleUndoSteps(ctx context.Context, scope ProjectScope, pipel
 		return fmt.Errorf("settle undo steps: %w", err)
 	}
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-	if _, err := q.db.Exec(ctx, `
+	rows, err := q.db.Query(ctx, `
+		WITH settled AS (
 		UPDATE compensation_runs c
 		SET status = CASE WHEN e.state = 'completed' THEN 'completed' ELSE 'failed' END,
 		    output = e.result,
+		    output_ref = e.result_ref,
 		    error = CASE WHEN e.state IS DISTINCT FROM 'completed'
 		        THEN COALESCE(NULLIF(e.error, ''), 'the undo job ended with status ' || COALESCE(e.state, 'unknown')) END,
 		    finished_at = COALESCE(e.finished_at, now())
 		FROM (
-			SELECT s.id, r.state, r.result, r.error, r.finished_at
+			SELECT s.id, r.state, r.result, r.result_ref, r.error, r.finished_at
 			FROM compensation_runs s
 			LEFT JOIN runs r ON r.id = s.job_run_id AND r.project_id = $2::uuid
 			WHERE s.pipeline_run_id = $1 AND s.status = 'running'
 			  AND (r.id IS NULL OR r.state NOT IN `+runUnfinishedStates+`)
 		) e
-		WHERE c.id = e.id AND c.status = 'running'`, pipelineRunID, projectID); err != nil {
+		WHERE c.id = e.id AND c.status = 'running'
+		RETURNING c.id, c.job_run_id, c.output_ref
+		)
+		SELECT id::text, job_run_id::text, output_ref FROM settled WHERE output_ref IS NOT NULL`, pipelineRunID, projectID)
+	if err != nil {
 		return fmt.Errorf("settle undo steps: %w", err)
+	}
+	takes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ValueTake, error) {
+		var id, jobRunID string
+		var take ValueTake
+		err := row.Scan(&id, &jobRunID, &take.Ref)
+		take.Owner, take.From = StepValueOwner(projectID, id), RunValueOwner(projectID, jobRunID)
+		return take, err
+	})
+	if err != nil {
+		return fmt.Errorf("settle undo steps: %w", err)
+	}
+	if err := TakeEachBigValue(ctx, q.db, takes); err != nil {
+		return fmt.Errorf("take results of undo steps: %w", err)
 	}
 	return nil
 }
@@ -311,7 +354,7 @@ func (q *Queries) ListUndoSteps(ctx context.Context, scope ProjectScope, pipelin
 	}
 	rows, err := q.db.Query(ctx, `
 		SELECT id, pipeline_run_id, step_run_id, step_ref, compensation_job_id,
-		       job_run_id, status, input, output, error, started_at, finished_at, created_at
+		       job_run_id, status, input, original_output_ref, output, output_ref, error, started_at, finished_at, created_at
 		FROM compensation_runs
 		WHERE pipeline_run_id = $1 AND `+stepRunOfProject("$1", "$2")+`
 		ORDER BY id`, pipelineRunID, projectID)
@@ -323,7 +366,7 @@ func (q *Queries) ListUndoSteps(ctx context.Context, scope ProjectScope, pipelin
 		var jobRunID, errMsg *string
 		var input, output []byte
 		err := row.Scan(&run.ID, &run.PipelineRunID, &run.StepRunID, &run.StepRef, &run.CompensationJobID,
-			&jobRunID, &run.Status, &input, &output, &errMsg, &run.StartedAt, &run.FinishedAt, &run.CreatedAt)
+			&jobRunID, &run.Status, &input, &run.OriginalOutputRef, &output, &run.OutputRef, &errMsg, &run.StartedAt, &run.FinishedAt, &run.CreatedAt)
 		if jobRunID != nil {
 			run.JobRunID = *jobRunID
 		}

@@ -76,7 +76,7 @@ held it is killed while another one runs, which is how often each process asks f
 | 10 s | `late_worker_results` |
 | 30 s | `pipeline_repair`, `reaper_housekeeping`, `api_key_rotation`, `retention_records` |
 | 1 to 15 min | `priority_promoter`, `big_value_sweep`, `announce_project_deletes`, `retention_runs`, `sweep_keys`, `slo_evaluator`, `retention_events`, `sweep_engine`, `sweep_buffers`, `anomaly_monitor` |
-| 1 h | `purge_project`, `purge_connections`, `stats_aggregator` |
+| 1 h | `purge_project`, `retention_deployments`, `purge_connections`, `stats_aggregator` |
 | 24 h | `index_maintainer`, `partition_ensurer`, `partition_reclaimer`, `plan_drift_monitor`, `dlq_age_out` |
 
 `partition_reclaimer` runs only with `PARTITION_RECLAIM_ENABLED`, and `big_value_sweep` only with
@@ -138,7 +138,8 @@ path, and `poolsOfMode` gives each mode the pools it has work for. With the defa
 - The lock sessions are an eighth of the budget, at least 4 and at most 8, and come off it first.
 - The schedule leader and the queue ticker keep one of the lock sessions each, so an `engine` or `all`
   process needs at least 3.
-- A budget under 16 connections is one shared pool.
+- A budget under 16 connections is one shared pool. An `engine` or `all` process still keeps 3 or 4 of them
+  apart for lock sessions. With fewer than 6 it cannot, and its passes can then take every connection.
 - `DB_API_MAX_CONNS`, `DB_TRIGGER_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_TIMER_MAX_CONNS`,
   `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS` and `DB_LOCK_MAX_CONNS` each replace one share.
   The process then opens the sum of the pools, which can pass `DB_MAX_CONNS`.

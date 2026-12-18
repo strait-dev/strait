@@ -4177,8 +4177,8 @@ func TestPipelineStepRun_GetOutputs(t *testing.T) {
 	require.Len(t, outputs,
 
 		2)
-	require.True(t, jsonEqual(outputs["a"], outA))
-	require.True(t, jsonEqual(outputs["b"], outB))
+	require.True(t, jsonEqual(outputs["a"].Inline, outA))
+	require.True(t, jsonEqual(outputs["b"].Inline, outB))
 
 	if _, ok := outputs["c"]; ok {
 		require.Failf(t, "test failure",

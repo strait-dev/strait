@@ -48,6 +48,8 @@ curl -X POST http://localhost:8080/v1/pipelines \
   }'
 ```
 
+The slug follows the [slug rule](/concepts/jobs#slugs), with at most 255 characters.
+
 Trigger it:
 
 ```bash
@@ -107,6 +109,8 @@ The outputs of parent steps arrive in the step's payload under `parent_outputs`,
   }
 }
 ```
+
+An output over 256 KB still reaches the next step whole. The step may then get its payload as a reference: see [Large Values](/concepts/large-values#pipeline-steps).
 
 A string that is only a placeholder takes the value's JSON type. A number is written as the pipeline payload spells it, so large integer ids keep every digit. A number in a path indexes an array. A placeholder that names nothing is left as it is.
 

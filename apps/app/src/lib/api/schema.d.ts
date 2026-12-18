@@ -1648,6 +1648,46 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v1/bundles/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply a bundle
+         * @description Writes every change of a bundle, or none when one is refused. Takes the checksum of a check, and answers 409 when the project or the bundle changed since. Nothing is deleted. Needs jobs:write, the read and write permission of every kind of resource in the bundle, and secrets:write to set a variable or to change the endpoint of a job that has secrets. A key bound to one environment is refused. A repeated request with the same Idempotency-Key returns the first answer.
+         */
+        post: operations["apply-bundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/bundles/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a bundle
+         * @description Compares a bundle with the project and returns what an apply would create, update and leave alone, with a checksum that names the result. Writes nothing. Needs jobs:read, and the read permission of every kind of resource in the bundle. A key bound to one environment is refused.
+         */
+        post: operations["check-bundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/canary-deployments": {
         parameters: {
             query?: never;
@@ -1827,7 +1867,7 @@ export type paths = {
         put?: never;
         /**
          * Create a deployment version
-         * @description Creates a new deployment version for a pipeline.
+         * @description Creates a draft deployment for an environment label. With manifest_format bundle the manifest is a bundle: it is checked here, and it must hold no secret value, because the manifest is kept as it was sent. A bundle cannot use the canary strategy, and a key bound to one environment cannot send one. The answer has manifest_checksum, which the server makes from the manifest.
          */
         post: operations["create-deployment"];
         delete?: never;
@@ -1847,7 +1887,7 @@ export type paths = {
         put?: never;
         /**
          * Finalize a deployment version
-         * @description Finalizes a deployment version, locking its configuration.
+         * @description Finalizes a draft, after which it can be promoted. Send the manifest_checksum you expect to be sure of what you finalize: another one is answered with 409, and the deployment stays a draft.
          */
         post: operations["finalize-deployment"];
         delete?: never;
@@ -1867,7 +1907,7 @@ export type paths = {
         put?: never;
         /**
          * Promote a deployment version
-         * @description Promotes a deployment version to active, routing traffic to it.
+         * @description Makes a finalized deployment the active one of its environment label. When the manifest is a bundle, the same transaction applies it to the project, as the bundle apply route does and with the same permissions: the deployment is active and its resources are written, or nothing changed. Only one environment label of a project can have an active deployment with a bundle, and a second one is answered with 409.
          */
         post: operations["promote-deployment"];
         delete?: never;
@@ -1887,7 +1927,7 @@ export type paths = {
         put?: never;
         /**
          * Rollback a deployment version
-         * @description Rolls back to the previous deployment version.
+         * @description Makes the earlier deployment you name the active one again. When the manifest is a bundle, the same transaction applies it to the project, as the bundle apply route does and with the same permissions: the deployment is active and its resources are written, or nothing changed. Resources that the newer deployment added stay, because a bundle deletes nothing. A rollback that would have to remove a pipeline step is refused as a whole. The replaced_deployment_id of a deployment names the one before it.
          */
         post: operations["rollback-deployment"];
         delete?: never;
@@ -2915,7 +2955,7 @@ export type paths = {
         put?: never;
         /**
          * Create a log drain
-         * @description Creates a new log drain to forward job execution logs to an external destination. Requires a project-wide API key; a key bound to one environment is refused with 403.
+         * @description Creates a new log drain to forward job execution logs to an external destination. Each line carries the event that ended its run: its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. Requires a project-wide API key; a key bound to one environment is refused with 403.
          */
         post: operations["create-log-drain"];
         delete?: never;
@@ -4461,7 +4501,7 @@ export type paths = {
         };
         /**
          * Stream project activity
-         * @description Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers.
+         * @description Opens an SSE stream for real-time updates on all project activity including job runs, pipeline runs, and event triggers. Each update carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today.
          */
         get: operations["stream-project-activity"];
         put?: never;
@@ -4486,7 +4526,7 @@ export type paths = {
         get: operations["get-project-settings"];
         /**
          * Update project settings
-         * @description Updates the settings for a project.
+         * @description Updates the settings for a project. It needs projects:manage.
          */
         put: operations["update-project-settings"];
         post?: never;
@@ -5031,7 +5071,7 @@ export type paths = {
         put?: never;
         /**
          * Reschedule a run
-         * @description Reschedules a queued run to execute at a different time. A workflow run answers 409.
+         * @description Reschedules a queued run to execute at a different time. The new start and payload are held to what a trigger accepts: a start in the past or more than 30 days ahead, or a payload that breaks the schema of the run's job version, answers 400. A workflow run answers 409.
          */
         post: operations["reschedule-run"];
         delete?: never;
@@ -5149,7 +5189,7 @@ export type paths = {
         };
         /**
          * Stream run updates
-         * @description Opens an SSE stream for real-time updates on a run's execution.
+         * @description Opens an SSE stream for real-time updates on a run's execution. A status_change message carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today.
          */
         get: operations["stream-run"];
         put?: never;
@@ -5611,7 +5651,7 @@ export type paths = {
         put?: never;
         /**
          * Create a webhook subscription
-         * @description Creates a new webhook subscription to receive event notifications.
+         * @description Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version.
          */
         post: operations["create-webhook-subscription"];
         delete?: never;
@@ -6023,6 +6063,25 @@ export type components = {
             min_amount_microusd: number;
             /** Format: double */
             warning_threshold: number;
+        };
+        AppliedResource: {
+            action: string;
+            id: string;
+            resource_type: string;
+            /** @description For a webhook subscription, its URL without secrets. */
+            slug: string;
+        };
+        ApplyBundleRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/ApplyBundleRequest.json
+             */
+            readonly $schema?: string;
+            /** @description The bundle document, as YAML or JSON text. At most 1 MiB and 1000 resources. The whole request body is held to the body limit of the server too. */
+            bundle: string;
+            /** @description The checksum of the check you read. The apply is refused when it would do anything else. */
+            checksum: string;
         };
         ApprovalDecisionResponse: {
             actor_id: string;
@@ -6554,6 +6613,28 @@ export type components = {
             idempotency_hit: boolean;
             status: string;
         };
+        BundleResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/BundleResult.json
+             */
+            readonly $schema?: string;
+            /** @description What an apply wrote, in order. Absent from a check. */
+            applied?: components["schemas"]["AppliedResource"][] | null;
+            /** @description Names this diff. Send it with the apply. */
+            checksum: string;
+            /** Format: int64 */
+            created: number;
+            diff?: components["schemas"]["DiffEntry"][] | null;
+            errors?: string[] | null;
+            /** Format: int64 */
+            failed: number;
+            /** Format: int64 */
+            skipped: number;
+            /** Format: int64 */
+            updated: number;
+        };
         CanaryDeployment: {
             /**
              * Format: uri
@@ -6589,6 +6670,16 @@ export type components = {
             readonly $schema?: string;
             /** @description Why the run is canceled. Stored as the run's error; "canceled by user" when absent. */
             reason?: string;
+        };
+        CheckBundleRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/CheckBundleRequest.json
+             */
+            readonly $schema?: string;
+            /** @description The bundle document, as YAML or JSON text. At most 1 MiB and 1000 resources. The whole request body is held to the body limit of the server too. */
+            bundle: string;
         };
         CloneJobRequest: {
             /**
@@ -6758,9 +6849,15 @@ export type components = {
             canary_duration: string;
             /** Format: int64 */
             canary_percent: number | null;
+            /** @description A checksum of your own, such as the one of the artifact. It is kept and not checked. */
             checksum: string;
             environment: string;
             manifest: unknown;
+            /**
+             * @description What the manifest is. A bundle is checked here, and a promote or a rollback applies it to the project. json, the default, is any document: Strait keeps it and never reads it.
+             * @enum {string}
+             */
+            manifest_format: "json" | "bundle";
             project_id: string;
             runtime: string;
             strategy: string;
@@ -6775,6 +6872,7 @@ export type components = {
             name: string;
             parent_id?: string;
             project_id: string;
+            /** @description Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters. */
             slug: string;
             variables?: {
                 [key: string]: string;
@@ -6839,6 +6937,7 @@ export type components = {
             description?: string;
             name: string;
             project_id: string;
+            /** @description Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters. */
             slug: string;
         };
         CreateJobRequest: {
@@ -6905,6 +7004,7 @@ export type components = {
             run_timeout_secs?: number;
             /** Format: int64 */
             run_ttl_secs?: number;
+            /** @description Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 128 characters. */
             slug: string;
             tags?: {
                 [key: string]: string;
@@ -6981,6 +7081,7 @@ export type components = {
             max_parallel_steps?: number;
             name: string;
             project_id: string;
+            /** @description Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters. */
             slug: string;
             steps?: components["schemas"]["PipelineStepRequest"][] | null;
             tags?: {
@@ -7153,6 +7254,7 @@ export type components = {
             input?: unknown;
             job_run_id?: string;
             output?: unknown;
+            output_ref?: components["schemas"]["ValueRef"];
             /** Format: date-time */
             started_at?: string;
             status: string;
@@ -7242,9 +7344,13 @@ export type components = {
             finalized_at?: string;
             id: string;
             manifest?: unknown;
+            manifest_checksum: string;
+            /** @enum {string} */
+            manifest_format: "json" | "bundle";
             project_id: string;
             /** Format: date-time */
             promoted_at?: string;
+            replaced_deployment_id?: string;
             rollback_from_deployment_id?: string;
             runtime: string;
             status: string;
@@ -7287,6 +7393,17 @@ export type components = {
             readonly $schema?: string;
             device_code: string;
             grant_type: string;
+        };
+        DiffEntry: {
+            action: string;
+            current_digest?: string;
+            desired_digest: string;
+            details?: string;
+            fields?: string[] | null;
+            needs_value?: string[] | null;
+            path: string;
+            resource_type: string;
+            slug: string;
         };
         DispatchEventRequest: {
             /**
@@ -7491,6 +7608,18 @@ export type components = {
             key_prefix: string;
             name: string;
             no_expiry: boolean;
+        };
+        FinalizeDeploymentVersionRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/FinalizeDeploymentVersionRequest.json
+             */
+            readonly $schema?: string;
+            environment: string;
+            /** @description The manifest_checksum you expect. The deployment is not finalized when its manifest has another one. */
+            manifest_checksum?: string;
+            project_id: string;
         };
         ForceCompleteStepRequest: {
             /**
@@ -7819,6 +7948,8 @@ export type components = {
             };
             /** Format: int64 */
             timeout_secs_override?: number;
+            /** @description W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace. */
+            trace_id?: string;
             triggered_by: string;
         };
         JobSecret: {
@@ -8263,6 +8394,8 @@ export type components = {
             trace_context?: {
                 [key: string]: string;
             };
+            /** @description W3C trace id of the run, the same for every job run of its steps. Absent when the run started with no trace. */
+            trace_id?: string;
             triggered_by: string;
             /** @enum {string} */
             undo_state?: "running" | "done" | "failed";
@@ -8446,6 +8579,7 @@ export type components = {
             id: string;
             job_run_id?: string;
             output?: unknown;
+            output_ref?: components["schemas"]["ValueRef"];
             pipeline_run_id: string;
             pipeline_step_id: string;
             /** Format: date-time */
@@ -8564,6 +8698,44 @@ export type components = {
             /** Format: int64 */
             retention_runs_days: number;
             timezone: string;
+        };
+        PromotedDeployment: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/PromotedDeployment.json
+             */
+            readonly $schema?: string;
+            artifact_uri: string;
+            /** @description What the promote or rollback changed in the project. Present when the manifest is a bundle. */
+            bundle?: components["schemas"]["BundleResult"];
+            /** Format: int64 */
+            canary_duration?: number;
+            /** Format: int64 */
+            canary_percent?: number;
+            checksum?: string;
+            /** Format: date-time */
+            created_at: string;
+            created_by?: string;
+            environment: string;
+            /** Format: date-time */
+            finalized_at?: string;
+            id: string;
+            manifest?: unknown;
+            manifest_checksum: string;
+            /** @enum {string} */
+            manifest_format: "json" | "bundle";
+            project_id: string;
+            /** Format: date-time */
+            promoted_at?: string;
+            replaced_deployment_id?: string;
+            rollback_from_deployment_id?: string;
+            runtime: string;
+            status: string;
+            strategy: string;
+            /** Format: date-time */
+            updated_at: string;
+            updated_by?: string;
         };
         PurgeEventTriggersRequest: {
             /**
@@ -8937,6 +9109,8 @@ export type components = {
                 };
                 /** Format: int64 */
                 timeout_secs_override?: number;
+                /** @description W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace. */
+                trace_id?: string;
                 triggered_by: string;
             }[];
             has_more: boolean;
@@ -9687,6 +9861,7 @@ export type components = {
             finished_at?: string;
             job_run_id?: string;
             original_output?: unknown;
+            original_output_ref?: components["schemas"]["ValueRef"];
             /** Format: date-time */
             started_at?: string;
             status?: string;
@@ -10313,6 +10488,8 @@ export type components = {
             id: string;
             idempotency_key?: string;
             state: string;
+            /** @description W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace. */
+            trace_id?: string;
             version_id: string;
             workflow_id: string;
         };
@@ -17100,6 +17277,207 @@ export interface operations {
             };
         };
     };
+    "apply-bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyBundleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "check-bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckBundleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Request Entity Too Large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     "create-canary-deployment": {
         parameters: {
             query?: never;
@@ -17959,6 +18337,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -18008,7 +18404,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DeploymentVersionMutationRequest"];
+                "application/json": components["schemas"]["FinalizeDeploymentVersionRequest"];
             };
         };
         responses: {
@@ -18098,7 +18494,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeploymentVersion"];
+                    "application/json": components["schemas"]["PromotedDeployment"];
                 };
             };
             /** @description Bad Request */
@@ -18112,6 +18508,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18146,8 +18551,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18178,7 +18601,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeploymentVersion"];
+                    "application/json": components["schemas"]["PromotedDeployment"];
                 };
             };
             /** @description Bad Request */
@@ -18192,6 +18615,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -18226,8 +18658,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Internal Server Error */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21543,6 +21993,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -22249,6 +22708,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -22603,6 +23071,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23388,6 +23865,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Conflict */
             409: {
                 headers: {
@@ -23459,6 +23945,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23620,6 +24115,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31124,6 +31628,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -31197,6 +31710,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -31516,6 +32038,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -32254,6 +32785,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not Found */
             404: {
                 headers: {
@@ -32789,6 +33329,15 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

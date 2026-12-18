@@ -3,7 +3,6 @@ package pipelines
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"hash/maphash"
 	"slices"
 
@@ -152,11 +151,6 @@ func (g *stepGraph) listedAfterDependencies() bool {
 		}
 	}
 	return true
-}
-
-// Acyclic reports that every step can become ready: no cycle and no unknown dependency.
-func Acyclic(steps []domain.PipelineStep) bool {
-	return len(newStepGraph(steps).topoOrder()) == len(steps)
 }
 
 // PlanOrder lists the step refs as the engine starts them one at a time: the smallest ready ref
@@ -335,79 +329,11 @@ func descendants(dependents map[string][]string, ref string) []string {
 	return refs
 }
 
-// ValidateDAG validates that pipeline steps form a valid directed acyclic graph.
-// It checks for:
-// - At least one step
-// - No duplicate step_refs
-// - No self-dependencies
-// - All depends_on references exist in the step set
-// - No cycle.
+// ValidateDAG checks that a pipeline has at least one step and that its steps are a graph a run can walk,
+// as domain.CheckStepGraph has it.
 func ValidateDAG(steps []domain.PipelineStep) error {
 	if len(steps) == 0 {
 		return ErrNoSteps
 	}
-
-	listed, ordered, err := listStepRefs(steps)
-	if err != nil {
-		return err
-	}
-	// A definition that lists every dependency first has no unknown step and no cycle.
-	if ordered {
-		return nil
-	}
-
-	if err := checkKnownDependencies(steps, listed); err != nil {
-		return err
-	}
-	return checkNoCycle(steps)
-}
-
-// listStepRefs returns the refs of the steps and reports whether every
-// dependency is listed before the step that names it. It refuses a ref listed
-// twice and a step that depends on itself.
-func listStepRefs(steps []domain.PipelineStep) (listed map[string]struct{}, ordered bool, err error) {
-	listed = make(map[string]struct{}, len(steps))
-	ordered = true
-	for i := range steps {
-		s := &steps[i]
-		if _, exists := listed[s.StepRef]; exists {
-			return nil, false, fmt.Errorf("duplicate step_ref: %q", s.StepRef)
-		}
-		for _, dep := range s.DependsOn {
-			if dep == s.StepRef {
-				return nil, false, fmt.Errorf("step %q depends on itself", s.StepRef)
-			}
-			if _, exists := listed[dep]; !exists {
-				ordered = false
-			}
-		}
-		listed[s.StepRef] = struct{}{}
-	}
-	return listed, ordered, nil
-}
-
-func checkKnownDependencies(steps []domain.PipelineStep, listed map[string]struct{}) error {
-	for i := range steps {
-		s := &steps[i]
-		for _, dep := range s.DependsOn {
-			if _, exists := listed[dep]; !exists {
-				return fmt.Errorf("step %q depends on unknown step %q", s.StepRef, dep)
-			}
-		}
-	}
-	return nil
-}
-
-func checkNoCycle(steps []domain.PipelineStep) error {
-	order := newStepGraph(steps).topoOrder()
-	if len(order) == len(steps) {
-		return nil
-	}
-	cyclic := lo.Map(steps, func(s domain.PipelineStep, _ int) string { return s.StepRef })
-	for _, i := range order {
-		cyclic[i] = ""
-	}
-	cyclic = lo.Compact(cyclic)
-	slices.Sort(cyclic)
-	return fmt.Errorf("cycle detected involving steps: %v", cyclic)
+	return domain.CheckStepGraph(steps)
 }

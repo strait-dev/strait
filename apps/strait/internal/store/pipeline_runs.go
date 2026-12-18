@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,14 +165,14 @@ func (q *Queries) insertPipelineRun(ctx context.Context, run *domain.PipelineRun
 const insertStepRunsOfCreated = `
 			INSERT INTO pipeline_step_runs (
 				id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-				deps_completed, deps_required, output, error, started_at, finished_at, attempt, advanced
+				deps_completed, deps_required, output, error, started_at, finished_at, attempt, advanced, output_ref
 			)
 			SELECT s.id, created.id, s.step_id, s.ref, s.job_run_id, s.status,
-				s.deps_completed, s.deps_required, s.output::jsonb, s.error, s.started_at, s.finished_at, s.attempt, s.advanced
+				s.deps_completed, s.deps_required, s.output::jsonb, s.error, s.started_at, s.finished_at, s.attempt, s.advanced, s.output_ref::jsonb
 			FROM created, unnest($25::uuid[], $26::uuid[], $27::text[], $28::uuid[], $29::text[], $30::integer[], $31::integer[],
-				$32::text[], $33::text[], $34::timestamptz[], $35::timestamptz[], $36::integer[], $37::boolean[])
+				$32::text[], $33::text[], $34::timestamptz[], $35::timestamptz[], $36::integer[], $37::boolean[], $38::text[])
 				AS s(id, step_id, ref, job_run_id, status, deps_completed, deps_required, output, error,
-					started_at, finished_at, attempt, advanced)`
+					started_at, finished_at, attempt, advanced, output_ref)`
 
 // stepRunArrays returns the step runs as one array for each column, with the defaults of
 // CreatePipelineStepRun.
@@ -179,7 +180,7 @@ func stepRunArrays(stepRuns []domain.PipelineStepRun) []any {
 	n := len(stepRuns)
 	ids, stepIDs, refs, jobRunIDs := make([]string, n), make([]string, n), make([]string, n), make([]*string, n)
 	statuses, completed, required := make([]string, n), make([]int, n), make([]int, n)
-	outputs, errs := make([]*string, n), make([]*string, n)
+	outputs, outputRefs, errs := make([]*string, n), make([]*string, n), make([]*string, n)
 	started, finished := make([]*time.Time, n), make([]*time.Time, n)
 	attempts, advanced := make([]int, n), make([]bool, n)
 	for i := range stepRuns {
@@ -192,10 +193,11 @@ func stepRunArrays(stepRuns []domain.PipelineStepRun) []any {
 		if len(sr.Output) > 0 {
 			outputs[i] = new(string(sr.Output))
 		}
+		outputRefs[i] = valueRefText(sr.OutputRef)
 		started[i], finished[i] = sr.StartedAt, sr.FinishedAt
 		attempts[i], advanced[i] = max(sr.Attempt, 1), sr.Counted
 	}
-	return []any{ids, stepIDs, refs, jobRunIDs, statuses, completed, required, outputs, errs, started, finished, attempts, advanced}
+	return []any{ids, stepIDs, refs, jobRunIDs, statuses, completed, required, outputs, errs, started, finished, attempts, advanced, outputRefs}
 }
 
 // The index states of the pipeline runs that have not ended, of all of them, and of those that have. The indexes of
@@ -720,20 +722,41 @@ func (q *Queries) CreatePipelineRunBootstrap(ctx context.Context, run *domain.Pi
 		if err := q.insertPipelineRun(ctx, run, stepRuns); err != nil {
 			return fmt.Errorf("create pipeline run bootstrap: %w", err)
 		}
-		return nil
+		return q.takeCarriedOutputs(ctx, run.ProjectID, stepRuns)
 	}
-	if maxRunning <= 0 {
+	carries := slices.ContainsFunc(stepRuns, func(sr domain.PipelineStepRun) bool { return sr.OutputRef != nil })
+	if maxRunning <= 0 && !carries {
 		return create(q)
 	}
 	if _, ok := q.db.(TxBeginner); !ok {
-		return noTxSupportError("create pipeline run with a run limit")
+		return noTxSupportError("create pipeline run with a run limit or large outputs")
 	}
 	return q.withTx(ctx, func(txQ *Queries) error {
+		if maxRunning <= 0 {
+			return create(txQ)
+		}
 		if err := txQ.takePipelineRunPlace(ctx, run, maxRunning); err != nil {
 			return err
 		}
 		return create(txQ)
 	})
+}
+
+// takeCarriedOutputs makes the step runs of a retry own the outputs they share with the steps of the original
+// run. It refuses, with ErrBlobNotFound, an output whose step was deleted.
+func (q *Queries) takeCarriedOutputs(ctx context.Context, projectID string, stepRuns []domain.PipelineStepRun) error {
+	var takes []ValueTake
+	for i := range stepRuns {
+		if sr := &stepRuns[i]; sr.OutputRef != nil {
+			takes = append(takes, ValueTake{
+				Owner: StepValueOwner(projectID, sr.ID), From: StepValueOwner(projectID, sr.OutputFrom), Ref: *sr.OutputRef,
+			})
+		}
+	}
+	if err := TakeEachBigValue(ctx, q.boundTo(projectID).db, takes); err != nil {
+		return fmt.Errorf("take outputs of completed steps: %w", err)
+	}
+	return nil
 }
 
 // takePipelineRunPlace holds the pipeline's run-limit lock until the

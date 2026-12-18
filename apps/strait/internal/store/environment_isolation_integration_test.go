@@ -309,7 +309,7 @@ func environmentDeploymentVersion(t *testing.T, ctx context.Context, q *store.Qu
 		},
 		writes: map[string]func(context.Context, store.TenantScope) error{
 			"finalize": func(ctx context.Context, scope store.TenantScope) error {
-				_, err := q.FinalizeDeploymentVersionScoped(ctx, scope, deployment.ID, "other")
+				_, err := q.FinalizeDeploymentVersionScoped(ctx, scope, deployment.ID, "", "other")
 				return isolationRefused(err, store.ErrDeploymentVersionNotFound)
 			},
 			"promote": func(ctx context.Context, scope store.TenantScope) error {
@@ -592,7 +592,7 @@ func TestDeploymentPromotionStaysInItsEnvironment(t *testing.T) {
 	finalized := func(environmentID string) string {
 		deployment := &domain.DeploymentVersion{ProjectID: projectID, Environment: "live", Runtime: "node", ArtifactURI: "s3://a"}
 		require.NoError(t, q.CreateDeploymentVersion(store.ContextWithCallerEnvironment(ctx, environmentID), deployment))
-		_, err := q.FinalizeDeploymentVersionScoped(ctx, project, deployment.ID, "op")
+		_, err := q.FinalizeDeploymentVersionScoped(ctx, project, deployment.ID, "", "op")
 		require.NoError(t, err)
 		return deployment.ID
 	}

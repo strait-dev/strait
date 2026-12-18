@@ -8,7 +8,8 @@ that pool.
 
 The lock sessions therefore have a pool of their own. A loop holds a lock session while it
 waits for a background connection, and never the other way round, so no cycle can form whatever
-the two sizes are. The main configuration checks that with a single background connection.
+the two sizes are. `store.PlanPools` gives them one in every process that runs the scheduler, also when the
+budget is too small for a pool per path; only under 6 connections do they share the one pool. The main configuration checks that with a single background connection.
 `LockSessionsBroken.cfg` takes the lock sessions out of the background pool and deadlocks.
 
 A pass that asked for a second leader lock would hold one session while it waited for another.

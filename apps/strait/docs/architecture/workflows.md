@@ -47,7 +47,8 @@ that waits costs rows only: no process, connection or slot is held for it.
 7. **Wake.** The timer leader gives events, due times and ended child runs to the waits
    (`workflows.WaitTimers.FireTaken`), and queues the runs. Step 3 follows.
 8. **Clean up.** The move that ends a run fires the database trigger `workflow_run_cleanup`. When the run
-   registered cleanups, it creates the cleanup run, due once the last call is over.
+   registered cleanups, it creates the cleanup run, due once the last call is over. When the cleanup run ends with a
+   cleanup undone, the same transaction writes the event `cleanup.failed` and a Record entry.
 
 ## The rules that keep it correct
 
@@ -66,6 +67,7 @@ Change the model first, then the code.
 | The server decides whether a failed step is tried again, and when | `stepretry` |
 | A change of the code under a run is found before a new step runs | `workflowversion` |
 | A cleanup run starts after the last call of its parent is over | `workflowcleanup` |
+| The end of a cleanup run that left a cleanup undone, its event and its Record entry are one transaction | `workflowcleanup` |
 | A child run never outlives the deadline of its parent | `deadline` |
 
 A call that saved a step uses no attempt of the run. Only calls in a row that saved nothing count toward `max_attempts`.

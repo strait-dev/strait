@@ -350,7 +350,7 @@ func TestConform_GetStepOutputs(t *testing.T) {
 
 		1)
 
-	outStr := string(outputs[stepRun.StepRef])
+	outStr := string(outputs[stepRun.StepRef].Inline)
 	require.False(t, !strings.Contains(outStr, `"result"`) || !strings.Contains(outStr,
 		`"ok"`))
 

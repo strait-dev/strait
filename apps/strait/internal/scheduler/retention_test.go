@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ type fakeRetentionStore struct {
 	duePipelines    map[string]int64
 	pipelineCutoffs map[string]time.Time
 	order           []string
+	dueDeployments  map[string]int64
 
 	deletes     []domain.ProjectDelete
 	announced   map[string]bool
@@ -61,6 +64,20 @@ func (f *fakeRetentionStore) DeleteRetainedPipelineRuns(_ context.Context, scope
 	f.pipelineCutoffs[id] = finishedBefore
 	n := min(f.duePipelines[id], int64(limit))
 	f.duePipelines[id] -= n
+	return n, nil
+}
+
+func (f *fakeRetentionStore) ListDeploymentRetentionProjects(context.Context, store.SystemScope) ([]string, error) {
+	return slices.Sorted(maps.Keys(f.dueDeployments)), nil
+}
+
+func (f *fakeRetentionStore) DeleteRetainedDeployments(_ context.Context, scope store.ProjectScope, limit int) (int64, error) {
+	id := scope.ProjectID()
+	if f.broken[id] {
+		return 0, errors.New("delete failed")
+	}
+	n := min(f.dueDeployments[id], int64(limit))
+	f.dueDeployments[id] -= n
 	return n, nil
 }
 
@@ -361,6 +378,36 @@ func TestRetention_PurgeProjectsKeepsRecordsWithoutThePurgeRole(t *testing.T) {
 	assert.Contains(t, logs.String(), "projects_waiting=2")
 }
 
+func TestRetention_DeleteDeployments(t *testing.T) {
+	t.Parallel()
+	a, b := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+
+	t.Run("BUN-075 takes batches until no project has one past its retention", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore()
+		s.dueDeployments = map[string]int64{a: 2*retentionDeploymentBatch + 1, b: 3}
+
+		deleted, err := quietRetention(RetentionConfig{Store: s}).deleteDeployments(context.Background(), time.Now())
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 2*retentionDeploymentBatch+4, deleted)
+		assert.Equal(t, map[string]int64{a: 0, b: 0}, s.dueDeployments)
+	})
+
+	t.Run("BUN-075 a project that fails does not stop the others", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore()
+		s.dueDeployments = map[string]int64{a: 5, b: 3}
+		s.broken[a] = true
+
+		deleted, err := quietRetention(RetentionConfig{Store: s}).deleteDeployments(context.Background(), time.Now())
+
+		require.ErrorContains(t, err, "project "+a)
+		assert.EqualValues(t, 3, deleted)
+		assert.Equal(t, map[string]int64{a: 5, b: 0}, s.dueDeployments)
+	})
+}
+
 func TestRetention_Components(t *testing.T) {
 	t.Parallel()
 
@@ -373,7 +420,7 @@ func TestRetention_Components(t *testing.T) {
 		names = append(names, job.name)
 		locks[job.lockID] = true
 	}
-	assert.Equal(t, []string{"retention_runs", "retention_events", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "purge_connections"}, names)
+	assert.Equal(t, []string{"retention_runs", "retention_events", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "retention_deployments", "purge_connections"}, names)
 	assert.Len(t, locks, len(names), "every job has a lock of its own")
 	assert.Len(t, r.Jobs(), len(names))
 }

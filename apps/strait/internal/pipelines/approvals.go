@@ -208,7 +208,7 @@ type approvalRuns struct{ callback *StepCallback }
 // InTx implements approvals.Runs.
 func (r approvalRuns) InTx(ctx context.Context, fn func(context.Context, approvals.Tx) error) error {
 	s := r.callback
-	return transact(ctx, s.store, s.runQueue(), func(ctx context.Context, q *storepkg.Queries, in transition) error {
+	return transact(ctx, s.store, s.runQueue(), s.valueSession(), func(ctx context.Context, q *storepkg.Queries, in transition) error {
 		bound, err := s.bind(ctx, q, in)
 		if err != nil {
 			return err

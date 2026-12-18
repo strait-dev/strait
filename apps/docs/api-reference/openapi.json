@@ -269,6 +269,58 @@
         ],
         "type": "object"
       },
+      "AppliedResource": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "slug": {
+            "description": "For a webhook subscription, its URL without secrets.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "id",
+          "slug",
+          "action"
+        ],
+        "type": "object"
+      },
+      "ApplyBundleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/ApplyBundleRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "bundle": {
+            "description": "The bundle document, as YAML or JSON text. At most 1 MiB and 1000 resources. The whole request body is held to the body limit of the server too.",
+            "type": "string"
+          },
+          "checksum": {
+            "description": "The checksum of the check you read. The apply is refused when it would do anything else.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle",
+          "checksum"
+        ],
+        "type": "object"
+      },
       "ApprovalDecisionResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1747,6 +1799,76 @@
         ],
         "type": "object"
       },
+      "BundleResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/BundleResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "applied": {
+            "description": "What an apply wrote, in order. Absent from a check.",
+            "items": {
+              "$ref": "#/components/schemas/AppliedResource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "checksum": {
+            "description": "Names this diff. Send it with the apply.",
+            "type": "string"
+          },
+          "created": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/components/schemas/DiffEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checksum",
+          "created",
+          "updated",
+          "skipped",
+          "failed"
+        ],
+        "type": "object"
+      },
       "CanaryDeployment": {
         "additionalProperties": false,
         "properties": {
@@ -1830,6 +1952,28 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "CheckBundleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/CheckBundleRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "bundle": {
+            "description": "The bundle document, as YAML or JSON text. At most 1 MiB and 1000 resources. The whole request body is held to the body limit of the server too.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
         "type": "object"
       },
       "CloneJobRequest": {
@@ -2292,12 +2436,21 @@
             ]
           },
           "checksum": {
+            "description": "A checksum of your own, such as the one of the artifact. It is kept and not checked.",
             "type": "string"
           },
           "environment": {
             "type": "string"
           },
           "manifest": {},
+          "manifest_format": {
+            "description": "What the manifest is. A bundle is checked here, and a promote or a rollback applies it to the project. json, the default, is any document: Strait keeps it and never reads it.",
+            "enum": [
+              "json",
+              "bundle"
+            ],
+            "type": "string"
+          },
           "project_id": {
             "type": "string"
           },
@@ -2314,6 +2467,7 @@
           "runtime",
           "artifact_uri",
           "manifest",
+          "manifest_format",
           "checksum",
           "strategy",
           "canary_percent",
@@ -2343,6 +2497,7 @@
             "type": "string"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters.",
             "type": "string"
           },
           "variables": {
@@ -2481,6 +2636,7 @@
             "type": "string"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters.",
             "type": "string"
           }
         },
@@ -2625,6 +2781,7 @@
             "type": "integer"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 128 characters.",
             "type": "string"
           },
           "tags": {
@@ -2825,6 +2982,7 @@
             "type": "string"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters.",
             "type": "string"
           },
           "steps": {
@@ -3380,6 +3538,9 @@
             "type": "string"
           },
           "output": {},
+          "output_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "started_at": {
             "format": "date-time",
             "type": "string"
@@ -3612,11 +3773,24 @@
             "type": "string"
           },
           "manifest": {},
+          "manifest_checksum": {
+            "type": "string"
+          },
+          "manifest_format": {
+            "enum": [
+              "json",
+              "bundle"
+            ],
+            "type": "string"
+          },
           "project_id": {
             "type": "string"
           },
           "promoted_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "replaced_deployment_id": {
             "type": "string"
           },
           "rollback_from_deployment_id": {
@@ -3645,6 +3819,8 @@
           "environment",
           "runtime",
           "artifact_uri",
+          "manifest_format",
+          "manifest_checksum",
           "status",
           "strategy",
           "created_at",
@@ -3738,6 +3914,58 @@
         "required": [
           "device_code",
           "grant_type"
+        ],
+        "type": "object"
+      },
+      "DiffEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "current_digest": {
+            "type": "string"
+          },
+          "desired_digest": {
+            "type": "string"
+          },
+          "details": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "needs_value": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "path",
+          "slug",
+          "action",
+          "desired_digest"
         ],
         "type": "object"
       },
@@ -4281,6 +4509,35 @@
           "days_left",
           "no_expiry",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "FinalizeDeploymentVersionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/FinalizeDeploymentVersionRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "manifest_checksum": {
+            "description": "The manifest_checksum you expect. The deployment is not finalized when its manifest has another one.",
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_id",
+          "environment"
         ],
         "type": "object"
       },
@@ -6879,6 +7136,9 @@
             "type": "string"
           },
           "output": {},
+          "output_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "pipeline_run_id": {
             "type": "string"
           },
@@ -7180,6 +7440,109 @@
           "max_lineage_depth",
           "preferences",
           "max_reported_cost_per_run_microusd"
+        ],
+        "type": "object"
+      },
+      "PromotedDeployment": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/PromotedDeployment.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "artifact_uri": {
+            "type": "string"
+          },
+          "bundle": {
+            "$ref": "#/components/schemas/BundleResult",
+            "description": "What the promote or rollback changed in the project. Present when the manifest is a bundle."
+          },
+          "canary_duration": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "canary_percent": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "checksum": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "finalized_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "manifest": {},
+          "manifest_checksum": {
+            "type": "string"
+          },
+          "manifest_format": {
+            "enum": [
+              "json",
+              "bundle"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "promoted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "replaced_deployment_id": {
+            "type": "string"
+          },
+          "rollback_from_deployment_id": {
+            "type": "string"
+          },
+          "runtime": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "environment",
+          "runtime",
+          "artifact_uri",
+          "manifest_format",
+          "manifest_checksum",
+          "status",
+          "strategy",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -10018,6 +10381,9 @@
             "type": "string"
           },
           "original_output": {},
+          "original_output_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "started_at": {
             "format": "date-time",
             "type": "string"
@@ -20948,6 +21314,250 @@
         ]
       }
     },
+    "/v1/bundles/apply": {
+      "post": {
+        "description": "Writes every change of a bundle, or none when one is refused. Takes the checksum of a check, and answers 409 when the project or the bundle changed since. Nothing is deleted. Needs jobs:write, the read and write permission of every kind of resource in the bundle, and secrets:write to set a variable or to change the endpoint of a job that has secrets. A key bound to one environment is refused. A repeated request with the same Idempotency-Key returns the first answer.",
+        "operationId": "apply-bundle",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Apply a bundle",
+        "tags": [
+          "Bundles"
+        ]
+      }
+    },
+    "/v1/bundles/check": {
+      "post": {
+        "description": "Compares a bundle with the project and returns what an apply would create, update and leave alone, with a checksum that names the result. Writes nothing. Needs jobs:read, and the read permission of every kind of resource in the bundle. A key bound to one environment is refused.",
+        "operationId": "check-bundle",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Check a bundle",
+        "tags": [
+          "Bundles"
+        ]
+      }
+    },
     "/v1/canary-deployments": {
       "post": {
         "description": "Creates a canary deployment to gradually shift traffic from one pipeline version to another.",
@@ -21975,7 +22585,7 @@
         ]
       },
       "post": {
-        "description": "Creates a new deployment version for a pipeline.",
+        "description": "Creates a draft deployment for an environment label. With manifest_format bundle the manifest is a bundle: it is checked here, and it must hold no secret value, because the manifest is kept as it was sent. A bundle cannot use the canary strategy, and a key bound to one environment cannot send one. The answer has manifest_checksum, which the server makes from the manifest.",
         "operationId": "create-deployment",
         "requestBody": {
           "content": {
@@ -22017,6 +22627,26 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
           },
           "409": {
             "content": {
@@ -22072,7 +22702,7 @@
     },
     "/v1/deployments/{deploymentID}/finalize": {
       "post": {
-        "description": "Finalizes a deployment version, locking its configuration.",
+        "description": "Finalizes a draft, after which it can be promoted. Send the manifest_checksum you expect to be sure of what you finalize: another one is answered with 409, and the deployment stays a draft.",
         "operationId": "finalize-deployment",
         "parameters": [
           {
@@ -22088,7 +22718,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeploymentVersionMutationRequest"
+                "$ref": "#/components/schemas/FinalizeDeploymentVersionRequest"
               }
             }
           },
@@ -22179,7 +22809,7 @@
     },
     "/v1/deployments/{deploymentID}/promote": {
       "post": {
-        "description": "Promotes a deployment version to active, routing traffic to it.",
+        "description": "Makes a finalized deployment the active one of its environment label. When the manifest is a bundle, the same transaction applies it to the project, as the bundle apply route does and with the same permissions: the deployment is active and its resources are written, or nothing changed. Only one environment label of a project can have an active deployment with a bundle, and a second one is answered with 409.",
         "operationId": "promote-deployment",
         "parameters": [
           {
@@ -22206,7 +22836,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeploymentVersion"
+                  "$ref": "#/components/schemas/PromotedDeployment"
                 }
               }
             },
@@ -22231,6 +22861,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -22262,6 +22902,16 @@
             },
             "description": "Unprocessable Entity"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -22271,6 +22921,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "security": [
@@ -22286,7 +22946,7 @@
     },
     "/v1/deployments/{deploymentID}/rollback": {
       "post": {
-        "description": "Rolls back to the previous deployment version.",
+        "description": "Makes the earlier deployment you name the active one again. When the manifest is a bundle, the same transaction applies it to the project, as the bundle apply route does and with the same permissions: the deployment is active and its resources are written, or nothing changed. Resources that the newer deployment added stay, because a bundle deletes nothing. A rollback that would have to remove a pipeline step is refused as a whole. The replaced_deployment_id of a deployment names the one before it.",
         "operationId": "rollback-deployment",
         "parameters": [
           {
@@ -22313,7 +22973,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeploymentVersion"
+                  "$ref": "#/components/schemas/PromotedDeployment"
                 }
               }
             },
@@ -22338,6 +22998,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "404": {
             "content": {
@@ -22369,6 +23039,16 @@
             },
             "description": "Unprocessable Entity"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -22378,6 +23058,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
           }
         },
         "security": [

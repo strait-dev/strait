@@ -26,7 +26,8 @@ func NewImportResult(diff []DiffEntry, failures []ImportFailure) ImportResult {
 	}
 
 	result := ImportResult{Diff: diff}
-	for i, entry := range diff {
+	for i := range diff {
+		entry := &diff[i]
 		if err, isFailed := failed[i]; isFailed {
 			result.Failed++
 			msg := "unknown error"

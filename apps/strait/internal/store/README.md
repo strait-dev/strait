@@ -220,6 +220,14 @@ created by Strait v1 is refused.
 - **Claimed tables lock in key order.** Every statement that writes several rows of a claimed table locks them
   in id order too, or a claim and a writer can wait on each other. `claimedTableWriters` in
   `writer_lock_order_test.go` lists every such writer.
+- **The configuration of a project has one lock, and it comes first.** `LockProjectConfig` takes it alone for what
+  writes a project as a whole: the apply of a bundle and the promote or rollback of a deployment. Every write of a
+  job, a job group, an environment, an environment's secret or a published pipeline shares it
+  (`ShareProjectConfig`, `changeConfig` in `project_config_lock.go`), before a row and before the locks of the
+  limits, the environment tree and the pipeline graph. A new write of a field that a bundle holds shares it too
+  (`specs/bundle-apply`). A transaction that shares the lock cannot take it alone.
+  `ReadProjectConfig` reads everything a bundle can name, inactive subscriptions included, and is one state only
+  under `LockProjectConfig`.
 - **Session advisory locks live only where the session is kept alive.** `TestTRIG034_*` in `lock_guard_test.go` fails for a
   `pg_advisory_lock` outside `lock_session.go`, the relay and timer listeners, and the files it names.
 - **Sweeps are bounded.** Every background delete is a bounded statement in a short transaction of its own and
@@ -277,7 +285,7 @@ created by Strait v1 is refused.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `DB_MAX_CONNS`, `DB_MIN_CONNS` | 50, 10 | Total connections and the floor; below 16 one shared pool serves every path. |
+| `DB_MAX_CONNS`, `DB_MIN_CONNS` | 50, 10 | Total connections and the floor; below 16 one shared pool serves every path, beside 3 or 4 lock sessions when the process runs the scheduler. |
 | `DB_API_MAX_CONNS`, `DB_TRIGGER_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_TIMER_MAX_CONNS`, `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS`, `DB_LOCK_MAX_CONNS` | 0 | Pin one pool; 0 takes the share `PlanPools` gives it in the mode (`pool_split.go`). |
 | `DB_STATEMENT_TIMEOUT` | 30 s | Per statement. |
 | `DB_IDLE_IN_TRANSACTION_TIMEOUT` | 30 s | Ends a transaction left open. |

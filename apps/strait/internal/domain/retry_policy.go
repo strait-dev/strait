@@ -239,7 +239,7 @@ func (p RetryPolicy) validateWindow() error {
 		}
 		return nil
 	}
-	if p.WindowTimezone == "Local" {
+	if p.WindowTimezone == serverTimezone {
 		return errors.New("window_timezone is not a known time zone")
 	}
 	if _, err := time.LoadLocation(p.WindowTimezone); err != nil {

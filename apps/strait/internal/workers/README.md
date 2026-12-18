@@ -280,7 +280,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 ## Invariants and gotchas
 
 - **A worker's workflows are registered as the API registers them** (`workflow_register.go`): one store
-  registration, a refused workflow taken out and the rest registered again. A `WorkflowDefinition` may name
+  registration, a refused workflow taken out and the rest registered again. A new workflow whose slug is not one
+  segment of a path is refused this way (`store.ErrWorkflowSlug`). A `WorkflowDefinition` may name
   `version_gone_policy`; only a key with workflows:write changes it, and each `WorkflowRegistered` answer names
   the policy the workflow has afterwards.
 

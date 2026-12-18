@@ -96,11 +96,12 @@ func (q *Queries) CreateEnvironment(ctx context.Context, scope ProjectScope, env
 		return q.writeVariables(ctx, projectID, env.ID, variables)
 	}
 
-	if env.ParentID == "" && len(env.Variables) == 0 {
-		err = insert(ctx, q)
-	} else {
-		err = q.atomically(ctx, insert)
-	}
+	err = q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		if env.ParentID == "" && len(env.Variables) == 0 {
+			return insert(ctx, q)
+		}
+		return q.atomically(ctx, insert)
+	})
 	if err != nil {
 		return fmt.Errorf("create environment: %w", err)
 	}
@@ -257,6 +258,9 @@ func (q *Queries) CreateEnvironmentWithOrgLimit(ctx context.Context, scope Proje
 }
 
 func (q *Queries) createEnvironmentWithOrgLimitLocked(ctx context.Context, scope ProjectScope, env *domain.Environment, orgID string, maxEnvironments int) error {
+	if err := q.ShareProjectConfig(ctx, scope); err != nil {
+		return err
+	}
 	if err := q.acquirePlanLimitLock(ctx, "environment_limit:"+orgID); err != nil {
 		return err
 	}
@@ -414,7 +418,8 @@ func (q *Queries) UpdateEnvironment(ctx context.Context, scope TenantScope, env 
 
 	// A refused update can leave the row locked. Rolling it back releases the row, which a second try
 	// locks after the tree.
-	if err := q.atomically(ctx, update); err != nil {
+	err = q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error { return q.atomically(ctx, update) })
+	if err != nil {
 		return fmt.Errorf("update environment: %w", err)
 	}
 	if env.Variables != nil {
@@ -508,6 +513,12 @@ func (q *Queries) DeleteEnvironment(ctx context.Context, scope TenantScope, id s
 		return fmt.Errorf("delete environment: %w", err)
 	}
 
+	return q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		return q.deleteEnvironmentRow(ctx, projectID, environmentID, id)
+	})
+}
+
+func (q *Queries) deleteEnvironmentRow(ctx context.Context, projectID, environmentID, id string) error {
 	// Prevent deletion of standard environments.
 	query := `DELETE FROM environments WHERE id = $1 AND ` + environmentInScope() + ` AND is_standard = FALSE`
 	tag, err := q.db.Exec(ctx, query, id, projectID, environmentID)

@@ -53,10 +53,10 @@ var (
 
 // CheckCron reports whether the scheduler can fire expr read in timezone. An
 // expression that names its own zone takes no timezone beside it: the two would
-// leave a schedule that never fires.
+// leave a schedule that never fires. "Local" is the zone of the server and is refused.
 func CheckCron(expr, timezone string) error {
 	if timezone != "" {
-		if _, err := time.LoadLocation(timezone); err != nil {
+		if err := CheckTimezone(timezone); err != nil {
 			return ErrCronTimezone
 		}
 		if namesZone(expr) {

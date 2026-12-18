@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
@@ -33,6 +32,9 @@ func (q *Queries) LockJobCreate(ctx context.Context, scope ProjectScope) error {
 	if err != nil {
 		return fmt.Errorf("lock job create: %w", err)
 	}
+	if err := q.shareProjectConfig(ctx, projectID); err != nil {
+		return err
+	}
 	return lockJobCreates(ctx, q.db, projectID)
 }
 
@@ -52,7 +54,7 @@ func (q *Queries) CreateJobWithinLimit(ctx context.Context, job *domain.Job) err
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJobWithinLimit")
 	defer span.End()
 
-	create := func(q *Queries) error {
+	return q.changeConfig(ctx, job.ProjectID, func(ctx context.Context, q *Queries) error {
 		if err := lockJobCreates(ctx, q.db, job.ProjectID); err != nil {
 			return err
 		}
@@ -66,12 +68,5 @@ func (q *Queries) CreateJobWithinLimit(ctx context.Context, job *domain.Job) err
 			return &JobLimitError{Limit: limit, Used: used}
 		}
 		return q.CreateJob(ctx, job)
-	}
-	if _, held := TxFromContext(ctx); held {
-		return create(q)
-	}
-	if _, held := q.db.(pgx.Tx); held {
-		return create(q)
-	}
-	return q.withTx(ctx, create)
+	})
 }

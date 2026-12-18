@@ -68,7 +68,7 @@ func newEnvStartFixture(t *testing.T, environmentID string) *envStartFixture {
 			if _, ok := versions[id]; !ok {
 				return nil, store.ErrPipelineNotFound
 			}
-			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true, Version: 2}, nil
+			return &domain.Pipeline{ID: id, ProjectID: "proj-1", Slug: id, Enabled: true, Version: 2}, nil
 		},
 		ListStepsByPipelineVersionFunc: func(_ context.Context, id string, version int) ([]domain.PipelineStep, error) {
 			return []domain.PipelineStep{{StepRef: "run", JobID: versions[id][version]}}, nil

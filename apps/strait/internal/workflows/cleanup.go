@@ -169,9 +169,10 @@ func checkCleanupSave(caller Caller, req *SaveRequest) *ProtocolError {
 	return nil
 }
 
-// cleanupFailed is the end of a cleanup call in which a cleanup used up its tries. The others ran, each was saved,
-// and another call would find the same journal, so the cleanup run ends failed at once (specs/workflowcleanup, rule
-// 6). The run whose cleanups they were keeps its own end (WFL-Q21).
+// cleanupFailed is the end of the call of a cleanup run in which a cleanup used up its tries. The others ran, each
+// was saved, and another call would find the same journal, so the cleanup run ends failed at once
+// (specs/workflowcleanup, rule 6). The run whose cleanups they were keeps its own end (WFL-Q21). It is for a cleanup
+// run only: the function of any other run may throw the same type, which is then an error like every other (rule 9).
 func cleanupFailed(o *Outcome) (store.WorkflowCallMove, bool) {
 	if o.Error == nil || o.Error.Type != ErrTypeCleanupFailed {
 		return store.WorkflowCallMove{}, false

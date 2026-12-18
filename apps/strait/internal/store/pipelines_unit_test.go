@@ -484,7 +484,7 @@ func TestDeletePipelineTx(t *testing.T) {
 
 		require.NoError(t, New(db).DeletePipeline(context.Background(), "pipeline-1"))
 		require.Equal(t, 2, queryRows)
-		require.Equal(t, 3, execs)
+		require.Equal(t, 4, execs)
 	})
 
 	t.Run("rejects missing and active pipelines before deletes", func(t *testing.T) {

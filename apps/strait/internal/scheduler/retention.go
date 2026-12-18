@@ -22,7 +22,7 @@ const statusError = "error"
 
 // The background deletes: finished runs and inbound events past their project's
 // retention, expired
-// keys, old ready-event rows, buffered triggers long past their fire time,
+// keys, deployments no longer in use, old ready-event rows, buffered triggers long past their fire time,
 // deleted projects, revoked connections and Record entries. Each job
 // holds an advisory lock, so one scheduler does it at a time, and works in short
 // transactions: it lists what is due outside them and then takes one project at a
@@ -35,6 +35,8 @@ const (
 	retentionEngineBatch   = 5000
 	retentionAlertBatch    = 100
 	retentionEventsBatch   = 2000
+	// retentionDeploymentBatch is small, because each deployment has a manifest of up to a megabyte.
+	retentionDeploymentBatch = 200
 	// retentionPassBudget is how long one pass keeps starting transactions. The
 	// next pass takes up what is left.
 	retentionPassBudget = time.Minute
@@ -56,6 +58,8 @@ type RetentionStore interface {
 	SweepDeadLetterEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepRetainedEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	ListDeploymentRetentionProjects(ctx context.Context, system store.SystemScope) ([]string, error)
+	DeleteRetainedDeployments(ctx context.Context, scope store.ProjectScope, limit int) (int64, error)
 	ListUnannouncedProjectDeletes(ctx context.Context, system store.SystemScope, limit int) ([]domain.ProjectDelete, error)
 	AnnounceProjectDelete(ctx context.Context, system store.SystemScope, deleted domain.ProjectDelete) (bool, error)
 	DatabaseTime(ctx context.Context) (time.Time, error)
@@ -174,6 +178,7 @@ func (r *Retention) jobs() []retentionJob {
 		{name: "sweep_buffers", lockID: retentionBuffersLockID, interval: 15 * time.Minute, pass: r.sweepBuffers},
 		{name: "announce_project_deletes", lockID: retentionAlertsLockID, interval: time.Minute, pass: r.announceProjectDeletes},
 		{name: "purge_project", lockID: retentionPurgeLockID, interval: time.Hour, pass: r.purgeProjects},
+		{name: "retention_deployments", lockID: retentionDeploymentsLockID, interval: time.Hour, pass: r.deleteDeployments},
 		{name: "purge_connections", lockID: retentionConnectionsLockID, interval: time.Hour, pass: r.purgeConnections},
 	}
 }
@@ -475,6 +480,29 @@ func purgeEach(
 		}
 	}
 	return deleted, errs
+}
+
+// deleteDeployments deletes the deployments that no environment uses and no rollback goes to.
+func (r *Retention) deleteDeployments(ctx context.Context, _ time.Time) (int64, error) {
+	within := r.deadline(ctx)
+	projects, err := r.cfg.Store.ListDeploymentRetentionProjects(ctx, store.NewSystemScope("deployment_retention"))
+	if err != nil {
+		return 0, err
+	}
+	// A pass that runs out of time must not always leave out the same projects.
+	rand.Shuffle(len(projects), func(i, j int) { projects[i], projects[j] = projects[j], projects[i] })
+	deleted, errs := purgeEach(projects, within, func(projectID string) (int64, bool, error) {
+		scope, err := store.NewProjectScope(projectID)
+		if err != nil {
+			return 0, false, fmt.Errorf("deployment retention of project %s: %w", projectID, err)
+		}
+		n, err := r.cfg.Store.DeleteRetainedDeployments(ctx, scope, retentionDeploymentBatch)
+		if err != nil {
+			return 0, false, fmt.Errorf("deployment retention of project %s: %w", projectID, err)
+		}
+		return n, n < retentionDeploymentBatch, nil
+	})
+	return deleted, errors.Join(errs...)
 }
 
 func (r *Retention) purgeConnections(ctx context.Context, now time.Time) (int64, error) {

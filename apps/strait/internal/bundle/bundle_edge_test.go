@@ -87,7 +87,7 @@ func TestExportBundle_StandardEnvsPreserved(t *testing.T) {
 
 // Diff edge cases.
 
-func TestComputeDiff_MixedCreateAndUpdate_BUN040(t *testing.T) {
+func TestDiff_MixedCreateAndUpdate_BUN040(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -97,7 +97,7 @@ func TestComputeDiff_MixedCreateAndUpdate_BUN040(t *testing.T) {
 			},
 		},
 	}
-	diff := ComputeDiff(b, map[string]bool{"existing": true}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{Jobs: []JobSpec{{Slug: "existing", Name: "Old"}}})
 
 	require.Len(t, diff, 2)
 	assert.Equal(t, DiffUpdate, diff[0].Action)
@@ -106,14 +106,14 @@ func TestComputeDiff_MixedCreateAndUpdate_BUN040(t *testing.T) {
 	assert.Equal(t, "new-one", diff[1].Slug)
 }
 
-func TestComputeDiff_EmptyBundle(t *testing.T) {
+func TestDiff_EmptyBundle(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{}
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 	assert.Empty(t, diff)
 }
 
-func TestComputeDiff_WebhooksAlwaysCreate(t *testing.T) {
+func TestDiff_NewWebhooksCreate(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -123,7 +123,7 @@ func TestComputeDiff_WebhooksAlwaysCreate(t *testing.T) {
 			},
 		},
 	}
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 
 	for _, d := range diff {
 		assert.Equal(t, DiffCreate, d.Action)
@@ -142,7 +142,7 @@ func TestMarshalYAML_LargeBundle(t *testing.T) {
 		b.Resources.Jobs = append(b.Resources.Jobs, JobSpec{
 			Slug:    strings.Repeat("a", 10) + string(rune('0'+i%10)),
 			Name:    "Job",
-			Enabled: true,
+			Enabled: new(true),
 		})
 	}
 

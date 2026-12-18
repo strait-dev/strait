@@ -25,9 +25,19 @@ const (
 	EditedNotificationChannel EditedRow = "notification channel"
 )
 
+// lockRowForEdit is the statement that locks each kind of row.
+var lockRowForEdit = map[EditedRow]string{
+	EditedJob:                 `SELECT TRUE FROM jobs WHERE id = $1 AND project_id = $2 FOR UPDATE`,
+	EditedPipeline:            `SELECT TRUE FROM pipelines WHERE id = $1 AND project_id = $2 FOR UPDATE`,
+	EditedEnvironment:         `SELECT TRUE FROM environments WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE`,
+	EditedJobGroup:            `SELECT TRUE FROM job_groups WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE`,
+	EditedNotificationChannel: `SELECT TRUE FROM notification_channels WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE`,
+}
+
 // LockForEdit locks one row of the project until the transaction ends, so what the caller reads next is
 // what it writes over. An edit of a pipeline or an environment may take a lock of the whole project, always
-// before the row, so that lock is taken first here as well. A row that is not there locks nothing.
+// before the row, so that lock is taken first here as well, and the shared lock of the project's configuration
+// before both (specs/bundle-apply). A row that is not there locks nothing.
 func (q *Queries) LockForEdit(ctx context.Context, scope ProjectScope, row EditedRow, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockForEdit")
 	defer span.End()
@@ -36,22 +46,19 @@ func (q *Queries) LockForEdit(ctx context.Context, scope ProjectScope, row Edite
 	if err != nil {
 		return fmt.Errorf("lock %s for edit: %w", row, err)
 	}
-	var query string
-	switch row {
-	case EditedJob:
-		query = `SELECT TRUE FROM jobs WHERE id = $1 AND project_id = $2 FOR UPDATE`
-	case EditedPipeline:
-		err = q.lockPipelineGraph(ctx, projectID)
-		query = `SELECT TRUE FROM pipelines WHERE id = $1 AND project_id = $2 FOR UPDATE`
-	case EditedEnvironment:
-		err = q.lockEnvironmentTree(ctx, projectID)
-		query = `SELECT TRUE FROM environments WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE`
-	case EditedJobGroup:
-		query = `SELECT TRUE FROM job_groups WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE`
-	case EditedNotificationChannel:
-		query = `SELECT TRUE FROM notification_channels WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE`
-	default:
+	query, ok := lockRowForEdit[row]
+	if !ok {
 		return fmt.Errorf("lock for edit: unknown row %q", row)
+	}
+	// An edit of a channel shares nothing with the apply of a bundle, which holds none.
+	if row != EditedNotificationChannel {
+		err = q.shareProjectConfig(ctx, projectID)
+	}
+	if err == nil && row == EditedPipeline {
+		err = q.lockPipelineGraph(ctx, projectID)
+	}
+	if err == nil && row == EditedEnvironment {
+		err = q.lockEnvironmentTree(ctx, projectID)
 	}
 	if err != nil {
 		return fmt.Errorf("lock %s for edit: %w", row, err)

@@ -58,9 +58,6 @@ func (e *Executor) takeResult(ctx context.Context, run *domain.JobRun, job *doma
 	if ref == nil {
 		return nil
 	}
-	if run.PipelineStepRunID != "" {
-		return fmt.Errorf("%w: %w", dispatch.ErrBadReference, domain.ErrStepResultRef)
-	}
 	owner := store.RunValueOwner(run.ProjectID, run.ID)
 	err := e.retryRunWrite(ctx, run, func(ctx context.Context) error {
 		if len(job.ResultSchema) > 0 {
@@ -88,12 +85,11 @@ func (e *Executor) takeResult(ctx context.Context, run *domain.JobRun, job *doma
 const storeResultTimeout = 10 * time.Second
 
 // storeResult moves a result that is too large for the row of its run to object storage and notes the
-// reference on run, as takeResult does. It reports false while the row has to hold it: it is small, or
-// the run is a step of a pipeline, which reads results from the row. A result that cannot be stored
-// stays in the row too, as on a server without object storage, for a run never fails or repeats
+// reference on run, as takeResult does. It reports false while the row has to hold it, because it is
+// small or cannot be stored, as on a server without object storage: a run never fails or repeats
 // because of where its result is kept.
 func (e *Executor) storeResult(ctx context.Context, run *domain.JobRun, output json.RawMessage) bool {
-	if len(output) <= domain.InlineValueLimit || run.PipelineStepRunID != "" || run.Status.IsTerminal() {
+	if len(output) <= domain.InlineValueLimit || run.Status.IsTerminal() {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeResultTimeout)

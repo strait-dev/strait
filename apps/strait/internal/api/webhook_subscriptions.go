@@ -55,12 +55,34 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, req.ProjectID, "create_webhook_subscription.project_match", "handleCreateWebhookSubscription", "project", req.ProjectID)
-	if err := checkWebhookEventTypes(req.EventTypes); err != nil {
+	sub, plaintextSecret, err := s.newWebhookSubscription(ctx, req)
+	if err != nil {
 		return nil, err
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, subscriptionDetails(sub))
+	return &CreateWebhookSubscriptionOutput{Body: &CreateWebhookSubscriptionResponse{
+		Subscription:  redactedWebhookSubscription(sub),
+		SigningSecret: plaintextSecret,
+	}}, nil
+}
+
+func subscriptionDetails(sub *domain.WebhookSubscription) map[string]any {
+	return map[string]any{
+		fieldURLHost:  urlHost(sub.WebhookURL),
+		"event_types": sub.EventTypes,
+		"active":      sub.Active,
+	}
+}
+
+// newWebhookSubscription validates and stores one subscription with a signing secret of its own. The
+// plaintext secret is returned for the one answer that shows it.
+func (s *Server) newWebhookSubscription(ctx context.Context, req CreateWebhookSubscriptionRequest) (sub *domain.WebhookSubscription, plaintextSecret string, err error) {
+	if err := checkWebhookEventTypes(req.EventTypes); err != nil {
+		return nil, "", err
 	}
 	requireTLS := s.config != nil && s.config.WebhookRequireTLS
 	if err := s.validateURLWithTLS(ctx, req.WebhookURL, requireTLS); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, "", huma.Error400BadRequest(err.Error())
 	}
 	active := true
 	if req.Active != nil {
@@ -72,9 +94,9 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 	// already produced server-side secrets, so create now matches that path.
 	plaintextSecret, storedSecret, err := s.newWebhookSecret("failed to generate signing secret")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	sub := &domain.WebhookSubscription{
+	sub = &domain.WebhookSubscription{
 		ProjectID:  req.ProjectID,
 		WebhookURL: req.WebhookURL,
 		EventTypes: req.EventTypes,
@@ -82,27 +104,26 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 		Active:     active,
 	}
 	if err := s.createWebhookSubscription(ctx, sub); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, map[string]any{
-		fieldURLHost:  urlHost(req.WebhookURL),
-		"event_types": req.EventTypes,
-		"active":      active,
-	})
-	return &CreateWebhookSubscriptionOutput{Body: &CreateWebhookSubscriptionResponse{
-		Subscription:  redactedWebhookSubscription(sub),
-		SigningSecret: plaintextSecret,
-	}}, nil
+	return sub, plaintextSecret, nil
 }
 
 func (s *Server) createWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {
-	if err := s.webhookSubscriptionStore().CreateWebhookSubscription(ctx, sub); err != nil {
-		if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
-			return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
-		}
-		return internalError("failed to create webhook subscription", err)
+	err := s.changeProjectConfig(ctx, sub.ProjectID, func(ctx context.Context) error {
+		return s.webhookSubscriptionStore().CreateWebhookSubscription(ctx, sub)
+	})
+	if err != nil {
+		return webhookSubscriptionWriteError(err, "failed to create webhook subscription")
 	}
 	return nil
+}
+
+func webhookSubscriptionWriteError(err error, failed string) error {
+	if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
+		return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
+	}
+	return internalError(failed, err)
 }
 
 type ListWebhookSubscriptionsInput struct{}
@@ -145,7 +166,9 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 	if err != nil {
 		return nil, err
 	}
-	err = s.webhookSubscriptionStore().DeleteWebhookSubscription(ctx, scope, input.ID)
+	err = s.changeProjectConfig(ctx, sub.ProjectID, func(ctx context.Context) error {
+		return s.webhookSubscriptionStore().DeleteWebhookSubscription(ctx, scope, input.ID)
+	})
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")

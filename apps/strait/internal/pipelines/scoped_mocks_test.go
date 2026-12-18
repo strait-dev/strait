@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/samber/lo"
+
 	"strait/internal/domain"
 	"strait/internal/store"
 )
@@ -39,7 +41,7 @@ func (m *mockEngineStore) CountRunningPipelineRunsScoped(ctx context.Context, _ 
 	return m.CountRunningPipelineRuns(ctx, pipelineID)
 }
 
-func (m *mockEngineStore) GetStepOutputsScoped(ctx context.Context, _ store.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
+func (m *mockEngineStore) GetStepOutputsScoped(ctx context.Context, _ store.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]store.StepOutput, error) {
 	return m.GetStepOutputs(ctx, pipelineRunID, stepRefs)
 }
 
@@ -99,7 +101,7 @@ func (m *mockCallbackStore) ListFailedStepRunRefsScoped(ctx context.Context, _ s
 	return m.ListFailedStepRunRefs(ctx, pipelineRunID)
 }
 
-func (m *mockCallbackStore) GetStepOutputsScoped(ctx context.Context, _ store.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
+func (m *mockCallbackStore) GetStepOutputsScoped(ctx context.Context, _ store.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]store.StepOutput, error) {
 	return m.GetStepOutputs(ctx, pipelineRunID, stepRefs)
 }
 
@@ -130,4 +132,9 @@ func (m *mockCallbackStore) GetPipelineStepCompletionSummaryScoped(ctx context.C
 // defaultTestRun is the run a mock store answers with for a test that does not care which run it is.
 func defaultTestRun(_ context.Context, id string) (*domain.PipelineRun, error) {
 	return &domain.PipelineRun{ID: id, ProjectID: "proj-1", PipelineID: "wf-1", PipelineVersion: 1, Status: domain.WfStatusRunning}, nil
+}
+
+// inlineOutputs are the outputs of steps as the store returns the ones it holds in their rows.
+func inlineOutputs(outputs map[string]json.RawMessage) map[string]store.StepOutput {
+	return lo.MapValues(outputs, func(output json.RawMessage, _ string) store.StepOutput { return store.StepOutput{Inline: output} })
 }

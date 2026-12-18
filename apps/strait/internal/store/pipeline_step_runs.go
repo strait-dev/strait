@@ -34,9 +34,9 @@ func (q *Queries) CreatePipelineStepRun(ctx context.Context, sr *domain.Pipeline
 	query := `
 		INSERT INTO pipeline_step_runs (
 			id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-			deps_completed, deps_required, output, error, started_at, finished_at, attempt, advanced
+			deps_completed, deps_required, output, error, started_at, finished_at, attempt, advanced, output_ref
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb)
 		RETURNING created_at`
 
 	err := q.db.QueryRow(
@@ -56,6 +56,7 @@ func (q *Queries) CreatePipelineStepRun(ctx context.Context, sr *domain.Pipeline
 		sr.FinishedAt,
 		sr.Attempt,
 		sr.Counted,
+		valueRefText(sr.OutputRef),
 	).Scan(&sr.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create pipeline step run: %w", err)
@@ -88,7 +89,7 @@ func (q *Queries) getPipelineStepRun(ctx context.Context, id, projectID string) 
 	args := sqlArgs{id}
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE id = $1`
 	if projectID != "" {
@@ -133,7 +134,7 @@ func (q *Queries) listPipelineStepRunsByIDs(ctx context.Context, ids []string, p
 	}
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE id = ANY($1)`
 	args := sqlArgs{ids}
@@ -166,7 +167,7 @@ func (q *Queries) GetStepRunByJobRunID(ctx context.Context, jobRunID string) (*d
 
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE job_run_id = $1`
 
@@ -208,7 +209,7 @@ func (q *Queries) ListStepRunsByPipelineRunScoped(ctx context.Context, scope Ten
 func (q *Queries) listStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int, cursor *domain.PageCursor, projectID, environmentID string) ([]domain.PipelineStepRun, error) {
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1`
 
@@ -323,7 +324,7 @@ func (q *Queries) listStepRunsWhere(ctx context.Context, op, condition, pipeline
 	args := sqlArgs{pipelineRunID}
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1
 		  AND ` + condition
@@ -605,7 +606,16 @@ func (q *Queries) IncrementStepRunAttempt(ctx context.Context, id string, newAtt
 	return nil
 }
 
-func (q *Queries) GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
+// StepOutput is what a step that ended gave: the output itself, or the reference to it when it is kept in
+// object storage. The step run is the owner that may read the value of a reference.
+type StepOutput struct {
+	StepRunID string
+	Inline    json.RawMessage
+	Ref       *domain.ValueRef
+}
+
+// GetStepOutputs returns the outputs of the named steps by step ref. A step without one is left out.
+func (q *Queries) GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]StepOutput, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepOutputs")
 	defer span.End()
 
@@ -613,7 +623,7 @@ func (q *Queries) GetStepOutputs(ctx context.Context, pipelineRunID string, step
 }
 
 // GetStepOutputsScoped is GetStepOutputs for a pipeline run of the project.
-func (q *Queries) GetStepOutputsScoped(ctx context.Context, scope ProjectScope, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
+func (q *Queries) GetStepOutputsScoped(ctx context.Context, scope ProjectScope, pipelineRunID string, stepRefs []string) (map[string]StepOutput, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetStepOutputsScoped")
 	defer span.End()
 
@@ -626,10 +636,10 @@ func (q *Queries) GetStepOutputsScoped(ctx context.Context, scope ProjectScope, 
 
 // getStepOutputs reads the outputs of the named steps. A projectID holds the pipeline run to that
 // project.
-func (q *Queries) getStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string, projectID string) (map[string]json.RawMessage, error) {
+func (q *Queries) getStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string, projectID string) (map[string]StepOutput, error) {
 	args := sqlArgs{pipelineRunID, stepRefs}
 	query := `
-		SELECT step_ref, output
+		SELECT step_ref, id, output, output_ref
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1 AND step_ref = ANY($2)`
 	if projectID != "" {
@@ -642,15 +652,15 @@ func (q *Queries) getStepOutputs(ctx context.Context, pipelineRunID string, step
 	}
 	defer rows.Close()
 
-	outputs := make(map[string]json.RawMessage, len(stepRefs))
+	outputs := make(map[string]StepOutput, len(stepRefs))
 	for rows.Next() {
 		var stepRef string
-		var output []byte
-		if scanErr := rows.Scan(&stepRef, &output); scanErr != nil {
+		var output StepOutput
+		if scanErr := rows.Scan(&stepRef, &output.StepRunID, (*[]byte)(&output.Inline), &output.Ref); scanErr != nil {
 			return nil, fmt.Errorf("get step outputs scan: %w", scanErr)
 		}
-		if output != nil {
-			outputs[stepRef] = json.RawMessage(output)
+		if output.Inline != nil || output.Ref != nil {
+			outputs[stepRef] = output
 		}
 	}
 
@@ -957,6 +967,7 @@ func pipelineStepRunScan() (dest []any, finish func() *domain.PipelineStepRun) {
 		&sr.DepsCompleted,
 		&sr.DepsRequired,
 		&output,
+		&sr.OutputRef,
 		&stepRunError,
 		&startedAt,
 		&finishedAt,
@@ -986,7 +997,7 @@ func (q *Queries) GetStepRunByPipelineRunAndRef(ctx context.Context, pipelineRun
 
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1 AND step_ref = $2`
 
@@ -1012,7 +1023,7 @@ func (q *Queries) GetStepRunByPipelineRunAndRefScoped(ctx context.Context, scope
 	}
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1 AND step_ref = $2 AND ` + stepRunOfProject("$1", "$3")
 

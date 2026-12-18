@@ -39,7 +39,7 @@ func TestBUN005_PipelineStepsKeepTheirFields(t *testing.T) {
 
 	assert.Equal(t, "test-job", got[1].JobSlug)
 	assert.Equal(t, []string{"build"}, got[1].DependsOn)
-	assert.JSONEq(t, `{"if":"ok"}`, got[1].Condition)
+	assert.JSONEq(t, `{"if":"ok"}`, string(got[1].Condition))
 	assert.Equal(t, "continue", got[1].OnFailure)
 
 	assert.Equal(t, "ship-job", got[2].JobSlug)
@@ -110,9 +110,11 @@ func TestBUN011_BundleCarriesEnvironmentsAndSubscriptions(t *testing.T) {
 
 	require.Len(t, b.Resources.Environments, 1)
 	assert.Equal(t, "production", b.Resources.Environments[0].Slug)
-	require.Len(t, b.Resources.WebhookSubscriptions, 1, "an inactive subscription is not exported")
+	require.Len(t, b.Resources.WebhookSubscriptions, 2)
 	assert.Equal(t, "https://hooks.example.com/a", b.Resources.WebhookSubscriptions[0].URL)
 	assert.Equal(t, []string{"run.completed", "run.failed"}, b.Resources.WebhookSubscriptions[0].Events)
+	assert.True(t, b.Resources.WebhookSubscriptions[0].IsActive())
+	assert.False(t, b.Resources.WebhookSubscriptions[1].IsActive(), "an inactive subscription stays inactive")
 
 	data, err := MarshalYAML(b)
 	require.NoError(t, err)
@@ -157,8 +159,14 @@ func TestBUN015_WebhookURLRedaction(t *testing.T) {
 	}{
 		{"BUN-015 a plain URL is kept", "https://hooks.example.com/notify", "https://hooks.example.com/notify"},
 		{"BUN-015 an empty URL stays empty", "", ""},
-		{"BUN-015 query values are replaced and keys and order kept", "https://hooks.example.com/n?token=abc123&team=ops&flag", "https://hooks.example.com/n?token=%3CREDACTED%3E&team=%3CREDACTED%3E&flag"},
-		{"BUN-015 a password in the URL is replaced", "https://svc:hunter2@hooks.example.com/n", "https://svc:%3CREDACTED%3E@hooks.example.com/n"},
+		{"BUN-015 query values are replaced and keys and order kept", "https://hooks.example.com/n?token=abc123&team=ops&flag", "https://hooks.example.com/n?token=%3CREDACTED%3E&team=%3CREDACTED%3E&%3CREDACTED%3E"},
+		{"BUN-015 a user and a password in the URL are replaced", "https://abc123:hunter2@hooks.example.com/n", "https://%3CREDACTED%3E:%3CREDACTED%3E@hooks.example.com/n"},
+		{"BUN-015 a user without a password is replaced", "https://abc123@hooks.example.com/n", "https://%3CREDACTED%3E@hooks.example.com/n"},
+		{"BUN-015 a query part without a key is replaced", "https://hooks.example.com/n?abc123", "https://hooks.example.com/n?%3CREDACTED%3E"},
+		{"BUN-015 the token of a Slack webhook is replaced", "https://hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/abc123XYZxyz", "https://hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/%3CREDACTED%3E"},
+		{"BUN-015 a token in the path is replaced", "https://hooks.example.com/ghp_abc123abc123abc123abc123/run", "https://hooks.example.com/%3CREDACTED%3E/run"},
+		{"BUN-015 an escaped token in the path is replaced", "https://hooks.example.com/ghp%5Fabc123abc123abc123abc123/a%2Fb", "https://hooks.example.com/%3CREDACTED%3E/a%2Fb"},
+		{"BUN-015 a redacted URL stays as it is", "https://%3CREDACTED%3E@hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/%3CREDACTED%3E?%3CREDACTED%3E", "https://%3CREDACTED%3E@hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/%3CREDACTED%3E?%3CREDACTED%3E"},
 		{"BUN-015 a fragment is dropped", "https://hooks.example.com/n#secret", "https://hooks.example.com/n"},
 		{"BUN-015 a URL that does not parse is replaced whole", "://not a url?token=abc", RedactedPlaceholder},
 		{"BUN-015 a relative reference is replaced whole", "/hook?token=abc", RedactedPlaceholder},
@@ -186,49 +194,117 @@ func TestBUN015_WebhookURLRedaction(t *testing.T) {
 	})
 }
 
-func TestBUN044_SubscriptionsMatchByURLAndEventTypes(t *testing.T) {
+func TestBUN044_SubscriptionsMatchByURL(t *testing.T) {
 	t.Parallel()
 
-	bundle := &Bundle{Resources: Resources{WebhookSubscriptions: []WebhookSubscriptionSpec{
-		{URL: "https://h.example.com/a?token=%3CREDACTED%3E", Events: []string{"run.failed", "run.completed"}},
-		{URL: "https://h.example.com/a?token=%3CREDACTED%3E", Events: []string{"run.failed"}},
-		{URL: "https://h.example.com/new", Events: []string{"run.failed"}},
-	}}}
-	existing := []ExistingSubscription{
-		{URL: "https://h.example.com/a?token=live-secret-value", Events: []string{"run.completed", "run.failed"}},
+	bundleOf := func(specs ...WebhookSubscriptionSpec) *Bundle {
+		return &Bundle{Resources: Resources{WebhookSubscriptions: specs}}
 	}
 
-	diff := ComputeDiffWithSubscriptions(bundle, nil, nil, nil, existing)
-	require.Len(t, diff, 3)
-
-	assert.Equal(t, DiffUpdate, diff[0].Action, "same URL and same event set in another order is the same subscription")
-	assert.Equal(t, DiffCreate, diff[1].Action, "same URL with different event types is a different subscription")
-	assert.Equal(t, DiffCreate, diff[2].Action)
-	for _, d := range diff {
-		assert.NotContains(t, d.Slug, "live-secret-value", "the diff never prints a stored query value")
-	}
+	t.Run("BUN-044 the event types are content", func(t *testing.T) {
+		t.Parallel()
+		current := &Resources{WebhookSubscriptions: []WebhookSubscriptionSpec{
+			{URL: "https://h.example.com/a", Events: []string{"run.completed", "run.failed"}},
+			{URL: "https://h.example.com/b", Events: []string{"run.failed"}},
+		}}
+		diff := mustDiff(t, bundleOf(
+			WebhookSubscriptionSpec{URL: "https://h.example.com/a", Events: []string{"run.failed", "run.completed"}},
+			WebhookSubscriptionSpec{URL: "https://h.example.com/b", Events: []string{"run.completed"}},
+			WebhookSubscriptionSpec{URL: "https://h.example.com/new", Events: []string{"run.failed"}},
+		), current)
+		require.Len(t, diff, 3)
+		assert.Equal(t, DiffSkip, diff[0].Action, "the order of the event types has no meaning")
+		assert.Equal(t, DiffUpdate, diff[1].Action)
+		assert.Equal(t, []string{"events"}, diff[1].Fields)
+		assert.Equal(t, DiffCreate, diff[2].Action)
+	})
 
 	t.Run("BUN-044 applying the same bundle twice does not create a duplicate", func(t *testing.T) {
 		t.Parallel()
 		spec := WebhookSubscriptionSpec{URL: "https://h.example.com/once", Events: []string{"run.failed"}}
-		b := &Bundle{Resources: Resources{WebhookSubscriptions: []WebhookSubscriptionSpec{spec}}}
-
-		var stored []ExistingSubscription
+		var stored Resources
 		for range 2 {
-			for _, d := range ComputeDiffWithSubscriptions(b, nil, nil, nil, stored) {
+			for _, d := range mustDiff(t, bundleOf(spec), &stored) {
 				if d.Action == DiffCreate {
-					stored = append(stored, ExistingSubscription(spec))
+					stored.WebhookSubscriptions = append(stored.WebhookSubscriptions, spec)
 				}
 			}
 		}
-		assert.Len(t, stored, 1)
+		assert.Len(t, stored.WebhookSubscriptions, 1)
 	})
 
-	t.Run("BUN-044 without known subscriptions every one is a create", func(t *testing.T) {
+	twoTokens := &Resources{WebhookSubscriptions: []WebhookSubscriptionSpec{
+		{URL: "https://h.example.com/a?token=first-secret", Events: []string{"run.completed"}},
+		{URL: "https://h.example.com/a?token=second-secret", Events: []string{"run.failed"}},
+	}}
+
+	t.Run("BUN-044 URLs that differ only in a token are two subscriptions", func(t *testing.T) {
 		t.Parallel()
-		for _, d := range ComputeDiff(bundle, nil, nil, nil) {
-			assert.Equal(t, DiffCreate, d.Action)
+		diff := mustDiff(t, bundleOf(
+			WebhookSubscriptionSpec{URL: "https://h.example.com/a?token=second-secret", Events: []string{"run.failed"}},
+			WebhookSubscriptionSpec{URL: "https://h.example.com/a?token=third-secret", Events: []string{"run.failed"}},
+		), twoTokens)
+		require.Len(t, diff, 2)
+		assert.Equal(t, DiffSkip, diff[0].Action)
+		assert.Equal(t, "https://h.example.com/a?token=second-secret", diff[0].CurrentURL.RevealString())
+		assert.Equal(t, DiffCreate, diff[1].Action)
+		encoded, err := json.Marshal(diff)
+		require.NoError(t, err)
+		for _, text := range []string{string(encoded), fmt.Sprintf("%v %+v %#v", diff, diff, diff)} {
+			assert.NotContains(t, text, "-secret", "a diff never shows a token")
 		}
+	})
+
+	for name, tc := range map[string]struct {
+		urls    []string
+		current *Resources
+		message string
+	}{
+		"BUN-044 a redacted URL that fits two subscriptions": {
+			[]string{"https://h.example.com/a?token=%3CREDACTED%3E"}, twoTokens, "fits more than one",
+		},
+		"BUN-044 a redacted URL that fits none": {
+			[]string{"https://h.example.com/b?token=<REDACTED>"}, twoTokens, "fits no subscription",
+		},
+		"BUN-044 a URL redacted whole": {
+			[]string{RedactedPlaceholder}, twoTokens, "fits no subscription",
+		},
+		"BUN-044 a full and a redacted URL for one subscription": {
+			[]string{"https://h.example.com/a?token=x", "https://h.example.com/a?token=%3CREDACTED%3E"},
+			&Resources{WebhookSubscriptions: []WebhookSubscriptionSpec{{URL: "https://h.example.com/a?token=x"}}},
+			"fits the same subscription",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var b Bundle
+			for _, url := range tc.urls {
+				b.Resources.WebhookSubscriptions = append(b.Resources.WebhookSubscriptions, WebhookSubscriptionSpec{URL: url})
+			}
+			_, err := Diff(&b, tc.current)
+			invalid := requireInvalid(t, err)
+			require.Len(t, invalid.Problems, 1)
+			assert.Equal(t, fmt.Sprintf("resources.webhook_subscriptions[%d].url", len(tc.urls)-1), invalid.Problems[0].Path)
+			assert.Contains(t, invalid.Problems[0].Message, tc.message)
+		})
+	}
+
+	t.Run("BUN-044 an exported URL finds the one it came from", func(t *testing.T) {
+		t.Parallel()
+		for _, stored := range []string{
+			"https://h.example.com/a?token=live-secret&team=ops", "https://u:pass-secret@h.example.com/a", "https://h.example.com/a#frag",
+		} {
+			current := &Resources{WebhookSubscriptions: []WebhookSubscriptionSpec{{URL: stored}}}
+			diff := mustDiff(t, bundleOf(WebhookSubscriptionSpec{URL: RedactWebhookURL(stored)}), current)
+			assert.Equal(t, DiffSkip, diff[0].Action, stored)
+		}
+	})
+
+	t.Run("BUN-044 only the redacted part of a URL matches anything", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, matchesURL("https://h/a?team=ops&token=%3CREDACTED%3E", "https://h/a?team=ops&token=x"))
+		assert.False(t, matchesURL("https://h/a?team=ops&token=%3CREDACTED%3E", "https://h/a?team=dev&token=x"))
+		assert.False(t, matchesURL("https://u:one@h/a?token=%3CREDACTED%3E", "https://u:two@h/a?token=x"))
 	})
 }
 
@@ -294,7 +370,7 @@ func TestBUN047_ResultCountsAddUp(t *testing.T) {
 			Pipelines:            []PipelineSpec{{Slug: "w1"}},
 			WebhookSubscriptions: []WebhookSubscriptionSpec{{URL: "https://h/1"}},
 		}}
-		res := NewImportResult(ComputeDiff(b, map[string]bool{"j2": true}, nil, nil), nil)
+		res := NewImportResult(mustDiff(t, b, &Resources{Jobs: []JobSpec{{Slug: "j2"}}}), nil)
 		assert.Equal(t, 6, res.Total())
 		assert.Contains(t, fmt.Sprint(res.Diff), "j2")
 	})

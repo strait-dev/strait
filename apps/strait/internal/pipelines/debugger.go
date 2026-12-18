@@ -28,20 +28,22 @@ type DebugView struct {
 
 // DebugStep represents a single step in the debug timeline.
 type DebugStep struct {
-	StepRef    string          `json:"step_ref"`
-	StepRunID  string          `json:"step_run_id"`
-	StepType   string          `json:"step_type"`
-	Status     string          `json:"status"`
-	JobRunID   string          `json:"job_run_id,omitempty"`
-	Input      json.RawMessage `json:"input,omitempty"`
-	Output     json.RawMessage `json:"output,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	StartedAt  *time.Time      `json:"started_at,omitempty"`
-	FinishedAt *time.Time      `json:"finished_at,omitempty"`
-	Duration   int64           `json:"duration_ms"`
-	Cost       int64           `json:"cost_microusd,omitempty"`
-	Attempt    int             `json:"attempt"`
-	DependsOn  []string        `json:"depends_on,omitempty"`
+	StepRef   string          `json:"step_ref"`
+	StepRunID string          `json:"step_run_id"`
+	StepType  string          `json:"step_type"`
+	Status    string          `json:"status"`
+	JobRunID  string          `json:"job_run_id,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
+	Output    json.RawMessage `json:"output,omitempty"`
+	// OutputRef is set in place of Output when the output is in object storage.
+	OutputRef  *domain.ValueRef `json:"output_ref,omitempty"`
+	Error      string           `json:"error,omitempty"`
+	StartedAt  *time.Time       `json:"started_at,omitempty"`
+	FinishedAt *time.Time       `json:"finished_at,omitempty"`
+	Duration   int64            `json:"duration_ms"`
+	Cost       int64            `json:"cost_microusd,omitempty"`
+	Attempt    int              `json:"attempt"`
+	DependsOn  []string         `json:"depends_on,omitempty"`
 	// Decisions say why the engine started, held back or skipped the step, oldest first.
 	Decisions []DebugDecision `json:"decisions,omitempty"`
 }
@@ -158,6 +160,7 @@ func newDebugStep(sr *domain.PipelineStepRun, step *domain.PipelineStep) DebugSt
 		Status:     string(sr.Status),
 		JobRunID:   sr.JobRunID,
 		Output:     sr.Output,
+		OutputRef:  sr.OutputRef,
 		Error:      sr.Error,
 		StartedAt:  sr.StartedAt,
 		FinishedAt: sr.FinishedAt,
@@ -183,11 +186,15 @@ func appendDataFlow(view *DebugView, stepRuns []domain.PipelineStepRun, stepMap 
 	var outputSizeByRef map[string]int
 	for i := range stepRuns {
 		sr := &stepRuns[i]
-		if len(sr.Output) > 0 {
+		size := len(sr.Output)
+		if sr.OutputRef != nil {
+			size = int(sr.OutputRef.Size)
+		}
+		if size > 0 {
 			if outputSizeByRef == nil {
 				outputSizeByRef = make(map[string]int, len(stepRuns))
 			}
-			outputSizeByRef[sr.StepRef] = len(sr.Output)
+			outputSizeByRef[sr.StepRef] = size
 		}
 	}
 

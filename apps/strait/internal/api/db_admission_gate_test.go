@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -82,21 +83,23 @@ func TestDBAdmissionGate(t *testing.T) {
 	t.Run("REST-115 a request that waits longer than the bound is shed as occupancy", func(t *testing.T) {
 		t.Parallel()
 
-		g := newTestGate(10, 0.5, 0.5, 40*time.Millisecond)
-		for range 5 {
-			mustAcquire(t, g, dbAdmissionWrite)
-		}
+		// On the fake clock of a bubble, so a slow machine does not count as a long wait.
+		synctest.Test(t, func(t *testing.T) {
+			const bound = 40 * time.Millisecond
+			g := newTestGate(10, 0.5, 0.5, bound)
+			for range 5 {
+				mustAcquire(t, g, dbAdmissionWrite)
+			}
 
-		start := time.Now()
-		ticket, verdict := g.acquire(context.Background(), dbAdmissionWrite)
-		elapsed := time.Since(start)
+			start := time.Now()
+			ticket, verdict := g.acquire(context.Background(), dbAdmissionWrite)
 
-		assert.Nil(t, ticket)
-		assert.False(t, verdict.Admitted)
-		assert.Equal(t, dbBackpressureReasonOccupancy, verdict.Reason)
-		assert.GreaterOrEqual(t, elapsed, 35*time.Millisecond, "the request waited out the bound before it was shed")
-		assert.Less(t, elapsed, 400*time.Millisecond)
-		assert.Zero(t, queued(g, dbAdmissionWrite), "a shed request leaves the queue")
+			assert.Nil(t, ticket)
+			assert.False(t, verdict.Admitted)
+			assert.Equal(t, dbBackpressureReasonOccupancy, verdict.Reason)
+			assert.Equal(t, bound, time.Since(start), "the request waited out the bound before it was shed, and no longer")
+			assert.Zero(t, queued(g, dbAdmissionWrite), "a shed request leaves the queue")
+		})
 	})
 
 	t.Run("REST-115 a zero wait sheds a full pool at once", func(t *testing.T) {
@@ -107,12 +110,11 @@ func TestDBAdmissionGate(t *testing.T) {
 			mustAcquire(t, g, dbAdmissionWrite)
 		}
 
-		start := time.Now()
 		_, verdict := g.acquire(context.Background(), dbAdmissionWrite)
 
 		assert.False(t, verdict.Admitted)
 		assert.Equal(t, dbBackpressureReasonOccupancy, verdict.Reason)
-		assert.Less(t, time.Since(start), 20*time.Millisecond)
+		assert.Zero(t, verdict.Waited, "it never stood in line")
 	})
 
 	t.Run("REST-115 reads and writes are limited apart", func(t *testing.T) {

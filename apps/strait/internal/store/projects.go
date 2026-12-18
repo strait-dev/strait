@@ -339,6 +339,9 @@ func (q *Queries) DeleteProject(ctx context.Context, scope ProjectScope) error {
 }
 
 func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
+	if err := q.shareProjectConfig(ctx, id); err != nil {
+		return err
+	}
 	var locked bool
 	err := q.db.QueryRow(ctx,
 		`SELECT TRUE FROM projects WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, id,

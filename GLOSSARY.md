@@ -55,6 +55,12 @@ A separate copy of a project's setup, such as development, staging, or productio
 _Avoid_: Stage, deployment
 _In code today_: `domain.Environment`, table `environments`.
 
+**Bundle**:
+One document with the configuration of a project: environments, job groups, jobs, pipelines and webhook
+subscriptions. It is checked against a project, and then applied all or nothing.
+_Avoid_: Manifest, template, config file, debug bundle (that is the record of one run)
+_In code today_: `bundle.Bundle` (`internal/bundle`), routes `/v1/bundles/check` and `/v1/bundles/apply`.
+
 ## Work
 
 **Worker**:
@@ -231,7 +237,8 @@ _Avoid_: Finalizer, undo (undo belongs to pipelines)
 **Cleanup run**:
 The linked run that runs the cleanup steps of a workflow run that ended.
 _Avoid_: Undo run, finalizer
-_In code today_: table `workflow_cleanups`, created by the database trigger `workflow_run_cleanup`.
+_In code today_: table `workflow_cleanups`, created by the database trigger `workflow_run_cleanup`. One that leaves a
+cleanup undone writes the event `cleanup.failed`.
 
 ## States and ids
 

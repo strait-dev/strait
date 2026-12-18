@@ -915,6 +915,43 @@
         "bearer"
       ]
     },
+    "cleanup.failed": {
+      "type": "object",
+      "description": "A cleanup run ended and left a cleanup of its workflow run undone; records both runs and how it ended, never the error.",
+      "properties": {
+        "parent_run_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "run_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "state": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "run_id",
+        "parent_run_id",
+        "state"
+      ],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "cost_budget.deleted": {
       "type": "object",
       "description": "Cost budget deleted.",
@@ -4480,6 +4517,41 @@
       "x-forbidden-keys": [
         "secret",
         "new_secret",
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "webhook_subscription.updated": {
+      "type": "object",
+      "description": "Event types or state of a webhook subscription changed by the apply of a bundle.",
+      "properties": {
+        "event_types": {
+          "type": "string",
+          "description": "required"
+        },
+        "url_host": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "url_host",
+        "event_types"
+      ],
+      "x-forbidden-keys": [
+        "url",
+        "secret",
+        "webhook_secret",
         "secret",
         "value",
         "password",

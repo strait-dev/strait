@@ -675,7 +675,7 @@ func TestJobRequestValidationPaths(t *testing.T) {
 					Enabled:       true,
 					TimeoutSecs:   60,
 					ExecutionMode: domain.ExecutionModeHTTP,
-					Queue:         defaultJobQueueName,
+					Queue:         domain.NewJobDefaults().Queue,
 				}, nil
 			},
 			UpdateJobFunc: func(_ context.Context, _ store.TenantScope, _ *domain.Job) error {

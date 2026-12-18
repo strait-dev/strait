@@ -162,9 +162,8 @@ func TestConform_FailedTriggerLeavesNothing_PIPE192(t *testing.T) {
 	}
 }
 
-// PIPE-051: a step result is kept whole in the row of its step, at 256 KB, above it and at
-// 5 MB, and the next step still receives it. A job run that is a step cannot end with a
-// reference to a value kept elsewhere (worker/run_values_test.go).
+// PIPE-051: without object storage a step result is kept whole in the row of its step, at 256 KB, above it
+// and at 5 MB, and the next step still receives it. TestConform_LargeStepOutput_PIPE051 is the same with it.
 func TestConform_StepResultOfAnySizeReachesTheNextStep_PIPE051(t *testing.T) {
 	for name, size := range map[string]int{
 		"at the inline limit":    domain.InlineValueLimit - len(`{"blob":""}`),

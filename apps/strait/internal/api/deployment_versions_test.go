@@ -259,7 +259,7 @@ func TestDeploymentEnvironment_EnvironmentBoundKeyCannotUseAnotherLabel(t *testi
 			name: "finalize",
 			call: func() error {
 				_, err := srv.handleFinalizeDeploymentVersion(ctx, &FinalizeDeploymentVersionInput{
-					DeploymentID: "dep-1", Body: deploymentVersionMutationRequest{ProjectID: "proj-1", Environment: "production"},
+					DeploymentID: "dep-1", Body: finalizeDeploymentVersionRequest{ProjectID: "proj-1", Environment: "production"},
 				})
 				return err
 			},

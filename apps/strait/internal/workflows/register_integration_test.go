@@ -312,3 +312,29 @@ func TestRegistrationSetsTheVersionGonePolicy(t *testing.T) {
 		assert.Equal(t, CodeNotFound, registerRefusal(t, err).Code)
 	})
 }
+
+func TestSEC074_NewWorkflowSlugIsOneSegmentOfAPath(t *testing.T) {
+	t.Parallel()
+	w := newRegisterWorld(t)
+	ctx := context.Background()
+
+	for _, slug := range []string{"../x", "a/b", "send email", ".hidden"} {
+		_, err := w.service.Register(ctx, w.scope, registration("v1", domain.WorkflowDefinitionInput{Slug: "order"}, domain.WorkflowDefinitionInput{Slug: slug}))
+		refusal := registerRefusal(t, err)
+		assert.Equal(t, CodeBadRequest, refusal.Code, slug)
+		assert.Equal(t, "workflows[1].slug", refusal.Field, slug)
+	}
+	assert.Zero(t, w.count(t, `SELECT count(*) FROM workflows WHERE project_id = $1`, w.project), "a refused registration stores nothing")
+
+	// A workflow from before the rule goes on registering, with new versions and beside new workflows.
+	w.register(t, registration("v1"))
+	_, err := w.pool.Exec(ctx, `UPDATE workflows SET slug = 'old/order' WHERE project_id = $1`, w.project)
+	require.NoError(t, err)
+	old := domain.WorkflowDefinitionInput{Slug: "old/order"}
+	second := w.register(t, registration("v2", old, domain.WorkflowDefinitionInput{Slug: "fresh"}))
+	require.Len(t, second.Workflows, 2)
+	assert.Equal(t, "created", second.Workflows[0].Status)
+	run, _, err := w.service.Trigger(ctx, w.scope, &TriggerRequest{Slug: "old/order"})
+	require.NoError(t, err)
+	assert.Equal(t, "v2", run.CodeVersion)
+}

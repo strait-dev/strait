@@ -101,6 +101,17 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 // editJob checks the request against job, applies it and writes the job.
 func (s *Server) editJob(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
 	savedCron := job.Cron
+	if err := s.prepareJobUpdate(ctx, job, req); err != nil {
+		return err
+	}
+	if err := s.admitSchedule(ctx, job.ProjectID, savedCron, job.Cron); err != nil {
+		return err
+	}
+	return s.persistUpdatedJob(ctx, job)
+}
+
+// prepareJobUpdate checks the request against job and applies it to job. It writes nothing.
+func (s *Server) prepareJobUpdate(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
 	if err := s.validateUpdateJobRequest(req, job); err != nil {
 		return err
 	}
@@ -124,13 +135,7 @@ func (s *Server) editJob(ctx context.Context, job *domain.Job, req UpdateJobRequ
 	}
 	// The saved job is checked, not only the fields in the request: the chain
 	// receives what this job returns.
-	if err := s.finalizeUpdatedJobFields(ctx, job); err != nil {
-		return err
-	}
-	if err := s.admitSchedule(ctx, job.ProjectID, savedCron, job.Cron); err != nil {
-		return err
-	}
-	return s.persistUpdatedJob(ctx, job)
+	return s.finalizeUpdatedJobFields(ctx, job)
 }
 
 func (s *Server) applyJobBasicUpdate(job *domain.Job, req UpdateJobRequest) error {
@@ -332,10 +337,13 @@ func (s *Server) finalizeUpdatedJobFields(ctx context.Context, job *domain.Job) 
 // before handleUpdateJob mutates the loaded job in place.
 func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.Job) error {
 	// The checks run in this order, and the first refusal is the answer.
-	if err := validateUpdatedJobIdentity(req); err != nil {
+	if err := validateUpdatedJobIdentity(req, current); err != nil {
 		return err
 	}
-	if err := validateUpdatedJobSchedule(req); err != nil {
+	if err := validateUpdatedJobSchedule(req, current); err != nil {
+		return err
+	}
+	if err := checkJobSchemas(lo.FromPtr(req.PayloadSchema), lo.FromPtr(req.ResultSchema)); err != nil {
 		return err
 	}
 	if err := validateUpdatedJobRetry(req); err != nil {
@@ -344,15 +352,16 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 	return s.validateUpdatedJobWindows(req, current)
 }
 
-func validateUpdatedJobIdentity(req UpdateJobRequest) error {
+func validateUpdatedJobIdentity(req UpdateJobRequest, current *domain.Job) error {
 	if req.Name != nil {
 		if err := validateJobName(*req.Name); err != nil {
 			return huma.Error400BadRequest(err.Error())
 		}
 	}
-	if req.Slug != nil {
+	// A slug sent back as it is stored is not a change, so an older one stays editable.
+	if req.Slug != nil && *req.Slug != current.Slug {
 		if err := validateJobSlug(*req.Slug); err != nil {
-			return huma.Error400BadRequest(err.Error())
+			return fieldRefused(fieldSlug, err)
 		}
 	}
 	if req.EndpointURL != nil {
@@ -363,19 +372,16 @@ func validateUpdatedJobIdentity(req UpdateJobRequest) error {
 	return nil
 }
 
-func validateUpdatedJobSchedule(req UpdateJobRequest) error {
-	if err := validateOptionalCron(req.Cron, "invalid cron expression"); err != nil {
-		return err
+// validateUpdatedJobSchedule checks the schedule fields the request sends. A new schedule or window
+// is read in the time zone the job will have, so that zone is checked with it, also when it is the
+// stored one.
+func validateUpdatedJobSchedule(req UpdateJobRequest, current *domain.Job) error {
+	cron, windowCron := lo.FromPtr(req.Cron), lo.FromPtr(req.ExecutionWindowCron)
+	timezone := lo.FromPtr(req.Timezone)
+	if req.Timezone == nil && (cron != "" || windowCron != "") {
+		timezone = current.Timezone
 	}
-	if req.Cron != nil && *req.Cron != "" {
-		if err := checkScheduleInterval(*req.Cron); err != nil {
-			return huma.Error400BadRequest(err.Error())
-		}
-	}
-	if err := validateOptionalCron(req.ExecutionWindowCron, "invalid execution_window_cron expression"); err != nil {
-		return err
-	}
-	return nil
+	return checkJobSchedule(cron, windowCron, timezone)
 }
 
 func validateUpdatedJobRetry(req UpdateJobRequest) error {

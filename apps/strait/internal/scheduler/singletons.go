@@ -33,6 +33,7 @@ const (
 	QueueTickerLockID                int64 = 900_100_074
 	bigValueSweepLockID              int64 = 900_100_075
 	apiKeyRotationLockID             int64 = 900_100_076
+	retentionDeploymentsLockID       int64 = 900_100_077
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
 	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
@@ -126,6 +127,7 @@ func Singletons() []Singleton {
 		{Name: "sweep_buffers", LockID: retentionBuffersLockID, Bound: 15 * time.Minute},
 		{Name: "anomaly_monitor", LockID: anomalyMonitorLockID, Bound: 15 * time.Minute},
 		{Name: "purge_project", LockID: retentionPurgeLockID, Bound: time.Hour},
+		{Name: "retention_deployments", LockID: retentionDeploymentsLockID, Bound: time.Hour},
 		{Name: "purge_connections", LockID: retentionConnectionsLockID, Bound: time.Hour},
 		{Name: statsAggregatorName, LockID: statsAggregatorLockID, Bound: time.Hour},
 		{Name: "index_maintainer", LockID: indexMaintainerAdvisoryLockID, Bound: 24 * time.Hour},

@@ -536,7 +536,7 @@ func (mock *APIStoreMock) ListWorkerTasksByWorkerScoped(context.Context, store.T
 	return nil, nil
 }
 
-func (mock *APIStoreMock) FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, updatedBy string) (*domain.DeploymentVersion, error) {
+func (mock *APIStoreMock) FinalizeDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID, _, updatedBy string) (*domain.DeploymentVersion, error) {
 	return mock.FinalizeDeploymentVersion(ctx, deploymentID, scope.ProjectID(), updatedBy)
 }
 
@@ -694,7 +694,11 @@ func (mock *APIStoreMock) GetPipelinePolicyByProjectScoped(ctx context.Context, 
 	return mock.GetPipelinePolicyByProject(ctx, scope.ProjectID())
 }
 
+// GetDeploymentVersionScoped finds a deployment with a plain manifest when the test does not say.
 func (mock *APIStoreMock) GetDeploymentVersionScoped(ctx context.Context, scope store.TenantScope, deploymentID string) (*domain.DeploymentVersion, error) {
+	if mock.GetDeploymentVersionFunc == nil {
+		return &domain.DeploymentVersion{ID: deploymentID, ProjectID: scope.ProjectID(), ManifestFormat: domain.DeploymentManifestJSON}, nil
+	}
 	return mock.GetDeploymentVersion(ctx, deploymentID, scope.ProjectID())
 }
 
@@ -811,5 +815,24 @@ func (mock *APIStoreMock) ClaimEventSignature(ctx context.Context, scope store.P
 
 // LockForEdit locks nothing in a mock store, which has no rows. The lock is proved on Postgres.
 func (mock *APIStoreMock) LockForEdit(context.Context, store.ProjectScope, store.EditedRow, string) error {
+	return nil
+}
+
+// LockProjectConfig and ShareProjectConfig always succeed: a mock has no transaction to hold a lock.
+func (mock *APIStoreMock) LockProjectConfig(context.Context, store.ProjectScope) error { return nil }
+
+func (mock *APIStoreMock) ShareProjectConfig(context.Context, store.ProjectScope) error { return nil }
+
+// ReadProjectConfig finds an empty project, and the two writes of a bundle's own succeed: the apply of a
+// bundle is tested over PostgreSQL.
+func (mock *APIStoreMock) ReadProjectConfig(context.Context, store.ProjectScope) (*store.ProjectConfig, error) {
+	return &store.ProjectConfig{}, nil
+}
+
+func (mock *APIStoreMock) UpdateWebhookSubscription(context.Context, store.ProjectScope, *domain.WebhookSubscription) error {
+	return nil
+}
+
+func (mock *APIStoreMock) SetEnvironmentVariables(context.Context, store.TenantScope, *domain.Environment, map[string]string) error {
 	return nil
 }

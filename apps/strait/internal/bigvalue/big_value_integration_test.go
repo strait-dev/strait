@@ -561,6 +561,58 @@ func TestWFL056_ReferenceOfAnotherProject(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// PIPE-051: the steps of one statement each take their own value, from the owner named for it and no other.
+func TestPIPE051_StepsTakeTheirOutputs(t *testing.T) {
+	f := newFixture(t)
+	owner := newOwner()
+	project := owner.ProjectID
+	sibling := bigvalue.Run(project, uuid.NewString())
+	stranger := newOwner()
+	first, second, foreign := f.put(owner, jsonOf(1024)), f.put(sibling, jsonOf(2048)), f.put(stranger, jsonOf(1024))
+	step := func() bigvalue.Owner { return bigvalue.Step(project, uuid.NewString()) }
+	altered := first
+	altered.Size++
+
+	take := func(takes ...store.ValueTake) error {
+		tx := f.begin(owner)
+		if err := store.TakeEachBigValue(f.ctx, tx, takes); err != nil {
+			require.NoError(t, tx.Rollback(f.ctx))
+			return err
+		}
+		return tx.Commit(f.ctx)
+	}
+	good := store.ValueTake{Owner: step(), From: owner, Ref: first}
+	for name, bad := range map[string]store.ValueTake{
+		"a value of another run":     {Owner: step(), From: owner, Ref: second},
+		"a value of another project": {Owner: step(), From: owner, Ref: foreign},
+	} {
+		requireNotFound(t, take(good, bad))
+		_, err := f.read(good.Owner, first)
+		requireNotFound(t, err)
+		assert.Equal(t, map[string]int{"stored": 3}, f.states(), "%s: no take of the batch stays", name)
+	}
+	require.ErrorIs(t, take(good, store.ValueTake{Owner: step(), From: stranger, Ref: foreign}), store.ErrInvalidValueOwner)
+	requireIntegrity(t, take(store.ValueTake{Owner: step(), From: owner, Ref: altered}), store.BigValueBadReference)
+
+	twin, other := step(), step()
+	require.NoError(t, take(good, store.ValueTake{Owner: twin, From: owner, Ref: first}, store.ValueTake{Owner: other, From: sibling, Ref: second}))
+	assert.Equal(t, map[string]int{"used": 2, "stored": 1}, f.states())
+	copied := step()
+	require.NoError(t, take(store.ValueTake{Owner: copied, From: good.Owner, Ref: first}), "a step takes from a step")
+
+	ctx := store.ProjectScopedContext(f.ctx, project)
+	for _, gone := range []bigvalue.Owner{good.Owner, twin} {
+		require.NoError(t, f.values.Release(ctx, f.db, gone))
+	}
+	f.lapse()
+	f.sweep()
+	for reader, ref := range map[bigvalue.Owner]domain.ValueRef{copied: first, other: second} {
+		got, err := f.read(reader, ref)
+		require.NoError(t, err)
+		assert.EqualValues(t, ref.Size, len(got))
+	}
+}
+
 // Row level security is the second fence: a transaction that names another
 // project cannot use, release or see the rows, whatever owner it passes.
 func TestWFL056_RowLevelSecurityHoldsTheValues(t *testing.T) {

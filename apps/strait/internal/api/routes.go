@@ -54,6 +54,7 @@ const defaultRequestTimeout = 30 * time.Second
 const (
 	secretWriteRateLimit  = 20
 	jobCreateRateLimit    = 30
+	bundleRateLimit       = 30
 	bulkTriggerRateLimit  = 5
 	webhookTestRateLimit  = 5
 	rbacWriteRateLimit    = 20
@@ -385,6 +386,11 @@ func (s *Server) routes() chi.Router {
 			})
 		})
 
+		r.Route("/bundles", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopeJobsRead), rateLimit(bundleRateLimit, time.Minute)).Post("/check", TypedHandler(s, http.StatusOK, s.handleCheckBundle))
+			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware, rateLimit(bundleRateLimit, time.Minute)).Post("/apply", TypedHandler(s, http.StatusOK, s.handleApplyBundle))
+		})
+
 		r.Route("/job-groups", func(r chi.Router) {
 			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateJobGroup))
 			r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListJobGroups))
@@ -702,8 +708,9 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopePipelinesRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleListDeploymentVersions))
 			r.Route("/{deploymentID}", func(r chi.Router) {
 				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/finalize", TypedHandler(s, http.StatusOK, s.handleFinalizeDeploymentVersion))
-				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/promote", TypedHandler(s, http.StatusOK, s.handlePromoteDeploymentVersion))
-				r.With(s.requirePermission(domain.ScopePipelinesWrite)).Post("/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackDeploymentVersion))
+				// A bundle is applied here, so the limit is the one of the apply.
+				r.With(s.requirePermission(domain.ScopePipelinesWrite), rateLimit(bundleRateLimit, time.Minute)).Post("/promote", TypedHandler(s, http.StatusOK, s.handlePromoteDeploymentVersion))
+				r.With(s.requirePermission(domain.ScopePipelinesWrite), rateLimit(bundleRateLimit, time.Minute)).Post("/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackDeploymentVersion))
 			})
 		})
 

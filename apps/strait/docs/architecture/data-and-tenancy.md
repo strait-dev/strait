@@ -494,7 +494,7 @@ path its own `store.Queries`, queue and pipeline engine.
 
 A path a mode has no pool for runs on the background pool: an `engine` has no `api`, `trigger` or
 `analytics` pool, a `gateway` only `dispatch` and `background`, and an `api` node no `dispatch` or `timer`
-pool. Only a process with a scheduler has `locks`, and a budget under 16 connections is one pool. `poolsOfMode` in `internal/store` is the one place that says which. The
+pool. Only a process with a scheduler has `locks`, and a budget under 16 connections is one pool beside it. `poolsOfMode` in `internal/store` is the one place that says which. The
 database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
 
 - Leader locks have a pool of their own because a pass keeps its lock session while it takes other
@@ -590,6 +590,7 @@ lists what is due before it takes one project at a time.
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
 | `announce_project_deletes` | 1 minute | Tells the operator of new project deletes |
 | `purge_project` | 1 hour | Deletes projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |
+| `retention_deployments` | 1 hour | Deletes deployments that did not change for 90 days, 200 in a transaction. The active one of each label stays, and so do the one it replaced and the one it was rolled back from |
 | `purge_connections` | 1 hour | Deletes connections revoked more than 30 days ago |
 
 A project keeps finished runs for `retention_runs_days` (30 by default), counted from
@@ -679,18 +680,20 @@ the value itself `NULL`. Nothing above `domain.MaxValueSize` (10 MB) is accepted
 such values, an upload is refused, and everything inline stays in its row.
 
 - With a bucket, the server stores what arrives inline over the limit: the payload of a trigger, also in bulk, and of a
-  spawned or continued run, and the result of a run that is not a step of a pipeline. Triggers that a debounce or batch
-  window holds, events, rescheduled payloads and pipelines stay inline.
+  spawned or continued run, the payload and the result of a step of a pipeline, and the result of any other run. Triggers
+  that a debounce or batch window holds, events, rescheduled payloads and the payload of a pipeline run stay inline.
+- A step of a pipeline keeps a large output as `output_ref`, and an undo step keeps what it undoes as `original_output_ref`.
+  Each is an owner of its own, so the output outlives the job run and a retry can take it over.
 - Who may read a run may download its payload and its result (`GET /v1/runs/{runID}/payload`, `/result`), as a file that
   no browser renders.
 - Customer code uploads and reads a value with its run token (`internal/api/run_values.go`). The bytes pass through the
   server, so nobody gets a link to the bucket, and the access ends with the token.
 - An answer over HTTP is a reference when it has the content type `dispatch.ValueRefContentType`, and over a worker
-  stream when it sets `output_ref`. The run takes the value, with its size and hash checked, before it ends. A step of a
-  pipeline cannot answer with one yet.
+  stream when it sets `output_ref`. The run takes the value, with its size and hash checked, before it ends.
 - A run has the value of its payload and of its result, and what it uploaded. Any other key is not found, whoever owns it.
-- Each owner (a run, and later a step or an event) has a row in `big_value_refs`. The statement that deletes runs removes
-  theirs, for retention, a job delete and dead letters, and so does the project purge. The sweep (`big_value_sweep`)
+- Each owner (a run or a step) has a row in `big_value_refs`. The statement that deletes runs removes
+  theirs, for retention, a job delete and dead letters. The delete of a pipeline run or a pipeline does it for its steps, and
+  the project purge for everything. The sweep (`big_value_sweep`)
   deletes the object when no owner is left.
 - A run and its replay share the value. A spawned child or a continued run gets a copy.
 - A row of `big_values` outlives its run and its project until the sweep has deleted the object.

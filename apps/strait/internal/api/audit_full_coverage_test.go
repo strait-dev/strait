@@ -114,7 +114,7 @@ func TestAuditFullCoverage_CapturesExpectedActions(t *testing.T) {
 		// webhooks
 		"webhook.tested", "webhook.delivery_replayed",
 		"webhook_delivery.retried",
-		"webhook_subscription.created", "webhook_subscription.deleted",
+		"webhook_subscription.created", "webhook_subscription.updated", "webhook_subscription.deleted",
 		"webhook_subscription.rotate_secret",
 		// log drains
 		"log_drain.created", "log_drain.updated", "log_drain.deleted",

@@ -29,7 +29,7 @@ func TestCronFireWorkersLeaveTimerConnectionsToOtherLoops(t *testing.T) {
 		{name: "an explicit timer pool is the size the cap follows", cfg: config.Config{Mode: config.ModeAll, DBMaxConns: 50, DBTimerMaxConns: 12}, configured: 32, want: 10},
 		{name: "the background pool does not move the cap", cfg: config.Config{Mode: config.ModeAll, DBMaxConns: 50, DBBackgroundMaxConns: 30}, configured: 32, want: 3},
 		{name: "a one connection timer pool still fires", cfg: config.Config{Mode: config.ModeAll, DBMaxConns: 50, DBTimerMaxConns: 1}, configured: 4, want: 1},
-		{name: "one shared pool leaves three quarters to everything else", cfg: config.Config{Mode: config.ModeAll, DBMaxConns: 10}, configured: 4, want: 2},
+		{name: "one shared pool leaves three quarters to everything else", cfg: config.Config{Mode: config.ModeAll, DBMaxConns: 12}, configured: 4, want: 2},
 		{name: "a tiny shared pool still fires one at a time", cfg: config.Config{Mode: config.ModeAll, DBMaxConns: 2}, configured: 4, want: 1},
 		{name: "zero workers stays zero", cfg: config.Config{Mode: config.ModeAll, DBMaxConns: 50}, configured: 0, want: 0},
 	}

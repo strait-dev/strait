@@ -64,7 +64,7 @@ func TestExportBundle_NilMaps_BUN004(t *testing.T) {
 	t.Parallel()
 
 	jobs := []domain.Job{
-		{ID: "j1", Slug: "job-1", EnvironmentID: "env-1"},
+		{ID: "j1", Slug: "job-1"},
 	}
 	pipelines := []domain.Pipeline{
 		{ID: "wf1", Slug: "wf-1"},
@@ -75,8 +75,14 @@ func TestExportBundle_NilMaps_BUN004(t *testing.T) {
 
 	require.NotNil(t, b)
 	require.Len(t, b.Resources.Jobs, 1)
-	// Environment slug should be empty since envIDToSlug is nil.
 	assert.Empty(t, b.Resources.Jobs[0].EnvironmentSlug)
+
+	// Without its environment the job would move to the whole project.
+	jobs[0].EnvironmentID = "env-1"
+	_, err := ExportBundle("proj-1", jobs, pipelines, nil, nil, nil, nil)
+	var missing *MissingReferenceError
+	require.ErrorAs(t, err, &missing)
+	assert.Equal(t, "environment_slug", missing.Field)
 }
 
 // TestExportBundle_LargeBundle_BUN016 verifies exporting 1000 jobs and 100 pipelines.

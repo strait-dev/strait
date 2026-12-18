@@ -83,6 +83,7 @@ A `secret` field in the request body is ignored. Server-side generation guarante
 | `approval.expired` | Nobody answered an approval in time. |
 | `approval.canceled` | The run of an approval ended before anybody answered. |
 | `workflow_run.version_held` | A [code-first workflow](/concepts/workflow-versions#held-runs) run is paused because the code version it is pinned to is gone and its workflow holds such runs. |
+| `cleanup.failed` | A [cleanup run](/concepts/workflow-lifecycle#cleanup) of a code-first workflow ended `failed`, `dead_letter`, or `timed_out`, so a cleanup was left undone. |
 
 A subscription must name at least one of these types. Any other value is rejected with `400`, and an empty list with `422`.
 
@@ -162,6 +163,25 @@ A `workflow_run.version_held` delivery names the run, its workflow, and the vers
   "timestamp": "2026-03-15T10:00:00Z",
   "event_id": "evt_01ma47aheeev49h2q807ke76dn",
   "seq": 48216,
+  "version": 1
+}
+```
+
+A `cleanup.failed` delivery names the cleanup run in `run_id` and the run whose cleanups it carried out in `parent_run_id`. That run keeps the state it ended in. `failure_reason` is left out when there is none, and the error is on the cleanup run.
+
+```json
+{
+  "type": "cleanup.failed",
+  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+  "run_id": "019b2f6e-f681-7da2-9ebf-60718293a4b5",
+  "parent_run_id": "019b2f6e-b24d-7f6e-9a7b-2c3d4e5f6071",
+  "workflow_id": "019b2f6e-d46f-7b80-9c9d-4e5f60718293",
+  "version_id": "019b2f6e-e570-7c91-8dae-5f60718293a4",
+  "state": "failed",
+  "failure_reason": "non_retryable",
+  "timestamp": "2026-03-15T10:00:00Z",
+  "event_id": "evt_01ma47ahegf7gb3t2mqz5r9w1x",
+  "seq": 48217,
   "version": 1
 }
 ```

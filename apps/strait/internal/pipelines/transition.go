@@ -31,16 +31,27 @@ type routePreparer interface {
 
 // runTransaction runs a transaction that may enqueue job runs. An enqueue in it
 // never creates a queue route, which would wait for a second connection: it rolls
-// the transaction back, the route is created, and the transaction runs again.
-// fn must start over each time it is called.
+// the transaction back, the route is created, and the transaction runs again. The
+// same happens for a large value that values does not hold yet. fn must start over
+// each time it is called.
 func runTransaction(
 	ctx context.Context,
 	db transactor,
 	runs EngineQueue,
+	values *valueSession,
 	fn func(context.Context, *storepkg.Queries) error,
 ) error {
 	for {
-		err := db.RunInTx(ctx, fn)
+		err := db.RunInTx(ctx, func(ctx context.Context, q *storepkg.Queries) error {
+			values.begin()
+			return fn(ctx, q)
+		})
+		if errors.Is(err, errValuesWanted) {
+			if err := values.prepare(ctx); err != nil {
+				return err
+			}
+			continue
+		}
 		var unprepared *queue.UnpreparedRoutesError
 		preparer, ok := runs.(routePreparer)
 		if !ok || !errors.As(err, &unprepared) {
@@ -184,6 +195,8 @@ type transition struct {
 	effects *effects
 	// queries are bound to the transaction, nil outside one.
 	queries *storepkg.Queries
+	// values are the large values the transition works with, nil outside one.
+	values *valueSession
 }
 
 // after runs fn once the current transition commits, or now outside one. fn must
@@ -217,14 +230,15 @@ func transact(
 	ctx context.Context,
 	db transactor,
 	runs EngineQueue,
+	values *valueSession,
 	fn func(context.Context, *storepkg.Queries, transition) error,
 ) error {
 	var pending *effects
-	err := runTransaction(ctx, db, runs, func(txCtx context.Context, q *storepkg.Queries) error {
+	err := runTransaction(ctx, db, runs, values, func(txCtx context.Context, q *storepkg.Queries) error {
 		// This runs again after a serialization failure or an unprepared route.
 		pending = &effects{}
 		txCtx = pending.leaseTokens(txCtx)
-		if err := fn(txCtx, q, transition{effects: pending, queries: q}); err != nil {
+		if err := fn(txCtx, q, transition{effects: pending, queries: q, values: values}); err != nil {
 			return err
 		}
 		return pending.beforeCommit(txCtx)
@@ -269,7 +283,7 @@ func (e *PipelineEngine) inTransition(ctx context.Context, fn func(context.Conte
 	if e.effects != nil {
 		return fn(ctx, e)
 	}
-	return transact(ctx, e.store, e.queue, func(ctx context.Context, q *storepkg.Queries, in transition) error {
+	return transact(ctx, e.store, e.queue, newValueSession(e.keeper, false), func(ctx context.Context, q *storepkg.Queries, in transition) error {
 		bound, err := e.bind(ctx, q, in)
 		if err != nil {
 			return err
@@ -317,13 +331,21 @@ func (s *StepCallback) inTransition(ctx context.Context, fn func(context.Context
 	if s.effects != nil {
 		return fn(ctx, s)
 	}
-	return transact(ctx, s.store, s.runQueue(), func(ctx context.Context, q *storepkg.Queries, in transition) error {
+	return transact(ctx, s.store, s.runQueue(), s.valueSession(), func(ctx context.Context, q *storepkg.Queries, in transition) error {
 		bound, err := s.bind(ctx, q, in)
 		if err != nil {
 			return err
 		}
 		return fn(ctx, bound)
 	})
+}
+
+// valueSession is the values of a new transition of this callback.
+func (s *StepCallback) valueSession() *valueSession {
+	if s.engine == nil {
+		return newValueSession(nil, s.together)
+	}
+	return newValueSession(s.engine.keeper, s.together)
 }
 
 // runQueue is the queue a transition of this callback enqueues on, if any.

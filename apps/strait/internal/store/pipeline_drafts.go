@@ -100,6 +100,9 @@ func (q *Queries) PublishPipelineDraft(ctx context.Context, draft *domain.Pipeli
 
 	q = q.forRecord(ctx, w.ProjectID)
 	err := q.withTxInheritKeys(ctx, func(tx *Queries) error {
+		if err := tx.shareProjectConfig(ctx, w.ProjectID); err != nil {
+			return err
+		}
 		// The graph lock comes before the row, as it does in every edit.
 		if err := tx.lockPipelineGraphFor(ctx, w.ProjectID, steps); err != nil {
 			return err

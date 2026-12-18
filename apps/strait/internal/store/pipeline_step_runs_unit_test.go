@@ -36,11 +36,11 @@ func fillPipelineStepRunDest(dest []any, id string, createdAt time.Time) {
 	*mustBe[*int](dest[6]) = 2
 	*mustBe[*int](dest[7]) = 3
 	*mustBe[*[]byte](dest[8]) = []byte(`{"ok":true}`)
-	*mustBe[**string](dest[9]) = &stepRunError
-	*mustBe[**time.Time](dest[10]) = &startedAt
-	*mustBe[**time.Time](dest[11]) = &finishedAt
-	*mustBe[*int](dest[12]) = 4
-	*mustBe[*time.Time](dest[13]) = createdAt
+	*mustBe[**string](dest[10]) = &stepRunError
+	*mustBe[**time.Time](dest[11]) = &startedAt
+	*mustBe[**time.Time](dest[12]) = &finishedAt
+	*mustBe[*int](dest[13]) = 4
+	*mustBe[*time.Time](dest[14]) = createdAt
 }
 
 func TestCreatePipelineStepRun(t *testing.T) {
@@ -74,13 +74,14 @@ func TestCreatePipelineStepRun(t *testing.T) {
 		require.Equal(t, domain.StepPending, stepRun.Status)
 		require.Equal(t, 1, stepRun.Attempt)
 		require.Equal(t, createdAt, stepRun.CreatedAt)
-		require.Len(t, insertArgs, 14)
+		require.Len(t, insertArgs, 15)
 		require.Equal(t, false, insertArgs[13], "a new step has not been counted for its dependents")
 		require.Equal(t, stepRun.ID, insertArgs[0])
 		require.Equal(t, domain.StepPending, insertArgs[5])
 		require.Nil(t, insertArgs[4])
 		require.Nil(t, insertArgs[8])
 		require.Nil(t, insertArgs[9])
+		require.Nil(t, insertArgs[14])
 		require.Equal(t, 1, insertArgs[12])
 	})
 
@@ -183,8 +184,8 @@ func TestPipelineStepRunLookupsAndScan(t *testing.T) {
 			*mustBe[*string](dest[2]) = "pipeline-step-1"
 			*mustBe[*string](dest[3]) = "step-a"
 			*mustBe[*domain.StepRunStatus](dest[5]) = domain.StepPending
-			*mustBe[*int](dest[12]) = 1
-			*mustBe[*time.Time](dest[13]) = createdAt
+			*mustBe[*int](dest[13]) = 1
+			*mustBe[*time.Time](dest[14]) = createdAt
 			return nil
 		}))
 		require.NoError(t, err)
@@ -558,7 +559,7 @@ func TestStepDependencyAndOutputQueries(t *testing.T) {
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						*mustBe[*string](dest[0]) = "step-a"
-						*mustBe[*[]byte](dest[1]) = []byte(`{"ok":true}`)
+						*mustBe[*[]byte](dest[2]) = []byte(`{"ok":true}`)
 						return nil
 					},
 					func(dest ...any) error {
@@ -572,7 +573,7 @@ func TestStepDependencyAndOutputQueries(t *testing.T) {
 		got, err := New(db).GetStepOutputs(context.Background(), "pipeline-run-1", []string{"step-a", "step-b"})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
-		require.JSONEq(t, `{"ok":true}`, string(got["step-a"]))
+		require.JSONEq(t, `{"ok":true}`, string(got["step-a"].Inline))
 		require.NotContains(t, got, "step-b")
 	})
 }

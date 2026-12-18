@@ -145,36 +145,20 @@ func (s *Server) validatePipelineSteps(ctx context.Context, steps []pipelineStep
 		return fmt.Errorf("pipeline cannot have more than %d steps", maxPipelineSteps)
 	}
 
-	knownRefs, err := pipelineStepRefs(steps)
-	if err != nil {
+	definition := pipelineStepsFromRequests(steps)
+	if err := domain.CheckStepGraph(definition); err != nil {
+		if domain.IsStepCircle(err) {
+			return fmt.Errorf("pipeline has circular dependencies: %w", err)
+		}
 		return err
 	}
 	for i := range steps {
 		step := &steps[i]
-		if err := s.validatePipelineStepFields(ctx, *step, knownRefs); err != nil {
+		if err := s.validatePipelineStepFields(ctx, *step); err != nil {
 			return err
 		}
 	}
-	definition := pipelineStepsFromRequests(steps)
-	if !pipelines.Acyclic(definition) {
-		return errors.New("pipeline has circular dependencies")
-	}
 	return pipelines.ValidateConditions(definition)
-}
-
-func pipelineStepRefs(steps []pipelineStepRequest) (map[string]bool, error) {
-	knownRefs := make(map[string]bool, len(steps))
-	for i := range steps {
-		step := &steps[i]
-		if step.StepRef == "" {
-			return nil, errors.New("each step requires step_ref")
-		}
-		if knownRefs[step.StepRef] {
-			return nil, fmt.Errorf("duplicate step_ref: %s", step.StepRef)
-		}
-		knownRefs[step.StepRef] = true
-	}
-	return knownRefs, nil
 }
 
 // validatePipelineStepEventFilter refuses a filter that cannot be read, and one
@@ -194,7 +178,7 @@ func validatePipelineStepEventFilter(step pipelineStepRequest, stepType domain.P
 
 const maxStepConcurrencyKeyLength = 128
 
-func (s *Server) validatePipelineStepFields(ctx context.Context, step pipelineStepRequest, knownRefs map[string]bool) error {
+func (s *Server) validatePipelineStepFields(ctx context.Context, step pipelineStepRequest) error {
 	stepType := step.StepType.OrJob()
 	if !isValidPipelineStepType(stepType) {
 		return fmt.Errorf("step %s has invalid step_type %q", step.StepRef, stepType)
@@ -228,7 +212,7 @@ func (s *Server) validatePipelineStepFields(ctx context.Context, step pipelineSt
 	if err := checkStepKeysAndGate(step, stepType); err != nil {
 		return fmt.Errorf("step %s: %w", step.StepRef, err)
 	}
-	return validatePipelineStepDependencies(step, knownRefs)
+	return nil
 }
 
 // checkStepKeysAndGate refuses an emitted event key of the server and a cost gate
@@ -344,21 +328,6 @@ func checkSleepStep(step pipelineStepRequest) error {
 	return nil
 }
 
-func validatePipelineStepDependencies(step pipelineStepRequest, knownRefs map[string]bool) error {
-	for _, dep := range step.DependsOn {
-		if dep == "" {
-			return errors.New("depends_on cannot contain empty values")
-		}
-		if dep == step.StepRef {
-			return errors.New("step cannot depend on itself")
-		}
-		if !knownRefs[dep] {
-			return fmt.Errorf("step %q depends on unknown step %q", step.StepRef, dep)
-		}
-	}
-	return nil
-}
-
 func isValidPipelineStepType(stepType domain.PipelineStepType) bool {
 	switch stepType {
 	case domain.PipelineStepTypeJob,
@@ -376,11 +345,20 @@ func validatePipelineConfig(cronExpr, cronTimezone string, maxParallelSteps int)
 	if maxParallelSteps < 0 {
 		return errors.New("max_parallel_steps must be >= 0")
 	}
+	if err := domain.CheckTimezone(cronTimezone); err != nil {
+		return fmt.Errorf("cron_timezone: %w", domain.ErrCronTimezone)
+	}
 	if cronExpr == "" {
 		return nil
 	}
 	if err := domain.CheckCron(cronExpr, cronTimezone); err != nil {
-		return err
+		if errors.Is(err, domain.ErrCronTimezone) {
+			return fmt.Errorf("cron_timezone: %w", err)
+		}
+		return fmt.Errorf("cron: %w", err)
 	}
-	return checkScheduleInterval(cronExpr)
+	if err := checkScheduleInterval(cronExpr); err != nil {
+		return fmt.Errorf("cron: %w", err)
+	}
+	return nil
 }

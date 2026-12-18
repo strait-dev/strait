@@ -83,7 +83,7 @@ ORDER BY a.application_name, lock_id;
 | `strait-due-runs` | `due_runs` |
 | `strait-locks` | Every other singleton. `cron_leader` and `queue_ticker` hold their lock while they lead. Most other passes hold their lock for a few milliseconds, so few rows here are normal. |
 
-With `DB_MAX_CONNS` below 16 the last group uses the one pool the process has, under another name.
+With `DB_MAX_CONNS` below 6 the last group uses the one pool the process has, under another name.
 
 Then read the engine logs:
 

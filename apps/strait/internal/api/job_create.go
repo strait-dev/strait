@@ -1,12 +1,14 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/samber/lo"
 
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -16,7 +18,7 @@ type CreateJobRequest struct {
 	ProjectID             string              `json:"project_id" validate:"required"`
 	GroupID               string              `json:"group_id,omitempty"`
 	Name                  string              `json:"name" validate:"required,max=255"`
-	Slug                  string              `json:"slug" validate:"required,max=255"`
+	Slug                  string              `json:"slug" validate:"required,max=255" doc:"Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 128 characters."`
 	Description           string              `json:"description,omitempty" validate:"max=2000"`
 	Cron                  string              `json:"cron,omitempty"`
 	PayloadSchema         json.RawMessage     `json:"payload_schema,omitempty"`
@@ -73,7 +75,13 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		return nil, err
 	}
 
-	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, fieldJob, job.ID, map[string]any{
+	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, fieldJob, job.ID, jobCreatedDetails(job))
+
+	return &CreateJobOutput{Body: redactedJob(job)}, nil
+}
+
+func jobCreatedDetails(job *domain.Job) map[string]any {
+	return map[string]any{
 		fieldName:          job.Name,
 		fieldSlug:          job.Slug,
 		"cron":             job.Cron,
@@ -81,9 +89,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		"group_id":         job.GroupID,
 		fieldEnvironmentID: job.EnvironmentID,
 		fieldEnabled:       job.Enabled,
-	})
-
-	return &CreateJobOutput{Body: redactedJob(job)}, nil
+	}
 }
 
 // createJob validates, admits and stores one job. It is the one way a create
@@ -126,6 +132,7 @@ func (s *Server) prepareJob(ctx context.Context, req CreateJobRequest) (*domain.
 // newJobFromRequest is the job a create request describes, enabled and pinned to
 // its version unless the request says otherwise.
 func newJobFromRequest(req *CreateJobRequest, actor string) *domain.Job {
+	defaults := domain.NewJobDefaults()
 	job := &domain.Job{
 		ProjectID:           req.ProjectID,
 		GroupID:             req.GroupID,
@@ -141,18 +148,12 @@ func newJobFromRequest(req *CreateJobRequest, actor string) *domain.Job {
 		EnvironmentID:       req.EnvironmentID,
 		DefaultRunMetadata:  req.DefaultRunMetadata,
 		ResultSchema:        req.ResultSchema,
-		CronOverlapPolicy:   domain.CronOverlapPolicy(req.CronOverlapPolicy),
+		CronOverlapPolicy:   cmp.Or(domain.CronOverlapPolicy(req.CronOverlapPolicy), defaults.CronOverlapPolicy),
 		Queue:               normalizeJobQueueName(req.QueueName),
-		Enabled:             true,
-		VersionPolicy:       domain.VersionPolicyPin,
+		Enabled:             lo.FromPtrOr(req.Enabled, defaults.Enabled),
+		VersionPolicy:       cmp.Or(domain.VersionPolicy(req.VersionPolicy), defaults.VersionPolicy),
 		CreatedBy:           actor,
 		UpdatedBy:           actor,
-	}
-	if req.Enabled != nil {
-		job.Enabled = *req.Enabled
-	}
-	if req.VersionPolicy != "" {
-		job.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
 	}
 	setNewJobLimits(job, req)
 	setNewJobRetries(job, req)
@@ -248,7 +249,10 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	if req.TimeoutSecs > maxAttemptTimeoutSecs {
 		return huma.Error400BadRequest("timeout_secs must not exceed 86400 (24 hours)")
 	}
-	if err := validateCreateJobCronFields(req); err != nil {
+	if err := checkJobSchedule(req.Cron, req.ExecutionWindowCron, req.Timezone); err != nil {
+		return err
+	}
+	if err := checkJobSchemas(req.PayloadSchema, req.ResultSchema); err != nil {
 		return err
 	}
 	if err := s.checkProjectScheduleInterval(ctx, req.ProjectID, req.Cron); err != nil {
@@ -266,7 +270,7 @@ func (s *Server) checkCreateJobTarget(ctx context.Context, req *CreateJobRequest
 		return huma.Error400BadRequest(err.Error())
 	}
 	if err := validateJobSlug(req.Slug); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return fieldRefused(fieldSlug, err)
 	}
 	if req.EndpointURL != "" {
 		if err := s.validateEndpointURL(ctx, req.EndpointURL); err != nil {
@@ -289,7 +293,7 @@ func (s *Server) applyCreateJobDefaults(req *CreateJobRequest) {
 		req.TimeoutSecs = s.defaultJobTimeoutSecs()
 	}
 	if req.RetryPriorityBoost == 0 {
-		req.RetryPriorityBoost = 1
+		req.RetryPriorityBoost = domain.NewJobDefaults().RetryPriorityBoost
 	}
 }
 
@@ -330,7 +334,7 @@ const (
 func (s *Server) resolveAndCheckExecMode(req *CreateJobRequest) (domain.ExecutionMode, error) {
 	execMode := domain.ExecutionMode(req.ExecutionMode)
 	if execMode == "" {
-		execMode = domain.ExecutionModeHTTP
+		execMode = domain.NewJobDefaults().ExecutionMode
 	}
 	switch execMode {
 	case domain.ExecutionModeHTTP:

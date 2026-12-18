@@ -5,7 +5,13 @@ package crash
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,12 +34,12 @@ const lostTransitionBound = 20 * time.Second
 const napBound = 30 * time.Second
 
 // shapePipeline creates a pipeline from step bodies, giving each step without a
-// type its own job on the stack's endpoint.
+// type or a job its own job on the stack's endpoint.
 func shapePipeline(ctx context.Context, t *testing.T, s *Stack, name string, steps []map[string]any) string {
 	t.Helper()
 	require.NoError(t, s.ensureProject(ctx))
 	for _, step := range steps {
-		if step["step_type"] != nil {
+		if step["step_type"] != nil || step["job_id"] != nil {
 			continue
 		}
 		ref, ok := step["step_ref"].(string)
@@ -92,7 +98,12 @@ func startArmed(ctx context.Context, t *testing.T, p *Process, point crashpoint.
 
 func startTwoWorkers(t *testing.T) (s *Stack, first, second *Process) {
 	t.Helper()
-	s = Start(t, Config{Processes: []ProcessSpec{
+	return startTwoWorkersWith(t, nil)
+}
+
+func startTwoWorkersWith(t *testing.T, env map[string]string) (s *Stack, first, second *Process) {
+	t.Helper()
+	s = Start(t, Config{Env: env, Processes: []ProcessSpec{
 		{Name: "api", Mode: ModeAPI},
 		{Name: "engine-1", Mode: ModeEngine},
 		{Name: "engine-2", Mode: ModeEngine},
@@ -225,6 +236,71 @@ func TestPipelineKilledBeforeDependentsStart(t *testing.T) {
 		for key, n := range effects {
 			assert.Equal(t, 1, n, "effects for job run %s", key)
 		}
+	})
+}
+
+func TestPipelineKilledBeforeItTakesALargeOutput(t *testing.T) {
+	t.Run("PIPE-051 an engine process killed between the upload of a large value and the save of the step loses nothing", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		objects := StartObjectStore(t)
+		s, w1, w2 := startTwoWorkersWith(t, objects.Env())
+		require.NoError(t, s.ensureProject(ctx))
+		result := `{"blob":"` + strings.Repeat("x", domain.InlineValueLimit) + `"}`
+		var calls atomic.Int32
+		endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			calls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, result)
+		}))
+		defer endpoint.Close()
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "large-first", MaxAttempts: 10}, JobOptions{EndpointURL: endpoint.URL})
+		require.NoError(t, err)
+		pipelineID := shapePipeline(ctx, t, s, "large", []map[string]any{
+			{"step_ref": "first", "job_id": jobID},
+			{"step_ref": "second", "depends_on": []string{"first"}},
+		})
+		for _, w := range []*Process{w1, w2} {
+			require.NoError(t, w.Kill())
+			require.NoError(t, waitExit(ctx, w))
+		}
+		startArmed(ctx, t, w1, crashpoint.PipelineAfterValuesMoved)
+
+		runID, err := s.TriggerPipeline(ctx, pipelineID, "large-1")
+		require.NoError(t, err)
+		require.NoError(t, waitExit(ctx, w1))
+		require.Equal(t, 1, w1.CrashpointHits()[crashpoint.PipelineAfterValuesMoved])
+		status, jobRuns := stepCounts(ctx, t, s, runID)
+		assert.Equal(t, string(domain.StepRunning), status["first"], "the end of the step is not saved")
+		assert.Zero(t, jobRuns["second"])
+		assert.Zero(t, countRows(ctx, t, s, `SELECT count(*) FROM big_value_refs WHERE owner_kind = 'step'`))
+		require.Positive(t, objects.Puts(), "the result was stored before the kill")
+
+		require.NoError(t, w2.Start(ctx))
+		wctx, done := context.WithTimeout(ctx, time.Minute)
+		defer done()
+		_, err = s.WaitPipeline(wctx, runID, pipelineIs(domain.WfStatusCompleted))
+		require.NoError(t, err)
+
+		_, jobRuns = stepCounts(ctx, t, s, runID)
+		assert.Equal(t, map[string]int{"first": 1, "second": 1}, jobRuns)
+		assert.EqualValues(t, 1, calls.Load(), "the step with the large result ran once")
+		var output, payload string
+		require.NoError(t, s.DB.QueryRow(ctx, `
+			SELECT f.output_ref->>'key', r.payload_ref->>'key'
+			  FROM pipeline_step_runs f
+			  JOIN pipeline_step_runs n ON n.pipeline_run_id = f.pipeline_run_id AND n.step_ref = 'second'
+			  JOIN runs r ON r.pipeline_step_run_id = n.id
+			 WHERE f.pipeline_run_id = $1 AND f.step_ref = 'first'`, runID).Scan(&output, &payload))
+		assert.JSONEq(t, result, string(objects.Object(output)))
+		var got struct {
+			Parents map[string]json.RawMessage `json:"parent_outputs"`
+		}
+		require.NoError(t, json.Unmarshal(objects.Object(payload), &got))
+		assert.JSONEq(t, result, string(got.Parents["first"]), "the next step got the whole result")
+		assert.Zero(t, countRows(ctx, t, s, `
+			SELECT count(*) FROM big_value_refs x JOIN big_values v ON v.id = x.value_id WHERE v.state <> 'used'`), "every owned value is kept")
 	})
 }
 

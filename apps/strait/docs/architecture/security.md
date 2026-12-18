@@ -45,10 +45,11 @@ in none: a wait recorded in none is woken only by a step in none, and a step in 
 wait in an environment. The event is stored with the environment of its
 emitter (`StepCallback.emitEvent`), and its delivery compares the two.
 
-`/v1/deployments` is not limited by environment: an environment key creates, lists,
-finalizes, promotes, and rolls back the versions of any environment of its project. Nothing
-reads a deployment version when a run starts. These routes must be limited by environment
-before deployments drive execution.
+A key of one environment creates, reads and moves only the deployments of its environment, and only under the label of that
+environment. A deployment whose manifest is a bundle writes the whole project when it is promoted or rolled back, so it
+needs a project-wide key from the create on, and the promote asks for the permissions of the apply route. The manifest is
+stored as it was sent and `pipelines:read` shows it, so a bundle with a secret value in it is refused at the create. No run
+reads a deployment when it starts.
 
 A request that names a project (get, delete, suspension, settings, usage meters, project
 budgets) passes `access.ProjectPaths`, which returns the store scope or refuses. The

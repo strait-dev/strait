@@ -13,6 +13,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -43,6 +44,9 @@ func retryStepRuns(
 			sr.Status = domain.StepCompleted
 			sr.DepsCompleted = len(dependsOn)
 			sr.Output = cloneRaw(original.Output)
+			if original.OutputRef != nil {
+				sr.OutputRef, sr.OutputFrom = new(*original.OutputRef), original.ID
+			}
 			sr.StartedAt, sr.FinishedAt = &finished, &finished
 			sr.Counted = true
 			continue
@@ -279,6 +283,9 @@ func (e *PipelineEngine) retryRun(
 
 		// A retry is a new run, so it takes a place under the run limit.
 		if err := startPipelineRun(ctx, e.store, wfRun, stepRuns, now, wf.MaxConcurrentRuns); err != nil {
+			if errors.Is(err, store.ErrBlobNotFound) {
+				return retryRefused("the output of a completed step of pipeline run %s was deleted", originalRunID)
+			}
 			return fmt.Errorf("start retry pipeline run: %w", err)
 		}
 		e.after(ctx, func(ctx context.Context) { recordPipelineActiveRunDelta(ctx, 1) })

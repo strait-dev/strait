@@ -33,6 +33,8 @@ type batchEvent struct {
 	waitID string
 	// held is set for a workflow run the hold policy paused.
 	held *versionHeldPayload
+	// cleanup is set for a cleanup run that ended and left a cleanup undone.
+	cleanup *cleanupFailedPayload
 	// stale is set for an event that makes a cached value stale.
 	stale *staleEntry
 
@@ -98,7 +100,7 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 }
 
 // decodeStepEvent decodes the events that one step of a run writes: a pipeline step that changed state, an event
-// wait that opened, and a workflow run held at a code version that is gone.
+// wait that opened, a workflow run held at a code version that is gone, and a cleanup run that failed.
 func (e *batchEvent) decodeStepEvent() {
 	switch e.event.Topic {
 	case topicStepRunStateChanged:
@@ -112,6 +114,10 @@ func (e *batchEvent) decodeStepEvent() {
 	case store.TopicWorkflowRunVersionHeld:
 		if held, ok := decodeVersionHeld(e.event); ok {
 			e.held = &held
+		}
+	case store.TopicCleanupFailed:
+		if cleanup, ok := decodeCleanupFailed(e.event); ok {
+			e.cleanup = &cleanup
 		}
 	}
 }
@@ -134,7 +140,7 @@ func (e *batchEvent) finished() bool {
 // mayDeliver reports whether a subscription, a channel or a log drain could ask
 // for the event.
 func (e *batchEvent) mayDeliver() bool {
-	if e.approval != nil || e.stage != nil || e.held != nil {
+	if e.approval != nil || e.stage != nil || e.held != nil || e.cleanup != nil {
 		return true
 	}
 	if e.pipeline != nil {
@@ -237,6 +243,8 @@ func (r *Relay) buildRows(
 		return r.buildWait(e, waits[e.waitID], due)
 	case e.held != nil:
 		return r.buildVersionHeld(e, due)
+	case e.cleanup != nil:
+		return r.buildCleanupFailed(e, due)
 	default:
 		return nil
 	}
@@ -283,6 +291,9 @@ func (e *batchEvent) matchProjectTargets(hooks []store.OutboxWebhookTarget, chan
 		e.channels = channels
 	case e.held != nil:
 		e.hooks = approvalHooks(hooks, domain.WebhookEventWorkflowRunVersionHeld)
+		e.channels = channels
+	case e.cleanup != nil:
+		e.hooks = approvalHooks(hooks, domain.WebhookEventCleanupFailed)
 		e.channels = channels
 	default:
 		e.matchRunTargets(hooks, channels, drained)

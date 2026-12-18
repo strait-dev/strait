@@ -268,8 +268,8 @@ func FuzzNullByteStripping(f *testing.F) {
 }
 
 // 8. FuzzCronFieldCount
-// Fuzz validateCronFieldCount with random strings. Verify it only accepts
-// exactly 5 field expressions (the parser does not support seconds).
+// Fuzz the cron check of a job with random strings. Verify it only accepts
+// expressions of exactly 5 fields (the parser does not support seconds).
 
 func FuzzCronFieldCount(f *testing.F) {
 	f.Add("* * * * *")
@@ -284,14 +284,8 @@ func FuzzCronFieldCount(f *testing.F) {
 	f.Add("a b c d e f g h i j")
 
 	f.Fuzz(func(t *testing.T, expr string) {
-		err := validateCronFieldCount(expr)
-		fields := strings.Fields(expr)
-		fieldCount := len(fields)
-
-		if fieldCount == 5 {
-			assert.NoError(t, err)
-		} else {
-			assert.Error(t, err)
+		if err := domain.CheckJobCron(expr); err == nil {
+			assert.Len(t, strings.Fields(expr), 5)
 		}
 	})
 }

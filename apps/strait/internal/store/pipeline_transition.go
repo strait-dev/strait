@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -246,7 +248,7 @@ func lockedStepSelect(step string) string {
 		ORDER BY r.id FOR NO KEY UPDATE OF r)
 	SELECT ` + pipelineRunColumns + `,
 		s.id, s.pipeline_run_id, s.pipeline_step_id, s.step_ref, s.job_run_id, s.status,
-		s.deps_completed, s.deps_required, s.output, s.error, s.started_at, s.finished_at, s.attempt, s.created_at
+		s.deps_completed, s.deps_required, s.output, s.output_ref, s.error, s.started_at, s.finished_at, s.attempt, s.created_at
 	FROM runs r
 	JOIN pipeline_step_runs s ON s.pipeline_run_id = r.id
 	WHERE r.id IN (SELECT id FROM locked) AND s.` + step
@@ -322,8 +324,12 @@ type StepResolution struct {
 	// From is the status the step is expected to hold and Status the final one
 	// it takes. They are equal for a step that is already final.
 	From, Status domain.StepRunStatus
-	// Output, Error and FinishedAt are written when set and kept otherwise.
-	Output     json.RawMessage
+	// Output, OutputRef, Error and FinishedAt are written when set and kept otherwise. Output and
+	// OutputRef are not both set.
+	Output json.RawMessage
+	// OutputRef is the output that is kept in object storage, and OutputFrom who the step takes it from.
+	OutputRef  *domain.ValueRef
+	OutputFrom ValueOwner
 	Error      string
 	FinishedAt *time.Time
 	// Dependents are the step refs that count this step.
@@ -347,7 +353,8 @@ type StepAdvance struct {
 
 // ResolveStepRuns records the steps as finished, counts each toward its
 // dependents exactly once, and returns what each run can do next. It is one
-// statement for any number of steps. The caller holds the runs' locks.
+// statement for any number of steps, and two more when one of them takes a value in object storage. The
+// caller holds the runs' locks and, for such a value, the transaction that this is a part of.
 //
 //nolint:cyclop,gocognit,gocyclo,maintidx // One statement resolves a whole batch; its parameters and rows stay with it.
 func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (map[string]*StepAdvance, error) {
@@ -359,6 +366,7 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 	from := make([]string, len(steps))
 	to := make([]string, len(steps))
 	outputs := make([]*string, len(steps))
+	outputRefs := make([]*string, len(steps))
 	errs := make([]*string, len(steps))
 	finished := make([]*time.Time, len(steps))
 	var parents, refs []string
@@ -370,6 +378,7 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 			output := string(step.Output)
 			outputs[i] = &output
 		}
+		outputRefs[i] = valueRefText(step.OutputRef)
 		if step.Error != "" {
 			errs[i] = &step.Error
 		}
@@ -385,14 +394,15 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 	//nolint:dupword // the SQL selects one column into two output positions
 	rows, err := q.db.Query(ctx, `
 		WITH input AS (
-			SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::timestamptz[])
-				AS i(run_id, id, from_status, to_status, output, error, finished_at)
+			SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::timestamptz[], $11::text[])
+				AS i(run_id, id, from_status, to_status, output, error, finished_at, output_ref)
 		),
 		advanced_runs AS (SELECT DISTINCT run_id FROM input),
 		done AS (
 			UPDATE pipeline_step_runs s
 			SET status = i.to_status,
-			    output = COALESCE(i.output::jsonb, s.output),
+			    output = CASE WHEN i.output_ref IS NULL THEN COALESCE(i.output::jsonb, s.output) END,
+			    output_ref = CASE WHEN i.output IS NULL THEN COALESCE(i.output_ref::jsonb, s.output_ref) END,
 			    error = COALESCE(i.error, s.error),
 			    finished_at = COALESCE(i.finished_at, s.finished_at),
 			    advanced = true
@@ -446,7 +456,7 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 			WHERE s.pipeline_run_id = r.run_id AND s.status IN ('pending', 'waiting', 'running')
 			  AND s.id NOT IN (SELECT id FROM done)
 		)`,
-		runIDs, ids, from, to, outputs, errs, finished, parents, refs, readyStepsPerRun)
+		runIDs, ids, from, to, outputs, errs, finished, parents, refs, readyStepsPerRun, outputRefs)
 	if err != nil {
 		return nil, fmt.Errorf("resolve step runs: %w", err)
 	}
@@ -485,7 +495,33 @@ func (q *Queries) ResolveStepRuns(ctx context.Context, steps []StepResolution) (
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("resolve step runs: %w", err)
 	}
+	if err := q.takeStepOutputs(ctx, steps, advances); err != nil {
+		return nil, err
+	}
 	return advances, nil
+}
+
+// takeStepOutputs makes the steps this call ended own the outputs it wrote as references. It takes no
+// statement when there is none.
+func (q *Queries) takeStepOutputs(ctx context.Context, steps []StepResolution, advances map[string]*StepAdvance) error {
+	byProject := make(map[string][]ValueTake)
+	for i := range steps {
+		step := &steps[i]
+		advance := advances[step.PipelineRunID]
+		if step.OutputRef == nil || advance == nil || !slices.Contains(advance.Resolved, step.StepRunID) {
+			continue
+		}
+		projectID := step.OutputFrom.ProjectID
+		byProject[projectID] = append(byProject[projectID], ValueTake{
+			Owner: StepValueOwner(projectID, step.StepRunID), From: step.OutputFrom, Ref: *step.OutputRef,
+		})
+	}
+	for _, projectID := range slices.Sorted(maps.Keys(byProject)) {
+		if err := TakeEachBigValue(ctx, q.db, byProject[projectID]); err != nil {
+			return fmt.Errorf("take outputs of steps: %w", err)
+		}
+	}
+	return nil
 }
 
 // StartStepRuns marks the steps running with the job run that executes each. It
@@ -565,7 +601,7 @@ func (q *Queries) listUncountedStepRuns(ctx context.Context, pipelineRunID, proj
 	args := sqlArgs{pipelineRunID}
 	query := `
 		SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-		       deps_completed, deps_required, output, error, started_at, finished_at, attempt, created_at
+		       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
 		FROM pipeline_step_runs
 		WHERE pipeline_run_id = $1 AND NOT advanced
 		  AND status IN ('completed', 'failed', 'skipped', 'canceled')`

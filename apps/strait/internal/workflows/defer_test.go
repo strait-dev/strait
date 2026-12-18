@@ -78,11 +78,34 @@ func TestFailedCleanupEndsTheCleanupRunFailed(t *testing.T) { // WFL-149, WFL-15
 		Outcome: OutcomeFailed, Met: new(3),
 		Error: &StepError{Type: ErrTypeCleanupFailed, Message: "refund used up its tries"},
 	}}
-	state := store.WorkflowCallState{State: domain.RunStateRunning, Held: true, Attempt: 1, MaxAttempts: 3}
+	state := store.WorkflowCallState{State: domain.RunStateRunning, Held: true, Attempt: 1, MaxAttempts: 3, Cleanup: true}
 	move := lifecycleDecider(t, end).decide(state)
 	assert.Equal(t, domain.RunStateFailed, move.To, "the other cleanups ran; another call would find the same journal")
 	assert.Equal(t, domain.FailureReasonNonRetryable, move.Reason)
 	assert.False(t, move.NextAttempt)
 	require.NotNil(t, move.Declared)
 	assert.Equal(t, ErrTypeCleanupFailed, move.Declared.Type)
+}
+
+// WFL-149: the type strait.cleanup_failed means something only from the call of a cleanup run. The function of any
+// other run that throws it has thrown an error like every other, with the tries and the end that error has.
+func TestCleanupFailedType_WFL149_IsAnOrdinaryErrorOutsideACleanupRun(t *testing.T) {
+	t.Parallel()
+	thrown := func(errorType string, retry *bool) CallEnd {
+		return failedOutcome(&StepError{Type: errorType, Message: "thrown by the customer", Retry: retry}, "")
+	}
+	for name, tc := range map[string]struct {
+		retry *bool
+		state store.WorkflowCallState
+		want  domain.RunStateName
+	}{
+		"with a try left":       {state: heldOn(1, 3), want: domain.RunStateQueued},
+		"on the last try":       {state: heldOn(3, 3), want: domain.RunStateDeadLetter},
+		"that says retry false": {retry: new(false), state: heldOn(1, 3), want: domain.RunStateDeadLetter},
+	} {
+		move := lifecycleDecider(t, thrown(ErrTypeCleanupFailed, tc.retry)).decide(tc.state)
+		assert.Equal(t, tc.want, move.To, name)
+		assert.Equal(t, lifecycleDecider(t, thrown("strait.other", tc.retry)).decide(tc.state).To, move.To,
+			"%s: as any other type of error", name)
+	}
 }

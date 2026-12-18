@@ -226,3 +226,34 @@ func TestOBS010_TheCleanupRunStaysInTheTraceOfItsParent(t *testing.T) {
 	require.NoError(t, s.pool.QueryRow(t.Context(), `SELECT metadata FROM runs WHERE id = $1`, cleanup).Scan(&metadata))
 	assert.Empty(t, metadata, "a parent with no trace gives none")
 }
+
+// WFL-149: the deadline of a cleanup run ends it with a cleanup undone, so the timer that does it writes the event
+// and the Record entry too, for the cleanup run and for no other run of the same batch.
+func TestDefer_WFL149_TheDeadlineOfACleanupRunTellsThatItFailed(t *testing.T) {
+	s := newSelectDB(t, "workflows-wfl149-deadline")
+	parent := s.registered(t, "")
+	claim := s.claim(t, parent)
+	s.saveDefer(t, parent, claim, "refund")
+	s.endCall(t, parent, claim, store.WorkflowCallMove{To: domain.RunStateCompleted})
+	cleanup, ok := s.cleanupRunOf(t, parent)
+	require.True(t, ok)
+	_, err := s.pool.Exec(t.Context(), `UPDATE runs SET state = 'queued' WHERE id = $1 AND state = 'scheduled'`, cleanup)
+	require.NoError(t, err)
+	s.claim(t, cleanup)
+	_, err = s.pool.Exec(t.Context(),
+		`UPDATE timers SET fire_at = now() - interval '1 second' WHERE kind = 'run_deadline' AND subject_id = $1`, cleanup)
+	require.NoError(t, err)
+
+	ordinary := s.registered(t, "")
+	s.claim(t, ordinary)
+	s.fireDeadline(t, ordinary)
+
+	for run, want := range map[string]int{cleanup: 1, ordinary: 0} {
+		assert.Equal(t, domain.RunStateTimedOut, s.state(t, run))
+		assert.Equal(t, want, s.countOf(t, `SELECT count(*) FROM event_outbox
+			WHERE topic = 'cleanup.failed' AND aggregate_id = $1::text AND payload->>'state' = 'timed_out'`, run))
+		assert.Equal(t, want, s.countOf(t, `SELECT count(*) FROM record_entries
+			WHERE action = 'cleanup.failed' AND run_id = $1::uuid AND project_id = $2::uuid`, run, s.project))
+	}
+	assert.Equal(t, domain.RunStateCompleted, s.state(t, parent), "the parent keeps its end")
+}

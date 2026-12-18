@@ -16,6 +16,7 @@ import (
 	otelmetric "go.opentelemetry.io/otel/metric"
 
 	"strait/internal/api"
+	"strait/internal/bigvalue"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/crypto"
@@ -305,11 +306,18 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	// Pipeline progression runs on the path of whoever drives it.
 	definitions := pipelines.NewDefinitionCache(pipelines.PipelineDefinitionCacheConfig{Redis: rdb, VersionTTL: cfg.VersionCacheTTL})
-	newPipelines := func(path dataPath) pipelineRuntime {
+	values, err := newBigValues(ctx, cfg, pools)
+	if err != nil {
+		return err
+	}
+	newPipelines := func(path dataPath, values *bigvalue.Values) pipelineRuntime {
 		engine := pipelines.NewPipelineEngine(path.queries, path.queue, slog.Default()).
 			WithMaxNestingDepth(cfg.MaxPipelineNestingDepth).
 			WithMetrics(metrics).
 			WithDefinitionCache(definitions)
+		if values.Configured() {
+			engine.WithValues(values)
+		}
 		callback := pipelines.NewStepCallback(path.queries, engine, slog.Default()).
 			WithMetrics(metrics).
 			WithDefinitionCache(definitions).
@@ -317,10 +325,10 @@ func runServe(ctx context.Context, modeOverride string) error {
 			WithHandoffGroups()
 		return pipelineRuntime{engine: engine, callback: callback}
 	}
-	apiPipelines := newPipelines(paths.api)
-	dispatchPipelines := newPipelines(paths.dispatch)
-	timerPipelines := newPipelines(paths.timer)
-	backgroundPipelines := newPipelines(paths.background)
+	apiPipelines := newPipelines(paths.api, values.api)
+	dispatchPipelines := newPipelines(paths.dispatch, values.dispatch)
+	timerPipelines := newPipelines(paths.timer, values.timer)
+	backgroundPipelines := newPipelines(paths.background, values.background)
 
 	// All four paths end runs, so they share one job dependents cache and its listener.
 	dependents := dispatchPipelines.callback.WithJobDependentsCache()
@@ -367,10 +375,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		return err
 	}
 	apiApprovals, err := newApprovals(paths.api.queries, apiPipelines.callback, true)
-	if err != nil {
-		return err
-	}
-	values, err := newBigValues(ctx, cfg, pools)
 	if err != nil {
 		return err
 	}

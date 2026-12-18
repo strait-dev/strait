@@ -76,6 +76,9 @@ func (s *Server) admitStoredEvent(ctx context.Context, projectID string) error {
 // Without that transaction the count runs on its own connection and the check is a guard
 // rather than a hard cap.
 func (s *Server) admitCreate(ctx context.Context, projectID string, key usage.LimitKey) error {
+	if err := s.shareConfigBefore(ctx, projectID, key); err != nil {
+		return err
+	}
 	if s.resourceLimit == nil || projectID == "" {
 		return nil
 	}
@@ -93,6 +96,9 @@ func (s *Server) admitCreate(ctx context.Context, projectID string, key usage.Li
 // creates one request transaction holds. Without that transaction nothing is held
 // between creates, and nothing is locked.
 func (s *Server) lockCreate(ctx context.Context, projectID string, key usage.LimitKey) error {
+	if err := s.shareConfigBefore(ctx, projectID, key); err != nil {
+		return err
+	}
 	if s.resourceLimit == nil || projectID == "" {
 		return nil
 	}

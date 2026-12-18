@@ -82,7 +82,7 @@ func newChainingEnv(t *testing.T) chainingEnv {
 	values, err := bigvalue.New(store.NewScopedPool(chainingDB.Pool, chainingDB.Pool, false), objects, bigvalue.Options{})
 	require.NoError(t, err)
 	require.NoError(t, env.queries.CreateProject(ctx, &domain.Project{ID: env.project, OrgID: "org-chaining", Name: "chaining"}))
-	engine := pipelines.NewPipelineEngine(env.queries, env.queue, slog.Default())
+	engine := pipelines.NewPipelineEngine(env.queries, env.queue, slog.Default()).WithValues(values)
 	steps := pipelines.NewStepCallback(env.queries, engine, slog.Default())
 	env.deps = workerRuntimeDeps{
 		config: &config.Config{

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,6 +265,41 @@ func TestLateResults(t *testing.T) {
 			assert.Empty(t, store.statusUpdates(), "the run does not change")
 			require.Len(t, store.late, 1)
 			assert.JSONEq(t, `{"status":"completed","result":{"ok":true}}`, string(store.late[0]))
+		})
+	}
+
+	for name, tc := range map[string]struct {
+		takeErr error
+		want    string
+	}{
+		"PIPE-051 a late result by reference is the run's, so an undo can read it": {want: `{"status":"completed","result_ref":%s}`},
+		"PIPE-051 a late result whose value the run cannot take is kept as a failure": {
+			takeErr: orcstore.ErrBlobNotFound,
+			want:    `{"status":"failed","error":"dispatch: the value the result refers to cannot be used: blob not found"}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := testRun(1)
+			run.Status = domain.RunStateCanceled
+			store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{
+				getRunFn: func(context.Context, string) (*domain.JobRun, error) { return run, nil },
+				getJobFn: func(context.Context, string) (*domain.Job, error) { return workerModeJob(3), nil },
+			}}
+			exec := newDeadlineExecutor(t, store, nil)
+			exec.terminalRetryTimeout = -1
+			values := &fakeValues{takeErr: tc.takeErr}
+			exec.values = values
+			ref, result := resultRef(t)
+
+			_, err := exec.FinalizeWorkerRunResult(context.Background(), answeredTask(run), result)
+
+			require.NoError(t, err)
+			require.Len(t, store.late, 1)
+			assert.JSONEq(t, strings.ReplaceAll(tc.want, "%s", string(result.Output)), string(store.late[0]))
+			if tc.takeErr == nil {
+				assert.Equal(t, []domain.ValueRef{ref}, values.taken)
+			}
 		})
 	}
 

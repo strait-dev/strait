@@ -13,7 +13,7 @@ import (
 type CreateJobGroupRequest struct {
 	ProjectID   string `json:"project_id" validate:"required"`
 	Name        string `json:"name" validate:"required,max=255"`
-	Slug        string `json:"slug" validate:"required,max=255"`
+	Slug        string `json:"slug" validate:"required,max=255" doc:"Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters."`
 	Description string `json:"description,omitempty" validate:"max=2000"`
 }
 type UpdateJobGroupRequest struct {
@@ -31,9 +31,24 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 	if err := requireProjectWideScope(ctx, "job groups"); err != nil {
 		return nil, err
 	}
-	req := input.Body
+	group, err := s.createJobGroup(ctx, input.Body)
+	if err != nil {
+		return nil, err
+	}
+	s.emitAuditEvent(ctx, domain.AuditActionJobGroupCreated, "job_group", group.ID, map[string]any{
+		fieldName: group.Name,
+		fieldSlug: group.Slug,
+	})
+	return &CreateJobGroupOutput{Body: group}, nil
+}
+
+// createJobGroup validates and stores one job group.
+func (s *Server) createJobGroup(ctx context.Context, req CreateJobGroupRequest) (*domain.JobGroup, error) {
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
+	}
+	if err := requireSlug(req.Slug); err != nil {
+		return nil, err
 	}
 	scope, err := requestProjectScope(req.ProjectID)
 	if err != nil {
@@ -43,11 +58,7 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 	if err := s.jobGroupStore().CreateJobGroup(ctx, scope, group); err != nil {
 		return nil, internalError("failed to create job group", err)
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionJobGroupCreated, "job_group", group.ID, map[string]any{
-		fieldName: group.Name,
-		fieldSlug: group.Slug,
-	})
-	return &CreateJobGroupOutput{Body: group}, nil
+	return group, nil
 }
 
 type GetJobGroupInput struct {
@@ -115,19 +126,7 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 		if err != nil {
 			return nil, "", err
 		}
-		setIfGiven(&group.Name, req.Name)
-		setIfGiven(&group.Slug, req.Slug)
-		setIfGiven(&group.Description, req.Description)
-		err = s.jobGroupStore().UpdateJobGroup(ctx, scope, group)
-		switch {
-		case err == nil:
-			return group, scope.ProjectID(), nil
-		case errors.Is(err, store.ErrRowChanged):
-			return nil, scope.ProjectID(), err
-		case errors.Is(err, store.ErrJobGroupNotFound):
-			return nil, "", huma.Error404NotFound("job group not found")
-		}
-		return nil, "", internalError("failed to update job group", err)
+		return group, scope.ProjectID(), s.editJobGroup(ctx, scope, group, req)
 	})
 	if err != nil {
 		return nil, err
@@ -137,6 +136,27 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 		fieldName:    group.Name,
 	})
 	return &UpdateJobGroupOutput{Body: group}, nil
+}
+
+// editJobGroup applies the request to group and writes the group. A group that changed since it was read is
+// store.ErrRowChanged, which editRow answers.
+func (s *Server) editJobGroup(ctx context.Context, scope store.ProjectScope, group *domain.JobGroup, req UpdateJobGroupRequest) error {
+	setIfGiven(&group.Name, req.Name)
+	if req.Slug != nil && *req.Slug != group.Slug {
+		if err := requireSlug(*req.Slug); err != nil {
+			return err
+		}
+		group.Slug = *req.Slug
+	}
+	setIfGiven(&group.Description, req.Description)
+	err := s.jobGroupStore().UpdateJobGroup(ctx, scope, group)
+	switch {
+	case err == nil, errors.Is(err, store.ErrRowChanged):
+		return err
+	case errors.Is(err, store.ErrJobGroupNotFound):
+		return huma.Error404NotFound("job group not found")
+	}
+	return internalError("failed to update job group", err)
 }
 
 type DeleteJobGroupInput struct {

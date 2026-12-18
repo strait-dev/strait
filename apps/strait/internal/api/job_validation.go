@@ -2,55 +2,54 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/robfig/cron/v3"
 
 	"strait/internal/domain"
 )
 
-const defaultJobQueueName = "default"
+const (
+	fieldCron                = "cron"
+	fieldExecutionWindowCron = "execution_window_cron"
+	fieldTimezone            = "timezone"
+	fieldPayloadSchema       = "payload_schema"
+	fieldResultSchema        = "result_schema"
+)
 
-// validateCreateJobCronFields validates the cron and execution_window_cron expressions.
-func validateCreateJobCronFields(req *CreateJobRequest) error {
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	if req.Cron != "" {
-		if err := validateCronFieldCount(req.Cron); err != nil {
-			return huma.Error400BadRequest(err.Error())
+// checkJobSchedule checks when a job runs: its schedule, its execution window and the time zone
+// both are read in. The scheduler skips a schedule whose time zone does not load, so it is refused
+// here instead.
+func checkJobSchedule(cron, windowCron, timezone string) error {
+	if cron != "" {
+		if err := domain.CheckJobCron(cron); err != nil {
+			return fieldRefused(fieldCron, err)
 		}
-		if _, err := domain.ParseCron(parser, req.Cron); err != nil {
-			return huma.Error400BadRequest("invalid cron expression")
-		}
-		if err := checkScheduleInterval(req.Cron); err != nil {
-			return huma.Error400BadRequest(err.Error())
+		if err := checkScheduleInterval(cron); err != nil {
+			return fieldRefused(fieldCron, err)
 		}
 	}
-	if req.ExecutionWindowCron != "" {
-		if err := validateCronFieldCount(req.ExecutionWindowCron); err != nil {
-			return huma.Error400BadRequest(err.Error())
+	if windowCron != "" {
+		if err := domain.CheckJobCron(windowCron); err != nil {
+			return fieldRefused(fieldExecutionWindowCron, err)
 		}
-		if _, err := domain.ParseCron(parser, req.ExecutionWindowCron); err != nil {
-			return huma.Error400BadRequest("invalid execution_window_cron expression")
-		}
+	}
+	if err := domain.CheckTimezone(timezone); err != nil {
+		return fieldRefused(fieldTimezone, err)
 	}
 	return nil
 }
 
-func validateOptionalCron(expr *string, invalidMessage string) error {
-	if expr == nil || *expr == "" {
-		return nil
+func checkJobSchemas(payload, result json.RawMessage) error {
+	if err := domain.CheckPayloadSchema(payload); err != nil {
+		return fieldRefused(fieldPayloadSchema, err)
 	}
-	if err := validateCronFieldCount(*expr); err != nil {
-		return huma.Error400BadRequest(err.Error())
-	}
-	parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
-	if _, err := domain.ParseCron(parser, *expr); err != nil {
-		return huma.Error400BadRequest(invalidMessage)
+	if err := domain.CheckPayloadSchema(result); err != nil {
+		return fieldRefused(fieldResultSchema, err)
 	}
 	return nil
 }
@@ -102,7 +101,7 @@ func validateQueueName(name string) error {
 
 func normalizeJobQueueName(name string) string {
 	if name == "" {
-		return defaultJobQueueName
+		return domain.NewJobDefaults().Queue
 	}
 	return name
 }
@@ -111,8 +110,6 @@ const (
 	maxTags           = 20
 	maxTagKeyLength   = 64
 	maxTagValueLength = 256
-	// cronFieldCount is the fields of a cron expression without seconds.
-	cronFieldCount = 5
 )
 
 func validateTags(tags map[string]string) error {
@@ -174,17 +171,6 @@ func (s *Server) validateWindowsAgainstRetention(rateLimitWindowSecs, dedupWindo
 	}
 	if dedupWindowSecs > maxSecs {
 		return fmt.Errorf("dedup_window_secs (%d) exceeds hot retention (%d seconds)", dedupWindowSecs, maxSecs)
-	}
-	return nil
-}
-
-// validateCronFieldCount checks that a cron expression has exactly 5 fields
-// (minute, hour, day-of-month, month, day-of-week). The cron parser is
-// configured without seconds support, so 6-field expressions are rejected.
-func validateCronFieldCount(expr string) error {
-	fields := strings.Fields(expr)
-	if len(fields) != cronFieldCount {
-		return fmt.Errorf("cron expression must have exactly 5 fields (minute hour day-of-month month day-of-week), got %d", len(fields))
 	}
 	return nil
 }

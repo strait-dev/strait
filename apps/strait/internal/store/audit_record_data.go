@@ -10,9 +10,10 @@ import (
 	"io"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
+
+	"strait/internal/crypto"
 )
 
 // RecordDataCapBytes is the largest data one Record entry stores. Larger data is
@@ -28,164 +29,8 @@ const (
 	recordHiddenOpaque = "[hidden]"
 )
 
-// SecretShape is a known secret format. Redaction works on the value, not on the
-// key: a provider key stored under "note" is removed all the same. The patterns
-// anchor on a prefix and a minimum length so ids and hashes do not match.
-type SecretShape struct {
-	Name    string
-	Pattern *regexp.Regexp
-	// needs lists literals of which a string must hold at least one to match
-	// Pattern, and foldCase says they are compared without regard to ASCII case.
-	// It lets the scan skip the matcher for a string that cannot hold the shape.
-	needs    []string
-	foldCase bool
-}
-
-// mayMatch is false only when the shape's pattern cannot match s.
-func (sh SecretShape) mayMatch(s string) bool {
-	for _, literal := range sh.needs {
-		if sh.foldCase {
-			if containsFold(s, literal) {
-				return true
-			}
-		} else if strings.Contains(s, literal) {
-			return true
-		}
-	}
-	return len(sh.needs) == 0
-}
-
-// mayMatchBytes is mayMatch for raw JSON text.
-func (sh SecretShape) mayMatchBytes(b []byte) bool {
-	for _, literal := range sh.needs {
-		if sh.foldCase {
-			if containsFoldBytes(b, literal) {
-				return true
-			}
-		} else if bytes.Contains(b, []byte(literal)) {
-			return true
-		}
-	}
-	return len(sh.needs) == 0
-}
-
-// containsFold reports whether s holds lower, an all-lowercase ASCII literal, in
-// any ASCII case. The letters of the literals used here have no other Unicode
-// case form, so this finds what a case-insensitive pattern finds.
-func containsFold(s, lower string) bool {
-	if lower == "" {
-		return true
-	}
-	for start := 0; start+len(lower) <= len(s); {
-		i := indexFoldByteString(s[start:], lower[0])
-		if i < 0 {
-			return false
-		}
-		pos := start + i
-		if pos+len(lower) > len(s) {
-			return false
-		}
-		if equalFoldStringAt(s, pos, lower) {
-			return true
-		}
-		start = pos + 1
-	}
-	return false
-}
-
-func containsFoldBytes(b []byte, lower string) bool {
-	if lower == "" {
-		return true
-	}
-	for start := 0; start+len(lower) <= len(b); {
-		i := indexFoldByte(b[start:], lower[0])
-		if i < 0 {
-			return false
-		}
-		pos := start + i
-		if pos+len(lower) > len(b) {
-			return false
-		}
-		if equalFoldBytesAt(b, pos, lower) {
-			return true
-		}
-		start = pos + 1
-	}
-	return false
-}
-
-func indexFoldByteString(s string, lower byte) int {
-	if lower >= 'a' && lower <= 'z' {
-		lo := strings.IndexByte(s, lower)
-		hi := strings.IndexByte(s, lower-('a'-'A'))
-		if lo < 0 {
-			return hi
-		}
-		if hi < 0 || lo < hi {
-			return lo
-		}
-		return hi
-	}
-	return strings.IndexByte(s, lower)
-}
-
-func indexFoldByte(b []byte, lower byte) int {
-	if lower >= 'a' && lower <= 'z' {
-		lo := bytes.IndexByte(b, lower)
-		hi := bytes.IndexByte(b, lower-('a'-'A'))
-		if lo < 0 {
-			return hi
-		}
-		if hi < 0 || lo < hi {
-			return lo
-		}
-		return hi
-	}
-	return bytes.IndexByte(b, lower)
-}
-
-func equalFoldStringAt(s string, pos int, lower string) bool {
-	for i := range len(lower) {
-		c := s[pos+i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lower[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func equalFoldBytesAt(b []byte, pos int, lower string) bool {
-	for i := range len(lower) {
-		c := b[pos+i]
-		if 'A' <= c && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		if c != lower[i] {
-			return false
-		}
-	}
-	return true
-}
-
-var recordSecretShapes = []SecretShape{
-	{Name: "stripe_secret_key", Pattern: regexp.MustCompile(`\bsk_(live|test)_[A-Za-z0-9]{16,}\b`), needs: []string{"sk_live_", "sk_test_"}},
-	{Name: "webhook_signing_secret", Pattern: regexp.MustCompile(`\bwhsec_[A-Za-z0-9]{16,}\b`), needs: []string{"whsec_"}},
-	{Name: "endpoint_signing_secret", Pattern: regexp.MustCompile(`\besec_[a-f0-9]{64}\b`), needs: []string{"esec_"}},
-	{Name: "github_personal_token", Pattern: regexp.MustCompile(`\bghp_[A-Za-z0-9]{20,}\b`), needs: []string{"ghp_"}},
-	{Name: "slack_bot_token", Pattern: regexp.MustCompile(`\bxox[bpas]-[A-Za-z0-9-]{20,}\b`), needs: []string{"xox"}},
-	{Name: "jwt_like", Pattern: regexp.MustCompile(`\bey[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`), needs: []string{"ey"}},
-	{Name: "aws_access_key", Pattern: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`), needs: []string{"AKIA"}},
-	{Name: "google_api_key", Pattern: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), needs: []string{"AIza"}},
-	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)\bBearer [A-Za-z0-9._~+/=-]{16,}\b`), needs: []string{"bearer "}, foldCase: true},
-	{Name: "private_key_block", Pattern: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), needs: []string{"-----BEGIN "}}, //nolint:gocritic // The PEM armor is recognizable spelled out.
-	{Name: "strait_api_key_raw", Pattern: regexp.MustCompile(`\bstrait_[a-f0-9]{40,}\b`), needs: []string{"strait_"}},
-}
-
-// SecretShapes returns the formats RedactSecretShapes removes.
-func SecretShapes() []SecretShape { return slices.Clone(recordSecretShapes) }
+// recordShapes are the secret formats that the data of an entry never keeps.
+var recordShapes = crypto.SecretShapes()
 
 // RedactSecretShapes replaces every secret-shaped part of every string in a
 // decoded JSON value, object keys included, with "[redacted:<shape>]", and
@@ -254,8 +99,8 @@ func redactValue(value any, found *map[string]struct{}) (any, bool) {
 //nolint:gocritic // found stays nil until a shape matches, which is the point of the pointer
 func redactString(v string, found *map[string]struct{}) (string, bool) {
 	out := v
-	for _, shape := range recordSecretShapes {
-		if !shape.mayMatch(out) {
+	for _, shape := range recordShapes {
+		if !shape.MayMatch(out) {
 			continue
 		}
 		if shape.Pattern.MatchString(out) {
@@ -471,8 +316,8 @@ func cannotHoldSecretShape(details []byte) bool {
 	if bytes.IndexByte(details, '\\') >= 0 {
 		return false
 	}
-	for _, shape := range recordSecretShapes {
-		if shape.mayMatchBytes(details) {
+	for _, shape := range recordShapes {
+		if shape.MayMatchBytes(details) {
 			return false
 		}
 	}

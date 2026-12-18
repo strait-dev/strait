@@ -24,6 +24,8 @@ type finishedStep struct {
 	// from is the status the database holds. It equals step.Status when the end
 	// is already written and only needs counting.
 	from domain.StepRunStatus
+	// outputFrom is who the step takes step.OutputRef from, when this transition writes it.
+	outputFrom storepkg.ValueOwner
 	// counted runs after the commit when this transition counted the step.
 	counted func(context.Context)
 }
@@ -51,6 +53,9 @@ func (s *StepCallback) finishRound(ctx context.Context, finished []finishedStep)
 	for i := range finished {
 		f := &finished[i]
 		resolutions[i] = f.resolution()
+		if resolutions[i].OutputRef != nil {
+			s.values.readThrough(f.step.ID, f.outputFrom)
+		}
 		if _, ok := byRun[f.step.PipelineRunID]; !ok {
 			order = append(order, f.wc)
 		}
@@ -229,6 +234,7 @@ func (f *finishedStep) resolution() storepkg.StepResolution {
 	}
 	if f.from != f.step.Status {
 		resolution.Output = f.step.Output
+		resolution.OutputRef, resolution.OutputFrom = f.step.OutputRef, f.outputFrom
 		resolution.Error = f.step.Error
 		resolution.FinishedAt = f.step.FinishedAt
 	}
@@ -281,7 +287,7 @@ type readySteps struct {
 	// running are the step refs running now.
 	running []string
 	// outputs of finished steps already in hand, by step ref.
-	outputs map[string]json.RawMessage
+	outputs map[string]storepkg.StepOutput
 	// statuses of the run's steps, read when a condition needs them.
 	statuses map[string]domain.StepRunStatus
 	// holdAsWaiting moves a pending step a limit holds back to waiting. A run's
@@ -294,13 +300,13 @@ func readyAfter(advance *storepkg.StepAdvance, finished []*finishedStep) readySt
 		candidates: append(append([]domain.PipelineStepRun(nil), advance.Ready...), advance.Held...),
 		held:       make(map[string]struct{}, len(advance.Held)),
 		running:    advance.Running,
-		outputs:    make(map[string]json.RawMessage, len(finished)),
+		outputs:    make(map[string]storepkg.StepOutput, len(finished)),
 	}
 	for i := range advance.Held {
 		ready.held[advance.Held[i].ID] = struct{}{}
 	}
 	for _, f := range finished {
-		ready.outputs[f.step.StepRef] = f.step.Output
+		ready.outputs[f.step.StepRef] = storepkg.StepOutput{StepRunID: f.step.ID, Inline: f.step.Output, Ref: f.step.OutputRef}
 	}
 	sortStepRuns(ready.candidates)
 	return ready
@@ -407,6 +413,10 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 		if err != nil {
 			return nil, err
 		}
+		if s.values.wanted() != nil {
+			// The other steps of the round ask for their values too, so that one load brings them all.
+			continue
+		}
 		created := stepRun
 		running, err := s.engine.startOrCollect(ctx, &stepRun, &step, wc.run, parentOutputs, jobs)
 		if err != nil {
@@ -422,6 +432,9 @@ func (s *StepCallback) startReady(ctx context.Context, wc *wfCtx, ready readySte
 		if ready.statuses != nil {
 			ready.statuses[stepRun.StepRef] = lo.Ternary(running, domain.StepRunning, stepRun.Status)
 		}
+	}
+	if err := s.values.wanted(); err != nil {
+		return nil, err
 	}
 	return skipped, nil
 }
@@ -449,7 +462,8 @@ func (s *StepCallback) conditionAllows(ctx context.Context, wc *wfCtx, step *dom
 }
 
 // parentOutputs is the object of the outputs of step's dependencies. The outputs
-// of the steps that just finished are in hand, so a chain reads none.
+// of the steps that just finished are in hand, so a chain reads none. A large output that has to be
+// loaded first is noted in s.values and left out.
 //
 //nolint:gocognit // Reads under the project scope of the transition that starts the steps; it stays whole.
 func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domain.PipelineStep, ready *readySteps) (json.RawMessage, error) {
@@ -457,7 +471,7 @@ func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domai
 		return nil, nil
 	}
 	if ready.outputs == nil {
-		ready.outputs = make(map[string]json.RawMessage, len(step.DependsOn))
+		ready.outputs = make(map[string]storepkg.StepOutput, len(step.DependsOn))
 	}
 	if !lo.EveryBy(step.DependsOn, func(ref string) bool { _, ok := ready.outputs[ref]; return ok }) {
 		scope, scopeErr := wc.scope()
@@ -477,10 +491,20 @@ func (s *StepCallback) parentOutputs(ctx context.Context, wc *wfCtx, step *domai
 			}
 		}
 	}
+	return s.collectOutputs(wc, step, ready.outputs)
+}
+
+// collectOutputs is the object of the outputs of step's dependencies that are in hand.
+func (s *StepCallback) collectOutputs(wc *wfCtx, step *domain.PipelineStep, known map[string]storepkg.StepOutput) (json.RawMessage, error) {
 	outputs := make(map[string]json.RawMessage, len(step.DependsOn))
 	for _, ref := range step.DependsOn {
-		if output := ready.outputs[ref]; len(output) > 0 {
-			outputs[ref] = output
+		output := known[ref]
+		data, _, err := s.values.output(wc.run.ProjectID, output.StepRunID, output.Inline, output.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("read output of step %s: %w", ref, err)
+		}
+		if len(data) > 0 {
+			outputs[ref] = data
 		}
 	}
 	payload, err := json.Marshal(outputs)

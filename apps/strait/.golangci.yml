@@ -222,6 +222,7 @@ linters:
             - "strait/internal/api/"
             - "strait/internal/apikeycache$"
             - "strait/internal/approvals$"
+            - "strait/internal/bundle$"
             - "strait/internal/cache$"
             - "strait/internal/clickhouse$"
             - "strait/internal/config$"
@@ -260,7 +261,7 @@ linters:
             - "strait/schemas$"
           deny:
             - pkg: "strait/"
-              desc: "api may import access, approvals, events, projects, record, runs, workflows, schemas and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
+              desc: "api may import access, approvals, bundle, events, projects, record, runs, workflows, schemas and config, crashpoint, crypto, deadletter, dispatch/workertask, domain, errors, groupcommit, pgtuning, redisadapter, store, telemetry, testutil, wake; see docs/architecture/overview.md"
             - pkg: "github.com/jackc/pgx"
               desc: "only internal/store imports the database driver"
         apikeycache:

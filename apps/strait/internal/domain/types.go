@@ -37,6 +37,9 @@ const (
 	// WebhookEventWorkflowRunVersionHeld is a workflow run the hold policy paused because no endpoint or worker
 	// runs its code version any more. It waits for that version to be registered again, or for a person.
 	WebhookEventWorkflowRunVersionHeld = "workflow_run.version_held"
+
+	// WebhookEventCleanupFailed is a cleanup run that ended and left a cleanup of its workflow run undone.
+	WebhookEventCleanupFailed = "cleanup.failed"
 )
 
 const (
@@ -1082,25 +1085,46 @@ func (s DeploymentVersionStatus) IsValid() bool {
 	}
 }
 
+// DeploymentManifestFormat says what the manifest of a deployment is.
+type DeploymentManifestFormat string
+
+const (
+	// DeploymentManifestJSON is any JSON document. Strait keeps it and never reads it.
+	DeploymentManifestJSON DeploymentManifestFormat = "json"
+	// DeploymentManifestBundle is the configuration of the project, which a promote applies.
+	DeploymentManifestBundle DeploymentManifestFormat = "bundle"
+)
+
+func (f DeploymentManifestFormat) IsValid() bool {
+	return f == DeploymentManifestJSON || f == DeploymentManifestBundle
+}
+
 type DeploymentVersion struct {
-	ID                     string                  `json:"id"`
-	ProjectID              string                  `json:"project_id"`
-	Environment            string                  `json:"environment"`
-	Runtime                string                  `json:"runtime"`
-	ArtifactURI            string                  `json:"artifact_uri"`
-	Manifest               json.RawMessage         `json:"manifest,omitempty"`
-	Checksum               string                  `json:"checksum,omitempty"`
-	Status                 DeploymentVersionStatus `json:"status"`
-	Strategy               DeploymentStrategy      `json:"strategy"`
-	CanaryPercent          *int                    `json:"canary_percent,omitempty"`
-	CanaryDuration         *time.Duration          `json:"canary_duration,omitempty"`
-	FinalizedAt            *time.Time              `json:"finalized_at,omitempty"`
-	PromotedAt             *time.Time              `json:"promoted_at,omitempty"`
-	RollbackFromDeployment string                  `json:"rollback_from_deployment_id,omitempty"`
-	CreatedBy              string                  `json:"created_by,omitempty"`
-	UpdatedBy              string                  `json:"updated_by,omitempty"`
-	CreatedAt              time.Time               `json:"created_at"`
-	UpdatedAt              time.Time               `json:"updated_at"`
+	ID             string                   `json:"id"`
+	ProjectID      string                   `json:"project_id"`
+	Environment    string                   `json:"environment"`
+	Runtime        string                   `json:"runtime"`
+	ArtifactURI    string                   `json:"artifact_uri"`
+	Manifest       json.RawMessage          `json:"manifest,omitempty"`
+	ManifestFormat DeploymentManifestFormat `json:"manifest_format" enum:"json,bundle"`
+	// ManifestChecksum is made by the server. Checksum is the caller's own, of the artifact.
+	ManifestChecksum string                  `json:"manifest_checksum"`
+	Checksum         string                  `json:"checksum,omitempty"`
+	Status           DeploymentVersionStatus `json:"status"`
+	Strategy         DeploymentStrategy      `json:"strategy"`
+	CanaryPercent    *int                    `json:"canary_percent,omitempty"`
+	CanaryDuration   *time.Duration          `json:"canary_duration,omitempty"`
+	FinalizedAt      *time.Time              `json:"finalized_at,omitempty"`
+	PromotedAt       *time.Time              `json:"promoted_at,omitempty"`
+	// ReplacedDeployment was active when this one was promoted: a rollback from this one goes there. A rollback
+	// to this one does not change it.
+	ReplacedDeployment string `json:"replaced_deployment_id,omitempty"`
+	// RollbackFromDeployment was active when a rollback went to this one.
+	RollbackFromDeployment string    `json:"rollback_from_deployment_id,omitempty"`
+	CreatedBy              string    `json:"created_by,omitempty"`
+	UpdatedBy              string    `json:"updated_by,omitempty"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
 }
 
 // PipelineRunStatus represents the status of a pipeline run.
@@ -1455,11 +1479,16 @@ type CompensationRun struct {
 	JobRunID          string          `json:"job_run_id,omitempty"`
 	Status            string          `json:"status"` // pending, running, completed, failed
 	Input             json.RawMessage `json:"input,omitempty"`
+	// OriginalOutputRef is the output of the step to undo when it is kept in object storage. Input then
+	// leaves it out.
+	OriginalOutputRef *ValueRef       `json:"original_output_ref,omitempty"`
 	Output            json.RawMessage `json:"output,omitempty"`
-	Error             string          `json:"error,omitempty"`
-	StartedAt         *time.Time      `json:"started_at,omitempty"`
-	FinishedAt        *time.Time      `json:"finished_at,omitempty"`
-	CreatedAt         time.Time       `json:"created_at"`
+	// OutputRef is set in place of Output when the result of the undo job is kept in object storage.
+	OutputRef  *ValueRef  `json:"output_ref,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 // CompensationRunStatus constants.
@@ -1617,10 +1646,14 @@ type PipelineStepRun struct {
 	DepsCompleted  int             `json:"deps_completed"`
 	DepsRequired   int             `json:"deps_required"`
 	Output         json.RawMessage `json:"output,omitempty"`
-	Error          string          `json:"error,omitempty"`
-	StartedAt      *time.Time      `json:"started_at,omitempty"`
-	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
+	// OutputRef is set in place of Output when the output is kept in object storage.
+	OutputRef  *ValueRef  `json:"output_ref,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	// OutputFrom is the step run a new step run takes OutputRef from, as in a retried run.
+	OutputFrom string `json:"-"`
 	// Counted is set when a step is created already final and its dependents'
 	// counts already include it, as in a retried run.
 	Counted bool `json:"-"`

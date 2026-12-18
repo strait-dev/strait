@@ -244,9 +244,10 @@ func TestUndoJobRun_RUNS349(t *testing.T) {
 	run.TraceContext = map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "tracestate": "vendor=value"}
 	wc := testWfCtx(run, []domain.PipelineStep{step})
 
-	job := undoJobRun(t.Context(), wc, &domain.CompensationRun{
+	job, err := (&StepCallback{}).undoJobRun(t.Context(), wc, &domain.CompensationRun{
 		ID: "cr-1", StepRunID: "sr-1", StepRef: "charge", CompensationJobID: "job-refund", Input: json.RawMessage(`{"step_ref":"charge"}`),
 	})
+	require.NoError(t, err)
 
 	assert.Equal(t, "job-refund", job.JobID)
 	assert.Equal(t, testProjectID, job.ProjectID)

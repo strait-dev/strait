@@ -132,7 +132,7 @@ var unscopedStatements = map[string][]string{
 		"CreateResourcePolicy", "CreateRotatedAPIKey", "CreateRun", "CreateTagPolicy", "CreateWebhookDelivery",
 		"CreateWebhookSubscription", "CreateWorkerTask", "CreatePipeline", "CreatePipelineRun",
 		"CreatePipelineRunBootstrap", "DLQDepths", "EnqueueRunWebhook", "FlushWorkerLiveness",
-		"LockRunsOfApprovals", "LookupBigValue", "ReleaseBigValues", "TakeBigValues",
+		"LockRunsOfApprovals", "LookupBigValue", "ReleaseBigValues", "TakeBigValues", "TakeEachBigValue",
 		"InsertBatchBufferItem", "InsertDebouncePendingIfAbsent", "InsertOutboxEvents", "InsertRun", "InsertRuns",
 		"MoveSchedules", "ProvisionProject", "RecordLateWorkerAnswer", "RecordWorkerAnswer", "RegisterWorker", "SetTriggerKeyRun",
 		"UpdateClaimedNotificationDelivery", "UpdateClaimedWebhookDeliveries",

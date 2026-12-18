@@ -39,12 +39,18 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 	if err := validateJobSlug(req.Slug); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+		return nil, fieldRefused(fieldSlug, err)
 	}
 
 	clone := copyJobDefinition(source, req.Name, req.Slug, actorFromContext(ctx))
 
-	// The source may predate the project's minimum interval.
+	// The source may predate these checks and the project's minimum interval.
+	if err := checkJobSchedule(clone.Cron, clone.ExecutionWindowCron, clone.Timezone); err != nil {
+		return nil, err
+	}
+	if err := checkJobSchemas(clone.PayloadSchema, clone.ResultSchema); err != nil {
+		return nil, err
+	}
 	if err := s.checkProjectScheduleInterval(ctx, clone.ProjectID, clone.Cron); err != nil {
 		return nil, err
 	}

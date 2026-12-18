@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -282,13 +283,16 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 	var taken []store.Timer
 	var fired firedTimers
 	var pending *effects
-	err := runTransaction(ctx, d.queries, d.callback.runQueue(), func(ctx context.Context, q *store.Queries) error {
+	values := d.callback.valueSession()
+	err := runTransaction(ctx, d.queries, d.callback.runQueue(), values, func(ctx context.Context, q *store.Queries) error {
 		// This runs again after a serialization failure or an unprepared route.
 		fired, pending = firedTimers{}, &effects{}
 		var err error
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {
 			return err
 		}
+		// A batch that needs large values is fired in halves: what one timer waits for delays no other.
+		values.together = len(taken) > 1
 		wakes, err := d.wakesOf(ctx, q, taken)
 		if err != nil {
 			return err
@@ -299,7 +303,7 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 		if err := d.apply(ctx, q, taken, &wakes, &fired); err != nil {
 			return err
 		}
-		return d.settle(ctx, q, &fired, pending)
+		return d.settle(ctx, q, &fired, transition{effects: pending, queries: q, values: values})
 	})
 	if err != nil {
 		return err
@@ -315,10 +319,13 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 
 // settle moves what the timers settled: the job runs back to the queue and the pipelines on. It is
 // the last of the transaction.
-func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *firedTimers, pending *effects) error {
-	bound, err := d.callback.bind(ctx, q, transition{effects: pending, queries: q})
+func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *firedTimers, in transition) error {
+	bound, err := d.callback.bind(ctx, q, in)
 	if err != nil {
 		return err
+	}
+	if len(fired.records) > 0 {
+		in.effects.appender, in.effects.audit = q, append(in.effects.audit, fired.records...)
 	}
 	if err := d.announceQueued(ctx, q, bound, fired.queued); err != nil {
 		return err
@@ -326,7 +333,7 @@ func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *fired
 	if err := d.advance(ctx, q, bound, fired); err != nil {
 		return err
 	}
-	if err := pending.beforeCommit(ctx); err != nil {
+	if err := in.effects.beforeCommit(ctx); err != nil {
 		return err
 	}
 	crashpoint.Hit(crashpoint.TimersBeforeCommit)
@@ -380,9 +387,11 @@ type firedTimers struct {
 	sleeps       []domain.EventTrigger
 	timedOutWait []domain.EventTrigger
 	// received are the waits an event ended, and queued the job runs among them.
-	received     []domain.EventTrigger
-	queued       []string
-	runs         []domain.JobRun
+	received []domain.EventTrigger
+	queued   []string
+	runs     []domain.JobRun
+	// records are the Record entries of the runs among them that have one, appended last.
+	records      []*domain.AuditEvent
 	pipelines    []closedRun
 	stepAdvances []string
 	undos        []string
@@ -508,12 +517,24 @@ func (d *TimerDriver) timeOutRuns(ctx context.Context, q *store.Queries, ids []s
 	if _, err := q.CancelDescendantsOfRuns(ctx, parents, now, "parent run timed out"); err != nil {
 		return fmt.Errorf("cancel children of timed out runs: %w", err)
 	}
+	if fired.records, err = tellTimedOutCleanups(ctx, q, ending); err != nil {
+		return err
+	}
 	for _, run := range ending {
 		d.logger.Warn("run timed out", "run_id", run.ID, "job_id", run.JobID, "from_status", run.Status)
 		run.Status, run.FinishedAt = domain.RunStateTimedOut, &now
 		fired.runs = append(fired.runs, *run)
 	}
 	return nil
+}
+
+// tellTimedOutCleanups writes the cleanup.failed event of each cleanup run among ended, and returns their Record
+// entries: a cleanup run that its deadline ends left a cleanup undone (specs/workflowcleanup, Deadline).
+func tellTimedOutCleanups(ctx context.Context, q *store.Queries, ended []*domain.JobRun) ([]*domain.AuditEvent, error) {
+	cleanups := lo.FilterMap(ended, func(run *domain.JobRun, _ int) (string, bool) {
+		return run.ID, run.TriggeredBy == store.WorkflowCleanupTrigger
+	})
+	return q.PublishCleanupsFailed(ctx, store.NewSystemScope("run deadlines"), cleanups)
 }
 
 func (d *TimerDriver) timeOutPipeline(ctx context.Context, q *store.Queries, pipelineRunID string, fired *firedTimers) error {

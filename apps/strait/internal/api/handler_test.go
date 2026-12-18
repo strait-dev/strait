@@ -2610,7 +2610,7 @@ func TestHandleUpdateJob_VersionConflict_Returns409(t *testing.T) {
 			Code)
 }
 
-func TestValidateCronFieldCount(t *testing.T) {
+func TestCheckJobCronFieldCount(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		expr    string
@@ -2624,7 +2624,7 @@ func TestValidateCronFieldCount(t *testing.T) {
 		{"*", true},
 	}
 	for _, tt := range tests {
-		err := validateCronFieldCount(tt.expr)
+		err := domain.CheckJobCron(tt.expr)
 		assert.Equal(
 			t, tt.wantErr, (err !=
 				nil),
