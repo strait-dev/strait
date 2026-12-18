@@ -29,6 +29,7 @@ runs become rows of `runs` next.
 | Webhook event types (used by `api`, `events` and `scheduler`) | `RunEventType`, `SubscribableWebhookEventTypes`, `SubscribedTo` (a named type or `*`) |
 | Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
+| What PostgreSQL stores (used by `worker`, `workflows` and `store`) | `CheckStorableJSON` (why a `jsonb` column would refuse a value), `StorableText` |
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
 | Secrets | `SealedValue` (an envelope or a value that never prints), `SecretValue` |
 | Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |

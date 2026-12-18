@@ -38,7 +38,7 @@ func TestCompletion_HugeResultPayload(t *testing.T) {
 	// Build a ~10MB result payload.
 	bigResult := json.RawMessage(`{"data":"` + strings.Repeat("x", 10*1024*1024) + `"}`)
 
-	exec.handleSuccess(context.Background(), run, job, bigResult)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, bigResult))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -65,7 +65,7 @@ func TestCompletion_NullResultPayload(t *testing.T) {
 	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -96,7 +96,7 @@ func TestCompletion_ResultWithNullBytes(t *testing.T) {
 	job := testJob("http://localhost", 3, 30)
 
 	result := json.RawMessage(`{"data":"hello\u0000world"}`)
-	exec.handleSuccess(context.Background(), run, job, result)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, result))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -128,7 +128,7 @@ func TestCompletion_ConcurrentCompletionAndTimeout(t *testing.T) {
 	wg.Go(func() {
 		run := testRun(1)
 		run.Status = domain.RunStateRunning
-		exec.handleSuccess(context.Background(), run, job, nil)
+		require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 	})
 
 	wg.Go(func() {
@@ -191,7 +191,7 @@ func TestCompletion_MetricsOverflow(t *testing.T) {
 	run.StartedAt = &old
 	job := testJob("http://localhost", 3, 30)
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	events := getEvents()
 	require.NotEmpty(t, events)

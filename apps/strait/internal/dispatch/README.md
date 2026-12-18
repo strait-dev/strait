@@ -30,6 +30,7 @@ Errors, tested with `errors.Is` and `errors.As`:
 | `ErrNoWorkerForJob` | Also an `ErrNoWorkerAvailable`: the queue has workers, but none of them runs the job. |
 | `ErrCallRequeued` | Also an `ErrTargetUnreachable`: the worker was lost, and its gateway already put the run back in the queue. |
 | `ErrBadResult` | The output does not match the result schema. It is not returned. |
+| `ErrUnstorableResult` | The output is JSON that PostgreSQL cannot hold. The caller checks it where the row of the run takes it. |
 | `ErrBadReference` | The answer refers to a value that is malformed, missing, not the run's own, or of another size or hash. |
 | `SetupError` | The call could not be built, so nothing was sent. It never counts against the target. |
 

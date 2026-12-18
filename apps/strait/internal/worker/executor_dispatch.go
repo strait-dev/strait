@@ -139,7 +139,7 @@ type answeredDispatch struct {
 }
 
 // settleAnswer ends a run with what its endpoint returned. A reference the run may not end with fails
-// the attempt, and so does one that could not be taken in time.
+// the attempt, and so does one that could not be taken in time, or a value that cannot be stored.
 func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output json.RawMessage, ref *domain.ValueRef) {
 	if err := e.takeResult(ctx, d.run, d.job, ref); err != nil {
 		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
@@ -148,7 +148,13 @@ func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output 
 	if ref == nil && e.storeResult(ctx, d.run, output) {
 		output = nil
 	}
-	e.handleSuccessWithStats(ctx, d.run, d.job, output, d.trace, d.stats)
+	err := checkRowResult(output)
+	if err == nil {
+		err = e.handleSuccessWithStats(ctx, d.run, d.job, output, d.trace, d.stats)
+	}
+	if errors.Is(err, dispatch.ErrUnstorableResult) {
+		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
+	}
 }
 
 // failedDispatch is an HTTP attempt whose primary call returned an error.

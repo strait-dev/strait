@@ -118,6 +118,9 @@ the store directly, with the same definition checks from `internal/domain`.
 - The end of a call is written again for about two minutes while the database is away (`Engine.writeEnd`): until it
   commits, the outcome is only in this process. A repeat after a commit finds the claim gone, charges nothing and
   moves nothing (`specs/workflowcall`, CompleteAnswerLost).
+- An output that a `jsonb` column cannot hold (`domain.CheckStorableJSON`) ends the run `failed` at once with the
+  reason, as another call would give the same output. An end that the database refuses for another value ends the
+  same way, and its call is still charged (`specs/workflowcall`, OutcomeKept).
 - A run keeps its version: a new code version changes only the runs triggered after it.
 - A refused registration or trigger writes nothing: no run, no outbox row, no key.
 - A project the scope does not reach answers not found, never forbidden.

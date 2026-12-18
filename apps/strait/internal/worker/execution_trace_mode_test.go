@@ -193,7 +193,7 @@ func TestExecutorHandleSuccessWithStatsDoesNotReloadHealthStats(t *testing.T) {
 	}
 	exec := NewExecutor(ExecutorConfig{JWTSigningKey: testRunTokenKey, Store: store})
 	stats := &orcstore.JobHealthStats{P95DurationSecs: 10}
-	require.True(t,
+	require.NoError(t,
 		exec.handleSuccessWithStats(context.Background(), run, job, nil, nil, stats))
 	require.Len(t, store.
 		statusUpdates(),

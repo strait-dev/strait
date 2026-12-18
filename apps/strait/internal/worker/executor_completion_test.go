@@ -445,7 +445,7 @@ func TestHandleSuccess_EmitsCompletedEvent(t *testing.T) {
 	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)

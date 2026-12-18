@@ -226,6 +226,10 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
   committed: the move is fenced on the claim, so the repeat is accepted as the same move and adds no event,
   delivery or cost ([specs/moves](../../specs/moves/README.md)). A run that was not called is handed back the same
   way for 10 s (`moveUnsent`).
+- **The database cannot hold the answer** (a NUL, half of a surrogate pair, a number out of range):
+  `checkRowResult` finds it before the write and the attempt fails with `dispatch.ErrUnstorableResult`, class
+  `job_error`. A value that only the database refuses (`store.RefusedValue`) ends the same way. An answer in object
+  storage is not checked.
 - **The notifier is down:** the loop falls back to the degraded poll interval.
 - Metrics and traces live in `metrics.go` and `heartbeat_metrics.go`; keep them on any new path.
 

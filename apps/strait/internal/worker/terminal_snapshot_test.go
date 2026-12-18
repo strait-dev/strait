@@ -56,7 +56,7 @@ func TestRUNS_TerminalCallbackSeesPersistedOutcome(t *testing.T) {
 		job := testJob("https://example.com", 1, 30)
 		result := json.RawMessage(`{"done":true}`)
 
-		require.True(t, exec.handleSuccess(context.Background(), run, job, result))
+		require.NoError(t, exec.handleSuccess(context.Background(), run, job, result))
 		got := awaitTerminalRun(t, exec, ch)
 
 		assert.Equal(t, domain.RunStateCompleted, got.Status)

@@ -324,10 +324,7 @@ func (d decider) decideOutcome(state store.WorkflowCallState) store.WorkflowCall
 	o := d.end.Outcome
 	switch o.Outcome {
 	case OutcomeCompleted:
-		if move, changed := d.endCheck(state); changed {
-			return move
-		}
-		return store.WorkflowCallMove{To: domain.RunStateCompleted, Result: o.Output, ResultRef: o.OutputRef}
+		return d.decideCompleted(state, o)
 	case OutcomeFailed:
 		return d.decideFailed(state, o)
 	case OutcomeWaiting:
@@ -345,6 +342,25 @@ func (d decider) decideOutcome(state store.WorkflowCallState) store.WorkflowCall
 		// Stopped: the client gave up, and the claim is still current.
 		return d.failedCall(state, domain.FailureReasonJobError, "the call stopped: "+o.Message)
 	}
+}
+
+// decideCompleted ends a run whose function returned, with its output when the database can hold it.
+func (d decider) decideCompleted(state store.WorkflowCallState, o *Outcome) store.WorkflowCallMove {
+	if move, changed := d.endCheck(state); changed {
+		return move
+	}
+	if o.Output != nil {
+		if err := domain.CheckStorableJSON(o.Output); err != nil {
+			return unstorableEnd("the output of the workflow cannot be stored: " + err.Error())
+		}
+	}
+	return store.WorkflowCallMove{To: domain.RunStateCompleted, Result: o.Output, ResultRef: o.OutputRef}
+}
+
+// unstorableEnd fails a run whose call ended with a value the database cannot hold. Another call would
+// go through the same journal and give the same value, so the run ends at once.
+func unstorableEnd(message string) store.WorkflowCallMove {
+	return store.WorkflowCallMove{To: domain.RunStateFailed, Reason: domain.FailureReasonNonRetryable, Error: message}
 }
 
 // decideFailed ends a run whose function threw. With step, the step used its tries already, and the same journal

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -282,6 +283,13 @@ func (e *Engine) End(ctx context.Context, scope store.ProjectScope, run *store.W
 		Charge: callCharge(run, end),
 	}
 	move, err := e.writeEnd(ctx, scope, write, d.decide)
+	if store.RefusedValue(err) {
+		// The same end would be refused each time, and the run called again for nothing.
+		slog.ErrorContext(ctx, "workflow call: the database refused a value of its end", "run_id", run.RunID, "error", err)
+		final := unstorableEnd("the end of the call cannot be stored: the database refused a value of it")
+		d.end = CallEnd{Final: &final}
+		move, err = e.writeEnd(ctx, scope, write, d.decide)
+	}
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
 	}

@@ -68,7 +68,7 @@ func runFailureReason(err error) domain.FailureReason {
 		return answerFailureReason(*rejected)
 	case errors.As(err, &answered):
 		return answerFailureReason(dispatch.TargetRejectedError{Status: answered.StatusCode})
-	case errors.Is(err, dispatch.ErrBadResult), errors.Is(err, dispatch.ErrBadReference):
+	case isBadAnswer(err):
 		return domain.FailureReasonJobError
 	case errors.As(err, &setupErr), errors.Is(err, context.Canceled):
 		return domain.FailureReasonSystemError
@@ -77,6 +77,12 @@ func runFailureReason(err error) domain.FailureReason {
 	default:
 		return domain.FailureReasonJobError
 	}
+}
+
+// isBadAnswer reports an answer that arrived and that the run may not end with.
+func isBadAnswer(err error) bool {
+	return errors.Is(err, dispatch.ErrBadResult) || errors.Is(err, dispatch.ErrBadReference) ||
+		errors.Is(err, dispatch.ErrUnstorableResult)
 }
 
 func answerFailureReason(answer dispatch.TargetRejectedError) domain.FailureReason {

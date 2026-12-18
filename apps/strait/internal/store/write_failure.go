@@ -50,3 +50,10 @@ func RetryableWriteError(err error) bool {
 		return strings.HasPrefix(pgErr.Code, "08")
 	}
 }
+
+// RefusedValue reports whether the database refused a value of the write, which it will refuse
+// again: a class 22 error, such as a document that jsonb cannot hold.
+func RefusedValue(err error) bool {
+	pgErr, answered := errors.AsType[*pgconn.PgError](err)
+	return answered && strings.HasPrefix(pgErr.Code, "22")
+}

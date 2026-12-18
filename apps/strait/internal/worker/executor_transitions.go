@@ -62,7 +62,7 @@ func boostPriority(current, boost int) int {
 func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg string, failedAt time.Time) map[string]any {
 	fields := map[string]any{
 		fieldAttempt:       run.Attempt + 1,
-		fieldError:         errMsg,
+		fieldError:         domain.StorableText(errMsg),
 		fieldStartedAt:     nil,
 		fieldFinishedAt:    nil,
 		fieldRetryingSince: run.FirstFailureStart(run.DatabaseTime(failedAt)),
@@ -76,7 +76,7 @@ func retryStatusFields(run *domain.JobRun, job *domain.Job, errMsg string, faile
 func terminalStatusFields(finishedAt time.Time, errMsg string, reason domain.FailureReason) map[string]any {
 	return map[string]any{
 		fieldFinishedAt:    finishedAt,
-		fieldError:         errMsg,
+		fieldError:         domain.StorableText(errMsg),
 		fieldFailureReason: reason,
 	}
 }
