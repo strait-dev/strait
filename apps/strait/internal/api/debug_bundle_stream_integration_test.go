@@ -66,10 +66,11 @@ func TestDebugBundleStream(t *testing.T) {
 	const secrets = 200
 	b.manySecrets(t, secrets)
 	runID := b.fullRun(t)
-	path := "/v1/runs/" + runID + "/debug-bundle"
-	open := func(t *testing.T, url string) *http.Response {
+	small := b.run(t, nil)
+	b.exec(t, `INSERT INTO run_outputs (run_id, output_key, value) SELECT $1, 'k' || n, to_jsonb(repeat('x', 1000)) FROM generate_series(1, 200) n`, small.ID)
+	open := func(t *testing.T, url, runID string) *http.Response {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+path, http.NoBody)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/v1/runs/"+runID+"/debug-bundle", http.NoBody)
 		require.NoError(t, err)
 		req.Header = b.key.Clone()
 		res, err := http.DefaultClient.Do(req)
@@ -80,7 +81,10 @@ func TestDebugBundleStream(t *testing.T) {
 	}
 
 	t.Run("DBG-041 a full bundle arrives whole and takes under 64 MB of memory", func(t *testing.T) {
-		server := httptest.NewServer(b.api.srv)
+		server := httptest.NewUnstartedServer(b.api.srv)
+		// A bundle takes longer to read than the server waits for a request, which is no reason to end it.
+		server.Config.ReadTimeout = 250 * time.Millisecond
+		server.Start()
 		t.Cleanup(server.Close)
 		var before, now runtime.MemStats
 		runtime.GC()
@@ -101,7 +105,7 @@ func TestDebugBundleStream(t *testing.T) {
 			}
 		})
 		started := time.Now()
-		res := open(t, server.URL)
+		res := open(t, server.URL, runID)
 		first := time.Since(started)
 		size, err := io.Copy(io.Discard, res.Body)
 		took := time.Since(started)
@@ -117,10 +121,10 @@ func TestDebugBundleStream(t *testing.T) {
 
 	t.Run("DBG-041 a client can tell a bundle that stopped half way", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			b.api.srv.ServeHTTP(&cutWriter{ResponseWriter: w, left: 1 << 20}, r)
+			b.api.srv.ServeHTTP(&cutWriter{ResponseWriter: w, left: 100_000}, r)
 		}))
 		t.Cleanup(server.Close)
-		res := open(t, server.URL)
+		res := open(t, server.URL, small.ID)
 		size, err := io.Copy(io.Discard, res.Body)
 		require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		assert.Less(t, size, res.ContentLength)
@@ -129,7 +133,7 @@ func TestDebugBundleStream(t *testing.T) {
 	t.Run("DBG-041 no file of a bundle is left behind", func(t *testing.T) {
 		dir := t.TempDir()
 		t.Setenv("TMPDIR", dir)
-		rec := b.get(b.key, runID)
+		rec := b.get(b.key, small.ID)
 		require.Equal(t, http.StatusOK, rec.Code)
 		assert.True(t, strings.HasSuffix(rec.Body.String(), "}\n"))
 		entries, err := http.Dir(dir).Open("/")

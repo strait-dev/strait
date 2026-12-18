@@ -60,7 +60,11 @@ func (b *bundleReader) exec(t *testing.T, query string, args ...any) {
 }
 
 func (b *bundleReader) get(caller http.Header, runID string) *httptest.ResponseRecorder {
-	return b.read(caller, http.MethodGet, "/v1/runs/"+runID+"/debug-bundle", "")
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/runs/"+runID+"/debug-bundle", http.NoBody)
+	req.Header = caller.Clone()
+	rec := httptest.NewRecorder()
+	b.api.srv.ServeHTTP(rec, req)
+	return rec
 }
 
 func (b *bundleReader) bundle(t *testing.T, runID string) (domain.DebugBundle, string) {
