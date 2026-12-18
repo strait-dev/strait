@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -155,7 +156,7 @@ func (s *Service) Register(ctx context.Context, scope store.TenantScope, req *Re
 	}
 	out, err := s.store.RegisterWorkflows(ctx, scope, reg)
 	if err != nil {
-		return nil, registrationError(err)
+		return nil, registrationError(err, req.Workflows)
 	}
 	reply := &RegisterReply{Protocol: domain.WorkflowProtocolVersion, Notice: notice, Workflows: replyEntries(out.Workflows)}
 	if out.FreshSecretUsed {
@@ -249,13 +250,16 @@ func newSigningSecret() (crypto.Secret, error) {
 }
 
 // registrationError turns a refusal of the store into the code the protocol names.
-func registrationError(err error) error {
+func registrationError(err error, workflows []domain.WorkflowDefinitionInput) error {
 	refused, _ := errors.AsType[*store.WorkflowRefusedError](err)
 	field := ""
 	if refused != nil {
 		field = "workflows"
 	}
 	switch {
+	case refused != nil && errors.Is(err, store.ErrWorkflowSlug):
+		at := slices.IndexFunc(workflows, func(w domain.WorkflowDefinitionInput) bool { return w.Slug == refused.Slug })
+		return badRequest("workflows["+strconv.Itoa(at)+"].slug", domain.ErrSlugCharacters.Error())
 	case errors.Is(err, store.ErrCodeVersionConflict):
 		return &Error{
 			Code: CodeCodeVersionConflict, Status: http.StatusConflict, Field: field,

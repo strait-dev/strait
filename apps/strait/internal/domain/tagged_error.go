@@ -45,6 +45,7 @@ var (
 	_ TaggedError = (*UndecodableError)(nil)
 	_ TaggedError = (*TriggerWindowError)(nil)
 	_ TaggedError = (*WorkflowFieldError)(nil)
+	_ TaggedError = (*StepGraphError)(nil)
 )
 
 // taggedErrors lists one constructor per tagged error, for DecodeError.
@@ -63,6 +64,7 @@ var taggedErrors = []func() TaggedError{
 	func() TaggedError { return &UndecodableError{} },
 	func() TaggedError { return &TriggerWindowError{} },
 	func() TaggedError { return &WorkflowFieldError{} },
+	func() TaggedError { return &StepGraphError{} },
 }
 
 const errorTagField = "_tag"

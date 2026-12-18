@@ -175,7 +175,7 @@ func (s *workerService) storeWorkerWorkflows(ctx context.Context, scope store.Te
 			}
 			return
 		}
-		answer[places[at]].Error = workflowRefusal(refused.Err)
+		answer[places[at]].Error = workflowRefusal(workflowRegistrationFieldPrefix+strconv.Itoa(places[at])+"]", refused.Err)
 		registration.Workflows = append(registration.Workflows[:at:at], registration.Workflows[at+1:]...)
 		places = append(places[:at:at], places[at+1:]...)
 	}
@@ -204,8 +204,11 @@ func indexOfSlug(definitions []store.RegisteredDefinition, slug string) int {
 	return -1
 }
 
-func workflowRefusal(err error) *workerv1.WorkflowError {
+// workflowRefusal takes the place of the workflow in the registration, such as workflows[2], as field.
+func workflowRefusal(field string, err error) *workerv1.WorkflowError {
 	switch {
+	case errors.Is(err, store.ErrWorkflowSlug):
+		return &workerv1.WorkflowError{Code: workflowCodeBadRequest, Field: field + ".slug", Message: domain.ErrSlugCharacters.Error()}
 	case errors.Is(err, store.ErrCodeVersionConflict):
 		return &workerv1.WorkflowError{
 			Code:    workflowCodeVersionConflict,

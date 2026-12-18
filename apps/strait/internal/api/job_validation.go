@@ -13,13 +13,12 @@ import (
 	"strait/internal/domain"
 )
 
-const defaultJobQueueName = "default"
-
 const (
 	fieldCron                = "cron"
 	fieldExecutionWindowCron = "execution_window_cron"
 	fieldTimezone            = "timezone"
 	fieldPayloadSchema       = "payload_schema"
+	fieldResultSchema        = "result_schema"
 )
 
 // checkJobSchedule checks when a job runs: its schedule, its execution window and the time zone
@@ -45,9 +44,12 @@ func checkJobSchedule(cron, windowCron, timezone string) error {
 	return nil
 }
 
-func checkJobPayloadSchema(schema json.RawMessage) error {
-	if err := domain.CheckPayloadSchema(schema); err != nil {
+func checkJobSchemas(payload, result json.RawMessage) error {
+	if err := domain.CheckPayloadSchema(payload); err != nil {
 		return fieldRefused(fieldPayloadSchema, err)
+	}
+	if err := domain.CheckPayloadSchema(result); err != nil {
+		return fieldRefused(fieldResultSchema, err)
 	}
 	return nil
 }
@@ -99,7 +101,7 @@ func validateQueueName(name string) error {
 
 func normalizeJobQueueName(name string) string {
 	if name == "" {
-		return defaultJobQueueName
+		return domain.NewJobDefaults().Queue
 	}
 	return name
 }

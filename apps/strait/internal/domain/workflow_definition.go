@@ -64,7 +64,8 @@ func fieldError(field, format string, args ...any) *WorkflowFieldError {
 	return &WorkflowFieldError{Field: field, Reason: fmt.Sprintf(format, args...)}
 }
 
-// CheckWorkflowName checks a slug or a name: 1 to 255 characters and no control character.
+// CheckWorkflowName checks a slug or a name: 1 to 255 characters and no control character. The slug of a new
+// workflow also has to pass CheckSlug, which only the store can ask, since an older slug goes on registering.
 func CheckWorkflowName(field, name string) error {
 	if !utf8.ValidString(name) {
 		return fieldError(field, "is not valid UTF-8")

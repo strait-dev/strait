@@ -23,7 +23,7 @@ var (
 	ErrSlugCharacters = errors.New("must start with a letter or a digit and hold only letters, digits, '.', '_' and '-'")
 	// ErrTimezone reports a name that is not a time zone every server knows.
 	ErrTimezone = errors.New("must be an IANA time zone, such as Europe/Paris, or UTC")
-	// ErrPayloadSchema reports a payload schema that no payload can be checked against.
+	// ErrPayloadSchema reports a payload or result schema that no value can be checked against.
 	ErrPayloadSchema = errors.New("must be a valid JSON Schema object that refers to nothing outside itself")
 )
 
@@ -45,7 +45,7 @@ func CheckSlug(slug string, maxLength int) error {
 	return nil
 }
 
-// CheckTimezone checks the time zone of a job; an empty one is the project's. "Local" is the
+// CheckTimezone checks the time zone of a job or a pipeline; an empty one is the project's. "Local" is the
 // server's own zone and is refused.
 func CheckTimezone(name string) error {
 	if name == "" {
@@ -76,7 +76,7 @@ func CheckJobCron(expr string) error {
 	return nil
 }
 
-// CheckPayloadSchema checks a payload schema before it is saved. Absent and null are no schema.
+// CheckPayloadSchema checks a payload or result schema before it is saved. Absent and null are no schema.
 // The schema is never fetched from anywhere.
 func CheckPayloadSchema(schema json.RawMessage) error {
 	trimmed := bytes.TrimSpace(schema)

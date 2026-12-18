@@ -33,7 +33,9 @@ runs become rows of `runs` next.
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
 | Secrets | `SealedValue` (an envelope or a value that never prints), `SecretValue` |
 | Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |
-| Checks of a saved definition (used by `api` and `bundle`) | `CheckSlug`, `MaxJobSlugLength`, `MaxSlugLength`, `ErrSlugCharacters`, `CheckTimezone`, `ErrTimezone`, `CheckJobCron`, `CheckPayloadSchema`, `ErrPayloadSchema`. The messages leave out the field: the caller names it. |
+| Checks of a saved definition (used by `api` and `bundle`) | `CheckSlug`, `MaxJobSlugLength`, `MaxSlugLength`, `ErrSlugCharacters`, `CheckTimezone`, `ErrTimezone`, `CheckJobCron`, `CheckPayloadSchema` (also for a result schema), `ErrPayloadSchema`. The messages leave out the field: the caller names it. |
+| The graph of a pipeline's steps (used by `api`, `pipelines` and `bundle`) | `CheckStepGraph`, `StepGraphError`, `IsStepCircle`, `OrderByDependency` |
+| What a definition gets when it does not say (used by `api` and `bundle`) | `NewJobDefaults`, `NewPipelineDefaults`, `NewPipelineStepDefaults`. The attempts and the timeout of a job come from the configuration of the server. |
 | Schedules (used by `api` and `scheduler`) | `CheckCron`, `ParseCron`, `StandardCronParser`, `ErrCronExpression`, `ErrCronTimezone`, `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
 
 Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that

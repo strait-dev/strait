@@ -338,10 +338,8 @@ func (s *Server) validateUpdateJobRequest(req UpdateJobRequest, current *domain.
 	if err := validateUpdatedJobSchedule(req, current); err != nil {
 		return err
 	}
-	if req.PayloadSchema != nil {
-		if err := checkJobPayloadSchema(*req.PayloadSchema); err != nil {
-			return err
-		}
+	if err := checkJobSchemas(lo.FromPtr(req.PayloadSchema), lo.FromPtr(req.ResultSchema)); err != nil {
+		return err
 	}
 	if err := validateUpdatedJobRetry(req); err != nil {
 		return err

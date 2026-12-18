@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -80,18 +81,13 @@ func normalizedPipelineStepDefinition(in *domain.PipelineStep) domain.PipelineSt
 	step.ID = ""
 	step.PipelineID = ""
 	step.CreatedAt = time.Time{}
-	step.StepType = step.StepType.OrJob()
-	if step.OnFailure == "" {
-		step.OnFailure = domain.FailPipeline
-	}
 	// The store fills these on insert, so a request that omits them matches a
 	// stored step that carries the default.
-	if step.RetryBackoff == "" {
-		step.RetryBackoff = domain.RetryBackoffExponential
-	}
-	if step.ResourceClass == "" {
-		step.ResourceClass = "small"
-	}
+	defaults := domain.NewPipelineStepDefaults()
+	step.StepType = cmp.Or(step.StepType, defaults.StepType)
+	step.OnFailure = cmp.Or(step.OnFailure, defaults.OnFailure)
+	step.RetryBackoff = cmp.Or(step.RetryBackoff, defaults.RetryBackoff)
+	step.ResourceClass = cmp.Or(step.ResourceClass, defaults.ResourceClass)
 	step.DependsOn = pipelineDefinitionSortedList(step.DependsOn)
 	step.ApprovalApprovers = pipelineDefinitionSortedList(step.ApprovalApprovers)
 	return step

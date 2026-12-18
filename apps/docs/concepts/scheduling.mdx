@@ -151,6 +151,8 @@ Pipelines can also run on cron schedules, with the same time zones, catch-up and
 }
 ```
 
+`cron_timezone` follows the rule of a job's `timezone`: an IANA name or `UTC`. An unknown name is refused with `400` when you save the pipeline.
+
 `skip` is useful for long-running pipelines where a second copy would produce duplicate work. `cancel_running` starts the new run, also at `max_concurrent_runs`, and then cancels the older active runs of the pipeline with their step runs. The steps those runs completed are [undone](/concepts/compensating-transactions), as for every canceled run.
 
 The scheduled run carries the tags `cron_scheduled_at` with its scheduled time and `cron_catch_up` when it stands for times that were missed.

@@ -32,6 +32,7 @@ func sampleTaggedErrors() []TaggedError {
 		&RunNotFoundError{RunID: "run_" + vectorSuffix},
 		&UndecodableError{Problem: UndecodableUnknownTag},
 		&WorkflowFieldError{Field: "workflows[0].slug", Reason: "must be lowercase"},
+		&StepGraphError{Step: 1, Field: "depends_on", Reason: "makes a circle of steps", Circle: []int{1, 2}, Message: "cycle detected"},
 	}
 }
 

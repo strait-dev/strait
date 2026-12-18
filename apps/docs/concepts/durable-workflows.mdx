@@ -14,7 +14,7 @@ No published Strait SDK runs code-first workflows yet. Strait's side is complete
 
 ## How a Run Moves
 
-1. **Register.** Each deploy of your code registers its workflows under a code version, such as a git hash. See [Workflows API](/api-reference/workflows).
+1. **Register.** Each deploy of your code registers its workflows under a code version, such as a git hash. See [Workflows API](/api-reference/workflows). The slug of a new workflow starts with a letter or a digit and holds only letters, digits, `.`, `_` and `-`, as the [slug of a job](/concepts/jobs#slugs) does.
 2. **Trigger.** `POST /v1/workflows/{workflowID}/trigger` creates a run. The run is pinned to the code version that is current at that moment.
 3. **Call.** Strait claims the run and calls your code with the input and the steps saved so far, called the journal.
 4. **Save.** Each step that ends is saved with `POST /sdk/v1/runs/{runID}/steps` before the function goes on. A save is checked against the claim of the call, so only one call of a run can save at a time.

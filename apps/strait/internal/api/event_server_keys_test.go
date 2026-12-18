@@ -106,19 +106,19 @@ func TestServerEventKeys_EVT355(t *testing.T) {
 		srv, _ := newServer(t)
 		err := srv.validatePipelineStepFields(t.Context(), pipelineStepRequest{
 			StepRef: "wait", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: serverKey,
-		}, map[string]bool{})
+		})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), serverEventKeyReason)
 
 		err = srv.validatePipelineStepFields(t.Context(), pipelineStepRequest{
 			StepRef: "emit", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: "order-1", EventEmitKey: serverKey + "{{.id}}",
-		}, map[string]bool{})
+		})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), serverEventKeyReason)
 
 		require.NoError(t, srv.validatePipelineStepFields(t.Context(), pipelineStepRequest{
 			StepRef: "ok", StepType: domain.PipelineStepTypeWaitForEvent, EventKey: "order-1", EventEmitKey: "order-done",
-		}, map[string]bool{}))
+		}))
 	})
 
 	t.Run("EVT-355 the pipeline create route refuses a step on a key of the server before it stores anything", func(t *testing.T) {

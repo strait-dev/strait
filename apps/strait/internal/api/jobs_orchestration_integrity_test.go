@@ -37,7 +37,7 @@ func TestHandleCreateJob_WorkerModeDefaultsQueueName(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.NotNil(t, captured)
-	require.Equal(t, defaultJobQueueName,
+	require.Equal(t, domain.NewJobDefaults().Queue,
 		captured.
 			Queue)
 }

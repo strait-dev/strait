@@ -48,7 +48,7 @@ func (s *Server) handleCloneJob(ctx context.Context, input *CloneJobInput) (*Clo
 	if err := checkJobSchedule(clone.Cron, clone.ExecutionWindowCron, clone.Timezone); err != nil {
 		return nil, err
 	}
-	if err := checkJobPayloadSchema(clone.PayloadSchema); err != nil {
+	if err := checkJobSchemas(clone.PayloadSchema, clone.ResultSchema); err != nil {
 		return nil, err
 	}
 	if err := s.checkProjectScheduleInterval(ctx, clone.ProjectID, clone.Cron); err != nil {

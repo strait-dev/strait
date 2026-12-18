@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,4 +57,13 @@ func mustDefinition(t *testing.T, slug string) domain.WorkflowDefinition {
 	def, err := domain.NewWorkflowDefinition("w", &domain.WorkflowDefinitionInput{Slug: slug})
 	require.NoError(t, err)
 	return def
+}
+
+func TestSEC074_WorkerIsToldWhichSlugIsRefused(t *testing.T) {
+	t.Parallel()
+
+	refusal := workflowRefusal("registration.workflows[2]", fmt.Errorf("register: %w", store.ErrWorkflowSlug))
+	assert.Equal(t, workflowCodeBadRequest, refusal.GetCode())
+	assert.Equal(t, "registration.workflows[2].slug", refusal.GetField())
+	assert.Equal(t, domain.ErrSlugCharacters.Error(), refusal.GetMessage())
 }

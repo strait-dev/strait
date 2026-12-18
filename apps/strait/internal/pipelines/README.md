@@ -16,8 +16,8 @@ dies between two statements loses nothing a timer or a sweep cannot finish.
   person's decisions, and the first two return a `StepRefusedError` for what the step does not allow, so that any other error is a failure; `UndoPipelineRun` starts the undo of a run on request;
   `ReconcilePipelineRun` repairs a run that stopped moving.
   `ReceiveEvents` resumes the waits of many steps for one event send.
-- The step graph (`dag.go`) is the one reader of `depends_on` order: `ValidateDAG` checks a definition,
-  `Acyclic` reports that every step can become ready, `PlanOrder` lists the refs as the engine starts them one
+- The step graph (`dag.go`) is the one reader of `depends_on` order: `ValidateDAG` checks a definition
+  with `domain.CheckStepGraph`, which `api` and `bundle` use too, `PlanOrder` lists the refs as the engine starts them one
   at a time (smallest ready ref first), `DependencyOrder` orders positions and ignores unknown dependencies,
   and `Roots` and `Adjacency` describe the shape. The undo does not use `PlanOrder`: it runs the
   definition's own order backwards when every dependency is listed first, and a breadth-first order otherwise.

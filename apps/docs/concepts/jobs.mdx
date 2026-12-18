@@ -102,7 +102,8 @@ A response body over 1 MiB (1,048,576 bytes) fails the attempt, and it is not re
 A `2xx` answer that cannot be stored fails the attempt with an error that says why, and it is retried like any other failure. That is an answer with a NUL character (`\u0000`), with half of a surrogate pair, with a number of more than 131,072 digits, or nested more than 9,900 levels deep.
 Send a larger result [by reference](/concepts/large-values#end-a-run-with-a-reference).
 When the job has a `result_schema`, a `2xx` response whose body does not match it fails the attempt
-and the body is not stored. An empty body is not checked.
+and the body is not stored. An empty body is not checked. Strait checks the schema itself as it checks `payload_schema`: one that is
+not valid is refused with `400` when you create, update, or clone the job.
 
 ## Retries and Timeouts
 

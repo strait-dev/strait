@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -162,11 +163,7 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		return nil, pipelinePolicyError(err, http.StatusBadRequest)
 	}
 
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
-
+	defaults := domain.NewPipelineDefaults()
 	if len(req.Tags) > 0 {
 		if err := validateTags(req.Tags); err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
@@ -179,22 +176,19 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		Slug:              req.Slug,
 		Description:       req.Description,
 		Tags:              req.Tags,
-		Enabled:           enabled,
+		Enabled:           lo.FromPtrOr(req.Enabled, defaults.Enabled),
 		TimeoutSecs:       req.TimeoutSecs,
 		MaxConcurrentRuns: req.MaxConcurrentRuns,
 		MaxParallelSteps:  req.MaxParallelSteps,
 		Cron:              req.Cron,
 		CronTimezone:      req.CronTimezone,
-		CronOverlapPolicy: domain.CronOverlapPolicy(req.CronOverlapPolicy),
+		CronOverlapPolicy: cmp.Or(domain.CronOverlapPolicy(req.CronOverlapPolicy), defaults.CronOverlapPolicy),
 		UndoOnFailure:     req.UndoOnFailure,
-		VersionPolicy:     domain.VersionPolicyPin,
+		VersionPolicy:     cmp.Or(domain.VersionPolicy(req.VersionPolicy), defaults.VersionPolicy),
 		CreatedBy:         actorFromContext(ctx),
 		UpdatedBy:         actorFromContext(ctx),
 	}
 
-	if req.VersionPolicy != "" {
-		wf.VersionPolicy = domain.VersionPolicy(req.VersionPolicy)
-	}
 	if err := validatePipelineConfig(wf.Cron, wf.CronTimezone, wf.MaxParallelSteps); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
@@ -540,7 +534,12 @@ func (s *Server) applyPipelineUpdate(ctx context.Context, state *updatePipelineS
 	if req.BackwardsCompatible != nil {
 		wf.BackwardsCompatible = *req.BackwardsCompatible
 	}
-	if err := validatePipelineConfig(wf.Cron, wf.CronTimezone, wf.MaxParallelSteps); err != nil {
+	// A schedule that is not changed is not checked, so a pipeline stored before a check can still be edited.
+	cron, cronTimezone := wf.Cron, wf.CronTimezone
+	if req.Cron == nil && req.CronTimezone == nil {
+		cron, cronTimezone = "", ""
+	}
+	if err := validatePipelineConfig(cron, cronTimezone, wf.MaxParallelSteps); err != nil {
 		return huma.Error400BadRequest(err.Error())
 	}
 	if req.Cron != nil {
@@ -1048,6 +1047,10 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 		BackwardsCompatible: sourceWf.BackwardsCompatible,
 		CreatedBy:           actorFromContext(ctx),
 		UpdatedBy:           actorFromContext(ctx),
+	}
+	// The source may predate these checks.
+	if err := validatePipelineConfig(newWf.Cron, newWf.CronTimezone, newWf.MaxParallelSteps); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
 	}
 	scope, err := requestProjectScope(sourceWf.ProjectID)
 	if err != nil {

@@ -21,6 +21,9 @@ var (
 	ErrWorkflowNotFound = errors.New("workflow not found")
 	// ErrCodeVersionConflict means a code version is registered with another definition.
 	ErrCodeVersionConflict = errors.New("the code version is registered with another definition")
+	// ErrWorkflowSlug means a registration would create a workflow under a slug that breaks the rule of
+	// domain.CheckSlug.
+	ErrWorkflowSlug = fmt.Errorf("the slug of a new workflow %w", domain.ErrSlugCharacters)
 	// ErrWorkflowTargetLocked means a registration would change the address or the secret of something
 	// that exists, and its caller may not.
 	ErrWorkflowTargetLocked = errors.New("a change of the address or the secret of an endpoint needs secrets:write")
@@ -390,18 +393,43 @@ func (q *Queries) lockWorkflowsForRegistration(ctx context.Context, projectID, e
 		slugs[i] = reg.Workflows[i].Slug
 	}
 	slices.Sort(slugs)
-	if _, err := q.db.Exec(ctx, `
+	rows, err := q.db.Query(ctx, `
 		INSERT INTO workflows (project_id, environment_id, slug)
 		SELECT $1, $2, a.slug FROM unnest($3::text[]) WITH ORDINALITY AS a(slug, ord) ORDER BY a.ord
-		ON CONFLICT (project_id, environment_id, slug) DO NOTHING`,
-		projectID, nilIfEmptyString(environmentID), slugs); err != nil {
+		ON CONFLICT (project_id, environment_id, slug) DO NOTHING
+		RETURNING slug`,
+		projectID, nilIfEmptyString(environmentID), slugs)
+	if err != nil {
 		return fmt.Errorf("create workflows: %w", err)
+	}
+	created, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("create workflows: %w", err)
+	}
+	if err := checkCreatedWorkflowSlugs(reg, created); err != nil {
+		return err
 	}
 	args := sqlArgs{projectID, slugs}
 	if _, err := q.db.Exec(ctx, `SELECT 1 FROM workflows
 		WHERE project_id = $1 AND slug = ANY($2::text[]) AND `+exactEnvironment(&args, "environment_id", environmentID)+`
 		ORDER BY slug COLLATE "C" FOR NO KEY UPDATE`, args...); err != nil {
 		return fmt.Errorf("lock workflows: %w", err)
+	}
+	return nil
+}
+
+// checkCreatedWorkflowSlugs refuses a registration that would create a workflow under a slug no new one may have.
+// Only the insert knows which are new, and the refusal takes it back. One that is stored under an older slug goes
+// on registering.
+func checkCreatedWorkflowSlugs(reg *WorkflowRegistration, created []string) error {
+	for i := range reg.Workflows {
+		slug := reg.Workflows[i].Slug
+		if !slices.Contains(created, slug) {
+			continue
+		}
+		if err := domain.CheckSlug(slug, domain.MaxWorkflowSlugLength); err != nil {
+			return &WorkflowRefusedError{Slug: slug, Err: ErrWorkflowSlug}
+		}
 	}
 	return nil
 }

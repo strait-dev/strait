@@ -22,6 +22,8 @@ Registration and trigger:
   the secrets:write permission. A workflow may name its `VersionGone` policy (`move_on` or `hold`); one that names
   none keeps the workflow's. The policy is a setting of the workflow, not part of the definition or its hash, so
   changing it under a known code version is no conflict. Each reply entry names the policy after the registration.
+  A workflow this would create needs a slug that passes `domain.CheckSlug`; one that is stored under an older slug
+  goes on registering.
 - `Get(ctx, scope, workflowID, slug)` returns one workflow with its settings and current version, by id or slug as
   a trigger names it, or `CodeNotFound`. It carries no secret.
 - `Trigger(ctx, scope, req)` creates a queued run of the current version, by workflow id or slug. A repeated
