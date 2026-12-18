@@ -182,7 +182,8 @@ func (q *Queries) PauseWorkflowRun(ctx context.Context, scope TenantScope, runID
 		}
 	})
 	if err != nil {
-		return WorkflowRunControl{}, fmt.Errorf("pause workflow run: %w", err)
+		// out names the state of an ended run, so the caller can tell it with ErrWorkflowRunFinal.
+		return out, fmt.Errorf("pause workflow run: %w", err)
 	}
 	return out, nil
 }
@@ -276,7 +277,8 @@ func (q *Queries) ResumeWorkflowRun(ctx context.Context, scope TenantScope, runI
 		return tx.resumeWorkflowRunNow(ctx, runID, row, announce, &out)
 	})
 	if err != nil {
-		return WorkflowRunControl{}, fmt.Errorf("resume workflow run: %w", err)
+		// out names the state of an ended run, so the caller can tell it with ErrWorkflowRunFinal.
+		return out, fmt.Errorf("resume workflow run: %w", err)
 	}
 	return out, nil
 }
@@ -377,7 +379,8 @@ func (q *Queries) CancelWorkflowRun(ctx context.Context, scope TenantScope, runI
 		return err
 	})
 	if err != nil {
-		return WorkflowRunControl{}, fmt.Errorf("cancel workflow run: %w", err)
+		// out names the state of an ended run, so the caller can tell it with ErrWorkflowRunFinal.
+		return out, fmt.Errorf("cancel workflow run: %w", err)
 	}
 	return out, nil
 }
