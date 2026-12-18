@@ -2,6 +2,7 @@ package workflowclient
 
 import (
 	"context"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -255,29 +256,62 @@ func (cs *callState) timeoutEnd() time.Time {
 }
 
 // uploadAgain uploads once more the values that the steps of a request refer to, after Strait said
-// that one is missing. It reports whether every one could be uploaded.
+// that one is missing: the result of a step, the input of an invoke, and the inputs of the branches of
+// a select. It reports whether every one could be uploaded.
 func (cs *callState) uploadAgain(request *SaveRequest) bool {
 	for i := range request.Steps {
 		step := &request.Steps[i]
-		if step.ResultRef == nil {
-			continue
-		}
-		cs.mu.Lock()
-		value, ok := cs.values[step.ResultRef.Key]
-		cs.mu.Unlock()
-		if !ok {
+		var ok bool
+		if step.ResultRef, ok = cs.uploadRefAgain(step.ResultRef); !ok {
 			return false
 		}
-		ref, err := cs.transport.Upload(cs.ctx, value)
-		if err != nil {
+		if step.Wait, ok = cs.uploadInputAgain(step.Wait); !ok {
 			return false
 		}
-		cs.mu.Lock()
-		cs.values[ref.Key] = value
-		cs.mu.Unlock()
-		step.ResultRef = ref
+		step.Branches = maps.Clone(step.Branches)
+		for name, wait := range step.Branches {
+			if step.Branches[name], ok = cs.uploadInputAgain(wait); !ok {
+				return false
+			}
+		}
 	}
 	return true
+}
+
+// uploadInputAgain returns a copy of wait whose input is uploaded again, or wait itself when it names
+// none. The branch of the code that waits still holds the first one.
+func (cs *callState) uploadInputAgain(wait *WaitBody) (*WaitBody, bool) {
+	if wait == nil || wait.InputRef == nil {
+		return wait, true
+	}
+	ref, ok := cs.uploadRefAgain(wait.InputRef)
+	if !ok {
+		return nil, false
+	}
+	copied := *wait
+	copied.InputRef = ref
+	return &copied, true
+}
+
+// uploadRefAgain uploads the value under ref again and returns its new reference. No reference is no work.
+func (cs *callState) uploadRefAgain(ref *ValueRef) (*ValueRef, bool) {
+	if ref == nil {
+		return nil, true
+	}
+	cs.mu.Lock()
+	value, ok := cs.values[ref.Key]
+	cs.mu.Unlock()
+	if !ok {
+		return nil, false
+	}
+	again, err := cs.transport.Upload(cs.ctx, value)
+	if err != nil {
+		return nil, false
+	}
+	cs.mu.Lock()
+	cs.values[again.Key] = value
+	cs.mu.Unlock()
+	return again, true
 }
 
 // applyReply takes the rows of an answer: the saved steps, the waits that resolved meanwhile, and
