@@ -116,7 +116,7 @@ func TestConform_TheSaveThatDecidesARaceCancelsTheChildOfALostBranch(t *testing.
 			`SELECT state FROM workflow_run_steps WHERE run_id = $1 AND step_key = $2`, run, key).Scan(&state))
 		assert.Equal(t, store.StepStateFailed, state)
 		assert.Equal(t, 1, w.cancelTimers(t, run), "the cancel of the child is asked for in the same statement")
-		children, err := w.q.ListWorkflowChildrenToCancel(t.Context(), run)
+		children, err := w.q.LockWorkflowChildrenToCancel(t.Context(), []string{run})
 		require.NoError(t, err)
 		require.Len(t, children, 1)
 		assert.Equal(t, child, children[0].RunID)
@@ -143,7 +143,7 @@ func TestConform_TheSaveThatDecidesARaceCancelsTheChildOfALostBranch(t *testing.
 		var exists bool
 		require.NoError(t, w.Pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM runs WHERE id = $1)`, child).Scan(&exists))
 		assert.False(t, exists)
-		children, err := w.q.ListWorkflowChildrenToCancel(t.Context(), run)
+		children, err := w.q.LockWorkflowChildrenToCancel(t.Context(), []string{run})
 		require.NoError(t, err)
 		assert.Empty(t, children)
 		require.NoError(t, rec.See())

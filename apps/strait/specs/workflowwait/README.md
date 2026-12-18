@@ -70,12 +70,14 @@ events that committed; an event counts for a run when `received_at >= runs.creat
     wait would then start calls for ever.
 
 A **cancel** locks the run and its attempt, and closes its waits in the same transaction. Its child runs are canceled after
-the commit, each in a transaction of its own, and a sweep repeats that after a kill. No transaction ever locks a parent and its child: their ids
+the commit, and a sweep repeats that after a kill. The cancel locks the children, reads their states under the locks and
+moves each from the state it read (`CancelLocks`): its timer is spent once, so a child that was claimed between a read
+without the lock and the move would run on. No transaction ever locks a parent and its child: their ids
 have no fixed order, because two processes make them.
 
 **Any other end** of a run (`store.MoveRuns`: a call that fails, the lease sweep to the dead letter queue, a timeout)
 closes the open waits of the run in the statement of the move and writes its `workflow_cancel_children` timer. The
-timer (`ListWorkflowChildrenToCancel`) reads the children of the closed waits only, so a wait left open keeps its child
+timer (`LockWorkflowChildrenToCancel`) reads the children of the closed waits only, so a wait left open keeps its child
 running. The save that decides a race closes the waits of the lost branches and writes the same timer.
 
 ## Where the design was wrong or not complete
@@ -107,7 +109,9 @@ running. The save that decides a race closes the waits of the lost branches and 
 | `ChildEnds`, `Tell` | the child run ends, and its parent is told |
 | `Cancel`, `CancelChild` | the cancel, and its later transaction for each child |
 | `EndMove(to)` | an end of the run by `store.MoveRuns` to `completed`, `failed`, `timed_out` or `dead_letter`, which closes its open waits and writes the `workflow_cancel_children` timer (`asked`) |
-| `CancelFire(w)` | the `workflow_cancel_children` timer: `ListWorkflowChildrenToCancel` and the cancel of the child of a closed wait |
+| `ChildTurns(w)` | a worker claims the child, or the child waits or is tried again and goes back to the queue |
+| `CancelRead(w)`, `CancelMove(w)` | the cancel with no lock on the child: it reads the state, and the move from that state is refused when the child moved. Only in `WorkflowWaitBrokenCancelConflict.cfg` |
+| `CancelFire(w)` | the `workflow_cancel_children` timer: `LockWorkflowChildrenToCancel` and the cancel of the child of a closed wait |
 | `Tick` | the database clock |
 
 ## Configurations
@@ -129,6 +133,8 @@ running. The save that decides a race closes the waits of the lost branches and 
 | `WorkflowWaitBrokenEarlySweep.cfg` | the sweep deletes events by their age alone | breaks `NoEventMissed` |
 | `WorkflowWaitLive.cfg`, `WorkflowWaitLiveMixed.cfg` | the first two, with every loop fair | every run ends |
 | `WorkflowWaitLiveCancel.cfg` | with a cancel | the cancel reaches the child |
+| `WorkflowWaitLiveClaim.cfg` | one child that is claimed and queued again while the parent is canceled | the cancel reaches the child, 924 states |
+| `WorkflowWaitBrokenCancelConflict.cfg` | the cancel reads the child without its lock | breaks `CancelReachesChild` |
 | `WorkflowWaitBroken.cfg` | the match does not wait for openings on the key | breaks `NoEventMissed` |
 | `WorkflowWaitBrokenFromClaim.cfg` | events count from the first claim, not from the creation of the run | breaks `NoEventMissed` |
 | `WorkflowWaitBrokenAnyEvent.cfg` | a wait takes any event of its key, also one stored before the run | breaks `NoOldEvent` |

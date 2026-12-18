@@ -246,7 +246,7 @@ func TestConform_EveryEndOfAWorkflowRunCancelsTheChildrenOfItsWaits(t *testing.T
 			require.Len(t, rows, 1)
 			assert.Equal(t, store.WorkflowWaitCanceled, rows[0].State, "the end closes the wait")
 			assert.Equal(t, 1, w.cancelTimers(t, run), "the end asks for the cancel of the children")
-			children, err := w.q.ListWorkflowChildrenToCancel(t.Context(), run)
+			children, err := w.q.LockWorkflowChildrenToCancel(t.Context(), []string{run})
 			require.NoError(t, err)
 			require.Len(t, children, 1, "the cancel finds the child")
 			assert.Equal(t, child, children[0].RunID)

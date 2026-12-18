@@ -497,16 +497,19 @@ const workflowChildrenToCancelSQL = `
 SELECT c.id::text, c.state
 FROM workflow_run_waits w
 JOIN runs c ON c.id = w.child_run_id AND c.kind IN ('job', 'workflow')
-WHERE w.run_id = $1::uuid AND w.kind = 'invoke' AND w.state IN ('canceled', 'expired')
+WHERE w.run_id = ANY($1::uuid[]) AND w.kind = 'invoke' AND w.state IN ('canceled', 'expired')
   AND c.state IN ` + runUnfinishedStates + `
-ORDER BY c.id`
+ORDER BY c.id
+FOR UPDATE OF c`
 
-// ListWorkflowChildrenToCancel returns the children that the closed invokes of a run still have running. It is
-// read in a transaction that locks no parent, and the cancel of each child is a move of its own.
-func (q *Queries) ListWorkflowChildrenToCancel(ctx context.Context, parentRunID string) ([]WorkflowChildToCancel, error) {
-	rows, err := q.db.Query(ctx, workflowChildrenToCancelSQL, parentRunID)
+// LockWorkflowChildrenToCancel locks the children that the closed invokes of the runs still have running, in id
+// order, and returns them with the state they have under the lock. A child that is claimed or starts to wait at the
+// same time is returned in its new state, so the move that cancels it is not refused (specs/workflowwait,
+// CancelLocks). It is called in a transaction that locks no parent.
+func (q *Queries) LockWorkflowChildrenToCancel(ctx context.Context, parentRunIDs []string) ([]WorkflowChildToCancel, error) {
+	rows, err := q.db.Query(ctx, workflowChildrenToCancelSQL, parentRunIDs)
 	if err != nil {
-		return nil, fmt.Errorf("list children to cancel: %w", err)
+		return nil, fmt.Errorf("lock children to cancel: %w", err)
 	}
 	children, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (WorkflowChildToCancel, error) {
 		var c WorkflowChildToCancel
@@ -516,7 +519,7 @@ func (q *Queries) ListWorkflowChildrenToCancel(ctx context.Context, parentRunID 
 		return c, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list children to cancel: %w", err)
+		return nil, fmt.Errorf("lock children to cancel: %w", err)
 	}
 	return children, nil
 }

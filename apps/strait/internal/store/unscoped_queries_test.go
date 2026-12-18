@@ -59,7 +59,7 @@ var unscopedReads = map[string][]string{
 		"GetWorkerProjectByID", "GetWorkerTask", "GetPipelineRunWithCacheVersion", "GetPipelineRunsByIDs", "GetPipelineRunsByParent",
 		"GetPipelineStepCompletionSummary", "GetPipelineStepRun",
 		"GetPipelineVersion", "GetPipelineVersionByVersionID", "ListActivePipelineVersions",
-		"GetWorkflowCallRun", "OpenWorkflowCall", "GetWorkflowRetryPolicy", "ListWorkflowChildrenToCancel", "ListWorkflowEventCandidates",
+		"GetWorkflowCallRun", "OpenWorkflowCall", "GetWorkflowRetryPolicy", "LockWorkflowChildrenToCancel", "ListWorkflowEventCandidates",
 		"ListBatchBufferItems", "ListDependentsByDependencyJob", "ListEvents", "ListEventsAsc", "ListEventsByRunFiltered",
 		"ListFailedStepRunRefs", "ListJobDependencies",
 		"ListJobSLOs", "ListJobSLOsByJobIDs", "ListRunCheckpoints", "ListRunOutputs",

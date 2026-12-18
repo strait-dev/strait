@@ -76,7 +76,7 @@ The code has all four, so they are TRUE in every configuration but the mutation 
 | `Timer` | `dueResults` of the `workflow_wait` timer of `e`: resolves the wait where it is still open, after a stored event |
 | `StartChild` | the `workflow_invoke` timer: `store.StartWorkflowChild` locks the parent, and inserts the child with the id the opening fixed if the wait is open, the parent has not ended and `child_started_at` is empty |
 | `ChildDone` | the child ends; its `workflow_child` timer resolves the wait of the parent (`ResolveWorkflowWaits`), or closes the open waits of a parent that ended (`closeWorkflowWaitsOfEndedRuns`) |
-| `CancelFire` | the `workflow_cancel_children` timer that every end with an open wait writes (`runWorkflowWaitEffect`): `ChildCancels` cancels the children of closed invoke waits (`ListWorkflowChildrenToCancel`) |
+| `CancelFire` | the `workflow_cancel_children` timer that every end with an open wait writes (`runWorkflowWaitEffect`): `ChildCancels` cancels the children of closed invoke waits (`LockWorkflowChildrenToCancel`) |
 | `SweepEvent` | `store.SweepRetainedEvents` |
 | `Pause`, `Resume` | `store.PauseWorkflowRun` (a flag on the open attempt, or paused at once with the note `workflow_run_pauses` from waiting), and `store.ResumeWorkflowRun` (`ResumesToWaiting`: back to waiting only when paused from waiting and no wait resolved since) |
 | `EndRun` | `store.CancelWorkflowRun` or `TimerDriver.timeOutRuns`: the run ends and `cancelDescendantsOf` cancels the runs below in the same transaction |
@@ -111,7 +111,7 @@ as a mutation that fails on the promise it names.
 4. `WorkflowAllToolsBrokenChildRuns.cfg`, `CancelReachesChild` (found by I2 on the join). Call 1 opened the
    invoke and the child started. Call 2 ended empty at max_attempts, so `EndWorkflowCall` moved the run to the
    dead letter queue. Neither the end of a call nor the lease sweep canceled a child: the move wrote a
-   `workflow_cancel_children` timer, but `ListWorkflowChildrenToCancel` reads only waits that are canceled or
+   `workflow_cancel_children` timer, but `LockWorkflowChildrenToCancel` reads only waits that are canceled or
    expired, and the invoke wait of an ended run stayed open until its child ended. The child ran to its own
    end. The same held after `code_changed` and a failed last call. Fixed (EndClosesWaits): every move that
    ends a workflow run closes its open waits in the same statement (`run_workflow_wait_close` in

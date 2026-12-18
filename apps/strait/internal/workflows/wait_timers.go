@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -655,44 +656,33 @@ func (c *ChildCancels) FireTaken(ctx context.Context, take func(context.Context,
 	return taken, err
 }
 
+// cancelChildren cancels the children the timers name. It moves each from the state read under its lock, so a move that
+// is refused is an error, which keeps the timers: a child left running has no other cancel to come.
 func cancelChildren(ctx context.Context, q *store.Queries, taken []store.Timer) error {
-	var moves []store.RunMove
-	var canceled []string
+	parents := make([]string, len(taken))
+	for i := range taken {
+		parents[i] = taken[i].SubjectID
+	}
+	children, err := q.LockWorkflowChildrenToCancel(ctx, parents)
+	if err != nil || len(children) == 0 {
+		return err
+	}
 	now := time.Now()
-	for _, timer := range taken {
-		children, err := q.ListWorkflowChildrenToCancel(ctx, timer.SubjectID)
-		if err != nil {
-			return err
+	moves := make([]store.RunMove, len(children))
+	canceled := make([]string, len(children))
+	for i, child := range children {
+		moves[i] = store.RunMove{
+			RunID: child.RunID, From: child.State, To: domain.RunStateCanceled,
+			Fields: map[string]any{"finished_at": now, "next_retry_at": nil, runFieldError: childCancelReason},
 		}
-		for _, child := range children {
-			moves = append(moves, store.RunMove{
-				RunID: child.RunID, From: child.State, To: domain.RunStateCanceled,
-				Fields: map[string]any{"finished_at": now, "next_retry_at": nil, runFieldError: childCancelReason},
-			})
-			canceled = append(canceled, child.RunID)
-		}
+		canceled[i] = child.RunID
 	}
-	if len(moves) == 0 {
-		return nil
-	}
-	slices.SortFunc(moves, func(a, b store.RunMove) int {
-		switch {
-		case a.RunID < b.RunID:
-			return -1
-		case a.RunID > b.RunID:
-			return 1
-		}
-		return 0
-	})
 	results, err := q.MoveRuns(ctx, moves)
+	if err == nil {
+		err = errors.Join(results...)
+	}
 	if err != nil {
 		return fmt.Errorf("cancel children: %w", err)
-	}
-	for i, result := range results {
-		// A child that left the state read here ended by itself, or is a pipeline run its own writer ends.
-		if result != nil {
-			slog.DebugContext(ctx, "child run was not canceled", "run_id", moves[i].RunID, "error", result)
-		}
 	}
 	if _, err := q.CancelDescendantsOfRuns(ctx, canceled, now, childCancelReason); err != nil {
 		return fmt.Errorf("cancel the children of canceled children: %w", err)

@@ -9,7 +9,7 @@ package store
 //     cancel, a timeout), closes its open waits in the same statement, and gets a workflow_cancel_children timer,
 //     which cancels the children of its closed invokes, each in a transaction of its own, so the cancel reaches
 //     every child (specs/workflowwait, CancelReachesChild). A wait left open would keep its child out of
-//     ListWorkflowChildrenToCancel, which reads only closed waits.
+//     LockWorkflowChildrenToCancel, which reads only closed waits.
 //
 // The close locks the wait rows of runs this statement locked first, the order of the opening and of the match
 // (runs, attempts, waits). The timer and the tell of a parent read the moves already made, and lock nothing: no
