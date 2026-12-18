@@ -18,10 +18,12 @@ three at once, and the three single-cause configurations pass with the sweep and
 | `TriggerWrite` | `Triggerer.Trigger`, `createWaiting`, `internal/runs/trigger.go`: the run is stored `waiting`, or queued when the gate said met |
 | `DepEnds` | the dependency's run reaches a final state: the executor, the reaper or the SDK handlers commit it |
 | `Crash` | the process dies after that commit and before `OnJobRunTerminal`, or in the middle of a pass or of a sweep |
-| `ReleaseList` | `tryReleaseDependencyRuns`, `ListDependentsByDependencyJob`, `ListWaitingRunsByJobIDs` (oldest first, limit 1000), `internal/pipelines/callback.go`, `internal/store/job_dependencies.go` |
-| `ReleaseWrite` | `ListRunsWithSatisfiedDependencies`, one statement for every listed run, then `UpdateRunStatus(waiting, queued)` under `store.WithRunNeverStarted` for each run it names |
-| `SweepCheck` | `DependencyRelease`, `ListHeldRuns`, `AreJobDependenciesSatisfied`, `internal/scheduler/dependency_release.go`, `internal/store/dependency_held_runs.go`: every held run is paged by `(created_at, id)` with no window, under one leader lock |
-| `SweepWrite` | `UpdateRunStatus` from `waiting` to `queued` under `store.WithRunNeverStarted`, one run at a time: it holds only while the run is `waiting` and has never started, and a conflict is not an error |
+| `ReleaseList` | `tryReleaseDependencyRuns`, `ListDependentsByDependencyJob`, `ListWaitingRunsByJobIDs` (runs that never started, oldest first, limit 1000), `internal/pipelines/callback.go`, `internal/store/job_dependencies.go`. Two dependencies that end have a pass each, side by side |
+| `ReleaseCheck` | `ListRunsWithSatisfiedDependencies`: one statement decides every listed run |
+| `ReleaseWrite` | `UpdateRunStatus(waiting, queued)` under `store.WithRunNeverStarted`, one run at a time, for each run the statement named |
+| `SweepList` | `DependencyRelease`, `ListHeldRuns`, `internal/scheduler/dependency_release.go`, `internal/store/dependency_held_runs.go`: every held run is paged by `(created_at, id)` with no window, under one leader lock |
+| `SweepCheck` | `AreJobDependenciesSatisfied` about one listed run, which may have moved since the list |
+| `SweepWrite` | `UpdateRunStatus` from `waiting` to `queued` under `store.WithRunNeverStarted`, before the next check: it holds only while the run is `waiting` and has never started, and a conflict is not an error |
 | `Start`, `OpensWait` | a claim of the queued run, and an event wait the job opens: the run is `waiting` again with `started_at` set. Its wake is the event's, so no release may queue it ([dependency-release](../dependency-release/README.md) models the two releases of the callback) |
 
 ## Run
@@ -68,9 +70,24 @@ from where the last pass stopped, so a backlog of any size is read through in
 warn level and counted in `strait_scheduler_swept_total{loop="dependency_release",kind="held_run"}`:
 a steady count means the callback's pass is losing runs.
 
+## Checked against the code
+
+`TestConform_DepWaitModel` (`internal/pipelines/dependency_wait_conform_integration_test.go`) records the real gate
+read, trigger, pass and sweep on PostgreSQL and has the checker say whether `DepWait.cfg` allows it, as
+[tracelog](../../internal/testutil/tracelog/README.md) describes:
+
+- a run stored after the pass of its dependency listed, an older run that hides a newer one, and a process that stops
+  before the pass or between its check and its write: the sweep queues the run each time;
+- a run that the other release queued, and that started and opened a wait, between the check and the write;
+- two passes and the sweep at the same time.
+
+The store the test gives the pass lists one run where the code asks for 1000. A recording where a run is queued with its
+dependency unmet, or while it waits for something else, must be refused.
+
 ## Bounds and limits
 
-Two dependent runs, each on a dependency of its own; a list limit of 1 or 2; at most one crash.
+Two dependent runs, each on a dependency of its own; a list limit of 1 or 2; at most one crash, of one process that runs
+every pass and the sweep; 8,302 distinct states with all three causes.
 The condition (`completed`, `failed`, `any`) and the dependency key matching are folded into "the
 dependency of this run ended". The ordering of the run's own rows (`started_at IS NULL`, no
 `next_retry_at`) that keeps the pass off event waits and snoozed runs is a guard in
@@ -78,6 +95,7 @@ dependency of this run ended". The ordering of the run's own rows (`started_at I
 
 The model has the dependency only become met. The code reads the latest final run of the
 dependency job with the run's key, so a newer final run of that job can turn a met `completed`
-condition unmet before the write. The callback and the gate read the same way and have the same
-window; the sweep does not widen it. The leader lock is assumed to be held by someone: the
+condition unmet before the write. The callback and the gate have the same window; the sweep does
+not widen it. The model has one answer for a run, so `ListRunsWithSatisfiedDependencies` has to
+decide each run as `AreJobDependenciesSatisfied` does. The leader lock is assumed to be held by someone: the
 `leader-failover` and `lock-sessions` models show that a leader exists again after one stops.
