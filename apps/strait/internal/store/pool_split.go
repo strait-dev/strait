@@ -49,6 +49,10 @@ func (c PoolClass) SpansProjects() bool {
 const (
 	minLockConns int32 = 4
 	maxLockConns int32 = 8
+	// minSharedLockConns is the least a budget too small to split gives to lock sessions: the
+	// loops that always hold one, and one for the passes of the others. The shared pool keeps
+	// at least as many; a budget too small for that has no lock pool.
+	minSharedLockConns = config.DBResidentLockSessions + 1
 )
 
 // PoolSpec is one pool a process opens.
@@ -69,7 +73,8 @@ type PoolPlan struct {
 	Background PoolClass
 	Analytics  PoolClass
 	// Locks is empty when leader locks are taken on the background pool's own
-	// connections: a process with no scheduler, or one with a shared pool.
+	// connections: a process with no scheduler, or one with fewer than
+	// 2*minSharedLockConns connections.
 	Locks PoolClass
 }
 
@@ -161,15 +166,11 @@ func gatewayPools() modePools {
 
 // PlanPools splits DB_MAX_CONNS between the paths the mode of cfg runs.
 func PlanPools(cfg *config.Config) PoolPlan {
+	mode := poolsOfMode(cfg.Mode)
 	if cfg.DBMaxConns < config.DBMinConnsForPoolSplit {
-		return PoolPlan{
-			Pools: []PoolSpec{{Class: PoolShared, MaxConns: cfg.DBMaxConns, MinConns: cfg.DBMinConns}},
-			API:   PoolShared, Trigger: PoolShared, Dispatch: PoolShared, Timer: PoolShared,
-			Background: PoolShared, Analytics: PoolShared,
-		}
+		return sharedPlan(cfg, mode.locks)
 	}
 
-	mode := poolsOfMode(cfg.Mode)
 	plan := PoolPlan{
 		API: mode.serves(PoolAPI), Trigger: mode.serves(PoolTrigger), Dispatch: mode.serves(PoolDispatch),
 		Timer: mode.serves(PoolTimer), Background: PoolBackground, Analytics: mode.serves(PoolAnalytics),
@@ -199,6 +200,28 @@ func PlanPools(cfg *config.Config) PoolPlan {
 	}
 	if plan.Locks != "" {
 		// No minimum: a lock session is only needed while a pass runs.
+		plan.Pools = append(plan.Pools, PoolSpec{Class: PoolLocks, MaxConns: locks})
+	}
+	return plan
+}
+
+// sharedPlan is one pool for every path. The lock sessions of a scheduler still come out of a
+// pool of their own: enough passes that start together would hold every connection of the
+// shared one, each waiting for a second (LockSessionsBroken.cfg in specs/lock-sessions).
+func sharedPlan(cfg *config.Config, scheduler bool) PoolPlan {
+	plan := PoolPlan{
+		API: PoolShared, Trigger: PoolShared, Dispatch: PoolShared, Timer: PoolShared,
+		Background: PoolShared, Analytics: PoolShared,
+	}
+	shared := cfg.DBMaxConns
+	var locks int32
+	if scheduler && shared >= 2*minSharedLockConns {
+		locks = min(max(shared/3, minSharedLockConns), minLockConns)
+		shared -= locks
+	}
+	plan.Pools = append(plan.Pools, PoolSpec{Class: PoolShared, MaxConns: shared, MinConns: min(cfg.DBMinConns, shared)})
+	if locks > 0 {
+		plan.Locks = PoolLocks
 		plan.Pools = append(plan.Pools, PoolSpec{Class: PoolLocks, MaxConns: locks})
 	}
 	return plan

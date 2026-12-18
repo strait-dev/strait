@@ -494,7 +494,7 @@ path its own `store.Queries`, queue and pipeline engine.
 
 A path a mode has no pool for runs on the background pool: an `engine` has no `api`, `trigger` or
 `analytics` pool, a `gateway` only `dispatch` and `background`, and an `api` node no `dispatch` or `timer`
-pool. Only a process with a scheduler has `locks`, and a budget under 16 connections is one pool. `poolsOfMode` in `internal/store` is the one place that says which. The
+pool. Only a process with a scheduler has `locks`, and a budget under 16 connections is one pool beside it. `poolsOfMode` in `internal/store` is the one place that says which. The
 database health check runs on one further connection, outside the budget (`connectProbeDatabase`).
 
 - Leader locks have a pool of their own because a pass keeps its lock session while it takes other

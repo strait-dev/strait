@@ -138,7 +138,8 @@ path, and `poolsOfMode` gives each mode the pools it has work for. With the defa
 - The lock sessions are an eighth of the budget, at least 4 and at most 8, and come off it first.
 - The schedule leader and the queue ticker keep one of the lock sessions each, so an `engine` or `all`
   process needs at least 3.
-- A budget under 16 connections is one shared pool.
+- A budget under 16 connections is one shared pool. An `engine` or `all` process still keeps 3 or 4 of them
+  apart for lock sessions. With fewer than 6 it cannot, and its passes can then take every connection.
 - `DB_API_MAX_CONNS`, `DB_TRIGGER_MAX_CONNS`, `DB_DISPATCH_MAX_CONNS`, `DB_TIMER_MAX_CONNS`,
   `DB_BACKGROUND_MAX_CONNS`, `DB_ANALYTICS_MAX_CONNS` and `DB_LOCK_MAX_CONNS` each replace one share.
   The process then opens the sum of the pools, which can pass `DB_MAX_CONNS`.

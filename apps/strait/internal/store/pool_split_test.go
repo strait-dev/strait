@@ -136,17 +136,37 @@ func TestPlanPools(t *testing.T) {
 
 	t.Run("DB-093 too few connections to split are shared by every path", func(t *testing.T) {
 		t.Parallel()
-		plan := store.PlanPools(splitConfig(config.ModeAll, config.DBMinConnsForPoolSplit-1))
-		require.Len(t, plan.Pools, 1)
-		assert.Equal(t, store.PoolSpec{
-			Class: store.PoolShared, MaxConns: config.DBMinConnsForPoolSplit - 1, MinConns: 3,
-		}, plan.Pools[0])
-		for path, pool := range pathPools(plan) {
-			if path == "locks" {
-				assert.Empty(t, pool)
-				continue
+		for _, mode := range config.Modes() {
+			for path, pool := range pathPools(store.PlanPools(splitConfig(mode, config.DBMinConnsForPoolSplit-1))) {
+				if path != "locks" {
+					assert.Equal(t, store.PoolShared, pool, "%s in %s", path, mode)
+				}
 			}
-			assert.Equal(t, store.PoolShared, pool, path)
+		}
+	})
+
+	// Passes that start together would otherwise hold every connection of the shared pool,
+	// each waiting for a second one, and nothing in the process would move again.
+	t.Run("DB-093 the lock sessions of a scheduler stay out of the shared pool", func(t *testing.T) {
+		t.Parallel()
+		const leastApart = 6
+		for _, mode := range config.Modes() {
+			scheduler := mode == config.ModeEngine || mode == config.ModeAll
+			for total := int32(1); total < config.DBMinConnsForPoolSplit; total++ {
+				plan := store.PlanPools(splitConfig(mode, total))
+				shared, locks := plan.Size(store.PoolShared), plan.Size(store.PoolLocks)
+				assert.Equal(t, total, shared+locks, "%d in %s", total, mode)
+				for _, spec := range plan.Pools {
+					assert.LessOrEqual(t, spec.MinConns, spec.MaxConns, "%s of %d in %s", spec.Class, total, mode)
+				}
+				if !scheduler || total < leastApart {
+					assert.Empty(t, plan.Locks, "%d in %s", total, mode)
+					continue
+				}
+				assert.Equal(t, store.PoolLocks, plan.Locks, "%d in %s", total, mode)
+				assert.Greater(t, locks, config.DBResidentLockSessions, "%d in %s", total, mode)
+				assert.GreaterOrEqual(t, shared, locks, "%d in %s", total, mode)
+			}
 		}
 	})
 
