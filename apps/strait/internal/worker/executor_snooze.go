@@ -98,7 +98,10 @@ func waitFields(reason string) map[string]any {
 }
 
 func (e *Executor) moveToWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) {
-	e.finishSnooze(ctx, run, domain.RunStateWaiting, e.writeWaiting(ctx, run, fields, retryAt))
+	err := e.moveUnsent(ctx, func(ctx context.Context) error {
+		return e.writeWaiting(ctx, run, fields, retryAt)
+	})
+	e.finishSnooze(ctx, run, domain.RunStateWaiting, err)
 }
 
 func (e *Executor) writeWaiting(ctx context.Context, run *domain.JobRun, fields map[string]any, retryAt *time.Time) error {
@@ -116,11 +119,8 @@ const (
 	unsentMoveTry = 3 * time.Second
 )
 
-// waitUnsent is waitRun for a run whose call reached no worker. What kept the call from a worker is often
-// a database that is away, and a run left running is taken for lost and loses an attempt, so the move
-// is tried again while the database does not answer. The caller keeps the heartbeat of the run
-// registered, and the claim in ctx keeps a late try off a run that another executor holds
-// (specs/unsentcall).
+// waitUnsent is waitRun for a run whose call reached no worker, for wait from the try that is written.
+// The caller keeps the heartbeat of the run registered (specs/unsentcall).
 func (e *Executor) waitUnsent(ctx context.Context, run *domain.JobRun, reason string, wait time.Duration) {
 	err := e.moveUnsent(ctx, func(ctx context.Context) error {
 		retryAt := time.Now().Add(wait)
@@ -129,7 +129,10 @@ func (e *Executor) waitUnsent(ctx context.Context, run *domain.JobRun, reason st
 	e.finishSnooze(ctx, run, domain.RunStateWaiting, err)
 }
 
-// moveUnsent calls move until the database answers it, for at most unsentMoveWindow.
+// moveUnsent calls move, which hands back a run that was not called, until the database answers it, for
+// at most unsentMoveWindow. A run left running is taken for lost and loses an attempt. The claim in ctx
+// keeps a late try off a run that another executor holds, and a try after one that committed is a
+// conflict.
 func (e *Executor) moveUnsent(ctx context.Context, move func(ctx context.Context) error) error {
 	window, cancel := context.WithTimeout(ctx, unsentMoveWindow)
 	defer cancel()
@@ -167,7 +170,10 @@ func (e *Executor) holdAtGate(ctx context.Context, run *domain.JobRun, gate, rea
 		e.waitRun(ctx, run, reason, probeAt)
 		return
 	}
-	e.finishSnooze(ctx, run, domain.RunStateQueued, e.gates.ParkBehindGate(ctx, run, gate, reason))
+	err := e.moveUnsent(ctx, func(ctx context.Context) error {
+		return e.gates.ParkBehindGate(ctx, run, gate, reason)
+	})
+	e.finishSnooze(ctx, run, domain.RunStateQueued, err)
 }
 
 // finishSnooze reports a move of a run that was not called into state to. A

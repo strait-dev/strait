@@ -40,7 +40,9 @@ func (e *Executor) requeueRunForRetry(
 	// One write requeues the run and sets its retry time, so a crash cannot
 	// leave one without the other.
 	fields[fieldNextRetryAt] = retryAt
-	if err := e.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields); err != nil {
+	if err := e.retryRunWrite(ctx, run, func(ctx context.Context) error {
+		return e.store.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, fields)
+	}); err != nil {
 		e.logger.Error(
 			logs.updateFailure,
 			"run_id", run.ID,

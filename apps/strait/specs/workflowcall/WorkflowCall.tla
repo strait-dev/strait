@@ -8,10 +8,11 @@ EXTENDS Integers, FiniteSets, RunFSM
 
 CONSTANTS
   MaxClaims,    \* bound: how many calls the run may get
-  MaxFaults,    \* bound: crashes, lost leases, lost replies and early ends
+  MaxFaults,    \* bound: crashes, lost leases, lost replies, lost connections and early ends
   MaxEmpty,     \* calls in a row that save nothing before the run is a dead letter
   Pauses,       \* bound: how often a person pauses the run
   Cancels,      \* TRUE: a person may cancel the run
+  BadOutput,    \* TRUE: the workflow gives an output that the database refuses, each time
   \* The rules of the design. Each Broken configuration turns one off.
   Fence,        \* a save is refused unless its claim still holds the run
   LockedCheck,  \* the check of the claim and the write of the step are one locked step
@@ -21,6 +22,8 @@ CONSTANTS
   CountEmpty,   \* only a call that saved nothing counts against the run
   HoldCleanup,  \* the cleanup run starts only after the last call is over
   SweepPauses,  \* the lease sweep pauses a running run that has a pause request
+  RetryEnd,     \* the end of a call is written again when its connection broke
+  FailRefused,  \* an output that the database refuses ends the run failed
   ScopedToken   \* the job routes of the SDK plane refuse a workflow run and the token of its call
 
 Steps == 1..3
@@ -35,7 +38,7 @@ VARIABLES
   lease,      \* TRUE: an end closed the attempt while its call may still run, and its lease has not ended
   journal,    \* step -> None, or the call whose result is saved
   wait,       \* "none", "open", "resolved"
-  call,       \* call -> "none", "live", "checked", "over"
+  call,       \* call -> "none", "live", "checked", "over", or "told": the engine had its outcome and gave it up
   pos,        \* call -> the step it is at
   snap,       \* call -> the journal it was sent
   res,        \* call -> TRUE: it ran the step at pos and has not saved it
@@ -48,7 +51,7 @@ VARIABLES
 
 vars == <<run, claim, open, lease, journal, wait, call, pos, snap, res, used, saved, empty, cleanup, faults, pauses, bad>>
 
-Final == {"completed", "canceled", "dead_letter"}
+Final == {"completed", "failed", "canceled", "dead_letter"}
 
 Init ==
   /\ run = "queued" /\ claim = 0 /\ open = FALSE /\ lease = FALSE
@@ -60,6 +63,7 @@ Init ==
   /\ saved = FALSE /\ empty = 0 /\ cleanup = "none"
   /\ faults = 0 /\ pauses = 0 /\ bad = {}
 
+Returned(c) == pos[c] > 3  \* the function returned: no step is left
 Running(c) == call[c] \in {"live", "checked"}
 Holds(c) == open /\ claim = c /\ run \in {"running", "paused"}
 
@@ -155,13 +159,13 @@ OpenWait(c) ==
 \* Code: workflows.Engine.End and decider.decideWaiting; store.EndWorkflowCall locks the run and the
 \* attempt (workflowCallLockSQL) and moveWorkflowCall moves it to waiting and raises the claim
 \* (run_attempt_close in store/run_sql.go), or to queued when a wait already resolved.
-Suspend(c) ==
+SuspendMove(c) ==
   /\ call[c] = "live" /\ pos[c] = WaitPos /\ snap[c][WaitPos] = None /\ wait # "none" /\ Holds(c)
-  /\ call' = [call EXCEPT ![c] = "over"]
   /\ open' = FALSE /\ empty' = 0
   /\ run' = IF run = "paused" THEN "paused"
             ELSE IF CheckWait /\ wait = "resolved" THEN "queued" ELSE "waiting"
-  /\ UNCHANGED <<lease, claim, journal, wait, pos, snap, res, used, saved, cleanup, faults, pauses, bad>>
+  /\ UNCHANGED <<lease, claim, journal, wait, pos, snap, res, used, saved, cleanup, pauses, bad>>
+Suspend(c) == SuspendMove(c) /\ call' = [call EXCEPT ![c] = "over"] /\ UNCHANGED faults
 
 \* The event: its wait, the journal and the wake of the run are one transaction.
 \* Code: store.ResolveWorkflowSteps, workflowResolveSQL, in the transaction that wakes the run.
@@ -180,11 +184,39 @@ Hear(c) ==
 
 \* Code: workflows.decider.decideOutcome; store.EndWorkflowCall moves the run to completed and closes the
 \* attempt in the same statement.
-Complete(c) ==
-  /\ call[c] = "live" /\ pos[c] > 3 /\ Holds(c) /\ run = "running"
-  /\ run' = "completed" /\ open' = FALSE /\ cleanup' = "started"
-  /\ call' = [call EXCEPT ![c] = "over"]
-  /\ UNCHANGED <<lease, claim, journal, wait, pos, snap, res, used, saved, empty, faults, pauses, bad>>
+CompleteMove(c) ==
+  /\ call[c] = "live" /\ Returned(c) /\ Holds(c) /\ run = "running"
+  /\ BadOutput => FailRefused
+  /\ run' = (IF BadOutput THEN "failed" ELSE "completed") /\ open' = FALSE /\ cleanup' = "started"
+  /\ UNCHANGED <<lease, claim, journal, wait, pos, snap, res, used, saved, empty, pauses, bad>>
+Complete(c) == CompleteMove(c) /\ call' = [call EXCEPT ![c] = "over"] /\ UNCHANGED faults
+
+\* The end committed, and the connection broke before the engine had the answer. The call is still live to the
+\* engine: it ends it again, finds the claim gone and changes nothing (Dropped).
+\* Code: workflows.Engine.writeEnd; store.EndWorkflowCall reads that the claim no longer holds the run.
+AnswerLost == faults < MaxFaults /\ faults' = faults + 1 /\ UNCHANGED call
+SuspendAnswerLost(c) == SuspendMove(c) /\ AnswerLost
+CompleteAnswerLost(c) == CompleteMove(c) /\ AnswerLost
+
+\* The engine has an outcome to write for the call that holds the run.
+EndDue(c) ==
+  /\ call[c] = "live" /\ ~res[c] /\ Holds(c)
+  /\ Returned(c) \/ (pos[c] = WaitPos /\ snap[c][WaitPos] = None /\ wait # "none")
+
+\* The connection broke before the end committed. The engine writes it again: only the fault is spent.
+\* Code: workflows.Engine.writeEnd with store.RetryableWriteError.
+EndLost(c) ==
+  /\ EndDue(c) /\ faults < MaxFaults /\ faults' = faults + 1
+  /\ call' = IF RetryEnd THEN call ELSE [call EXCEPT ![c] = "told"]
+  /\ UNCHANGED <<lease, run, claim, open, journal, wait, pos, snap, res, used, saved, empty, cleanup, pauses, bad>>
+
+\* The statement of the end fails for the output, as it would each time. Only in a Broken configuration: the
+\* code ends the run failed, from the check of decider.decideOutcome or when the database refuses the value.
+EndRefused(c) ==
+  /\ BadOutput /\ ~FailRefused
+  /\ call[c] = "live" /\ Returned(c) /\ Holds(c) /\ run = "running"
+  /\ call' = [call EXCEPT ![c] = "told"]
+  /\ UNCHANGED <<lease, run, claim, open, journal, wait, pos, snap, res, used, saved, empty, cleanup, faults, pauses, bad>>
 
 \* The token of a call, or of a job, on a job route of the SDK plane (/complete, /fail, /continue,
 \* /heartbeat and the rest): it ends the run as a job, past the engine, which ends the call, saves the
@@ -230,7 +262,7 @@ Crash(c) ==
 \* The lease of the open attempt runs out: its call is dead, or it is alive and silent (a fault).
 LeaseOut ==
   /\ open
-  /\ \/ call[claim] = "over" /\ UNCHANGED faults
+  /\ \/ call[claim] \in {"over", "told"} /\ UNCHANGED faults
      \/ Running(claim) /\ faults < MaxFaults /\ faults' = faults + 1
   /\ open' = FALSE
   /\ LET n == IF CountEmpty /\ saved THEN 0 ELSE empty + 1 IN
@@ -241,6 +273,7 @@ LeaseOut ==
           /\ run' = IF ~asRunning THEN run ELSE IF n >= MaxEmpty THEN "dead_letter" ELSE "queued"
           /\ bad' = (IF run = "running" /\ n >= MaxEmpty /\ saved THEN bad \cup {"ProgressKilled"} ELSE bad)
                     \cup (IF run = "paused" /\ ~SweepPauses THEN {"PauseLost"} ELSE {})
+                    \cup (IF call[claim] = "told" THEN {"OutcomeDropped"} ELSE {})
           /\ cleanup' = IF asRunning /\ n >= MaxEmpty THEN "started" ELSE cleanup
   /\ UNCHANGED <<lease, claim, journal, wait, call, pos, snap, res, used, saved, pauses>>
 
@@ -281,8 +314,8 @@ StartCleanup ==
 
 CallStep(c) ==
   \/ Retrace(c) \/ Work(c) \/ Save(c) \/ Check(c) \/ LateWrite(c) \/ Refused(c) \/ OpenWait(c)
-  \/ Suspend(c) \/ Hear(c) \/ Complete(c) \/ YieldPaused(c) \/ Dropped(c) \/ SDKEnd(c)
-Fault == \E c \in Calls : Crash(c) \/ Continue(c) \/ SaveReplyLost(c)
+  \/ Suspend(c) \/ Hear(c) \/ Complete(c) \/ EndRefused(c) \/ YieldPaused(c) \/ Dropped(c) \/ SDKEnd(c)
+Fault == \E c \in Calls : Crash(c) \/ Continue(c) \/ SaveReplyLost(c) \/ EndLost(c) \/ SuspendAnswerLost(c) \/ CompleteAnswerLost(c)
 
 Next == Claim \/ (\E c \in Calls : CallStep(c)) \/ Fault \/ Event \/ LeaseOut \/ Pause \/ Resume \/ Cancel \/ LeaseEnds
         \/ StartCleanup
@@ -290,7 +323,7 @@ Next == Claim \/ (\E c \in Calls : CallStep(c)) \/ Fault \/ Event \/ LeaseOut \/
 Fairness ==
   /\ WF_vars(Claim) /\ WF_vars(Event) /\ WF_vars(Resume) /\ WF_vars(StartCleanup)
   /\ WF_vars(lease /\ ~Running(claim) /\ LeaseEnds)
-  /\ WF_vars(open /\ call[claim] = "over" /\ LeaseOut)
+  /\ WF_vars(open /\ call[claim] \in {"over", "told"} /\ LeaseOut)
   /\ \A c \in Calls : WF_vars(CallStep(c))
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -310,6 +343,8 @@ ProgressSurvives == "ProgressKilled" \notin bad
 CleanupAlone == cleanup = "started" => ~open /\ ~lease
 \* A pause request is never lost: the sweep of a lease pauses the run it was asked for.
 PauseNotLost == "PauseLost" \notin bad
+\* The lease sweep never ends a call whose outcome the engine had: that runs the customer's code again.
+OutcomeKept == "OutcomeDropped" \notin bad
 \* No step of the call that holds the run starts beside its cleanup.
 NoStepInCleanup == "StepDuringCleanup" \notin bad
 \* A call that moved past a step went on with the saved result, so every later call sees the same past.

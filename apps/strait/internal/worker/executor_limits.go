@@ -81,15 +81,17 @@ func (e *Executor) deferRun(ctx context.Context, run *domain.JobRun) {
 
 	failures := admissionFailures(run) + 1
 	retryAt := time.Now().Add(admissionBackoff(failures))
-	if err := e.store.SnoozeRunWithLock(writeCtx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
-		fieldError:       admissionDeferredReason,
-		fieldStartedAt:   nil,
-		fieldFinishedAt:  nil,
-		fieldNextRetryAt: &retryAt,
-		"metadata": map[string]string{
-			admissionFailuresKey:         strconv.Itoa(failures),
-			admissionFailedGenerationKey: strconv.FormatInt(run.ClaimGeneration, 10),
-		},
+	if err := e.moveUnsent(writeCtx, func(ctx context.Context) error {
+		return e.store.SnoozeRunWithLock(ctx, run.ID, domain.RunStateRunning, domain.RunStateQueued, map[string]any{
+			fieldError:       admissionDeferredReason,
+			fieldStartedAt:   nil,
+			fieldFinishedAt:  nil,
+			fieldNextRetryAt: &retryAt,
+			"metadata": map[string]string{
+				admissionFailuresKey:         strconv.Itoa(failures),
+				admissionFailedGenerationKey: strconv.FormatInt(run.ClaimGeneration, 10),
+			},
+		})
 	}); err != nil {
 		e.logger.Error("failed to requeue a run whose admission could not be checked",
 			"run_id", run.ID, "job_id", run.JobID, "error", err)

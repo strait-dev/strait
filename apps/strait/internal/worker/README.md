@@ -220,11 +220,12 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 - **The process dies after the call and before the move:** the same path, and the customer endpoint may see the run
   again, and `dispatch` refuses a call with no idempotency key.
 - **The process dies between the move and the cost write:** `SweepOwed` records the debt.
-- **The database is slow:** the `DBCircuit` opens and polls skip; `internal/queue` and the completion write
-  retry the terminal move with backoff (`retryTerminalCompletion`).
-- **The database refuses the terminal move** (disk full, out of memory or lock table, shutting down, no
-  connection): the same retry keeps the result for two minutes (`isRetryablePostgresError`); after that the
-  reaper takes the run.
+- **The database is slow or away, or the connection of a write is lost:** the `DBCircuit` opens and polls skip.
+  Every move that ends or requeues an attempt is written again with backoff for two minutes (`retryRunWrite`, on
+  the errors of `store.RetryableWriteError`); after that the reaper takes the run. The first write may have
+  committed: the move is fenced on the claim, so the repeat is accepted as the same move and adds no event,
+  delivery or cost ([specs/moves](../../specs/moves/README.md)). A run that was not called is handed back the same
+  way for 10 s (`moveUnsent`).
 - **The notifier is down:** the loop falls back to the degraded poll interval.
 - Metrics and traces live in `metrics.go` and `heartbeat_metrics.go`; keep them on any new path.
 

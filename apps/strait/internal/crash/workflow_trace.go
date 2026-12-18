@@ -442,7 +442,8 @@ func workflowModel(dir string, n, waitPos, maxClaims int) (tracelog.Model, error
 		"  Cancels = FALSE",
 		"  Fence = TRUE", "  LockedCheck = TRUE", "  UseWinner = TRUE", "  CheckWait = TRUE", "  PauseSaves = TRUE",
 		"  CountEmpty = TRUE", "  HoldCleanup = TRUE", "  SweepPauses = TRUE", "  ScopedToken = TRUE",
-		"INVARIANTS TypeOK NoStaleSave PauseKeepsStep ProgressSurvives CleanupAlone NoStepInCleanup SamePast NoLostWake CompleteIsWhole CleanupOnlyAtEnd PauseNotLost",
+		"  BadOutput = FALSE", "  RetryEnd = TRUE", "  FailRefused = TRUE",
+		"INVARIANTS TypeOK NoStaleSave PauseKeepsStep ProgressSurvives CleanupAlone NoStepInCleanup SamePast NoLostWake CompleteIsWhole CleanupOnlyAtEnd PauseNotLost OutcomeKept",
 		"PROPERTIES SavedStays FinalStays JournalEndsWithRun RunMovesLegal",
 		"CHECK_DEADLOCK FALSE", "",
 	}, "\n")

@@ -1,8 +1,9 @@
 // Package netfault is a TCP proxy that tests put between a client and a real
-// server to make the server unreachable and reachable again.
+// server to make the server unreachable and reachable again, or to lose one request or its answer.
 package netfault
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -27,6 +28,7 @@ type Proxy struct {
 	mu    sync.Mutex
 	mode  mode
 	conns map[*link]struct{}
+	cut   *cut
 
 	loops *tick.Scope
 }
@@ -37,6 +39,15 @@ type link struct {
 	// lost is set once bytes of this connection were discarded: the stream
 	// can no longer be resumed, so Heal closes it.
 	lost bool
+}
+
+// cut closes every connection once, at the request that contains text or at the answer to it.
+type cut struct {
+	text     []byte
+	onAnswer bool
+	done     chan struct{}
+	// asked is the connection that carried the request, when the cut waits for its answer.
+	asked *link
 }
 
 // New starts a proxy on a loopback port that forwards to target.
@@ -83,6 +94,14 @@ func (p *Proxy) Heal() {
 	}
 }
 
+// CutRequest closes every connection, once, when a client sends text: the server never reads it. The
+// channel closes when that happened. New connections are forwarded.
+func (p *Proxy) CutRequest(text string) <-chan struct{} { return p.arm(text, false) }
+
+// CutAnswer closes every connection, once, when the server answers the request that contains text: the
+// server did what it was asked, and the client does not know.
+func (p *Proxy) CutAnswer(text string) <-chan struct{} { return p.arm(text, true) }
+
 // Close stops the proxy and waits for its goroutines. It raises the panic of one.
 func (p *Proxy) Close() {
 	_ = p.listener.Close()
@@ -90,6 +109,36 @@ func (p *Proxy) Close() {
 	if err := p.loops.Close(context.Background()); err != nil {
 		panic(err)
 	}
+}
+
+func (p *Proxy) arm(text string, onAnswer bool) <-chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cut = &cut{text: []byte(text), onAnswer: onAnswer, done: make(chan struct{})}
+	return p.cut.done
+}
+
+// cutsLocked reports whether the bytes that l carries set off the armed cut, and closes every
+// connection when they do.
+func (p *Proxy) cutsLocked(l *link, fromClient bool, data []byte) bool {
+	c := p.cut
+	switch {
+	case c == nil:
+		return false
+	case fromClient && c.asked == nil && bytes.Contains(data, c.text):
+		c.asked = l
+		if c.onAnswer {
+			return false
+		}
+	case fromClient || c.asked != l:
+		return false
+	}
+	p.cut = nil
+	for open := range p.conns {
+		p.closeLocked(open)
+	}
+	close(c.done)
+	return true
 }
 
 func (p *Proxy) start(name string, f func()) {
@@ -135,6 +184,10 @@ func (p *Proxy) pipe(l *link, from, to net.Conn) {
 		n, err := from.Read(buf)
 		if n > 0 {
 			p.mu.Lock()
+			if p.cutsLocked(l, from == l.client, buf[:n]) {
+				p.mu.Unlock()
+				return
+			}
 			drop := p.mode == blackhole || l.lost
 			if drop {
 				l.lost = true

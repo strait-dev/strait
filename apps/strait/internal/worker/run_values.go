@@ -62,7 +62,7 @@ func (e *Executor) takeResult(ctx context.Context, run *domain.JobRun, job *doma
 		return fmt.Errorf("%w: %w", dispatch.ErrBadReference, domain.ErrStepResultRef)
 	}
 	owner := store.RunValueOwner(run.ProjectID, run.ID)
-	err := e.retryTerminalCompletion(ctx, run, job, func(ctx context.Context) error {
+	err := e.retryRunWrite(ctx, run, func(ctx context.Context) error {
 		if len(job.ResultSchema) > 0 {
 			output, err := e.values.Load(ctx, owner, *ref)
 			if err != nil {

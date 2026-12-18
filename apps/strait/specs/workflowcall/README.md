@@ -18,7 +18,9 @@ cancel, crashes, lost replies, lost leases and the cleanup run. The workflow of 
 8. A pause request is never lost: when the lease of its call runs out, the sweep pauses the run (`PauseNotLost`).
    The engine alone ends a call: the job routes of the SDK plane refuse a workflow run and the token of its call
    (`ScopedToken`), so no run is completed past the journal (`CompleteIsWhole`).
-9. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
+9. The outcome of a call that still holds its run is never thrown away for the lease sweep to run the code again
+   (`OutcomeKept`): not when the connection breaks, and not when the database refuses the output.
+10. `runs.state` takes only the moves a code-first run has in [RunFSM](../common/README.md) (`RunMovesLegal`).
 
 ## Rules the code must follow
 
@@ -48,6 +50,9 @@ cancel, crashes, lost replies, lost leases and the cleanup run. The workflow of 
 | `Event` | the wait is resolved | `store.ResolveWorkflowSteps`, `workflowResolveSQL` |
 | `Hear` | the resolved wait is told to a live call | the save reply (`waits_resolved`) and `Saver.ReadSteps` |
 | `Suspend`, `Complete`, `Continue` | the call ends as `waiting`, the run ends, or the run goes back to the queue | `workflows.Engine.End` and its decider, `store.EndWorkflowCall` with `workflowCallLockSQL` |
+| `EndLost` | the connection breaks before the end committed: the engine writes it again | `workflows.Engine.writeEnd`, `store.RetryableWriteError` |
+| `SuspendAnswerLost`, `CompleteAnswerLost` | the end committed and its answer was lost: the engine ends the call again, finds the claim gone and changes nothing (`Dropped`) | `workflows.Engine.writeEnd`, `store.EndWorkflowCall` |
+| `EndRefused` | the statement of the end fails for the output each time, and the engine gives up; only in a Broken configuration. With `FailRefused`, `Complete` ends the run `failed` | the check of the decider, and `workflows.Engine.End` on `store.RefusedValue` |
 | `YieldPaused`, `Dropped` | the other ends of a call | `store.EndWorkflowCall` |
 | `Crash`, `LeaseOut` | a process dies; the sweep of leases ends its call as a failed one, or pauses the run when a pause was asked for (SweepPauses) | `workflows.LeaseSweep.SweepWorkflowLeases` from the reaper, `store.Queries.ListStaleWorkflowCalls` and `store.Queries.EndStaleWorkflowCall` (`workflowStaleLockSQL`, then the end of the call) |
 | `Pause` | a pause of a running run is a flag | `store.RequestWorkflowPause`, `workflowPauseRequestSQL` |
@@ -61,8 +66,9 @@ A run that is `paused` with `open` stands for "running, pause asked for".
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkflowCall.cfg` | the code: 5 calls, 3 faults, 1 pause, cancel | holds, 561,279 distinct states |
-| `WorkflowCallLive.cfg` | 6 calls, 2 faults | every run ends, every cancel gets its cleanup, 128,114 states |
+| `WorkflowCall.cfg` | the code: 5 calls, 3 faults, 1 pause, cancel | holds, 565,330 distinct states |
+| `WorkflowCallLive.cfg` | 6 calls, 2 faults | every run ends, every cancel gets its cleanup, 116,537 states |
+| `WorkflowCallRefused.cfg` | the output is one the database refuses | every run ends, 116,537 states |
 | `WorkflowCallBroken.cfg` | no claim check | breaks `NoStaleSave` |
 | `WorkflowCallBrokenUnlocked.cfg` | the check and the write are not one locked step | breaks `NoStaleSave` |
 | `WorkflowCallBrokenOwnResult.cfg` | the client keeps its own result, and no claim check | breaks `SamePast` |
@@ -70,6 +76,8 @@ A run that is `paused` with `open` stands for "running, pause asked for".
 | `WorkflowCallBrokenPauseFences.cfg` | a pause ends the claim, as `releasesRunClaim` does today | breaks `PauseKeepsStep` |
 | `WorkflowCallBrokenCountAll.cfg` | every lost call counts | breaks `ProgressSurvives` |
 | `WorkflowCallBrokenEarlyCleanup.cfg` | the cleanup run starts with the cancel | breaks `CleanupAlone` |
+| `WorkflowCallBrokenLostEnd.cfg` | an end whose connection broke is not written again | breaks `OutcomeKept` |
+| `WorkflowCallBrokenRefusedOutput.cfg` | an output the database refuses fails the statement of the end each time | breaks `OutcomeKept` |
 | `WorkflowCallBrokenSDKScope.cfg` | the job routes of the SDK plane take the token of a call (2 calls, 1 fault) | breaks `CompleteIsWhole`: Claim, SDKEnd |
 | `WorkflowCallBrokenSweepPause.cfg` | the lease sweep moves a run with a pause request to `queued`, and the next claim starts without it (the code before `EndStaleWorkflowCall`) | breaks `PauseNotLost`: Claim, Pause (a request), LeaseOut |
 
