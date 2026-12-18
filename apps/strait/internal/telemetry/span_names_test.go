@@ -19,7 +19,7 @@ import (
 // name, with the names they get. The test reads those names where a caller writes them.
 var spanNamesGivenByCaller = map[string][]string{
 	"internal/store/pipeline_batch_reads.go spanName": {"store.GetPipelineRunsByIDs", "store.GetPipelineRunsByIDsScoped"},
-	"internal/scheduler/run_trace.go name":            {"cron.FireDue", "cron.TriggerPipeline"},
+	"internal/scheduler/run_trace.go name":            {"cron.FireJob", "batch.FlushRun", "debounce.FireRun"},
 	"internal/telemetry/span_end.go name":             nil, // Each caller of StartSpan is checked.
 	"internal/workers/spans.go workerMessageSpans":    nil, // TestOBS043 of the workers package walks the map.
 }

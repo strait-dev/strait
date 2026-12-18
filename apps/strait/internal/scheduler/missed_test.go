@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -149,6 +150,11 @@ func TestTRIG030_DowntimeBoundaries(t *testing.T) {
 	})
 }
 
+// withoutTrace is the metadata of a run without its trace, which it has when a test before this one set a tracer.
+func withoutTrace(metadata map[string]string) map[string]string {
+	return lo.OmitByKeys(metadata, []string{domain.RunMetadataTraceParent})
+}
+
 func TestTRIG031_CatchUpIsMarkedOnTheRun(t *testing.T) {
 	t.Parallel()
 
@@ -160,7 +166,7 @@ func TestTRIG031_CatchUpIsMarkedOnTheRun(t *testing.T) {
 		runs := sink.snapshot()
 		require.Len(t, runs, 1)
 		assert.Equal(t, domain.TriggerCron, runs[0].TriggeredBy)
-		assert.Equal(t, map[string]string{"_scheduled_at": "2026-06-01T09:30:00Z", "_catch_up": "true"}, runs[0].Metadata)
+		assert.Equal(t, map[string]string{"_scheduled_at": "2026-06-01T09:30:00Z", "_catch_up": "true"}, withoutTrace(runs[0].Metadata))
 	})
 
 	t.Run("TRIG-031 a leader that arrives within seconds is not a catch-up", func(t *testing.T) {
@@ -170,7 +176,7 @@ func TestTRIG031_CatchUpIsMarkedOnTheRun(t *testing.T) {
 
 		runs := sink.snapshot()
 		require.Len(t, runs, 1)
-		assert.Equal(t, map[string]string{"_scheduled_at": "2026-06-01T09:10:00Z"}, runs[0].Metadata)
+		assert.Equal(t, map[string]string{"_scheduled_at": "2026-06-01T09:10:00Z"}, withoutTrace(runs[0].Metadata))
 	})
 }
 

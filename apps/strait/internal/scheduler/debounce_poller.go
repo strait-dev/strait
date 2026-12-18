@@ -243,7 +243,7 @@ func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d doma
 		return "", err
 	}
 	run := newDebounceRun(d, job, time.Now())
-	run.Metadata = withNewRunTrace(ctx, "debounce.FireRun", run.Metadata)
+	run.Metadata = withTriggerTrace(ctx, "debounce.FireRun", d.Traceparent, nil, run.Metadata)
 	return "", triggerAcceptedRun(ctx, p.queue, tx, run)
 }
 

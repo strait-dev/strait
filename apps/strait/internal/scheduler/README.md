@@ -123,8 +123,9 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
 
 ## Invariants and gotchas
 
-- A run the scheduler starts begins a trace of its own (`withNewRunTrace`), linked to the pass. That holds for a
-  debounced and a windowed batch run too: their buffers do not keep the trace of the requests they merge.
+- A scheduled run begins a trace of its own (`withNewRunTrace`), linked to the pass. A run for triggers that
+  waited continues a trace (`withTriggerTrace`): that of the last trigger of the debounce key, or of the newest
+  trigger of the batch, with links to the others.
 - The store remembers when this process last saw a holder of each lock it asks for
   (`store.LeaderLockSight`), and `singleton_metrics.go` reports it by the `singleton` label:
   `strait_scheduler_singleton_gap_seconds`, `strait_scheduler_singleton_bound_seconds` and

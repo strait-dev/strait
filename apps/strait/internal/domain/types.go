@@ -334,6 +334,8 @@ type DebouncePending struct {
 	CreatedBy      string          `json:"created_by,omitempty"`
 	FireAt         time.Time       `json:"fire_at"`
 	CreatedAt      time.Time       `json:"created_at"`
+	// Traceparent is the W3C traceparent of the last trigger, or empty. The run continues its trace.
+	Traceparent string `json:"-"`
 }
 
 // BatchBufferItem represents a single trigger payload buffered for batch processing.
@@ -348,6 +350,8 @@ type BatchBufferItem struct {
 	TriggeredBy string          `json:"triggered_by"`
 	CreatedBy   string          `json:"created_by,omitempty"`
 	CreatedAt   time.Time       `json:"created_at"`
+	// Traceparent is the W3C traceparent of the trigger, or empty.
+	Traceparent string `json:"-"`
 }
 
 // RunState represents a mutable key-value entry scoped to a run.

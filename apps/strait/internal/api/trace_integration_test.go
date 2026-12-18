@@ -237,6 +237,21 @@ func (r *traceRig) jobTrace(t *testing.T, trace, runID string) {
 	assert.Equal(t, trace, got.TraceID, "the API names the trace")
 }
 
+// linked reports whether a span of one trace links to another trace.
+func (r *traceRig) linked(trace, to string) bool {
+	for _, span := range r.rec.Spans() {
+		if span.SpanContext().TraceID().String() != trace {
+			continue
+		}
+		for _, link := range span.Links() {
+			if link.SpanContext.TraceID().String() == to {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ownTrace returns the trace of a run no request started: that of one root span of the given name.
 func (r *traceRig) ownTrace(t *testing.T, runID, root string) string {
 	t.Helper()
@@ -275,29 +290,33 @@ func TestOBS010_EveryWayToStartARunIsOneTrace(t *testing.T) {
 
 	t.Run("a full batch", func(t *testing.T) {
 		job, from := r.job(t, func(j *domain.Job) { j.BatchWindowSecs, j.BatchMaxSize = 300, 2 }), newCaller()
-		r.post(t, newCaller(), "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1},"batch_key":"k"}`)
+		first := newCaller()
+		r.post(t, first, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1},"batch_key":"k"}`)
 		r.post(t, from, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":2},"batch_key":"k"}`)
 		r.jobTrace(t, from.trace, r.runsOf(t, job.ID, 1)[0])
+		assert.True(t, r.linked(from.trace, first.trace), "the request that filled the batch links to the earlier one")
 	})
 
 	t.Run("a batch window", func(t *testing.T) {
 		job, from := r.job(t, func(j *domain.Job) { j.BatchWindowSecs, j.BatchMaxSize = 300, 10 }), newCaller()
-		r.post(t, from, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1},"batch_key":"k"}`)
-		_, err := r.db.Pool.Exec(t.Context(), `UPDATE batch_buffer SET created_at = now() - interval '1 hour' WHERE job_id = $1`, job.ID)
+		first := newCaller()
+		r.post(t, first, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1},"batch_key":"k"}`)
+		r.post(t, from, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":2},"batch_key":"k"}`)
+		_, err := r.db.Pool.Exec(t.Context(), `UPDATE batch_buffer SET created_at = created_at - interval '1 hour' WHERE job_id = $1`, job.ID)
 		require.NoError(t, err)
 		require.NoError(t, scheduler.NewBatchFlusher(r.admin, r.queue, time.Second).Job().RunOnce(platform))
-		run := r.runsOf(t, job.ID, 1)[0]
-		r.jobTrace(t, r.ownTrace(t, run, "batch.FlushRun"), run)
+		r.jobTrace(t, from.trace, r.runsOf(t, job.ID, 1)[0])
+		assert.True(t, r.linked(from.trace, first.trace), "the run of the batch links to the earlier trigger")
 	})
 
 	t.Run("debounce", func(t *testing.T) {
 		job, from := r.job(t, func(j *domain.Job) { j.DebounceWindowSecs = 300 }), newCaller()
-		r.post(t, from, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1},"debounce_key":"k"}`)
+		r.post(t, newCaller(), "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1},"debounce_key":"k"}`)
+		r.post(t, from, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":2},"debounce_key":"k"}`)
 		_, err := r.db.Pool.Exec(t.Context(), `UPDATE debounce_pending SET fire_at = now() - interval '1 second' WHERE job_id = $1`, job.ID)
 		require.NoError(t, err)
 		require.NoError(t, scheduler.NewDebouncePoller(r.admin, r.queue, time.Second).Job().RunOnce(platform))
-		run := r.runsOf(t, job.ID, 1)[0]
-		r.jobTrace(t, r.ownTrace(t, run, "debounce.FireRun"), run)
+		r.jobTrace(t, from.trace, r.runsOf(t, job.ID, 1)[0])
 	})
 
 	t.Run("cron", func(t *testing.T) {

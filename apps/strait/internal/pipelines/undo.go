@@ -542,7 +542,7 @@ func (s *StepCallback) startUndoSteps(ctx context.Context, scope storepkg.Projec
 			wait = 0
 			break
 		}
-		job := undoJobRun(wc, step)
+		job := undoJobRun(ctx, wc, step)
 		err := s.enqueueUndoJob(ctx, job)
 		if overProjectLimit(err) {
 			// A limit of the project delays an undo and never ends it.
@@ -593,20 +593,22 @@ func (s *StepCallback) enqueueUndoJob(ctx context.Context, run *domain.JobRun) e
 
 // undoJobRun is the one job run that undoes a step. It names no step run, so the deadline of the
 // pipeline run does not reach it.
-func undoJobRun(wc *wfCtx, step *domain.CompensationRun) *domain.JobRun {
+func undoJobRun(ctx context.Context, wc *wfCtx, step *domain.CompensationRun) *domain.JobRun {
 	// The job is not read here: the insert pins its version, queue and mode.
 	job := &domain.Job{ID: step.CompensationJobID, ProjectID: wc.run.ProjectID}
+	// The undo stays in the trace of the pipeline run, not in that of the timer that starts it.
+	trace := storepkg.ContextInTrace(ctx, wc.run.TraceContext["traceparent"], wc.run.TraceContext["tracestate"])
 	return runs.NewRun(job, runs.Spec{Run: domain.JobRun{
 		Tags:                wc.run.Tags,
 		Payload:             step.Input,
 		TriggeredBy:         domain.TriggerPipeline,
 		TimeoutSecsOverride: wc.stepByRef[step.StepRef].CompensationTimeoutSecs,
 		CreatedBy:           undoActor,
-		Metadata: map[string]string{
+		Metadata: storepkg.WithRunTrace(trace, map[string]string{
 			domain.RunMetadataCompensationRunID:         step.ID,
 			domain.RunMetadataCompensationPipelineRunID: wc.run.ID,
 			domain.RunMetadataCompensationStepRef:       step.StepRef,
-		},
+		}),
 	}})
 }
 

@@ -87,6 +87,31 @@ func ContextWithTrace(ctx context.Context, traceparent, tracestate string) conte
 	return propagation.TraceContext{}.Extract(ctx, carrier)
 }
 
+// ContextInTrace is ContextWithTrace that never falls back to the span of ctx: with no valid headers the result has
+// no trace.
+func ContextInTrace(ctx context.Context, traceparent, tracestate string) context.Context {
+	return ContextWithTrace(trace.ContextWithSpanContext(ctx, trace.SpanContext{}), traceparent, tracestate)
+}
+
+// maxTraceLinks bounds the links of one span. It is under the limit of the SDK, which drops the oldest links.
+const maxTraceLinks = 100
+
+// BatchTrace returns the traceparent of the newest item, whose trace the run of a batch continues, and links to the
+// traces of the others, so each trigger of the batch leads to the run. Items without a trace are left out.
+func BatchTrace(ctx context.Context, items []domain.BatchBufferItem) (traceparent string, links []trace.Link) {
+	for i := len(items) - 1; i >= 0 && len(links) < maxTraceLinks; i-- {
+		span := trace.SpanContextFromContext(ContextInTrace(ctx, items[i].Traceparent, ""))
+		switch {
+		case !span.IsValid():
+		case traceparent == "":
+			traceparent = items[i].Traceparent
+		default:
+			links = append(links, trace.Link{SpanContext: span})
+		}
+	}
+	return traceparent, links
+}
+
 // SetTraceHeaders writes the span of ctx into the headers of a call to a customer, as the parent of what the
 // customer does. The caller starts the span of the call first. It leaves the headers alone when ctx has no span.
 func SetTraceHeaders(ctx context.Context, header http.Header) {

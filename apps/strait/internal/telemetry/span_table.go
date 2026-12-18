@@ -48,7 +48,7 @@ var spanNames = spanSet(
 	"pipeline.ReplayPipelineSteps", "pipeline.RetryPipelineRun", "pipeline.RetryPipelineStep", "pipeline.TriggerPipeline",
 	"pipeline.UndoPipelineRun", "pipeline.advanceUndo", "pipeline.startStep",
 
-	"cron.FireDue", "cron.TriggerPipeline",
+	"cron.FireDue", "cron.FireJob", "cron.TriggerPipeline", "batch.FlushRun", "debounce.FireRun",
 	"scheduler.DependencyRelease.RunOnce", "scheduler.Retention.TrimRecords",
 	"reaper.PurgeDeadAPIKeys", "reaper.ReapExpired", "reaper.ReapInconsistentEventTriggers",
 	"reaper.ReapOldEventTriggers", "reaper.ReapOutboxRetention", "reaper.ReapStale", "reaper.ReapStalledPipelines",
