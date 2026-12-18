@@ -61,6 +61,14 @@ func (e *ProtocolError) Error() string {
 	return e.Code + ": " + e.Message
 }
 
+// SpanErrorCode names the refusal for a span. An internal error is a defect (telemetry.SpanCoder).
+func (e *ProtocolError) SpanErrorCode() string {
+	if e.Code == CodeInternal {
+		return ""
+	}
+	return e.Code
+}
+
 // Status is the HTTP status of the error.
 func (e *ProtocolError) Status() int {
 	if status, ok := codeStatus[e.Code]; ok {

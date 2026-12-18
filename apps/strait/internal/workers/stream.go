@@ -401,7 +401,11 @@ func (s *workerService) handleStreamMessage(
 ) bool {
 	if drain := msg.GetDrain(); drain != nil {
 		// Named by its registration: the worker may have a newer stream.
-		telemetry.RunRecovered("grpc worker drain request", func() { s.drainStream(ctx, worker, drain.GetReason()) })
+		telemetry.RunRecovered("grpc worker drain request", func() {
+			ctx, span := s.startMessageSpan(ctx, workerMessageDrain, projectID, workerID, "")
+			defer span.End()
+			s.drainStream(ctx, worker, drain.GetReason())
+		})
 		return true
 	}
 	err := s.handleWorkerMessageRecovered(ctx, workerID, projectID, msg)

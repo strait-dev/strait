@@ -74,6 +74,9 @@ func (e *SetupError) Error() string { return "dispatch setup: " + e.Err.Error() 
 // Unwrap returns the cause.
 func (e *SetupError) Unwrap() error { return e.Err }
 
+// SpanErrorCode says that the failure is one of the server and not an expected one (telemetry.SpanCoder).
+func (e *SetupError) SpanErrorCode() string { return "" }
+
 // TargetRejectedError reports a target that answered and did not accept the
 // call.
 type TargetRejectedError struct {
@@ -119,6 +122,9 @@ func (e *TargetRejectedError) Unwrap() []error {
 	}
 	return causes
 }
+
+// SpanErrorCode names the rejection for a span (telemetry.SpanCoder).
+func (e *TargetRejectedError) SpanErrorCode() string { return "target_rejected" }
 
 // Retryable reports whether another attempt can change the answer. A declared error says so
 // itself. A redirect
@@ -181,6 +187,20 @@ func (e *transportError) Error() string { return e.message }
 
 // Unwrap exposes both the typed kind and the transport cause.
 func (e *transportError) Unwrap() []error { return []error{e.kind, e.cause} }
+
+// SpanErrorCode names the kind of the failure for a span (telemetry.SpanCoder).
+func (e *transportError) SpanErrorCode() string {
+	switch {
+	case errors.Is(e.kind, ErrCallTimedOut):
+		return "call_timed_out"
+	case errors.Is(e.kind, ErrTargetBlocked):
+		return "target_blocked"
+	case errors.Is(e.kind, context.Canceled):
+		return "canceled"
+	default:
+		return "target_unreachable"
+	}
+}
 
 func newTransportError(err error) error {
 	message := "http dispatch: " + httputil.SanitizeHTTPClientError(err)

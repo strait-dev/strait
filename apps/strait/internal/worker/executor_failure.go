@@ -6,20 +6,16 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
 
 	"strait/internal/deadletter"
 	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 func (e *Executor) handleFailure(ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy, err error, execTrace *domain.ExecutionTrace) bool {
-	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleFailure")
+	ctx, span := telemetry.StartSpan(ctx, "executor.HandleFailure")
 	defer span.End()
-	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
-	}
+	telemetry.FailSpan(span, err)
 
 	errMsg := err.Error()
 	reason := runFailureReason(err)

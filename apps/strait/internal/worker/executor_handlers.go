@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"time"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
-
 	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 func (e *Executor) handleSuccess(ctx context.Context, run *domain.JobRun, job *domain.Job, result json.RawMessage) error {
@@ -29,7 +27,7 @@ func (e *Executor) handleSuccessWithStats(
 	execTrace *domain.ExecutionTrace,
 	stats *store.JobHealthStats,
 ) error {
-	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleSuccess")
+	ctx, span := telemetry.StartSpan(ctx, "executor.HandleSuccess")
 	defer span.End()
 	addWorkerRunBreadcrumb(ctx, "worker.dispatch", "run completed", run, job, map[string]any{
 		"to_status": string(domain.RunStateCompleted),
@@ -46,8 +44,7 @@ func (e *Executor) handleSuccessWithStats(
 		return fmt.Errorf("%w: the database refused it", dispatch.ErrUnstorableResult)
 	}
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		telemetry.FailSpan(span, err)
 		e.logger.ErrorContext(ctx,
 			"failed to mark run completed",
 			"run_id", run.ID,

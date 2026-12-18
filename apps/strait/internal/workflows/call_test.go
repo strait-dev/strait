@@ -263,7 +263,9 @@ func TestEngineRunCall(t *testing.T) {
 	assert.True(t, bytes.Equal([]byte(`{"order":1}`), sent.Input))
 	parsed, err := ParseCallToken("key", token, time.Now)
 	require.NoError(t, err)
-	assert.Equal(t, Caller{RunID: runID, ProjectID: db.run.ProjectID, EnvironmentID: "env", Attempt: 1, Claim: 4, MaxSteps: DefaultMaxSteps}, parsed.Caller())
+	caller := parsed.Caller()
+	caller.Traceparent = "" // A test that records spans may run beside this one.
+	assert.Equal(t, Caller{RunID: runID, ProjectID: db.run.ProjectID, EnvironmentID: "env", Attempt: 1, Claim: 4, MaxSteps: DefaultMaxSteps}, caller)
 
 	// A claim that is not the run's any more makes no call.
 	move, err = engine.RunCall(t.Context(), runID, 3)

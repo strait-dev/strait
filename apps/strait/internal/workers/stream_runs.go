@@ -22,6 +22,8 @@ type streamRuns struct {
 	mu sync.Mutex
 	// assigned maps a run dispatched from this node to its assignment.
 	assigned map[string]string
+	// traces maps a run in assigned to the traceparent its assignment carried.
+	traces map[string]string
 	// looked holds recent worker_tasks answers for runs not in assigned.
 	looked map[string]runLookup
 }
@@ -45,6 +47,29 @@ func (r *streamRuns) add(runID, assignmentID string) {
 	delete(r.looked, runID)
 }
 
+// keepTrace records the traceparent of the assignment of a run in assigned.
+func (r *streamRuns) keepTrace(runID, traceparent string) {
+	if r == nil || traceparent == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.traces == nil {
+		r.traces = make(map[string]string)
+	}
+	r.traces[runID] = traceparent
+}
+
+// trace returns the traceparent of the assignment of a run, or "".
+func (r *streamRuns) trace(runID string) string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.traces[runID]
+}
+
 // remove forgets a dispatch that ended. A later assignment of the same run is
 // left alone.
 func (r *streamRuns) remove(runID, assignmentID string) {
@@ -55,6 +80,7 @@ func (r *streamRuns) remove(runID, assignmentID string) {
 	defer r.mu.Unlock()
 	if r.assigned[runID] == assignmentID {
 		delete(r.assigned, runID)
+		delete(r.traces, runID)
 		delete(r.looked, runID)
 	}
 }
@@ -68,6 +94,7 @@ func (r *streamRuns) closed(runID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.assigned, runID)
+	delete(r.traces, runID)
 	delete(r.looked, runID)
 }
 

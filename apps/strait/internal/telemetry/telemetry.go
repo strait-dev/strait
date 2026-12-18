@@ -88,7 +88,8 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 
 	tp := sdktrace.NewTracerProvider(
 		sdktrace.WithSampler(NewTraceSampler(opts.SampleRate)),
-		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(exporter, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())),
+		sdktrace.WithIDGenerator(NewSpanIDGenerator()),
+		sdktrace.WithSpanProcessor(NewBoundedSpanProcessor(scrubbingExporter{exporter}, opts.QueueSize, otel.Meter("strait/telemetry"), slog.Default())),
 		sdktrace.WithResource(res),
 	)
 

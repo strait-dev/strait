@@ -94,7 +94,8 @@ The gauges come from a sample the engine that holds the housekeeping lock takes 
 | `OTLP_METRIC_ENDPOINT` | Reserved. Metrics are not pushed over OTLP; scrape `/metrics` instead. |
 | `OTLP_METRIC_ENABLED` | Reserved. Has no effect. |
 
-Strait emits one span per HTTP request, per dequeued run, and per pipeline step. Spans propagate
+Strait emits one span per HTTP request, per dequeued run, per pipeline step, per call and step of a
+workflow, per notification, and per message of a worker except heartbeats and log lines. Spans propagate
 `trace_id` and `span_id` into structured logs and Sentry events, so an incident in one tool can be
 followed into the others. Failed queue claims and enqueues, worker failures and timeouts, outbox
 delivery, webhook claims, log drain delivery, and dispatch calls record the error and error status
@@ -109,6 +110,15 @@ A run, its calls, the requests your code sends back, its events and its webhooks
 - A child run, a continued run, a pipeline step and an invoked workflow stay in the trace of the run that started them. A replay joins the trace of the replay request.
 - A scheduled run, a debounced run and a run of a batch window each start a trace of their own.
 - The run in the API has its `trace_id`, when it has one.
+- A step of a workflow has one span for its work, `workflow.step`. When a later call gets the saved result back, the trace has a short span with `replay=true` that links to the first one. One call records at most 100 of them; `steps` on `workflow.call` has the full number.
+
+### What a span holds
+
+A span holds ids, sizes, counts, states and times. Ids have their public form, such as `run_id=run_01jx...`.
+
+- Strait removes everything else before it exports a span: inputs and outputs, error messages, step names, the path and query of a URL, and the address and user agent of a caller. A value that Strait cannot recognize as an id or a state becomes `[REDACTED]`.
+- A failed span has `error.code` and `error.expected`. An expected error, such as a timeout or an error your code declared, has only its code. An unexpected error of the server also has an exception with its type and stack trace.
+- To read the message of an error, open the logs with the same `trace_id`, or the run in the API.
 
 ## Pyroscope profiling
 

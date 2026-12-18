@@ -42,6 +42,9 @@ type Caller struct {
 	MaxSteps int
 	// Cleanup is the call of a cleanup run, which saves only steps of type cleanup.
 	Cleanup bool
+	// Traceparent is the span of the call over HTTP, from its token. A save on a stream is in the trace of the run
+	// already.
+	Traceparent string
 }
 
 // Saver saves the steps of calls. Saves that arrive together share one statement (internal/groupcommit), and a
@@ -127,6 +130,9 @@ func NewSaver(db SaveStore) *Saver {
 func (s *Saver) Save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {
 	reply, err := s.save(ctx, caller, req)
 	recordSave(ctx, err)
+	if err == nil {
+		recordSavedSteps(ctx, caller, req, reply)
+	}
 	return reply, err
 }
 
@@ -140,7 +146,11 @@ func (s *Saver) ReadSteps(ctx context.Context, caller Caller, after string, seen
 	if seen != nil {
 		return s.readResolved(ctx, scope, caller.RunID, *seen)
 	}
-	return s.readJournalPage(ctx, scope, caller.RunID, after)
+	page, err := s.readJournalPage(ctx, scope, caller.RunID, after)
+	if err == nil {
+		recordReplayedSteps(callContext(ctx, caller), caller.RunID, page.Steps)
+	}
+	return page, err
 }
 
 func (s *Saver) save(ctx context.Context, caller Caller, req *SaveRequest) (*SaveReply, error) {

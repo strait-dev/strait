@@ -153,7 +153,11 @@ func valueRefused(err error) bool {
 }
 
 func (s *workerService) handleAck(ctx context.Context, workerID, projectID string, ack *workerv1.Acknowledged) error {
-	return handleWorkerAck(ctx, s.queries, workerID, projectID, ack)
+	ctx, span := s.startMessageSpan(ctx, workerMessageAck, projectID, workerID, ack.GetId())
+	defer span.End()
+	err := handleWorkerAck(ctx, s.queries, workerID, projectID, ack)
+	failMessageSpan(span, err)
+	return err
 }
 
 func handleWorkerAck(ctx context.Context, q workerAckQueries, workerID, projectID string, ack *workerv1.Acknowledged) error {
@@ -190,10 +194,15 @@ func (s *workerService) handleHeartbeat(workerID, projectID string, hb *workerv1
 //
 // A result the database does not take is tried again for a while. It returns
 // errTaskResultNotStored when that did not help, and the stream then closes.
-func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) error {
+func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectID string, tr *workerv1.TaskResult) (err error) {
 	if tr == nil || tr.GetRunId() == "" {
 		return nil
 	}
+	ctx, span := s.startMessageSpan(ctx, workerMessageTaskResult, projectID, workerID, tr.GetRunId())
+	defer func() {
+		failMessageSpan(span, err)
+		span.End()
+	}()
 	// A worker may close the stream right after it sends a result, which
 	// cancels the stream context. The result is already received, so its
 	// durable write must not depend on the stream staying open.
@@ -218,7 +227,7 @@ func (s *workerService) handleTaskResult(ctx context.Context, workerID, projectI
 	cancelDrain()
 	refusal := judgeResult(workerID, "task_result", tr)
 
-	err := storeResultOrFail(ctx, s.resultRetryUntil(), workerID, tr.GetRunId(), func(ctx context.Context) error {
+	err = storeResultOrFail(ctx, s.resultRetryUntil(), workerID, tr.GetRunId(), func(ctx context.Context) error {
 		return s.storeTaskResult(ctx, workerID, projectID, tr)
 	}, func() { failUnstorable(tr) })
 	if err == nil {

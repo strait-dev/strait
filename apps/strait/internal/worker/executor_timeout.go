@@ -5,19 +5,18 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 const executionTimedOutError = "execution timed out"
 
 func (e *Executor) handleTimeout(ctx context.Context, run *domain.JobRun, job *domain.Job, policy executionPolicy, execTrace *domain.ExecutionTrace) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "executor.HandleTimeout")
+	ctx, span := telemetry.StartSpan(ctx, "executor.HandleTimeout")
 	defer span.End()
-	span.SetStatus(codes.Error, executionTimedOutError)
+	telemetry.FailSpanExpected(span, telemetry.SpanCodeTimeout)
 	if run.PastDeadline(time.Now()) {
 		e.recordFailedDispatchSignals(ctx, job, failedDispatchSignalTimeout)
 		e.handleRunTimeout(ctx, run, job, execTrace)
@@ -69,7 +68,7 @@ func (e *Executor) finishTimedOutRun(
 
 	err := e.completeRunWithWebhook(ctx, run, job, targetStatus, fields)
 	if err != nil {
-		span.RecordError(err)
+		telemetry.FailSpan(span, err)
 		e.logger.ErrorContext(ctx,
 			"failed to end timed out run",
 			"run_id", run.ID,

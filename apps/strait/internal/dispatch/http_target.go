@@ -14,13 +14,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/store"
+	"strait/internal/telemetry"
 )
 
 const (
@@ -77,12 +77,16 @@ func (t *HTTPTarget) Send(ctx context.Context, payload []byte, opts Options) (re
 	if !trace.SpanContextFromContext(ctx).IsValid() {
 		ctx = store.ContextWithRunTrace(ctx, opts.Metadata)
 	}
-	ctx, span := otel.Tracer("strait").Start(ctx, "dispatch.http")
+	ctx, span := telemetry.StartSpan(ctx, telemetry.SpanDispatchHTTP, trace.WithSpanKind(trace.SpanKindClient), trace.WithAttributes(
+		attribute.String(telemetry.SpanKeyRunID, opts.RunID),
+		attribute.String(telemetry.SpanKeyJobID, opts.JobID),
+		attribute.Int(telemetry.SpanKeyAttempt, opts.Attempt),
+	))
 	defer func() {
-		if err != nil {
-			span.RecordError(err)
-			span.SetStatus(codes.Error, err.Error())
+		if result.StatusCode != 0 {
+			span.SetAttributes(attribute.Int(telemetry.SpanKeyStatusCode, result.StatusCode))
 		}
+		telemetry.FailSpan(span, err)
 		span.End()
 	}()
 
