@@ -151,8 +151,8 @@ func (s *workerService) StreamTasks(stream workerv1.WorkerService_StreamTasksSer
 	configureGRPCSentryWorkerScope(ctx, reg.GetWorkerId(), reg.GetName(), reg.GetHostname(), reg.GetSdkLanguage(), reg.GetSdkVersion())
 
 	// The row is written before anything else is done for this worker id: a
-	// refusal means the id belongs to a live worker of another environment, or to
-	// one whose open tasks are in another environment.
+	// refusal means the id belongs to a live worker of another API key or environment,
+	// or to one whose tasks are still open.
 	// Workflows are registered before the worker has its entry, so a gateway never routes a call
 	// to it on a registration that is not stored. A refused workflow does not refuse the stream.
 	served := s.registerWorkerWorkflows(connectCtx, apiKey, reg)

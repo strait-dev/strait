@@ -19,7 +19,8 @@ CONSTANTS
     SlowBy, FastBy, \* how far the clock of the node may be behind or ahead
     Guards          \* the protections of the code that are switched on
 
-ASSUME Guards \subseteq {"leaseFromHeartbeat", "flushBeforeOffline", "namesTheChain", "databaseClock"}
+ASSUME Guards \subseteq {"leaseFromHeartbeat", "flushBeforeOffline", "namesTheChain", "databaseClock",
+                   "offlineIsFree"}
 
 VARIABLES
     clock,      \* the clock of the database, which judges every lease
@@ -198,6 +199,18 @@ LiveStreamKeepsItsTask == ~sweptLive
 \* A lost worker is noticed no later than when every heartbeat wrote the lease
 \* itself: the row never promises more than the last heartbeat did.
 LeaseNeverOutlivesHeartbeat == rowLease <= heartbeat + Lease
+
+\* store.RegisterWorker lets another API key take the worker's id, when no task of it is open. A lease ends
+\* after its last tick, as it does for the sweep.
+IdIsFree ==
+    \/ rowLease < clock
+    \/ "offlineIsFree" \in Guards /\ rowStatus = "offline"
+
+\* The id of a connected worker is not for another key.
+LiveStreamKeepsItsId == Live => ~IdIsFree
+
+\* The id of a worker whose stream was cleaned up is, at once: its key may have been rotated.
+ClosedStreamFreesItsId == stream = "closed" => IdIsFree
 
 \* A cleaned up worker stays offline.
 OfflineStaysOffline == stream = "closed" => rowStatus = "offline"

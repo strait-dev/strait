@@ -301,6 +301,9 @@ the worker has go on, and it ends the stream itself when they are done. It becom
 - A worker states its protocol version first, and nothing is registered for one the gateway refuses. The
   version is in `workers.protocol_version`, which the worker list of the API returns.
 - A run id is prefixed (`run_...`) in every message to a worker, and read in both forms.
+- A worker ID belongs to one API key and one environment while its worker is connected, in the grace of a stream
+  that ended, or has open tasks. Once the worker is offline the ID is free, so a worker that stopped comes back
+  with a rotated key at once.
 - A stream replaced by a reconnect under the same worker ID closes with `ERROR_CODE_WORKER_ID_IN_USE`, never
   as a revoked key.
 - A refusal goes through `refuse` in `refusal.go`, so the worker gets an `ErrorDetail` to act on. A refused

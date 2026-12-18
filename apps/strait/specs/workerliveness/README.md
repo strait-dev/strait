@@ -19,6 +19,8 @@ everystate -config specs/workerliveness/WorkerLiveness.cfg specs/workerliveness/
    writes never makes a lost worker take longer to notice than writing on every heartbeat did. Both
    hold however wrong the clock of the node is.
 3. A worker whose closed stream was cleaned up stays offline.
+4. A registration with another API key cannot take the id of a connected worker, and can take that of a
+   worker whose closed stream was cleaned up, whatever is left of its lease.
 
 ## Configurations
 
@@ -31,6 +33,7 @@ everystate -config specs/workerliveness/WorkerLiveness.cfg specs/workerliveness/
 | `WorkerLivenessBrokenOneName.cfg` | a flush writes only a row that names the last registration whose write was answered | breaks promise 1: the write of a reconnect is stored and its answer lost, so no flush matches the row |
 | `WorkerLivenessBrokenSlowClock.cfg` | the end of the lease is a time of the node's clock, which is behind | breaks promise 1 |
 | `WorkerLivenessBrokenFastClock.cfg` | the same, with a clock that is ahead | breaks promise 2 |
+| `WorkerLivenessBrokenOfflineHoldsId.cfg` | a registration reads only the lease of the row | breaks promise 4: a clean disconnect leaves the lease in the future, so a rotated key waits for its end |
 | `WorkerLivenessBrokenSlowFlush.cfg` | the flush interval is as long as the lease | breaks promise 1 |
 
 Bounds: a lease of 3 ticks, a heartbeat every tick, one failed flush, 8 ticks, two
@@ -50,6 +53,7 @@ is what promise 1 needs.
 | `Reconnect` | `Register` of the registry, which hands the names of the old stream to the new one |
 | `RowWrite`, `RowWriteFails` | `store.RegisterWorker` for `dbUpsertWorker` and `restoreRow`, then `stored` of the registry if it was answered |
 | `Disconnect`, `Cleanup` | `cleanupRegistration`, `finalizeDisconnect` |
+| `IdIsFree` | the condition of the `ON CONFLICT` update of `store.RegisterWorker`. The model leaves out that an open task keeps the id too |
 | `Sweep` | `sweepOnce`: `RecoverStaleWorkerTasksExceptRefs`, `EvictStaleWorkersExceptRefs` |
 
 ## What it leaves out

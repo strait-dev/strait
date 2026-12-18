@@ -52,6 +52,11 @@ func activeWorkerRefArrays(activeWorkers []ActiveWorkerRef) (workerIDs, projectI
 // the newest registration, or none when the process does not deliver for other engines. A worker
 // with a StreamLease gets its stream lease in the same statement, counted on the database clock, which
 // every reader of the lease judges it by.
+//
+// A worker that is connected, or in the grace of a stream that just ended, or that has open tasks,
+// keeps its ID from another API key and another environment: the registration is refused with
+// ErrWorkerIDInUse. A worker whose stream ended for good is offline, and its ID is free at once,
+// whatever is left of its lease.
 func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	q = q.forRecord(ctx, w.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RegisterWorker")
@@ -87,7 +92,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    last_seen_at     = NOW()
 		WHERE (EXCLUDED.environment_id IS NULL
 		       OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
-		       OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
+		       OR ((w.status = 'offline' OR COALESCE(w.stream_lease_expires_at <= NOW(), true))
 		           AND NOT EXISTS (
 		               SELECT 1 FROM worker_tasks t
 		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
@@ -96,7 +101,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		  AND (EXCLUDED.api_key_id IS NULL
 		       OR w.api_key_id IS NULL
 		       OR w.api_key_id = EXCLUDED.api_key_id
-		       OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
+		       OR ((w.status = 'offline' OR COALESCE(w.stream_lease_expires_at <= NOW(), true))
 		           AND NOT EXISTS (
 		               SELECT 1 FROM worker_tasks t
 		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
