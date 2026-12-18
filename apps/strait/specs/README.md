@@ -36,7 +36,7 @@ which function or statement each action stands for.
 | [usage-admit-order](usage-admit-order/README.md) | the locks of transactions that admit several runs on usage limits: leases, the exact path and the order of the projects |
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
 | [replay-retention](replay-retention/README.md) | a dead letter, its replay and the two retention ages: the replay is kept while its original exists |
-| [logdrain](logdrain/README.md) | a log drain's durable cursor: the relay's feed, leases on several nodes, retries and refused runs |
+| [logdrain](logdrain/README.md) | a log drain's durable cursor: the relay's feed, leases on several nodes, retries and refused runs, a pause, a drain that stops after it failed for long, and the age of its runs |
 | [logdrainpending](logdrainpending/README.md) | which log drains a claim reads: the fed mark beside the cursor, and the sweep that clears it |
 | [webhooks](webhooks/README.md) | webhook delivery claims: leases, the per-host bulkhead and outcomes written together |
 | [webhookclaim](webhookclaim/README.md) | which hosts one node claims webhook deliveries from: the window, the bounded host walk and reserved slots |
