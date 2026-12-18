@@ -61,6 +61,16 @@ func (q *Queries) GetAuditSigningKey(ctx context.Context, projectID string, epoc
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetAuditSigningKey")
 	defer span.End()
 
+	material, err := q.getSigningKeyMaterial(ctx, projectID, epoch)
+	if err != nil || material == nil {
+		return nil, err
+	}
+	return q.openAuditSigningKey(material, projectID, epoch)
+}
+
+// getSigningKeyMaterial returns the stored, sealed signing key of (projectID, epoch), or nil
+// when no row exists.
+func (q *Queries) getSigningKeyMaterial(ctx context.Context, projectID string, epoch int) ([]byte, error) {
 	var ciphertext []byte
 	err := q.db.QueryRow(ctx, `
 		SELECT key_material
@@ -73,7 +83,20 @@ func (q *Queries) GetAuditSigningKey(ctx context.Context, projectID string, epoc
 		}
 		return nil, fmt.Errorf("get audit signing key: %w", err)
 	}
-	return q.openAuditSigningKey(ciphertext, projectID, epoch)
+	return ciphertext, nil
+}
+
+// openAuditSigningKeyCached is openAuditSigningKey for a row that many appends read.
+func (q *Queries) openAuditSigningKeyCached(material []byte, projectID string, epoch int) ([]byte, error) {
+	if key, ok := q.auditSigningKeyCache.Get(projectID, epoch, material); ok {
+		return key, nil
+	}
+	key, err := q.openAuditSigningKey(material, projectID, epoch)
+	if err != nil {
+		return nil, err
+	}
+	q.auditSigningKeyCache.Set(projectID, epoch, material, key)
+	return key, nil
 }
 
 // openAuditSigningKey decrypts a stored signing key with the current or an old

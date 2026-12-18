@@ -27,6 +27,7 @@ which function or statement each action stands for.
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
+| [record-keys](record-keys/README.md) | the key that signs the entries of a chain: derived, stored, rotated and remembered by processes with different secrets, with rollbacks |
 | [budgets](budgets/README.md) | one cost budget shared by runs: its counter row, reservations, cost settlement, expiry, held runs and their release |
 | [runcost](runcost/README.md) | the flat cost of a finished run: its debt written with the result, the background write, the sweep and a kill at any step |
 | [usagelease](usagelease/README.md) | one usage limit shared by nodes: leased slices, spends, the exact path, flush, return and expiry |
@@ -202,6 +203,7 @@ directory's README; none is hidden by a weaker model.
 
 | Configuration | What the code does not keep |
 |---|---|
+| [budgets](budgets/README.md) `BudgetsFindingPersonPause` | a run that a person paused is queued again when a budget it was held by earlier gets room |
 | [drain](drain/README.md) `DrainFindingSendWindow` | a cancel that commits between the executor's check and the request leaving is not seen |
 | [logdrain](logdrain/README.md) `LogDrainFindingOutageGivesUpRuns` | a drain gives up on a lone run after repeated failed sends; the audit entry and the metric report it |
 | [outbox](outbox/README.md) `OutboxFindingGivenUp`, `OutboxFindingRedisBestEffort`, `OutboxFindingStaleResend`, `OutboxFindingUnserializedProducers` | the relay's given-up events, Redis as best effort, a stalled relay's late resend, and producers whose `seq` is not serialized |

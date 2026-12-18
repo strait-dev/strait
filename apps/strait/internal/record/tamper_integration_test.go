@@ -103,6 +103,24 @@ func TestTamperingIsFound(t *testing.T) {
 		assert.False(t, f.verify(t, project).Valid)
 	})
 
+	// The anchor still names the right entry and the rest of the chain is whole, so only the
+	// check of its signature can find it.
+	t.Run("REC-123 a retention anchor with the right hash and a forged signature", func(t *testing.T) {
+		f := newRecordFixture(t)
+		for range 3 {
+			f.appendAt(t, project, daysAgo(400))
+		}
+		f.append(t, project, 2)
+		require.EqualValues(t, 3, f.trim(t, project, daysAgo(365)).Deleted)
+		require.True(t, f.verify(t, project).Valid)
+
+		f.exec(t, `UPDATE record_checkpoints SET signature = repeat('d', 64) WHERE project_id = $1 AND kind = 'retention_anchor'`, project)
+
+		result := f.verify(t, project)
+		assert.False(t, result.Valid)
+		assert.Contains(t, result.Error, "retention anchor at seq 3: signature mismatch")
+	})
+
 	t.Run("a cut off tail is found by the head", func(t *testing.T) {
 		f := newRecordFixture(t)
 		f.append(t, project, 3)

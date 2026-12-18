@@ -400,8 +400,9 @@ type lockedHead struct {
 	RecordHead
 
 	keyEpoch int
-	// keyStored reports whether audit_signing_keys holds the epoch's key.
-	keyStored bool
+	// keyMaterial is the epoch's key as audit_signing_keys holds it, nil when the
+	// statement saw no row.
+	keyMaterial []byte
 	// data is the data asked about for this chain, as jsonb stores it.
 	data []string
 }
@@ -458,7 +459,7 @@ func (q *Queries) lockRecordHeads(ctx context.Context, projects, dataProjects, d
 const (
 	recordHeadsSelect = `
 		SELECT h.project_id::text, h.last_seq, h.last_hash, h.key_epoch,
-		       EXISTS (SELECT 1 FROM audit_signing_keys k WHERE k.project_id = h.project_id AND k.rotation_epoch = h.key_epoch),
+		       (SELECT k.key_material FROM audit_signing_keys k WHERE k.project_id = h.project_id AND k.rotation_epoch = h.key_epoch),
 		       ARRAY(
 		           SELECT d.data::jsonb::text
 		           FROM unnest($2::uuid[], $3::text[]) WITH ORDINALITY AS d(project_id, data, position)
@@ -486,7 +487,7 @@ func (q *Queries) selectRecordHeadsForUpdate(ctx context.Context, projects, data
 			project string
 			head    lockedHead
 		)
-		if err := rows.Scan(&project, &head.Seq, &head.Hash, &head.keyEpoch, &head.keyStored, &head.data); err != nil {
+		if err := rows.Scan(&project, &head.Seq, &head.Hash, &head.keyEpoch, &head.keyMaterial, &head.data); err != nil {
 			return nil, fmt.Errorf("scan record head: %w", err)
 		}
 		heads[project] = head
@@ -511,15 +512,14 @@ func (q *Queries) lockRecordHead(ctx context.Context, projectKey string) (locked
 }
 
 // signingKeyForHead returns the key that signs entries and checkpoints under the
-// locked head, or nil when no signing key is configured.
+// locked head, or nil when no signing key is configured. Once an encryption key is
+// configured it is always the key of the stored row, because the verifier reads that row.
 func (q *Queries) signingKeyForHead(ctx context.Context, projectID string, head lockedHead) ([]byte, error) {
 	if q.auditSigningKey == nil {
 		return nil, nil
 	}
-	if !head.keyStored {
-		// A key cached by a transaction that rolled back has no row. Dropping it
-		// makes the resolver store the row with this transaction.
-		q.auditSigningKeyCache.Delete(projectID, head.keyEpoch)
+	if q.secretEncryptionKey != "" && head.keyMaterial != nil {
+		return q.openAuditSigningKeyCached(head.keyMaterial, projectID, head.keyEpoch)
 	}
 	return q.resolveSigningKeyForEpoch(ctx, projectID, head.keyEpoch)
 }
@@ -718,8 +718,9 @@ func (q *Queries) appendRecordEntriesAs(ctx context.Context, events []*domain.Au
 					sum := sha256.Sum256([]byte(entry.Data))
 					entry.DataHash = hex.EncodeToString(sum[:])
 				}
-				// Stamped under the lock, so time order follows chain order, and
-				// distinct within a batch, because readers page by created_at.
+				// The clock of this node, so it follows seq only as far as the
+				// clocks of the nodes agree. Distinct within a batch, because
+				// readers page by created_at.
 				entry.CreatedAt = tx.recordNow()
 				if !entry.CreatedAt.After(stamped) {
 					entry.CreatedAt = stamped.Add(time.Microsecond)
