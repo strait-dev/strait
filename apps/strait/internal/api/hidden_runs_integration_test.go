@@ -39,9 +39,11 @@ var hiddenRunLists = []string{"/v1/admin/dlq", "/v1/runs/dlq"}
 // hiddenRunNamed are the reads of other rows that carry the id of a hidden run, as they do of a run
 // that retention deleted, and no value of it.
 var hiddenRunNamed = map[string]string{
-	"/v1/webhook-deliveries":       "what was sent to an endpoint, without its payload",
-	"/v1/webhooks/deliveries":      "what was sent to an endpoint, without its payload",
-	"/v1/workers/{workerID}/tasks": "what a worker was given, without the result",
+	"/v1/pipeline-runs/{pipelineRunID}/debug": "the step that ran it, without its output and error",
+	"/v1/pipeline-runs/{pipelineRunID}/steps": "the step that ran it, without its output and error",
+	"/v1/webhook-deliveries":                  "what was sent to an endpoint, without its payload",
+	"/v1/webhooks/deliveries":                 "what was sent to an endpoint, without its payload",
+	"/v1/workers/{workerID}/tasks":            "what a worker was given, without the result",
 }
 
 var requestIDField = regexp.MustCompile(`"request_id":"[^"]*"`)
@@ -92,6 +94,11 @@ func newHiddenRuns(t *testing.T) *hiddenRuns {
 		h.mine, h.own["env"], h.job)
 	exec(`INSERT INTO workflow_run_steps (run_id, step_key, project_id, counter, saved_claim, branch, name, kind, state, result)
 		VALUES ($1, uuidv7(), $2, 1, 1, '', '`+hiddenMarker+`', 'run', 'completed', '{"v":"`+hiddenMarker+`"}')`, h.workflow, h.mine)
+
+	for ref, run := range map[string]string{"hidden-job": h.job, "hidden-workflow": h.workflow} {
+		exec(`INSERT INTO pipeline_step_runs (id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status, output, error)
+			VALUES (gen_random_uuid(), $1, gen_random_uuid(), $3, $2, 'failed', `+value+`, '`+hiddenMarker+`')`, h.own["pipelineRun"], run, ref)
+	}
 
 	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	t.Cleanup(func() { _ = rdb.Close() })
@@ -250,6 +257,22 @@ func TestHiddenRunIsNotFound(t *testing.T) {
 					assert.NotContains(t, got, h.workflow, "%s as %s names the hidden workflow run", route, name)
 				}
 				assert.NotContains(t, got, hiddenMarker, "%s as %s shows a value of the hidden run", route, name)
+			}
+		}
+	})
+
+	t.Run("DBG-031 a pipeline run shows the step of a hidden run without its output and error", func(t *testing.T) {
+		for name, caller := range h.callers {
+			for _, path := range []string{"/v1/pipeline-runs/" + h.own["pipelineRun"] + "/steps", "/v1/pipeline-runs/" + h.own["pipelineRun"] + "/debug"} {
+				got := h.read(caller, http.MethodGet, path, "")
+				if got.Code != http.StatusOK {
+					assert.NotEqual(t, "key", name, "%s: %s", path, got.Body)
+					continue
+				}
+				assert.NotContains(t, got.Body.String(), hiddenMarker, "%s as %s", path, name)
+				if name == "key" {
+					assert.Contains(t, got.Body.String(), "hidden-job", path)
+				}
 			}
 		}
 	})

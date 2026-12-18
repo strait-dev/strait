@@ -21,6 +21,10 @@ const visibleRun = "(r.visible_until IS NULL OR r.visible_until > now())"
 // the payload the run asked with and the answer it got. A pipeline run is never hidden.
 const visibleWait = `NOT EXISTS (SELECT 1 FROM runs hidden WHERE hidden.id = run_waits.job_run_id AND hidden.kind <> 'pipeline' AND hidden.visible_until <= now())`
 
+// stepOfVisibleRun is the condition over pipeline_step_runs that leaves out the steps whose job run is hidden.
+// A step keeps its own copy of the output and the error of its run.
+const stepOfVisibleRun = `NOT EXISTS (SELECT 1 FROM runs hidden WHERE hidden.id = pipeline_step_runs.job_run_id AND hidden.kind <> 'pipeline' AND hidden.visible_until <= now())`
+
 // ListHiddenRunIDs returns those of the ids that name hidden runs of the scope. It reads the runs
 // themselves, so it also answers for a copy of a run that was cached before the run was hidden.
 func (q *Queries) ListHiddenRunIDs(ctx context.Context, scope TenantScope, ids []string) ([]string, error) {

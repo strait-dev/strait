@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"slices"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/samber/lo"
@@ -48,6 +49,31 @@ func (s *Server) dropHiddenRuns(ctx context.Context, runs map[string]*domain.Job
 		}
 		for _, id := range hidden {
 			delete(runs, id)
+		}
+	}
+	return nil
+}
+
+// hideStepValues takes the output and the error out of the steps whose job run is hidden. A step keeps its
+// own copy of both, because the pipeline goes on with them. Only a step with such a copy costs a read.
+func (s *Server) hideStepValues(ctx context.Context, projectID string, stepRuns []domain.PipelineStepRun) error {
+	var ids []string
+	for i := range stepRuns {
+		sr := &stepRuns[i]
+		if sr.JobRunID != "" && sr.Status != domain.StepCompleted && (len(sr.Output) > 0 || sr.OutputRef != nil || sr.Error != "") {
+			ids = append(ids, sr.JobRunID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	hidden, err := s.hiddenRunIDs(ctx, projectID, ids...)
+	if err != nil {
+		return err
+	}
+	for i := range stepRuns {
+		if sr := &stepRuns[i]; slices.Contains(hidden, sr.JobRunID) {
+			sr.Output, sr.OutputRef, sr.Error = nil, nil, ""
 		}
 	}
 	return nil

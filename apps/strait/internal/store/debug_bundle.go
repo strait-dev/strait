@@ -223,7 +223,8 @@ func (b debugBundleRead) walk(ctx context.Context, parts *DebugBundleParts) {
 		inScope := b.stepRunsInScope(&args)
 		parts.StepRuns.Rows = debugRows(ctx, b.q, "step runs", scanPipelineStepRun, `
 			SELECT id, pipeline_run_id, pipeline_step_id, step_ref, job_run_id, status,
-			       deps_completed, deps_required, output, output_ref, error, started_at, finished_at, attempt, created_at
+			       deps_completed, deps_required, CASE WHEN `+stepOfVisibleRun+` THEN output END,
+			       CASE WHEN `+stepOfVisibleRun+` THEN output_ref END, CASE WHEN `+stepOfVisibleRun+` THEN error END, started_at, finished_at, attempt, created_at
 			FROM pipeline_step_runs
 			WHERE id IN (SELECT id FROM pipeline_step_runs WHERE pipeline_run_id = $1`+inScope+`
 				ORDER BY created_at DESC, id DESC LIMIT $2)

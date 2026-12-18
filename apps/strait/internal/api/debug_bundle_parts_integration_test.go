@@ -398,6 +398,17 @@ func TestDebugBundleOfPipelineRun(t *testing.T) {
 		assert.Equal(t, "step-0", bundle.StepDecisions[0].StepRef)
 		assert.Empty(t, bundle.Truncated, "a step of another environment is not counted as left out")
 	})
+
+	t.Run("DBG-031 the step of a hidden run is without its output and error", func(t *testing.T) {
+		b.exec(t, `UPDATE runs SET state = 'dead_letter', failure_reason = 'job_error', finished_at = now(), visible_until = now() WHERE id = $1`, here.ID)
+		bundle, _ := b.bundle(t, runID)
+		require.Len(t, bundle.StepRuns, 3)
+		assert.NotEmpty(t, bundle.StepRuns[0].Error, "the run of another step is not hidden")
+		assert.NotEmpty(t, bundle.StepRuns[0].Output)
+		assert.Equal(t, here.ID, bundle.StepRuns[1].JobRunID)
+		assert.Empty(t, bundle.StepRuns[1].Error)
+		assert.Empty(t, bundle.StepRuns[1].Output)
+	})
 }
 
 func TestDebugBundleOfWorkflowRun(t *testing.T) {

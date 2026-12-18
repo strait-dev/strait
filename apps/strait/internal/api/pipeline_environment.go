@@ -78,12 +78,16 @@ func (s *Server) reachPipelineRun(r *http.Request, runID string) error {
 	return nil
 }
 
-// visibleStepRuns lists the step runs of a pipeline run that the caller may see.
+// visibleStepRuns lists the step runs of a pipeline run that the caller may see, without the values of hidden runs.
 // A key bound to an environment reads only the steps that ran in it.
 func (s *Server) visibleStepRuns(ctx context.Context, projectID, pipelineRunID string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepRun, error) {
 	scope, err := requestScopeIn(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	return s.pipelineRunStore().ListStepRunsByPipelineRunScoped(ctx, scope, pipelineRunID, limit, cursor)
+	stepRuns, err := s.pipelineRunStore().ListStepRunsByPipelineRunScoped(ctx, scope, pipelineRunID, limit, cursor)
+	if err != nil {
+		return nil, err
+	}
+	return stepRuns, s.hideStepValues(ctx, projectID, stepRuns)
 }
