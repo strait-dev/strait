@@ -523,8 +523,13 @@ func (s *Server) handleUpdateRole(ctx context.Context, input *UpdateRoleInput) (
 
 // updateRole stores the role and returns it as it now reads.
 func (s *Server) updateRole(ctx context.Context, scope store.ProjectScope, role *domain.ProjectRole) (*domain.ProjectRole, error) {
-	if err := s.roles().Update(ctx, scope, role); err != nil {
+	err := s.changeRoles(ctx, scope, func(ctx context.Context) error {
+		return s.roles().Update(ctx, scope, role)
+	})
+	if err != nil {
 		switch {
+		case errors.Is(err, access.ErrAdminOnly):
+			return nil, huma.Error403Forbidden(access.AdminOnlyReason)
 		case errors.Is(err, access.ErrLastAdmin):
 			return nil, huma.Error409Conflict(access.LastAdminReason)
 		case errors.Is(err, store.ErrRoleNotFound):
@@ -568,7 +573,13 @@ func (s *Server) handleDeleteRole(ctx context.Context, input *DeleteRoleInput) (
 	if err != nil {
 		return nil, internalError("failed to load role assignments", err)
 	}
-	if err := s.roles().Delete(ctx, scope, input.RoleID); err != nil {
+	err = s.changeRoles(ctx, scope, func(ctx context.Context) error {
+		return s.roles().Delete(ctx, scope, input.RoleID)
+	})
+	if err != nil {
+		if errors.Is(err, access.ErrAdminOnly) {
+			return nil, huma.Error403Forbidden(access.AdminOnlyReason)
+		}
 		if errors.Is(err, access.ErrLastAdmin) {
 			return nil, huma.Error409Conflict(access.LastAdminReason)
 		}
@@ -771,6 +782,8 @@ func assignRoleError(err error) error {
 		return err
 	case errors.Is(err, projects.ErrNotOrgMember):
 		return huma.Error400BadRequest(notOrgMemberMessage)
+	case errors.Is(err, access.ErrAdminOnly):
+		return huma.Error403Forbidden(access.AdminOnlyReason)
 	case errors.Is(err, access.ErrLastAdmin):
 		return huma.Error409Conflict(access.LastAdminReason)
 	}
@@ -788,7 +801,16 @@ func (s *Server) assignMemberRoleWithLimit(ctx context.Context, m *domain.Projec
 	if err := s.admitNewMember(ctx, m); err != nil {
 		return err
 	}
-	if err := access.RoleError(s.projectService().AssignRole(ctx, m)); err != nil {
+	scope, err := requestProjectScope(m.ProjectID)
+	if err != nil {
+		return err
+	}
+	// The member limit lock is taken above, before the project admin lock, as in a
+	// bulk request (specs/bulk-item-locks).
+	err = s.changeRoles(ctx, scope, func(ctx context.Context) error {
+		return access.RoleError(s.projectService().AssignRole(ctx, m))
+	})
+	if err != nil {
 		return assignRoleError(err)
 	}
 	return nil
@@ -817,6 +839,23 @@ func (s *Server) admitNewMember(ctx context.Context, m *domain.ProjectMemberRole
 // roles is the access module's role changes over the server's store.
 func (s *Server) roles() access.Roles {
 	return access.Roles{Store: s.store}
+}
+
+// changeRoles runs a change of a project's members or roles for the caller. One that
+// ends a member's admin right is undone with access.ErrAdminOnly unless the caller
+// is an admin too.
+func (s *Server) changeRoles(ctx context.Context, scope store.ProjectScope, change func(context.Context) error) error {
+	actor := accessActor(ctx)
+	held, err := s.heldPermissions(ctx, actor)
+	if err != nil {
+		return fmt.Errorf("read the caller's permissions: %w", err)
+	}
+	if access.IsAdmin(actor, held) {
+		return change(ctx)
+	}
+	return s.inSavepoint(ctx, nil, func(ctx context.Context, _ store.DBTX) error {
+		return access.KeepAdmins(ctx, s.roleStore(), scope, change)
+	})
 }
 
 const notOrgMemberMessage = "user is not a member of the project's organization"
@@ -867,7 +906,13 @@ func (s *Server) handleRemoveMember(ctx context.Context, input *RemoveMemberInpu
 	if err != nil {
 		return nil, internalError("failed to get member", err)
 	}
-	if err := s.roles().Remove(ctx, projectID, userID); err != nil {
+	err = s.changeRoles(ctx, scope, func(ctx context.Context) error {
+		return s.roles().Remove(ctx, projectID, userID)
+	})
+	if err != nil {
+		if errors.Is(err, access.ErrAdminOnly) {
+			return nil, huma.Error403Forbidden(access.AdminOnlyReason)
+		}
 		if errors.Is(err, access.ErrLastAdmin) {
 			return nil, huma.Error409Conflict(access.LastAdminReason)
 		}

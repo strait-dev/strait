@@ -1089,13 +1089,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-role", Method: http.MethodPatch, Path: routeRolesRoleID,
 		Summary: "Update a role", Description: "Updates an existing role's name or permissions.",
-		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleUpdateRole)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "delete-role", Method: http.MethodDelete, Path: routeRolesRoleID,
 		Summary: "Delete a role", Description: "Permanently deletes a custom role. Members with this role lose its permissions.",
-		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleDeleteRole)
 
 	// -- Sessions --
@@ -1109,13 +1109,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "assign-member", Method: http.MethodPost, Path: "/v1/members",
 		Summary: "Assign a member to a role", Description: "Assigns a user to a role in the current project.",
-		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500},
 	}, s.handleAssignMember)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-assign-members", Method: http.MethodPost, Path: "/v1/members/bulk",
 		Summary: "Bulk assign members", Description: "Assigns multiple users to roles in a single operation.",
-		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 409, 429, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 429, 500},
 	}, s.handleBulkAssignMembers)
 
 	RegisterTypedOp(api, OpMeta{
@@ -1151,7 +1151,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "remove-member", Method: http.MethodDelete, Path: "/v1/members/{userID}",
 		Summary: "Remove a member", Description: "Removes a user's role assignment from the current project, with the resource and tag policies they hold in it.",
-		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleRemoveMember)
 
 	// -- RBAC: Seed Roles --

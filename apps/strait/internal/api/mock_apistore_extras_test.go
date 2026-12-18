@@ -636,6 +636,11 @@ func (mock *APIStoreMock) ListProjectMembersScoped(ctx context.Context, scope st
 	return mock.ListProjectMembers(ctx, scope.ProjectID(), limit, cursor)
 }
 
+// LockProjectAdmins finds no admin, so a role change of a caller who is not one goes through.
+func (mock *APIStoreMock) LockProjectAdmins(context.Context, store.ProjectScope) ([]string, error) {
+	return nil, nil
+}
+
 // ListMemberUserIDsByRolesScoped filters the member listing a test set up the
 // way the store's query filters the table.
 func (mock *APIStoreMock) ListMemberUserIDsByRolesScoped(ctx context.Context, scope store.ProjectScope, roleIDs []string) ([]string, error) {

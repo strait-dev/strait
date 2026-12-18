@@ -71,6 +71,7 @@ type RoleStore interface {
 	ListProjectMembersScoped(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.ProjectMemberRole, error)
 	ListMemberUserIDsByRolesScoped(ctx context.Context, scope store.ProjectScope, roleIDs []string) ([]string, error)
 	SeedProjectSystemRoles(ctx context.Context, projectID string) error
+	LockProjectAdmins(ctx context.Context, scope store.ProjectScope) ([]string, error)
 }
 
 // PolicyStore is what the resource and tag policy handlers need.

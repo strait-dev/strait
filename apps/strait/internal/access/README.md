@@ -26,6 +26,9 @@ the API wires to the store and its caches.
 - `Roles` assigns and removes project roles and edits custom ones. It refuses with
   `ErrLastAdmin` a change that would leave a project with no admin. Removing a member also
   deletes the resource and tag policies they hold in the project.
+- `KeepAdmins(ctx, AdminStore, scope, change)` runs a role or member change for a caller who is
+  not an admin, and refuses with `ErrAdminOnly` one that ends a member's admin right. `IsAdmin`
+  tells who may skip it: a caller who could grant `*`, which the management secret always can.
 - `Organizations` builds the store scope of an organization (`Scope`), admits the creation
   and rotation of organization-wide keys (`CanCreateKey`), admits an organization owner who
   grants themselves a project role (`CanSelfGrant`), and admits an action on what belongs to
@@ -134,7 +137,8 @@ seams.
   such as an unreachable key set or a store that could not look the key or the session up, does
   not. A `KeyLookup` says which by returning `store.ErrAPIKeyNotFound` for a key nobody has.
 - An admin is a member whose role, or a parent of it, grants `*`. The store counts admins
-  before and after each change under a per-project lock, in the change's transaction.
+  before and after each change under a per-project lock, in the change's transaction, and
+  `KeepAdmins` lists them under the same lock.
 
 ## Testing
 
