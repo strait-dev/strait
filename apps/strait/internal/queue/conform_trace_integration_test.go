@@ -56,6 +56,8 @@ type stagedPool struct {
 
 	committed func(claimStage)
 	refused   map[claimStage]bool
+	// failed, when set, is called for each transaction that was refused.
+	failed func(claimStage)
 }
 
 func (p *stagedPool) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -63,7 +65,7 @@ func (p *stagedPool) Exec(ctx context.Context, sql string, args ...any) (pgconn.
 	if !ok {
 		return p.Pool.Exec(ctx, sql, args...)
 	}
-	if p.refused[stage] {
+	if p.refuse(stage) {
 		return pgconn.CommandTag{}, fmt.Errorf("the test refuses the %s", stage)
 	}
 	tag, err := p.Pool.Exec(ctx, sql, args...)
@@ -79,7 +81,7 @@ func (p *stagedPool) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResul
 		if !ok {
 			continue
 		}
-		if p.refused[stage] {
+		if p.refuse(stage) {
 			// A batch on a canceled context is never sent, and every result is the error.
 			canceled, cancel := context.WithCancel(ctx)
 			cancel()
@@ -88,6 +90,15 @@ func (p *stagedPool) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResul
 		return &stagedResults{BatchResults: p.Pool.SendBatch(ctx, b), committed: func() { p.committed(stage) }}
 	}
 	return p.Pool.SendBatch(ctx, b)
+}
+
+// refuse says whether the test refuses the transaction, after it told the test so.
+func (p *stagedPool) refuse(stage claimStage) bool {
+	refused := p.refused[stage]
+	if refused && p.failed != nil {
+		p.failed(stage)
+	}
+	return refused
 }
 
 // stagedResults tells when its batch committed, which is when it closes without an error.
@@ -195,15 +206,20 @@ func (l traceLine) addTo(t *testing.T, log *tracelog.Log) {
 	require.NoError(t, log.Do(l.action, func() (tracelog.State, error) { return l.state, nil }, l.params...))
 }
 
-// withLastLine is the recorded run with another state after its last step.
-func withLastLine(t *testing.T, lines []traceLine, change func(tracelog.State)) *tracelog.Log {
-	t.Helper()
+// changeLast is a copy of the recorded run with another state after its last step.
+func changeLast(lines []traceLine, change func(tracelog.State)) []traceLine {
 	changed := slices.Clone(lines)
 	last := &changed[len(changed)-1]
 	last.state = maps.Clone(last.state)
 	change(last.state)
+	return changed
+}
+
+// withLastLine is the log of changeLast.
+func withLastLine(t *testing.T, lines []traceLine, change func(tracelog.State)) *tracelog.Log {
+	t.Helper()
 	var log tracelog.Log
-	for _, line := range changed {
+	for _, line := range changeLast(lines, change) {
 		line.addTo(t, &log)
 	}
 	return &log

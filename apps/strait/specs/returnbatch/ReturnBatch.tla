@@ -1,10 +1,11 @@
 ---------------------------- MODULE ReturnBatch ----------------------------
 (* The ready events of one job with a concurrency limit. A consumer reads a    *)
-(* PgQue batch, claims what the limit admits, parks in a second transaction    *)
-(* the runs the job cannot take, returns what it merely did not pick, and then *)
-(* finishes the batch. A freed slot, a raised limit or a resumed job releases  *)
-(* parked runs by sending their events again, in the transaction that made the *)
-(* room.                                                                       *)
+(* PgQue batch and works through it slice by slice: it claims what the limit   *)
+(* admits, parks in a second transaction the runs the job cannot take, and     *)
+(* returns the rest of a slice it could claim nothing from. It finishes the    *)
+(* batch when no event is left to hand out. A freed slot, a raised limit or a  *)
+(* resumed job releases parked runs by sending their events again, in the      *)
+(* transaction that made the room.                                             *)
 
 EXTENDS Naturals, FiniteSets, RunFSM
 
@@ -30,6 +31,8 @@ VARIABLES
   park,     \* the run_parked row of each run: none, parked, or released
   queued,   \* runs with an event waiting for the next tick
   batch,    \* runs with an event in the unfinished batch
+  left,     \* events of the batch the consumer has still to hand out, which only it knows
+  slice,    \* events a claim has in hand, less those it is done with
   retry,    \* retry_queue rows of each run
   tries,    \* how often each run's event was redelivered
   phase,    \* the consumer: idle, read, took, tookNone, deciding, passed, or done
@@ -40,7 +43,7 @@ VARIABLES
   failed,   \* the return of the batch in hand failed
   dropped   \* runs whose event vanished with a finished batch for no known reason
 
-vars == <<status, park, queued, batch, retry, tries, phase, deciding, limit, paused,
+vars == <<status, park, queued, batch, left, slice, retry, tries, phase, deciding, limit, paused,
           raises, pauses, cancels, faults, failed, dropped>>
 
 \* Every step of the run state is an edge of internal/domain runMoves, taken from RunFSM.
@@ -51,7 +54,7 @@ TypeOK ==
   /\ status \in [Runs -> {"queued", "running", "done", "canceled"}]
   /\ park \in [Runs -> {"none", "parked", "released"}]
   /\ queued \subseteq Runs /\ batch \subseteq Runs /\ dropped \subseteq Runs
-  /\ deciding \subseteq Runs
+  /\ deciding \subseteq Runs /\ left \subseteq batch /\ slice \subseteq Runs
   /\ retry \in [Runs -> 0..2]
   /\ tries \in [Runs -> 0..MaxRetries]
   /\ phase \in {"idle", "read", "took", "tookNone", "deciding", "passed", "done"}
@@ -61,7 +64,7 @@ TypeOK ==
 Init ==
   /\ status = [r \in Runs |-> "queued"]
   /\ park = [r \in Runs |-> "none"]
-  /\ queued = Runs /\ batch = {} /\ dropped = {} /\ deciding = {}
+  /\ queued = Runs /\ batch = {} /\ left = {} /\ slice = {} /\ dropped = {} /\ deciding = {}
   /\ retry = [r \in Runs |-> 0]
   /\ tries = [r \in Runs |-> 0]
   /\ phase = "idle" /\ limit = Limit /\ paused = FALSE
@@ -108,60 +111,80 @@ Send(set) ==
   /\ queued' = queued \cup set
   /\ tries' = [r \in Runs |-> IF r \in set THEN 0 ELSE tries[r]]
 
-(* An unfinished batch is read again; otherwise a tick makes a new one. Events *)
-(* of runs that left the queue are stale and fall out.                         *)
+(* A claim takes a slice of the events the consumer has not handed out yet.    *)
+(* With no batch unfinished a tick makes a new one, and an unfinished batch is *)
+(* read again by the next process.                                             *)
 Read ==
   /\ phase = "idle"
   /\ batch # {} \/ queued # {}
-  /\ batch' = {r \in (IF batch # {} THEN batch ELSE queued) : status[r] = "queued"}
+  /\ LET events == IF batch # {} THEN left ELSE queued
+     IN \E taken \in SUBSET events :
+          /\ taken # {}
+          /\ slice' = taken
+          /\ left' = events \ taken
+  /\ phase' = "read"
+  /\ batch' = IF batch # {} THEN batch ELSE queued
   /\ queued' = IF batch # {} THEN queued ELSE {}
-  /\ phase' = IF batch' = {} THEN "idle" ELSE "read"
-  /\ failed' = FALSE
+  /\ failed' = IF batch # {} THEN failed ELSE FALSE
   /\ UNCHANGED <<status, park, retry, tries, deciding, limit, paused, raises,
                  pauses, cancels, faults, dropped>>
 
-(* The claim transaction: claim at most one run the job can take. *)
+(* The job can take all the runs of the set at once. *)
+Admits(set) ==
+  LET after == Active(status) \cup set
+  IN /\ ~paused
+     /\ Cardinality(after) <= limit
+     /\ KeyLimit > 0 => Cardinality(after \cap SharedKey) <= KeyLimit
+
+(* The claim transaction. It also reads which other runs of the slice still    *)
+(* wait. An event whose run is neither claimed nor waiting is done with, and a *)
+(* claim that met one gives the rest back to the batch even when it took none. *)
 Transact(claim) ==
   /\ phase = "read"
-  /\ claim # {} => \A r \in claim :
-       status[r] = "queued" /\ ~Blocked(status, paused, limit, r)
+  /\ claim # {} => Admits(claim) /\ \A r \in claim : status[r] = "queued"
   /\ status' = [r \in Runs |-> IF r \in claim THEN "running" ELSE status[r]]
   /\ park' = [r \in Runs |-> IF r \in claim THEN "none" ELSE park[r]]
-  /\ phase' = IF claim = {} THEN "tookNone" ELSE "took"
-  /\ UNCHANGED <<queued, batch, retry, tries, deciding, limit, paused, raises, pauses,
+  /\ LET others == slice \ claim
+         waiting == {r \in others : status[r] = "queued" /\ park[r] # "parked"}
+     IN /\ slice' = waiting
+        /\ phase' = IF claim = {} /\ waiting = others THEN "tookNone" ELSE "took"
+  /\ UNCHANGED <<queued, batch, left, retry, tries, deciding, limit, paused, raises, pauses,
                  cancels, faults, failed, dropped>>
 
-ClaimOne(r) == r \in batch /\ Transact({r})
-ClaimNone == Transact({})
+ClaimOne(r) == r \in slice /\ Transact({r})
+ClaimSome == \E claim \in SUBSET slice : claim # {} /\ Transact(claim)
+ClaimNone == phase = "read" /\ Transact({})
 
 Claimed == phase \in {"took", "tookNone"}
 
-StillQueued == {r \in batch : status[r] = "queued"}
-
-(* A claim that took nothing returns what is left of the batch. One that took  *)
-(* a run keeps the batch while it holds events to claim.                       *)
-After(left) ==
-  IF phase = "tookNone" THEN "passed" ELSE IF left = {} THEN "done" ELSE "idle"
+(* What becomes of the events of a slice that were not claimed or parked. A    *)
+(* claim that took nothing returns them. One that took a run gives them back   *)
+(* to the batch, for a later claim.                                            *)
+GiveBack(rest) ==
+  IF phase = "tookNone" /\ rest # {}
+  THEN /\ phase' = "passed" /\ slice' = rest /\ UNCHANGED left
+  ELSE /\ left' = left \cup rest /\ slice' = {}
+       /\ phase' = IF left \cup rest = {} THEN "done" ELSE "idle"
 
 (* The park transaction: under the park lock it counts again and parks the     *)
-(* runs of the batch the job cannot take. A run merely not picked stays.       *)
+(* runs of the slice the job cannot take. A run merely not picked stays.       *)
 Park ==
   /\ Claimed
-  /\ LET blocked == {r \in StillQueued : Blocked(status, paused, limit, r)}
+  /\ LET blocked == {r \in slice : status[r] = "queued" /\ Blocked(status, paused, limit, r)}
      IN IF ParkUnderLock
         THEN /\ park' = [r \in Runs |-> IF r \in blocked THEN "parked" ELSE park[r]]
-             /\ phase' = After(StillQueued \ blocked)
+             /\ GiveBack({r \in slice \ blocked : status[r] = "queued"})
              /\ deciding' = {}
         ELSE /\ deciding' = blocked
              /\ phase' = "deciding"
-             /\ UNCHANGED park
+             /\ UNCHANGED <<park, left, slice>>
   /\ UNCHANGED <<status, queued, batch, retry, tries, limit, paused, raises, pauses,
                  cancels, faults, failed, dropped>>
 
 (* The park transaction fails: the claim stands and nothing is parked. *)
 ParkFails ==
-  /\ Claimed /\ faults < MaxFaults /\ StillQueued # {}
-  /\ phase' = After(StillQueued)
+  /\ Claimed /\ faults < MaxFaults /\ slice # {}
+  /\ GiveBack(slice)
   /\ faults' = faults + 1
   /\ UNCHANGED <<status, park, queued, batch, retry, tries, deciding, limit, paused,
                  raises, pauses, cancels, failed, dropped>>
@@ -170,51 +193,61 @@ ParkFails ==
 WritePark ==
   /\ phase = "deciding"
   /\ park' = [r \in Runs |-> IF r \in deciding /\ status[r] = "queued" THEN "parked" ELSE park[r]]
+  /\ slice' = slice \ deciding
   /\ deciding' = {}
   /\ phase' = "passed"
-  /\ UNCHANGED <<status, queued, batch, retry, tries, limit, paused, raises, pauses,
+  /\ UNCHANGED <<status, queued, batch, left, retry, tries, limit, paused, raises, pauses,
                  cancels, faults, failed, dropped>>
 
-(* The events of the batch that are neither claimed nor parked. *)
-Unparked == {r \in batch : status[r] = "queued" /\ park[r] # "parked"}
+(* The next slice, or the end of the batch. *)
+SliceDone ==
+  /\ slice' = {}
+  /\ phase' = IF left = {} THEN "done" ELSE "idle"
 
-(* pgque.nack_many, for the events of a batch that yields no claim. *)
+(* pgque.nack_many, for the events of a slice that yields no claim. The events *)
+(* are those the park left, whatever became of their runs since.               *)
 Return ==
   /\ phase = "passed" /\ ReturnBeforeAck
   /\ retry' = [r \in Runs |->
-                 IF r \in Unparked /\ tries[r] < MaxRetries
+                 IF r \in slice /\ tries[r] < MaxRetries
                  THEN IF ReturnSkipsExisting \/ retry[r] = 0 THEN 1 ELSE 2
                  ELSE retry[r]]
-  /\ phase' = "done"
-  /\ UNCHANGED <<status, park, queued, batch, tries, deciding, limit, paused, raises,
+  /\ SliceDone
+  /\ UNCHANGED <<status, park, queued, batch, left, tries, deciding, limit, paused, raises,
                  pauses, cancels, faults, failed, dropped>>
 
 (* The statement fails: it is logged and the batch is still finished. *)
 ReturnFails ==
-  /\ phase = "passed" /\ ReturnBeforeAck /\ faults < MaxFaults /\ Unparked # {}
+  /\ phase = "passed" /\ ReturnBeforeAck /\ faults < MaxFaults /\ slice # {}
   /\ failed' = TRUE
   /\ faults' = faults + 1
-  /\ phase' = "done"
-  /\ UNCHANGED <<status, park, queued, batch, retry, tries, deciding, limit, paused,
+  /\ SliceDone
+  /\ UNCHANGED <<status, park, queued, batch, left, retry, tries, deciding, limit, paused,
                  raises, pauses, cancels, dropped>>
 
+(* The events of the batch that are neither claimed nor parked. *)
+Unparked == {r \in batch : status[r] = "queued" /\ park[r] # "parked"}
+
 Ack ==
-  /\ IF ReturnBeforeAck THEN phase = "done" ELSE phase \in {"done", "passed"}
+  /\ phase = "done" \/ (~ReturnBeforeAck /\ phase = "passed" /\ left = {})
   /\ dropped' = dropped \cup
        {r \in Unparked : retry[r] = 0 /\ tries[r] < MaxRetries /\ r \notin queued /\ ~failed}
-  /\ batch' = {}
+  /\ batch' = {} /\ slice' = {}
   /\ phase' = "idle"
-  /\ UNCHANGED <<status, park, queued, retry, tries, deciding, limit, paused, raises,
+  /\ UNCHANGED <<status, park, queued, left, retry, tries, deciding, limit, paused, raises,
                  pauses, cancels, faults, failed>>
 
-(* The process dies. A transaction that did not commit left nothing behind. *)
+(* The process dies. A transaction that did not commit left nothing behind,    *)
+(* and the next process has the whole batch to hand out.                       *)
 Crash ==
-  /\ phase # "idle" /\ faults < MaxFaults
+  /\ phase # "idle" \/ left # {}
+  /\ faults < MaxFaults
   /\ phase' = "idle"
-  /\ deciding' = {}
+  /\ left' = batch /\ slice' = {} /\ deciding' = {}
+  /\ failed' = FALSE
   /\ faults' = faults + 1
   /\ UNCHANGED <<status, park, queued, batch, retry, tries, limit, paused, raises,
-                 pauses, cancels, failed, dropped>>
+                 pauses, cancels, dropped>>
 
 (* maint_retry_events. *)
 Redeliver(r) ==
@@ -222,7 +255,7 @@ Redeliver(r) ==
   /\ retry' = [retry EXCEPT ![r] = @ - 1]
   /\ queued' = queued \cup {r}
   /\ tries' = [tries EXCEPT ![r] = IF @ < MaxRetries THEN @ + 1 ELSE @]
-  /\ UNCHANGED <<status, park, batch, phase, deciding, limit, paused, raises, pauses,
+  /\ UNCHANGED <<status, park, batch, left, slice, phase, deciding, limit, paused, raises, pauses,
                  cancels, faults, failed, dropped>>
 
 (* A run ends. The trigger on run_slots releases in the same transaction. *)
@@ -233,7 +266,7 @@ Finish(r) ==
         /\ IF ReleaseOnFree
            THEN \E set \in Choices(after, paused, limit) : Send(set)
            ELSE UNCHANGED <<park, queued, tries>>
-  /\ UNCHANGED <<batch, retry, phase, deciding, limit, paused, raises, pauses,
+  /\ UNCHANGED <<batch, left, slice, retry, phase, deciding, limit, paused, raises, pauses,
                  cancels, faults, failed, dropped>>
 
 RaiseLimit ==
@@ -243,14 +276,14 @@ RaiseLimit ==
   /\ IF ReleaseOnFree
      THEN \E set \in Choices(status, paused, limit + 1) : Send(set)
      ELSE UNCHANGED <<park, queued, tries>>
-  /\ UNCHANGED <<status, batch, retry, phase, deciding, paused, pauses, cancels,
+  /\ UNCHANGED <<status, batch, left, slice, retry, phase, deciding, paused, pauses, cancels,
                  faults, failed, dropped>>
 
 Pause ==
   /\ ~paused /\ pauses < MaxPauses
   /\ pauses' = pauses + 1
   /\ paused' = TRUE
-  /\ UNCHANGED <<status, park, queued, batch, retry, tries, phase, deciding, limit,
+  /\ UNCHANGED <<status, park, queued, batch, left, slice, retry, tries, phase, deciding, limit,
                  raises, cancels, faults, failed, dropped>>
 
 Resume ==
@@ -259,7 +292,7 @@ Resume ==
   /\ IF ReleaseOnFree
      THEN \E set \in Choices(status, FALSE, limit) : Send(set)
      ELSE UNCHANGED <<park, queued, tries>>
-  /\ UNCHANGED <<status, batch, retry, phase, deciding, limit, raises, pauses,
+  /\ UNCHANGED <<status, batch, left, slice, retry, phase, deciding, limit, raises, pauses,
                  cancels, faults, failed, dropped>>
 
 (* A queued run is canceled. It frees no slot, so nothing is released. *)
@@ -267,34 +300,35 @@ Cancel(r) ==
   /\ status[r] = "queued" /\ cancels < MaxCancels
   /\ cancels' = cancels + 1
   /\ status' = [status EXCEPT ![r] = "canceled"]
-  /\ UNCHANGED <<park, queued, batch, retry, tries, phase, deciding, limit, paused,
+  /\ UNCHANGED <<park, queued, batch, left, slice, retry, tries, phase, deciding, limit, paused,
                  raises, pauses, faults, failed, dropped>>
 
 (* ReconcileReadyRuns releases into room that no release saw. *)
 SweepParked ==
   /\ Sweep
   /\ \E set \in Choices(status, paused, limit) : set # {} /\ Send(set)
-  /\ UNCHANGED <<status, batch, retry, phase, deciding, limit, paused, raises, pauses,
+  /\ UNCHANGED <<status, batch, left, slice, retry, phase, deciding, limit, paused, raises, pauses,
                  cancels, faults, failed, dropped>>
 
 (* ReconcileReadyRuns sends a queued run that has no live event again. It skips *)
-(* parked runs.                                                                *)
+(* parked runs, and every run of a paused job.                                 *)
 Reconcile(r) ==
-  /\ status[r] = "queued" /\ park[r] # "parked"
+  /\ status[r] = "queued" /\ park[r] # "parked" /\ ~paused
   /\ r \notin queued /\ r \notin batch /\ retry[r] = 0
   /\ queued' = queued \cup {r}
   /\ tries' = [tries EXCEPT ![r] = 0]
-  /\ UNCHANGED <<status, park, batch, retry, phase, deciding, limit, paused, raises,
+  /\ UNCHANGED <<status, park, batch, left, slice, retry, phase, deciding, limit, paused, raises,
                  pauses, cancels, faults, failed, dropped>>
 
 Next ==
-  \/ Read \/ ClaimNone \/ Park \/ ParkFails \/ WritePark \/ Return \/ ReturnFails \/ Ack \/ Crash
+  \/ Read \/ ClaimNone \/ ClaimSome \/ Park \/ ParkFails \/ WritePark
+  \/ Return \/ ReturnFails \/ Ack \/ Crash
   \/ RaiseLimit \/ Pause \/ Resume \/ SweepParked
   \/ \E r \in Runs :
-       ClaimOne(r) \/ Redeliver(r) \/ Finish(r) \/ Cancel(r) \/ Reconcile(r)
+       Redeliver(r) \/ Finish(r) \/ Cancel(r) \/ Reconcile(r)
 
 Fairness ==
-  /\ WF_vars(Read) /\ WF_vars(ClaimNone \/ \E r \in Runs : ClaimOne(r))
+  /\ WF_vars(Read) /\ WF_vars(ClaimNone \/ ClaimSome)
   /\ WF_vars(Park) /\ WF_vars(WritePark) /\ WF_vars(Return) /\ WF_vars(Ack)
   /\ WF_vars(Resume) /\ WF_vars(SweepParked)
   /\ \A r \in Runs :
