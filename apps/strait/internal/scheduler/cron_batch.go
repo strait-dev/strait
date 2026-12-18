@@ -322,7 +322,7 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 			})
 			continue
 		}
-		expr, timezone, changed, active := scheduleDefinition(s)
+		expr, timezone, active := scheduleDefinition(s)
 		if !active {
 			batch.moves = append(batch.moves, advancedSchedule(s, cronNever))
 			continue
@@ -339,7 +339,7 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 			batch.moves = append(batch.moves, advancedSchedule(s, cronNever))
 			continue
 		}
-		plan := planSchedule(schedule, s.Watermark(), changed, due.Now)
+		plan := planSchedule(schedule, s.Watermark(), due.Now)
 		switch {
 		case !plan.fires:
 			batch.moves = append(batch.moves, advancedSchedule(s, plan.next))
@@ -358,18 +358,18 @@ func (cs *CronScheduler) planBatch(due store.DueSchedules) cronBatch {
 	return batch
 }
 
-// scheduleDefinition returns the expression of a schedule, its time zone, when
-// the definition last changed and whether it may fire at all.
-func scheduleDefinition(s store.Schedule) (expr, timezone string, changed time.Time, active bool) {
+// scheduleDefinition returns the expression of a schedule, its time zone and
+// whether it may fire at all.
+func scheduleDefinition(s store.Schedule) (expr, timezone string, active bool) {
 	switch {
 	case s.Key.Kind == store.ScheduleKindJob && s.Job != nil:
 		job := s.Job
-		return job.Cron, job.Timezone, job.UpdatedAt, job.Enabled && !job.Paused && job.Cron != ""
+		return job.Cron, job.Timezone, job.Enabled && !job.Paused && job.Cron != ""
 	case s.Key.Kind == store.ScheduleKindPipeline && s.Pipeline != nil:
 		pipeline := s.Pipeline
-		return pipeline.Cron, pipeline.CronTimezone, pipeline.UpdatedAt, pipeline.Enabled && pipeline.Cron != ""
+		return pipeline.Cron, pipeline.CronTimezone, pipeline.Enabled && pipeline.Cron != ""
 	default:
-		return "", "", time.Time{}, false
+		return "", "", false
 	}
 }
 

@@ -21,12 +21,11 @@ func TestTRIG029_PlanSchedule(t *testing.T) {
 
 	for name, tt := range map[string]struct {
 		watermark time.Time
-		changed   time.Time
 		now       time.Time
 		fire      *cronFire
 	}{
 		"TRIG-001 a schedule armed between two times fires nothing": {
-			watermark: nine.Add(time.Minute), changed: nine.Add(time.Minute), now: nine.Add(time.Minute),
+			watermark: nine.Add(time.Minute), now: nine.Add(time.Minute),
 		},
 		"TRIG-030 a due time looked at within seconds is on time": {
 			watermark: nine, now: nine.Add(cronOnTimeWindow), fire: &cronFire{scheduledAt: nine},
@@ -35,17 +34,13 @@ func TestTRIG029_PlanSchedule(t *testing.T) {
 			watermark: nine, now: nine.Add(3*time.Hour + 5*time.Minute),
 			fire: &cronFire{scheduledAt: nine.Add(3 * time.Hour), catchUp: true},
 		},
-		"TRIG-033 a missed time older than the definition is dropped": {
-			watermark: nine, changed: nine.Add(time.Minute), now: nine.Add(5 * time.Minute),
-		},
-		"TRIG-008 an on-time fire of a definition changed this instant still fires": {
-			watermark: nine, changed: nine.Add(time.Second), now: nine.Add(2 * time.Second),
-			fire: &cronFire{scheduledAt: nine},
+		"TRIG-033 a missed time before the schedule was armed is dropped": {
+			watermark: nine.Add(time.Minute), now: nine.Add(5 * time.Minute),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			plan := planSchedule(hourly, tt.watermark, tt.changed, tt.now)
+			plan := planSchedule(hourly, tt.watermark, tt.now)
 
 			assert.Equal(t, hourly.Next(tt.now), plan.next)
 			require.Equal(t, tt.fire != nil, plan.fires)
@@ -61,7 +56,7 @@ func TestTRIG029_PlanSchedule(t *testing.T) {
 		never := parseCronSchedule("0 0 30 2 *", "UTC")
 		require.NotNil(t, never)
 
-		plan := planSchedule(never, nine, time.Time{}, nine)
+		plan := planSchedule(never, nine, nine)
 
 		assert.False(t, plan.fires)
 		assert.Equal(t, cronNever, plan.next)
@@ -92,7 +87,7 @@ func TestTRIG029_PlanScheduleWatermarkFastPath(t *testing.T) {
 		t.Parallel()
 		counted := &countingCronSchedule{inner: hourly}
 
-		plan := planSchedule(counted, nine, time.Time{}, nine.Add(3*time.Second))
+		plan := planSchedule(counted, nine, nine.Add(3*time.Second))
 
 		require.True(t, plan.fires)
 		assert.True(t, nine.Equal(plan.fire.scheduledAt))
@@ -105,7 +100,7 @@ func TestTRIG029_PlanScheduleWatermarkFastPath(t *testing.T) {
 		t.Parallel()
 		counted := &countingCronSchedule{inner: hourly}
 
-		plan := planSchedule(counted, nine.Add(30*time.Minute), time.Time{}, nine.Add(45*time.Minute))
+		plan := planSchedule(counted, nine.Add(30*time.Minute), nine.Add(45*time.Minute))
 
 		assert.False(t, plan.fires)
 		assert.True(t, nine.Add(time.Hour).Equal(plan.next))
@@ -116,7 +111,7 @@ func TestTRIG029_PlanScheduleWatermarkFastPath(t *testing.T) {
 		t.Parallel()
 		now := nine.Add(3*24*time.Hour + 30*time.Second)
 
-		plan := planSchedule(everyMinute, nine, time.Time{}, now)
+		plan := planSchedule(everyMinute, nine, now)
 
 		require.True(t, plan.fires)
 		assert.True(t, now.Truncate(time.Minute).Equal(plan.fire.scheduledAt), "got %s", plan.fire.scheduledAt)
@@ -127,7 +122,7 @@ func TestTRIG029_PlanScheduleWatermarkFastPath(t *testing.T) {
 	t.Run("TRIG-029 a zero watermark still fires the latest due time", func(t *testing.T) {
 		t.Parallel()
 
-		plan := planSchedule(hourly, time.Time{}, time.Time{}, nine.Add(2*time.Second))
+		plan := planSchedule(hourly, time.Time{}, nine.Add(2*time.Second))
 
 		require.True(t, plan.fires)
 		assert.True(t, nine.Equal(plan.fire.scheduledAt))
@@ -137,7 +132,7 @@ func TestTRIG029_PlanScheduleWatermarkFastPath(t *testing.T) {
 	t.Run("TRIG-029 a future watermark fires nothing", func(t *testing.T) {
 		t.Parallel()
 
-		plan := planSchedule(hourly, nine.Add(2*time.Hour), time.Time{}, nine.Add(2*time.Second))
+		plan := planSchedule(hourly, nine.Add(2*time.Hour), nine.Add(2*time.Second))
 
 		assert.False(t, plan.fires)
 		assert.True(t, nine.Add(time.Hour).Equal(plan.next))
@@ -146,7 +141,7 @@ func TestTRIG029_PlanScheduleWatermarkFastPath(t *testing.T) {
 	t.Run("TRIG-024 a never-firing expression stays parked for any watermark", func(t *testing.T) {
 		t.Parallel()
 		for _, watermark := range []time.Time{{}, nine, nine.Add(time.Hour)} {
-			plan := planSchedule(never, watermark, time.Time{}, nine)
+			plan := planSchedule(never, watermark, nine)
 			assert.False(t, plan.fires)
 			assert.Equal(t, cronNever, plan.next)
 		}
@@ -164,22 +159,22 @@ func TestTRIG029_PlanScheduleWatermarksAcrossDST(t *testing.T) {
 		gapEnd := time.Date(2026, time.March, 8, 7, 0, 0, 0, time.UTC)
 		tomorrow := time.Date(2026, time.March, 9, 6, 30, 0, 0, time.UTC)
 
-		plan := planSchedule(schedule, gapEnd.Add(-2*time.Hour), time.Time{}, gapEnd)
+		plan := planSchedule(schedule, gapEnd.Add(-2*time.Hour), gapEnd)
 		require.True(t, plan.fires)
 		assert.True(t, gapEnd.Equal(plan.fire.scheduledAt), "got %s", plan.fire.scheduledAt.UTC())
 		assert.False(t, plan.fire.catchUp)
 		assert.True(t, tomorrow.Equal(plan.next), "got %s", plan.next.UTC())
 
-		plan = planSchedule(schedule, gapEnd, time.Time{}, gapEnd.Add(3*time.Second))
+		plan = planSchedule(schedule, gapEnd, gapEnd.Add(3*time.Second))
 		require.True(t, plan.fires)
 		assert.True(t, gapEnd.Equal(plan.fire.scheduledAt))
 		assert.True(t, tomorrow.Equal(plan.next))
 
-		plan = planSchedule(schedule, gapEnd.Add(time.Minute), time.Time{}, gapEnd.Add(time.Hour))
+		plan = planSchedule(schedule, gapEnd.Add(time.Minute), gapEnd.Add(time.Hour))
 		assert.False(t, plan.fires)
 		assert.True(t, tomorrow.Equal(plan.next))
 
-		plan = planSchedule(schedule, time.Time{}, time.Time{}, gapEnd.Add(time.Second))
+		plan = planSchedule(schedule, time.Time{}, gapEnd.Add(time.Second))
 		require.True(t, plan.fires)
 		assert.True(t, gapEnd.Equal(plan.fire.scheduledAt))
 	})
@@ -192,19 +187,19 @@ func TestTRIG029_PlanScheduleWatermarksAcrossDST(t *testing.T) {
 		secondPass := time.Date(2026, time.November, 1, 6, 10, 0, 0, time.UTC)
 		tomorrow := time.Date(2026, time.November, 2, 6, 30, 0, 0, time.UTC)
 
-		plan := planSchedule(schedule, firstOccurrence.Add(-30*time.Minute), time.Time{}, secondPass)
+		plan := planSchedule(schedule, firstOccurrence.Add(-30*time.Minute), secondPass)
 		require.True(t, plan.fires)
 		assert.True(t, firstOccurrence.Equal(plan.fire.scheduledAt), "got %s", plan.fire.scheduledAt.UTC())
 		assert.True(t, plan.fire.catchUp)
 		assert.True(t, tomorrow.Equal(plan.next), "got %s", plan.next.UTC())
 
-		plan = planSchedule(schedule, firstOccurrence, time.Time{}, firstOccurrence.Add(3*time.Second))
+		plan = planSchedule(schedule, firstOccurrence, firstOccurrence.Add(3*time.Second))
 		require.True(t, plan.fires)
 		assert.True(t, firstOccurrence.Equal(plan.fire.scheduledAt))
 		assert.False(t, plan.fire.catchUp)
 		assert.True(t, tomorrow.Equal(plan.next))
 
-		plan = planSchedule(schedule, time.Date(2026, time.November, 1, 6, 0, 0, 0, time.UTC), time.Time{}, secondPass)
+		plan = planSchedule(schedule, time.Date(2026, time.November, 1, 6, 0, 0, 0, time.UTC), secondPass)
 		assert.False(t, plan.fires)
 		assert.Equal(t, "2026-11-02 01:30", plan.next.In(ny).Format("2006-01-02 15:04"))
 	})
