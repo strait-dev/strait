@@ -25,7 +25,7 @@ type valueTransport struct {
 	saves   []workflowclient.SaveRequest
 }
 
-func (v *valueTransport) Save(_ context.Context, body []byte) (int, []byte, error) {
+func (v *valueTransport) Save(_ context.Context, body []byte) (status int, answer []byte, err error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	var save workflowclient.SaveRequest
@@ -40,7 +40,7 @@ func (v *valueTransport) Save(_ context.Context, body []byte) (int, []byte, erro
 	for i := range save.Steps {
 		reply.Saved = append(reply.Saved, workflowclient.SavedStep{Fresh: true, State: save.Steps[i].State})
 	}
-	answer, err := json.Marshal(reply)
+	answer, err = json.Marshal(reply)
 	return http.StatusOK, answer, err
 }
 
