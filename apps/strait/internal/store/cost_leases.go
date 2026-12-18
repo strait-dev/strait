@@ -104,11 +104,11 @@ func (q *Queries) UsageCommitted(ctx context.Context, scope ProjectScope, meter 
 	return out, nil
 }
 
-// UsageCheckCounts takes the advisory lock named lockKey and returns what is counted in each window
+// CountUsageToCheck takes the advisory lock named lockKey and returns what is counted in each window
 // [froms[i], tos[i]) of the project's meter, in one statement. A lock that is not free in time, or a
 // read that fails, is returned as failure and leaves the caller's transaction able to go on; err is
 // for a statement that could not be run at all.
-func (q *Queries) UsageCheckCounts(ctx context.Context, scope ProjectScope, lockKey string, meter domain.UsageMeter,
+func (q *Queries) CountUsageToCheck(ctx context.Context, scope ProjectScope, lockKey string, meter domain.UsageMeter,
 	froms, tos []time.Time,
 ) (used []int64, failure string, err error) {
 	projectID, _, err := bindScope(scope)

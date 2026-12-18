@@ -301,7 +301,7 @@ func (PGStore) countedOrFailed(ctx context.Context, tx DBTX, projectID string, m
 		return nil, fmt.Errorf("check usage: %w", err)
 	}
 	froms, tos := windowBounds(limits)
-	counts, failure, err := store.New(tx).UsageCheckCounts(ctx, scope, meterLockKey(projectID, meter), meter, froms, tos)
+	counts, failure, err := store.New(tx).CountUsageToCheck(ctx, scope, meterLockKey(projectID, meter), meter, froms, tos)
 	if err != nil {
 		return nil, err
 	}

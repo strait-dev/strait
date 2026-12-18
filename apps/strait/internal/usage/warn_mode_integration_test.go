@@ -158,7 +158,7 @@ func TestWarnModeCounts_USE039(t *testing.T) {
 
 	committed, err := q.UsageCommitted(ctx, scope, usage.MeterRuns, froms, tos)
 	require.NoError(t, err)
-	used, failure, err := q.UsageCheckCounts(ctx, scope, "usage:test", usage.MeterRuns, froms, tos)
+	used, failure, err := q.CountUsageToCheck(ctx, scope, "usage:test", usage.MeterRuns, froms, tos)
 	require.NoError(t, err)
 
 	require.Empty(t, failure)

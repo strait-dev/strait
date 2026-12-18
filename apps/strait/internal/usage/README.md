@@ -219,7 +219,7 @@ every 15 s in `engine` and `all` modes. Model: `specs/budgets`.
   the database.
 - **Hard limits fail closed.** A store failure in enforce mode returns `*DegradedError`; in warn mode a failed
   check lets the call through and leaves the caller's transaction usable: a run is checked by one function that
-  returns its failure (`usage_check_counts`, `store.Queries.UsageCheckCounts`), and a create or a stored event
+  returns its failure (`usage_check_counts`, `store.Queries.CountUsageToCheck`), and a create or a stored event
   behind a savepoint. A failed meter write is always an error so the caller rolls back.
 - **The count cache never decides a limit.** It has a TTL, a mark that rejects a load which a
   write overtook (kept only while the load runs), and a Redis script that adds only to an existing key.
