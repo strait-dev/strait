@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/events"
 	"strait/internal/store"
@@ -21,8 +22,7 @@ import (
 
 type benchAnalytics struct{}
 
-func (benchAnalytics) Insert(context.Context, []any) error { return nil }
-func (benchAnalytics) Healthy(context.Context) bool        { return true }
+func (benchAnalytics) Insert(context.Context, clickhouse.Batch, []any) error { return nil }
 
 // BenchmarkTriggerToComplete takes 100 runs the whole way: enqueued, claimed, three
 // heartbeats, completed one by one, then published and exported by the event relay

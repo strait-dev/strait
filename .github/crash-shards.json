@@ -170,6 +170,13 @@
     "seconds": 120
   },
   {
+    "name": "clickhouse-export",
+    "job": 2,
+    "run": "^TestClickHouseExport",
+    "kills": "20",
+    "seconds": 100
+  },
+  {
     "name": "workflows-cleanup-waits",
     "job": 3,
     "run": "^(TestWorkflowCleanupKill|TestWorkflowLeaseHandoff|TestWorkflowKillInWaits)$",

@@ -28,7 +28,7 @@ For smaller deployments, the default reporting path is usually enough. Turn on C
 
 When enabled, Strait sends run and pipeline events to ClickHouse for reporting. Job execution does not depend on ClickHouse being available.
 
-Finished job runs are copied by the event relay, which runs in `engine` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns. A row can be sent more than once after a failure.
+Finished job runs are copied by the event relay, which runs in `engine` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns. After a failure the same batch is sent again and ClickHouse drops what it already has, so each run and timeline event is stored once and the daily tables count it once. A run that finishes again, such as a replayed dead letter, gets a second row. Webhook delivery rows do not have this guarantee: they are buffered in memory, and a crash can lose some of them.
 
 Runs and inbound events are kept in PostgreSQL while the export still needs them. When the export is more than 6 hours behind, the retention of runs and inbound events stops until it catches up. A process that starts while ClickHouse is unreachable does not export until it is restarted, and the events it publishes wait too. See [Analytics Export Lag](/operations/analytics-export-lag) for the alerts and what to do.
 
@@ -42,6 +42,8 @@ ClickHouse reporting includes:
 - webhook delivery history
 - usage and cost trends
 - approval and event-trigger timing
+
+The run, timeline, pipeline, approval and event-trigger tables have a `project_id` and an `environment_id` column. `environment_id` is empty for work that belongs to the whole project, and for rows written before the column existed.
 
 ## Configuration
 

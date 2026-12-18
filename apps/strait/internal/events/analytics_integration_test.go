@@ -22,32 +22,40 @@ import (
 	"strait/internal/testutil"
 )
 
-// warehouse is an analytics store that keeps what it accepts. outage makes the
-// numbered Insert call, counted from one, fail with the store down; refuse names
-// a run whose timeline rows are turned away while the store stays up.
+// warehouse is an analytics store that keeps what it accepts, and a repeated
+// batch once. outage makes the numbered Insert call, counted from one, fail with
+// the store down; refuse names a run whose timeline rows are turned away while the
+// store stays up.
 type warehouse struct {
 	mu     sync.Mutex
 	calls  int
 	outage int
-	down   bool
 	refuse string
+	seen   map[string]bool
 	runs   []clickhouse.RunAnalyticsRecord
 	events []clickhouse.RunEventRecord
 }
 
-func (w *warehouse) Insert(_ context.Context, records []any) error {
+func (w *warehouse) Insert(_ context.Context, batch clickhouse.Batch, records []any) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.calls++
-	w.down = w.calls == w.outage
-	if w.down {
+	if w.calls == w.outage {
 		return errors.New("connection refused")
 	}
 	for _, record := range records {
 		if event, ok := record.(clickhouse.RunEventRecord); ok && event.RunID == w.refuse {
-			return errors.New("bad row")
+			return clickhouse.ErrRefused
 		}
 	}
+	token := clickhouse.TableOf(records[0]) + " " + batch.Token
+	if w.seen[token] {
+		return nil
+	}
+	if w.seen == nil {
+		w.seen = map[string]bool{}
+	}
+	w.seen[token] = true
 	for _, record := range records {
 		switch row := record.(type) {
 		case clickhouse.RunAnalyticsRecord:
@@ -57,12 +65,6 @@ func (w *warehouse) Insert(_ context.Context, records []any) error {
 		}
 	}
 	return nil
-}
-
-func (w *warehouse) Healthy(context.Context) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return !w.down
 }
 
 func (w *warehouse) eventIDs() []string {
@@ -220,7 +222,7 @@ func TestRelayExportsTheRunAndItsTimeline(t *testing.T) {
 		require.NoError(t, relay.ExportPending(f.ctx))
 
 		assert.Zero(t, f.unexported(t))
-		assert.ElementsMatch(t, f.timelineIDs(t, run.ID), lo.Uniq(w.eventIDs()))
+		assert.ElementsMatch(t, f.timelineIDs(t, run.ID), w.eventIDs(), "the page that was in is not in twice")
 		assert.Zero(t, f.count(t, `SELECT count(*) FROM event_export_dead`))
 	})
 

@@ -378,6 +378,8 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   bound only has to have its lock free for the next pass. `postgres_replica_test.go`: the proxy's repoint.
 - `ticker_test.go`: the engine that runs the queue ticker killed three times under load, and a fourth
   time with its lock kept from the others for 8 s: no run is lost and starts are as fast (DUR-437, DUR-438).
+- `clickhouse_export_test.go`: relays killed before, during and after an insert into a real ClickHouse, once each and
+  again and again under load. Every run and timeline event is there once, in the rows and in the daily sums.
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).

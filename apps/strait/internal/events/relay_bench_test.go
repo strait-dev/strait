@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/events"
 	"strait/internal/store"
@@ -152,5 +153,4 @@ func BenchmarkExportFinishedRuns(b *testing.B) {
 
 type discardAnalytics struct{}
 
-func (discardAnalytics) Insert(context.Context, []any) error { return nil }
-func (discardAnalytics) Healthy(context.Context) bool        { return true }
+func (discardAnalytics) Insert(context.Context, clickhouse.Batch, []any) error { return nil }

@@ -191,6 +191,17 @@ const (
 	LogDrainAfterSend Point = "logdrain.after_send"
 )
 
+// Kill points of the export to the analytics store.
+const (
+	// ExportAfterWriteDown fires after an export batch was written down and before
+	// any of it is sent.
+	ExportAfterWriteDown Point = "export.after_write_down"
+	// ExportAfterInsert fires after the analytics store answered an insert of a
+	// batch and before the batch is marked. A batch of several tables reaches it
+	// once for each.
+	ExportAfterInsert Point = "export.after_insert"
+)
+
 // Names returns every kill point, in run path order.
 func Names() []Point {
 	return []Point{
@@ -237,5 +248,7 @@ func Names() []Point {
 		NotificationAfterSend,
 		LogDrainAfterClaim,
 		LogDrainAfterSend,
+		ExportAfterWriteDown,
+		ExportAfterInsert,
 	}
 }

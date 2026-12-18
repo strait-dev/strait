@@ -41,7 +41,7 @@ Every webhook body, live update and log drain line names its event: `event_id` (
 
 Sinks the relay calls, each an interface so tests record them: `Realtime.PublishBatch`,
 `CacheInvalidator.PublishInvalidations`, `BarrierWriter.WriteBarrier`,
-`ProjectClearer.ClearProject`, `SLOWaker.Wake`, `Analytics.Insert` and `Healthy`, and
+`ProjectClearer.ClearProject`, `SLOWaker.Wake`, `Analytics.Insert`, and
 `LogDrain.Enqueue`. `SLOWaker` and `LogDrain` must not block.
 
 ## Hides
@@ -60,16 +60,17 @@ partitions and their retention, and the shape of the rows the sinks write.
 ## Edges
 
 Imports `store`, `domain`, `deadletter`, `pubsub` (the message type), `clickhouse` (the analytics row)
-and `telemetry`.
+`crashpoint` and `telemetry`.
 Imported by `api`, `runs`, `cmd/strait` and the crash harness.
 
 ## Data
 
 Owns `event_outbox` (partitioned by day on the time in the UUIDv7 id, pages filled to 50 percent so
-the two marks of a row land on its page), `event_outbox_relay` (the fence) and `event_export_dead`
-(events whose analytics row ClickHouse refused).
+the two marks of a row land on its page), `event_outbox_relay` (the fence), `event_export_dead`
+(events whose analytics row ClickHouse refused) and `event_export_batch` (one row: the batch the export has
+open, or where its next one starts; ids only).
 
-Reads runs, `run_events`, `billing_cost_events`, the errors of step runs, `run_waits`, webhook
+Reads runs, `run_events`, `billing_cost_events`, the environments and errors of step runs, `run_waits`, webhook
 subscriptions, notification channels, which projects have a log drain, and the Record entries a
 `record.appended` event names. Writes `webhook_deliveries`, `notification_deliveries`,
 `run_stats` (finished runs per job, which health scores, adaptive timeouts and SLOs read instead
@@ -115,8 +116,10 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    the pass appended or announced are queued on the log drain.
 5. A loop on the leader exports finished runs, pipeline runs, steps, event waits and approvals to
    ClickHouse every 2 s. A finished run is one row with its queue wait, duration and costs, then its
-   timeline, read for the whole batch 5,000 rows at a time. A run's event is marked once its last
-   timeline row is in, so a pass given up keeps what it finished ([the model](../../specs/timeline-export/README.md)).
+   timeline, read for the whole batch 5,000 rows at a time. Each batch is written down in `event_export_batch`
+   under the fence, sent, and closed in the transaction that marks its events. Its id is the token of its
+   inserts, one for each table, so whoever finds it open sends it again and ClickHouse drops what it has. A
+   run's event is marked once its last timeline row is in ([the model](../../specs/timeline-export/README.md)).
 6. Hourly the leader creates partitions 7 days ahead and drops those whose events were published more
    than 24 hours ago (14 days when one has a failed event). Both go through database functions,
    because the server's role owns no table.
@@ -149,6 +152,13 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
 - **What is exported is defined once**, in `exportRow` (`export.go`): the pass marks an event with no
   row exported and the export builds the row of every other. Add a new analytics row there and
   nowhere else (`TestRelayNeverMarksAnUnexportedRow` fails when a marked event has a row).
+- **An export batch is sent whole until ClickHouse refuses it.** Only `clickhouse.ErrRefused` splits it into an
+  insert per event, and the table is noted in `split_tables` first. After any other error the rows can be in, and
+  other inserts would put them in twice. When every one of several events is refused nothing is marked and the
+  batch stays open: that is a wrong table, not bad rows.
+- **An insert starts and ends within `exportTimeout` (30 s) of the moment the fence was seen held**, by the wall clock
+  too, since ClickHouse remembers a token for a bounded number of inserts. The windows in `internal/clickhouse` are
+  sized for it: raise one with the other.
 - **`run_stats` adds to what a row holds**, so only the transaction that marks the event may run
   it. Health figures lag a finished run by one pass; a run whose event is given up on is never counted.
 - **`log_drain_feed` is written only here**, and passes run one at a time behind the fence, so its
@@ -192,9 +202,11 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
 - **An event keeps failing.** It keeps `attempts`, `last_error` and `next_attempt_at` (backoff from 1 s,
   doubling to 5 min). After 10 attempts (`deadletter.OutboxAttempts`) it gets `failed_at` and is not
   tried again.
-- **ClickHouse insert after a replaced relay or a pass given up mid-timeline.** The rows go in again; a
-  run that finishes a second time (a dead letter replayed in place) has its whole timeline exported
-  again.
+- **ClickHouse is down, slow, or its answer is lost.** The batch stays open and the events unmarked, and the same
+  batch is sent again after 2 s, then 4 s, doubling to 60 s. Nothing else waits for it. A relay that dies or is
+  replaced leaves the batch to its successor. Each row lands once, also in the daily tables.
+- **A run finishes a second time** (a dead letter replayed in place). That is another event, so the run gets a second
+  row, its whole timeline is exported again, and the daily tables count it twice.
 - **The log drain buffers in memory**, so a process that dies can lose what it queued.
 - **Alerts:** `strait_events_outbox_oldest_unpublished_seconds` over 60 and `strait_events_outbox_failed`
   over 0, reported by every node, and `strait_events_outbox_oldest_unexported_seconds` over 900 (the export is
@@ -212,7 +224,7 @@ defaults set in `relay.go`, and `cmd/strait` leaves them at the default.
 | `Config.PassSpacing` | 35 ms | Least time between starts of two busy passes; the most it adds to a delivery. Negative turns it off. |
 | `Config.PollInterval` | 250 ms | How long an idle relay waits for a wake before it looks. |
 | `Config.BatchSize` | 500 | Events one pass reads. |
-| `Config.ExportInterval` | 2 s | Spacing of analytics inserts. |
+| `Config.ExportInterval` | 2 s | Spacing of analytics inserts, doubled for each failure in a row after the first, to 60 s. |
 | `Config.BarrierPassBudget` | 4 s | Time a pass may spend on cache barriers. |
 
 The measured effect of the pass spacing and of appending the Record last is in the messages of the
@@ -223,7 +235,7 @@ The measured effect of the pass spacing and of appending the Record last is in t
 
 Unit tests use an in-memory `Store` and recording sinks. `*_integration_test.go` runs the real store
 against PostgreSQL and Redis. `internal/crash/outbox_relay_test.go` (`-tags crash`) kills, pauses and
-cuts off relays of the real binary, and `pipeline_status_test.go` and `outbox_waits_test.go` there
+cuts off relays of the real binary, `clickhouse_export_test.go` there kills them around an export, and `pipeline_status_test.go` and `outbox_waits_test.go` there
 kill every process as a pipeline change, an approval decision or a new event wait commits. A unit
 test here checks that every strong cache policy has a capture trigger and an invalidation topic. The
 TLA+ models are listed above (`make specs`). Scenario ID prefix: `EVT`.

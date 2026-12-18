@@ -223,7 +223,7 @@ A test that measures a bar shares the runner with another shard in CI. When one 
 there, run it alone before calling it a regression.
 
 A shard with `kills` in `crash-shards.json` runs that many in every run, whatever the run's kill
-count: `outbox` 100, `delivery` 24, `log-drain` 8 and `production-lease` 20.
+count: `outbox` 100, `delivery` 24, `log-drain` 8, `production-lease` 20 and `clickhouse-export` 20.
 
 The `production-lease` shard runs `TestP0BarJobKills` and the job kill rows
 (`TestJobKillMidCall`, `TestJobKillClaimHolder`, `TestJobWorkerKilled`, `TestJobGatewayKilled`)

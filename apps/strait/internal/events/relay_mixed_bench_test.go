@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -13,8 +14,7 @@ import (
 
 type benchDiscard struct{}
 
-func (benchDiscard) Insert(context.Context, []any) error { return nil }
-func (benchDiscard) Healthy(context.Context) bool        { return true }
+func (benchDiscard) Insert(context.Context, clickhouse.Batch, []any) error { return nil }
 
 func (benchDiscard) WriteBarrier(context.Context, string, string, int64) error { return nil }
 
@@ -101,7 +101,7 @@ func BenchmarkMixedExportBatch(b *testing.B) {
 	for b.Loop() {
 		b.StopTimer()
 		clear(memory.exported)
-		memory.detailIDs, memory.resultIDs, memory.stepErrorReads = nil, nil, nil
+		memory.detailIDs, memory.resultIDs, memory.stepReads = nil, nil, nil
 		b.StartTimer()
 		if err := relay.ExportPending(ctx); err != nil {
 			b.Fatal(err)

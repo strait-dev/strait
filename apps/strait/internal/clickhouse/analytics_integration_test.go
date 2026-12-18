@@ -51,7 +51,7 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 			Status: status, CreatedAt: at,
 		}
 	}
-	require.NoError(t, exporter.Insert(ctx, []any{
+	insertRows(t, ctx, exporter, []any{
 		approval("approved", "pending", 0),
 		approval("approved", "approved", 30*time.Second),
 		approval("approved", "approved", 30*time.Second),
@@ -66,7 +66,7 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 		wait("expired", "waiting"),
 		wait("expired", "waiting"),
 		wait("expired", "timed_out"),
-	}))
+	})
 
 	t.Run("EVT-220 approval statistics count each approval once, in its last state", func(t *testing.T) {
 		stats, err := analytics.GetApprovalStats(ctx, project, at.Add(-time.Hour), at.Add(time.Hour))
@@ -105,11 +105,11 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 				Status: "received", WaitDurationMs: uint64(waited.Milliseconds()), CreatedAt: at,
 			}
 		}
-		require.NoError(t, exporter.Insert(ctx, []any{
+		insertRows(t, ctx, exporter, []any{
 			received("quick", time.Second),
 			received("quick", time.Second),
 			received("slow", 3*time.Second),
-		}))
+		})
 
 		stats, err := analytics.GetEventLatency(ctx, "project-latency", at.Add(-time.Hour), at.Add(time.Hour))
 		require.NoError(t, err)
@@ -229,7 +229,8 @@ func TestAnalyticsOfRunsWithTagsAndJobsOnClickHouse(t *testing.T) {
 			CreatedAt: now.Add(-time.Hour),
 		}
 	}
-	records := append(make([]any, 0, 7), clickhouse.JobMetadataRecord{JobID: "job-1", ProjectID: project, Slug: "nightly-sync"})
+	require.NoError(t, client.Exec(ctx, `INSERT INTO job_metadata (job_id, project_id, slug) VALUES (?, ?, ?)`, "job-1", project, "nightly-sync"))
+	records := make([]any, 0, 6)
 	for i := range 6 {
 		status := "completed"
 		if i < 2 {
@@ -237,7 +238,7 @@ func TestAnalyticsOfRunsWithTagsAndJobsOnClickHouse(t *testing.T) {
 		}
 		records = append(records, run("run-"+string(rune('a'+i)), status, 2000, 500))
 	}
-	require.NoError(t, exporter.Insert(ctx, records))
+	insertRows(t, ctx, exporter, records)
 	from, to := now.Add(-24*time.Hour), now.Add(time.Hour)
 
 	t.Run("INS-026 tag summary groups the runs by tag", func(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/ClickHouse/clickhouse-go/v2" // registers "clickhouse" database/sql driver
@@ -21,6 +22,8 @@ const connMaxLifetime = 30 * time.Minute
 type Client struct {
 	db     *sql.DB
 	logger *slog.Logger
+	// deduplicateInsert caches hasDeduplicateInsert.
+	deduplicateInsert atomic.Pointer[bool]
 }
 
 // Config holds ClickHouse connection settings.

@@ -19,7 +19,7 @@ says about each:
 |---|---|---|---|
 | Every committed event reaches the sink at least once | holds; an event is given up on after 10 failed tries (by design) | holds; a refused row goes to `event_export_dead` | does not hold: an event is marked published although Redis refused it (by design) |
 | Events of one aggregate arrive in order | holds while producers of the aggregate are serialized, which `events.Publish` requires | not checked | a replaced relay can send an older event again (by design); a client that ignores a lower `seq` never goes back |
-| A fenced-off old leader writes nothing to PostgreSQL | holds | holds for `exported_at` and `event_export_dead`; its ClickHouse rows can remain | not a database write |
+| A fenced-off old leader writes nothing to PostgreSQL | holds | holds for `exported_at` and `event_export_dead`; its ClickHouse rows can remain, and its successor's batch drops them as a repeat | not a database write |
 | A leader that lost its session cannot fence off its successor | holds | | |
 | A rolled back transaction yields no event | holds | holds | holds |
 | An event that cannot be written holds back its own aggregate only, and only it counts an attempt | holds | not checked | |
@@ -31,8 +31,8 @@ waits in `TakeFence` while a lost pass still holds the fence row, and goes on on
 
 ## An export that writes its batches down
 
-The code inserts a batch again after a fault, so ClickHouse can hold a row twice. `OutboxFixedExport.cfg`
-models the design that ends this, which the code does not have yet: the export writes a batch down under
+`OutboxFixedExport.cfg` models the export as the code does it (`writeDown`, `send` and `closeBatch` in
+`internal/events/export.go`). The other configurations leave the token out. The export writes a batch down under
 the fence before it sends it, sends it with its id as the dedupe token, and closes it in the transaction that
 marks its events. `ExportedOnce` then holds next to `ExportedHasRow` and `EveryEventDelivered`, for a relay
 that is killed at any step, one that stops running and wakes up later, and an insert whose answer is lost.
@@ -145,8 +145,8 @@ Line numbers are at the commit above.
 | `Broadcast` | `r.broadcast`, called by `Relay.publishBatch`, `internal/events/relay.go`; `internal/events/sinks.go:423` |
 | `Commit` | `MarkOutboxEvents`, called by `Relay.publishBatch`, `internal/events/relay.go`; `internal/store/event_outbox.go:262`. With analytics, an event the export would only mark (`exportsNothing`, `internal/events/export.go`) is marked exported in the same write; `NoRow` is those events |
 | `BackoffElapses` | `next_attempt_at` set by `failure`, `internal/events/relay.go` |
-| `ExportRead` | `export` and `exportBacklog`, `internal/events/export.go`; the reading transaction of `exportPass`, `readExportBatch` |
-| `ExportMark` | `insertAnalytics`, `internal/events/export.go`; the marking transaction, `markExported` |
+| `ExportRead` | `export` and `exportBacklog`, `internal/events/export.go`; the reading transaction of `exportPass`, `writeDown` |
+| `ExportMark` | `send`, `internal/events/export.go`; the marking transaction, `closeBatch` |
 | `Applies` | `activityStreamOrder.admit`, `internal/api/activity_stream.go`; the client rule in `apps/docs/concepts/real-time.mdx` |
 | `SessionEnds` | `idle_session_timeout`, `internal/store/event_outbox_listener.go:61`, or a lost connection |
 | `TxEnds` | `idle_in_transaction_session_timeout`, `internal/store/pool.go:116`, or a lost connection |
@@ -162,8 +162,7 @@ batch (the wake notification and the poll bring the next pass; the model lets a 
 an event is due, which covers any such pacing); cache invalidations and SLO wakes (both best effort); partitions and
 pruning (`maintain` is not fenced; its statements are safe to repeat); `Event.ID` repeats;
 `Relay.Drain` and `Relay.ExportPending`, which take the fence without the lock (no caller in
-`cmd/strait` reaches it); what the sinks put in their rows, so ClickHouse can hold a row twice
-(`run_analytics` is a `MergeTree`) after a relay is replaced or fails between its insert and its
-mark, except in `OutboxFixedExport.cfg`; the delivery workers that send the rows to customers; the activity stream forgetting
+`cmd/strait` reaches it); what the sinks put in their rows, and the token
+that keeps ClickHouse from holding a row twice, except in `OutboxFixedExport.cfg`; the delivery workers that send the rows to customers; the activity stream forgetting
 aggregates it has not seen for a long time. Timeouts are not timed: a session or transaction can end
 at any moment, which allows more than PostgreSQL does.

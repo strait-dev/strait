@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -89,10 +90,19 @@ type relayMemory struct {
 	// poisoned is a run whose webhook deliveries cannot be inserted.
 	poisoned string
 
-	stepErrors map[string]store.OutboxStepError
-	stages     map[string]store.OutboxStepStage
-	// stepErrorReads are the step runs each read of step errors asked for.
-	stepErrorReads [][]string
+	steps  map[string]store.OutboxStepRun
+	stages map[string]store.OutboxStepStage
+	// stepReads are the step runs each read of step runs asked for.
+	stepReads [][]string
+
+	// timeline is the run_events rows, and batch the row of event_export_batch.
+	timeline []store.OutboxRunEvent
+	batch    store.ExportBatch
+	// batchesOpened counts the export batches written down.
+	batchesOpened int
+	// beforeTx, beforeCommit and afterCommit run around every outermost transaction.
+	// An error of the first two rolls it back, and one of the last is its lost answer.
+	beforeTx, beforeCommit, afterCommit func() error
 }
 
 var _ Store = (*relayMemory)(nil)
@@ -111,17 +121,31 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	samples := len(m.samples)
 	drainRuns := len(m.drainRuns)
 	published, outcomes := maps.Clone(m.published), maps.Clone(m.outcomes)
-	if m.depth > 0 {
+	exported, batch, dead := maps.Clone(m.exported), m.batch, len(m.dead)
+	outermost := m.depth == 0
+	if !outermost {
 		m.savepoints++
+	} else if m.beforeTx != nil {
+		if err := m.beforeTx(); err != nil {
+			return err
+		}
 	}
 	m.depth++
 	defer func() { m.depth-- }()
-	if err := fn(m); err != nil {
+	err := fn(m)
+	if err == nil && outermost && m.beforeCommit != nil {
+		err = m.beforeCommit()
+	}
+	if err != nil {
 		m.webhooks, m.notifications, m.audits = m.webhooks[:webhooks], m.notifications[:notifications], m.audits[:audits]
 		m.drainRuns = m.drainRuns[:drainRuns]
 		m.published, m.outcomes = published, outcomes
+		m.exported, m.batch, m.dead = exported, batch, m.dead[:dead]
 		m.samples = m.samples[:samples]
 		return err
+	}
+	if outermost && m.afterCommit != nil {
+		return m.afterCommit()
 	}
 	return nil
 }
@@ -181,15 +205,60 @@ func (m *relayMemory) MarkOutboxEvents(_ context.Context, _ store.SystemScope, o
 	return nil
 }
 
-func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, _ store.SystemScope, limit int) ([]store.OutboxEvent, error) {
+func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, _ store.SystemScope, maxVersion, limit int) ([]store.OutboxEvent, error) {
 	var out []store.OutboxEvent
 	for i := range m.events {
 		event := m.events[i]
-		if m.published[event.ID] && !m.exported[event.ID] && len(out) < limit {
+		if m.published[event.ID] && !m.exported[event.ID] && event.Version <= maxVersion && len(out) < limit {
 			out = append(out, event)
 		}
 	}
 	return out, nil
+}
+
+func (m *relayMemory) ReadExportBatch(context.Context, store.SystemScope) (store.ExportBatch, error) {
+	return m.batch, nil
+}
+
+func (m *relayMemory) OpenExportBatch(_ context.Context, _ store.SystemScope, batch store.ExportBatch) (store.ExportBatch, error) {
+	if m.batch.ID != "" {
+		return store.ExportBatch{}, errors.New("a batch is open")
+	}
+	m.batchesOpened++
+	batch.ID = fmt.Sprintf("batch-%d", m.batchesOpened)
+	batch.OpenedAt = time.Now()
+	m.batch = batch
+	return batch, nil
+}
+
+func (m *relayMemory) SplitExportBatch(_ context.Context, _ store.SystemScope, batchID, table string) error {
+	if m.batch.ID != batchID {
+		return errors.New("the batch is not open")
+	}
+	m.batch.SplitTables = append(slices.Clone(m.batch.SplitTables), table)
+	return nil
+}
+
+func (m *relayMemory) CloseExportBatch(_ context.Context, _ store.SystemScope, batchID string, left []string) error {
+	if m.batch.ID != batchID {
+		return errors.New("the batch is not open")
+	}
+	cursor := m.batch.Cursor
+	m.batch = store.ExportBatch{}
+	if len(left) > 0 {
+		m.batch = store.ExportBatch{Kind: store.ExportBatchTimeline, EventIDs: left, Cursor: cursor}
+	}
+	return nil
+}
+
+func (m *relayMemory) ListExportBatchEvents(_ context.Context, _ store.SystemScope, ids []string) ([]store.OutboxEvent, error) {
+	return lo.Filter(m.events, func(e store.OutboxEvent, _ int) bool {
+		return slices.Contains(ids, e.ID) && !m.exported[e.ID]
+	}), nil
+}
+
+func (m *relayMemory) ListExportBatchRunEvents(_ context.Context, _ store.SystemScope, ids []string) ([]store.OutboxRunEvent, error) {
+	return m.timelinePage(func(e store.OutboxRunEvent) bool { return slices.Contains(ids, e.ID) }), nil
 }
 
 func (m *relayMemory) MarkOutboxExported(_ context.Context, _ store.SystemScope, ids []string) error {
@@ -233,9 +302,9 @@ func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScop
 	return details, nil
 }
 
-func (m *relayMemory) ListOutboxStepErrors(_ context.Context, _ store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepError, error) {
-	m.stepErrorReads = append(m.stepErrorReads, slices.Clone(stepRunIDs))
-	return maps.Clone(m.stepErrors), nil
+func (m *relayMemory) ListOutboxStepRuns(_ context.Context, _ store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepRun, error) {
+	m.stepReads = append(m.stepReads, slices.Clone(stepRunIDs))
+	return maps.Clone(m.steps), nil
 }
 
 func (m *relayMemory) ListOutboxStepStages(_ context.Context, _ store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepStage, error) {
@@ -255,9 +324,11 @@ func (m *relayMemory) ListOutboxEventWaits(_ context.Context, _ store.SystemScop
 	return found, nil
 }
 
-// ListOutboxRunEvents holds no timelines: the paged read is tested on Postgres.
-func (m *relayMemory) ListOutboxRunEvents(context.Context, store.SystemScope, []string, store.OutboxRunEvent, int) ([]store.OutboxRunEvent, error) {
-	return nil, nil
+func (m *relayMemory) ListOutboxRunEvents(_ context.Context, _ store.SystemScope, runIDs []string, after store.OutboxRunEvent, limit int) ([]store.OutboxRunEvent, error) {
+	page := m.timelinePage(func(e store.OutboxRunEvent) bool {
+		return slices.Contains(runIDs, e.RunID) && (after.RunID == "" || compareRunEvents(e, after) > 0)
+	})
+	return page[:min(len(page), limit)], nil
 }
 
 func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error) {
@@ -362,6 +433,17 @@ func (m *relayMemory) AppendAuditEventsUnannounced(_ context.Context, events ...
 		m.audits = append(m.audits, *ev)
 	}
 	return nil
+}
+
+// timelinePage returns the timeline rows that match, in the order of the query.
+func (m *relayMemory) timelinePage(match func(store.OutboxRunEvent) bool) []store.OutboxRunEvent {
+	page := lo.Filter(m.timeline, func(e store.OutboxRunEvent, _ int) bool { return match(e) })
+	slices.SortFunc(page, compareRunEvents)
+	return page
+}
+
+func compareRunEvents(a, b store.OutboxRunEvent) int {
+	return cmp.Or(cmp.Compare(a.RunID, b.RunID), a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 }
 
 // relayRecorder keeps the feed messages apart from the ones for a run's own
@@ -1349,7 +1431,7 @@ type relayAnalytics struct {
 	onInsert func()
 }
 
-func (a *relayAnalytics) Insert(_ context.Context, records []any) error {
+func (a *relayAnalytics) Insert(_ context.Context, _ clickhouse.Batch, records []any) error {
 	if a.onInsert != nil {
 		a.onInsert()
 	}
@@ -1360,15 +1442,13 @@ func (a *relayAnalytics) Insert(_ context.Context, records []any) error {
 	for _, record := range records {
 		row, ok := record.(clickhouse.RunAnalyticsRecord)
 		if !ok || slices.Contains(a.refuse, row.RunID) {
-			return errors.New("refused")
+			return clickhouse.ErrRefused
 		}
 		rows = append(rows, row)
 	}
 	a.rows = append(a.rows, rows...)
 	return nil
 }
-
-func (a *relayAnalytics) Healthy(context.Context) bool { return a.healthy }
 
 //nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayAnalyticsExport(t *testing.T) {

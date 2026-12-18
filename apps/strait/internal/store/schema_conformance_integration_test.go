@@ -71,6 +71,7 @@ var schemaOtherIDs = map[string]string{
 	// Append-only ledgers whose readers resume from the highest id seen.
 	"outbox_batches": "bigint",
 	// Single-row tables.
+	"event_export_batch": "boolean",
 	"event_outbox_relay": "boolean",
 	"schema_version":     "integer",
 	// Ids issued outside Strait or built from other values.

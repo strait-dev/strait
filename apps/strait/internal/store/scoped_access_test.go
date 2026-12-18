@@ -506,9 +506,7 @@ var platformAccess = map[string]int{
 	// One transaction each.
 	"internal/bigvalue/sweep.go Backlog":                                                       1,
 	"internal/bigvalue/sweep.go Sweep":                                                         1,
-	"internal/events/export.go copyTimelinePage":                                               1,
-	"internal/events/export.go markExported":                                                   1,
-	"internal/events/export.go readExportBatch":                                                1,
+	"internal/events/export.go fenced":                                                         1,
 	"internal/events/relay.go checkBacklog":                                                    1,
 	"internal/events/relay.go publishBatch":                                                    1,
 	"internal/store/audit_record_purge.go PurgeRecordBatch":                                    1,

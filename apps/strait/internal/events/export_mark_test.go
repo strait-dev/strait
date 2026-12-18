@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/clickhouse"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -15,12 +16,10 @@ import (
 // rowCounter takes every row and counts them.
 type rowCounter struct{ rows int }
 
-func (c *rowCounter) Insert(_ context.Context, records []any) error {
+func (c *rowCounter) Insert(_ context.Context, _ clickhouse.Batch, records []any) error {
 	c.rows += len(records)
 	return nil
 }
-
-func (*rowCounter) Healthy(context.Context) bool { return true }
 
 // exportSamples is one event of every kind the relay reads, with the rows the
 // analytics export writes for it noted in want.

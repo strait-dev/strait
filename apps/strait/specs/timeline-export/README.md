@@ -17,8 +17,8 @@ and keeps what was marked.
 
 ## Batches that are written down
 
-The code can put a row in ClickHouse twice: after a fault it inserts again. The `Fixed`
-configurations model the design that ends this. The code does not have it yet.
+After a fault the export inserts again, and ClickHouse must not hold a row twice. The `Fixed`
+configurations model how the code does it; the others leave the token out.
 
 1. One batch is open at a time. A transaction that holds the fence writes it down before it is sent:
    its id, its rows (or the bounds that give the same rows again), and the day its rows belong to.
@@ -46,11 +46,15 @@ K later inserts when N is at least K + 1. K is the larger of:
 - **the parts of one refused batch, less one**, since a retry sends the first part again after the last
   one landed: 499 for a batch of 500 events. `TimelineExportBrokenWindowParts.cfg` fails without it.
 
-In the code `insertAnalytics` gives up after `exportTimeout`, 30 seconds, and one relay at a time
-inserts new batches, one after the other. At 3 ms for an insert that is 10,000 inserts, so K is
-10,000 and N at least 10,001. The 3 ms is an assumption: measure the fastest insert and set N from it. **The
+In the code `insert` gives up after `exportTimeout`, 30 seconds, and one relay at a time
+inserts new batches, one after the other. The fastest insert measured took 2 ms, which is 15,000 inserts, and the
+code sets N to 50,000 (`tokenWindows`, `internal/clickhouse/schema.go`). **The
 default of N for a table that is not replicated is 0, which drops no repeat at all.** For a replicated
-table it is 1,000, which is too small, and tokens also expire by age there.
+table the default is too small, and tokens also expire by age there: the code sets 30 days.
+
+A table that a view fills has tokens and a window of its own, and keeps one token for every partition an insert
+touches. The daily tables are partitioned by month, so an insert with runs of many months uses up many. At most
+1,151 tokens a second were measured, which is 34,530 in 30 seconds, and N is 200,000 there.
 
 The deadline has to hold for a process that was stopped and woke up, so check the clock right before the
 insert. A request that ClickHouse already has when the deadline passes can still land. The room left in
@@ -61,38 +65,38 @@ N is what covers it.
 - **The day is the day of the batch.** ClickHouse looks for a token inside one partition. The tables are
   partitioned by `inserted_at`, which is the clock of the insert, so a retry after midnight lands twice
   (`TimelineExportBrokenClockDay.cfg`). The insert has to send `inserted_at` from the batch.
-- **Only a clear refusal splits a batch.** Today `insertAnalytics` sends the rows event by event after any
-  error when the store answers a health check. When the first insert did land and only its answer was
+- **Only a clear refusal splits a batch.** When the first insert did land and only its answer was
   lost, the parts land again under their own tokens (`TimelineExportBrokenSplitOnDoubt.cfg`). An error that
   is not about the content, such as a timeout or a lack of memory, is an outage: the whole batch is sent again.
 - **A refusal is about the content**, so that every relay gets the same answer for the same batch. The model
-  assumes it.
+  assumes it. The code also stores which tables refused the batch, before it sends a part, and sends those
+  tables parts only from then on. So the rows do not land twice when the answer does change.
 
-Checked by hand on ClickHouse 25.8.33: the same token is dropped, also with other rows; a window of 3
-survives 2 later inserts and not 3; the same token in another day partition lands; and without a window a repeat lands.
-The daily tables that views fill were not checked. They have tokens and a window of their own.
+`internal/clickhouse/batch_integration_test.go` checks on a real server what this rests on: the same token is dropped,
+also with other rows, in the table and in the daily tables; a window is used up by partitions; and a batch whose
+view failed is completed when it is sent again.
 
 ## Actions
 
 | Action | Code in `internal/events/export.go` |
 |---|---|
-| `Start` | `readExportBatch` |
-| `InsertSummaries` | `insertAnalytics` of the run rows |
+| `Start` | `writeDown` with `cutEvents` |
+| `InsertSummaries` | `send` of the run rows |
 | `ReadPage` | `store.ListOutboxRunEvents` after the last row of the page before |
-| `InsertPage` | `insertAnalytics` of `timelineRows` |
-| `Mark` | `markExported`: a short page ends every run, a full one the runs ordered before its last row |
+| `InsertPage` | `send` of `timelineRows` |
+| `Mark` | `closeBatch`: a short page ends every run, a full one the runs ordered before its last row |
 | `Fault` | an error from any of these, or the process dying |
 
 With batches that are written down:
 
 | Action | What it stands for |
 |---|---|
-| `Lead` | a relay takes the fence, also while the one before still runs |
-| `WriteDown`, `PickUp` | a new batch is stored, or the open one is read again |
+| `Lead` | `takeFence`: a relay takes the fence, also while the one before still runs |
+| `WriteDown`, `PickUp` | `writeDown`: a new batch is stored, or the open one is read again |
 | `Send` | the insert of the whole batch: accepted, refused, failed, or landed with its answer lost |
-| `SendApart` | after a refusal, the rows of one run with a token of their own |
-| `TooLate` | the deadline of the insert |
-| `MarkBatch` | the marks, the refused runs, the end of the batch and the start of the next, in one transaction |
+| `SendApart` | `sendTable`: after a refusal, the rows of one run with a token of their own |
+| `TooLate` | `insert`: the deadline of the insert |
+| `MarkBatch` | `closeBatch`: the marks, the refused runs, the end of the batch and the start of the next, in one transaction |
 | `Notice` | the fence refuses a replaced relay |
 | `Kill` | the process dies |
 | `Midnight` | the day changes |

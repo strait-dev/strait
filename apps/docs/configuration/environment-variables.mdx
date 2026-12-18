@@ -353,7 +353,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 
 | Variable | Default | Description |
 |---|---|---|
-| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection, never a pooler, for migrations (at start and in `strait migrate`) and for the sessions that listen for wake-ups: the job executors, one listener in every process that hears of new job dependencies, and the event relay, the timer leader and the leader that releases delayed runs, which also hold a session lock. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. Its role needs `UPDATE` on `event_outbox_relay`: the relay raises a fence there when it takes over and locks that row before it marks events published. |
+| `DATABASE_DIRECT_URL` | `DATABASE_URL` | Direct PostgreSQL connection, never a pooler, for migrations (at start and in `strait migrate`) and for the sessions that listen for wake-ups: the job executors, one listener in every process that hears of new job dependencies, and the event relay, the timer leader and the leader that releases delayed runs, which also hold a session lock. Required when `DB_PGBOUNCER_MODE=true`, because a transaction-mode pooler keeps neither. Its role needs `UPDATE` on `event_outbox_relay`: the relay raises a fence there when it takes over and locks that row before it marks events published. With ClickHouse export on, it also needs `SELECT`, `INSERT`, `UPDATE` and `DELETE` on `event_export_batch`. |
 
 ## Retention
 

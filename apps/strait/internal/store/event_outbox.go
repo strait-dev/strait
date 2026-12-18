@@ -248,23 +248,8 @@ func (q *Queries) ListPendingOutboxEvents(ctx context.Context, system SystemScop
 // another still waits for. idx_event_outbox_unexported has the same condition.
 const outboxAwaitsExport = `published_at IS NOT NULL AND exported_at IS NULL`
 
-// ListUnexportedOutboxEvents returns published events that the analytics export
-// has not taken, oldest first.
-func (q *Queries) ListUnexportedOutboxEvents(ctx context.Context, system SystemScope, limit int) ([]OutboxEvent, error) {
-	if err := bindSystemScope(system); err != nil {
-		return nil, fmt.Errorf("list outbox events: %w", err)
-	}
-	query := `
-		SELECT ` + outboxColumns + `
-		FROM event_outbox
-		WHERE ` + outboxAwaitsExport + `
-		ORDER BY seq
-		LIMIT $1`
-	return q.queryOutbox(ctx, query, limit)
-}
-
-func (q *Queries) queryOutbox(ctx context.Context, query string, limit int) ([]OutboxEvent, error) {
-	rows, err := q.db.Query(ctx, query, limit)
+func (q *Queries) queryOutbox(ctx context.Context, query string, args ...any) ([]OutboxEvent, error) {
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list outbox events: %w", err)
 	}
@@ -466,52 +451,54 @@ func (q *Queries) ListOutboxRunDetails(ctx context.Context, system SystemScope, 
 	return details, nil
 }
 
-// OutboxStepError is what a pipeline step run failed with, and the project of
-// its pipeline run.
-type OutboxStepError struct {
+// OutboxStepRun is what the event of a pipeline step run does not carry: the
+// project and environment of its pipeline run, and what the step failed with.
+type OutboxStepRun struct {
 	ProjectID string
-	Error     string
+	// EnvironmentID is empty for a run of the whole project.
+	EnvironmentID string
+	Error         string
 }
 
-// ListOutboxStepErrors returns the error of each pipeline step run that has one.
+// ListOutboxStepRuns returns what is stored about each pipeline step run.
 // A step run that is gone, or an id that is not a uuid, has no entry.
-func (q *Queries) ListOutboxStepErrors(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]OutboxStepError, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxStepErrors")
+func (q *Queries) ListOutboxStepRuns(ctx context.Context, system SystemScope, stepRunIDs []string) (map[string]OutboxStepRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListOutboxStepRuns")
 	defer span.End()
 
 	if err := bindSystemScope(system); err != nil {
-		return nil, fmt.Errorf("list outbox step errors: %w", err)
+		return nil, fmt.Errorf("list outbox step runs: %w", err)
 	}
 	stepRunIDs = outboxRunIDs(stepRunIDs)
-	stepErrors := make(map[string]OutboxStepError, len(stepRunIDs))
+	steps := make(map[string]OutboxStepRun, len(stepRunIDs))
 	if len(stepRunIDs) == 0 {
-		return stepErrors, nil
+		return steps, nil
 	}
 	const query = `
-		SELECT s.id::text, w.project_id::text, s.error
+		SELECT s.id::text, w.project_id::text, COALESCE(w.environment_id::text, ''), COALESCE(s.error, '')
 		FROM pipeline_step_runs s
 		JOIN runs w ON w.id = s.pipeline_run_id AND w.kind = 'pipeline'
-		WHERE s.id = ANY($1::uuid[]) AND s.error <> ''`
+		WHERE s.id = ANY($1::uuid[])`
 	rows, err := q.db.Query(ctx, query, stepRunIDs)
 	if err != nil {
-		return nil, fmt.Errorf("list outbox step errors: %w", err)
+		return nil, fmt.Errorf("list outbox step runs: %w", err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var (
 			id string
-			e  OutboxStepError
+			e  OutboxStepRun
 		)
-		if err := rows.Scan(&id, &e.ProjectID, &e.Error); err != nil {
-			return nil, fmt.Errorf("scan outbox step error: %w", err)
+		if err := rows.Scan(&id, &e.ProjectID, &e.EnvironmentID, &e.Error); err != nil {
+			return nil, fmt.Errorf("scan outbox step run: %w", err)
 		}
-		stepErrors[id] = e
+		steps[id] = e
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list outbox step errors: %w", err)
+		return nil, fmt.Errorf("list outbox step runs: %w", err)
 	}
-	return stepErrors, nil
+	return steps, nil
 }
 
 // OutboxRunEvent is one timeline row as the analytics export takes it. The row's
@@ -544,8 +531,7 @@ func (q *Queries) ListOutboxRunEvents(ctx context.Context, system SystemScope, r
 		after.RunID, after.ID = uuid.Nil.String(), uuid.Nil.String()
 	}
 	const query = `
-		SELECT id::text, run_id::text, type, COALESCE(level, ''),
-		       CASE WHEN lower(btrim(level)) = 'error' THEN COALESCE(message, '') ELSE '' END, created_at
+		SELECT ` + outboxRunEventColumns + `
 		FROM run_events
 		WHERE run_id = ANY($1::uuid[]) AND (run_id, created_at, id) > ($2::uuid, $3::timestamptz, $4::uuid)
 		ORDER BY run_id, created_at, id
