@@ -374,7 +374,7 @@ hours behind. See [Analytics Export Lag](/operations/analytics-export-lag).
 | `RUN_RETENTION_SHORT` | `30d` | Longest job `dedup_window_secs` and rate limit window, and the age at which consumed enqueue outbox rows move to history. |
 | `RUN_RETENTION_LONG` | `90d` | Age at which enqueue outbox history and quarantined rows are deleted. |
 | `PIPELINE_RETENTION` | `30d` | How long the finished pipeline runs of a project are kept while the project has changed no setting. After that its `retention_runs_days` counts for them too. `0` uses `retention_runs_days` from the start. |
-| `EVENT_TRIGGER_RETENTION` | - | Duration for event trigger retention. Empty or `0` keeps them `30` days. |
+| `EVENT_TRIGGER_RETENTION` | - | How long an event wait that ended is kept. Empty or `0` keeps it `30` days. It is kept longer while the analytics export is more than 6 hours behind. |
 | `EVENT_TRIGGER_RETENTION_DAYS` | - | Legacy day-based event trigger retention setting. `0` is the same as not set. |
 | `INDEX_MAINTENANCE_INTERVAL` | `24h` | Interval for scheduler index maintenance. |
 | `REAPER_DELETE_BATCH_SIZE` | `5000` | Max rows removed per retention reaper batch. |

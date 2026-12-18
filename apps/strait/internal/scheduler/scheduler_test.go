@@ -184,6 +184,10 @@ func (m *mockSchedulerStore) ListReceivedEventTriggersWithStaleSteps(ctx context
 	return m.reaper.ListReceivedEventTriggersWithStaleSteps(ctx)
 }
 
+func (m *mockSchedulerStore) AnalyticsExportLagging(ctx context.Context, system store.SystemScope, before time.Time) (bool, error) {
+	return m.reaper.AnalyticsExportLagging(ctx, system, before)
+}
+
 func (m *mockSchedulerStore) DeleteEventTriggersFinishedBefore(ctx context.Context, before time.Time, limit int) (int64, error) {
 	return m.reaper.DeleteEventTriggersFinishedBefore(ctx, before, limit)
 }

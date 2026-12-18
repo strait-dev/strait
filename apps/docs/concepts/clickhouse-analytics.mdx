@@ -32,7 +32,7 @@ Finished job runs are copied by the event relay, which runs in `engine` and `all
 
 A process that starts while ClickHouse is down creates the tables and exports as soon as ClickHouse answers, without a restart. It tries again after 2 seconds, and waits longer after each failure, up to 60 seconds. Its own analytics reads use PostgreSQL until it is restarted.
 
-Runs and inbound events are kept in PostgreSQL while the export still needs them. When the export is more than 6 hours behind, the retention of runs and inbound events stops until it catches up. See [Analytics Export Lag](/operations/analytics-export-lag) for the alerts and what to do.
+Runs, inbound events and event waits are kept in PostgreSQL while the export still needs them. When the export is more than 6 hours behind, their retention stops until it catches up. See [Analytics Export Lag](/operations/analytics-export-lag) for the alerts and what to do.
 
 ## Reported Data
 

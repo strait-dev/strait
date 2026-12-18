@@ -92,6 +92,10 @@ func (baseReaperStore) ListReceivedEventTriggersWithStaleSteps(_ context.Context
 	return nil, nil
 }
 
+func (baseReaperStore) AnalyticsExportLagging(_ context.Context, _ store.SystemScope, _ time.Time) (bool, error) {
+	return false, nil
+}
+
 func (baseReaperStore) DeleteEventTriggersFinishedBefore(_ context.Context, _ time.Time, _ int) (int64, error) {
 	return 0, nil
 }

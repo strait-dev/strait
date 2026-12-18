@@ -47,18 +47,17 @@ Runs that reach terminal states (`completed`, `failed`, `timed_out`, `dead_lette
 
 ## Setting Up Slack Notifications
 
-Create a channel, specify its type and config, and list the events it should receive:
+Create a channel with its type and config. It receives every notification of the project:
 
 ```bash
 curl -X POST https://your-strait-instance/v1/notification-channels \
   -H "Authorization: Bearer $API_KEY" \
   -d '{
     "name": "ops-approvals",
-    "type": "slack",
+    "channel_type": "slack",
     "config": {
       "webhook_url": "https://hooks.slack.com/services/T00/B00/xxxx"
-    },
-    "events": ["approval.requested", "approval.reminder"]
+    }
   }'
 ```
 
@@ -69,10 +68,10 @@ Update, retrieve, or delete channels with the standard REST verbs:
 curl https://your-strait-instance/v1/notification-channels \
   -H "Authorization: Bearer $API_KEY"
 
-# Update a channel
+# Switch a channel off
 curl -X PATCH https://your-strait-instance/v1/notification-channels/{channelID} \
   -H "Authorization: Bearer $API_KEY" \
-  -d '{ "events": ["approval.requested", "approval.expired"] }'
+  -d '{ "enabled": false }'
 
 # Delete a channel
 curl -X DELETE https://your-strait-instance/v1/notification-channels/{channelID} \
@@ -88,12 +87,11 @@ curl -X POST https://your-strait-instance/v1/notification-channels \
   -H "Authorization: Bearer $API_KEY" \
   -d '{
     "name": "cost-alerts",
-    "type": "webhook",
+    "channel_type": "webhook",
     "config": {
       "url": "https://your-api.example.com/strait-events",
       "secret": "whsec_your_signing_secret"
-    },
-    "events": ["budget.threshold_reached", "spending.limit_reached"]
+    }
   }'
 ```
 

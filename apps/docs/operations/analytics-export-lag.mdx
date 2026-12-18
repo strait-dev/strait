@@ -9,9 +9,7 @@ Use this runbook when `StraitAnalyticsExportBehind` or `StraitRetentionWaitsForE
 Finished work is copied to [ClickHouse](/concepts/clickhouse-analytics) from an outbox in PostgreSQL. Strait keeps what the export still has to read:
 
 - An event of the outbox stays until it is exported.
-- When the oldest waiting event is more than 6 hours old, the retention of runs, pipeline runs and inbound events stops until the export catches up.
-
-Event waits that ended are the exception: they are deleted after `EVENT_TRIGGER_RETENTION`, 30 days by default, also when the export is behind.
+- When the oldest waiting event is more than 6 hours old, the retention of runs, pipeline runs, inbound events and event waits that ended stops until the export catches up.
 
 No run is affected, but PostgreSQL grows for as long as the export is behind.
 
