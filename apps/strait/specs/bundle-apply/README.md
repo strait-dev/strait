@@ -25,7 +25,7 @@ and the rules below say what changes in them.
 1. **One lock for each project.** It is an advisory lock that lasts until the transaction ends. An apply, a promote and a
    rollback take it alone. The single routes share it, so they wait for an apply and not for each other.
 2. **It is the first lock of the transaction**, before a row and before the locks of the limits, the environment tree, the
-   pipeline graph and the deployment rows. The promote locks the active deployment first today, and the single routes lock rows first.
+   pipeline graph and the deployment rows.
 3. **The diff is computed again in a statement after the one that takes the lock.** A statement that waits for the lock reads
    the project as it was before the wait.
 4. **The checksum covers what stands now**: for each change the resource, the old value and the new one. A diff entry has only
@@ -48,7 +48,7 @@ and the rules below say what changes in them.
 | `Write`, `Commit`, `Fails` | the writes of an apply in the order of `DependencyOrder`, its commit, and a check, a limit, an outage or a kill that ends it: not built. The promote part of `Commit` is `promoteDeploymentVersion`, `internal/store/deployment_versions.go`, for `PromoteDeploymentVersionScoped` and `RollbackDeploymentVersionScoped` |
 | `SayLater` | the event after the commit; only in a Broken configuration |
 | `Ask` | `handleCreateJob`, `handleUpdateJob`, `handleDeleteJob`, `handleCreatePipeline`, `handleUpdatePipeline`, `handleDeletePipeline` and the routes of environments and webhook subscriptions: they read the row and change a copy before any transaction |
-| `LockSingle` | the shared lock of a single route: not built |
+| `LockSingle` | `shareProjectConfig` in `internal/store/project_config_lock.go`, which every write of the configuration calls first, and `shareProjectConfig` in `internal/api/project_config.go` for a route that takes the lock of a limit before it writes and for webhook subscriptions |
 | `WriteSingle`, `CommitSingle` | `CreateJob`, `UpdateJob`, `DeleteJob`, `CreatePipeline`, `PublishPipeline`, `DeletePipeline`. The locks of the rows are `pipelineStepJobs` for the jobs of a pipeline, and `FOR UPDATE` on the row. The checks are the unique slug, the version of a job, and `checkJobUnused` |
 | `RowsEarly` | a route that locks its row first; only in a Broken configuration |
 

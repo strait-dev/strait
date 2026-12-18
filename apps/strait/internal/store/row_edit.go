@@ -27,7 +27,8 @@ const (
 
 // LockForEdit locks one row of the project until the transaction ends, so what the caller reads next is
 // what it writes over. An edit of a pipeline or an environment may take a lock of the whole project, always
-// before the row, so that lock is taken first here as well. A row that is not there locks nothing.
+// before the row, so that lock is taken first here as well, and the shared lock of the project's configuration
+// before both (specs/bundle-apply). A row that is not there locks nothing.
 func (q *Queries) LockForEdit(ctx context.Context, scope ProjectScope, row EditedRow, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockForEdit")
 	defer span.End()
@@ -35,6 +36,12 @@ func (q *Queries) LockForEdit(ctx context.Context, scope ProjectScope, row Edite
 	q, projectID, _, err := q.forWrite(ctx, scope)
 	if err != nil {
 		return fmt.Errorf("lock %s for edit: %w", row, err)
+	}
+	// An edit of a channel shares nothing with the apply of a bundle, which holds none.
+	if row != EditedNotificationChannel {
+		if err := q.shareProjectConfig(ctx, projectID); err != nil {
+			return fmt.Errorf("lock %s for edit: %w", row, err)
+		}
 	}
 	var query string
 	switch row {

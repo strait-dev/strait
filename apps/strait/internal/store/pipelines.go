@@ -71,32 +71,34 @@ func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline, steps 
 		version AS (` + insertPipelineVersion("created w", "$22::jsonb") + `)
 		SELECT created_at, updated_at, version FROM created`
 
-	err = q.db.QueryRow(
-		ctx,
-		query,
-		w.ID,
-		w.ProjectID,
-		w.Name,
-		w.Slug,
-		dbscan.NilIfEmptyString(w.Description),
-		w.Enabled,
-		w.TimeoutSecs,
-		w.MaxConcurrentRuns,
-		w.MaxParallelSteps,
-		dbscan.NilIfEmptyString(w.Cron),
-		dbscan.NilIfEmptyString(w.CronTimezone),
-		string(w.CronOverlapPolicy),
-		tagsJSON,
-		w.VersionID,
-		string(w.VersionPolicy),
-		w.BackwardsCompatible,
-		dbscan.NilIfEmptyString(w.CreatedBy),
-		dbscan.NilIfEmptyString(w.UpdatedBy),
-		callerEnvironment(ctx),
-		w.UndoOnFailure,
-		jobsOfPipelineSteps(steps),
-		definition,
-	).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
+	err = q.changeConfig(ctx, w.ProjectID, func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(
+			ctx,
+			query,
+			w.ID,
+			w.ProjectID,
+			w.Name,
+			w.Slug,
+			dbscan.NilIfEmptyString(w.Description),
+			w.Enabled,
+			w.TimeoutSecs,
+			w.MaxConcurrentRuns,
+			w.MaxParallelSteps,
+			dbscan.NilIfEmptyString(w.Cron),
+			dbscan.NilIfEmptyString(w.CronTimezone),
+			string(w.CronOverlapPolicy),
+			tagsJSON,
+			w.VersionID,
+			string(w.VersionPolicy),
+			w.BackwardsCompatible,
+			dbscan.NilIfEmptyString(w.CreatedBy),
+			dbscan.NilIfEmptyString(w.UpdatedBy),
+			callerEnvironment(ctx),
+			w.UndoOnFailure,
+			jobsOfPipelineSteps(steps),
+			definition,
+		).Scan(&w.CreatedAt, &w.UpdatedAt, &w.Version)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("create pipeline: %w", ErrPipelineStepJobNotFound)
 	}
@@ -247,8 +249,10 @@ func (q *Queries) publishPipeline(ctx context.Context, w *domain.Pipeline, steps
 	if err := preparePipelineSteps(w.ID, steps); err != nil {
 		return fmt.Errorf("update pipeline: %w", err)
 	}
-	return q.withTxInheritKeys(ctx, func(tx *Queries) error {
-		return tx.publishPipelineLocked(ctx, w, steps)
+	return q.changeConfig(ctx, w.ProjectID, func(ctx context.Context, q *Queries) error {
+		return q.withTxInheritKeys(ctx, func(tx *Queries) error {
+			return tx.publishPipelineLocked(ctx, w, steps)
+		})
 	})
 }
 
@@ -375,6 +379,9 @@ func (q *Queries) DeletePipeline(ctx context.Context, id string) error {
 var ErrPipelineHasActiveRuns = errors.New("pipeline has active runs")
 
 func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
+	if err := q.sharePipelineConfig(ctx, id); err != nil {
+		return fmt.Errorf("delete pipeline: %w", err)
+	}
 	var exists bool
 	if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pipelines WHERE id = $1 FOR UPDATE)`, id).Scan(&exists); err != nil {
 		return fmt.Errorf("delete pipeline lock: %w", err)

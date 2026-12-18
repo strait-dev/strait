@@ -106,7 +106,10 @@ func (s *Server) newWebhookSubscription(ctx context.Context, req CreateWebhookSu
 }
 
 func (s *Server) createWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {
-	if err := s.webhookSubscriptionStore().CreateWebhookSubscription(ctx, sub); err != nil {
+	err := s.changeProjectConfig(ctx, sub.ProjectID, func(ctx context.Context) error {
+		return s.webhookSubscriptionStore().CreateWebhookSubscription(ctx, sub)
+	})
+	if err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
 			return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
 		}
@@ -155,7 +158,9 @@ func (s *Server) handleDeleteWebhookSubscription(ctx context.Context, input *Del
 	if err != nil {
 		return nil, err
 	}
-	err = s.webhookSubscriptionStore().DeleteWebhookSubscription(ctx, scope, input.ID)
+	err = s.changeProjectConfig(ctx, sub.ProjectID, func(ctx context.Context) error {
+		return s.webhookSubscriptionStore().DeleteWebhookSubscription(ctx, scope, input.ID)
+	})
 	if err != nil {
 		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
 			return nil, huma.Error404NotFound("webhook subscription not found")

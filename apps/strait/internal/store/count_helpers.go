@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
@@ -76,7 +77,10 @@ func (q *Queries) DeactivateExcessEnvironments(ctx context.Context, orgID string
 
 	// ORDER BY created_at DESC keeps the newest environments (first N rows after OFFSET
 	// are skipped). The subquery returns oldest environments beyond the limit.
-	result, err := q.db.Exec(ctx, `
+	var result pgconn.CommandTag
+	err := q.lowerOrganization(ctx, orgID, func(ctx context.Context, q *Queries) error {
+		var err error
+		result, err = q.db.Exec(ctx, `
 		DELETE FROM environments
 		WHERE id IN (
 			SELECT e.id FROM environments e
@@ -86,6 +90,8 @@ func (q *Queries) DeactivateExcessEnvironments(ctx context.Context, orgID string
 			OFFSET $2
 		)
 	`, orgID, maxEnvironments)
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("deactivate excess environments: %w", err)
 	}
@@ -100,6 +106,16 @@ func (q *Queries) DeactivateExcessCronJobs(ctx context.Context, orgID string, ma
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeactivateExcessCronJobs")
 	defer span.End()
 
+	var ids []string
+	err := q.lowerOrganization(ctx, orgID, func(ctx context.Context, q *Queries) error {
+		var err error
+		ids, err = q.clearExcessSchedules(ctx, orgID, maxSchedules)
+		return err
+	})
+	return ids, err
+}
+
+func (q *Queries) clearExcessSchedules(ctx context.Context, orgID string, maxSchedules int) ([]string, error) {
 	rows, err := q.db.Query(ctx, `
 		WITH active_projects AS (
 			SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL
@@ -159,7 +175,10 @@ func (q *Queries) DeactivateExcessWebhookSubscriptions(ctx context.Context, orgI
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeactivateExcessWebhookSubscriptions")
 	defer span.End()
 
-	result, err := q.db.Exec(ctx, `
+	var result pgconn.CommandTag
+	err := q.lowerOrganization(ctx, orgID, func(ctx context.Context, q *Queries) error {
+		var err error
+		result, err = q.db.Exec(ctx, `
 		UPDATE webhook_subscriptions SET active = false
 		WHERE id IN (
 			SELECT ws.id FROM webhook_subscriptions ws
@@ -169,6 +188,8 @@ func (q *Queries) DeactivateExcessWebhookSubscriptions(ctx context.Context, orgI
 			OFFSET $2
 		)
 	`, orgID, maxEndpoints)
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("deactivate excess webhook subscriptions: %w", err)
 	}

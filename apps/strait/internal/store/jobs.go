@@ -18,12 +18,18 @@ import (
 
 const defaultJobQueueName = "default"
 
-//nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreateJob(ctx context.Context, job *domain.Job) error {
 	q = q.forRecord(ctx, job.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateJob")
 	defer span.End()
 
+	return q.changeConfig(ctx, job.ProjectID, func(ctx context.Context, q *Queries) error {
+		return q.insertJob(ctx, job)
+	})
+}
+
+//nolint:maintidx // One insert with a parameter per column.
+func (q *Queries) insertJob(ctx context.Context, job *domain.Job) error {
 	if job.ID == "" {
 		job.ID = domain.NewIDString()
 	}
@@ -188,6 +194,9 @@ func (q *Queries) CreateJobWithCronScheduleLimit(ctx context.Context, job *domai
 }
 
 func (q *Queries) createJobWithCronScheduleLimitLocked(ctx context.Context, job *domain.Job, orgID string, maxSchedules int) error {
+	if err := q.shareProjectConfig(ctx, job.ProjectID); err != nil {
+		return err
+	}
 	if err := q.EnforceCronScheduleLimit(ctx, orgID, maxSchedules); err != nil {
 		return err
 	}
@@ -323,8 +332,6 @@ func (q *Queries) ListJobs(ctx context.Context, scope TenantScope, limit int, cu
 // edit raises its version and any other change its updated_at. A scope bound to
 // an environment cannot move the job out of it. It returns
 // ErrJobVersionConflict when the job of the scope was changed meanwhile.
-//
-//nolint:maintidx // One versioned update with a parameter per column.
 func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.Job) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateJob")
 	defer span.End()
@@ -338,6 +345,13 @@ func (q *Queries) UpdateJob(ctx context.Context, scope TenantScope, job *domain.
 			fmt.Errorf("update job environment_id: %w", ErrScopeMismatch))
 	}
 
+	return q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		return q.writeJobVersion(ctx, projectID, environmentID, job)
+	})
+}
+
+//nolint:maintidx // One versioned update with a parameter per column.
+func (q *Queries) writeJobVersion(ctx context.Context, projectID, environmentID string, job *domain.Job) error {
 	newVersionID := domain.NewIDString()
 	if job.Queue == "" {
 		job.Queue = defaultJobQueueName
@@ -531,6 +545,9 @@ func (q *Queries) UpdateJobWithCronScheduleLimit(ctx context.Context, scope Tena
 }
 
 func (q *Queries) updateJobWithCronScheduleLimitLocked(ctx context.Context, scope TenantScope, job *domain.Job, orgID string, maxSchedules int) error {
+	if err := q.shareProjectConfig(ctx, scope.ProjectID()); err != nil {
+		return err
+	}
 	if err := q.EnforceCronScheduleLimit(ctx, orgID, maxSchedules); err != nil {
 		return err
 	}
@@ -559,15 +576,11 @@ func (q *Queries) DeleteJob(ctx context.Context, scope TenantScope, id string) e
 		return fmt.Errorf("delete job: %w", err)
 	}
 
-	// If the underlying connection supports transactions, wrap the whole
-	// delete in one so a crash mid-way doesn't leave orphaned data.
-	if _, ok := q.db.(TxBeginner); ok {
-		return q.withTx(ctx, func(tx *Queries) error {
-			return tx.deleteJobTx(ctx, projectID, environmentID, id)
+	return q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		return q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+			return q.deleteJobTx(ctx, projectID, environmentID, id)
 		})
-	}
-	// Already inside a transaction: execute directly.
-	return q.deleteJobTx(ctx, projectID, environmentID, id)
+	})
 }
 
 // deleteJobTx deletes a job inside the caller's transaction. The locking read
@@ -671,7 +684,10 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, scope TenantScope,
 	// A plain UPDATE locks rows in the order its scan returns them, which differs between
 	// batches and made overlapping ones deadlock. Every batch locks in id order first, with
 	// the lock the UPDATE itself takes, so runs can still be created for these jobs.
-	tag, err := q.db.Exec(ctx, `
+	var tag pgconn.CommandTag
+	err = q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		var err error
+		tag, err = q.db.Exec(ctx, `
 		WITH locked AS MATERIALIZED (
 			SELECT id FROM jobs
 			WHERE id = ANY($2) AND project_id = $3
@@ -683,6 +699,8 @@ func (q *Queries) BatchUpdateJobsEnabled(ctx context.Context, scope TenantScope,
 		UPDATE jobs SET enabled = $1, updated_at = NOW()
 		FROM locked
 		WHERE jobs.id = locked.id`, enabled, ids, projectID, environmentID)
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("batch update jobs enabled: %w", err)
 	}
@@ -1335,7 +1353,12 @@ func (q *Queries) UpdateJobEndpoint(ctx context.Context, scope TenantScope, jobI
 		fallback = &fallbackURL
 	}
 
-	tag, err := q.db.Exec(ctx, query, jobID, projectID, endpointURL, fallback, signingSecret, environmentID)
+	var tag pgconn.CommandTag
+	err = q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		var err error
+		tag, err = q.db.Exec(ctx, query, jobID, projectID, endpointURL, fallback, signingSecret, environmentID)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("update job endpoint: %w", err)
 	}

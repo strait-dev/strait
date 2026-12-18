@@ -813,3 +813,8 @@ func (mock *APIStoreMock) ClaimEventSignature(ctx context.Context, scope store.P
 func (mock *APIStoreMock) LockForEdit(context.Context, store.ProjectScope, store.EditedRow, string) error {
 	return nil
 }
+
+// LockProjectConfig and ShareProjectConfig always succeed: a mock has no transaction to hold a lock.
+func (mock *APIStoreMock) LockProjectConfig(context.Context, store.ProjectScope) error { return nil }
+
+func (mock *APIStoreMock) ShareProjectConfig(context.Context, store.ProjectScope) error { return nil }

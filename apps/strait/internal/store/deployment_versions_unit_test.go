@@ -316,7 +316,14 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 				return &mockRow{}
 			}
 		}
+		locked := false
 		tx.execFn = func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+			if sql == lockProjectConfigSQL {
+				require.Equal(t, []any{unitScopeProjectID}, args)
+				locked = true
+				return pgconn.NewCommandTag("SELECT 1"), nil
+			}
+			require.True(t, locked, "the lock on the project configuration comes first")
 			require.Contains(t, sql, "promoted_at = NULL")
 			require.Equal(t, []any{unitScopeProjectID, "production", "operator-1"}, args)
 			return pgconn.NewCommandTag("UPDATE 1"), nil
@@ -415,7 +422,10 @@ func TestPromoteAndRollbackDeploymentVersionUnit(t *testing.T) {
 					tx.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 						return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 					}
-					tx.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+					tx.execFn = func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+						if sql == lockProjectConfigSQL {
+							return pgconn.NewCommandTag("SELECT 1"), nil
+						}
 						return pgconn.CommandTag{}, errors.New("clear failed")
 					}
 				},

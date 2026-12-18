@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/crypto"
@@ -125,12 +126,15 @@ func (q *Queries) CreateJobSecret(ctx context.Context, scope TenantScope, secret
 		secret.ID = domain.NewIDString()
 	}
 
-	err = q.db.QueryRow(ctx, `
+	// A secret of an environment is one of its variables, and a bundle names those.
+	err = q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(ctx, `
 		INSERT INTO secrets (id, project_id, environment_id, scope_kind, scope_id, name, value_sealed, key_version)
 		VALUES ($1, $2, NULLIF($3, '')::uuid, $4, NULLIF($5, '')::uuid, $6, $7, $8)
 		RETURNING created_at, updated_at`,
-		secret.ID, projectID, target, kind, secret.JobID, secret.SecretKey, envelope, keyVersion,
-	).Scan(&secret.CreatedAt, &secret.UpdatedAt)
+			secret.ID, projectID, target, kind, secret.JobID, secret.SecretKey, envelope, keyVersion,
+		).Scan(&secret.CreatedAt, &secret.UpdatedAt)
+	})
 	if err != nil {
 		if violatesUnique(err, secretNameUniqueIndex) {
 			return refusedAs(ErrJobSecretExists, err)
@@ -279,10 +283,15 @@ func (q *Queries) DeleteJobSecret(ctx context.Context, scope TenantScope, id str
 	if err != nil {
 		return fmt.Errorf("delete secret: %w", err)
 	}
-	tag, err := q.db.Exec(ctx,
-		`DELETE FROM secrets WHERE id = $3 AND `+secretInScope(),
-		projectID, environmentID, id,
-	)
+	var tag pgconn.CommandTag
+	err = q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		var err error
+		tag, err = q.db.Exec(ctx,
+			`DELETE FROM secrets WHERE id = $3 AND `+secretInScope(),
+			projectID, environmentID, id,
+		)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("delete secret: %w", err)
 	}

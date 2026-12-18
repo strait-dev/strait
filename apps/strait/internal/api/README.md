@@ -170,8 +170,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   both stand. A notification channel is locked before it is read. Emit audit events after `editRow`, not in it.
 - A bulk route keeps what each item locks until the request commits, so it locks in one order, and
   takes a lock that several items need before the first of them:
-  - batch job create: the jobs, cron schedule and `max_jobs` limit locks by project, then the inserts
-    by project and slug (`specs/batch-create`);
+  - batch job create: the shared lock on the configuration of each project, the jobs, cron schedule and
+    `max_jobs` limit locks by project, then the inserts by project and slug (`specs/batch-create`);
   - bulk dead letter replay: every run row by id, then the replays (`specs/bulk-item-locks`);
   - bulk member assign: the member limit lock, then the items (`specs/bulk-item-locks`);
   - bulk pipeline replay: the run limit locks of its pipelines and their sub-pipelines, a pipeline

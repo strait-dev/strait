@@ -108,6 +108,7 @@ type APIStore interface {
 	OrgMemberStore
 	WorkerStore
 	DeploymentStore
+	ProjectConfigStore
 
 	// Analytics and stats.
 	CostRollupStore

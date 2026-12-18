@@ -21,7 +21,7 @@ import (
 var (
 	writeSQL = regexp.MustCompile(`(?i)\b(INSERT\s+INTO|UPDATE\s+[a-z_]+(\s+(AS\s+)?[a-z]+)?\s+SET|DELETE\s+FROM|FOR\s+(NO\s+KEY\s+)?UPDATE)\b`)
 	// readName is how a method that only reads is named.
-	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Pipelines|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkSecretJob|checkJobUnused|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate|EnvironmentUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues|EndpointSecrets)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronPipelineRunExists|[cC]heckPipelineLoop|CheckPipelineStart|acquireWebhookProjectLimitLock)`)
+	readName = regexp.MustCompile(`^([Gg]et|[Ll]ist|Lookup|Read|[Cc]ount|[Ss]um|Is|Has|Open|UsageCommitted|runsInScope|requireRunsInScope|requireRunHeld|refusedRunTokenWrite|EnsureRunActiveForAttempt|environmentChain|RunJobID|TriggerKeyRunID|ApprovedCostBudgets|CostBudgetsForJob|CostBudgetsForRun|Stream(Jobs|Pipelines|Runs|AuditEvents)|[Vv]erify(AuditChain|RecordChain)|DLQDepth|has(ProjectAdmin)|UserHasProjectAccess|requireOrgMember|requireWritableProject|requireCurrentProjectContext|checkSecretJob|checkJobUnused|ensureParentRoleInProject|refused(DeliveryRetry|JobUpdate|EnvironmentUpdate)|secretEnvironmentID|signingKeyForHead|openAuditSigningKey|open(Value|EnvironmentValues|EndpointSecrets)|seal(Value|Variables)|hiddenValueHasher|chainVariables|prepareRecordEntry|CronFireKept|CronPipelineRunExists|[cC]heckPipelineLoop|CheckPipelineStart|acquireWebhookProjectLimitLock|(lock|share)ProjectConfig|(held|remember)ConfigLock)`)
 	// bindsItself sets its scope in a transaction of its own: both purges remove
 	// the rows of a project that no longer reads as live.
 	bindsItself = []string{"forWrite", "PurgeProjectBatch", "PurgeRecordBatch"}
@@ -64,6 +64,7 @@ var (
 		"lockWorkflowCall", "moveWorkflowCall", "endWorkflowCallInTx", "settleWorkflowCall",
 		"openWorkflowWaits", "lockWorkflowWaitRun", "holdWorkflowEventKeys",
 		"lockWorkflowControl", "pauseWorkflowRunNow", "workflowRunNotCanceled",
+		"changeConfig", "insertJob", "writeJobVersion", "deleteEnvironmentRow",
 	}
 )
 

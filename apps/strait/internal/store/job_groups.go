@@ -34,15 +34,17 @@ func (q *Queries) CreateJobGroup(ctx context.Context, scope ProjectScope, group 
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING created_at, updated_at`
 
-	err = q.db.QueryRow(
-		ctx,
-		query,
-		group.ID,
-		group.ProjectID,
-		group.Name,
-		group.Slug,
-		dbscan.NilIfEmptyString(group.Description),
-	).Scan(&group.CreatedAt, &group.UpdatedAt)
+	err = q.changeConfig(ctx, group.ProjectID, func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(
+			ctx,
+			query,
+			group.ID,
+			group.ProjectID,
+			group.Name,
+			group.Slug,
+			dbscan.NilIfEmptyString(group.Description),
+		).Scan(&group.CreatedAt, &group.UpdatedAt)
+	})
 	if err != nil {
 		return fmt.Errorf("create job group: %w", err)
 	}
@@ -139,16 +141,18 @@ func (q *Queries) UpdateJobGroup(ctx context.Context, scope ProjectScope, group 
 		WHERE id = $4 AND project_id = $5 AND ` + liveProject("$5") + ` AND updated_at = $6
 		RETURNING updated_at`
 
-	err = q.db.QueryRow(
-		ctx,
-		query,
-		group.Name,
-		group.Slug,
-		dbscan.NilIfEmptyString(group.Description),
-		group.ID,
-		projectID,
-		group.UpdatedAt,
-	).Scan(&group.UpdatedAt)
+	err = q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		return q.db.QueryRow(
+			ctx,
+			query,
+			group.Name,
+			group.Slug,
+			dbscan.NilIfEmptyString(group.Description),
+			group.ID,
+			projectID,
+			group.UpdatedAt,
+		).Scan(&group.UpdatedAt)
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The group is gone, or it was changed meanwhile.
@@ -180,15 +184,16 @@ func (q *Queries) DeleteJobGroup(ctx context.Context, scope ProjectScope, id str
 		UPDATE jobs SET group_id = NULL, updated_at = NOW() WHERE group_id IN (SELECT id FROM target)
 	)
 	DELETE FROM job_groups WHERE id IN (SELECT id FROM target)`
-	tag, err := q.db.Exec(ctx, query, id, projectID)
-	if err != nil {
-		return fmt.Errorf("delete job group: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrJobGroupNotFound
-	}
-
-	return nil
+	return q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		tag, err := q.db.Exec(ctx, query, id, projectID)
+		if err != nil {
+			return fmt.Errorf("delete job group: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrJobGroupNotFound
+		}
+		return nil
+	})
 }
 
 // ListJobsByGroup returns the scope's jobs in one of the scope's groups. A

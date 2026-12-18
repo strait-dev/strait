@@ -286,7 +286,11 @@ func (q *Queries) promoteDeploymentVersion(ctx context.Context, scope TenantScop
 	}
 
 	var promoted *domain.DeploymentVersion
-	err = q.withTx(ctx, func(txQ *Queries) error {
+	err = q.atomically(ctx, func(ctx context.Context, txQ *Queries) error {
+		// Before any deployment row, and alone: a promote replaces what the project runs.
+		if err := txQ.lockProjectConfig(ctx, projectID); err != nil {
+			return err
+		}
 		var previousPromotedID *string
 		previousArgs := sqlArgs{projectID, environment}
 		row := txQ.db.QueryRow(

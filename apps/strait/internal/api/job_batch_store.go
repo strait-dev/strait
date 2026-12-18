@@ -46,6 +46,13 @@ func (s *Server) lockBatchLimits(ctx context.Context, batch jobBatch) error {
 		projects = append(projects, projectID)
 	}
 	slices.Sort(projects)
+	// Every configuration lock before the first limit lock, or the batch could hold a limit that the apply of
+	// a bundle to one of its later projects waits for.
+	for _, projectID := range projects {
+		if err := s.shareProjectConfig(ctx, projectID); err != nil {
+			return err
+		}
+	}
 	for _, projectID := range projects {
 		if err := s.lockCreate(ctx, projectID, usage.LimitJobs); err != nil {
 			return err
