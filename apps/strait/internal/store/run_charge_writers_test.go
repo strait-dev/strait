@@ -38,8 +38,7 @@ var runWriters = map[string]string{
 	// Moves between unfinished states, and writes that leave the state alone.
 	"internal/store/run_moves.go:RescheduleRun":                  "ends none: to queued or scheduled",
 	"internal/store/run_moves.go:MarkJobRunsPausedByPipelineRun": "ends none: quietMoveRunsSQL",
-	"internal/store/run_promotion.go:ActivateScheduledRuns":      "ends none: quietMoveRunsSQL",
-	"internal/store/run_promotion.go:WakeSnoozedRuns":            "ends none: quietMoveRunsSQL",
+	"internal/store/run_promotion.go:releaseDueRunsSQL":          "ends none: to queued",
 	"internal/store/run_promotion.go:RequeuePausedRuns":          "ends none: quietMoveRunsSQL",
 	"internal/store/run_promotion.go:ReleaseDueRetries":          "ends none: clears next_retry_at",
 	"internal/store/workers.go:requeueLostWorkerRunsSQL":         "ends none: to queued",

@@ -164,7 +164,7 @@ func TestRunStateQueriesUseTheirIndex(t *testing.T) {
 		}, []string{byProject}, ""},
 		{"DB-157 scheduled runs that are due", func() error { _, err := q.ListDueRuns(ctx); return err }, []string{"idx_runs_due"}, ""},
 		{"DB-157 retries that are due", func() error { _, err := q.ReadyRetries(ctx, 50); return err }, []string{"idx_runs_wake_due"}, ""},
-		{"DB-157 next due run", func() error { _, _, err := q.NextRunDelay(ctx); return err }, []string{"idx_runs_due", "idx_runs_wake_due"}, ""},
+		{"DB-157 next due run", func() error { _, _, err := q.NextRunDelay(ctx); return err }, []string{"idx_runs_due", "idx_runs_wake_due", "runs_pkey"}, ""},
 		{"DB-157 runs past their start deadline", func() error { _, err := q.ListExpiredRuns(ctx); return err }, []string{"idx_runs_expires"}, ""},
 		{"DB-157 runs held on dependencies", func() error { _, err := q.ListHeldRuns(ctx, leaderScope, nil, 50); return err }, []string{"idx_runs_held"}, ""},
 		{"DB-157 dead letters of a project", func() error { _, err := q.DLQDepthByProject(ctx, project); return err }, []string{"idx_runs_dead_letter", "idx_runs_replay_of"}, ""},

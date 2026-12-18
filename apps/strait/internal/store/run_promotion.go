@@ -19,10 +19,12 @@ func runWindowFrom(from string) string {
 	return from + " + (r.expires_at - GREATEST(r.scheduled_at, r.created_at))"
 }
 
-// runOfPausedPipeline is the condition that run r executes a step of a pipeline run that is paused.
+// runOfPausedPipeline is the condition that run r executes a step of a pipeline run that is paused. OFFSET 0
+// keeps the planner from turning the condition into a join that reads every run to find the paused pipeline runs:
+// it is asked of each due run, by index.
 const runOfPausedPipeline = `EXISTS (
 	SELECT 1 FROM pipeline_step_runs s JOIN runs p ON p.id = s.pipeline_run_id
-	WHERE s.job_run_id = r.id AND p.kind = 'pipeline' AND p.state = 'paused')`
+	WHERE s.job_run_id = r.id AND p.kind = 'pipeline' AND p.state = 'paused' OFFSET 0)`
 
 // releaseDueRunsSQL queues at most $1 runs r that due selects, in the given order, and leaves the ones a
 // paused pipeline run holds. The rows of the pipeline runs are locked before any job run, the order
@@ -37,6 +39,7 @@ func releaseDueRunsSQL(due, order, set string) string {
 			WHERE s.job_run_id = r.id AND s.pipeline_run_id NOT IN (SELECT id FROM unpaused_pipelines))
 		 ORDER BY `+order+` FOR UPDATE OF r`,
 		"TRUE", set, releasedRunsSelect(), runLateClaimEffect,
+		// run-kinds: job, workflow, agent, external. due finds them by index_state.
 		`due_runs AS MATERIALIZED (
 	SELECT r.id FROM runs r WHERE `+due+` AND NOT `+runOfPausedPipeline+`
 	ORDER BY `+order+` LIMIT $1
