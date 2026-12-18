@@ -21,6 +21,7 @@ var retiredTables = []string{
 	"contract_reminder_sends", "sla_credits", "enterprise_contracts", "organization_addons",
 	"sent_usage_reports", "processed_webhook_messages", "referrals", "organization_subscriptions",
 	"usage_records", "run_compute_usage", "job_preset_recommendations", "code_deployments",
+	"job_stats_hourly", "cost_stats_hourly",
 }
 
 // retiredNamePattern matches names that belong to removed features: Stripe, plans and tiers,

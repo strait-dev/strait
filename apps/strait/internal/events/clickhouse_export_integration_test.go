@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,6 +30,8 @@ type realWarehouse struct {
 	exporter *clickhouse.Exporter
 	// reads goes around the proxy.
 	reads *clickhouse.Client
+	// analytics answers the reads of the API, through the proxy.
+	analytics *clickhouse.AnalyticsStore
 }
 
 func startWarehouse(t *testing.T) realWarehouse {
@@ -54,7 +57,9 @@ func startWarehouse(t *testing.T) realWarehouse {
 
 	w := realWarehouse{proxy: proxy, reads: connect(server.URL)}
 	require.NoError(t, clickhouse.CreateSchema(ctx, w.reads))
-	w.exporter = clickhouse.NewExporter(connect(proxied.String()), clickhouse.ExporterConfig{Enabled: true}, slog.New(slog.DiscardHandler))
+	behind := connect(proxied.String())
+	w.analytics = clickhouse.NewAnalyticsStore(behind, nil)
+	w.exporter = clickhouse.NewExporter(behind, clickhouse.ExporterConfig{Enabled: true}, slog.New(slog.DiscardHandler))
 	return w
 }
 
@@ -205,6 +210,84 @@ func TestExportToClickHouse(t *testing.T) {
 			}
 			w.assertHasOnce(t, f, run.ID)
 		}
+	})
+
+	t.Run("INS-091 a finished run is in the analytics within 60 seconds at p99, with the shipped intervals", func(t *testing.T) {
+		f := w.fixture(t)
+		relay, _ := f.relay(t, func(c *events.Config) { c.Analytics = w.exporter })
+		f.run(t, relay)
+
+		const runs = 100
+		finished := make([]time.Time, 0, runs)
+		lags := make([]time.Duration, 0, runs)
+		// see notes the runs the answer has that it did not have before. Runs are exported in the order they ended.
+		see := func() {
+			summary, err := w.analytics.GetRunSummary(f.ctx, f.project, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+			require.NoError(t, err)
+			for now := time.Now(); len(lags) < min(summary.Total, len(finished)); {
+				lags = append(lags, now.Sub(finished[len(lags)]))
+			}
+		}
+		for range runs {
+			f.completedRun(t, f.job, logLine)
+			finished = append(finished, time.Now())
+			see()
+			time.Sleep(50 * time.Millisecond)
+		}
+		require.Eventually(t, func() bool { see(); return len(lags) == runs }, 60*time.Second, 50*time.Millisecond)
+
+		slices.Sort(lags)
+		p50, p99 := lags[runs/2], lags[runs*99/100-1]
+		t.Logf("export lag of %d runs: p50 %s, p99 %s, longest %s", runs, p50, p99, lags[runs-1])
+		assert.Less(t, p99, 60*time.Second)
+	})
+
+	t.Run("INS-089 the daily answers count each run once when its batch is sent again", func(t *testing.T) {
+		f := w.fixture(t)
+		run := f.completedRun(t, f.job)
+		// The batch is in, and the relay never hears it.
+		deaf, _ := f.relay(t, func(c *events.Config) { c.Analytics = &deafStore{Analytics: w.exporter, lose: 1} })
+		require.NoError(t, deaf.Drain(f.ctx))
+		require.ErrorContains(t, deaf.ExportPending(f.ctx), "connection reset")
+		again, _ := f.relay(t, func(c *events.Config) { c.Analytics = w.exporter })
+		require.NoError(t, again.ExportPending(f.ctx))
+		w.assertHasOnce(t, f, run.ID)
+
+		today := time.Now().UTC().Truncate(24 * time.Hour)
+		timeline, err := w.analytics.GetRunTimeline(f.ctx, f.project, today.AddDate(0, 0, -7), today.AddDate(0, 0, 1), "day")
+		require.NoError(t, err)
+		require.Len(t, timeline, 1)
+		assert.Equal(t, 1, timeline[0].Total)
+		assert.Equal(t, 1, timeline[0].Completed)
+	})
+
+	t.Run("INS-092 reads say ClickHouse is down, and count the backlog once it is up", func(t *testing.T) {
+		f := w.fixture(t)
+		total := func() (int, error) {
+			summary, err := w.analytics.GetRunSummary(f.ctx, f.project, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+			if err != nil {
+				return 0, err
+			}
+			return summary.Total, nil
+		}
+		relay, _ := f.relay(t, func(c *events.Config) { c.Analytics, c.ExportInterval = w.exporter, 20*time.Millisecond })
+		f.run(t, relay)
+		runs := []string{f.completedRun(t, f.job, logLine).ID}
+		require.Eventually(t, func() bool { n, err := total(); return err == nil && n == 1 }, 20*time.Second, 20*time.Millisecond)
+
+		w.proxy.Refuse()
+		t.Cleanup(w.proxy.Heal)
+		for range 5 {
+			runs = append(runs, f.completedRun(t, f.job, logLine).ID)
+		}
+		f.waitPublished(t, 20*time.Second)
+		_, err := total()
+		require.ErrorIs(t, err, clickhouse.ErrUnavailable)
+
+		w.proxy.Heal()
+		require.Eventually(t, func() bool { n, err := total(); return err == nil && n == len(runs) }, 60*time.Second, 50*time.Millisecond)
+		require.Eventually(t, func() bool { return f.unexported(t) == 0 }, 60*time.Second, 50*time.Millisecond)
+		w.assertHasOnce(t, f, runs...)
 	})
 
 	t.Run("EVT-224 rows wait out an outage and are all exported after it", func(t *testing.T) {

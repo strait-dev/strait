@@ -124,7 +124,7 @@ func TestHealthScoreScope(t *testing.T) {
 	})
 }
 
-const beforeHealthScoreScope = 901499
+const beforeHealthScoreScope = 145
 
 func TestHealthScoreScopeMigration(t *testing.T) {
 	ctx := context.Background()

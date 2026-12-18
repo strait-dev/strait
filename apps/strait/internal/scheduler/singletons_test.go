@@ -66,7 +66,7 @@ func TestSingletonBoundsAreTheIntervalsOfTheLoops(t *testing.T) {
 		IndexMaintenanceInterval: 24 * time.Hour, DebouncePollerInterval: time.Second, BatchFlushInterval: time.Second,
 	}, &mockSchedulerStore{}, nil, nil, nil)
 	jobs := append(s.reaper.Jobs(),
-		s.indexMaintainer.Job(), s.debouncePoller.Job(), s.batchFlusher.Job(), s.statsAggregator.Job(),
+		s.indexMaintainer.Job(), s.debouncePoller.Job(), s.batchFlusher.Job(),
 		NewPriorityPromoter(nil, PriorityPromoterConfig{}).Job(),
 		NewPartitionEnsurer(nil, PartitionEnsurerConfig{}).Job(),
 		NewPartitionReclaimer(nil, PartitionReclaimerConfig{}).Job(),

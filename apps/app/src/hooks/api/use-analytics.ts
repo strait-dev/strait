@@ -1,6 +1,10 @@
 import { queryOptions } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
+import {
+  isAnalyticsNotConfigured,
+  shouldRetryAnalytics,
+} from "@/lib/analytics-problem";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
 import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
@@ -84,7 +88,8 @@ const fetchCostTrends = createServerFn({ method: "GET" })
     const response = await runWithSentryReport(
       apiEffect<CostTrendResponse[]>("/v1/analytics/costs/trends", {
         params: rangeParams(data.window),
-      })
+      }),
+      isAnalyticsNotConfigured
     );
     return response.map((point) => ({
       date: point.period,
@@ -101,7 +106,8 @@ const fetchTopCosts = createServerFn({ method: "GET" })
     const response = await runWithSentryReport(
       apiEffect<TopCostResponse[]>("/v1/analytics/costs/top", {
         params: rangeParams(data.window),
-      })
+      }),
+      isAnalyticsNotConfigured
     );
     return response.map((item) => ({
       name: item.name,
@@ -117,7 +123,8 @@ const fetchPerformance = createServerFn({ method: "GET" })
     const response = await runWithSentryReport(
       apiEffect<PerformanceResponse>("/v1/analytics/performance", {
         params: { period_hours: periodHours(data.window) },
-      })
+      }),
+      isAnalyticsNotConfigured
     );
     const throughput = response.throughput;
     const successRate = response.health_summary?.success_rate ?? 0;
@@ -138,6 +145,7 @@ export const costTrendsQueryOptions = (window = "30d") =>
   queryOptions({
     queryKey: ["analytics", "cost-trends", window],
     queryFn: () => fetchCostTrends({ data: { window } }),
+    retry: shouldRetryAnalytics,
     staleTime: DEFAULT_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
   });
@@ -146,6 +154,7 @@ export const topCostsQueryOptions = (window = "30d") =>
   queryOptions({
     queryKey: ["analytics", "top-costs", window],
     queryFn: () => fetchTopCosts({ data: { window } }),
+    retry: shouldRetryAnalytics,
     staleTime: DEFAULT_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
   });
@@ -154,6 +163,7 @@ export const performanceQueryOptions = (window = "30d") =>
   queryOptions({
     queryKey: ["analytics", "performance", window],
     queryFn: () => fetchPerformance({ data: { window } }),
+    retry: shouldRetryAnalytics,
     staleTime: DEFAULT_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
   });

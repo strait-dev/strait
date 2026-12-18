@@ -16,7 +16,6 @@ type SchedulerStore interface {
 	PollerStore
 	ReaperStore
 	IndexMaintenanceStore
-	StatsAggregatorStore
 	store.DebounceStore
 	store.BatchStore
 }
@@ -28,7 +27,6 @@ type Scheduler struct {
 	indexMaintainer          *IndexMaintainer
 	debouncePoller           *DebouncePoller
 	batchFlusher             *BatchFlusher
-	statsAggregator          *StatsAggregator
 	timers                   TimerRunner
 	sloEvaluator             *SLOEvaluator
 	jobs                     []Job
@@ -57,7 +55,6 @@ func New(_ context.Context, cfg *config.Config, s SchedulerStore, q CronQueue, w
 		indexMaintainer: NewIndexMaintainer(s, cfg.IndexMaintenanceInterval),
 		debouncePoller:  NewDebouncePoller(s, q, cfg.DebouncePollerInterval),
 		batchFlusher:    NewBatchFlusher(s, q, cfg.BatchFlushInterval),
-		statsAggregator: NewStatsAggregator(s),
 		tracker: componentTracker{sentry: sentrySchedulerMetadata{
 			mode:                 cfg.Mode,
 			region:               cfg.DefaultRegion,

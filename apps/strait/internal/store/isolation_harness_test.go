@@ -64,7 +64,6 @@ var isolationScoped = map[string]isolationCase{
 	"cost_budgets":        isolationCostBudget,
 	"cost_holds":          isolationCostHold,
 	"cost_reservations":   isolationCostReservation,
-	"cost_stats_hourly":   isolationCostStats,
 	"usage_daily":         isolationUsageDaily,
 	"trigger_keys":        isolationTriggerKey,
 	"event_sources":       isolationEventSource,
@@ -135,7 +134,6 @@ var isolationUnscoped = map[string]string{
 	"webhook_deliveries":      "phase 6",
 	"webhook_subscriptions":   "phase 6",
 	"job_slos":                "phase 6",
-	"job_stats_hourly":        "phase 6",
 	"run_stats":               "phase 6",
 	"deployment_versions":     "phase 6",
 

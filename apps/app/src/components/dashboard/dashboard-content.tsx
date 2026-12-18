@@ -2,6 +2,7 @@ import { CHART_COLORS } from "@strait/ui/components/chart";
 import { MetricCard } from "@strait/ui/components/metric-card";
 import { Shell } from "@strait/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
+import AnalyticsNotice from "@/components/common/analytics-notice";
 import InlineError from "@/components/common/inline-error";
 import { QueryErrorBoundary } from "@/components/common/query-error-boundary";
 import FailedRunsByJobChart from "@/components/dashboard/failed-runs-by-job-chart";
@@ -39,10 +40,22 @@ const DashboardContent = ({
     ...statsQueryOptions,
     enabled: hasProject,
   });
-  const { data: analytics } = useQuery({
+  const {
+    data: analytics,
+    error: analyticsError,
+    refetch: refetchAnalytics,
+  } = useQuery({
     ...analyticsQueryOptions,
     enabled: hasProject,
   });
+  // Without an answer there is no number to show, and a zero would be a wrong one.
+  const hasAnalytics = !(hasProject && analytics === undefined);
+  const metric = (value: string) => {
+    if (hasAnalytics) {
+      return value;
+    }
+    return analyticsError ? "n/a" : "...";
+  };
 
   const queued = stats?.queued ?? 0;
   const running = stats?.running ?? 0;
@@ -71,19 +84,19 @@ const DashboardContent = ({
           color={CHART_COLORS["chart-3"]}
           icon={ActivityIcon}
           title="Total runs (24h)"
-          value={totalRuns.toLocaleString()}
+          value={metric(totalRuns.toLocaleString())}
         />
         <MetricCard
           color={CHART_COLORS["chart-1"]}
           icon={CheckCircleIcon}
           title="Success rate"
-          value={`${successRate.toFixed(1)}%`}
+          value={metric(`${successRate.toFixed(1)}%`)}
         />
         <MetricCard
           color={CHART_COLORS["chart-2"]}
           icon={AlertIcon}
           title="Failed runs"
-          value={failedRuns.toLocaleString()}
+          value={metric(failedRuns.toLocaleString())}
         />
         <MetricCard
           color={CHART_COLORS["chart-5"]}
@@ -94,12 +107,20 @@ const DashboardContent = ({
       </div>
 
       {/* Row 2: Run activity + Status distribution */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2">
-          <RunsChart hasProject={hasProject} />
+      {hasAnalytics && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <div className="lg:col-span-2">
+            <RunsChart hasProject={hasProject} />
+          </div>
+          <StatusDistributionChart hasProject={hasProject} />
         </div>
-        <StatusDistributionChart hasProject={hasProject} />
-      </div>
+      )}
+      {!hasAnalytics && analyticsError && (
+        <AnalyticsNotice
+          error={analyticsError}
+          onRetry={() => refetchAnalytics()}
+        />
+      )}
 
       {/* Project Cost Card */}
       {activeProjectId && (
@@ -116,15 +137,27 @@ const DashboardContent = ({
       )}
 
       {/* Row 3: Failed runs by Job + Duration Trends */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <FailedRunsByJobChart hasProject={hasProject} />
-        <RunDurationTrendsChart hasProject={hasProject} />
-      </div>
+      {hasAnalytics && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <FailedRunsByJobChart hasProject={hasProject} />
+          <RunDurationTrendsChart hasProject={hasProject} />
+        </div>
+      )}
 
       {/* Row 4: Top Jobs + Throughput + Queue health */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <TopJobsChart hasProject={hasProject} />
-        <ThroughputChart hasProject={hasProject} />
+      <div
+        className={
+          hasAnalytics
+            ? "grid grid-cols-1 gap-4 lg:grid-cols-3"
+            : "grid grid-cols-1 gap-4"
+        }
+      >
+        {hasAnalytics && (
+          <>
+            <TopJobsChart hasProject={hasProject} />
+            <ThroughputChart hasProject={hasProject} />
+          </>
+        )}
         <QueueHealthChart hasProject={hasProject} />
       </div>
 

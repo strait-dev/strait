@@ -64,7 +64,7 @@ curl "http://localhost:8080/v1/analytics/performance?period_hours=168" \
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). |
+| `GET /v1/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). Needs [ClickHouse](/concepts/clickhouse-analytics). |
 | `GET /v1/usage/anomalies` | List detected usage and spend anomalies. |
 | `GET /v1/anomaly-config` | Read the anomaly detection thresholds and minimum amount. |
 | `PUT /v1/anomaly-config` | Update the anomaly detection thresholds and minimum amount. |

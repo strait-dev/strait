@@ -12,8 +12,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"strait/internal/store"
 )
 
 // AnalyticsStore construction
@@ -24,15 +22,7 @@ func TestNewAnalyticsStore_NilBoth(t *testing.T) {
 	s := NewAnalyticsStore(nil, nil)
 	require.NotNil(t, s)
 	assert.Nil(t, s.client)
-	assert.Nil(t, s.pgFallback)
-}
-
-func TestNewPgHealthAdapter(t *testing.T) {
-	t.Parallel()
-
-	a := NewPgHealthAdapter(nil)
-	require.NotNil(t, a)
-	assert.Nil(t, a.pool)
+	assert.Nil(t, s.live)
 }
 
 // AnalyticsStore methods with nil client -- only for methods that call
@@ -251,31 +241,27 @@ func TestAnalyticsStore_ClosedDB_GetCostAnalytics(t *testing.T) {
 	require.Error(t, err)
 }
 
-// AnalyticsStore with failing pgFallback
+// AnalyticsStore with a failing live counter
 
-type failingPgHealthQuerier struct {
+type failingLiveCounter struct {
 	countErr error
 	depthErr error
 }
 
-func (f *failingPgHealthQuerier) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
+func (f *failingLiveCounter) CountJobs(_ context.Context, _ string) (total, enabled int, err error) {
 	return 0, 0, f.countErr
 }
 
-func (f *failingPgHealthQuerier) QueueDepth(_ context.Context, _ string) (int, error) {
+func (f *failingLiveCounter) QueueDepth(_ context.Context, _ string) (int, error) {
 	return 0, f.depthErr
 }
 
-func (*failingPgHealthQuerier) ReportedCostByPeriod(context.Context, string, time.Time, time.Time, bool) ([]store.ReportedCostPoint, error) {
-	return nil, nil
-}
-
-func TestAnalyticsStore_PgFallback_CountJobsError(t *testing.T) {
+func TestAnalyticsStore_LiveCounter_CountJobsError(t *testing.T) {
 	t.Parallel()
 
 	// Since all ClickHouse queries will fail with nil client, we verify the
-	// error comes from the ClickHouse query, not from pgFallback.
-	fallback := &failingPgHealthQuerier{
+	// error comes from the ClickHouse query, not from the live counter.
+	fallback := &failingLiveCounter{
 		countErr: errors.New("pg connection refused"),
 	}
 	s := NewAnalyticsStore(nil, fallback)

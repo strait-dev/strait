@@ -73,7 +73,7 @@ WHERE published_at IS NOT NULL AND exported_at IS NULL;
 ## 5. Communicate User Impact
 
 - Runs, webhooks and live updates are not affected.
-- Reports that read ClickHouse miss recent work until the export catches up.
+- The analytics pages miss recent work until the export catches up. While ClickHouse itself is down they say that analytics are unavailable.
 - Runs and inbound events stay longer than the retention of their project says. Tell whoever answers for data deletion if that lasts.
 
 ## Next

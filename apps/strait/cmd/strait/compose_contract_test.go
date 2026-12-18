@@ -77,6 +77,7 @@ type composeService struct {
 		Dockerfile string `yaml:"dockerfile"`
 	} `yaml:"build"`
 	Ports       []string          `yaml:"ports"`
+	Profiles    []string          `yaml:"profiles"`
 	Environment map[string]string `yaml:"environment"`
 }
 
@@ -127,6 +128,22 @@ func TestSelfhostComposeStack(t *testing.T) {
 			assert.Empty(t, base[name].Ports, name)
 			assert.Empty(t, selfhost[name].Ports, name)
 		}
+	})
+
+	t.Run("INS-024 ClickHouse is optional, closed to the host, and the server's when it is on", func(t *testing.T) {
+		t.Parallel()
+		warehouse := selfhost["clickhouse"]
+		assert.Equal(t, []string{"analytics"}, warehouse.Profiles, "only its own profile starts it")
+		assert.Empty(t, warehouse.Ports)
+		assert.NotContains(t, base, "clickhouse")
+
+		api := selfhost["strait"].Environment
+		assert.Empty(t, api["CLICKHOUSE_ENABLED"], "off unless .env.selfhost turns it on")
+		assert.Empty(t, api["CLICKHOUSE_EXPORT_ENABLED"])
+		env := map[string]string{"CLICKHOUSE_PASSWORD": "secret"}
+		assert.Equal(t, "clickhouse://strait:secret@clickhouse:9000", resolveCompose(t, api["CLICKHOUSE_URL"], env))
+		assert.Equal(t, "strait", warehouse.Environment["CLICKHOUSE_USER"])
+		assert.Equal(t, "secret", resolveCompose(t, warehouse.Environment["CLICKHOUSE_PASSWORD"], env))
 	})
 
 	t.Run("the dashboard sends the secret the server checks", func(t *testing.T) {

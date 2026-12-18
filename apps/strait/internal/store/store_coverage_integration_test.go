@@ -751,21 +751,6 @@ func TestINS066_PruneSLOEvaluationsBefore(t *testing.T) {
 	require.EqualValues(t, 0, pruned2)
 }
 
-// GetCostOutliers.
-
-func TestGetCostOutliers_EmptyResult(t *testing.T) {
-	ctx := context.Background()
-	q := covStore(t)
-	covClean(t, ctx)
-
-	from := time.Now().UTC().Add(-24 * time.Hour)
-	to := time.Now().UTC()
-
-	outliers, err := q.GetCostOutliersScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), from, to, 2.0)
-	require.NoError(t, err)
-	require.Empty(t, outliers)
-}
-
 // ScanAll generic helper
 
 func TestScanAll(t *testing.T) {

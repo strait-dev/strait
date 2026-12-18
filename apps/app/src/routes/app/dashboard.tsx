@@ -14,6 +14,11 @@ import type { AppRouteContext } from "@/routes/app/layout";
 const statsQueryOptions = statsQueryOptionsFn();
 const analyticsQueryOptions = analyticsQueryOptionsFn(24);
 
+/** A slow ClickHouse must not hold the page back, which shows more than analytics. */
+const ANALYTICS_WAIT_MS = 1500;
+const analyticsWait = () =>
+  new Promise((resolve) => setTimeout(resolve, ANALYTICS_WAIT_MS));
+
 export const Route = createFileRoute("/app/dashboard")({
   loader: async ({ context }) => {
     const { session } = context as AppRouteContext;
@@ -22,7 +27,10 @@ export const Route = createFileRoute("/app/dashboard")({
     if (hasProject) {
       await Promise.allSettled([
         context.queryClient.ensureQueryData(statsQueryOptions),
-        context.queryClient.ensureQueryData(analyticsQueryOptions),
+        Promise.race([
+          context.queryClient.ensureQueryData(analyticsQueryOptions),
+          analyticsWait(),
+        ]),
         context.queryClient.ensureQueryData(runsQueryOptions({ limit: 20 })),
         context.queryClient.ensureQueryData(projectCostsQueryOptions()),
       ]);

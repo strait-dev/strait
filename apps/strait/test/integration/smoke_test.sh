@@ -148,11 +148,13 @@ check "List notification deliveries" "$(api_code "$BASE/v1/notification-deliveri
 
 # 8. Analytics (STR-106)
 echo "[8] Analytics"
-check "Performance analytics" "$(api_code "$BASE/v1/analytics/performance?period_hours=1")" "200"
-check "Cost analytics" "$(api_code "$BASE/v1/analytics/costs?from=$HOUR_AGO&to=$NOW")" "200"
-check "Cost trends" "$(api_code "$BASE/v1/analytics/costs/trends?from=$HOUR_AGO&to=$NOW&granularity=hourly")" "200"
-check "Cost top" "$(api_code "$BASE/v1/analytics/costs/top?from=$HOUR_AGO&to=$NOW&limit=10")" "200"
-check "Cost insights" "$(api_code "$BASE/v1/analytics/cost-insights?from=$HOUR_AGO&to=$NOW")" "200"
+# 200 from a server with ClickHouse. Set ANALYTICS_STATUS=503 for one without.
+ANALYTICS_STATUS=${ANALYTICS_STATUS:-200}
+check "Performance analytics" "$(api_code "$BASE/v1/analytics/performance?period_hours=1")" "$ANALYTICS_STATUS"
+check "Cost analytics" "$(api_code "$BASE/v1/analytics/costs?from=$HOUR_AGO&to=$NOW")" "$ANALYTICS_STATUS"
+check "Cost trends" "$(api_code "$BASE/v1/analytics/costs/trends?from=$HOUR_AGO&to=$NOW&granularity=hourly")" "$ANALYTICS_STATUS"
+check "Cost top" "$(api_code "$BASE/v1/analytics/costs/top?from=$HOUR_AGO&to=$NOW&limit=10")" "$ANALYTICS_STATUS"
+check "Cost insights" "$(api_code "$BASE/v1/analytics/cost-insights?from=$HOUR_AGO&to=$NOW")" "$ANALYTICS_STATUS"
 
 # 9. Stats & other endpoints
 echo "[9] Stats & misc"

@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -18,8 +17,6 @@ import (
 // UserHasProjectAccess.
 // wouldCreateRoleCycle is private, tested indirectly.
 // secretKeyLegacy is private, tested indirectly.
-// getPerformanceAnalyticsMaterialized is private, tested indirectly.
-// getCostAnalyticsLive/Materialized, getCostTrendsLive/Materialized are private, tested indirectly.
 
 func TestRBAC_UserHasProjectAccess_WithRole(t *testing.T) {
 	ctx := context.Background()
@@ -75,64 +72,6 @@ func TestRBAC_UserHasProjectAccess_NonexistentProject(t *testing.T) {
 	has, err := q.UserHasProjectAccess(ctx, "user-"+newID(), testutil.ID("nonexistent-"+newID()))
 	require.NoError(t, err)
 	require.False(t, has)
-}
-
-// AggregateHourlyStats.
-
-func TestAnalytics_AggregateHourlyStats_HappyPath(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	projectID := testutil.ID("project-analytics-hourly-" + newID())
-	job := mustCreateJob(t, ctx, q, projectID)
-
-	// Create a completed run.
-	run := baseRun(job, newID())
-	run.Status = domain.RunStateRunning
-	require.NoError(t, q.CreateRun(ctx,
-		run))
-
-	finishedAt := time.Now().UTC()
-	require.NoError(t, q.UpdateRunStatus(ctx, run.
-		ID, domain.RunStateRunning,
-
-		domain.
-			RunStateCompleted, map[string]any{
-			"started_at": time.
-				Now().UTC().Add(-5 * time.Second), "finished_at": finishedAt,
-		}))
-
-	hour := time.Now().UTC().Truncate(time.Hour)
-	require.NoError(t, q.AggregateHourlyStats(ctx,
-		hour))
-	require.NoError(t, q.AggregateHourlyStats(ctx,
-		hour))
-
-	// Verify by calling again (idempotent).
-}
-
-func TestAnalytics_AggregateHourlyStats_EmptyHour(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	// Aggregating an empty hour should not error.
-	hour := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Hour)
-	require.NoError(t, q.AggregateHourlyStats(ctx,
-		hour))
-}
-
-func TestAnalytics_AggregateHourlyStats_Idempotent(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-
-	hour := time.Now().UTC().Truncate(time.Hour)
-	for range 3 {
-		require.NoError(t, q.AggregateHourlyStats(ctx,
-			hour))
-	}
 }
 
 // DeleteJobMemory.

@@ -52,8 +52,8 @@ func answerOf(err error) errorAnswer {
 
 // answerOfCause reads an error that names no status: a value the database or the
 // store refused, a run of a project that cannot run, a write that lost to a
-// concurrent one (or gave up waiting for it), a run that was not admitted, or a
-// failure of the server.
+// concurrent one (or gave up waiting for it), an analytics read ClickHouse did
+// not answer, a run that was not admitted, or a failure of the server.
 func answerOfCause(cause error) errorAnswer {
 	if status, message, refused := store.RefusalOf(cause); refused {
 		return errorAnswer{status: status, body: APIError{Message: message}, cause: cause}
@@ -63,6 +63,9 @@ func answerOfCause(cause error) errorAnswer {
 	}
 	if errors.Is(cause, domain.ErrEnvironmentArchived) {
 		return errorAnswer{status: http.StatusConflict, body: APIError{Message: "environment is archived"}, cause: cause}
+	}
+	if answer, ok := analyticsAnswer(cause); ok {
+		return answer
 	}
 	if isConcurrentWrite(cause) {
 		return errorAnswer{status: http.StatusServiceUnavailable, body: APIError{Message: concurrentWriteMessage}, cause: cause}

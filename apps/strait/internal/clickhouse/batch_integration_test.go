@@ -130,7 +130,7 @@ func TestBatchOnClickHouse(t *testing.T) {
 		require.NoError(t, f.exporter.Insert(ctx, batch, rows))
 		require.NoError(t, f.exporter.Insert(ctx, batch, rows))
 		assert.Equal(t, [3]int{2, 2, 2}, f.runs(t, ctx, "midnight"))
-		assert.Equal(t, 2, f.count(t, ctx, `SELECT count() FROM run_analytics WHERE project_id = 'midnight' AND toDate(inserted_at) = toDate(?)`,
+		assert.Equal(t, 2, f.count(t, ctx, `SELECT count() FROM run_analytics WHERE project_id = 'midnight' AND toDate(inserted_at) = toDate(toDateTime64(?, 3))`,
 			yesterday))
 	})
 

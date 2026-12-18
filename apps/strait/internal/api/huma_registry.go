@@ -955,186 +955,185 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Tags: []string{"Authentication"}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleCreateSSEToken)
 
-	// -- Analytics (Community, Postgres-backed) --
+	// -- Analytics --
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-performance-analytics", Method: http.MethodGet, Path: "/v1/analytics/performance",
 		Summary: "Get performance analytics", Description: "Returns job execution performance metrics including p50/p95/p99 latencies.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleGetPerformanceAnalytics)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-cost-analytics", Method: http.MethodGet, Path: "/v1/analytics/costs",
 		Summary: "Get cost analytics", Description: "Returns cost analytics for the current month.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleGetCostAnalytics)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-cost-trends", Method: http.MethodGet, Path: "/v1/analytics/costs/trends",
 		Summary: "Get cost trends", Description: "Returns cost trend data over time for identifying spending patterns.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500, 503, 504},
 	}, s.handleGetCostTrends)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-top-costs", Method: http.MethodGet, Path: "/v1/analytics/costs/top",
 		Summary: "Get top cost contributors", Description: "Returns the jobs contributing most to overall costs.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleGetTopCosts)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-approval-stats", Method: http.MethodGet, Path: "/v1/analytics/approvals",
 		Summary: "Get approval statistics", Description: "Returns statistics about pipeline approval steps including wait times.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleGetApprovalStats)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-cost-insights", Method: http.MethodGet, Path: "/v1/analytics/cost-insights",
 		Summary: "Get cost insights", Description: "Returns actionable insights for reducing costs based on usage patterns.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleGetCostInsights)
 
-	// -- Analytics (optional, ClickHouse-backed) --
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-run-timeline", Method: http.MethodGet, Path: "/v1/analytics/runs/timeline",
 		Summary: "Get run timeline", Description: "Returns time-series data of run executions bucketed by interval.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleRunTimeline)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-run-duration-distribution", Method: http.MethodGet, Path: "/v1/analytics/runs/duration-distribution",
 		Summary: "Get run duration distribution", Description: "Returns a histogram of run durations across percentile buckets.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleRunDurationDistribution)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-run-failure-reasons", Method: http.MethodGet, Path: "/v1/analytics/runs/failure-reasons",
 		Summary: "Get run failure reasons", Description: "Returns the most common failure reasons across runs.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleRunFailureReasons)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-run-summary", Method: http.MethodGet, Path: "/v1/analytics/runs/summary",
 		Summary: "Get run summary", Description: "Returns aggregate summary statistics for runs in the specified period.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleRunSummary)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-runs-by-trigger", Method: http.MethodGet, Path: "/v1/analytics/runs/by-trigger",
 		Summary: "Get runs by trigger type", Description: "Returns run counts grouped by trigger type (cron, API, event, webhook).",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500, 503, 504},
 	}, s.handleRunsByTrigger)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-job-comparison", Method: http.MethodGet, Path: "/v1/analytics/jobs/comparison",
 		Summary: "Get job comparison", Description: "Returns side-by-side performance comparison across jobs.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleJobComparison)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-job-reliability", Method: http.MethodGet, Path: "/v1/analytics/jobs/reliability",
 		Summary: "Get job reliability", Description: "Returns reliability metrics (success rate, MTTR, MTBF) for jobs.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleJobReliability)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-runs-by-version", Method: http.MethodGet, Path: "/v1/analytics/jobs/by-version",
 		Summary: "Get runs by job version", Description: "Returns run metrics grouped by job version to track version performance.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleRunsByVersion)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-job-cost-ranking", Method: http.MethodGet, Path: "/v1/analytics/jobs/cost-ranking",
 		Summary: "Get job cost ranking", Description: "Returns jobs ranked by total cost in the specified period.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleJobCostRanking)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-top-failing-jobs", Method: http.MethodGet, Path: "/v1/analytics/jobs/top-failing",
 		Summary: "Get top failing jobs", Description: "Returns jobs with the highest failure rates in the specified period.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleTopFailingJobs)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-job-history", Method: http.MethodGet, Path: "/v1/analytics/jobs/{jobID}/history",
 		Summary: "Get job execution history", Description: "Returns historical execution data for a specific job.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleJobHistory)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-tag-summary", Method: http.MethodGet, Path: "/v1/analytics/tags/summary",
 		Summary: "Get tag summary", Description: "Returns aggregate metrics grouped by tag for resource categorization.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleTagSummary)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-top-failing-tags", Method: http.MethodGet, Path: "/v1/analytics/tags/top-failing",
 		Summary: "Get top failing tags", Description: "Returns tags associated with the highest failure rates.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleTopFailingTags)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-tag-cost", Method: http.MethodGet, Path: "/v1/analytics/tags/cost",
 		Summary: "Get tag cost breakdown", Description: "Returns cost data grouped by tag for cost allocation.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleTagCost)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-pipeline-completion-rates", Method: http.MethodGet, Path: "/v1/analytics/pipelines/completion-rates",
 		Summary: "Get pipeline completion rates", Description: "Returns completion and success rates for pipelines.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handlePipelineCompletionRates)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-pipeline-analytics-summary", Method: http.MethodGet, Path: "/v1/analytics/pipelines/summary",
 		Summary: "Get pipeline analytics summary", Description: "Returns aggregate analytics across all pipelines.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handlePipelineAnalyticsSummary)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-pipeline-step-durations", Method: http.MethodGet, Path: "/v1/analytics/pipelines/{pipelineID}/step-durations",
 		Summary: "Get pipeline step durations", Description: "Returns average and percentile duration metrics for each step in a pipeline.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500, 503, 504},
 	}, s.handlePipelineStepDurations)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-webhook-delivery-stats", Method: http.MethodGet, Path: "/v1/analytics/webhooks/delivery-stats",
 		Summary: "Get webhook delivery statistics", Description: "Returns delivery success rates and latency metrics for webhooks.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500, 503, 504},
 	}, s.handleWebhookDeliveryStats)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-webhook-endpoint-health", Method: http.MethodGet, Path: "/v1/analytics/webhooks/endpoint-health",
 		Summary: "Get webhook endpoint health", Description: "Returns health metrics for webhook endpoints including error rates.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleWebhookEndpointHealth)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-top-failing-webhooks", Method: http.MethodGet, Path: "/v1/analytics/webhooks/top-failing",
 		Summary: "Get top failing webhooks", Description: "Returns webhook endpoints with the highest failure rates.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleTopFailingWebhooks)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-event-volume", Method: http.MethodGet, Path: "/v1/analytics/events/volume",
 		Summary: "Get event volume", Description: "Returns event volume time-series data.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleEventVolume)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-event-latency", Method: http.MethodGet, Path: "/v1/analytics/events/latency",
 		Summary: "Get event latency", Description: "Returns latency metrics for event processing.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500, 503, 504},
 	}, s.handleEventLatency)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-cost-forecast", Method: http.MethodGet, Path: "/v1/analytics/costs/forecast",
 		Summary: "Get cost forecast", Description: "Returns projected costs based on historical usage trends.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500, 503, 504},
 	}, s.handleCostForecast)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-cost-by-trigger", Method: http.MethodGet, Path: "/v1/analytics/costs/by-trigger",
 		Summary: "Get cost by trigger type", Description: "Returns cost breakdown grouped by trigger type.",
-		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 404, 500},
+		Tags: []string{tagAnalytics}, Security: bearerSecurity, Errors: []int{401, 403, 404, 500, 503, 504},
 	}, s.handleCostByTrigger)
 
 	// -- RBAC: Roles --

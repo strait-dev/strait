@@ -216,7 +216,6 @@ CREATE TABLE IF NOT EXISTS run_stats_daily (
     completed UInt64,
     failed UInt64,
     timed_out UInt64,
-    avg_duration_ms Float64,
     total_cost_microusd Int64,
     inserted_at DateTime64(3) DEFAULT now64(3)
 ) ENGINE = SummingMergeTree((total, completed, failed, timed_out, total_cost_microusd))
@@ -228,16 +227,18 @@ TTL day + INTERVAL 365 DAY
 // RunStatsDailyMV is the materialized view that populates run_stats_daily from run_analytics.
 const RunStatsDailyMV = `
 CREATE MATERIALIZED VIEW IF NOT EXISTS run_stats_daily_mv
-TO run_stats_daily AS
+TO run_stats_daily AS` + runStatsDailyQuery
+
+// runStatsDailyQuery sums only. An average cannot be summed, so a reader divides for itself.
+const runStatsDailyQuery = `
 SELECT
     project_id,
     job_id,
-    toDate(created_at) AS day,
+    toDate(created_at, 'UTC') AS day,
     count() AS total,
     countIf(status = 'completed') AS completed,
     countIf(status = 'failed') AS failed,
     countIf(status = 'timed_out') AS timed_out,
-    avg(duration_ms) AS avg_duration_ms,
     sum(cost_microusd) AS total_cost_microusd
 FROM run_analytics
 GROUP BY project_id, job_id, day
@@ -261,10 +262,12 @@ TTL day + INTERVAL 365 DAY
 // CostDailyMV is the materialized view that populates cost_daily from run_analytics.
 const CostDailyMV = `
 CREATE MATERIALIZED VIEW IF NOT EXISTS cost_daily_mv
-TO cost_daily AS
+TO cost_daily AS` + costDailyQuery
+
+const costDailyQuery = `
 SELECT
     project_id,
-    toDate(created_at) AS day,
+    toDate(created_at, 'UTC') AS day,
     0 AS usage_cost_microusd,
     sum(compute_cost_microusd) AS compute_cost_microusd,
     count() AS run_count
@@ -380,18 +383,32 @@ func CreateSchema(ctx context.Context, c *Client) error {
 		return err
 	}
 
-	// Create materialized views (must come after tables they write to).
+	return createDailyViews(ctx, c)
+}
+
+// createDailyViews makes the views that fill the daily tables, which have to exist by then.
+func createDailyViews(ctx context.Context, c *Client) error {
 	views := []struct {
-		name string
-		ddl  string
+		name  string
+		ddl   string
+		query string
 	}{
-		{"run_stats_daily_mv", RunStatsDailyMV},
-		{"cost_daily_mv", CostDailyMV},
+		{"run_stats_daily_mv", RunStatsDailyMV, runStatsDailyQuery},
+		{"cost_daily_mv", CostDailyMV, costDailyQuery},
 	}
 	for _, v := range views {
 		if err := c.Exec(ctx, v.ddl); err != nil {
 			return fmt.Errorf("create materialized view %s: %w", v.name, err)
 		}
+		// A view made by an earlier release keeps its query until it is told otherwise.
+		if err := c.Exec(ctx, "ALTER TABLE "+v.name+" MODIFY QUERY "+v.query); err != nil {
+			return fmt.Errorf("update materialized view %s: %w", v.name, err)
+		}
+	}
+
+	// The column held sums of averages. It goes after the view stopped writing it.
+	if err := c.Exec(ctx, "ALTER TABLE run_stats_daily DROP COLUMN IF EXISTS avg_duration_ms"); err != nil {
+		return fmt.Errorf("drop the average of run_stats_daily: %w", err)
 	}
 
 	return nil

@@ -1033,7 +1033,6 @@
             "TestGetActiveCanaryDeployment": 0.1,
             "TestGetApprovalStats_PIPE124": 0.1,
             "TestGetBatchOperation_NotFound": 0.1,
-            "TestGetCostAnalytics_Empty": 0.1,
             "TestGetCostGateDefaultAction": 0.1,
             "TestGetCostGateDefaultAction_UsesPipelineRunVersion": 0.1,
             "TestGetDebugBundle": 0.1,

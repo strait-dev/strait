@@ -123,8 +123,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    purges, deployments that no environment uses and no rollback goes to, revoked connections, stale buffers and the
    project delete alert.
 7. **Upkeep and alerts.** `SLOEvaluator` writes a low budget as an event with its evaluation, and `AnomalyMonitor`
-   tells of cost spikes and writes an event for a job out of its range; `StatsAggregator` writes the
-   hourly totals, the index maintainer keeps the indexes healthy, `PartitionEnsurer` creates the next monthly
+   tells of cost spikes and writes an event for a job out of its range; the index maintainer keeps the indexes healthy, `PartitionEnsurer` creates the next monthly
    partitions of the enqueue outbox history and, with `WithWorkflowJournal`, the day partitions of the workflow
    journal a week ahead, dropping empty days older than 45 days, and `PartitionReclaimer` drops old ones when
    `PARTITION_RECLAIM_ENABLED` is set, `PlanDriftMonitor` watches the plans of the hot queries, and

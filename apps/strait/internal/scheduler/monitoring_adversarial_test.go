@@ -35,14 +35,4 @@ func TestAnomalyMonitor_NegativeInterval(t *testing.T) {
 
 // Budget Monitor Tests.
 
-// Stats Aggregator Tests.
-
-// TestStatsAggregator_NilStore verifies that NewStatsAggregator does not panic with a nil store.
-func TestStatsAggregator_NilStore(t *testing.T) {
-	t.Parallel()
-	// Passing nil should not panic during construction.
-	sa := NewStatsAggregator(nil)
-	require.NotNil(t, sa)
-}
-
 // Grace Period Enforcer Tests.

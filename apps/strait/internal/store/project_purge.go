@@ -326,7 +326,6 @@ var purgeSteps = []purgeStep{
 	purgeRows("job_cost_estimates", purgeOfJob),
 	purgeRows("job_slo_evaluations", `t.slo_id IN (SELECT id FROM job_slos WHERE project_id = $1)`),
 	purgeOwned("job_slos"),
-	purgeOwned("job_stats_hourly"),
 	purgeOwned("run_stats"),
 	purgeOwned("endpoint_health_scores"),
 	purgeOwned("job_memory"),
@@ -353,7 +352,6 @@ var purgeSteps = []purgeStep{
 	purgeOwned("resource_policies"),
 	purgeOwned("tag_policies"),
 	purgeOwned("billing_cost_events"),
-	purgeOwned("cost_stats_hourly"),
 	// Leases go first: taking one back writes the project's usage_daily.
 	purgeOwned("usage_leases"),
 	purgeOwned("usage_daily"),

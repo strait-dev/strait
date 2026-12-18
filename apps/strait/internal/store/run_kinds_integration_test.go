@@ -187,24 +187,6 @@ func TestRunKindsReadsLeaveOutPipelineRuns(t *testing.T) {
 			return ids, err
 		}},
 
-		{"RUNS-014 performance analytics", func() (any, error) { return q.GetPerformanceAnalyticsScoped(ctx, k.scope, 24) }},
-		{"RUNS-014 hourly statistics", func() (any, error) {
-			if err := q.AggregateHourlyStats(ctx, now.Add(-time.Minute)); err != nil {
-				return nil, err
-			}
-			var total, failed int
-			err := k.Pool.QueryRow(ctx, `SELECT COALESCE(sum(total), 0), COALESCE(sum(failed), 0) FROM job_stats_hourly`).Scan(&total, &failed)
-			return []int{total, failed}, err
-		}},
-		{"RUNS-014 cost of a short period", func() (any, error) {
-			return q.GetCostAnalyticsScoped(ctx, k.scope, now.Add(-time.Hour), now.Add(time.Hour))
-		}},
-		{"RUNS-014 cost of a long period", func() (any, error) {
-			return q.GetCostAnalyticsScoped(ctx, k.scope, now.Add(-72*time.Hour), now.Add(time.Hour))
-		}},
-		{"RUNS-014 cost trend", func() (any, error) {
-			return q.GetCostTrendsScoped(ctx, k.scope, now.Add(-time.Hour), now.Add(time.Hour))
-		}},
 		{"RUNS-014 usage of an organization", func() (any, error) {
 			records, err := costs.GetOrgCostForPeriod(ctx, "org-run-kinds", now.Add(-24*time.Hour), now)
 			return lo.Map(records, func(r usage.CostRecord, _ int) int64 { return r.RunsCount }), err

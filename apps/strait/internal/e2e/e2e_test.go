@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/api"
@@ -1559,152 +1560,33 @@ func TestE2E_IdempotencyBulkPerItem(t *testing.T) {
 	}
 }
 
-func TestAnalyticsEndpoint_ReturnsMetrics(t *testing.T) {
-	mustClean(t)
-
-	projectID := testutil.ID("proj-analytics-metrics-" + newID())
-	keyW := doRequest(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-metrics-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeStatsRead))
-	require.Equal(t, http.
-		StatusCreated,
-		keyW.
-			Code)
-
-	keyResp := mustDecodeObject(t, keyW)
-	apiKey := asString(t, keyResp, "key")
-	job := createJob(t, projectID, "Analytics Metrics", "analytics-metrics-"+newID())
-	q := newIsolatedQueue(t)
-	primeHTTPQueue(t, q)
-	triggered := triggerJob(t, asString(t, job, "id"), `{"payload":{"kind":"analytics"}}`, "")
-	runID := asString(t, triggered, "id")
-
-	ctx := context.Background()
-	dequeued := dequeueRunEventually(t, q)
-	require.Equal(t, runID,
-
-		dequeued.
-			ID)
-
-	startedAt := time.Now().UTC()
-	require.NoError(t, testStore.
-		UpdateRunStatus(ctx, runID, domain.
-			RunStateRunning,
-
-			domain.
-				RunStateCompleted, map[string]any{"finished_at": startedAt.
-				Add(2 *
-					time.
-						Second)}))
-
-	req := httptest.NewRequest(http.MethodGet, "/v1/analytics/performance?period_hours=24", nil)
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, req)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-
-	resp := mustDecodeObject(t, w)
-	if _, ok := resp["slowest_jobs"]; !ok {
-		require.Fail(t,
-
-			"expected slowest_jobs key")
-	}
-	if _, ok := resp["throughput"]; !ok {
-		require.Fail(t,
-
-			"expected throughput key")
-	}
-	if _, ok := resp["health_summary"]; !ok {
-		require.Fail(t,
-
-			"expected health_summary key")
-	}
-	throughput := asObject(t, resp, "throughput")
-	require.GreaterOrEqual(t, asInt(t, throughput,
-		"completed"),
-		1)
-}
-
-func TestAnalyticsEndpoint_PeriodHoursParam(t *testing.T) {
+// The harness has no ClickHouse, so this is a deployment without it: the input is checked,
+// and no number of Postgres stands in for the answer.
+func TestAnalyticsWithoutClickHouse_INS024(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-analytics-period-" + newID())
 	keyW := doRequest(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-period-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeStatsRead))
-	require.Equal(t, http.
-		StatusCreated,
-		keyW.
-			Code)
-
+	require.Equal(t, http.StatusCreated, keyW.Code)
 	apiKey := asString(t, mustDecodeObject(t, keyW), "key")
 
-	for _, path := range []string{
-		"/v1/analytics/performance?period_hours=1",
-		"/v1/analytics/performance?period_hours=720",
+	for query, want := range map[string]struct {
+		status int
+		code   string
+	}{
+		"":                  {http.StatusServiceUnavailable, api.ErrorCodeAnalyticsNotConfigured},
+		"?period_hours=1":   {http.StatusServiceUnavailable, api.ErrorCodeAnalyticsNotConfigured},
+		"?period_hours=720": {http.StatusServiceUnavailable, api.ErrorCodeAnalyticsNotConfigured},
+		"?period_hours=0":   {http.StatusBadRequest, api.ErrorCodeBadRequest},
+		"?period_hours=999": {http.StatusBadRequest, api.ErrorCodeBadRequest},
 	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/analytics/performance"+query, http.NoBody)
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 		w := httptest.NewRecorder()
 		testServer.ServeHTTP(w, req)
-		require.Equal(t, http.
-			StatusOK,
-			w.Code)
+		assert.Equal(t, want.status, w.Code, query)
+		assert.Equal(t, want.code, asString(t, asObject(t, mustDecodeObject(t, w), "error"), "code"), query)
 	}
-
-	for _, path := range []string{
-		"/v1/analytics/performance?period_hours=0",
-		"/v1/analytics/performance?period_hours=999",
-	} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-		w := httptest.NewRecorder()
-		testServer.ServeHTTP(w, req)
-		require.Equal(t, http.
-			StatusBadRequest,
-			w.
-				Code)
-	}
-}
-
-func TestAnalyticsEndpoint_EmptyData(t *testing.T) {
-	mustClean(t)
-
-	projectID := testutil.ID("proj-analytics-empty-" + newID())
-	keyW := doRequest(t, http.MethodPost, "/v1/api-keys/", fmt.Sprintf(`{"project_id":"%s","name":"analytics-empty-key","scopes":["%s"],"expires_in_days":30}`, projectID, domain.ScopeStatsRead))
-	require.Equal(t, http.
-		StatusCreated,
-		keyW.
-			Code)
-
-	apiKey := asString(t, mustDecodeObject(t, keyW), "key")
-
-	req := httptest.NewRequest(http.MethodGet, "/v1/analytics/performance", nil)
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, req)
-	require.Equal(t, http.
-		StatusOK,
-		w.Code)
-
-	resp := mustDecodeObject(t, w)
-	slowest, ok := resp["slowest_jobs"].([]any)
-	require.True(t, ok)
-	require.Empty(t, slowest)
-
-	throughput := asObject(t, resp, "throughput")
-	require.False(t, asInt(t, throughput,
-		"completed",
-	) != 0 ||
-		asInt(t,
-			throughput,
-			"failed",
-		) != 0 || asInt(t,
-		throughput,
-		"timed_out",
-	) !=
-		0 || asInt(t, throughput,
-
-		"canceled") != 0,
-	)
 }
 
 func TestBulkCancel_WithChildRuns(t *testing.T) {

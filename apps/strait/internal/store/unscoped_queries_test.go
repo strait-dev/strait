@@ -92,14 +92,6 @@ var unscopedReads = map[string][]string{
 		"GetCacheNamespaceVersion", "GetDeliveryPause", "GetEndpointCircuitState",
 		"GetKnownActor", "GetPlanBaseline", "ListOutboxHistoryPartitions",
 	},
-	"reads nothing: Postgres serves no such analytics": {
-		"GetCostByTrigger", "GetCostForecast", "GetEventLatency", "GetEventVolume", "GetJobComparison",
-		"GetJobCostRanking", "GetJobHistory", "GetJobReliability", "GetRunDurationDistribution",
-		"GetRunFailureReasons", "GetRunSummary", "GetRunTimeline", "GetRunsByTrigger",
-		"GetRunsByVersion", "GetTagCost", "GetTagSummary", "GetTopFailingJobs", "GetTopFailingTags",
-		"GetTopFailingWebhooks", "GetWebhookDeliveryStats", "GetWebhookEndpointHealth",
-		"GetPipelineCompletionRates", "GetPipelineStepDurations", "GetPipelineSummary",
-	},
 }
 
 // unscopedStatements is every other query.
@@ -177,7 +169,7 @@ var unscopedStatements = map[string][]string{
 		"RunsOfWorkflowWaits", "StartWorkflowChild", "StartWorkflowChildAdmitted", "LockWorkflowChildAdmission",
 	},
 	"works across projects for a background loop and takes no SystemScope": {
-		"ActivateDueRuns", "ActivateScheduledRuns", "AggregateCostStatsHourly", "AggregateHourlyStats",
+		"ActivateDueRuns", "ActivateScheduledRuns",
 		"ArchiveConsumedOutboxBatch", "ClaimDueWebhookDeliveries",
 		"ClaimPendingNotificationDeliveries", "ClaimRecoverableWorkerTaskResults", "CleanupExpiredDeviceCodes",
 		"DeleteAuditDeadletterOlderThan", "DeleteAuditDeadletterOlderThanWithAudit",

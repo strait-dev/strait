@@ -31,7 +31,7 @@ var schemaEnvironment = map[string]string{
 
 	"batch_buffer": "job's", "batch_operations": "job's", "canary_deployments": "job's", "debounce_pending": "job's",
 	"endpoint_health_scores": "job's", "enqueue_outbox": "job's", "enqueue_outbox_history": "job's", "job_memory": "job's", "job_slos": "job's",
-	"job_stats_hourly": "job's", "job_versions": "job's", "run_stats": "job's", "runs": "job's",
+	"job_versions": "job's", "run_stats": "job's", "runs": "job's",
 	"schedules": "job's", "trigger_keys": "job's",
 
 	"approvals": "run's", "billing_cost_events": "run's", "cost_holds": "run's", "cost_reservations": "run's", "run_waits": "run's",
@@ -48,7 +48,7 @@ var schemaEnvironment = map[string]string{
 
 // schemaProjectLevel is the tables whose rows belong to the whole project.
 var schemaProjectLevel = []string{
-	"approval_settings", "audit_events_deadletter", "audit_signing_keys", "big_value_refs", "big_values", "cli_device_codes", "cost_budgets", "cost_stats_hourly",
+	"approval_settings", "audit_events_deadletter", "audit_signing_keys", "big_value_refs", "big_values", "cli_device_codes", "cost_budgets",
 	"environments", "event_sources", "idempotency_keys", "job_groups", "oidc_claim_mappings",
 	"project_member_roles", "project_rate_limits", "project_roles", "project_settings", "project_tombstones",
 	"record_checkpoints", "record_heads", "record_legal_holds", "resource_policies", "tag_policies",

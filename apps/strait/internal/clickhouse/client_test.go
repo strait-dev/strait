@@ -287,7 +287,7 @@ func TestBuildConnURL_AppendsDatabase(t *testing.T) {
 	t.Parallel()
 	got, err := buildConnURL("clickhouse://localhost:9000", "analytics")
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://localhost:9000?database=analytics",
+	assert.Equal(t, "clickhouse://localhost:9000?database=analytics&dial_timeout=5s",
 
 		got)
 }
@@ -296,7 +296,7 @@ func TestBuildConnURL_NoOverrideExisting(t *testing.T) {
 	t.Parallel()
 	got, err := buildConnURL("clickhouse://localhost:9000?database=existing", "analytics")
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://localhost:9000?database=existing",
+	assert.Equal(t, "clickhouse://localhost:9000?database=existing&dial_timeout=5s",
 
 		got)
 }
@@ -305,9 +305,13 @@ func TestBuildConnURL_EmptyDatabase(t *testing.T) {
 	t.Parallel()
 	got, err := buildConnURL("clickhouse://localhost:9000", "")
 	require.NoError(t, err)
-	assert.Equal(t, "clickhouse://localhost:9000",
+	assert.Equal(t, "clickhouse://localhost:9000?dial_timeout=5s",
 
 		got)
+
+	got, err = buildConnURL("clickhouse://localhost:9000?dial_timeout=1s", "")
+	require.NoError(t, err)
+	assert.Equal(t, "clickhouse://localhost:9000?dial_timeout=1s", got, "the operator's own value stays")
 }
 
 // newFailingClient returns a Client whose Exec always returns an error

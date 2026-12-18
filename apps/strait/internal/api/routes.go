@@ -550,7 +550,7 @@ func (s *Server) routes() chi.Router {
 			r.Use(s.requireProjectContext)
 			r.Use(s.requireProjectWideAnalytics)
 			r.Use(s.readFromAnalyticsPool)
-			// Community analytics (Postgres-backed, always available)
+			// ClickHouse answers all of them, or the answer says why not.
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/performance", TypedHandler(s, http.StatusOK, s.handleGetPerformanceAnalytics))
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/costs", TypedHandler(s, http.StatusOK, s.handleGetCostAnalytics))
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/costs/trends", TypedHandler(s, http.StatusOK, s.handleGetCostTrends))

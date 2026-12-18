@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -73,9 +74,9 @@ func requireCountsMatchStates(t *testing.T, ctx context.Context) {
 		assert.Equal(t, executing, active)
 		assert.Equal(t, store.ProjectRunCounts{Queued: waiting, Executing: executing}, perProject[project])
 
-		analytics, err := app.GetPerformanceAnalyticsScoped(ctx, scopedProject(project), 1)
+		depth, err := clickhouse.NewPgHealthAdapter(testDB.Pool).QueueDepth(ctx, project)
 		require.NoError(t, err)
-		assert.EqualValues(t, count(ofProject, queued), analytics.HealthSummary.QueueDepth)
+		assert.EqualValues(t, count(ofProject, queued), depth)
 
 		environments := lo.Uniq(lo.Map(byProject[project], func(r countedRun, _ int) string { return r.environment }))
 		scopes := []store.TenantScope{scopedProject(project)}

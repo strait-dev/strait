@@ -6,6 +6,9 @@
 # One process per mode instead of one that runs everything: use --profile split
 # in place of --profile core.
 #
+# The analytics pages need ClickHouse: add --profile analytics, after
+# ./packages/scripts/selfhost-init.sh --analytics.
+#
 # PostgreSQL and Redis publish no port: only the stack's own services reach
 # them. SELFHOST.md says how to expose one.
 
@@ -53,6 +56,48 @@ services:
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?run ./packages/scripts/selfhost-init.sh}
       # PostgreSQL is on the stack's own network and serves no TLS.
       DATABASE_ALLOW_INSECURE_LOCAL: "true"
+
+  # Optional: the analytics pages read it, and nothing else of Strait needs it.
+  # make selfhost-analytics starts it. Like PostgreSQL it publishes no port.
+  clickhouse:
+    profiles: ["analytics"]
+    container_name: strait-clickhouse
+    image: clickhouse/clickhouse-server:26.11.16.15-alpine
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: strait
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DATABASE:-strait}
+    # Compose reads this service with every start of the stack, so a missing
+    # password stops this container and not the stack.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ -z "$$CLICKHOUSE_PASSWORD" ]; then
+          echo "CLICKHOUSE_PASSWORD is not set: run ./packages/scripts/selfhost-init.sh --analytics" >&2
+          exit 1
+        fi
+        exec /entrypoint.sh
+    volumes:
+      - clickhousedata:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    deploy:
+      resources:
+        reservations:
+          memory: 512M
+        limits:
+          memory: 2048M
+          cpus: "2.0"
 
   # Gives the server's and the dashboard's database roles their passwords and
   # rights, as the owner.
@@ -332,7 +377,9 @@ services:
       DEFAULT_REGION:
       EXTERNAL_API_URL:
       CLICKHOUSE_ENABLED:
-      CLICKHOUSE_URL:
+      # The stack's own ClickHouse, unless .env.selfhost names another. Not used
+      # until CLICKHOUSE_ENABLED is true.
+      CLICKHOUSE_URL: ${CLICKHOUSE_URL:-clickhouse://strait:${CLICKHOUSE_PASSWORD:-}@clickhouse:9000}
       CLICKHOUSE_DATABASE:
       CLICKHOUSE_BATCH_SIZE:
       CLICKHOUSE_FLUSH_INTERVAL:
@@ -470,3 +517,6 @@ services:
         condition: service_healthy
       strait-app-migrate:
         condition: service_completed_successfully
+
+volumes:
+  clickhousedata:

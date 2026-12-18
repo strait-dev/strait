@@ -132,6 +132,18 @@ Redis has no password, so do not publish it on any other address.
 - Raise `shared_buffers` to about a quarter of the memory you give PostgreSQL, and `max_wal_size` to the WAL written in 15 minutes, if you run more than a few hundred runs a second.
 - At start, Strait logs `postgres setting differs from the recommendation` for each setting that differs. The check never stops the start.
 
+## Analytics
+
+The analytics pages read ClickHouse, and the stack starts without it. Without ClickHouse, jobs, pipelines and workflows work in full, and the analytics pages say that ClickHouse is needed. To add it:
+
+```bash
+make selfhost-analytics
+```
+
+This adds `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_ENABLED=true` and `CLICKHOUSE_EXPORT_ENABLED=true` to `.env.selfhost`, and starts a `clickhouse` service with at most 2 GB of memory and a volume of its own. It publishes no port. The other `make selfhost` commands leave it running.
+
+To use a ClickHouse you already have, set `CLICKHOUSE_URL` and the two switches in `.env.selfhost` and run `make selfhost`. Only runs that finish while the export is on reach ClickHouse. See [ClickHouse Analytics](apps/docs/concepts/clickhouse-analytics.mdx).
+
 ## Database roles
 
 The stack uses four database roles:

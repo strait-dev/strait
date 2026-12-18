@@ -1,5 +1,5 @@
-// Package clickhouse provides optional ClickHouse integration for analytics and log export.
-// ClickHouse is never required for operational correctness: the engine always uses Postgres.
+// Package clickhouse exports finished work to ClickHouse and answers the analytics reads from it. Runs never depend on
+// it: without ClickHouse only analytics have no answer, and say so.
 package clickhouse
 
 import (
@@ -15,7 +15,12 @@ import (
 	_ "github.com/ClickHouse/clickhouse-go/v2" // registers "clickhouse" database/sql driver
 )
 
-const connMaxLifetime = 30 * time.Minute
+const (
+	connMaxLifetime = 30 * time.Minute
+	// dialTimeout bounds a connection attempt. The driver does not end one when its context ends, so without this a read
+	// waits out the driver's own 30 seconds on a server that is gone.
+	dialTimeout = "5s"
+)
 
 // Client wraps a ClickHouse connection pool with health checks and graceful shutdown.
 // When disabled (nil), all operations are no-ops.
@@ -133,21 +138,51 @@ func (c *Client) DB() *sql.DB {
 	return c.db
 }
 
-// buildConnURL appends the database name as a query parameter if not already present.
+// buildConnURL adds the database name and the dial timeout as query parameters, where the URL does not set them.
 func buildConnURL(rawURL, database string) (string, error) {
-	if database == "" {
-		return rawURL, nil
-	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "", fmt.Errorf("parse URL: %w", err)
 	}
 	q := u.Query()
-	if q.Get("database") == "" {
-		q.Set("database", database)
-		u.RawQuery = q.Encode()
+	for name, value := range map[string]string{"database": database, "dial_timeout": dialTimeout} {
+		if value != "" && q.Get(name) == "" {
+			q.Set(name, value)
+		}
 	}
+	u.RawQuery = q.Encode()
 	return u.String(), nil
+}
+
+// withMilliseconds returns args with each time as the text of its Unix seconds with milliseconds, which a DateTime64(3)
+// column reads in any time zone. The driver writes a time argument to the second, and drops the rest.
+func withMilliseconds(args []any) []any {
+	bound := make([]any, len(args))
+	for i, arg := range args {
+		switch at := arg.(type) {
+		case time.Time:
+			bound[i] = milliseconds(at)
+		case *time.Time:
+			if at == nil {
+				bound[i] = nil
+			} else {
+				bound[i] = milliseconds(*at)
+			}
+		default:
+			bound[i] = arg
+		}
+	}
+	return bound
+}
+
+// tenDigits is the first Unix second with ten digits, in 2001. ClickHouse reads fewer digits as a date.
+const tenDigits = 1_000_000_000
+
+func milliseconds(at time.Time) any {
+	if at.Unix() < tenDigits {
+		return at
+	}
+	return fmt.Sprintf("%d.%03d", at.Unix(), at.Nanosecond()/int(time.Millisecond))
 }
 
 // Exec executes a query without returning rows.
@@ -155,7 +190,7 @@ func (c *Client) Exec(ctx context.Context, query string, args ...any) error {
 	if c == nil || c.db == nil {
 		return nil
 	}
-	_, err := c.db.ExecContext(ctx, query, args...)
+	_, err := c.db.ExecContext(ctx, query, withMilliseconds(args)...)
 	return err
 }
 
@@ -164,7 +199,7 @@ func (c *Client) Query(ctx context.Context, query string, args ...any) (*sql.Row
 	if c == nil || c.db == nil {
 		return nil, errors.New("clickhouse: client is nil")
 	}
-	return c.db.QueryContext(ctx, query, args...)
+	return c.db.QueryContext(ctx, query, withMilliseconds(args)...)
 }
 
 // QueryRow executes a query that returns at most one row.
@@ -173,5 +208,5 @@ func (c *Client) QueryRow(ctx context.Context, query string, args ...any) (*sql.
 	if c == nil || c.db == nil {
 		return nil, errors.New("clickhouse: client is nil")
 	}
-	return c.db.QueryRowContext(ctx, query, args...), nil
+	return c.db.QueryRowContext(ctx, query, withMilliseconds(args)...), nil
 }

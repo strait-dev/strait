@@ -170,3 +170,22 @@ func TestIndexMaintainer_AdvisoryLock_NotAcquired(t *testing.T) {
 		finalRelease,
 	)
 }
+
+type mockAdvisoryLocker struct {
+	acquireFn func(ctx context.Context, lockID int64) (bool, error)
+	releaseFn func(ctx context.Context, lockID int64) error
+}
+
+func (m *mockAdvisoryLocker) TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error) {
+	if m.acquireFn != nil {
+		return m.acquireFn(ctx, lockID)
+	}
+	return true, nil
+}
+
+func (m *mockAdvisoryLocker) ReleaseAdvisoryLock(ctx context.Context, lockID int64) error {
+	if m.releaseFn != nil {
+		return m.releaseFn(ctx, lockID)
+	}
+	return nil
+}

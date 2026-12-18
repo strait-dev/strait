@@ -447,11 +447,9 @@ type Queries struct {
 	auditSigningKey         []byte
 	auditSigningKeyCache    *auditSigningKeyCache
 
-	// chDB is an optional *sql.DB connected to ClickHouse. When non-nil,
-	// GetJobCostEstimate queries run_analytics for a rolling average instead
-	// of falling back to the flat-rate constant. May be nil when ClickHouse
-	// is disabled.
-	chDB *sql.DB
+	// costHistory reads what the last runs of a job cost from ClickHouse, for
+	// GetJobCostEstimate. Nil when ClickHouse is disabled.
+	costHistory *costHistory
 
 	// auditEventPostInsertHook is a test-only injection point invoked after a
 	// Record entry is written and before its transaction commits. Returning an
@@ -500,7 +498,10 @@ func (q *Queries) SetAuditSigningKey(key []byte) {
 // GetJobCostEstimate can derive rolling-average costs from run_analytics.
 // Pass nil to disable (falls back to the flat-rate constant).
 func (q *Queries) SetClickHouseDB(db *sql.DB) {
-	q.chDB = db
+	q.costHistory = nil
+	if db != nil {
+		q.costHistory = &costHistory{db: db, limit: costHistoryTimeout, pause: costHistoryPause}
+	}
 }
 
 type TxBeginner interface {
@@ -839,7 +840,7 @@ func (q *Queries) withDB(db DBTX) *Queries {
 		sealer:                   q.sealer,
 		auditSigningKey:          q.auditSigningKey,
 		auditSigningKeyCache:     q.auditSigningKeyCache,
-		chDB:                     q.chDB,
+		costHistory:              q.costHistory,
 		auditEventPostInsertHook: q.auditEventPostInsertHook,
 		recordClock:              q.recordClock,
 		workflowQueued:           q.workflowQueued,

@@ -37,6 +37,8 @@ type harness struct {
 	events *pubsub.RedisPublisher
 	server *api.Server
 	http   *httptest.Server
+	// analytics answers the analytics routes of the next server. Nil answers that there is no ClickHouse.
+	analytics api.AnalyticsStore
 }
 
 func newHarness(ctx context.Context) (*harness, error) {
@@ -147,6 +149,7 @@ func (h *harness) start() error {
 		Encryptor:        encryptor,
 		PipelineEngine:   engine,
 		PipelineCallback: pipelines.NewStepCallback(queries, engine, slog.Default()),
+		AnalyticsStore:   h.analytics,
 	})
 	h.http = httptest.NewServer(h.server)
 	baseURL = h.http.URL

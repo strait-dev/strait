@@ -475,7 +475,6 @@ func TestLoadTestAPIEndpointStress(t *testing.T) {
 		{"GET", "/v1/events"},
 		{"GET", "/v1/events/stats"},
 		{"GET", "/v1/stats"},
-		{"GET", "/v1/analytics/performance?period_hours=1"},
 		{"GET", "/v1/regions"},
 		{"GET", "/health"},
 		{"GET", "/health/ready"},

@@ -625,8 +625,7 @@ func TestRouteName(t *testing.T) {
 		"http://x/v1/runs?limit=50":              "runs_list",
 		"http://x/v1/runs/0198-abc":              "run_detail",
 		"http://x/v1/stats":                      "stats",
-		"http://x/v1/analytics/performance":      "dashboard",
-		"http://x/v1/analytics/performance?a=b":  "dashboard",
+		"http://x/v1/jobs?limit=1":               "other",
 		"http://x/v1/runs/0198-abc/not-a-stream": "run_detail",
 	} {
 		t.Run("LOAD-033 "+url, func(t *testing.T) {

@@ -144,7 +144,7 @@ itself; check there first.
 | `domain/` | Types, run and pipeline FSMs, execution modes |
 | `bigvalue/` | Payloads and results too large for a row: upload, reference, read, release with the owner, and the sweep |
 | `deadletter/` | When work is dead-lettered and how many dead letters are kept |
-| `clickhouse/` | Optional analytics export, schema, exporter |
+| `clickhouse/` | Optional analytics: the schema, the exporter, and the reads behind `/v1/analytics`, which have no Postgres form |
 | `webhook/` | Signed outbound webhook delivery, retry, circuit breaker, and the checks of inbound signatures |
 | `events/` | Transactional event outbox and its relay |
 | `fanout/` | One delivery row per receiver, for the events the scheduler and the pipeline engine announce themselves |

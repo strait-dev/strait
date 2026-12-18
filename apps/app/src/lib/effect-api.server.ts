@@ -128,22 +128,28 @@ export function runWithFallback<T>(
  * surfaced to the UI via React Query error boundaries.
  *
  * @param effect - The Effect to execute.
+ * @param isExpected - Errors that are an answer and not a fault: re-thrown without a report.
  */
 export function runWithSentryReport<T>(
-  effect: Effect.Effect<T, ApiError>
+  effect: Effect.Effect<T, ApiError>,
+  isExpected: (error: unknown) => boolean = () => false
 ): Promise<T> {
   return runPromiseUnwrapped(
     effect.pipe(
       Effect.tapError((error) =>
-        Effect.sync(() =>
-          captureException(reportableCause(error.cause), {
+        Effect.sync(() => {
+          const cause = reportableCause(error.cause);
+          if (isExpected(cause)) {
+            return;
+          }
+          captureException(cause, {
             tags: {
               location: "server_function",
               api_path: error.path,
               api_method: error.method,
             },
-          })
-        )
+          });
+        })
       ),
       Effect.catchAll((error) => Effect.die(reportableCause(error.cause)))
     )

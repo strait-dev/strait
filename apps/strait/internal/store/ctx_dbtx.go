@@ -181,5 +181,10 @@ func (c *ctxAwareDBTX) deferStatement(ctx context.Context, stmt Deferred) (bool,
 // Use the plain New constructor for worker / scheduler processes that do
 // not have per-request scope.
 func NewWithContextRouting(pool DBTX) *Queries {
-	return New(&ctxAwareDBTX{pool: pool})
+	return New(RouteByContext(pool))
 }
+
+// RouteByContext returns pool with each statement routed as NewWithContextRouting
+// routes it: into the request's transaction, or under its read scope, which holds it
+// to the request's project and bounds the wait for a connection.
+func RouteByContext(pool DBTX) DBTX { return &ctxAwareDBTX{pool: pool} }

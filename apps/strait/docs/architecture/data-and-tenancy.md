@@ -154,7 +154,6 @@ bound key.
 | `enqueue_outbox_history` | environment | job's | The consumed rows of `enqueue_outbox`. |
 | `job_memory` | environment | job's | Memory of one job. |
 | `job_slos` | environment | job's | A target for one job. |
-| `job_stats_hourly` | environment | job's | Totals of one job. |
 | `job_versions` | environment | job's | A copy of the job row. |
 | `run_stats` | environment | job's | Totals of one job. |
 | `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. A pipeline run takes the pipeline's, else the caller's, else the parent pipeline run's. |
@@ -192,7 +191,6 @@ bound key.
 | `big_values` | project | none | A large value, read and written only through an owner, which has the environment. |
 | `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
 | `cost_budgets` | project | none | A limit on an organization, a project or a job. |
-| `cost_stats_hourly` | project | none | Cost totals of the project. |
 | `environments` | project | none | The environments themselves. |
 | `event_sink_owed` | project | none | What a sink of the event relay did not get, by the event's id; the event has the environment. |
 | `event_sources` | project | none | An inbound event source is shared by the project. |

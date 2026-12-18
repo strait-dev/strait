@@ -43,7 +43,6 @@ var TenantSeeds = []TenantSeed{
 	{"job_slos", `INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours) VALUES ('{slo}', '{job}', '{p}', 'success_rate', 0.9, 24)`},
 	{"job_slo_evaluations", `INSERT INTO job_slo_evaluations (slo_id, current_value, budget_remaining) VALUES ('{slo}', 1, 1)`},
 	{"batch_operations", `INSERT INTO batch_operations (project_id, job_id, item_count) VALUES ('{p}', '{job}', 1)`},
-	{"cost_stats_hourly", `INSERT INTO cost_stats_hourly (project_id, hour) VALUES ('{p}', date_trunc('hour', now()))`},
 	{"event_sources", `INSERT INTO event_sources (id, project_id, name) VALUES ('{source}', '{p}', 's')`},
 	{"events", `INSERT INTO events (project_id, source_id) VALUES ('{p}', '{source}')`},
 	// The insert of the event above counts it in the slot of its connection; the project keeps one row.
@@ -90,7 +89,6 @@ var TenantSeeds = []TenantSeed{
 	{"canary_deployments", `INSERT INTO canary_deployments (project_id, job_id, source_version, target_version) VALUES ('{p}', '{job}', 1, 2)`},
 	{"deployment_versions", `INSERT INTO deployment_versions (project_id, environment, runtime, artifact_uri) VALUES ('{p}', 'e', 'r', 'a')`},
 	{"job_versions", `INSERT INTO job_versions (job_id, project_id, version, name, slug, endpoint_url, max_attempts, timeout_secs) VALUES ('{job}', '{p}', 99, 'j', 'j', 'https://example.com', 1, 1)`},
-	{"job_stats_hourly", `INSERT INTO job_stats_hourly (job_id, project_id, hour) VALUES ('{job}', '{p}', date_trunc('hour', now()))`},
 	{"pipeline_simulations", `INSERT INTO pipeline_simulations (pipeline_id, project_id, user_id) VALUES ('{pipeline}', '{p}', 'u')`},
 	{"batch_buffer", `INSERT INTO batch_buffer (job_id, project_id, payload) VALUES ('{job}', '{p}', '{}')`},
 	{"debounce_pending", `INSERT INTO debounce_pending (job_id, project_id, fire_at) VALUES ('{job}', '{p}', now())`},

@@ -9,16 +9,23 @@ import type { ChartConfig } from "@strait/ui/components/chart";
 import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
 import { AreaChart, BarChart, LineChart } from "@strait/ui/components/charts";
 import { Shell } from "@strait/ui/components/shell";
-import { useQuery } from "@tanstack/react-query";
+import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
+import type { ReactNode } from "react";
 import { z } from "zod";
+import AnalyticsNotice from "@/components/common/analytics-notice";
 import ErrorComponent from "@/components/common/error-component";
+import InlineError from "@/components/common/inline-error";
 import {
   costTrendsQueryOptions,
   performanceQueryOptions,
   topCostsQueryOptions,
 } from "@/hooks/api/use-analytics";
+import {
+  analyticsProblem,
+  isAnalyticsNotConfigured,
+} from "@/lib/analytics-problem";
 import { seo } from "@/lib/seo";
 
 type AnalyticsWindow = "7d" | "30d" | "90d";
@@ -68,20 +75,44 @@ export const Route = createFileRoute("/app/analytics")({
   component: AnalyticsPage,
 });
 
+/** A chart with no answer says why, so it is never mistaken for a chart with no data. */
+function ChartAnswer({
+  query,
+  children,
+}: {
+  query: UseQueryResult<unknown>;
+  children: ReactNode;
+}) {
+  if (query.isError) {
+    const { title, message } = analyticsProblem(query.error);
+    return (
+      <InlineError
+        message={`${title}. ${message}`}
+        onRetry={() => query.refetch()}
+      />
+    );
+  }
+  if (query.isPending) {
+    return <ChartEmptyState message="Loading." />;
+  }
+  return children;
+}
+
 function AnalyticsPage() {
   const navigate = Route.useNavigate();
   const search = Route.useSearch();
   const selectedWindow = search.window ?? "30d";
 
-  const { data: costTrends } = useQuery(costTrendsQueryOptions(selectedWindow));
-  const { data: topCosts } = useQuery(topCostsQueryOptions(selectedWindow));
-  const { data: performance } = useQuery(
-    performanceQueryOptions(selectedWindow)
-  );
+  const costTrends = useQuery(costTrendsQueryOptions(selectedWindow));
+  const topCosts = useQuery(topCostsQueryOptions(selectedWindow));
+  const performance = useQuery(performanceQueryOptions(selectedWindow));
 
-  const costData = costTrends ?? [];
-  const topCostData = topCosts ?? [];
-  const perfData = performance ?? [];
+  const costData = costTrends.data ?? [];
+  const topCostData = topCosts.data ?? [];
+  const perfData = performance.data ?? [];
+  const notConfigured = [costTrends, topCosts, performance].find((query) =>
+    isAnalyticsNotConfigured(query.error)
+  );
 
   return (
     <Shell>
@@ -114,108 +145,125 @@ function AnalyticsPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Cost trends */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">Cost trends</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {costData.length > 0 ? (
-              <div className="h-[240px]">
-                <AreaChart
-                  config={COST_TRENDS_CONFIG}
-                  containerHeight={240}
-                  data={costData}
-                  dataKey="date"
-                  legend={false}
-                  valueFormatter={formatDollars}
-                  yAxisProps={{ tickFormatter: formatDollarsAxis }}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No cost data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
+      {notConfigured ? (
+        <AnalyticsNotice
+          error={notConfigured.error}
+          onRetry={() => notConfigured.refetch()}
+        />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* Cost trends */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="font-medium text-sm">Cost trends</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ChartAnswer query={costTrends}>
+                {costData.length > 0 ? (
+                  <div className="h-[240px]">
+                    <AreaChart
+                      config={COST_TRENDS_CONFIG}
+                      containerHeight={240}
+                      data={costData}
+                      dataKey="date"
+                      legend={false}
+                      valueFormatter={formatDollars}
+                      yAxisProps={{ tickFormatter: formatDollarsAxis }}
+                    />
+                  </div>
+                ) : (
+                  <ChartEmptyState message="No cost data available for this time window." />
+                )}
+              </ChartAnswer>
+            </CardContent>
+          </Card>
 
-        {/* Top cost contributors */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">
-              Top cost contributors
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {topCostData.length > 0 ? (
-              <div className="h-[240px]">
-                <BarChart
-                  config={TOP_COSTS_CONFIG}
-                  containerHeight={240}
-                  data={topCostData}
-                  dataKey="name"
-                  layout="vertical"
-                  legend={false}
-                  valueFormatter={formatDollars}
-                  xAxisProps={{ tickFormatter: formatDollarsAxis }}
-                  yAxisProps={{ width: 120 }}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No project cost data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
+          {/* Top cost contributors */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="font-medium text-sm">
+                Top cost contributors
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ChartAnswer query={topCosts}>
+                {topCostData.length > 0 ? (
+                  <div className="h-[240px]">
+                    <BarChart
+                      config={TOP_COSTS_CONFIG}
+                      containerHeight={240}
+                      data={topCostData}
+                      dataKey="name"
+                      layout="vertical"
+                      legend={false}
+                      valueFormatter={formatDollars}
+                      xAxisProps={{ tickFormatter: formatDollarsAxis }}
+                      yAxisProps={{ width: 120 }}
+                    />
+                  </div>
+                ) : (
+                  <ChartEmptyState message="No project cost data available for this time window." />
+                )}
+              </ChartAnswer>
+            </CardContent>
+          </Card>
 
-        {/* Run volume */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">Run volume</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {costData.length > 0 ? (
-              <div className="h-[240px]">
-                <BarChart
-                  config={RUN_VOLUME_CONFIG}
-                  containerHeight={240}
-                  data={costData}
-                  dataKey="date"
-                  legend={false}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No run volume data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
+          {/* Run volume */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="font-medium text-sm">Run volume</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ChartAnswer query={costTrends}>
+                {costData.length > 0 ? (
+                  <div className="h-[240px]">
+                    <BarChart
+                      config={RUN_VOLUME_CONFIG}
+                      containerHeight={240}
+                      data={costData}
+                      dataKey="date"
+                      legend={false}
+                    />
+                  </div>
+                ) : (
+                  <ChartEmptyState message="No run volume data available for this time window." />
+                )}
+              </ChartAnswer>
+            </CardContent>
+          </Card>
 
-        {/* Performance */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="font-medium text-sm">Success rate</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {perfData.length > 0 ? (
-              <div className="h-[240px]">
-                <LineChart
-                  config={SUCCESS_RATE_CONFIG}
-                  containerHeight={240}
-                  data={perfData}
-                  dataKey="date"
-                  legend={false}
-                  valueFormatter={formatPercent}
-                  yAxisProps={{
-                    domain: [0, 100],
-                    tickFormatter: (value: number) => `${value}%`,
-                  }}
-                />
-              </div>
-            ) : (
-              <ChartEmptyState message="No performance data available for this time window." />
-            )}
-          </CardContent>
-        </Card>
-      </div>
+          {/* Performance */}
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="font-medium text-sm">
+                Success rate
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ChartAnswer query={performance}>
+                {perfData.length > 0 ? (
+                  <div className="h-[240px]">
+                    <LineChart
+                      config={SUCCESS_RATE_CONFIG}
+                      containerHeight={240}
+                      data={perfData}
+                      dataKey="date"
+                      legend={false}
+                      valueFormatter={formatPercent}
+                      yAxisProps={{
+                        domain: [0, 100],
+                        tickFormatter: (value: number) => `${value}%`,
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <ChartEmptyState message="No performance data available for this time window." />
+                )}
+              </ChartAnswer>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </Shell>
   );
 }

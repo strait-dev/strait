@@ -36,7 +36,6 @@ func (s *Scheduler) components() []schedulerComponent {
 		jobComponent(s.indexMaintainer.Job()),
 		jobComponent(s.debouncePoller.Job()),
 		jobComponent(s.batchFlusher.Job()),
-		jobComponent(s.statsAggregator.Job()),
 	}
 	if s.timers != nil {
 		components = append(components, component("timers", s.timers.Run))

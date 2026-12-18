@@ -339,9 +339,11 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 
 ## ClickHouse
 
+Optional. Without it the `/v1/analytics` routes answer `503` with the code [`analytics_not_configured`](/concepts/clickhouse-analytics#when-there-is-no-answer), and everything else works.
+
 | Variable | Default | Description |
 |---|---|---|
-| `CLICKHOUSE_ENABLED` | `false` | Enable the ClickHouse client and schema setup. |
+| `CLICKHOUSE_ENABLED` | `false` | Serve analytics from ClickHouse and create its tables. |
 | `CLICKHOUSE_URL` | - | ClickHouse native protocol URL. Required when `CLICKHOUSE_ENABLED=true`. |
 | `CLICKHOUSE_DATABASE` | `strait` | ClickHouse database name. |
 | `CLICKHOUSE_BATCH_SIZE` | `1000` | Max events buffered per ClickHouse insert. |

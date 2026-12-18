@@ -3,7 +3,6 @@ package clickhouse
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -19,33 +18,32 @@ const (
 	bucketHour = "hour"
 )
 
-// PgHealthQuerier provides Postgres data that cannot be served from ClickHouse
-// (current job counts, queue depth, and the cost runs reported).
-type PgHealthQuerier interface {
+// LiveCounter counts what is true now and is never exported: the jobs of a project and its waiting runs. Postgres holds
+// them.
+type LiveCounter interface {
 	CountJobs(ctx context.Context, projectID string) (total, active int, err error)
 	QueueDepth(ctx context.Context, projectID string) (int, error)
-	ReportedCostByPeriod(ctx context.Context, projectID string, from, to time.Time, daily bool) ([]store.ReportedCostPoint, error)
 }
 
-// AnalyticsStore implements analytics queries against ClickHouse tables.
-// It falls back to a PgHealthQuerier for data that only exists in Postgres
-// (job counts, queue depth, reported cost).
+// AnalyticsStore answers analytics reads from ClickHouse. It has no other source: a read that ClickHouse does not answer
+// returns ErrUnavailable or ErrQueryTimeout.
 type AnalyticsStore struct {
-	client     *Client
-	pgFallback PgHealthQuerier
+	client  *Client
+	live    LiveCounter
+	timeout time.Duration
 }
 
-// NewAnalyticsStore creates a new ClickHouse-backed analytics store.
-func NewAnalyticsStore(client *Client, pgFallback PgHealthQuerier) *AnalyticsStore {
-	return &AnalyticsStore{
-		client:     client,
-		pgFallback: pgFallback,
-	}
+// NewAnalyticsStore makes the store. The client need not have connected: each read asks the server.
+func NewAnalyticsStore(client *Client, live LiveCounter) *AnalyticsStore {
+	return &AnalyticsStore{client: client, live: live, timeout: readTimeout}
 }
 
 // GetPerformanceAnalytics returns run performance data from ClickHouse with
 // live health data from Postgres.
 func (s *AnalyticsStore) GetPerformanceAnalytics(ctx context.Context, projectID string, periodHours int) (*store.PerformanceAnalytics, error) {
+	ctx, cancel := s.limited(ctx)
+	defer cancel()
+
 	since := time.Now().Add(-time.Duration(periodHours) * time.Hour)
 	result := &store.PerformanceAnalytics{
 		Throughput: store.ThroughputStats{PeriodHours: periodHours},
@@ -63,16 +61,15 @@ func (s *AnalyticsStore) GetPerformanceAnalytics(ctx context.Context, projectID 
 		return nil, err
 	}
 
-	// Live data from Postgres.
-	if s.pgFallback != nil {
-		total, active, err := s.pgFallback.CountJobs(ctx, projectID)
+	if s.live != nil {
+		total, active, err := s.live.CountJobs(ctx, projectID)
 		if err != nil {
 			return nil, fmt.Errorf("clickhouse analytics count jobs: %w", err)
 		}
 		result.HealthSummary.TotalJobs = total
 		result.HealthSummary.ActiveJobs = active
 
-		depth, err := s.pgFallback.QueueDepth(ctx, projectID)
+		depth, err := s.live.QueueDepth(ctx, projectID)
 		if err != nil {
 			return nil, fmt.Errorf("clickhouse analytics queue depth: %w", err)
 		}
@@ -84,19 +81,23 @@ func (s *AnalyticsStore) GetPerformanceAnalytics(ctx context.Context, projectID 
 
 // GetCostAnalytics returns aggregated cost data from ClickHouse.
 func (s *AnalyticsStore) GetCostAnalytics(ctx context.Context, projectID string, from, to time.Time) (*store.CostAnalytics, error) {
+	ctx, cancel := s.limited(ctx)
+	defer cancel()
 	result := &store.CostAnalytics{}
 
 	usageQuery := `
 		SELECT coalesce(sum(compute_cost_microusd), 0),
+			coalesce(sum(cost_microusd), 0),
 			count()
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
-	usageRow, err := s.client.QueryRow(ctx, usageQuery, projectID, from, to)
+	usageRow, err := s.queryRow(ctx, usageQuery, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse cost analytics launch totals: %w", err)
 	}
 	if err := usageRow.Scan(
 		&result.TotalSpendMicrousd,
+		&result.ReportedCostMicrousd,
 		&result.RunCount,
 	); err != nil {
 		return nil, fmt.Errorf("clickhouse cost analytics launch totals: %w", err)
@@ -108,17 +109,6 @@ func (s *AnalyticsStore) GetCostAnalytics(ctx context.Context, projectID string,
 	}
 	result.ByJob = byJob
 
-	// Cost reports are not exported to ClickHouse.
-	if s.pgFallback != nil {
-		reported, err := s.pgFallback.ReportedCostByPeriod(ctx, projectID, from, to, true)
-		if err != nil {
-			return nil, fmt.Errorf("clickhouse cost analytics reported cost: %w", err)
-		}
-		for _, point := range reported {
-			result.ReportedCostMicrousd += point.MicroUSD
-		}
-	}
-
 	return result, nil
 }
 
@@ -127,46 +117,63 @@ func isShortPeriod(from, to time.Time) bool {
 	return to.Sub(from) <= 24*time.Hour
 }
 
-// GetCostTrends returns a time-series of cost data points from ClickHouse.
+// GetCostTrends returns the cost by hour of a window of a day or less, and by UTC day of a longer one. Reported cost
+// counts in the period its run was created in, once the run has ended.
 func (s *AnalyticsStore) GetCostTrends(ctx context.Context, projectID string, from, to time.Time) ([]store.CostTrendPoint, error) {
-	var truncFn string
-	if isShortPeriod(from, to) {
-		truncFn = truncHour
-	} else {
-		truncFn = truncDay
+	query := `
+		SELECT toStartOfHour(created_at, 'UTC') AS period,
+			sum(compute_cost_microusd),
+			sum(cost_microusd),
+			count()
+		FROM run_analytics
+		WHERE project_id = ? AND created_at >= ? AND created_at < ?
+		GROUP BY period
+		ORDER BY period`
+	args := []any{projectID, from, to}
+	if !isShortPeriod(from, to) {
+		query = `
+		SELECT toDateTime(date, 'UTC') AS period,
+			sum(compute),
+			sum(reported),
+			sum(runs)
+		FROM (
+			SELECT day AS date, compute_cost_microusd AS compute, toInt64(0) AS reported, run_count AS runs
+			FROM cost_daily
+			WHERE project_id = ? AND day >= ? AND day < ?
+			UNION ALL
+			SELECT day AS date, toInt64(0) AS compute, total_cost_microusd AS reported, toUInt64(0) AS runs
+			FROM run_stats_daily
+			WHERE project_id = ? AND day >= ? AND day < ?
+			UNION ALL
+			SELECT toDate(created_at, 'UTC') AS date, compute_cost_microusd AS compute, cost_microusd AS reported, toUInt64(1) AS runs
+			FROM run_analytics
+			WHERE project_id = ? AND created_at >= ? AND created_at < ? AND NOT (created_at >= ? AND created_at < ?)
+		)
+		GROUP BY date
+		ORDER BY date`
+		args = slices.Concat(dailyArgs(projectID, from, to), dailyArgs(projectID, from, to), edgeArgs(projectID, from, to))
 	}
 
-	query := fmt.Sprintf(`
-		SELECT %s(ra.created_at) AS period,
-			coalesce(sum(ra.compute_cost_microusd), 0) AS compute_cost,
-			count()
-		FROM run_analytics ra
-		WHERE ra.project_id = ? AND ra.created_at >= ? AND ra.created_at < ?
-		GROUP BY period
-		ORDER BY period`, truncFn)
-
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse cost trends: %w", err)
 	}
 	defer rows.Close()
 
 	points := make([]store.CostTrendPoint, 0)
-	var periods []time.Time
 	for rows.Next() {
 		var p store.CostTrendPoint
 		var period time.Time
-		if err := rows.Scan(&period, &p.SpendMicrousd, &p.RunCount); err != nil {
+		if err := rows.Scan(&period, &p.SpendMicrousd, &p.ReportedCostMicrousd, &p.RunCount); err != nil {
 			return nil, fmt.Errorf("clickhouse cost trends scan: %w", err)
 		}
 		p.Period = period.Format(time.RFC3339)
 		points = append(points, p)
-		periods = append(periods, period)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("clickhouse cost trends rows: %w", err)
 	}
-	return s.addReportedTrend(ctx, projectID, from, to, points, periods)
+	return points, nil
 }
 
 // GetTopCosts returns top-cost entities by recorded compute cost.
@@ -183,7 +190,7 @@ func (s *AnalyticsStore) GetTopCosts(ctx context.Context, projectID string, from
 		ORDER BY cost DESC, run_count DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse top costs: %w", err)
 	}
@@ -238,7 +245,7 @@ func (s *AnalyticsStore) GetCostOutliers(ctx context.Context, projectID string, 
 		ORDER BY deviations_above DESC
 		LIMIT 100`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, threshold)
+	rows, err := s.query(ctx, query, projectID, from, to, threshold)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse cost outliers: %w", err)
 	}
@@ -282,7 +289,7 @@ func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string,
 			AND requested_at < ?`
 
 	var stats store.ApprovalStats
-	approvalRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
+	approvalRow, err := s.queryRow(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse approval stats: %w", err)
 	}
@@ -299,15 +306,15 @@ func (s *AnalyticsStore) GetApprovalStats(ctx context.Context, projectID string,
 	return &stats, nil
 }
 
-// PgHealthAdapter implements PgHealthQuerier by running simple count queries
-// against Postgres.
+// PgHealthAdapter is the LiveCounter over Postgres.
 type PgHealthAdapter struct {
 	pool store.DBTX
 }
 
-// NewPgHealthAdapter creates a PgHealthQuerier backed by db.
+// NewPgHealthAdapter creates a LiveCounter that reads db under the read scope of the request, so a pool with
+// no free connection refuses the request at once instead of holding it for the time limit of the read.
 func NewPgHealthAdapter(db store.DBTX) *PgHealthAdapter {
-	return &PgHealthAdapter{pool: db}
+	return &PgHealthAdapter{pool: store.RouteByContext(db)}
 }
 
 func (a *PgHealthAdapter) CountJobs(ctx context.Context, projectID string) (total, active int, err error) {
@@ -323,15 +330,6 @@ func (a *PgHealthAdapter) CountJobs(ctx context.Context, projectID string) (tota
 	return total, active, nil
 }
 
-// ReportedCostByPeriod implements PgHealthQuerier.
-func (a *PgHealthAdapter) ReportedCostByPeriod(ctx context.Context, projectID string, from, to time.Time, daily bool) ([]store.ReportedCostPoint, error) {
-	scope, err := store.NewProjectScope(projectID)
-	if err != nil {
-		return nil, fmt.Errorf("reported cost: %w", err)
-	}
-	return store.New(a.pool).GetReportedCostByPeriod(ctx, scope, from, to, daily)
-}
-
 func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int, error) {
 	var depth int
 	err := a.pool.QueryRow(ctx,
@@ -344,15 +342,30 @@ func (a *PgHealthAdapter) QueueDepth(ctx context.Context, projectID string) (int
 	return depth, nil
 }
 
-// GetRunTimeline returns run status counts grouped by time bucket.
+// GetRunTimeline returns run status counts by hour, or by UTC day.
 func (s *AnalyticsStore) GetRunTimeline(ctx context.Context, projectID string, from, to time.Time, bucket string) ([]store.RunTimelineBucket, error) {
-	truncFn := truncDay
+	query := `
+		SELECT toDateTime(date, 'UTC') AS period,
+			sum(completed),
+			sum(failed),
+			sum(timed_out),
+			sum(total)
+		FROM (
+			SELECT day AS date, completed, failed, timed_out, total
+			FROM run_stats_daily
+			WHERE project_id = ? AND day >= ? AND day < ?
+			UNION ALL
+			SELECT toDate(created_at, 'UTC') AS date, toUInt64(status = 'completed') AS completed, toUInt64(status = 'failed') AS failed,
+				toUInt64(status = 'timed_out') AS timed_out, toUInt64(1) AS total
+			FROM run_analytics
+			WHERE project_id = ? AND created_at >= ? AND created_at < ? AND NOT (created_at >= ? AND created_at < ?)
+		)
+		GROUP BY date
+		ORDER BY date`
+	args := slices.Concat(dailyArgs(projectID, from, to), edgeArgs(projectID, from, to))
 	if bucket == bucketHour {
-		truncFn = truncHour
-	}
-
-	query := fmt.Sprintf(`
-		SELECT %s(created_at) AS period,
+		query = `
+		SELECT toStartOfHour(created_at, 'UTC') AS period,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
 			countIf(status = 'timed_out') AS timed_out,
@@ -360,9 +373,11 @@ func (s *AnalyticsStore) GetRunTimeline(ctx context.Context, projectID string, f
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?
 		GROUP BY period
-		ORDER BY period`, truncFn)
+		ORDER BY period`
+		args = []any{projectID, from, to}
+	}
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse run timeline: %w", err)
 	}
@@ -400,7 +415,7 @@ func (s *AnalyticsStore) GetRunDurationDistribution(ctx context.Context, project
 		GROUP BY range
 		ORDER BY min(duration_ms)`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse duration distribution: %w", err)
 	}
@@ -443,7 +458,7 @@ func (s *AnalyticsStore) GetRunFailureReasons(ctx context.Context, projectID str
 		ORDER BY count DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse failure reasons: %w", err)
 	}
@@ -526,7 +541,7 @@ func (s *AnalyticsStore) GetRunSummary(ctx context.Context, projectID string, fr
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
 
 	var summary store.RunSummary
-	summaryRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
+	summaryRow, err := s.queryRow(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse run summary: %w", err)
 	}
@@ -584,7 +599,7 @@ func (s *AnalyticsStore) GetRunsByTrigger(ctx context.Context, projectID string,
 		GROUP BY triggered_by
 		ORDER BY total DESC`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse runs by trigger: %w", err)
 	}
@@ -609,7 +624,7 @@ func (s *AnalyticsStore) GetJobHistory(ctx context.Context, projectID, jobID str
 	}
 
 	query := fmt.Sprintf(`
-		SELECT %s(created_at) AS period,
+		SELECT %s(created_at, 'UTC') AS period,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
 			ifNotFinite(avg(duration_ms), 0) AS avg_duration_ms,
@@ -619,7 +634,7 @@ func (s *AnalyticsStore) GetJobHistory(ctx context.Context, projectID, jobID str
 		GROUP BY period
 		ORDER BY period`, truncFn)
 
-	rows, err := s.client.Query(ctx, query, projectID, jobID, from, to)
+	rows, err := s.query(ctx, query, projectID, jobID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse job history: %w", err)
 	}
@@ -658,7 +673,7 @@ func (s *AnalyticsStore) GetJobComparison(ctx context.Context, projectID string,
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY total DESC`
 
-	rows, err := s.client.Query(ctx, query, projectID, jobIDs, from, to)
+	rows, err := s.query(ctx, query, projectID, jobIDs, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse job comparison: %w", err)
 	}
@@ -695,7 +710,7 @@ func (s *AnalyticsStore) GetJobReliability(ctx context.Context, projectID string
 		ORDER BY success_rate ASC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse job reliability: %w", err)
 	}
@@ -726,7 +741,7 @@ func (s *AnalyticsStore) GetRunsByVersion(ctx context.Context, projectID, jobID 
 		GROUP BY job_version_id
 		ORDER BY total DESC`
 
-	rows, err := s.client.Query(ctx, query, projectID, jobID, from, to)
+	rows, err := s.query(ctx, query, projectID, jobID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse runs by version: %w", err)
 	}
@@ -761,7 +776,7 @@ func (s *AnalyticsStore) GetJobCostRanking(ctx context.Context, projectID string
 		ORDER BY total_cost DESC, run_count DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse job cost ranking: %w", err)
 	}
@@ -797,7 +812,7 @@ func (s *AnalyticsStore) GetTopFailingJobs(ctx context.Context, projectID string
 		ORDER BY failed_count DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse top failing jobs: %w", err)
 	}
@@ -832,7 +847,7 @@ func (s *AnalyticsStore) GetTagSummary(ctx context.Context, projectID string, fr
 		ORDER BY total DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse tag summary: %w", err)
 	}
@@ -872,7 +887,7 @@ func (s *AnalyticsStore) GetTopFailingTags(ctx context.Context, projectID string
 		ORDER BY failed DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse top failing tags: %w", err)
 	}
@@ -905,7 +920,7 @@ func (s *AnalyticsStore) GetTagCost(ctx context.Context, projectID string, from,
 		ORDER BY total_cost DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse tag cost: %w", err)
 	}
@@ -938,7 +953,7 @@ func (s *AnalyticsStore) GetPipelineStepDurations(ctx context.Context, projectID
 		GROUP BY step_ref
 		ORDER BY avg_ms DESC`
 
-	rows, err := s.client.Query(ctx, query, projectID, pipelineID, from, to)
+	rows, err := s.query(ctx, query, projectID, pipelineID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse pipeline step durations: %w", err)
 	}
@@ -965,7 +980,7 @@ func (s *AnalyticsStore) GetPipelineCompletionRates(ctx context.Context, project
 	}
 
 	query := fmt.Sprintf(`
-		SELECT %s(created_at) AS period,
+		SELECT %s(created_at, 'UTC') AS period,
 			countIf(status = 'completed') AS completed,
 			countIf(status = 'failed') AS failed,
 			countIf(status = 'timed_out') AS timed_out
@@ -974,7 +989,7 @@ func (s *AnalyticsStore) GetPipelineCompletionRates(ctx context.Context, project
 		GROUP BY period
 		ORDER BY period`, truncFn)
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse pipeline completion rates: %w", err)
 	}
@@ -1009,7 +1024,7 @@ func (s *AnalyticsStore) GetPipelineSummary(ctx context.Context, projectID strin
 		WHERE project_id = ? AND created_at >= ? AND created_at < ?`
 
 	var summary store.PipelineSummary
-	wfRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
+	wfRow, err := s.queryRow(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse pipeline summary: %w", err)
 	}
@@ -1037,7 +1052,7 @@ func (s *AnalyticsStore) GetWebhookDeliveryStats(ctx context.Context, projectID 
 		GROUP BY webhook_host
 		ORDER BY total DESC`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse webhook delivery stats: %w", err)
 	}
@@ -1066,7 +1081,7 @@ func (s *AnalyticsStore) GetWebhookEndpointHealth(ctx context.Context, projectID
 
 	query := fmt.Sprintf(`
 		SELECT webhook_host,
-			%s(created_at) AS period,
+			%s(created_at, 'UTC') AS period,
 			CASE WHEN count() > 0
 				THEN countIf(status = 'delivered') / count()
 				ELSE 0
@@ -1077,7 +1092,7 @@ func (s *AnalyticsStore) GetWebhookEndpointHealth(ctx context.Context, projectID
 		GROUP BY webhook_host, period
 		ORDER BY webhook_host, period`, truncFn)
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse webhook endpoint health: %w", err)
 	}
@@ -1115,7 +1130,7 @@ func (s *AnalyticsStore) GetTopFailingWebhooks(ctx context.Context, projectID st
 		ORDER BY failed DESC
 		LIMIT ?`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to, limit)
+	rows, err := s.query(ctx, query, projectID, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse top failing webhooks: %w", err)
 	}
@@ -1141,7 +1156,7 @@ func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, f
 	}
 
 	query := fmt.Sprintf(`
-		SELECT %s(created_at) AS period,
+		SELECT %s(created_at, 'UTC') AS period,
 			uniqExactIf(trigger_id, status = 'waiting') AS created,
 			uniqExactIf(trigger_id, status = 'received') AS received,
 			uniqExactIf(trigger_id, status = 'timed_out') AS timed_out
@@ -1150,7 +1165,7 @@ func (s *AnalyticsStore) GetEventVolume(ctx context.Context, projectID string, f
 		GROUP BY period
 		ORDER BY period`, truncFn)
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse event volume: %w", err)
 	}
@@ -1195,7 +1210,7 @@ func (s *AnalyticsStore) GetEventLatency(ctx context.Context, projectID string, 
 		)`
 
 	var stats store.EventLatencyStats
-	latencyRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
+	latencyRow, err := s.queryRow(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse event latency: %w", err)
 	}
@@ -1211,12 +1226,18 @@ func (s *AnalyticsStore) GetEventLatency(ctx context.Context, projectID string, 
 func (s *AnalyticsStore) GetCostForecast(ctx context.Context, projectID string, from, to time.Time) (*store.CostForecast, error) {
 	query := `
 		WITH daily AS (
-			SELECT toStartOfDay(created_at) AS day,
-				sum(compute_cost_microusd) AS daily_cost
-			FROM run_analytics
-			WHERE project_id = ? AND created_at >= ? AND created_at < ?
-			GROUP BY day
-			ORDER BY day
+			SELECT date, sum(cost) AS daily_cost
+			FROM (
+				SELECT day AS date, compute_cost_microusd AS cost
+				FROM cost_daily
+				WHERE project_id = ? AND day >= ? AND day < ?
+				UNION ALL
+				SELECT toDate(created_at, 'UTC') AS date, compute_cost_microusd AS cost
+				FROM run_analytics
+				WHERE project_id = ? AND created_at >= ? AND created_at < ? AND NOT (created_at >= ? AND created_at < ?)
+			)
+			GROUP BY date
+			ORDER BY date
 		)
 		SELECT
 			ifNotFinite(avg(daily_cost), 0) AS daily_rate,
@@ -1228,7 +1249,8 @@ func (s *AnalyticsStore) GetCostForecast(ctx context.Context, projectID string, 
 		FROM daily`
 
 	var forecast store.CostForecast
-	forecastRow, err := s.client.QueryRow(ctx, query, projectID, from, to)
+	forecastRow, err := s.queryRow(ctx, query,
+		slices.Concat(dailyArgs(projectID, from, to), edgeArgs(projectID, from, to))...)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse cost forecast: %w", err)
 	}
@@ -1254,7 +1276,7 @@ func (s *AnalyticsStore) GetCostByTrigger(ctx context.Context, projectID string,
 		GROUP BY ra.triggered_by
 		ORDER BY cost DESC`
 
-	rows, err := s.client.Query(ctx, query, projectID, from, to)
+	rows, err := s.query(ctx, query, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse cost by trigger: %w", err)
 	}
@@ -1335,7 +1357,7 @@ func (s *AnalyticsStore) slowestJobs(ctx context.Context, projectID string, sinc
 		LIMIT 10`
 
 	jobs := make([]store.JobPerformance, 0, 10)
-	rows, err := s.client.Query(ctx, slowestQuery, projectID, since)
+	rows, err := s.query(ctx, slowestQuery, projectID, since)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse analytics slowest jobs: %w", err)
 	}
@@ -1366,7 +1388,7 @@ func (s *AnalyticsStore) scanThroughput(ctx context.Context, projectID string, s
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ?`
 
-	throughputRow, err := s.client.QueryRow(ctx, throughputQuery, projectID, since)
+	throughputRow, err := s.queryRow(ctx, throughputQuery, projectID, since)
 	if err != nil {
 		return fmt.Errorf("clickhouse analytics throughput: %w", err)
 	}
@@ -1393,7 +1415,7 @@ func (s *AnalyticsStore) scanHealth(ctx context.Context, projectID string, since
 		FROM run_analytics
 		WHERE project_id = ? AND created_at >= ?`
 
-	healthRow, err := s.client.QueryRow(ctx, healthQuery, projectID, since)
+	healthRow, err := s.queryRow(ctx, healthQuery, projectID, since)
 	if err != nil {
 		return fmt.Errorf("clickhouse analytics health: %w", err)
 	}
@@ -1418,7 +1440,7 @@ func (s *AnalyticsStore) costByJob(ctx context.Context, projectID string, from, 
 		GROUP BY ra.job_id, jm.slug
 		ORDER BY coalesce(sum(ra.compute_cost_microusd), 0) DESC, count() DESC`
 	byJob := make([]store.CostByJob, 0)
-	jobRows, err := s.client.Query(ctx, jobQuery, projectID, from, to)
+	jobRows, err := s.query(ctx, jobQuery, projectID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("clickhouse cost analytics by job: %w", err)
 	}
@@ -1434,35 +1456,4 @@ func (s *AnalyticsStore) costByJob(ctx context.Context, projectID string, from, 
 		return nil, fmt.Errorf("clickhouse cost analytics by job rows: %w", err)
 	}
 	return byJob, nil
-}
-
-// addReportedTrend adds the reported cost Postgres holds to points, whose times are in
-// periods, and adds a point for a period that only has reported cost.
-func (s *AnalyticsStore) addReportedTrend(ctx context.Context, projectID string, from, to time.Time,
-	points []store.CostTrendPoint, periods []time.Time,
-) ([]store.CostTrendPoint, error) {
-	if s.pgFallback == nil {
-		return points, nil
-	}
-	reported, err := s.pgFallback.ReportedCostByPeriod(ctx, projectID, from, to, !isShortPeriod(from, to))
-	if err != nil {
-		return nil, fmt.Errorf("clickhouse cost trends reported cost: %w", err)
-	}
-	at := make(map[int64]store.CostTrendPoint, len(points))
-	for i, point := range points {
-		at[periods[i].Unix()] = point //nolint:nilaway // periods is parallel to points
-	}
-	for _, r := range reported {
-		point, ok := at[r.Period.Unix()]
-		if !ok {
-			point.Period = r.Period.UTC().Format(time.RFC3339)
-		}
-		point.ReportedCostMicrousd = r.MicroUSD
-		at[r.Period.Unix()] = point
-	}
-	merged := make([]store.CostTrendPoint, 0, len(at))
-	for _, period := range slices.Sorted(maps.Keys(at)) {
-		merged = append(merged, at[period])
-	}
-	return merged, nil
 }
