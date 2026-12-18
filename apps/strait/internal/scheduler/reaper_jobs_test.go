@@ -70,6 +70,11 @@ func (s *passRecordingStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (
 	return 0, nil
 }
 
+func (s *passRecordingStore) SweepIdleCircuits(context.Context, store.SystemScope, int) (int64, error) {
+	s.note("idle circuits")
+	return 0, nil
+}
+
 func (s *passRecordingStore) ListAuditEventsDeadletterWithAttempts(context.Context, int) ([]domain.AuditEvent, []string, []store.AuditDeadletterAttemptInfo, error) {
 	s.note("audit dead letter")
 	return nil, nil, nil, nil
@@ -82,7 +87,7 @@ func TestReaperJobs(t *testing.T) {
 
 	recovery := []string{"stale runs", "expired runs", "stuck deliveries"}
 	repair := []string{"received events", "stalled pipelines", "orphaned steps"}
-	housekeeping := []string{"dead letter depth", "queue depth", "dead keys", "audit dead letter"}
+	housekeeping := []string{"dead letter depth", "queue depth", "dead keys", "idle circuits", "audit dead letter"}
 	rotation := []string{"key rotation"}
 	newReaper := func() (*Reaper, *passRecordingStore) {
 		st := &passRecordingStore{mockReaperStore: &mockReaperStore{}}

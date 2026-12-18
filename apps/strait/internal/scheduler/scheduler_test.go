@@ -611,6 +611,10 @@ func (m *mockSchedulerStore) ResumeFromReceivedWait(context.Context, string, str
 	return false, nil
 }
 
+func (*mockSchedulerStore) SweepIdleCircuits(context.Context, store.SystemScope, int) (int64, error) {
+	return 0, nil
+}
+
 func (*mockSchedulerStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (int64, error) {
 	return 0, nil
 }

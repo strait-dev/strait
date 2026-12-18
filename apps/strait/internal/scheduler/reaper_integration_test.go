@@ -160,6 +160,10 @@ func (baseReaperStore) ListStalledPipelineRuns(context.Context, time.Duration) (
 	return nil, nil
 }
 
+func (baseReaperStore) SweepIdleCircuits(context.Context, store.SystemScope, int) (int64, error) {
+	return 0, nil
+}
+
 func (baseReaperStore) PurgeDeadAPIKeys(context.Context, time.Time, int) (int64, error) {
 	return 0, nil
 }

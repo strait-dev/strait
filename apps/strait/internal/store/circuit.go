@@ -198,3 +198,33 @@ func (q *Queries) RecordEndpointCircuitSuccess(ctx context.Context, endpointURL 
 
 	return nil
 }
+
+// EndpointCircuitKept is how long the circuit of an endpoint is kept after its last change.
+const EndpointCircuitKept = 30 * 24 * time.Hour
+
+// SweepIdleCircuits deletes up to limit circuits that did not change for EndpointCircuitKept and do not hold their
+// endpoint back. An endpoint without a row has a closed circuit, as a new endpoint does. The rows are keyed by a hash
+// that names no project, so this is also what removes the rows of a deleted project.
+func (q *Queries) SweepIdleCircuits(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepIdleCircuits")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep idle circuits: %w", err)
+	}
+	// The rows are locked in key order, as the close of a batch of circuits locks them, and the lock tests them again,
+	// so a circuit that a call changes while the statement waits for it is kept.
+	tag, err := q.db.Exec(ctx, `
+		DELETE FROM endpoint_circuit_state
+		WHERE endpoint_url IN (
+			SELECT endpoint_url FROM endpoint_circuit_state
+			WHERE updated_at < now() - make_interval(secs => $1::float8)
+			  AND (half_open_until IS NULL OR half_open_until < now())
+			ORDER BY endpoint_url
+			LIMIT $2
+			FOR UPDATE)`, EndpointCircuitKept.Seconds(), limit)
+	if err != nil {
+		return 0, fmt.Errorf("sweep idle circuits: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
