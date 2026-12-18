@@ -113,14 +113,33 @@ const (
 		SELECT 1 FROM project_member_roles m, LATERAL (SELECT ARRAY[m.user_id, '` + ApprovalRolePrefix + `' || m.role_id::text] AS names) AS k
 		WHERE m.project_id = a.project_id AND k.names && ` + approvalDeciders + ` AND k.names && ` + approvalRouteNames + `))`
 
+	// approvalStepLeftNobody says that everybody the approval a, which has no route, names has left the project:
+	// nobody is a member of it by id or by role, or a manager of its organization. A key or a machine is no
+	// member and cannot leave, so one that is named always counts.
+	approvalStepLeftNobody = `(NOT EXISTS (
+		SELECT 1 FROM project_member_roles m
+		WHERE m.project_id = a.project_id AND ARRAY[m.user_id, '` + ApprovalRolePrefix + `' || m.role_id::text] && ` + approvalDeciders + `)
+		AND NOT EXISTS (
+		SELECT 1 FROM projects p JOIN org_members o ON o.org_id = p.org_id
+		WHERE p.id = a.project_id AND o.user_id = ANY(` + approvalDeciders + `)
+		  AND o.role IN ('` + string(domain.OrgRoleOwner) + `', '` + string(domain.OrgRoleAdmin) + `'))
+		AND NOT EXISTS (
+		SELECT 1 FROM unnest(` + approvalDeciders + `) AS entry WHERE entry LIKE 'apikey:%' OR entry LIKE 'oidc:%'))`
+
 	// approvalVoterIsEligible says the voter may answer the approval a. When its
-	// route left nobody who can, the admins of the project may.
+	// route, or its own list, left nobody who can, the admins of the project may.
 	approvalVoterIsEligible = `((SELECT allowed FROM voter) AND CASE WHEN a.route_id IS NULL
 		THEN ` + approvalDeciders + ` && (SELECT keys FROM voter)
+			OR '` + ApprovalAnyAdmin + `' = ANY((SELECT keys FROM voter)::text[]) AND ` + approvalStepLeftNobody + `
 		ELSE EXISTS (SELECT 1 FROM approval_routes r WHERE r.id = a.route_id AND r.project_id = a.project_id AND (
 			` + approvalDeciders + ` && (SELECT keys FROM voter) AND ` + approvalRouteNames + ` && (SELECT keys FROM voter)
 			OR '` + ApprovalAnyAdmin + `' = ANY((SELECT keys FROM voter)::text[]) AND ` + approvalRouteLeftNobody + `))
 		END)`
+
+	// approvalVoterMayApprove says the voter $2 did not ask for the approval a and is not the person its run acts
+	// for, or the project allows that now.
+	approvalVoterMayApprove = `(a.requested_by IS DISTINCT FROM $2 AND a.on_behalf_of IS DISTINCT FROM $2
+		OR EXISTS (SELECT 1 FROM approval_settings s WHERE s.project_id = a.project_id AND s.allow_self_approval))`
 
 	// approvalLapsed says the time to answer has passed, by the clock and not by
 	// the timer, which may be late.
@@ -227,7 +246,7 @@ func (q *Queries) GetApproverPermissionsScoped(ctx context.Context, scope Projec
 }
 
 // HoldApprovalRights keeps the role of the person, their place in the project's
-// organization and the route from changing until the transaction ends. What the
+// organization, the route and the project's approval settings from changing until the transaction ends. What the
 // next statements read about the right to decide is then true when the decision
 // commits: a removal either committed before, and they see it, or waits for the
 // decision. It takes these locks after those of the run, and in the order a
@@ -252,8 +271,12 @@ func (q *Queries) HoldApprovalRights(ctx context.Context, scope TenantScope, use
 		org AS MATERIALIZED (
 			SELECT 1 FROM org_members o JOIN projects p ON p.org_id = o.org_id
 			WHERE p.id = $1 AND o.user_id = $2 FOR SHARE OF o
+		),
+		settings AS MATERIALIZED (
+			SELECT 1 FROM approval_settings WHERE project_id = $1 FOR SHARE
 		)
-		SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM route), (SELECT count(*) FROM org)`,
+		SELECT (SELECT count(*) FROM member), (SELECT count(*) FROM route), (SELECT count(*) FROM org),
+		       (SELECT count(*) FROM settings)`,
 		Args:   []any{projectID, userID, nilIfEmptyString(routeID)},
 		Failed: func(err error) error { return fmt.Errorf("hold approval rights: %w", err) },
 	})
@@ -262,7 +285,7 @@ func (q *Queries) HoldApprovalRights(ctx context.Context, scope TenantScope, use
 // DecideApproval stores the voter's answer, moves the approval to state and
 // announces it, all in one statement. It reports false, and changes nothing, when
 // the approval no longer waits, its time has passed, or the voter is not one of
-// its approvers or has lost the permission.
+// its approvers, has lost the permission, or would approve what they asked for.
 func (q *Queries) DecideApproval(
 	ctx context.Context, scope TenantScope, voter ApprovalVoter, state string, d ApprovalDecision,
 ) (*Approval, *ApprovalDecision, bool, error) {
@@ -280,7 +303,8 @@ func (q *Queries) DecideApproval(
 		changed AS (
 			UPDATE approvals a SET state = $6, reason_code = $7, decided_at = clock_timestamp()
 			WHERE a.id = $5 AND a.project_id = $1` + inEnvironment(&args, "a.environment_id", environmentID) + `
-			  AND a.state = 'pending' AND NOT ` + approvalLapsed + ` AND ` + approvalVoterIsEligible + ` AND ` + liveProject("$1") + `
+			  AND a.state = 'pending' AND NOT ` + approvalLapsed + ` AND ` + approvalVoterIsEligible + `
+			  AND ($6 <> 'approved' OR ` + approvalVoterMayApprove + `) AND ` + liveProject("$1") + `
 			RETURNING a.*
 		),
 		decision AS (

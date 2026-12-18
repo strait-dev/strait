@@ -176,6 +176,49 @@ func TestRemovedWhileDeciding(t *testing.T) {
 	}
 }
 
+// APPR-097: self approval is turned off after the look at the approval. The write reads the setting again, and a
+// change that comes later waits for the answer.
+func TestSelfApprovalTurnedOffWhileDeciding(t *testing.T) {
+	setup := func(t *testing.T) (*world, *approvals.Approval) {
+		t.Helper()
+		w := newWorld(t)
+		w.route(t, nil)
+		a, err := w.requestAction(t.Context(), approvals.ActionRequest{
+			ActionID: newID(), RunID: w.run(t), Subject: approvals.Subject{RiskTier: "critical"}, RequestedBy: "apikey:1", OnBehalfOf: "ana",
+		})
+		require.NoError(t, err)
+		require.NoError(t, approvals.SaveSettings(w.ctx(t), w.q, w.scope, approvals.Settings{AllowSelfApproval: true}))
+		return w, a
+	}
+	const turnOff = `UPDATE approval_settings SET allow_self_approval = false WHERE project_id = `
+
+	t.Run("APPR-097 before the write refuses the approval", func(t *testing.T) {
+		w, a := setup(t)
+		w.onRuns(t, testRuns{q: w.q, lock: func() { execSQL(t, turnOff+"$1", w.project) }})
+		_, err := w.s.Decide(t.Context(), w.scope, w.user("ana"), approve(a))
+		require.ErrorIs(t, err, approvals.ErrNotApprover)
+		assert.Equal(t, approvals.StatePending, state(t, a))
+		assert.Zero(t, wakes(t, a))
+
+		_, err = w.s.Decide(t.Context(), w.scope, w.user("ana"), reject(a))
+		require.NoError(t, err, "a person may reject what they asked for")
+	})
+
+	t.Run("APPR-097 after the write waits for the answer", func(t *testing.T) {
+		w, a := setup(t)
+		var changed error
+		w.onRuns(t, testRuns{q: w.q, commit: func() error {
+			_, changed = approvalsDB.Pool.Exec(t.Context(), `SET LOCAL lock_timeout = '200ms'; `+turnOff+"'"+w.project+"'",
+				pgx.QueryExecModeSimpleProtocol)
+			return nil
+		}})
+		_, err := w.s.Decide(t.Context(), w.scope, w.user("ana"), approve(a))
+		require.NoError(t, err)
+		require.ErrorContains(t, changed, "lock timeout")
+		settled(t, a)
+	})
+}
+
 // APPR-090: the time to answer passes after the look at the approval and before the write of the answer. The write
 // checks the clock again, so nothing of the answer is kept, and the timer still ends the approval as expired.
 func TestExpiresWhileDeciding(t *testing.T) {
