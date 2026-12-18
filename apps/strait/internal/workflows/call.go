@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/guard"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 
@@ -275,16 +278,36 @@ func (e *Engine) End(ctx context.Context, scope store.ProjectScope, run *store.W
 		policy, _ = parseRetryPolicy(nil)
 	}
 	d := decider{end: end, policy: policy, now: e.now(), random: e.random(), gone: run.VersionGone}
-	move, err := e.db.EndWorkflowCall(ctx, scope, store.WorkflowCallEnd{
+	write := store.WorkflowCallEnd{
 		RunID: run.RunID, Attempt: run.Attempt, Claim: run.Claim, Steps: end.steps(), CountRows: end.countsRows(),
 		Charge: callCharge(run, end),
-	}, d.decide)
+	}
+	move, err := e.writeEnd(ctx, scope, write, d.decide)
+	if store.RefusedValue(err) {
+		// The same end would be refused each time, and the run called again for nothing.
+		slog.ErrorContext(ctx, "workflow call: the database refused a value of its end", "run_id", run.RunID, "error", err)
+		final := unstorableEnd("the end of the call cannot be stored: the database refused a value of it")
+		d.end = CallEnd{Final: &final}
+		move, err = e.writeEnd(ctx, scope, write, d.decide)
+	}
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("end workflow call: %w", err)
 	}
 	recordCallEnd(ctx, move)
 	return move, nil
 }
+
+const (
+	// endRetryFor is how long the end of a call is kept while the database is away. The outcome of the call is
+	// only in this process until then. It bounds the tries that hang as well as those that fail at once.
+	endRetryFor = 2 * time.Minute
+	// endTries tries with endBackoff between them last longer than endRetryFor, which is what ends them.
+	endTries = 128
+	// endTimeout bounds one try, so that a database that says nothing does not hold the call for ever.
+	endTimeout = 30 * time.Second
+)
+
+var endBackoff = tick.Backoff{Min: 200 * time.Millisecond, Max: 2 * time.Second}
 
 // callCharge is the cost of a call that went out: the flat cost of a call of its dispatch mode, which is also
 // what its claim reserved when the workflow has no estimate. A call reports no spend of its own in protocol 1.0.
@@ -357,6 +380,17 @@ func Durations(run *store.WorkflowCallRun) (budget, timeout time.Duration) {
 func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) ([]byte, error) {
 	page, err := e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
 	return e.encodeBody(ctx, scope, &store.WorkflowCallOpen{Run: run, Journal: page, JournalErr: err}, budget, timeout)
+}
+
+// writeEnd writes the end of a call, again while the database does not answer. A try after one that committed
+// finds that the claim no longer holds the run: it charges nothing, moves nothing and returns the zero move
+// (specs/workflowcall, CompleteAnswerLost).
+func (e *Engine) writeEnd(ctx context.Context, scope store.ProjectScope, end store.WorkflowCallEnd, decide func(store.WorkflowCallState) store.WorkflowCallMove) (store.WorkflowCallMove, error) {
+	return guard.Timeout(endRetryFor, guard.Retry(
+		guard.RetryPolicy{Attempts: endTries, Backoff: endBackoff, RetryIf: store.RetryableWriteError},
+		guard.Timeout(endTimeout, func(ctx context.Context) (store.WorkflowCallMove, error) {
+			return e.db.EndWorkflowCall(ctx, scope, end, decide)
+		})))(ctx)
 }
 
 func (e *Engine) encodeBody(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen, budget, timeout time.Duration) ([]byte, error) {
@@ -590,7 +624,7 @@ func (e *Engine) endUncalled(ctx context.Context, runID string, claim int64, mov
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("end uncalled workflow claim: %w", err)
 	}
-	moved, err := e.db.EndWorkflowCall(ctx, scope, store.WorkflowCallEnd{RunID: run.RunID, Attempt: run.Attempt, Claim: run.Claim},
+	moved, err := e.writeEnd(ctx, scope, store.WorkflowCallEnd{RunID: run.RunID, Attempt: run.Attempt, Claim: run.Claim},
 		func(store.WorkflowCallState) store.WorkflowCallMove { return move })
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("end uncalled workflow claim: %w", err)

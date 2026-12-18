@@ -394,7 +394,7 @@ func TestHandleSuccess_LatencyAnomalyDetected(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -425,7 +425,7 @@ func TestHandleSuccess_LatencyNormal(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)
@@ -456,7 +456,7 @@ func TestHandleSuccess_NoStatsAvailable(t *testing.T) {
 	run := &domain.JobRun{ProjectID: testProjectID, ID: "run-1", JobID: "job-1", StartedAt: &startedAt}
 	job := &domain.Job{ID: "job-1", EndpointURL: "http://example.com"}
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)

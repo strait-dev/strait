@@ -1,10 +1,12 @@
-package worker
+package store
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"syscall"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -42,12 +44,12 @@ func refusedConnectError(ctx context.Context, t *testing.T) error {
 	return err
 }
 
-// TestIsRetryablePostgresError_PgxClassification pins how the classifier reads
+// TestRetryableWriteError pins how the classifier reads
 // real pgx errors. pgx 5.13 made pgconn.SafeToRetry unwrap with errors.As, so a
 // wrapped error that reports SafeToRetry is retryable. A connect error does not
 // report it, but nothing was sent, so it is retried too unless the caller gave
 // up or the server answered with a reason that will not pass.
-func TestIsRetryablePostgresError_PgxClassification(t *testing.T) {
+func TestRetryableWriteError(t *testing.T) {
 	t.Parallel()
 
 	canceled, cancel := context.WithCancel(context.Background())
@@ -69,6 +71,14 @@ func TestIsRetryablePostgresError_PgxClassification(t *testing.T) {
 		{name: "DUR-072 the server is shutting down", err: &pgconn.PgError{Code: "57P01"}, want: true},
 		{name: "DUR-072 the server crashed", err: &pgconn.PgError{Code: "57P02"}, want: true},
 		{name: "DUR-072 connect refused", err: fmt.Errorf("move runs: %w", refusedConnectError(context.Background(), t)), want: true},
+		{name: "RUNS-470 the server is a standby now", err: &pgconn.PgError{Code: "25006"}, want: true},
+		{name: "RUNS-470 the connection ended in the middle of an answer", err: fmt.Errorf("move runs: %w", io.ErrUnexpectedEOF), want: true},
+		{name: "RUNS-470 the connection ended before an answer", err: fmt.Errorf("move runs: %w", io.EOF), want: true},
+		{name: "RUNS-470 the connection was reset", err: fmt.Errorf("move runs: %w", &net.OpError{Op: "read", Err: syscall.ECONNRESET}), want: true},
+		{name: "RUNS-470 the connection was closed here", err: net.ErrClosed, want: true},
+		{name: "RUNS-470 pgx closed the connection before", err: errors.New("move runs: conn closed"), want: true},
+		{name: "a lost connection of a caller that gave up", err: fmt.Errorf("%w: %w", context.Canceled, io.ErrUnexpectedEOF), want: false},
+		{name: "a value jsonb refuses", err: &pgconn.PgError{Code: "22P05"}, want: false},
 		{name: "connect with a canceled context", err: refusedConnectError(canceled, t), want: false},
 		{name: "plain context cancel", err: context.Canceled, want: false},
 		{name: "plain deadline exceeded", err: context.DeadlineExceeded, want: true},
@@ -81,7 +91,7 @@ func TestIsRetryablePostgresError_PgxClassification(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, isRetryablePostgresError(tc.err))
+			assert.Equal(t, tc.want, RetryableWriteError(tc.err))
 		})
 	}
 }

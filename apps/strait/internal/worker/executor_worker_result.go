@@ -165,7 +165,11 @@ func (e *Executor) applyWorkerRunResult(
 		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, failure, nil)
 	}
 
-	return domain.WorkerTaskStatusCompleted, e.handleSuccess(ctx, run, job, inlineOutput(result))
+	err := e.handleSuccess(ctx, run, job, inlineOutput(result))
+	if err != nil && errors.Is(err, dispatch.ErrUnstorableResult) {
+		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, err, nil)
+	}
+	return domain.WorkerTaskStatusCompleted, err == nil
 }
 
 func (e *Executor) completeWorkerTask(ctx context.Context, result workertask.Result, status domain.WorkerTaskStatus) {

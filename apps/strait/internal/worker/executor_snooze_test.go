@@ -3,11 +3,13 @@ package worker
 import (
 	"context"
 	"errors"
+	"io"
 	"runtime"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -503,3 +505,49 @@ func TestSnoozeRunFromExecuting_EmitsEventSnoozed(t *testing.T) {
 
 // errForcedFailure is a sentinel error for tests that need store operations to fail.
 var errForcedFailure = errors.New("forced test failure")
+
+// A run that was not called and stays running is taken for lost and loses an attempt.
+func TestARunThatWasNotCalledIsHandedBackAfterALostConnection(t *testing.T) {
+	t.Parallel()
+	for name, handBack := range map[string]func(*Executor, *domain.JobRun){
+		"RUNS-473 a wait": func(e *Executor, run *domain.JobRun) {
+			e.waitRun(context.Background(), run, "full", new(time.Now().Add(time.Minute)))
+		},
+		"RUNS-474 an admission that could not be checked": func(e *Executor, run *domain.JobRun) {
+			e.deferRun(context.Background(), run)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tries := 0
+			store := &mockExecutorStore{snoozeRunWithLockFn: func(context.Context, string, domain.RunStateName, domain.RunStateName, map[string]any) error {
+				tries++
+				if tries == 1 {
+					return io.ErrUnexpectedEOF
+				}
+				return nil
+			}}
+
+			handBack(newTestExecutor(t, store, &mockExecQueue{}, time.Hour, nil), testRun(1))
+
+			assert.Equal(t, 2, tries)
+		})
+	}
+
+	t.Run("RUNS-475 a closed gate", func(t *testing.T) {
+		t.Parallel()
+		tries := 0
+		queue := &mockExecQueue{parkFn: func() error {
+			tries++
+			if tries == 1 {
+				return io.ErrUnexpectedEOF
+			}
+			return nil
+		}}
+		exec := newTestExecutor(t, &mockExecutorStore{}, queue, time.Hour, nil)
+
+		exec.holdAtGate(context.Background(), testRun(1), "gate", "closed", new(time.Now().Add(time.Minute)))
+
+		assert.Equal(t, 2, tries)
+	})
+}

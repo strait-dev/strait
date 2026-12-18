@@ -12,17 +12,19 @@ EXTENDS Naturals, FiniteSets, RunFSM
 CONSTANTS
   Runs,              \* the job runs
   MaxGen,            \* claims of one run (ready_generation 1..MaxGen)
-  Poison,            \* completions whose row makes a statement fail, a subset of Runs \X 1..MaxGen
+  Poison,            \* completions whose value makes a statement fail, a subset of Runs \X 1..MaxGen
   MaxRequeues,       \* reaper requeues of running runs
   MaxSdkWrites,      \* SDK complete calls that race the executor's completion
   MaxCrashes,        \* hard kills of the engine process
-  MaxLostAcks,       \* commits whose answer never reached the process
+  MaxLostAcks,       \* connections that break around a statement, before it was read or after its commit
   FencePerRow,       \* TRUE: each row of a batch checks its own state and claim generation
   PerRowResult,      \* TRUE: a refused row fails alone
   AckAfterCommit,    \* TRUE: a waiter is answered only after the statement committed
   IsolateErrors,     \* TRUE: a batch that fails on one row is applied again one row at a time
   RepeatWritesOnce,  \* TRUE: a repeated move writes its delivery only when it is missing
-  FlushOnShutdown    \* TRUE: the process exits only after the coalescer is empty
+  FlushOnShutdown,   \* TRUE: the process exits only after the coalescer is empty
+  RetryLost,         \* TRUE: a holder whose connection broke reports again
+  EndWithoutValue    \* TRUE: a holder whose value was refused ends its attempt without the value
 
 ASSUME Poison \subseteq (Runs \X (1..MaxGen))
 
@@ -48,20 +50,21 @@ VARIABLES
   up,        \* the engine process is alive
   draining,  \* shutdown began: no window, flush at once
   exited,    \* the process returned from its drain
+  bare,      \* completions that are reported without the value that was refused
   requeues, sdkWrites, crashes, lostAcks,
   applied,   \* ghost: applied[c] times c's move changed its run
   staleMove, \* ghost: a write under an old generation changed a run
   collateral \* ghost: a healthy completion was failed by another row
 
-vars == <<st, gen, doneBy, dlv, c_, batches, seen, up, draining, exited,
+vars == <<st, gen, doneBy, dlv, c_, batches, seen, up, draining, exited, bare,
           requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
-\* "idle": the holder has not reported yet, or got a transient error and reports again.
+\* "idle": the holder has not reported yet. "again": it got an error and has to report again.
 \* "pending": in the coalescer. "batched": a leader took it. "moved": its row committed,
 \* the waiter not yet answered. "refused": the batch committed without it, not yet
 \* explained. "ok" and "failed": the waiter's answer. "lost": the process died first.
-Places == {"idle", "pending", "batched", "moved", "refused", "ok", "failed", "lost"}
-Open == {"pending", "batched", "moved", "refused"}
+Places == {"idle", "again", "pending", "batched", "moved", "refused", "ok", "failed", "lost"}
+Open == {"again", "pending", "batched", "moved", "refused"}
 
 Init ==
   /\ st = [r \in Runs |-> "running"]
@@ -71,6 +74,7 @@ Init ==
   /\ c_ = [c \in Completions |-> "idle"]
   /\ batches = {}
   /\ seen = {}
+  /\ bare = {}
   /\ up = TRUE /\ draining = FALSE /\ exited = FALSE
   /\ requeues = 0 /\ sdkWrites = 0 /\ crashes = 0 /\ lostAcks = 0
   /\ applied = [c \in Completions |-> 0]
@@ -81,9 +85,9 @@ Held(c) == Gen(c) <= gen[Run(c)]  \* the claim of c was made
 \* The executor hands its completion to the coalescer.
 Submit(c) ==
   /\ up /\ ~exited
-  /\ c_[c] = "idle" /\ Held(c)
+  /\ c_[c] \in {"idle", "again"} /\ Held(c)
   /\ c_' = [c_ EXCEPT ![c] = "pending"]
-  /\ UNCHANGED <<st, gen, doneBy, dlv, batches, seen, up, draining, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, batches, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The window of a leader ends, or its batch is full, or shutdown cut the window: the leader
@@ -97,7 +101,7 @@ Take ==
        /\ c_' = [c \in Completions |->
                    IF c \notin b THEN c_[c]
                    ELSE IF AckAfterCommit THEN "batched" ELSE "ok"]
-  /\ UNCHANGED <<st, gen, doneBy, dlv, seen, up, draining, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The row predicate of the batch statement.
@@ -118,10 +122,13 @@ Effects(w) ==
 
 Answer(f) == IF AckAfterCommit THEN f ELSE c_
 
+\* The completions of a batch whose value the database refuses.
+Refused(b) == (b \cap Poison) \ bare
+
 \* The batch statement: moves, delivery rows and nothing else, in one transaction.
 Flush(b) ==
   /\ up /\ b \in batches
-  /\ b \cap Poison = {}
+  /\ Refused(b) = {}
   /\ LET matched == Winners({c \in b : Matches(c)})
          won == IF PerRowResult \/ matched = b THEN matched ELSE {}
      IN /\ Effects(won)
@@ -130,40 +137,57 @@ Flush(b) ==
                    ELSE IF c \in won THEN "moved" ELSE "refused"])
         /\ collateral' = (collateral \/ \E c \in matched \ won : TRUE)
   /\ batches' = batches \ {b}
-  /\ UNCHANGED <<gen, seen, up, draining, exited, requeues, sdkWrites, crashes, lostAcks>>
+  /\ UNCHANGED <<bare, gen, seen, up, draining, exited, requeues, sdkWrites, crashes, lostAcks>>
 
 \* The statement fails on a poisoned row and writes nothing. With isolation the leader
-\* applies each row of the batch alone; without it every waiter is told it failed.
+\* applies each row of the batch alone; without it every waiter is told it failed. The holder of
+\* the value then fails its attempt, which is a move with an error text in place of the value.
 FlushPoisoned(b) ==
   /\ up /\ b \in batches
-  /\ b \cap Poison # {}
+  /\ Refused(b) # {}
   /\ IF IsolateErrors /\ Cardinality(b) > 1
        THEN /\ batches' = (batches \ {b}) \cup {{c} : c \in b}
-            /\ UNCHANGED <<c_, collateral>>
+            /\ UNCHANGED <<c_, bare, collateral>>
        ELSE /\ batches' = batches \ {b}
-            /\ c_' = Answer([c \in Completions |-> IF c \in b THEN "failed" ELSE c_[c]])
-            /\ collateral' = (collateral \/ \E c \in b \ Poison : Matches(c))
+            /\ c_' = Answer([c \in Completions |->
+                       IF c \notin b THEN c_[c]
+                       ELSE IF EndWithoutValue /\ c \in Refused(b) THEN "again" ELSE "failed"])
+            /\ bare' = IF EndWithoutValue THEN bare \cup Refused(b) ELSE bare
+            /\ collateral' = (collateral \/ \E c \in b \ Refused(b) : Matches(c))
   /\ UNCHANGED <<st, gen, doneBy, dlv, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove>>
 
+\* What a waiter does about a broken connection.
+AfterLost == IF RetryLost THEN "again" ELSE "failed"
+
+\* The connection broke before the server read the statement: nothing is written.
+LoseStatement(b) ==
+  /\ up /\ b \in batches
+  /\ lostAcks < MaxLostAcks /\ AckAfterCommit
+  /\ c_' = [c \in Completions |-> IF c \in b THEN AfterLost ELSE c_[c]]
+  /\ batches' = batches \ {b}
+  /\ lostAcks' = lostAcks + 1
+  /\ UNCHANGED <<st, gen, doneBy, dlv, seen, up, draining, exited, bare,
+                 requeues, sdkWrites, crashes, applied, staleMove, collateral>>
+
 \* The statement committed, but the connection broke before the answer arrived. Every
-\* waiter gets a transient error and reports again.
+\* waiter gets the same error as above and reports again.
 LoseAck(b) ==
   /\ up /\ b \in batches
-  /\ b \cap Poison = {}
+  /\ Refused(b) = {}
   /\ lostAcks < MaxLostAcks /\ AckAfterCommit
   /\ LET won == Winners({c \in b : Matches(c)})
      IN Effects(won)
-  /\ c_' = [c \in Completions |-> IF c \in b THEN "idle" ELSE c_[c]]
+  /\ c_' = [c \in Completions |-> IF c \in b THEN AfterLost ELSE c_[c]]
   /\ batches' = batches \ {b}
   /\ lostAcks' = lostAcks + 1
-  /\ UNCHANGED <<gen, seen, up, draining, exited, requeues, sdkWrites, crashes, collateral>>
+  /\ UNCHANGED <<bare, gen, seen, up, draining, exited, requeues, sdkWrites, crashes, collateral>>
 
 \* A moved row's waiter is answered.
 AnswerMoved(c) ==
   /\ up /\ c_[c] = "moved"
   /\ c_' = [c_ EXCEPT ![c] = "ok"]
-  /\ UNCHANGED <<st, gen, doneBy, dlv, batches, seen, up, draining, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, batches, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The read of a refused row and, for a repeat of a move that already happened under this
@@ -175,7 +199,7 @@ Explain(c) ==
      IN /\ c_' = [c_ EXCEPT ![c] = IF repeat THEN "ok" ELSE "failed"]
         /\ dlv' = [dlv EXCEPT ![r] =
                      IF repeat /\ (RepeatWritesOnce => dlv[r] = 0) THEN dlv[r] + 1 ELSE dlv[r]]
-  /\ UNCHANGED <<st, gen, doneBy, batches, seen, up, draining, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, batches, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The customer's code calls SDK complete under the claim before the executor reports. That
@@ -186,7 +210,7 @@ SdkComplete(r) ==
   /\ sdkWrites' = sdkWrites + 1
   /\ st' = [st EXCEPT ![r] = "done"]
   /\ doneBy' = [doneBy EXCEPT ![r] = Sdk]
-  /\ UNCHANGED <<gen, dlv, c_, batches, seen, up, draining, exited,
+  /\ UNCHANGED <<bare, gen, dlv, c_, batches, seen, up, draining, exited,
                  requeues, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The reaper's scan for lapsed leases, any subset of the running runs.
@@ -196,7 +220,7 @@ ReapScan ==
   /\ \E s \in SUBSET {r \in Runs : st[r] = "running" /\ gen[r] < MaxGen} :
        /\ s # {}
        /\ seen' = {<<r, gen[r]>> : r \in s}
-  /\ UNCHANGED <<st, gen, doneBy, dlv, c_, batches, up, draining, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, c_, batches, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The reaper's batch: one statement that requeues every scanned run whose row still matches.
@@ -210,14 +234,14 @@ ReapBatch ==
         /\ staleMove' = (staleMove \/ \E s \in won : gen[Run(s)] # Gen(s))
   /\ seen' = {}
   /\ requeues' = requeues + 1
-  /\ UNCHANGED <<doneBy, dlv, c_, batches, up, draining, exited,
+  /\ UNCHANGED <<bare, doneBy, dlv, c_, batches, up, draining, exited,
                  sdkWrites, crashes, lostAcks, applied, collateral>>
 
 \* A queued run is claimed again, under the generation the requeue gave it.
 Claim(r) ==
   /\ st[r] = "queued"
   /\ st' = [st EXCEPT ![r] = "running"]
-  /\ UNCHANGED <<gen, doneBy, dlv, c_, batches, seen, up, draining, exited,
+  /\ UNCHANGED <<bare, gen, doneBy, dlv, c_, batches, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* SIGKILL. The coalescer is memory; committed statements stay.
@@ -227,13 +251,13 @@ Crash ==
   /\ up' = FALSE
   /\ c_' = [c \in Completions |-> IF c_[c] \in Open \cup {"idle"} THEN "lost" ELSE c_[c]]
   /\ batches' = {}
-  /\ UNCHANGED <<st, gen, doneBy, dlv, seen, draining, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, seen, draining, exited,
                  requeues, sdkWrites, lostAcks, applied, staleMove, collateral>>
 
 BeginShutdown ==
   /\ up /\ ~draining
   /\ draining' = TRUE
-  /\ UNCHANGED <<st, gen, doneBy, dlv, c_, batches, seen, up, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, c_, batches, seen, up, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The drain returns and the process exits: whatever is still open dies with it. Completions
@@ -244,13 +268,13 @@ Exit ==
   /\ exited' = TRUE
   /\ c_' = [c \in Completions |-> IF c_[c] \in Open THEN "lost" ELSE c_[c]]
   /\ batches' = {}
-  /\ UNCHANGED <<st, gen, doneBy, dlv, seen, up, draining,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, seen, up, draining,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
 Next ==
   \/ \E c \in Completions : Submit(c) \/ AnswerMoved(c) \/ Explain(c)
   \/ Take
-  \/ \E b \in batches : Flush(b) \/ FlushPoisoned(b) \/ LoseAck(b)
+  \/ \E b \in batches : Flush(b) \/ FlushPoisoned(b) \/ LoseStatement(b) \/ LoseAck(b)
   \/ \E r \in Runs : SdkComplete(r) \/ Claim(r)
   \/ ReapScan \/ ReapBatch
   \/ Crash \/ BeginShutdown \/ Exit
@@ -259,6 +283,7 @@ Fairness ==
   /\ WF_vars(Take)
   /\ WF_vars(\E b \in batches : Flush(b) \/ FlushPoisoned(b))
   /\ \A c \in Completions : WF_vars(AnswerMoved(c)) /\ WF_vars(Explain(c))
+  /\ \A c \in Completions : WF_vars(c_[c] = "again" /\ Submit(c))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -272,6 +297,7 @@ TypeOK ==
   /\ dlv \in [Runs -> 0..3]
   /\ c_ \in [Completions -> Places]
   /\ batches \subseteq SUBSET Completions
+  /\ bare \subseteq Completions
 
 \* No completion moves its run twice, however often it is reported again.
 AppliedAtMostOnce == \A c \in Completions : applied[c] <= 1
@@ -300,4 +326,10 @@ ExitLosesNothing == exited => \A c \in Completions : c_[c] # "lost" \/ crashes >
 \* Every completion the coalescer holds is answered, unless the process is killed.
 EveryWaiterAnswered ==
   \A c \in Completions : (c_[c] = "pending") ~> (c_[c] \in {"ok", "failed", "idle", "lost"})
+
+\* A reported completion ends its run while its claim holds it, whatever broke on the way and whatever
+\* its value is, unless the process is gone. Else the run waits for the reaper, which repeats the work.
+HoldsRun(c) == st[Run(c)] = "running" /\ gen[Run(c)] = Gen(c)
+ReportedIsWritten ==
+  \A c \in Completions : (c_[c] = "pending") ~> (~HoldsRun(c) \/ ~up \/ exited)
 =============================================================================

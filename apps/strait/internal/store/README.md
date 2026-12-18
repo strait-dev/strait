@@ -254,6 +254,9 @@ created by Strait v1 is refused.
   transaction pooler gets.
 - A transaction aborted by a serialisation failure or deadlock is retried by `RunInTx` with backoff, and
   returned as `ErrTxConflict` when it gives up.
+- `RetryableWriteError` says whether a write that ends the work of a call is worth making again, a lost connection
+  included, and `RefusedValue` whether the database refused a value and will refuse it again. Repeat only a write
+  that is fenced: the first may have committed.
 - A batch statement that fails leaves moves committed or not as a unit of the statement; callers repeat it.
 
 ### Tuning

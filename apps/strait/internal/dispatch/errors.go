@@ -40,6 +40,9 @@ var (
 	ErrWorkerLost = fmt.Errorf("%w, its worker left before it answered", ErrTargetUnreachable)
 	// ErrBadResult reports an answer whose output the result schema rejects.
 	ErrBadResult = errors.New("dispatch: result does not match the result schema")
+	// ErrUnstorableResult reports an answer that the database cannot hold, such as one with a NUL
+	// character. What wraps it says why.
+	ErrUnstorableResult = errors.New("dispatch: the answer cannot be stored")
 	// ErrBadReference reports an answer with a reference that names no value the run may give as its
 	// result.
 	ErrBadReference = errors.New("dispatch: the value the result refers to cannot be used")

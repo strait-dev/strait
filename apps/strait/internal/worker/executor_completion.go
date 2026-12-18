@@ -19,7 +19,7 @@ import (
 func (e *Executor) completeRunWithWebhook(ctx context.Context, run *domain.JobRun, job *domain.Job, to domain.RunStateName, fields map[string]any) error {
 	completion := newTerminalRunCompletion(run, job, to, fields)
 	crashpoint.Hit(crashpoint.WorkerBeforeComplete)
-	err := e.retryTerminalCompletion(ctx, run, job, func(ctx context.Context) error {
+	err := e.retryRunWrite(ctx, run, func(ctx context.Context) error {
 		return e.completeRunWithWebhookOnce(ctx, run, job, completion)
 	})
 	if err == nil {
@@ -81,12 +81,9 @@ func (e *Executor) terminalDeliveries(job *domain.Job, completion terminalRunCom
 	return []store.RunDelivery{delivery}, nil
 }
 
-func (e *Executor) retryTerminalCompletion(
-	ctx context.Context,
-	run *domain.JobRun,
-	job *domain.Job,
-	fn func(context.Context) error,
-) error {
+// retryRunWrite calls fn until the database answers it, for at most the retry timeout. What fn
+// writes is fenced on the claim of run, so that a try after one that committed changes nothing.
+func (e *Executor) retryRunWrite(ctx context.Context, run *domain.JobRun, fn func(context.Context) error) error {
 	err := fn(ctx)
 	if err == nil || !isRetryableTerminalCompletionError(err) {
 		return err
@@ -112,7 +109,7 @@ func (e *Executor) retryTerminalCompletion(
 		e.logger.Warn(
 			"retrying terminal run persistence after transient database failure",
 			"run_id", run.ID,
-			"job_id", job.ID,
+			"job_id", run.JobID,
 			"attempt", attempt,
 			"backoff", backoff,
 			"error", err,
@@ -159,7 +156,7 @@ func isRetryableTerminalCompletionError(err error) bool {
 		// Object storage did not answer, or it has no such value.
 		return !errors.Is(err, store.ErrBlobNotFound)
 	}
-	return isRetryablePostgresError(err)
+	return store.RetryableWriteError(err)
 }
 
 type terminalRunCompletion struct {

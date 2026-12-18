@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -243,6 +244,21 @@ func TestCompleteRunWithWebhook_RetryableStoreErrorRetries(t *testing.T) {
 	require.Len(t, store.statusUpdates(), 3)
 }
 
+// refusedConnectError is the error pgconn gives for a server that does not listen.
+func refusedConnectError(ctx context.Context, t *testing.T) error {
+	t.Helper()
+	var listener net.ListenConfig
+	ln, err := listener.Listen(ctx, "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+
+	_, err = pgconn.Connect(ctx, "postgres://u:p@"+addr+"/db?sslmode=disable&connect_timeout=2")
+	var connectErr *pgconn.ConnectError
+	require.ErrorAs(t, err, &connectErr)
+	return err
+}
+
 func TestCompleteRunKeepsTheResultTheDatabaseDidNotTake(t *testing.T) {
 	t.Parallel()
 
@@ -429,7 +445,7 @@ func TestHandleSuccess_EmitsCompletedEvent(t *testing.T) {
 	run.Status = domain.RunStateRunning
 	job := testJob("http://localhost", 3, 30)
 
-	exec.handleSuccess(context.Background(), run, job, nil)
+	require.NoError(t, exec.handleSuccess(context.Background(), run, job, nil))
 
 	calls := store.statusUpdates()
 	require.NotEmpty(t, calls)

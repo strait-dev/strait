@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestMutationCoverage_AdaptiveConcurrencyQueueDepthBoundaries(t *testing.T) {
@@ -117,12 +118,12 @@ func (temporaryNetError) Temporary() bool { return true }
 func TestMutationCoverage_RetryablePostgresErrorBranches(t *testing.T) {
 	t.Parallel()
 
-	assert.False(t, isRetryablePostgresError(nil))
-	assert.True(t, isRetryablePostgresError(context.DeadlineExceeded))
-	assert.False(t, isRetryablePostgresError(errors.New("plain error")))
-	assert.True(t, isRetryablePostgresError(&pgconn.PgError{Code: "25P02"}))
-	assert.True(t, isRetryablePostgresError(&pgconn.PgError{Code: "08006"}))
-	assert.False(t, isRetryablePostgresError(&pgconn.PgError{Code: "23505"}))
+	assert.False(t, store.RetryableWriteError(nil))
+	assert.True(t, store.RetryableWriteError(context.DeadlineExceeded))
+	assert.False(t, store.RetryableWriteError(errors.New("plain error")))
+	assert.True(t, store.RetryableWriteError(&pgconn.PgError{Code: "25P02"}))
+	assert.True(t, store.RetryableWriteError(&pgconn.PgError{Code: "08006"}))
+	assert.False(t, store.RetryableWriteError(&pgconn.PgError{Code: "23505"}))
 }
 
 func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
@@ -130,10 +131,9 @@ func TestMutationCoverage_RetryTerminalCompletionNegativeTimeout(t *testing.T) {
 
 	exec := &Executor{terminalRetryTimeout: -1}
 	attempts := 0
-	err := exec.retryTerminalCompletion(
+	err := exec.retryRunWrite(
 		context.Background(),
 		&domain.JobRun{ProjectID: testProjectID, ID: "run-1"},
-		&domain.Job{ID: "job-1"},
 		func(context.Context) error {
 			attempts++
 			return retryableCompletionErr{}
@@ -268,9 +268,9 @@ func (s *failingLegacyHeartbeatStore) UpdateHeartbeat(_ context.Context, id stri
 func TestMutationCoverage_HeartbeatLegacyAdapterStopsOnError(t *testing.T) {
 	t.Parallel()
 
-	store := &failingLegacyHeartbeatStore{}
-	adapter := heartbeatStoreAdapter{store: store}
+	beats := &failingLegacyHeartbeatStore{}
+	adapter := heartbeatStoreAdapter{store: beats}
 	err := adapter.BatchUpdateHeartbeat(context.Background(), []string{"ok", "bad", "after"})
 	require.Error(t, err)
-	assert.Equal(t, []string{"ok", "bad"}, store.calls)
+	assert.Equal(t, []string{"ok", "bad"}, beats.calls)
 }

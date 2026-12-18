@@ -168,7 +168,7 @@ func TestDispatch_ZeroMaxAttempts_ExecutesOnce(t *testing.T) {
 
 // dispatch: context cancellation during execution
 
-func TestDispatch_ContextCancellation_HandledGracefully_DISP088(t *testing.T) {
+func TestDispatch_ContextCancellation_HandledGracefully(t *testing.T) {
 	t.Parallel()
 
 	// Use a slow endpoint (delays briefly) and cancel the context before it returns.

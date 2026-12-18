@@ -67,3 +67,8 @@ func (e *Executor) FailForTest(ctx context.Context, run *domain.JobRun, job *dom
 	ctx = store.WithRunClaim(ctx, run.ID, run.ClaimGeneration)
 	return e.handleFailure(ctx, run, job, defaultExecutionPolicy(job).forRun(run), err, nil)
 }
+
+// SystemFailForTest ends a claimed run the way a dispatch that cannot make its call does.
+func (e *Executor) SystemFailForTest(ctx context.Context, run *domain.JobRun, reason string) {
+	e.handleSystemFailure(store.WithRunClaim(ctx, run.ID, run.ClaimGeneration), run, reason)
+}

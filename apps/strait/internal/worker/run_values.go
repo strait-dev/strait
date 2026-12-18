@@ -62,7 +62,7 @@ func (e *Executor) takeResult(ctx context.Context, run *domain.JobRun, job *doma
 		return fmt.Errorf("%w: %w", dispatch.ErrBadReference, domain.ErrStepResultRef)
 	}
 	owner := store.RunValueOwner(run.ProjectID, run.ID)
-	err := e.retryTerminalCompletion(ctx, run, job, func(ctx context.Context) error {
+	err := e.retryRunWrite(ctx, run, func(ctx context.Context) error {
 		if len(job.ResultSchema) > 0 {
 			output, err := e.values.Load(ctx, owner, *ref)
 			if err != nil {
@@ -114,6 +114,18 @@ func (e *Executor) storeResult(ctx context.Context, run *domain.JobRun, output j
 	return true
 }
 
+// checkRowResult returns dispatch.ErrUnstorableResult for a result that the row of a run cannot
+// hold. Such a result in object storage is fine, so this comes after storeResult.
+func checkRowResult(output json.RawMessage) error {
+	if len(output) == 0 {
+		return nil
+	}
+	if err := domain.CheckStorableJSON(output); err != nil {
+		return fmt.Errorf("%w: %w", dispatch.ErrUnstorableResult, err)
+	}
+	return nil
+}
+
 // valueLost reports an error about a value that no repeat changes.
 func valueLost(err error) bool {
 	_, wrong := errors.AsType[*store.BigValueIntegrityError](err)
@@ -136,14 +148,18 @@ func (e *Executor) checkedAnswer(ctx context.Context, run *domain.JobRun, job *d
 	default:
 		err = dispatch.CheckResult(r.Output, job.ResultSchema)
 	}
-	if err == nil && ref == nil && e.storeResult(ctx, run, r.Output) {
-		document, marshalErr := json.Marshal(run.ResultRef)
-		if marshalErr != nil {
-			return r, fmt.Errorf("marshal result reference: %w", marshalErr)
+	if err == nil && ref == nil {
+		if e.storeResult(ctx, run, r.Output) {
+			document, marshalErr := json.Marshal(run.ResultRef)
+			if marshalErr != nil {
+				return r, fmt.Errorf("marshal result reference: %w", marshalErr)
+			}
+			r.Status, r.Output = workertask.StatusReference, document
+		} else {
+			err = checkRowResult(r.Output)
 		}
-		r.Status, r.Output = workertask.StatusReference, document
 	}
-	if err != nil && (errors.Is(err, dispatch.ErrBadReference) || errors.Is(err, dispatch.ErrBadResult)) {
+	if err != nil && isBadAnswer(err) {
 		return workertask.Result{AssignmentID: r.AssignmentID, Status: string(domain.RunStateFailed), Error: err.Error()}, nil
 	}
 	return r, err

@@ -121,9 +121,10 @@ func (e *Executor) storeLateResult(ctx context.Context, run *domain.JobRun, late
 		e.logger.Warn("late result not recorded", "run_id", run.ID, "error", err)
 		return
 	}
-	if !json.Valid(late.Result) {
+	if domain.CheckStorableJSON(late.Result) != nil {
 		late.Result = nil
 	}
+	late.Error = domain.StorableText(late.Error)
 	encoded, err := json.Marshal(late)
 	if err != nil {
 		e.logger.Warn("late result not recorded", "run_id", run.ID, "error", err)

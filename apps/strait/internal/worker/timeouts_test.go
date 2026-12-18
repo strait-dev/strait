@@ -284,7 +284,7 @@ func TestLateResults(t *testing.T) {
 			exec := newDeadlineExecutor(t, store, nil)
 			exec.terminalRetryTimeout = -1
 
-			assert.False(t, exec.handleSuccess(context.Background(), testRun(1), testJob("http://localhost", 3, 30), json.RawMessage(`{}`)))
+			require.ErrorIs(t, exec.handleSuccess(context.Background(), testRun(1), testJob("http://localhost", 3, 30), json.RawMessage(`{}`)), tc.writeErr)
 			assert.Len(t, store.late, tc.kept)
 		})
 	}

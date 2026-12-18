@@ -53,15 +53,17 @@ func (e *Executor) endRun(ctx context.Context, run *domain.JobRun, transition sy
 	if transition.to == domain.RunStateDeadLetter {
 		limits = e.deadLetterTrim()
 	}
-	if limits == (domain.DLQLimits{}) {
-		return e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields)
-	}
-	return e.completions.submit(ctx, store.RunMove{
-		RunID:            run.ID,
-		From:             transition.from,
-		To:               transition.to,
-		Fields:           transition.fields,
-		Claim:            store.RunClaim(ctx, run.ID),
-		DeadLetterLimits: limits,
+	return e.retryRunWrite(ctx, run, func(ctx context.Context) error {
+		if limits == (domain.DLQLimits{}) {
+			return e.store.UpdateRunStatus(ctx, run.ID, transition.from, transition.to, transition.fields)
+		}
+		return e.completions.submit(ctx, store.RunMove{
+			RunID:            run.ID,
+			From:             transition.from,
+			To:               transition.to,
+			Fields:           transition.fields,
+			Claim:            store.RunClaim(ctx, run.ID),
+			DeadLetterLimits: limits,
+		})
 	})
 }

@@ -44,11 +44,9 @@ func newFailureRunTransition(
 		errMsg = policy.retry.TimeUpError(errMsg)
 	}
 
-	var metadataModified bool
 	var poisonPill *failurePoisonPillDetection
 	if shouldRetry && job.PoisonPillThreshold != nil && *job.PoisonPillThreshold > 0 {
 		hash, count := recordErrorHash(run, err)
-		metadataModified = true
 
 		threshold := *job.PoisonPillThreshold
 		if count >= threshold {
@@ -72,11 +70,12 @@ func newFailureRunTransition(
 	if shouldRetry {
 		transition.retryAt = finishedAt.Add(next.Wait)
 		transition.fields = retryStatusFields(run, job, errMsg, finishedAt)
+		if job.PoisonPillThreshold != nil && *job.PoisonPillThreshold > 0 {
+			// The count matters to the next attempt only. A final move writes no metadata.
+			transition.fields["metadata"] = run.Metadata
+		}
 	} else {
 		transition.fields = terminalStatusFields(finishedAt, errMsg, reason)
-	}
-	if metadataModified {
-		transition.fields["metadata"] = run.Metadata
 	}
 	if declared != nil {
 		transition.fields[fieldDeclaredError] = declared
