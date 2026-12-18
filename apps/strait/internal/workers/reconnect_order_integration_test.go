@@ -33,12 +33,13 @@ func (r *routing) hold(query string, args ...any) (release func()) {
 	return release
 }
 
-// awaitBlocked returns once a statement waits for a lock.
+// awaitBlocked returns once a statement of this test's database waits for a lock. Other packages test on
+// the same server at the same time.
 func (r *routing) awaitBlocked() {
 	r.t.Helper()
 	require.Eventually(r.t, func() bool {
 		var waiting int
-		err := r.env.DB.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting)
+		err := r.env.DB.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
 		return err == nil && waiting > 0
 	}, 10*time.Second, 5*time.Millisecond, "no statement waits for a lock")
 }
