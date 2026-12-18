@@ -144,7 +144,7 @@ live in `store/cost_*.go` and take a scope.
 | `run_cost_owed` | The debt of a finished run whose cost has not been written. |
 | `cost_budgets`, `cost_reservations` | One budget per owner, scope and period; what each claimed run is expected to cost until its cost lands. |
 | `cost_budget_counters`, `cost_budget_counter_shards` | Per day or month budget, what the window spent and reserved when seeded, and the changes since over up to 16 shard rows. |
-| `cost_holds`, `cost_budget_breaches` | Why a run is paused and which budgets a person approved; which budget was announced for which period. |
+| `cost_holds`, `cost_budget_breaches` | Why a run is paused, the claim generation the hold left it at, and which budgets a person approved; which budget was announced for which period. |
 
 Meter writes are upserts or lease row updates in the caller's transaction and publish no event.
 `organizations.timezone` says where an organization budget's days and months begin; a project budget uses

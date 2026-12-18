@@ -57,7 +57,7 @@ func (b *Budgets) Approve(ctx context.Context, scope store.ProjectScope, runID s
 		if err != nil {
 			return err
 		}
-		if current.RunState != domain.RunStatePaused {
+		if !current.Holds() {
 			return ErrBudgetHoldNotPaused
 		}
 		approved, err := approver.passes(set.Budgets, current.BudgetIDs)
@@ -140,7 +140,7 @@ func nextClaim(hold domain.CostHold, estimate runEstimate) domain.CostReservatio
 
 // ReleaseHeld queues every held run whose budgets have room again, because a limit was
 // raised, a budget removed, or a new period began. It also closes the holds of runs that
-// were moved by other means and drops reservations that no longer count. Several nodes may
+// were moved by other means, and leaves such a run as it is even when it is paused again, and drops reservations that no longer count. Several nodes may
 // run it at once: a hold is released once. It returns how many runs it queued.
 func (b *Budgets) ReleaseHeld(ctx context.Context) (int, error) {
 	if b == nil {
@@ -221,7 +221,7 @@ func (b *Budgets) releaseHeldRun(ctx context.Context, tx BudgetTx, scope store.P
 	if err != nil {
 		return false, err
 	}
-	if hold.RunState != domain.RunStatePaused {
+	if !hold.Holds() {
 		_, err := tx.CloseCostHold(ctx, scope, hold.RunID, budgetReleasedByRunMoved, nil)
 		return false, err
 	}

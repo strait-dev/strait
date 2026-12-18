@@ -369,7 +369,8 @@ A held run is queued again when a person approves it
 (`POST /v1/cost-holds/{runID}/approve`), or when its budgets have room again: a limit raised, a
 budget removed, or a new period. The server looks every 15 seconds in `engine` and `all` modes.
 Budgets that block still apply at the next claim. The resume call also queues a held run, but
-passes no budget, so the next claim can hold it again.
+passes no budget, so the next claim can hold it again. After a resume the hold is over: a later pause by a
+person ends only when a person resumes the run.
 
 A held run keeps its attempt open, so it counts as started even when it was held before its first
 call: the start deadline no longer ends it. While it is held, and after, only the run timeout
