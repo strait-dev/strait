@@ -216,6 +216,8 @@ func triggerError(err error) error {
 		return &Error{Code: CodeNotFound, Status: http.StatusNotFound, Message: "workflow not found"}
 	case errors.Is(err, store.ErrWorkflowDisabled):
 		return &Error{Code: CodeConflict, Status: http.StatusConflict, Message: "workflow is disabled"}
+	case errors.Is(err, domain.ErrEnvironmentArchived):
+		return &Error{Code: CodeConflict, Status: http.StatusConflict, Message: "environment is archived"}
 	case errors.Is(err, domain.ErrWorkflowInputInvalid):
 		return &Error{Code: CodeBadRequest, Status: http.StatusBadRequest, Field: fieldPayload, Message: err.Error()}
 	}
