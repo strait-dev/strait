@@ -22,6 +22,7 @@ CONSTANTS
   Recheck,       \* a timer resolves only a wait that is still open
   DbClock,       \* due is compared with the database clock
   GroupCloses,   \* the first result of a select closes its other waits in the same transaction
+  BatchDecides,  \* a batch of events gives no event to a wait of a select that has its result in the batch
   ReportBlocked, \* the end of a call asks for results the call has not heard, not for any result
   LookAtEnd,     \* the end of a call looks at the waits at all
   SweepKids,     \* a sweep repeats the cancel of the child runs of a canceled run
@@ -240,6 +241,30 @@ Match(e) ==
   /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, tx, due, opened, log, ev, picked, kids, child, faults>>
   /\ UNCHANGED newVars
 
+\* One batch of timers takes every marked event: the open waits are paired with the unused events from the oldest of
+\* each, and the results are written together. Only the first result of a select is written. Without the rule
+\* (BatchDecides) a later wait of that select takes an event too, whose result is dropped with the event.
+MatchAll ==
+  /\ Cardinality(marked) > 1 /\ OldestEvent /\ (KeyLock => tx.at # "holds") /\ RowFree
+  /\ run \notin Final /\ started # -1 /\ OpenEventWaits # {} /\ Usable(log) # {}
+  /\ marked' = {}
+  /\ LET events == {log[i] : i \in Usable(log)}
+         decided(i) == opened[i] \in Group /\ \E j \in OpenEventWaits : j < i /\ opened[j] \in Group
+         asking == {i \in OpenEventWaits : ~BatchDecides \/ ~decided(i)}
+         place(i) == Cardinality({j \in asking : j <= i})
+         takes == {i \in asking : place(i) <= Cardinality(events)}
+         event(i) == CHOOSE e \in events : Cardinality({f \in events : f <= e}) = place(i)
+         kept == {i \in takes : ~decided(i)}
+         at(w) == CHOOSE i \in kept : opened[i] = w
+         won == {opened[i] : i \in kept}
+     IN /\ wait' = [w \in Waits |-> IF w \in won THEN "event"
+                                    ELSE IF GroupCloses /\ w \in Group /\ Group \cap won # {} /\ wait[w] = "open" THEN "closed"
+                                    ELSE wait[w]]
+        /\ got' = [w \in Waits |-> IF w \in won THEN event(at(w)) ELSE got[w]]
+  /\ run' = IF run = "waiting" THEN "queued" ELSE run
+  /\ UNCHANGED <<now, created, claimed, born, started, live, heard, died, tx, due, opened, log, ev, picked, kids, child, faults, bad>>
+  /\ UNCHANGED newVars
+
 \* ---------------------------------------------------------------- timers and children
 
 \* Time matters only while a wait has a due time ahead.
@@ -370,7 +395,7 @@ CancelFire(w) ==
 CallStep == Create \/ Claim \/ OpenLock \/ OpenCommit \/ Hear \/ Suspend \/ Complete \/ \E w \in Waits : OpenAsk(w)
 Other ==
   \/ \E e \in Events : EventCommit(e) \/ Match(e)
-  \/ Tick \/ QuotaTurn \/ \E w \in Waits : Pick(w) \/ Fire(w) \/ StartKid(w) \/ ChildEnds(w) \/ Tell(w) \/ CancelChild(w) \/ CancelFire(w)
+  \/ MatchAll \/ Tick \/ QuotaTurn \/ \E w \in Waits : Pick(w) \/ Fire(w) \/ StartKid(w) \/ ChildEnds(w) \/ Tell(w) \/ CancelChild(w) \/ CancelFire(w)
 Next == CallStep \/ Other \/ Crash \/ Cancel \/ (\E to \in RunStates : EndMove(to)) \/ (\E w \in Waits : Lose(w)) \/ \E e \in Events : EventLock(e) \/ MatchLost(e) \/ Sweep(e)
 
 Spec ==
@@ -443,6 +468,7 @@ AfterSelect == <<{}, {}, {1, 2}>>
 KindPair == <<"event", "event">>                DurPair == <<2, 2>>
 AfterPair == <<{}, {}>>
 DurLive == <<3, 2, 1>>
+KindSelects == <<"event", "event", "event">>   DurSelects == <<Never, Never, Never>>
 KindRace == <<"event", "child">>                DurRace == <<Never, Never>>
 AfterRace == <<{}, {}>>
 KindChild == <<"child">>                         DurChild == <<Never>>

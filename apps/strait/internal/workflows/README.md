@@ -105,6 +105,8 @@ the store directly, with the same definition checks from `internal/domain`.
 
 ## Invariants and gotchas
 
+- Only the first result of a select counts. The batch that decides a select gives its other waits no event
+  (`eventPairing.decided`): the result would be dropped, and the event with it, while another wait of the run needs it.
 - The timer of an invoke starts a child only under the run limits of a trigger (`WaitTimers.AdmitChildren`): the
   batch takes the admission lock of the invokes' projects before it locks any run. At a limit the timer fires again
   1 s doubling to 60 s, and the step fails with `strait.quota_exceeded` only once the invoke's timeout passed.

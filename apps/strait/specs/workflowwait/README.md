@@ -56,7 +56,9 @@ events that committed; an event counts for a run when `received_at >= runs.creat
 8. Update the wait `WHERE state = 'open'`, write the journal row, and move the run `waiting` to `queued`. If the wait is not open
    any more, do nothing.
 9. The first result of a select closes the other waits of that select in the same transaction. So each wait row has the
-   key of its select. A wait of a select that has its result already is closed at its opening.
+   key of its select. A wait of a select that has its result already is closed at its opening. A batch that decides a
+   select gives its other waits no event: the result would be dropped, and the event with it, while another wait of the
+   run needs it (`BatchDecides`).
 10. A timeout of an event wait looks for a stored event first, as in step 5, and takes it.
 11. A timer is due when `due_at <= now()` in the statement, never by the clock of the engine.
 12. The end of a child is told to the parent in a later transaction, which a sweep repeats.
@@ -97,6 +99,7 @@ running. The save that decides a race closes the waits of the lost branches and 
 | `OpenAsk`, `OpenLock`, `OpenCommit` | the transaction that opens a wait: it starts, has its locks, commits |
 | `EventLock`, `EventCommit` | the insert of an event (`SendKeyEvent`, `AddressEvent`, `SendPrefixEvents`) and its commit |
 | `Match`, `MatchLost` | `fireWaitTimers` for a `workflow_event` timer: `PassWorkflowEventKeys`, `NextWorkflowEventWaits`, `LockWorkflowRuns`, `CloseLostWorkflowWaits`, the pairing, `ResolveWorkflowWaits`; and its process that dies |
+| `MatchAll` | the same batch when it holds the timers of several events: `eventPairing` gives each open wait its event, and skips the waits of a step it decided |
 | `StartKid` | the `workflow_invoke` timer: `store.StartWorkflowChild` under the lock of the run, with the child id the opening fixed |
 | `Lose` | the save of a race or a failed all that another branch decided (`workflowBranchCloseCTE`), with the close of the wait rows by `CloseLostWorkflowWaits` before any result; with the fix it writes the `workflow_cancel_children` timer |
 | `Sweep` | `store.SweepRetainedEvents` |
@@ -115,6 +118,8 @@ running. The save that decides a race closes the waits of the lost branches and 
 | `WorkflowWaitMixed.cfg` | an event wait, a sleep and a child at once | holds, 4,006,167 states |
 | `WorkflowWaitPair.cfg` | two waits at once on one key | holds, 244,439 states |
 | `WorkflowWaitSelect.cfg` | a select of an event and a timeout, then a wait for the same event | holds, 87,319 states |
+| `WorkflowWaitBatch.cfg` | a select of two event waits beside a third event wait, and one batch may take both events | holds, 65,479 states |
+| `WorkflowWaitBrokenBatchLoser.cfg` | a losing wait of a select takes an event in the batch that decides the select | breaks `NoEventMissed` |
 | `WorkflowWaitRace.cfg` | an event wait and an invoke, each in a branch another branch may win, with the fix that cancels the child | holds, 590,737 states |
 | `WorkflowWaitBrokenLostChild.cfg` | the save of a race asks for no cancel | breaks `LostChildStopped` |
 | `WorkflowWaitEnd.cfg` | an event wait, a sleep and a child at once; the run may end by any move | holds, 625,041 states |

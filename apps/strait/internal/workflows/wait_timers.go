@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
 	"strait/internal/store"
@@ -272,7 +274,7 @@ func dueResults(ctx context.Context, q *store.Queries, waits []store.OpenWorkflo
 	var early []string
 	for i := range waits {
 		wait := &waits[i]
-		if pairing.ended[wait.ID] {
+		if pairing.decided[stepOfWait(wait)] {
 			continue
 		}
 		if !wait.Due {
@@ -284,6 +286,7 @@ func dueResults(ctx context.Context, q *store.Queries, waits []store.OpenWorkflo
 			return nil, err
 		}
 		if ok {
+			pairing.decided[stepOfWait(wait)] = true
 			results = append(results, result)
 		}
 	}
@@ -429,10 +432,22 @@ const eventCandidatesKept = 4 * eventCandidatesPerRead
 type eventPairing struct {
 	q    *store.Queries
 	fits store.WaitFilter
-	// used holds the run and event pairs taken in this batch, and ended the waits given an event.
-	used  map[string]bool
-	ended map[string]bool
-	keys  map[eventKeyOf]*eventCandidates
+	// used holds the run and event pairs taken in this batch, and decided the steps that have their result in it.
+	// Only the first result of a select counts, so its other waits take no event: one they took would be lost to
+	// another wait of the run (specs/workflowwait, rule 9).
+	used    map[string]bool
+	decided map[journalStep]bool
+	keys    map[eventKeyOf]*eventCandidates
+}
+
+// journalStep is a step of a run. The waits of a select share one.
+type journalStep struct {
+	run string
+	key uuid.UUID
+}
+
+func stepOfWait(wait *store.OpenWorkflowWait) journalStep {
+	return journalStep{run: wait.RunID, key: wait.StepKey}
 }
 
 // eventKeyOf is an event key of a project.
@@ -453,7 +468,7 @@ type eventCandidates struct {
 // is named in its read, from the creation of the oldest.
 func newEventPairing(q *store.Queries, filter EventFilter, waits ...[]store.OpenWorkflowWait) *eventPairing {
 	p := &eventPairing{
-		q: q, fits: fitsWith(filter), used: map[string]bool{}, ended: map[string]bool{},
+		q: q, fits: fitsWith(filter), used: map[string]bool{}, decided: map[journalStep]bool{},
 		keys: map[eventKeyOf]*eventCandidates{},
 	}
 	for _, list := range waits {
@@ -487,9 +502,9 @@ func (p *eventPairing) add(wait *store.OpenWorkflowWait) {
 	c.query.RunIDs = append(c.query.RunIDs, wait.RunID)
 }
 
-// take finds the event the wait takes, if any.
+// take finds the event the wait takes, if any. A wait of a step that has its result takes none.
 func (p *eventPairing) take(ctx context.Context, wait *store.OpenWorkflowWait) (store.WorkflowWaitResult, bool, error) {
-	if p.ended[wait.ID] {
+	if p.decided[stepOfWait(wait)] {
 		return store.WorkflowWaitResult{}, false, nil
 	}
 	c := p.keys[eventKeyOf{project: wait.ProjectID, key: wait.EventKey}]
@@ -562,7 +577,7 @@ func (p *eventPairing) fit(wait *store.OpenWorkflowWait, c *eventCandidates, eve
 }
 
 func (p *eventPairing) taken(wait *store.OpenWorkflowWait, event *store.WorkflowEvent) store.WorkflowWaitResult {
-	p.used[wait.RunID+event.ID], p.ended[wait.ID] = true, true
+	p.used[wait.RunID+event.ID], p.decided[stepOfWait(wait)] = true, true
 	return store.WorkflowWaitResult{
 		WaitID: wait.ID, RunID: wait.RunID, WaitState: store.WorkflowWaitResolved, MatchedEventID: event.ID,
 		StepState: StepCompleted, Result: eventResult(event.Payload),
