@@ -345,7 +345,7 @@ func (m *relayMemory) ListOutboxSinkTargets(_ context.Context, _ store.SystemSco
 	for i := range m.channels {
 		channel := m.channels[i]
 		if channel.Enabled && slices.Contains(projectIDs, channel.ProjectID) {
-			targets.Channels = append(targets.Channels, store.OutboxChannelTarget{ID: channel.ID, ProjectID: channel.ProjectID, EnvironmentID: channel.EnvironmentID})
+			targets.Channels = append(targets.Channels, store.OutboxChannelTarget{ID: channel.ID, ProjectID: channel.ProjectID, EnvironmentID: channel.EnvironmentID, Type: channel.ChannelType})
 		}
 	}
 	for _, project := range m.drainProjects {

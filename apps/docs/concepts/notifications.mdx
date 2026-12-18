@@ -117,15 +117,15 @@ curl -X POST https://your-strait-instance/v1/notification-channels \
   }'
 ```
 
-Every notification the channel receives opens an alert, also one about a run that completed. Strait does not resolve
-alerts. Use the severity in your PagerDuty event rules to decide what pages a person:
+Every notification the channel receives opens an alert, except for a run that completed or was canceled: PagerDuty is not
+told of those two, and the other channel types are. Strait does not resolve alerts. Use the severity in your PagerDuty event rules to decide what pages a person:
 
 | Severity | Events |
 | :--- | :--- |
 | `critical` | A cost anomaly of critical severity. |
 | `error` | A run that failed, and a cost anomaly of high severity. |
 | `warning` | Other cost anomalies, a budget threshold, and an approval that expired. |
-| `info` | Other approval events, and a run that completed or was canceled. |
+| `info` | Other approval events. |
 
 Strait sends to `events.pagerduty.com`. PagerDuty accounts in the EU service region, which use another address, are not supported.
 

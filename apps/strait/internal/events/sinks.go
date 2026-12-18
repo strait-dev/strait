@@ -323,6 +323,9 @@ func channelDeliveries(e *batchEvent, environmentID, eventType string, payload [
 		if channel.EnvironmentID != "" && channel.EnvironmentID != environmentID {
 			continue
 		}
+		if channel.Type == domain.ChannelTypePagerDuty && !pagesSomeone(eventType) {
+			continue
+		}
 		rows = append(rows, domain.NotificationDelivery{
 			ChannelID:   channel.ID,
 			ProjectID:   e.event.ProjectID,
@@ -335,6 +338,12 @@ func channelDeliveries(e *batchEvent, environmentID, eventType string, payload [
 		})
 	}
 	return rows
+}
+
+// pagesSomeone reports whether an event is worth an alert in PagerDuty. A run that completed or was canceled
+// needs nobody, and Strait never resolves an alert it opened.
+func pagesSomeone(eventType string) bool {
+	return eventType != domain.RunEventType(domain.RunStateCompleted) && eventType != domain.RunEventType(domain.RunStateCanceled)
 }
 
 // realtimeEnvelope is what a live subscriber receives. A client drops repeats by

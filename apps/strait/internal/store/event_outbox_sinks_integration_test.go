@@ -84,7 +84,7 @@ func TestOutboxSinkStatements(t *testing.T) {
 		assert.Equal(t, []store.OutboxWebhookTarget{{
 			ID: sub.ID, ProjectID: project, URL: sub.WebhookURL, EventTypes: []string{"run.completed"},
 		}}, targets.Webhooks)
-		assert.Equal(t, []store.OutboxChannelTarget{{ID: ch.ID, ProjectID: project}}, targets.Channels)
+		assert.Equal(t, []store.OutboxChannelTarget{{ID: ch.ID, ProjectID: project, Type: ch.ChannelType}}, targets.Channels)
 	})
 
 	t.Run("EVT-209 webhook deliveries of a taken dedupe key are skipped", func(t *testing.T) {

@@ -80,7 +80,8 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
   webhook senders refuse redirects. Do not build a client of your own.
 - A PagerDuty channel names no address: every event goes to `events.pagerduty.com`. Its routing key is in the
   request body, so the sender refuses redirects whatever client it is given, and its errors hold the status only.
-- A PagerDuty alert is always a `trigger`; nothing resolves it. `pagerDutySeverity` maps the event to a severity.
+- A PagerDuty alert is always a `trigger`; nothing resolves it, so the relay (`internal/events`) writes no delivery for a
+  run that completed or was canceled. `pagerDutySeverity` maps the event to a severity.
 - Never put a token, routing key or webhook URL in a log line.
 
 ## Testing
