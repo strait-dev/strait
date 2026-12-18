@@ -261,6 +261,7 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 	// concatenation keeps the planner on the primary key: while the statistics
 	// lag behind a burst, it would read every due row through a partial index to
 	// find these few. The model is specs/rowclaim.
+	// run-kinds: all. It reads the trace of the run that the delivery names.
 	query := `
 		WITH claimable AS (
 			SELECT locked.id, candidates.host, candidates.walked

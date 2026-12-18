@@ -101,6 +101,7 @@ func scanApproval(row pgx.CollectableRow) (Approval, error) {
 // approvalEvents is the CTE body that announces the approvals of the CTE named
 // rows. The payload holds ids and states only: the outbox reaches customer sinks.
 func approvalEvents(topic, rows string) string {
+	// run-kinds: all. It reads the trace of the run that the approval names.
 	return `INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
 		SELECT a.project_id, a.environment_id, '` + topic + `', 'approval', a.id::text,
 		       (SELECT ` + runTraceparentSQL("r") + ` FROM runs r WHERE r.id = a.run_id AND r.project_id = a.project_id),
