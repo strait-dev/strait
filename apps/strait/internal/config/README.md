@@ -14,7 +14,7 @@ to `cmd/strait`, which passes the fields each module needs. No other package rea
   `mode` is that of the `--mode` flag, which wins over `MODE`; empty leaves `MODE` as it is.
 - `mode.go`: the mode names (`ModeAPI`, `ModeEngine`, `ModeGateway`, `ModeAll`), `ParseMode`, which refuses
   the old name `worker`, `OpsAddr`, and `LocalReadinessURL`, the endpoint a container's health check asks.
-- `Config`: one field per variable, with `env`, `default` and `secret:"true"` tags. A field tagged
+- `Config`: one field per variable, with `env`, `default`, `secret:"true"` and `min` tags. A field tagged
   secret is replaced by `[REDACTED]` in `Redacted`, `String`, `%v`, JSON and slog output; a new
   secret is hidden by tagging it, never by editing a list.
 - `KnownConfigEnvNames()`: every variable the struct reads. The docs checks below use it.
@@ -55,7 +55,9 @@ None.
    `STRAIT_CONFIG_STRICT` is true. Names only; values can be secrets.
 6. `validateLoaded` runs independent validators (required fields, ports, auth and sign-in, Redis,
    database shape and pools, ClickHouse, encryption and key provider, CORS, audit, usage, blob),
-   then `Validate` checks cross-field rules, for example `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`.
+   then `Validate` checks every number against its least value, the settings that take one of a list
+   (`LOG_LEVEL`, `LOG_FORMAT`, `WF_STALL_ACTION`), and the cross-field rules, for example
+   `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`.
 
 ## Invariants and gotchas
 
@@ -63,6 +65,9 @@ None.
   `.env.example`, and the table in `apps/docs/configuration/environment-variables.mdx`
   (`TestCFG043EnvDocsListEveryVariable`). A variable for the dashboard goes in the
   `exampleOnlyEnvNames` map of that test; one removed from the server goes in `removedEnvVars`.
+- A number or a duration must be above zero. One whose `0` means something, such as off or no
+  limit, is tagged `min:"0"` and its row in the docs table says what; `min:"none"` is for one with a
+  check of its own, such as a port. A new number is refused at zero until it is tagged.
 - A setting that nothing outside this package reads fails `TestCFG123_EverySettingIsRead`.
   `WEBHOOK_DISPATCH_TIMEOUT` is listed there: webhook deliveries have a fixed timeout today.
 - Error messages never repeat a database URL, an endpoint or a key: those hold passwords.

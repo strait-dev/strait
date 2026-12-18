@@ -46,7 +46,7 @@ var sourceGuards = []guard{
 	{dir: "internal/workflowclient"},
 	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
 	{dir: "internal/config", tests: []string{
-		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable", "TestCFG123_EverySettingIsRead",
+		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable", "TestCFG121_ZeroLoadsWhereTheDocsGiveItAMeaning", "TestCFG123_EverySettingIsRead",
 		"TestEnvExample_ListsAllAuditVars",
 	}},
 	{dir: "internal/crashpoint", tests: []string{"TestEveryPointHasOneCallSite"}},
