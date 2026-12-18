@@ -328,11 +328,33 @@ func TestRunsParkedWorkerRoute(t *testing.T) {
 	assert.Equal(t, runs[1:], claim(), "RUNS-185")
 }
 
+// resendDeadLetters has the reconciler send the runs whose event was returned too often and is a dead letter, without
+// the wait it has in production. It names only those, so a run whose event was lost in another way stays queued.
+func (s *limitedRunSet) resendDeadLetters(ctx context.Context) error {
+	tag, err := testDB.Pool.Exec(ctx, `
+		UPDATE strait_pgque_ready_events e SET emitted_at = e.emitted_at - interval '1 minute'
+		FROM pgque.dead_letter d
+		WHERE strpos(d.ev_data, e.run_id::text) > 0 AND e.emitted_at BETWEEN d.ev_time AND d.dl_time`)
+	if err != nil || tag.RowsAffected() == 0 {
+		return err
+	}
+	_, err = s.q.ReconcileReadyRuns(ctx, 100)
+	return err
+}
+
 // TestRunsParkedUnderConcurrentConsumers drives claims, finishes and releases at
 // once: the limit holds, every run is claimed once, and no transaction deadlocks.
+// A slot that is freed between a claim and its park returns the events of the claim, so an event that keeps losing
+// that race ends as a dead letter. One return is allowed here, so that happens in most runs of the test.
 func TestRunsParkedUnderConcurrentConsumers(t *testing.T) {
 	const runs, limit, consumers = 60, 3, 4
 	set := newLimitedRunSet(t, testutil.ID("parked-stress"))
+	_, err := testDB.Pool.Exec(set.ctx, `UPDATE pgque.queue SET queue_max_retries = 1`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := testDB.Pool.Exec(context.WithoutCancel(set.ctx), `UPDATE pgque.queue SET queue_max_retries = NULL`)
+		assert.NoError(t, err)
+	})
 	set.setLimits(t, limit, 0)
 	for range runs {
 		set.enqueue(t, "")
@@ -345,7 +367,7 @@ func TestRunsParkedUnderConcurrentConsumers(t *testing.T) {
 	// acked by one is gone for all and only a release brings a parked run back.
 	q := queueOn(t, testDB.Pool)
 	claimedBy := make([][]string, consumers)
-	err := tick.ForEachIndex(ctx, consumers, "consumer", consumers, func(ctx context.Context, i int) error {
+	err = tick.ForEachIndex(ctx, consumers, "consumer", consumers, func(ctx context.Context, i int) error {
 		for len(finished) < runs {
 			claimed, err := q.DequeueN(ctx, 2)
 			if err != nil {
@@ -366,6 +388,11 @@ func TestRunsParkedUnderConcurrentConsumers(t *testing.T) {
 				finished <- run.ID
 			}
 			if len(claimed) == 0 {
+				if i == 0 {
+					if err := set.resendDeadLetters(ctx); err != nil {
+						return err
+					}
+				}
 				time.Sleep(5 * time.Millisecond)
 			}
 		}
