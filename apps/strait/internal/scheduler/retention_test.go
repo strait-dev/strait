@@ -139,6 +139,10 @@ func (f *fakeRetentionStore) SweepDeadLetterEvents(context.Context, store.System
 	return 0, nil
 }
 
+func (f *fakeRetentionStore) SweepIdleHealthScores(context.Context, store.SystemScope, int) (int64, error) {
+	return 0, nil
+}
+
 func (f *fakeRetentionStore) ListUnannouncedProjectDeletes(context.Context, store.SystemScope, int) ([]domain.ProjectDelete, error) {
 	return append([]domain.ProjectDelete(nil), f.deletes...), nil
 }

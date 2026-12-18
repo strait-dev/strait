@@ -80,7 +80,7 @@ one more statement with one: the budgets and the run's job are read together, an
 row, the meters, the run's debt and reservation deletes, and the counters read are one batch.
 The ledger stays the record. The organization
 cost reads (history, project costs, CSV export, anomalies) sum the `usage_daily` cost meters;
-`/v1/analytics/costs` and its trends sum `cost_stats_hourly`. Reported cost is a separate field
+`/v1/analytics/costs` and its trends read ClickHouse and have no Postgres form. Reported cost is a separate field
 in every one of these reads, never part of a priced total, and a spike in it raises an anomaly
 alert of its own.
 `usage.Record` adds usage that already happened in the caller's transaction, with no refusal.

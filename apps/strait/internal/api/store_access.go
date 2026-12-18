@@ -25,6 +25,15 @@ type APIKeyStore interface {
 	ListAPIKeysExpiringSoon(ctx context.Context, projectID string, withinDays int) ([]domain.APIKey, error)
 }
 
+// SupportGrantStore is what the support grant handlers and the support reader of debug bundles need.
+type SupportGrantStore interface {
+	CreateSupportGrant(ctx context.Context, scope store.ProjectScope, grant *domain.SupportGrant, lifetime time.Duration) error
+	ListSupportGrants(ctx context.Context, scope store.ProjectScope, limit int, cursor *domain.PageCursor) ([]domain.SupportGrant, error)
+	RevokeSupportGrant(ctx context.Context, scope store.ProjectScope, id string) error
+	GetOpenSupportGrantByHash(ctx context.Context, keyHash string) (*domain.SupportGrant, error)
+	RecordSupportRead(ctx context.Context, scope store.ProjectScope, grantID string, entry domain.AuditEvent) error
+}
+
 // DeviceCodeStore is what the CLI sign-in handlers need.
 type DeviceCodeStore interface {
 	CreateDeviceCode(ctx context.Context, deviceCode, userCode, projectID string, scopes []string, expiresAt time.Time) error
@@ -105,6 +114,7 @@ type ResourceCountStore interface {
 
 var (
 	_ APIKeyStore        = (*store.Queries)(nil)
+	_ SupportGrantStore  = (*store.Queries)(nil)
 	_ DeviceCodeStore    = (*store.Queries)(nil)
 	_ OIDCMappingStore   = (*store.Queries)(nil)
 	_ SessionStore       = (*store.Queries)(nil)
@@ -116,6 +126,8 @@ var (
 )
 
 func (s *Server) apiKeyStore() APIKeyStore { return s.store }
+
+func (s *Server) supportGrantStore() SupportGrantStore { return s.store }
 
 func (s *Server) deviceCodeStore() DeviceCodeStore { return s.store }
 

@@ -108,6 +108,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
    The routes of large values (`run_values.go`: upload and read for a run token, and the downloads
    `/v1/runs/{runID}/payload` and `/result`) are registered without that transaction, because the bytes pass
    through the server while the request runs, for up to 5 minutes.
+   So is the debug bundle (`debug_bundle.go`): it is read in a snapshot of its own and written to a temporary file,
+   which is sent after the snapshot has ended. A support key goes to `handleReadSupportBundle` (`support_grants.go`)
+   before authentication, which records the read after the snapshot and before it sends anything.
    With object storage, `storeLargePayloads` (`large_trigger.go`) runs before `rlsTxMiddleware`: after the key, the
    project rate limit, the permission and the rate limit of the route, it reads a trigger over 256 KB, checks what
    the handler would refuse, stores the payload, and hands on the request with a short stand-in that holds its
@@ -162,6 +165,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   calls, large reads) out of the transaction. It must not wait for work of another request either (a
   cache load in flight): that request may be waiting for one of the connections such writers hold.
   The caches keep to this (`cache.LoadOnce`); a wait added beside them has to ask `store.HoldsConnection`.
+- A hidden dead letter answers 404 on every route as a missing run does. `ownedRun` checks it, and a handler
+  that reads a run another way calls `refuseHiddenRun` or `dropHiddenRuns`. Only an unmask and a purge may call
+  `ownedRunOrHidden`. `TestHiddenRunIsNotFound` walks every route, so a new one fails until it answers the same.
 - A route that runs an old run again calls `requireRunJobReach` after it has read the run: the job
   runs as it is configured now, and may have moved to an environment the key does not reach.
 - Idempotency applies to mutating routes that carry the middleware; bodies over 16 MiB are streamed

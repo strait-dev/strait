@@ -48,5 +48,23 @@ export const apiErrorStatus = (error: unknown): number | undefined => {
   return match?.[1] ? Number(match[1]) : undefined;
 };
 
+/** The `code` of a failed API request, such as `analytics_timeout`, on the server or in the browser. */
+export const apiErrorCode = (error: unknown): string | undefined => {
+  if (!(error instanceof Error && API_FAILURE.test(error.message))) {
+    return;
+  }
+  try {
+    const detail: unknown = JSON.parse(error.message.replace(API_FAILURE, ""));
+    return typeof detail === "object" &&
+      detail !== null &&
+      "code" in detail &&
+      typeof detail.code === "string"
+      ? detail.code
+      : undefined;
+  } catch {
+    return;
+  }
+};
+
 /** Starts the message of a value that cannot be a segment of an API path. */
 export const REFUSED_PATH_SEGMENT = "API path segment ";

@@ -278,6 +278,19 @@ func (s *Server) routes() chi.Router {
 		r.Get("/v1/runs/{runID}/result", s.handleReadRunResult)
 	})
 
+	// The debug bundle of a run, which is written as it is read. Outside /v1, whose transaction keeps the
+	// whole answer in memory.
+	r.Group(func(r chi.Router) {
+		r.Use(requireJSONAccept)
+		r.Use(s.supportKeyFirst)
+		r.Use(s.apiKeyOrSecretAuth)
+		r.Use(s.projectContextMiddleware)
+		r.Use(s.projectRateLimit)
+		r.Use(s.usageHeaders)
+		r.Use(s.requirePermission(domain.ScopeRunsRead))
+		r.Get("/v1/runs/{runID}/debug-bundle", s.handleReadDebugBundle)
+	})
+
 	// Project activity stream (SSE, no timeout -- connections stay open).
 	r.Route("/v1/projects/{projectID}/activity/stream", func(r chi.Router) {
 		r.Use(s.sseTokenAuth)
@@ -436,7 +449,6 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/events", TypedHandler(s, http.StatusOK, s.handleListRunEvents))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/checkpoints", TypedHandler(s, http.StatusOK, s.handleListRunCheckpoints))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/outputs", TypedHandler(s, http.StatusOK, s.handleListRunOutputs))
-				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/debug-bundle", TypedHandler(s, http.StatusOK, s.handleGetDebugBundle))
 				r.With(s.requirePermission(domain.ScopeRunsWrite)).Post("/debug", TypedHandler(s, http.StatusOK, s.handleSetDebugMode))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/lineage", TypedHandler(s, http.StatusOK, s.handleListRunLineage))
 				r.With(s.requirePermission(domain.ScopeRunsRead)).Get("/dependency-status", TypedHandler(s, http.StatusOK, s.handleGetRunDependencyStatus))
@@ -520,6 +532,15 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Delete("/{keyID}", TypedHandler(s, http.StatusOK, s.handleRevokeAPIKey))
 		})
 
+		// No idempotency on the create: it would store the answer, which holds the key.
+		r.Route("/support-grants", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
+			r.Use(s.requirePermission(domain.ScopeAll))
+			r.With(rateLimit(10, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateSupportGrant))
+			r.Get("/", TypedHandler(s, http.StatusOK, s.handleListSupportGrants))
+			r.Delete("/{grantID}", TypedHandler(s, http.StatusNoContent, s.handleRevokeSupportGrant))
+		})
+
 		r.With(s.requirePermission(domain.ScopeAPIKeysManage)).Post("/cli/device-codes/approve", TypedHandler(s, http.StatusOK, s.handleApproveDeviceCode))
 
 		r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/stats", TypedHandler(s, http.StatusOK, s.handleStats))
@@ -529,7 +550,7 @@ func (s *Server) routes() chi.Router {
 			r.Use(s.requireProjectContext)
 			r.Use(s.requireProjectWideAnalytics)
 			r.Use(s.readFromAnalyticsPool)
-			// Community analytics (Postgres-backed, always available)
+			// ClickHouse answers all of them, or the answer says why not.
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/performance", TypedHandler(s, http.StatusOK, s.handleGetPerformanceAnalytics))
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/costs", TypedHandler(s, http.StatusOK, s.handleGetCostAnalytics))
 			r.With(s.requirePermission(domain.ScopeStatsRead)).Get("/costs/trends", TypedHandler(s, http.StatusOK, s.handleGetCostTrends))

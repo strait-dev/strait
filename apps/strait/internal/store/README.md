@@ -71,7 +71,7 @@ else; the import rules are enforced by `internal/depguardcheck`.
 
 Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, `run_parked`, the child
 tables), jobs and versions, pipelines and their step runs, `timers` and dead letters, the event outbox
-and the Record, webhook and notification deliveries, the delivery pause and the review of webhook URLs, API keys, RBAC, projects, environments and secrets,
+and the Record, webhook and notification deliveries, the delivery pause and the review of webhook URLs, API keys, support grants, RBAC, projects, environments and secrets,
 usage and cost (`usage_daily`, `usage_leases`, `billing_cost_events`, `cost_*`), idempotency keys, workers,
 and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`); a database
 created by Strait v1 is refused.
@@ -100,6 +100,13 @@ created by Strait v1 is refused.
   or workflow run, `runs.trace_context` for a pipeline run. `trace_context.go` is the one writer and reader of that
   form. The statements that write `event_outbox` fill `trace_context` from the row of the run in the same statement,
   so no event costs a read, and the claims of webhook and notification deliveries return it.
+- **A debug bundle is one read-only snapshot.** `ReadDebugBundle` holds one transaction while its callback walks the
+  parts, and gives the rows as they arrive. It checks a hidden dead letter and the environment itself, except that
+  of a pipeline run, which the API checks. `runs.debug_since` is when debug mode was last turned on for a run.
+- **A support grant is open by the clock of the database.** `GetOpenSupportGrantByHash` and `RecordSupportRead` both
+  check it, and nothing caches it. The second holds the grant while it writes the Record entry, so no read is
+  recorded after a revoke.
+- **Debug mode gates resource samples.** The SDK routes ask `IsActiveRunInDebugMode` before they store one.
 - `Cooldown` coalesces writes that repeat on every request into one per id, value and window, in
   one process: an API key's `last_used_at` here, and the known actor the API writes. `Claim` before
   the write and `Forget` when it fails.
@@ -189,6 +196,10 @@ created by Strait v1 is refused.
   one. A count that must stay inside an index names `RunCalledIndexStates` instead of `kind`. Three things take
   every kind: the sweep of idempotency keys, the check for open runs of `DeleteProject`, and the project purge.
   `run_kinds_integration_test.go` calls each group with pipeline runs beside the job runs.
+- **A read of runs for a caller leaves out the hidden ones** with `visibleRun`, and a read of event waits with
+  `visibleWait`. `GetRun`, `GetRunScoped` and `GetRunsByIDs` return a hidden run, because the engine reads the
+  parents and dependencies of other runs with them: a caller that serves one asks `ListHiddenRunIDs` first. The
+  dead letter lists show hidden runs on purpose.
 - **A pipeline run writes its own events.** The calls that create, move, undo and delete one name `runs` with
   kind `pipeline` and write one `pipeline_run.*` event in the same statement, with `pipelineRunEvents`. No
   trigger does: a new writer that leaves it out loses the event.

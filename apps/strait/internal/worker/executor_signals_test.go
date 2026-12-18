@@ -33,10 +33,7 @@ func TestSuccessfulDispatchSignals_WithEndpoint_DISP129(t *testing.T) {
 
 	signals := newSuccessfulDispatchSignals(job, transition, true)
 	require.Equal(t,
-		dispatch.EndpointKey(job.
-			ProjectID,
-
-			job.EndpointURL), signals.
+		dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL), signals.
 			endpointKey)
 	require.Equal(t,
 		job.EndpointURL,
@@ -259,10 +256,7 @@ func TestFailedDispatchSignalPayload_Failure(t *testing.T) {
 
 	payload := newFailedDispatchSignalPayload(job, failedDispatchSignalFailure, failedAt)
 	require.Equal(t,
-		dispatch.EndpointKey(job.
-			ProjectID,
-
-			job.EndpointURL), payload.
+		dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL), payload.
 			endpointKey)
 	require.Equal(t,
 		job.EndpointURL,
@@ -349,15 +343,15 @@ func TestRecordFailedDispatchSignals_HandlesCircuitAndHealthErrors(t *testing.T)
 	require.NotPanics(t, func() {
 		exec.recordFailedDispatchSignals(context.Background(), job, failedDispatchSignalFailure)
 	})
-	require.Equal(t, []string{dispatch.EndpointKey(job.ProjectID, job.EndpointURL)}, store.healthResults())
+	require.Equal(t, []string{dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)}, store.healthResults())
 }
 
 func TestDeepSecEndpointStateKeyScopesByProject(t *testing.T) {
 	t.Parallel()
 
 	endpoint := "https://shared.example/run"
-	a := dispatch.EndpointKey("proj-a", endpoint)
-	b := dispatch.EndpointKey("proj-b", endpoint)
+	a := dispatch.EndpointKey("proj-a", "", endpoint)
+	b := dispatch.EndpointKey("proj-b", "", endpoint)
 	require.NotEqual(t, b, a)
 	require.False(t,
 		strings.Contains(a, "\x00") ||
@@ -366,11 +360,7 @@ func TestDeepSecEndpointStateKeyScopesByProject(t *testing.T) {
 	require.False(t,
 		strings.Contains(a, endpoint) ||
 			strings.Contains(b, endpoint))
-	require.Equal(t,
-		endpoint,
-		dispatch.EndpointKey("",
-
-			endpoint))
+	require.NotContains(t, dispatch.EndpointKey("", "", endpoint), endpoint, "INS-049 a key never holds the URL")
 }
 
 func TestHandleSuccess_LatencyAnomalyDetected(t *testing.T) {

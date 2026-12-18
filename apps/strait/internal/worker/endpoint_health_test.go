@@ -72,7 +72,7 @@ func TestDISP126_UnhealthyEndpointWaitsAndRecovers(t *testing.T) {
 		assert.Equal(t, before, hits.Load(), "no call may reach an unhealthy endpoint")
 		parks := q.gateParks()
 		require.Len(t, parks, 1)
-		assert.Equal(t, dispatch.EndpointKey("proj-1", server.URL), parks[0].gate)
+		assert.Equal(t, dispatch.EndpointKey("proj-1", "", server.URL), parks[0].gate)
 		assert.Equal(t, "endpoint health score below threshold", parks[0].reason)
 		assert.Empty(t, store.statusUpdates())
 	})

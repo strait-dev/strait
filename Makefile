@@ -1,4 +1,4 @@
-.PHONY: help setup dev dev-debug dev-observability dev-status dev-logs dev-reset dev-stripe app app-migrate selfhost selfhost-core selfhost-split selfhost-observability selfhost-down selfhost-reset build test test-race test-int test-int-fast test-int-clean test-load lint vet bench migrate-up migrate-down migrate-status migrate-create clean check
+.PHONY: help setup dev dev-debug dev-observability dev-status dev-logs dev-reset dev-stripe app app-migrate selfhost selfhost-core selfhost-split selfhost-observability selfhost-analytics selfhost-down selfhost-reset build test test-race test-int test-int-fast test-int-clean test-load lint vet bench migrate-up migrate-down migrate-status migrate-create clean check
 
 DEV_COMPOSE = docker compose -f docker-compose.base.yml -f apps/strait/docker-compose.yml
 SELFHOST_COMPOSE = docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml
@@ -23,6 +23,7 @@ help:
 	@echo "  make selfhost-core      Start API-only self-host stack without dashboard"
 	@echo "  make selfhost-split     Start the self-host stack as one api, engine and gateway process each"
 	@echo "  make selfhost-observability Start self-host stack with Prometheus"
+	@echo "  make selfhost-analytics Start self-host stack with ClickHouse for the analytics pages"
 	@echo "  make selfhost-down      Stop the self-host stack"
 	@echo "  make selfhost-reset     Tear down the self-host stack and regenerate secrets on next start"
 	@echo "  make build              Build all packages"
@@ -124,8 +125,12 @@ selfhost-observability:
 	@./packages/scripts/selfhost-init.sh
 	$(SELFHOST_COMPOSE) --profile core --profile dashboard --profile observability up -d
 
+selfhost-analytics:
+	@./packages/scripts/selfhost-init.sh --analytics
+	$(SELFHOST_COMPOSE) --profile core --profile dashboard --profile analytics up -d
+
 selfhost-down:
-	$(SELFHOST_COMPOSE) --profile core --profile split --profile dashboard --profile observability down
+	$(SELFHOST_COMPOSE) --profile core --profile split --profile dashboard --profile observability --profile analytics down
 
 selfhost-reset:
 	@./packages/scripts/selfhost-init.sh --reset

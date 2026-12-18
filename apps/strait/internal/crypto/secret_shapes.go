@@ -161,6 +161,7 @@ var secretShapes = []SecretShape{
 	{Name: "bearer_token", Pattern: regexp.MustCompile(`(?i)\bBearer [A-Za-z0-9._~+/=-]{16,}\b`), needs: []string{"bearer "}, foldCase: true},
 	{Name: "private_key_block", Pattern: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`), needs: []string{"-----BEGIN "}}, //nolint:gocritic // The PEM armor is recognizable spelled out.
 	{Name: "strait_api_key_raw", Pattern: regexp.MustCompile(`\bstrait_[a-f0-9]{40,}\b`), needs: []string{"strait_"}},
+	{Name: "strait_support_key_raw", Pattern: regexp.MustCompile(`\bstrait_support_[a-f0-9]{40,}\b`), needs: []string{"strait_support_"}},
 	{Name: "slack_webhook_url", Pattern: regexp.MustCompile(`\bhooks\.slack\.com/(services|workflows|triggers)/[A-Za-z0-9/_-]{16,}`), needs: []string{"hooks.slack.com/"}},
 }
 

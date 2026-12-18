@@ -107,7 +107,7 @@ func TestJob(t *testing.T) {
 		}
 		assert.Equal(t, []string{
 			"cron_leader", "poller", "reaper", "index_maintainer", "debounce_poller",
-			"batch_flusher", "stats_aggregator", "pipeline_repair", "reaper_housekeeping",
+			"batch_flusher", "pipeline_repair", "reaper_housekeeping",
 			"api_key_rotation", "added",
 		}, names)
 	})
@@ -123,7 +123,6 @@ func TestJob(t *testing.T) {
 			(&IndexMaintainer{}).Job(),
 			(&DebouncePoller{}).Job(),
 			(&BatchFlusher{}).Job(),
-			(&StatsAggregator{}).Job(),
 			CanaryJob(&canaryEvaluatorFake{}),
 			(&AnomalyMonitor{}).Job(),
 			(&PriorityPromoter{}).Job(),
@@ -145,7 +144,6 @@ func TestJob(t *testing.T) {
 			{name: "index_maintainer", loop: "index-maintenance"},
 			{name: "debounce_poller"},
 			{name: "batch_flusher"},
-			{name: "stats_aggregator", loop: "stats_aggregator"},
 			{name: "canary_evaluator"},
 			{name: "anomaly_monitor"},
 			{name: "priority_promoter", atStart: true},

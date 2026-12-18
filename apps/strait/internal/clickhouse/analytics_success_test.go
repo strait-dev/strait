@@ -200,25 +200,18 @@ func newScriptedClient(t *testing.T, state *scriptedSQLState) *Client {
 	return &Client{db: db, logger: slog.Default()}
 }
 
-type successfulPgHealthQuerier struct {
+type successfulLiveCounter struct {
 	total  int
 	active int
 	depth  int
-
-	reported    []store.ReportedCostPoint
-	reportedErr error
 }
 
-func (q successfulPgHealthQuerier) CountJobs(context.Context, string) (total, enabled int, err error) {
+func (q successfulLiveCounter) CountJobs(context.Context, string) (total, enabled int, err error) {
 	return q.total, q.active, nil
 }
 
-func (q successfulPgHealthQuerier) QueueDepth(context.Context, string) (int, error) {
+func (q successfulLiveCounter) QueueDepth(context.Context, string) (int, error) {
 	return q.depth, nil
-}
-
-func (q successfulPgHealthQuerier) ReportedCostByPeriod(context.Context, string, time.Time, time.Time, bool) ([]store.ReportedCostPoint, error) {
-	return q.reported, q.reportedErr
 }
 
 func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
@@ -231,7 +224,7 @@ func TestAnalyticsStore_GetPerformanceAnalyticsSuccess(t *testing.T) {
 			q(0.7273, 3.75),
 		},
 	}
-	s := NewAnalyticsStore(newScriptedClient(t, state), successfulPgHealthQuerier{
+	s := NewAnalyticsStore(newScriptedClient(t, state), successfulLiveCounter{
 		total:  12,
 		active: 9,
 		depth:  4,
@@ -269,7 +262,7 @@ func TestAnalyticsStore_GetCostAnalyticsSuccess_INS002(t *testing.T) {
 
 	state := &scriptedSQLState{
 		queries: []scriptedQuery{
-			q(int64(1200), int64(3)),
+			q(int64(1200), int64(55), int64(3)),
 			qRows(row("job-1", "email-digest", int64(900), int64(2))),
 		},
 	}
@@ -279,6 +272,7 @@ func TestAnalyticsStore_GetCostAnalyticsSuccess_INS002(t *testing.T) {
 	got, err := s.GetCostAnalytics(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1200), got.TotalSpendMicrousd)
+	assert.Equal(t, int64(55), got.ReportedCostMicrousd)
 	assert.Equal(t, 3, got.RunCount)
 	require.Len(t, got.ByJob, 1)
 	assert.Equal(t, store.CostByJob{
@@ -289,50 +283,22 @@ func TestAnalyticsStore_GetCostAnalyticsSuccess_INS002(t *testing.T) {
 	}, got.ByJob[0])
 }
 
-// Reported cost is not exported to ClickHouse, so it comes from Postgres and stays out of the
-// priced total. USE-061.
-func TestAnalyticsStore_GetCostAnalyticsReportedCost(t *testing.T) {
-	t.Parallel()
-	from, to := longRange()
-	costs := func(fallback successfulPgHealthQuerier) (*store.CostAnalytics, error) {
-		state := &scriptedSQLState{queries: []scriptedQuery{q(int64(1200), int64(3)), qRows()}}
-		return NewAnalyticsStore(newScriptedClient(t, state), fallback).GetCostAnalytics(context.Background(), "proj-1", from, to)
-	}
-
-	got, err := costs(successfulPgHealthQuerier{reported: []store.ReportedCostPoint{{MicroUSD: 50}, {MicroUSD: 5}}})
-	require.NoError(t, err)
-	assert.Equal(t, int64(55), got.ReportedCostMicrousd)
-	assert.Equal(t, int64(1200), got.TotalSpendMicrousd)
-
-	boom := errors.New("boom")
-	_, err = costs(successfulPgHealthQuerier{reportedErr: boom})
-	require.ErrorIs(t, err, boom)
-}
-
-// A trend adds reported cost to its period and keeps a period that has nothing else, in
-// time order. USE-061.
+// Reported cost is a total of its own and stays out of the priced one. USE-061.
 func TestAnalyticsStore_GetCostTrendsReportedCost(t *testing.T) {
 	t.Parallel()
 	from, to := longRange()
 	day := time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC)
-	trends := func(fallback successfulPgHealthQuerier) ([]store.CostTrendPoint, error) {
-		state := &scriptedSQLState{queries: []scriptedQuery{qRows(row(day, int64(100), int64(2)))}}
-		return NewAnalyticsStore(newScriptedClient(t, state), fallback).GetCostTrends(context.Background(), "proj-1", from, to)
-	}
+	state := &scriptedSQLState{queries: []scriptedQuery{qRows(
+		row(day.AddDate(0, 0, -1), int64(0), int64(7), int64(1)),
+		row(day, int64(100), int64(9), int64(2)),
+	)}}
 
-	got, err := trends(successfulPgHealthQuerier{reported: []store.ReportedCostPoint{
-		{Period: day.AddDate(0, 0, -1), MicroUSD: 7},
-		{Period: day, MicroUSD: 9},
-	}})
+	got, err := NewAnalyticsStore(newScriptedClient(t, state), nil).GetCostTrends(context.Background(), "proj-1", from, to)
 	require.NoError(t, err)
 	assert.Equal(t, []store.CostTrendPoint{
-		{Period: "2025-02-02T00:00:00Z", ReportedCostMicrousd: 7},
+		{Period: "2025-02-02T00:00:00Z", ReportedCostMicrousd: 7, RunCount: 1},
 		{Period: "2025-02-03T00:00:00Z", SpendMicrousd: 100, RunCount: 2, ReportedCostMicrousd: 9},
 	}, got)
-
-	boom := errors.New("boom")
-	_, err = trends(successfulPgHealthQuerier{reportedErr: boom})
-	require.ErrorIs(t, err, boom)
 }
 
 func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
@@ -343,7 +309,7 @@ func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 	webhookURL := "https://user:pass@example.com/hook?token=secret"
 	state := &scriptedSQLState{
 		queries: []scriptedQuery{
-			qRows(row(period, int64(100), int64(2))),
+			qRows(row(period, int64(100), int64(0), int64(2))),
 			qRows(row("job-1", "email-digest", int64(200), int64(3))),
 			qRows(row("run-1", "job-1", int64(300), 100.0, 20.0, 10.0)),
 			q(int64(4), int64(3), int64(1), int64(0), 45.5),

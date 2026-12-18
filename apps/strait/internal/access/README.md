@@ -19,6 +19,10 @@ the API wires to the store and its caches.
   membership lookups to the project for the same reason. It refuses a subject that is or was a
   member of the project's organization. `MappingScopes`, `MachineClaimAllowed`, and
   `MachineScopeAllowed` are the rules a new mapping is checked against.
+- `SupportAuthenticator.Authenticate(ctx, clientIP, authorization)` verifies the key of a support grant. Its
+  `Actor` holds no permission, so `Authorize` refuses it everywhere; only the debug bundle route takes it.
+  `HoldsSupportKey` tells such a header from an API key, and `CanGrantSupport` admits who may make a grant: a
+  signed-in admin of the project.
 - `SessionVerifier` verifies the token alone, and `KeySet` fetches and caches an issuer's
   signing keys.
 - `Authorize(ctx, Permissions, Actor, Request)` checks one permission in one project.
@@ -90,6 +94,7 @@ person's token ceiling, role, and resource policies combine.
 ## Seams
 
 - `KeyLookup`: the store behind the API key cache in production, a function in tests.
+- `SupportGrantLookup`: the store with no cache in production, a function in tests.
 - `Lockout`: `ratelimit.AuthLimiter` in production, a fake in tests.
 - `Permissions`: the API's cached and uncached role readers in production, a map in tests.
 - `RoleStore`: `store.Queries` in production, a refusing fake in tests.
@@ -109,7 +114,7 @@ Imports `domain`, `crypto`, `ratelimit`, and `store`. Imported by `api`.
 
 Reads `api_keys`, `canary_deployments`, `jobs`, `oidc_claim_mappings`, `org_former_members`,
 `org_members`, `project_member_roles`, `project_roles`, `resource_policies`,
-`revoked_sessions`, `tag_policies`, `pipelines`, and `pipeline_versions` through its
+`revoked_sessions`, `support_grants`, `tag_policies`, `pipelines`, and `pipeline_versions` through its
 seams.
 
 ## How it works
@@ -125,8 +130,8 @@ seams.
   Key and role changes publish their events from database triggers, in the change's
   transaction.
 
-- The API key hash lookup is the one read made before a project is known. The project comes
-  from the row, never from the request.
+- The hash lookup of an API key or a support key is the one read made before a project is known. The project
+  comes from the row, never from the request.
 - `KeyAuthenticator.Checked` is a lockout read the caller already made, in a round trip it shared
   with other reads; it replaces the read `Authenticate` would make and is used as that read is.
   `KeyHash` is the hash `Authenticate` looks a key up by, for a caller that reads it earlier.
@@ -142,7 +147,7 @@ seams.
 
 ## Testing
 
-Unit tests use fakes at each seam. Scenario ID prefix: `ACC`.
+Unit tests use fakes at each seam. Scenario ID prefix: `ACC`, and `DBG` for support grants.
 `api/tenant_route_grid_test.go` replays every route with each kind of credential and lists
 every way one project's credential reaches another. A route that adds a way across fails it
 until the list says so.

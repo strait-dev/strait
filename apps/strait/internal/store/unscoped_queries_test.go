@@ -23,7 +23,7 @@ var unscopedReads = map[string][]string{
 	// To convert. The statement filters on the id, and nothing makes the caller
 	// show where the id came from.
 	"takes the project or organization id as a string and binds it": {
-		"ReadEndpointDispatch",
+		"ReadEndpointDispatch", "GetEndpointHealthScore",
 		"CountActiveEventTriggersByProject", "CountCronJobsByOrg", "CountEnvironmentsByOrg",
 		"CountEnvironmentsByProject", "CountExecutingRunsByOrg", "CountLogDrainsByOrg",
 		"CountNotificationChannelsByProject", "CountProjectActiveRuns", "CountProjectAdmissionRuns", "CountProjectQueuedRuns",
@@ -48,7 +48,7 @@ var unscopedReads = map[string][]string{
 		"CountActiveRunsForJob", "CountActivePipelineRunsByVersion", "CountBatchBufferItems",
 		"CountNonTerminalStepRuns", "CountRunIterations",
 		"CountRunningPipelineRuns", "CountRunsForJobSince",
-		"GetDebugBundle", "GetEventTriggerByEventKey",
+		"GetEventTriggerByEventKey",
 		"GetEventTriggerByJobRunID", "GetEventTriggerByStepRunID", "GetJobAtVersion",
 		"GetJobCostEstimate", "GetJobDependencyListVersion",
 		"GetJobHealthStats", "GetJobHealthStatsForWindows", "GetJobSLO",
@@ -86,19 +86,11 @@ var unscopedReads = map[string][]string{
 	},
 	// Platform paths: the secret is what finds the tenant.
 	"looked up by a secret before the caller has a project": {
-		"GetAPIKeyByHash", "GetDeviceCodeByDeviceCode", "GetDeviceCodeByUserCode",
+		"GetAPIKeyByHash", "GetDeviceCodeByDeviceCode", "GetDeviceCodeByUserCode", "GetOpenSupportGrantByHash",
 	},
 	"reads no tenant row": {
-		"GetCacheNamespaceVersion", "GetDeliveryPause", "GetEndpointCircuitState", "GetEndpointHealthScore",
+		"GetCacheNamespaceVersion", "GetDeliveryPause", "GetEndpointCircuitState",
 		"GetKnownActor", "GetPlanBaseline", "ListOutboxHistoryPartitions",
-	},
-	"reads nothing: Postgres serves no such analytics": {
-		"GetCostByTrigger", "GetCostForecast", "GetEventLatency", "GetEventVolume", "GetJobComparison",
-		"GetJobCostRanking", "GetJobHistory", "GetJobReliability", "GetRunDurationDistribution",
-		"GetRunFailureReasons", "GetRunSummary", "GetRunTimeline", "GetRunsByTrigger",
-		"GetRunsByVersion", "GetTagCost", "GetTagSummary", "GetTopFailingJobs", "GetTopFailingTags",
-		"GetTopFailingWebhooks", "GetWebhookDeliveryStats", "GetWebhookEndpointHealth",
-		"GetPipelineCompletionRates", "GetPipelineStepDurations", "GetPipelineSummary",
 	},
 }
 
@@ -127,6 +119,7 @@ var unscopedStatements = map[string][]string{
 		"ClaimJobKeys",
 		"ClaimTriggerKey", "CreateAPIKey", "CreateAuditEventDeadletter", "CreateBatchOperation",
 		"CreateCanaryDeployment", "CreateDeploymentVersion", "CreateEventSource", "CreateEventTrigger",
+		"AtomicRecordHealthResult", "UpsertEndpointHealthScore",
 		"CreateJob", "CreateJobWithinLimit", "CreateJobSLO", "CreateLogDrain", "CreateNotificationChannel",
 		"CreateNotificationChannelWithProjectLimit", "CreateNotificationDelivery", "CreateNotificationDeliveries", "CreateProjectRole",
 		"CreateResourcePolicy", "CreateRotatedAPIKey", "CreateRun", "CreateTagPolicy", "CreateWebhookDelivery",
@@ -154,7 +147,7 @@ var unscopedStatements = map[string][]string{
 		"DeferLogDrain", "DelayTimer", "DeleteBatchBufferItems", "DeleteDebouncePending", "DeleteJobSLO",
 		"DeleteRunState", "DeletePipeline", "DisableAPIKeyAutoRotation",
 		"DrainBatchBuffer", "DrainBatchBufferInTx", "FindRecentRunByPayload", "FinishSleeps", "HoldRunClaim",
-		"IncrementAuditDeadletterAttempt", "IncrementStepRunAttempt", "InsertEvent", "InsertSLOEvaluation",
+		"IncrementAuditDeadletterAttempt", "IncrementStepRunAttempt", "InsertEvent",
 		"LockRunOfEventWait", "LockRunsOfEventWaits", "LockPipelineRuns", "LockPipelineRunsOfTimers", "LockPipelineStep",
 		"LockPipelineStepByJobRunID", "LockPipelineStepsByJobRunIDs", "MarkAPIKeyRotated",
 		"MarkAuditDeadletterReclaimed",
@@ -176,7 +169,7 @@ var unscopedStatements = map[string][]string{
 		"RunsOfWorkflowWaits", "StartWorkflowChild", "StartWorkflowChildAdmitted", "LockWorkflowChildAdmission",
 	},
 	"works across projects for a background loop and takes no SystemScope": {
-		"ActivateDueRuns", "ActivateScheduledRuns", "AggregateCostStatsHourly", "AggregateHourlyStats",
+		"ActivateDueRuns", "ActivateScheduledRuns",
 		"ArchiveConsumedOutboxBatch", "ClaimDueWebhookDeliveries",
 		"ClaimPendingNotificationDeliveries", "ClaimRecoverableWorkerTaskResults", "CleanupExpiredDeviceCodes",
 		"DeleteAuditDeadletterOlderThan", "DeleteAuditDeadletterOlderThanWithAudit",
@@ -195,13 +188,13 @@ var unscopedStatements = map[string][]string{
 		"ExchangeDeviceCode",
 	},
 	"writes no tenant row, or creates the tenant": {
-		"AdvisoryXactLock", "AtomicRecordHealthResult", "AuditEventsDMLRestricted", "BumpCacheNamespaceVersion",
+		"AdvisoryXactLock", "AuditEventsDMLRestricted", "BumpCacheNamespaceVersion",
 		"CanDispatchEndpoint", "CheckMigrationState", "ClaimEndpointHealthProbe", "CreateProject", "DatabaseTime", "DeliveriesPaused",
 		"DropPartitionIfEmptyWithTimeout", "DropPartitionWithTimeout", "EnsureCacheNamespaceVersion",
 		"EnsureOutboxHistoryPartitions", "Explain", "IsSessionRevoked", "LockAdmission",
 		"PartitionEstimatedRowCount", "PartitionExists", "PartitionRowCount", "PauseDeliveries", "Ping", "PostgresSettings",
 		"RecordEndpointCircuitFailure", "RecordEndpointCircuitSuccess", "ReindexIndexConcurrently",
-		"ReleaseAdvisoryLock", "ResumeDeliveries", "RevokeSessions", "TryAdvisoryLock", "UpsertEndpointHealthScore",
+		"ReleaseAdvisoryLock", "ResumeDeliveries", "RevokeSessions", "TryAdvisoryLock",
 		"UpsertKnownActor", "UpsertPlanBaseline",
 	},
 	"runs the caller's statements, or sets the session up for them": {

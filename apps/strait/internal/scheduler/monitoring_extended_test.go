@@ -2,9 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"math"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,82 +116,6 @@ func TestCalculateErrorBudget_Latency_NegativeTarget(t *testing.T) {
 }
 
 // Section separator.
-// StatsAggregator extended tests.
-// Section separator.
-
-func TestStatsAggregator_CostAggregation_Called(t *testing.T) {
-	t.Parallel()
-
-	var costCalled atomic.Bool
-	s := &monitorMockStatsStore{
-		aggregateFn: func(_ context.Context, _ time.Time) error {
-			return nil
-		},
-		costFn: func(_ context.Context, _ time.Time) error {
-			costCalled.Store(true)
-			return nil
-		},
-	}
-
-	a := NewStatsAggregator(s)
-	require.NotNil(t, a.
-		store)
-	require.NoError(t,
-		a.store.AggregateCostStatsHourly(
-			context.Background(),
-			time.Now()))
-	require.True(t, costCalled.
-		Load())
-}
-
-func TestStatsAggregator_AggregateError_NoPanic(t *testing.T) {
-	t.Parallel()
-
-	s := &monitorMockStatsStore{
-		aggregateFn: func(_ context.Context, _ time.Time) error {
-			return errors.New("aggregate failed")
-		},
-	}
-
-	a := NewStatsAggregator(s)
-	previousHour := time.Now().Add(-time.Hour).Truncate(time.Hour)
-	err := a.store.AggregateHourlyStats(context.Background(), previousHour)
-	require.Error(t, err)
-}
-
-func TestStatsAggregator_WithAdvisoryLocker_LockError(t *testing.T) {
-	t.Parallel()
-
-	s := &monitorMockStatsStore{
-		aggregateFn: func(_ context.Context, _ time.Time) error {
-			return nil
-		},
-	}
-
-	locker := &monitorMockAdvisoryLocker{
-		acquireFn: func(_ context.Context, _ int64) (bool, error) {
-			return false, errors.New("lock error")
-		},
-	}
-
-	a := NewStatsAggregator(s).WithAdvisoryLocker(locker)
-	require.NotNil(t, a.
-		advisoryLocker,
-	)
-}
-
-func TestStatsAggregator_HourTruncation(t *testing.T) {
-	t.Parallel()
-
-	previousHour := time.Now().Add(-time.Hour).Truncate(time.Hour)
-	require.False(t, previousHour.
-		Minute() != 0 || previousHour.
-		Second() !=
-
-		0)
-}
-
-// Section separator.
 // ConcurrentReconciler extended tests.
 // Section separator.
 
@@ -236,25 +158,6 @@ func (m *monitorMockAdvisoryLocker) TryAdvisoryLock(ctx context.Context, lockID 
 func (m *monitorMockAdvisoryLocker) ReleaseAdvisoryLock(ctx context.Context, lockID int64) error {
 	if m.releaseFn != nil {
 		return m.releaseFn(ctx, lockID)
-	}
-	return nil
-}
-
-type monitorMockStatsStore struct {
-	aggregateFn func(ctx context.Context, hour time.Time) error
-	costFn      func(ctx context.Context, hour time.Time) error
-}
-
-func (m *monitorMockStatsStore) AggregateHourlyStats(ctx context.Context, hour time.Time) error {
-	if m.aggregateFn != nil {
-		return m.aggregateFn(ctx, hour)
-	}
-	return nil
-}
-
-func (m *monitorMockStatsStore) AggregateCostStatsHourly(ctx context.Context, hour time.Time) error {
-	if m.costFn != nil {
-		return m.costFn(ctx, hour)
 	}
 	return nil
 }

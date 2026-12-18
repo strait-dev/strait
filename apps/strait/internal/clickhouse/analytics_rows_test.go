@@ -203,7 +203,7 @@ func TestINS021_UnknownBucketFallsBackToDayAtTheStore(t *testing.T) {
 		s := NewAnalyticsStore(newScriptedClient(t, state), nil)
 		from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
-		_, err := s.GetRunTimeline(context.Background(), "proj-a", from, from.Add(48*time.Hour), "week")
+		_, err := s.GetPipelineCompletionRates(context.Background(), "proj-a", from, from.Add(48*time.Hour), "week")
 		require.NoError(t, err)
 		assert.Contains(t, state.statements[0].sql, "toStartOfDay")
 		assert.NotContains(t, state.statements[0].sql, "toStartOfHour")

@@ -181,31 +181,12 @@ func (q *Queries) ListEvents(ctx context.Context, runID string, limit int, curso
 
 	events := make([]domain.RunEvent, 0, 16)
 	for rows.Next() {
-		var event domain.RunEvent
-		var level *string
-		var data []byte
-
-		err := rows.Scan(
-			&event.ID,
-			&event.RunID,
-			&event.Type,
-			&level,
-			&event.Message,
-			&data,
-			&event.CreatedAt,
-		)
+		event, err := scanRunEvent(rows)
 		if err != nil {
 			return nil, fmt.Errorf("list events scan: %w", err)
 		}
 
-		if level != nil {
-			event.Level = *level
-		}
-		if data != nil {
-			event.Data = json.RawMessage(data)
-		}
-
-		events = append(events, event)
+		events = append(events, *event)
 	}
 
 	if err := rows.Err(); err != nil {
@@ -323,4 +304,20 @@ func (q *Queries) ListEventsByRunFiltered(ctx context.Context, runID, level, eve
 	}
 
 	return events, rows.Err()
+}
+
+func scanRunEvent(row scanTarget) (*domain.RunEvent, error) {
+	var event domain.RunEvent
+	var level *string
+	var data []byte
+	if err := row.Scan(&event.ID, &event.RunID, &event.Type, &level, &event.Message, &data, &event.CreatedAt); err != nil {
+		return nil, err
+	}
+	if level != nil {
+		event.Level = *level
+	}
+	if data != nil {
+		event.Data = json.RawMessage(data)
+	}
+	return &event, nil
 }

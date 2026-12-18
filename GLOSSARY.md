@@ -127,6 +127,12 @@ _Avoid_: DLQ, poison message
 _In code today_: run status `dead_letter`, whose replay creates a new linked run; and the
 `pipeline_dead_letters` table, whose replay tries the event again.
 
+**Hidden run**:
+A dead letter that the caps or the age limit of the dead letter queue took out of sight. Every read answers
+as if it did not exist, except the dead letter lists and an unmask, for a caller with `dlq:replay`.
+_Avoid_: Masked run, archived run
+_In code today_: `visible_until` on the run, set by a mask and cleared by an unmask.
+
 **Undo**:
 The jobs a pipeline run starts after it failed, timed out or was canceled, to reverse the work of its
 steps. The run keeps its status.
@@ -420,6 +426,22 @@ _In code today_: `crypto.KeyProvider`.
 The project and environment an envelope belongs to. Only that scope opens it.
 _Avoid_: Context
 _In code today_: `crypto.KeyScope`, `projects.Scope`. API key scopes are a different thing.
+
+**Debug bundle**:
+Everything Strait stored about one run, in one answer, for finding out what went wrong. All of it
+is read at one moment and goes through redaction, and it names the parts that do not hold everything.
+_Avoid_: Bundle (alone, which is a project's configuration), dump
+
+**Support grant**:
+What lets support staff read the debug bundles of one project, and nothing else, for at most 72 hours. An
+admin of the project makes it and can revoke it, and every read is in the Record.
+_Avoid_: Support access, impersonation
+_In code today_: `domain.SupportGrant`, table `support_grants`. Its key is a support key, not an API key.
+
+**Hidden field**:
+A field whose value leaves Strait only as a keyed hash, named by a path of object keys such as
+`customer.email`. A project lists its own in the setting `hidden_fields`, for debug bundles.
+_Avoid_: Masked field, redacted field
 
 ## Testing
 

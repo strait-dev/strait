@@ -389,7 +389,7 @@ limits it.
 
 An endpoint's gate is its circuit breaker and its health score together. A run the gate refuses
 goes back to `queued` on the same attempt, with the reason in its `error`, and is parked behind
-the gate: `run_parked.gate` holds the project's key for the endpoint. It has no ready event, holds
+the gate: `run_parked.gate` holds the key of the endpoint in the job's project and environment. It has no ready event, holds
 no worker and no slot, and costs nothing while it waits, however long the outage, until its start deadline.
 
 The ready-run reconciler releases it (`PgQueQueue.ReleaseGatedRuns`):

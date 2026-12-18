@@ -326,8 +326,8 @@ var purgeSteps = []purgeStep{
 	purgeRows("job_cost_estimates", purgeOfJob),
 	purgeRows("job_slo_evaluations", `t.slo_id IN (SELECT id FROM job_slos WHERE project_id = $1)`),
 	purgeOwned("job_slos"),
-	purgeOwned("job_stats_hourly"),
 	purgeOwned("run_stats"),
+	purgeOwned("endpoint_health_scores"),
 	purgeOwned("job_memory"),
 	purgeRows("job_dependencies", purgeOfJob),
 	purgeOwned("job_versions"),
@@ -344,6 +344,7 @@ var purgeSteps = []purgeStep{
 		AND NOT EXISTS (SELECT 1 FROM environments child WHERE child.project_id = t.project_id AND child.parent_environment_id = t.id)`)),
 
 	purgeOwned("api_keys"),
+	purgeOwned("support_grants"),
 	purgeOwned("cli_device_codes"),
 	purgeOwned("project_member_roles"),
 	purgeOwned("oidc_claim_mappings"),
@@ -351,7 +352,6 @@ var purgeSteps = []purgeStep{
 	purgeOwned("resource_policies"),
 	purgeOwned("tag_policies"),
 	purgeOwned("billing_cost_events"),
-	purgeOwned("cost_stats_hourly"),
 	// Leases go first: taking one back writes the project's usage_daily.
 	purgeOwned("usage_leases"),
 	purgeOwned("usage_daily"),

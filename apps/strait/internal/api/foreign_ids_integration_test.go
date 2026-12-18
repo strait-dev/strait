@@ -23,6 +23,11 @@ import (
 func TestAForeignIDAnswersAsAMissingOne(t *testing.T) {
 	ctx := context.Background()
 	api := newAppRoleAPI(t)
+	api.srv.analyticsStore = &AnalyticsStoreMock{
+		GetJobHistoryFunc: func(context.Context, string, string, time.Time, time.Time, string) ([]store.JobHistoryBucket, error) {
+			return []store.JobHistoryBucket{}, nil
+		},
+	}
 
 	type ids struct{ pipeline, group, job string }
 	create := func(label string) (string, ids) {

@@ -4,6 +4,10 @@ import type {
   PerformanceAnalytics,
   QueueStatsResponse,
 } from "@/hooks/api/types";
+import {
+  isAnalyticsNotConfigured,
+  shouldRetryAnalytics,
+} from "@/lib/analytics-problem";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
 import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
@@ -25,7 +29,8 @@ const fetchAnalytics = createServerFn({ method: "GET" })
     return await runWithSentryReport(
       apiEffect<PerformanceAnalytics>("/v1/analytics/performance", {
         params: { period_hours: data.periodHours },
-      })
+      }),
+      isAnalyticsNotConfigured
     );
   });
 
@@ -40,5 +45,6 @@ export const analyticsQueryOptions = (periodHours = 24) =>
   queryOptions({
     queryKey: ["analytics", { periodHours }],
     queryFn: () => fetchAnalytics({ data: { periodHours } }),
+    retry: shouldRetryAnalytics,
     staleTime: 60_000,
   });

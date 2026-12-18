@@ -139,6 +139,7 @@ bound key.
 | `log_drains` | environment | caller's | Log forwarding. A bound key is refused, so every drain is the project's today. |
 | `notification_channels` | environment | caller's | Alert settings of one environment. A pinned channel hears only its own. |
 | `secrets` | environment | caller's | A value of one environment; `NULL` applies to all of them. |
+| `support_grants` | environment | caller's | A support key opens the debug bundles of one environment; `NULL` is every environment. A bound key is refused. |
 | `webhook_subscriptions` | environment | caller's | A customer endpoint. A bound key is refused, so every one is the project's today. |
 | `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
 | `pipelines` | environment | caller's | A pipeline pinned by the key that created it. |
@@ -148,11 +149,11 @@ bound key.
 | `batch_operations` | environment | job's | A bulk request on one job. |
 | `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
 | `debounce_pending` | environment | job's | A trigger waiting for one job. |
+| `endpoint_health_scores` | environment | job's | How the calls to an endpoint of one project go. The columns are computed from its key, which holds a hash of the URL. |
 | `enqueue_outbox` | environment | job's | Nothing writes it. An earlier release kept triggers not yet turned into runs here; retention still empties it. |
 | `enqueue_outbox_history` | environment | job's | The consumed rows of `enqueue_outbox`. |
 | `job_memory` | environment | job's | Memory of one job. |
 | `job_slos` | environment | job's | A target for one job. |
-| `job_stats_hourly` | environment | job's | Totals of one job. |
 | `job_versions` | environment | job's | A copy of the job row. |
 | `run_stats` | environment | job's | Totals of one job. |
 | `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. A pipeline run takes the pipeline's, else the caller's, else the parent pipeline run's. |
@@ -190,7 +191,6 @@ bound key.
 | `big_values` | project | none | A large value, read and written only through an owner, which has the environment. |
 | `cli_device_codes` | project | none | A sign-in picks a project, not an environment. |
 | `cost_budgets` | project | none | A limit on an organization, a project or a job. |
-| `cost_stats_hourly` | project | none | Cost totals of the project. |
 | `environments` | project | none | The environments themselves. |
 | `event_sink_owed` | project | none | What a sink of the event relay did not get, by the event's id; the event has the environment. |
 | `event_sources` | project | none | An inbound event source is shared by the project. |
@@ -599,7 +599,7 @@ lists what is due before it takes one project at a time.
 | `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
 | `retention_deliveries` | 10 minutes | Deletes webhook deliveries (`delivered`, `dead`) and notification deliveries (`delivered`, `failed`) made more than 30 days ago, 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
-| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, and PgQue dead letter events older than 7 days |
+| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, PgQue dead letter events older than 7 days, and health scores of endpoints no call has touched for 30 days |
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
 | `announce_project_deletes` | 1 minute | Tells the operator of new project deletes |
 | `purge_project` | 1 hour | Deletes projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |

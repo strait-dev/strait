@@ -38,6 +38,8 @@ curl -sS "$STRAIT_BASE_URL/v1/runs/dlq?project_id=$STRAIT_PROJECT_ID&limit=50" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
+A dead letter that the caps or the age limit of the queue [hid](/concepts/runs#hidden-dead-letters) is in the list only for a caller with `dlq:replay`. Every other route answers `404` for it until it is unmasked.
+
 ## Pause Deliveries
 
 An operator can stop the webhook deliveries, the notifications and the log drains of every project, for example during an incident. What is due waits, uses none of its attempts, and is sent when the pause is lifted. A log drain is not turned off for the time it was paused. A request that is already on its way still arrives. The calls need the internal secret and no `X-Project-Id` header, and the platform's Record keeps them.
@@ -67,6 +69,7 @@ curl -sS -X DELETE "$STRAIT_BASE_URL/v1/deliveries/pause" \
 | Read the delivery pause | `GET /v1/deliveries/pause` |
 | Pause deliveries | `PUT /v1/deliveries/pause` |
 | Resume deliveries | `DELETE /v1/deliveries/pause` |
+| Bring back a hidden dead letter | `POST /v1/admin/dlq/{run_id}/unmask` |
 | Generate debug bundle | `GET /v1/runs/{runID}/debug-bundle` |
 
 ## Failure Cases

@@ -14,11 +14,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/clickhouse"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
+
+// liveCountsOnly is an analytics backend that reads what ClickHouse does not hold: the jobs as they are now.
+type liveCountsOnly struct {
+	AnalyticsStore
+
+	live clickhouse.LiveCounter
+}
+
+func (b liveCountsOnly) GetPerformanceAnalyticsScoped(ctx context.Context, scope store.ProjectScope, _ int) (*store.PerformanceAnalytics, error) {
+	total, _, err := b.live.CountJobs(ctx, scope.ProjectID())
+	return &store.PerformanceAnalytics{HealthSummary: store.HealthSummary{TotalJobs: total}}, err
+}
 
 // Reads run without a request transaction. These drive them through the router
 // on a role row level security applies to.
@@ -64,11 +77,12 @@ func TestProjectReadsWithoutATransaction(t *testing.T) {
 	t.Cleanup(analytics.Close)
 
 	srv := NewServer(ServerDeps{
-		Config:      &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
-		Store:       store.NewWithContextRouting(pool),
-		Queue:       newTriggerLimitPgQueQueue(t, db),
-		TxPool:      pool,
-		AnalyticsDB: analytics,
+		Config:         &config.Config{InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey},
+		Store:          store.NewWithContextRouting(pool),
+		Queue:          newTriggerLimitPgQueQueue(t, db),
+		TxPool:         pool,
+		AnalyticsDB:    analytics,
+		AnalyticsStore: liveCountsOnly{live: clickhouse.NewPgHealthAdapter(analytics)},
 	})
 	closeOnCleanup(t, srv)
 

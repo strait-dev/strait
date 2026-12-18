@@ -196,6 +196,7 @@ var secretShapeSamples = map[string]string{
 	"bearer_token":            "Bearer " + strings.Repeat("h", 20),
 	"private_key_block":       "-----BEGIN RSA PRIVATE KEY-----",
 	"strait_api_key_raw":      "strait_" + strings.Repeat("a", 40),
+	"strait_support_key_raw":  "strait_support_" + strings.Repeat("a", 40),
 	"endpoint_signing_secret": "esec_" + strings.Repeat("a", 64),
 	"slack_webhook_url":       "https://hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/" + strings.Repeat("i", 24),
 }

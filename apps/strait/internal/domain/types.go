@@ -57,6 +57,8 @@ const (
 	NotificationEventApprovalCompleted = "approval.completed"
 	NotificationEventBudgetThreshold   = "budget.threshold_reached"
 	NotificationEventCostAnomaly       = "cost.anomaly_detected"
+	// NotificationEventJobAnomaly is a job whose duration or failure rate left its usual range.
+	NotificationEventJobAnomaly = "job.anomaly_detected"
 )
 
 // NotificationChannel represents a configured notification destination for a project.
@@ -850,15 +852,6 @@ type ExecutionTrace struct {
 	TransferMs  int64 `json:"transfer_ms"`   // response body transfer time
 	TotalMs     int64 `json:"total_ms"`      // total wall time from dequeue to terminal
 	DispatchMs  int64 `json:"dispatch_ms"`   // HTTP roundtrip time (connect + ttfb + transfer)
-}
-
-// DebugBundle aggregates all debug data for a run.
-type DebugBundle struct {
-	Run               *JobRun               `json:"run"`
-	Events            []RunEvent            `json:"events"`
-	Checkpoints       []RunCheckpoint       `json:"checkpoints"`
-	Outputs           []RunOutput           `json:"outputs"`
-	ResourceSnapshots []RunResourceSnapshot `json:"resource_snapshots"`
 }
 
 type CircuitState string

@@ -137,7 +137,7 @@ func (s *tenancySweep) rowsOf(t *testing.T, projectID string) map[string]string 
 		"source": "event_sources", "deadLetter": "pipeline_dead_letters", "auditDeadLetter": "audit_events_deadletter",
 		"auditEvent": "record_entries", "value": "big_values",
 		"approval": "approvals", "approvalRoute": "approval_routes", "simulation": "pipeline_simulations",
-		"workflow": "workflows",
+		"workflow": "workflows", "supportGrant": "support_grants",
 	} {
 		column := "id"
 		if table == "job_versions" || table == "pipeline_versions" {
@@ -211,7 +211,7 @@ func (s *tenancySweep) tenancyRoute(pattern, param string, ids map[string]string
 		"depID": "dependency", "eventKey": "eventKey", "prefix": "eventKey", "deadLetterID": "deadLetter",
 		"pipelineRunID": "pipelineRun", "stepRef": "stepRef", "key": "stateKey", "valueID": "value",
 		"approvalID": "approval", "routeID": "approvalRoute", "simulationID": "simulation",
-		"workflowID": "workflow",
+		"workflowID": "workflow", "grantID": "supportGrant",
 	}
 	if name, ok := names[param]; ok {
 		return ids[name]
@@ -461,6 +461,10 @@ func TestAnotherProjectsObjectIsRefused(t *testing.T) {
 			if strings.HasSuffix(c.pattern, "/compensation-plan") || c.pattern == "/v1/pipelines/{pipelineID}/canary" ||
 				c.pattern == "/v1/pipelines/{pipelineID}/draft" ||
 				c.pattern == "/v1/runs/{runID}/payload" || c.pattern == "/v1/runs/{runID}/result" {
+				continue
+			}
+			// The management secret opens no debug bundle (DBG-036).
+			if c.pattern == "/v1/runs/{runID}/debug-bundle" {
 				continue
 			}
 			answer := s.send("owner", c.method, c.path, "")

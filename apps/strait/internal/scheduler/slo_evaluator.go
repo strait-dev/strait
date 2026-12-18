@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -12,15 +12,10 @@ import (
 	"strait/internal/store"
 )
 
-// payloadEventKey names the event in the body of a notification or webhook the
-// scheduler sends.
-const payloadEventKey = "event"
-
 // SLOEvaluator periodically evaluates all job SLOs and records results.
 type SLOEvaluator struct {
 	store          sloEvaluationStore
 	logger         *slog.Logger
-	notifier       SLOWebhookNotifier
 	advisoryLocker AdvisoryLocker
 	wake           sloWake
 }
@@ -30,7 +25,7 @@ type sloEvaluationStore interface {
 	// ListJobSLOs reads the objectives of one woken job.
 	ListJobSLOs(ctx context.Context, jobID string) ([]domain.JobSLOStatus, error)
 	GetJobHealthStatsForWindows(ctx context.Context, windows []store.JobStatsWindow) ([]*store.JobHealthStats, error)
-	InsertSLOEvaluation(ctx context.Context, eval *domain.JobSLOEvaluation) error
+	RecordSLOEvaluation(ctx context.Context, scope store.ProjectScope, eval *domain.JobSLOEvaluation, warning *store.SLOBudgetWarning) error
 	PruneSLOEvaluationsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
@@ -67,13 +62,6 @@ func NewSLOEvaluator(st sloEvaluationStore, logger *slog.Logger, opts ...SLOEval
 
 // SLOEvaluatorOption configures the SLO evaluator.
 type SLOEvaluatorOption func(*SLOEvaluator)
-
-// WithSLOWebhookNotifier sets the webhook notifier for SLO budget alerts.
-func WithSLOWebhookNotifier(n SLOWebhookNotifier) SLOEvaluatorOption {
-	return func(e *SLOEvaluator) {
-		e.notifier = n
-	}
-}
 
 // WithSLOEvaluatorAdvisoryLocker enables single-leader SLO evaluation across replicas.
 func WithSLOEvaluatorAdvisoryLocker(locker AdvisoryLocker) SLOEvaluatorOption {
@@ -197,8 +185,8 @@ func (e *SLOEvaluator) evaluateWithOptionalLeader(ctx context.Context) (bool, er
 }
 
 // evaluateSLO records where an objective stands against stats, which cover its
-// window. notify sends the budget warning webhook when the budget is below the
-// threshold.
+// window. With notify, a budget below the threshold is written as an event with
+// the evaluation, and the relay tells the subscriptions.
 func (e *SLOEvaluator) evaluateSLO(
 	ctx context.Context, slo domain.JobSLO, stats *store.JobHealthStats, now time.Time, notify bool,
 ) error {
@@ -220,50 +208,41 @@ func (e *SLOEvaluator) evaluateSLO(
 		EvaluatedAt:     now,
 	}
 
-	if err := e.store.InsertSLOEvaluation(ctx, eval); err != nil {
-		return fmt.Errorf("insert evaluation: %w", err)
+	scope, err := store.NewProjectScope(slo.ProjectID)
+	if err != nil {
+		return fmt.Errorf("record evaluation: %w", err)
+	}
+	low := budgetBelowWarning(budget)
+	var warning *store.SLOBudgetWarning
+	// Only a success rate objective warns subscribers. A latency objective
+	// records its budget and is logged below.
+	if low && notify && slo.Metric == domain.SLOMetricSuccessRate {
+		warning = &store.SLOBudgetWarning{
+			SLOID: slo.ID, JobID: slo.JobID, Metric: slo.Metric, Target: slo.Target,
+			CurrentValue: currentValue, BudgetRemaining: budget,
+		}
+	}
+	err = e.store.RecordSLOEvaluation(ctx, scope, eval, warning)
+	if errors.Is(err, store.ErrJobSLONotFound) {
+		// The objective was deleted after it was listed.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record evaluation: %w", err)
 	}
 
-	if budgetBelowWarning(budget) {
-		e.warnBudget(ctx, slo, currentValue, budget, notify)
+	if low {
+		e.logger.Warn("slo budget depleting",
+			"slo_id", slo.ID,
+			"job_id", slo.JobID,
+			"metric", slo.Metric,
+			"target", slo.Target,
+			"current", currentValue,
+			"budget_remaining", budget,
+		)
 	}
 
 	return nil
-}
-
-// warnBudget logs a depleting budget and, with notify, tells the subscribers.
-func (e *SLOEvaluator) warnBudget(ctx context.Context, slo domain.JobSLO, currentValue, budget float64, notify bool) {
-	e.logger.Warn("slo budget depleting",
-		"slo_id", slo.ID,
-		"job_id", slo.JobID,
-		"metric", slo.Metric,
-		"target", slo.Target,
-		"current", currentValue,
-		"budget_remaining", budget,
-	)
-
-	// Only a success rate objective warns subscribers. A latency objective
-	// records its budget and is logged above.
-	if !notify || e.notifier == nil || slo.Metric != domain.SLOMetricSuccessRate {
-		return
-	}
-	alertPayload, marshalErr := json.Marshal(map[string]any{
-		payloadEventKey:    domain.WebhookEventSLOBudgetWarning,
-		"slo_id":           slo.ID,
-		"job_id":           slo.JobID,
-		"metric":           slo.Metric,
-		"target":           slo.Target,
-		"current_value":    currentValue,
-		"budget_remaining": budget,
-	})
-	if marshalErr != nil {
-		e.logger.Warn("failed to marshal slo alert payload", "error", marshalErr)
-	} else if notifyErr := e.notifier.NotifySLOBudgetWarning(ctx, slo.ProjectID, alertPayload); notifyErr != nil {
-		e.logger.Warn("failed to send slo budget webhook",
-			"slo_id", slo.ID,
-			"error", notifyErr,
-		)
-	}
 }
 
 func hasSLOData(metric string, stats *store.JobHealthStats) bool {

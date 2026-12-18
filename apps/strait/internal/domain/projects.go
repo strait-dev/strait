@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -49,6 +52,9 @@ const (
 	DefaultMaxLineageDepth = 10
 	maxChildRunsSetting    = 10000
 	maxLineageDepthSetting = 50
+
+	maxHiddenFields     = 64
+	maxHiddenFieldBytes = 256
 )
 
 // ErrInvalidProjectSettings marks a settings value that is out of range.
@@ -96,7 +102,10 @@ type ProjectSettings struct {
 	// MaxLineageDepth is how far below the first run of its chain a run may be
 	// created.
 	MaxLineageDepth int
-	Preferences     ProjectPreferences
+	// HiddenFields are the fields whose values leave a debug bundle only as a hash, each a
+	// dot-separated path of object keys. Lists on the way are passed through.
+	HiddenFields []string
+	Preferences  ProjectPreferences
 }
 
 // DefaultProjectSettings are the settings of a project that has changed none.
@@ -127,6 +136,7 @@ type ProjectSettingsPatch struct {
 	MaxKeyLifetimeDays      *int
 	MaxChildRuns            *int
 	MaxLineageDepth         *int
+	HiddenFields            *[]string
 	Preferences             *ProjectPreferences
 
 	MaxReportedCostPerRunMicroUSD *int64
@@ -148,8 +158,32 @@ func (p ProjectSettingsPatch) Validate() error {
 	if err := p.validateRanges(); err != nil {
 		return err
 	}
+	if p.HiddenFields != nil {
+		if err := validateHiddenFields(*p.HiddenFields); err != nil {
+			return err
+		}
+	}
 	if p.Preferences != nil {
 		return p.Preferences.Validate()
+	}
+	return nil
+}
+
+func validateHiddenFields(paths []string) error {
+	if len(paths) > maxHiddenFields {
+		return fmt.Errorf("%w: hidden_fields has more than %d entries", ErrInvalidProjectSettings, maxHiddenFields)
+	}
+	for i, path := range paths {
+		switch {
+		case len(path) > maxHiddenFieldBytes:
+			return fmt.Errorf("%w: hidden_fields[%d] is longer than %d bytes", ErrInvalidProjectSettings, i, maxHiddenFieldBytes)
+		case !utf8.ValidString(path) || strings.ContainsFunc(path, unicode.IsControl):
+			return fmt.Errorf("%w: hidden_fields[%d] is not plain text", ErrInvalidProjectSettings, i)
+		case slices.Contains(strings.Split(path, "."), ""):
+			return fmt.Errorf("%w: hidden_fields[%d] must be keys separated by single dots", ErrInvalidProjectSettings, i)
+		case slices.Contains(paths[:i], path):
+			return fmt.Errorf("%w: hidden_fields[%d] is there twice", ErrInvalidProjectSettings, i)
+		}
 	}
 	return nil
 }

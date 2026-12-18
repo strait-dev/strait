@@ -77,6 +77,8 @@ Cost reads show reported cost in a field of its own, never added to the priced t
 | `GET /v1/usage/export` | the `reported_cost_usd` column, after `total_usd` |
 | `GET /v1/usage/anomalies` | `reported_cost_microusd` and `avg_7d_reported_cost_microusd` |
 
+The two analytics reads need [ClickHouse](/concepts/clickhouse-analytics) and count a run once it has finished. The usage reads do not.
+
 A spike in reported cost raises [its own anomaly alert](/concepts/slos#anomaly-detection), with `kind` `reported_cost`.
 
 When `stop` is true, stop working: Strait ignores the result of an execution whose run it ended or paused. A run that is waiting is not moved by a report; it is checked again before it is next called. Day and month budgets never stop a run that is already working; they apply to the next run.

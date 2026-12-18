@@ -122,6 +122,24 @@ func TestEmailSender_EVT156_MapsEventPayloadsToMessages(t *testing.T) {
 			wantSubject: "Budget threshold reached (90%)",
 			wantText:    []string{"proj-1", "90%", "85000 micro-USD", "100000 micro-USD"},
 		},
+		{
+			name:      "INS-085 job failure rate",
+			eventType: domain.NotificationEventJobAnomaly,
+			payload: map[string]any{
+				"project_id": "proj-1", "job_id": "job-1", "metric": "failure_rate", "value": 0.5, "average": 0.1, "limit": 0.2, "runs": 40.0,
+			},
+			wantSubject: "Job anomaly detected (failure rate)",
+			wantText:    []string{"proj-1", "job-1", "0.50 over 40 runs", "0.10", "0.20"},
+		},
+		{
+			name:      "INS-085 job duration",
+			eventType: domain.NotificationEventJobAnomaly,
+			payload: map[string]any{
+				"project_id": "proj-1", "job_id": "job-1", "metric": "p95_duration_secs", "value": 30.0, "average": 10.0, "limit": 15.0, "runs": 40.0,
+			},
+			wantSubject: "Job anomaly detected (p95 duration)",
+			wantText:    []string{"30.00 seconds over 40 runs", "10.00 seconds", "15.00 seconds"},
+		},
 	}
 
 	for _, tt := range tests {

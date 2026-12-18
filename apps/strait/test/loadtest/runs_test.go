@@ -404,7 +404,9 @@ func TestRuns_DebugBundle(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID := seedRun(t, jobID)
 
-	tgt := newTargeter("GET", "/v1/runs/"+runID+"/debug-bundle", nil)
+	_, key := seedAPIKey(t, projectID, []string{"runs:read"})
+
+	tgt := newBearerTargeter("GET", "/v1/runs/"+runID+"/debug-bundle", key, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "run-debug-bundle", tgt)

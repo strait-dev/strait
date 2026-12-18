@@ -46,7 +46,7 @@ func TestDBG001_DBG004_DebugModeStoredAndCaptureKeptWhenTurnedOff(t *testing.T) 
 
 		seedDebugCapture(t, ctx, run.ID, "while-on")
 
-		bundle, err := q.GetDebugBundle(ctx, run.ID)
+		bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 		require.NoError(t, err)
 		assert.True(t, bundle.Run.DebugMode)
 		require.Len(t, bundle.Events, 1)
@@ -58,7 +58,7 @@ func TestDBG001_DBG004_DebugModeStoredAndCaptureKeptWhenTurnedOff(t *testing.T) 
 	t.Run("DBG-004 turning debug mode off keeps what was captured while it was on", func(t *testing.T) {
 		require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID, false))
 
-		bundle, err := q.GetDebugBundle(ctx, run.ID)
+		bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 		require.NoError(t, err)
 		assert.False(t, bundle.Run.DebugMode)
 		assert.Len(t, bundle.Events, 1, "earlier events are kept")
@@ -70,7 +70,7 @@ func TestDBG001_DBG004_DebugModeStoredAndCaptureKeptWhenTurnedOff(t *testing.T) 
 		require.NoError(t, q.UpdateRunDebugMode(ctx, scopedProject(run.ProjectID), run.ID, true))
 		seedDebugCapture(t, ctx, run.ID, "turned-on-again")
 
-		bundle, err := q.GetDebugBundle(ctx, run.ID)
+		bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 		require.NoError(t, err)
 		assert.True(t, bundle.Run.DebugMode)
 		assert.Len(t, bundle.Events, 2)
@@ -86,7 +86,7 @@ func TestDBG017_BundleOfWorkerModeRunIncludesReportedSamples(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("proj-dbg-17"))
 
-	t.Run("DBG-017 samples reported by a worker run appear, newest first", func(t *testing.T) {
+	t.Run("DBG-017 samples reported by a worker run appear, oldest first", func(t *testing.T) {
 		run := baseRun(job, newID())
 		run.ExecutionMode = domain.ExecutionModeWorker
 		run.DebugMode = true
@@ -99,7 +99,7 @@ func TestDBG017_BundleOfWorkerModeRunIncludesReportedSamples(t *testing.T) {
 			}))
 		}
 
-		bundle, err := q.GetDebugBundle(ctx, run.ID)
+		bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 		require.NoError(t, err)
 		assert.Equal(t, domain.ExecutionModeWorker, bundle.Run.ExecutionMode)
 		require.Len(t, bundle.ResourceSnapshots, 3)
@@ -107,11 +107,11 @@ func TestDBG017_BundleOfWorkerModeRunIncludesReportedSamples(t *testing.T) {
 		for i, snap := range bundle.ResourceSnapshots {
 			cpus = append(cpus, snap.CPUPercent)
 			if i > 0 {
-				assert.False(t, snap.CreatedAt.After(bundle.ResourceSnapshots[i-1].CreatedAt), "newest first, so a cap keeps the latest samples")
+				assert.False(t, snap.CreatedAt.Before(bundle.ResourceSnapshots[i-1].CreatedAt), "oldest first")
 			}
 			assert.InDelta(t, 1024, snap.MemoryLimitMB, 1e-9)
 		}
-		assert.ElementsMatch(t, []float64{10, 55, 90}, cpus)
+		assert.Equal(t, []float64{10, 55, 90}, cpus)
 	})
 
 	t.Run("DBG-017 a worker run that reported nothing has an empty sample list, not an error", func(t *testing.T) {
@@ -119,7 +119,7 @@ func TestDBG017_BundleOfWorkerModeRunIncludesReportedSamples(t *testing.T) {
 		run.ExecutionMode = domain.ExecutionModeWorker
 		require.NoError(t, q.CreateRun(ctx, run))
 
-		bundle, err := q.GetDebugBundle(ctx, run.ID)
+		bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 		require.NoError(t, err)
 		assert.Empty(t, bundle.ResourceSnapshots)
 	})

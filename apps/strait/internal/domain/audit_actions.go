@@ -24,6 +24,11 @@ const (
 	AuditActionAPIKeyRotated  = "api_key.rotate"
 	AuditActionAPIKeyListRead = "api_key.list_read"
 
+	// Support grants. A bundle read is staff of the operator reading the debug bundle of a run.
+	AuditActionSupportGrantCreated = "support_grant.created"
+	AuditActionSupportGrantRevoked = "support_grant.revoked"
+	AuditActionSupportBundleRead   = "support_grant.bundle_read"
+
 	// SDK run-token auth.
 	AuditActionAuthRunTokenRejected = "auth.run_token.rejected"
 
@@ -264,6 +269,9 @@ var allAuditActions = map[string]struct{}{
 	AuditActionAPIKeyRevoked:                   {},
 	AuditActionAPIKeyRotated:                   {},
 	AuditActionAPIKeyListRead:                  {},
+	AuditActionSupportGrantCreated:             {},
+	AuditActionSupportGrantRevoked:             {},
+	AuditActionSupportBundleRead:               {},
 	AuditActionAuthRunTokenRejected:            {},
 	AuditActionAuditExported:                   {},
 	AuditActionAuditExportCapped:               {},

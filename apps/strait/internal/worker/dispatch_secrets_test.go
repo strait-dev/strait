@@ -192,7 +192,7 @@ func TestDISP140_NoSecretCrossesAProject(t *testing.T) {
 
 	t.Run("DISP-140 the endpoint circuit and health keys are scoped by project", func(t *testing.T) {
 		const url = "https://shared.example.com/hook"
-		assert.NotEqual(t, dispatch.EndpointKey("proj-a", url), dispatch.EndpointKey("proj-b", url))
+		assert.NotEqual(t, dispatch.EndpointKey("proj-a", "", url), dispatch.EndpointKey("proj-b", "", url))
 	})
 }
 
@@ -224,8 +224,8 @@ func TestDISP154_TenantScopedDispatchState(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		require.Len(t, circuitKeys, 2)
-		assert.Equal(t, dispatch.EndpointKey("proj-a", url), circuitKeys[0])
-		assert.Equal(t, dispatch.EndpointKey("proj-b", url), circuitKeys[1])
+		assert.Equal(t, dispatch.EndpointKey("proj-a", "", url), circuitKeys[0])
+		assert.Equal(t, dispatch.EndpointKey("proj-b", "", url), circuitKeys[1])
 		assert.NotEqual(t, circuitKeys[0], circuitKeys[1])
 	})
 
@@ -233,17 +233,17 @@ func TestDISP154_TenantScopedDispatchState(t *testing.T) {
 		t.Parallel()
 		keys := store.healthResults()
 		require.Len(t, keys, 2)
-		assert.Equal(t, dispatch.EndpointKey("proj-a", url), keys[0])
-		assert.Equal(t, dispatch.EndpointKey("proj-b", url), keys[1])
+		assert.Equal(t, dispatch.EndpointKey("proj-a", "", url), keys[0])
+		assert.Equal(t, dispatch.EndpointKey("proj-b", "", url), keys[1])
 	})
 
 	t.Run("DISP-154 the guard cache never answers one project with another's decision", func(t *testing.T) {
 		t.Parallel()
 		cache := dispatch.NewGuardCache(time.Minute)
 		now := time.Now()
-		cache.SetAllowed(dispatch.EndpointKey("proj-a", url), now, dispatch.GuardState{CircuitAllowed: true, HealthAllowed: true})
-		_, hitA := cache.Get(dispatch.EndpointKey("proj-a", url), now)
-		_, hitB := cache.Get(dispatch.EndpointKey("proj-b", url), now)
+		cache.SetAllowed(dispatch.EndpointKey("proj-a", "", url), now, dispatch.GuardState{CircuitAllowed: true, HealthAllowed: true})
+		_, hitA := cache.Get(dispatch.EndpointKey("proj-a", "", url), now)
+		_, hitB := cache.Get(dispatch.EndpointKey("proj-b", "", url), now)
 		assert.True(t, hitA)
 		assert.False(t, hitB)
 	})

@@ -4347,6 +4347,100 @@
         "bearer"
       ]
     },
+    "support_grant.bundle_read": {
+      "type": "object",
+      "description": "Support staff read the debug bundle of a run with a support grant.",
+      "properties": {
+        "grant_id": {
+          "type": "string",
+          "description": "required"
+        },
+        "values_allowed": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "grant_id",
+        "values_allowed"
+      ],
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "support_grant.created": {
+      "type": "object",
+      "description": "An admin let support staff read the debug bundles of the project until expires_at. values_allowed says whether they see payloads and outputs.",
+      "properties": {
+        "expires_at": {
+          "type": "string",
+          "description": "required"
+        },
+        "key_prefix": {
+          "type": "string",
+          "description": "required"
+        },
+        "name": {
+          "type": "string",
+          "description": "required"
+        },
+        "values_allowed": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "name",
+        "key_prefix",
+        "expires_at",
+        "values_allowed"
+      ],
+      "x-forbidden-keys": [
+        "key",
+        "rawKey",
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "support_grant.revoked": {
+      "type": "object",
+      "description": "A support grant was revoked.",
+      "x-forbidden-keys": [
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "tag_policy.created": {
       "type": "object",
       "description": "Tag-based policy created.",

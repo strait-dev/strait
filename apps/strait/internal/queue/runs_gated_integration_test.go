@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -29,7 +30,7 @@ type gatedRunSet struct {
 func newGatedRunSet(t *testing.T, scenario string) *gatedRunSet {
 	t.Helper()
 	set := newLimitedRunSet(t, testutil.ID(scenario))
-	return &gatedRunSet{limitedRunSet: set, gate: "project:" + set.job.ProjectID + ":endpoint:" + scenario}
+	return &gatedRunSet{limitedRunSet: set, gate: dispatch.EndpointKey(set.job.ProjectID, set.job.EnvironmentID, "https://example.com/"+scenario)}
 }
 
 // refuse claims one run and parks it behind the gate, as the executor does when

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/projects"
 	"strait/internal/scheduler"
@@ -368,5 +369,26 @@ func TestRetentionDeliveries(t *testing.T) {
 
 		assert.Zero(t, f.count(`SELECT count(*) FROM webhook_deliveries`))
 		assert.Zero(t, f.count(`SELECT count(*) FROM notification_deliveries`))
+	})
+}
+
+func TestRetentionHealthScores(t *testing.T) {
+	t.Run("INS-048 a score no call touched for 30 days is deleted and an active one kept", func(t *testing.T) {
+		f := newRetentionFixture(t)
+		score := func(url string, age time.Duration) string {
+			key := dispatch.EndpointKey(f.job.ProjectID, "", url)
+			f.exec(`INSERT INTO endpoint_health_scores (endpoint_url, updated_at) VALUES ($1, now() - make_interval(secs => $2))`, key, age.Seconds())
+			return key
+		}
+		score("https://example.com/idle", store.EndpointHealthKept+time.Hour)
+		score("https://example.com/idle-long", 2*store.EndpointHealthKept)
+		recent := score("https://example.com/recent", store.EndpointHealthKept-time.Hour)
+		active := score("https://example.com/active", 0)
+
+		require.NoError(t, f.pass.RunOnce(f.ctx))
+
+		var left []string
+		require.NoError(t, f.db.Pool.QueryRow(f.ctx, `SELECT array_agg(endpoint_url) FROM endpoint_health_scores`).Scan(&left))
+		assert.ElementsMatch(t, []string{recent, active}, left)
 	})
 }

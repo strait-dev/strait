@@ -64,7 +64,6 @@ var isolationScoped = map[string]isolationCase{
 	"cost_budgets":        isolationCostBudget,
 	"cost_holds":          isolationCostHold,
 	"cost_reservations":   isolationCostReservation,
-	"cost_stats_hourly":   isolationCostStats,
 	"usage_daily":         isolationUsageDaily,
 	"trigger_keys":        isolationTriggerKey,
 	"event_sources":       isolationEventSource,
@@ -77,6 +76,7 @@ var isolationScoped = map[string]isolationCase{
 	"project_roles":        isolationProjectRole,
 	"resource_policies":    isolationResourcePolicy,
 	"tag_policies":         isolationTagPolicy,
+	"support_grants":       isolationSupportGrant,
 
 	"jobs":               isolationJob,
 	"job_versions":       isolationJobVersion,
@@ -134,7 +134,6 @@ var isolationUnscoped = map[string]string{
 	"webhook_deliveries":      "phase 6",
 	"webhook_subscriptions":   "phase 6",
 	"job_slos":                "phase 6",
-	"job_stats_hourly":        "phase 6",
 	"run_stats":               "phase 6",
 	"deployment_versions":     "phase 6",
 
@@ -144,6 +143,7 @@ var isolationUnscoped = map[string]string{
 	"run_slots":              "run moves",
 	"run_cost_owed":          "run moves and the cost sweep",
 	"run_parked":             "claims and releases",
+	"endpoint_health_scores": "endpoint gate",
 	"enqueue_outbox_history": "outbox retention",
 
 	// Written for one project and read by the event relay, which works across
@@ -406,6 +406,31 @@ func isolationAPIKey(t *testing.T, ctx context.Context, q *store.Queries, owner 
 		},
 		where: `id = $1`,
 		args:  []any{key.ID},
+	}
+}
+
+func isolationSupportGrant(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	grant := &domain.SupportGrant{Name: "isolated", KeyHash: newID(), KeyPrefix: "strait_support_abcde", CreatedBy: "admin"}
+	require.NoError(t, q.CreateSupportGrant(ctx, owner, grant, time.Hour))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			// No route reads one grant. Recording a read of it is what a scope can do with its id.
+			err := q.RecordSupportRead(ctx, scope, grant.ID, domain.AuditEvent{
+				ActorID: "a", ActorType: "support_grant", Action: domain.AuditActionSupportBundleRead, ResourceType: "run", ResourceID: newID(),
+			})
+			return isolationSeen(err, store.ErrSupportGrantNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListSupportGrants(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(g domain.SupportGrant) bool { return g.ID == grant.ID }), err
+		},
+		// Revoking is the one change a caller makes to a grant.
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.RevokeSupportGrant(ctx, scope, grant.ID), store.ErrSupportGrantNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{grant.ID},
 	}
 }
 

@@ -43,7 +43,7 @@ Owns no table. `migrate` and the startup path apply the schema; `store.RunMigrat
 ## How it works
 
 1. `main.go` (`runServe`) loads and validates config, then starts telemetry, Sentry, metrics, the log
-   bridge, ClickHouse (optional; `connectClickHouse` goes on when it is down) and the profiler.
+   bridge, ClickHouse (optional; `connectClickHouse` goes on when it is down, and reads and the export begin once it answers) and the profiler.
 2. `pools.go` opens one connection pool per database path (API, trigger, dispatch, timer, background,
    analytics, and one for leader locks) from `DB_MAX_CONNS`; a path the mode does not run shares the background pool, and a
    budget too small to split is one pool ([data and tenancy](../../docs/architecture/data-and-tenancy.md#connection-pools)).

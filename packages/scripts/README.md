@@ -10,7 +10,7 @@ These scripts are called by root Makefile targets. User-facing setup and backup 
 
 | Script | Purpose |
 |--------|---------|
-| `selfhost-init.sh` | Generates `.env.selfhost` with random secrets, checks Docker prerequisites, and prints next-step instructions. Supports `--reset` to wipe volumes and regenerate secrets. |
+| `selfhost-init.sh` | Generates `.env.selfhost` with random secrets, checks Docker prerequisites, and prints next-step instructions. Supports `--analytics` to add the settings of the stack's ClickHouse, and `--reset` to wipe volumes and regenerate secrets. |
 | `selfhost-backup.sh` | Dumps the Strait Postgres database via `pg_dump`, compresses it with gzip, and removes backups older than 30 days. When a dump fails it exits with an error, writes no backup, and removes none. Configurable via `BACKUP_DIR` and `CONTAINER` env vars. |
 
 ## Usage
@@ -22,6 +22,7 @@ make selfhost              # runs selfhost-init.sh then starts the full compose 
 make selfhost-core         # runs selfhost-init.sh then starts the API-only stack
 make selfhost-split        # runs selfhost-init.sh then starts one process per mode
 make selfhost-observability # runs selfhost-init.sh then starts the stack with Prometheus
+make selfhost-analytics    # runs selfhost-init.sh --analytics then starts the stack with ClickHouse
 make selfhost-reset        # runs selfhost-init.sh --reset
 ```
 
@@ -32,7 +33,7 @@ make selfhost-reset        # runs selfhost-init.sh --reset
 ```
 
 Referenced by:
-- `Makefile` (`selfhost`, `selfhost-core`, `selfhost-split`, `selfhost-observability`, `selfhost-reset` targets)
+- `Makefile` (`selfhost`, `selfhost-core`, `selfhost-split`, `selfhost-observability`, `selfhost-analytics`, `selfhost-reset` targets)
 - `SELFHOST.md` (self-host guide)
 - `docker-compose.selfhost.yml` (inline required-env-var error messages -- `${VAR:?run ./packages/scripts/selfhost-init.sh}` -- shown if `.env.selfhost` hasn't been generated yet)
 

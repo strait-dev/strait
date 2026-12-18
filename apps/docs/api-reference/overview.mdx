@@ -96,6 +96,7 @@ Additional endpoint-specific limits:
 |Projects|`/v1/projects`|Create and manage projects and quotas|
 |Environments|`/v1/environments`|Configure per-environment variable overrides|
 |API Keys|`/v1/api-keys`|Create, rotate, and revoke API keys|
+|Support Grants|`/v1/support-grants`|Let support read the debug bundles of the project, and end it|
 |Webhook Subscriptions|`/v1/webhooks/subscriptions`|Manage project-wide webhook subscriptions|
 |Audit|`/v1/audit-events`|Query and export audit events|
 |RBAC|`/v1/roles`, `/v1/members`, `/v1/oidc-mappings`|Manage roles, members, policies, and machine token mappings|
@@ -183,6 +184,9 @@ Every error response follows the same shape:
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
 |`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff. When the message says that the request may or may not have been stored, the database did not confirm it in time: send it again with the same [idempotency key](/guides/idempotency), or check first.|
 |`gateway_timeout`|504|The request ran past `REQUEST_TIMEOUT` and was ended. The work was interrupted. Retry with backoff.|
+|`analytics_not_configured`|503|This installation runs without ClickHouse, which the analytics routes need. A retry does not help. See [ClickHouse Analytics](/concepts/clickhouse-analytics#when-there-is-no-answer).|
+|`analytics_unavailable`|503|ClickHouse does not answer. Retry later.|
+|`analytics_timeout`|504|The analytics query took longer than 10 seconds. Ask for a shorter time range.|
 |`service_degraded`|503|The usage store could not answer, so a limit could not be checked. Nothing was written. Retry with backoff.|
 
 ## Pipeline and Dependency Endpoints

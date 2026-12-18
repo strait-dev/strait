@@ -414,6 +414,7 @@ func TestSecurityDebugBundle(t *testing.T) {
 
 		fields := secSecretsStoredFields(t)
 		srv, st := newSecSecretsServer(t)
+		st.GetAPIKeyByHashFunc = debugBundleKey(secSweepOwner)
 		st.GetDebugBundleFunc = func(_ context.Context, runID string) (*domain.DebugBundle, error) {
 			bundle := &domain.DebugBundle{}
 			secFillDeep(reflect.ValueOf(bundle).Elem(), 0)
@@ -423,7 +424,7 @@ func TestSecurityDebugBundle(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, secSweepRequest(http.MethodGet, "/v1/runs/run-1/debug-bundle", secSweepOwner, ""))
+		srv.ServeHTTP(w, debugBundleRequest("run-1"))
 
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.Contains(t, w.Body.String(), "run-1", "the bundle must carry the run")

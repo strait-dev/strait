@@ -303,7 +303,8 @@ func TestEndToEndJobExecution(t *testing.T) {
 	runIDs := make([]string, 0, numRuns)
 	for i := range numRuns {
 		status, body, err := client.do("POST", fmt.Sprintf("/v1/jobs/%s/trigger", job.ID), map[string]any{
-			"payload": map[string]any{"iteration": i},
+			"payload":    map[string]any{"iteration": i},
+			"debug_mode": true, // Resource samples are stored only in debug mode.
 		})
 		require.NoError(t, err)
 		require.Equal(t, 201, status)

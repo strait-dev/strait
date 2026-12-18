@@ -26,6 +26,8 @@ curl "http://localhost:8080/v1/runs/dlq?limit=20" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
+A dead letter that the caps or the age limit of the queue hid is in this list only for a caller with `dlq:replay`, and answers `404` until that caller [unmasks](/concepts/runs#hidden-dead-letters) it.
+
 ## 2. Inspect the Error
 
 Fetch the run:

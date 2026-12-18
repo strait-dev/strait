@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -14,6 +16,24 @@ import (
 // costHistoryLimit is the number of recent completed runs used to compute the
 // rolling average in GetJobCostEstimate.
 const costHistoryLimit = 30
+
+// The estimate is read before a run with a budget starts, so a ClickHouse that does
+// not answer must not slow the runs down: one read is bounded, and after a failure
+// the estimates go without the history for a while instead of each waiting again.
+const (
+	costHistoryTimeout = time.Second
+	costHistoryPause   = 30 * time.Second
+)
+
+// costHistory is the ClickHouse that GetJobCostEstimate reads.
+type costHistory struct {
+	db           *sql.DB
+	limit, pause time.Duration
+	// pausedUntil is the Unix time in nanoseconds before which nothing is read.
+	pausedUntil atomic.Int64
+}
+
+func (h *costHistory) paused() bool { return time.Now().UnixNano() < h.pausedUntil.Load() }
 
 // flatRateCostMicrousd is the fallback per-run cost when no ClickHouse history
 // exists for a job. Mirrors usage.WorkerCostPerRunMicrousd (20 micro-USD =
@@ -46,9 +66,12 @@ func (q *Queries) GetJobCostEstimateScoped(ctx context.Context, scope ProjectSco
 
 // getJobCostEstimate averages the history of a job. A projectID holds the history to that project.
 func (q *Queries) getJobCostEstimate(ctx context.Context, span trace.Span, jobID, projectID string) (*domain.JobCostEstimate, error) {
-	if q.chDB != nil {
-		est, err := q.getJobCostEstimateFromClickHouse(ctx, jobID, projectID)
+	if q.costHistory != nil && !q.costHistory.paused() {
+		est, err := q.costHistory.estimate(ctx, jobID, projectID)
 		if err != nil {
+			if ctx.Err() == nil {
+				q.costHistory.pausedUntil.Store(time.Now().Add(q.costHistory.pause).UnixNano())
+			}
 			// ClickHouse is optional; fall through to the flat-rate fallback,
 			// but record the failure on the span so an outage degrading every
 			// estimate to the flat rate is visible in traces rather than silent.
@@ -68,10 +91,10 @@ func (q *Queries) getJobCostEstimate(ctx context.Context, span trace.Span, jobID
 	}, nil
 }
 
-// getJobCostEstimateFromClickHouse queries run_analytics for the rolling average
+// estimate queries run_analytics for the rolling average
 // compute_cost_microusd over the last costHistoryLimit completed runs of the
 // job. Returns nil (no error) when the job has no history yet.
-func (q *Queries) getJobCostEstimateFromClickHouse(ctx context.Context, jobID, projectID string) (*domain.JobCostEstimate, error) {
+func (h *costHistory) estimate(ctx context.Context, jobID, projectID string) (*domain.JobCostEstimate, error) {
 	// The LIMIT is embedded so the average is over the most-recent
 	// 30 rows rather than a window across all history. An empty projectID
 	// reads every project's history of the job.
@@ -87,7 +110,9 @@ func (q *Queries) getJobCostEstimateFromClickHouse(ctx context.Context, jobID, p
 			LIMIT ?
 		)`
 
-	row := q.chDB.QueryRowContext(ctx, chQuery, jobID, projectID, projectID, costHistoryLimit)
+	ctx, cancel := context.WithTimeout(ctx, h.limit)
+	defer cancel()
+	row := h.db.QueryRowContext(ctx, chQuery, jobID, projectID, projectID, costHistoryLimit)
 
 	var avgCost float64
 	var sampleCount int

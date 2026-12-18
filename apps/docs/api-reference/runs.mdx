@@ -51,6 +51,8 @@ The response is the new run, linked to the original by `replay_of_run_id`. The o
 
 The routes that list runs (`GET /v1/runs`, `GET /v1/runs/dlq`, `GET /v1/admin/dlq`, `GET /v1/organizations/{orgID}/runs`, and a run's `children` and `lineage`) return summaries. A summary is a run without `payload`, `result`, and `execution_trace`. Read those from `GET /v1/runs/{runID}`.
 
+A [hidden dead letter](/concepts/runs#hidden-dead-letters) is in none of these lists except the two of dead letters, where a caller with `dlq:replay` sees it.
+
 ## Cancel
 
 `DELETE /v1/runs/{runID}` cancels a run that has not finished. The JSON body is optional:
@@ -86,7 +88,7 @@ The routes that list runs (`GET /v1/runs`, `GET /v1/runs/dlq`, `GET /v1/admin/dl
 | Resume run | `POST /v1/runs/{runID}/resume` |
 | Restart run | `POST /v1/runs/{runID}/restart` |
 | List run state | `GET /v1/runs/{runID}/state` |
-| List run resources | `GET /v1/runs/{runID}/resources` |
+| List run resources, which are stored only in [debug mode](/concepts/debug-bundles) | `GET /v1/runs/{runID}/resources` |
 | Stream run updates | `GET /v1/runs/{runID}/stream` |
 | Stream run logs | `GET /v1/runs/{runID}/stream/logs` |
 | Stream run chunks | `GET /v1/runs/{runID}/stream/chunks` |

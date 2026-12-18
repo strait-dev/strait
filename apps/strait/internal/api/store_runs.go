@@ -23,11 +23,12 @@ type RunStore interface {
 	GetRunByIdempotencyKey(ctx context.Context, jobID, idempotencyKey string) (*domain.JobRun, error)
 	ListRunsByProjectScoped(ctx context.Context, scope store.TenantScope, filter store.RunListFilter) ([]domain.JobRun, error)
 	ListChildRunsScoped(ctx context.Context, scope store.TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
+	ListHiddenRunIDs(ctx context.Context, scope store.TenantScope, ids []string) ([]string, error)
 	ListRunLineageScoped(ctx context.Context, scope store.TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
 	UpdateRunStatusScoped(ctx context.Context, scope store.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
 	KeepRunPaused(ctx context.Context, scope store.TenantScope, runID string) (bool, error)
 	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
-	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
+	ReadDebugBundle(ctx context.Context, scope store.TenantScope, runID string, read func(*store.DebugBundleParts) error) error
 	RescheduleRun(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
 	ResetRunIdempotencyKey(ctx context.Context, scope store.TenantScope, runID string) error
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)

@@ -38,6 +38,13 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 	if req.CPUPercent < 0 || req.CPUPercent > 100 {
 		return nil, huma.Error400BadRequest("cpu_percent must be between 0 and 100")
 	}
+	stored, err := s.storesResourceSamples(ctx, input.RunID)
+	if err != nil {
+		return nil, err
+	}
+	if !stored {
+		return &SDKResourcesOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
+	}
 	data, _ := marshalSDKResourceSampleData(req.MemoryMB, req.MemoryPercent, req.CPUPercent)
 	level := wordInfo
 	message := fmt.Sprintf("memory: %.1fMB (%.1f%%), cpu: %.1f%%", req.MemoryMB, req.MemoryPercent, req.CPUPercent)
@@ -49,7 +56,7 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 		message = fmt.Sprintf("memory pressure warning: %.1fMB (%.1f%%)", req.MemoryMB, req.MemoryPercent)
 	}
 	event := &domain.RunEvent{RunID: input.RunID, Type: domain.EventType("resource_sample"), Level: level, Message: message, Data: json.RawMessage(data)}
-	err := s.sdkStore().InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
+	err = s.sdkStore().InsertEventForActiveRun(ctx, runTokenScope(ctx), event, runTokenAttemptFromContext(ctx))
 	if err != nil {
 		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
 			return nil, sdkErr
@@ -57,4 +64,17 @@ func (s *Server) handleSDKResources(ctx context.Context, input *SDKResourcesInpu
 		return nil, internalError("failed to store resource sample", err)
 	}
 	return &SDKResourcesOutput{Body: map[string]string{fieldStatus: "ok"}}, nil
+}
+
+// storesResourceSamples reports whether the run keeps the resource samples it sends. Debug mode decides it
+// and nothing else: checkpoints and events are stored either way. It refuses a token whose run moved on.
+func (s *Server) storesResourceSamples(ctx context.Context, runID string) (bool, error) {
+	stored, err := s.sdkStore().IsActiveRunInDebugMode(ctx, runTokenScope(ctx), runID, runTokenAttemptFromContext(ctx))
+	if err != nil {
+		if sdkErr := s.guardedSDKMutationError(ctx, err); sdkErr != nil {
+			return false, sdkErr
+		}
+		return false, internalError("failed to store resource sample", err)
+	}
+	return stored, nil
 }

@@ -90,6 +90,7 @@ type APIStore interface {
 
 	// Access and keys.
 	APIKeyStore
+	SupportGrantStore
 	DeviceCodeStore
 	OIDCMappingStore
 	SessionStore
@@ -111,8 +112,7 @@ type APIStore interface {
 	DeploymentStore
 	ProjectConfigStore
 
-	// Analytics and stats.
-	CostRollupStore
+	// Stats.
 	RunStatsStore
 }
 
@@ -163,7 +163,7 @@ type ErrorResponse struct {
 // APIError describes a single error with a machine-readable code, a
 // human-readable message, and optional supplemental detail strings.
 type APIError struct {
-	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,invalid_run_state,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,service_unavailable,service_degraded,method_not_allowed,gateway_timeout" doc:"Canonical Strait error code"`
+	Code string `json:"code" enum:"bad_request,authentication_required,forbidden,not_found,conflict,invalid_run_state,validation_failed,rate_limited,limit_exceeded,enqueue_throttled,internal_error,service_unavailable,service_degraded,method_not_allowed,gateway_timeout,analytics_not_configured,analytics_unavailable,analytics_timeout" doc:"Canonical Strait error code"`
 
 	Message string   `json:"message" doc:"Human-readable error message"`
 	Details []string `json:"details,omitempty" doc:"Optional supplemental error details (e.g. per-field validation messages)"`
@@ -197,6 +197,9 @@ const (
 	ErrorCodeServiceDegraded        = "service_degraded"
 	ErrorCodeMethodNotAllowed       = "method_not_allowed"
 	ErrorCodeGatewayTimeout         = "gateway_timeout"
+	ErrorCodeAnalyticsNotConfigured = "analytics_not_configured"
+	ErrorCodeAnalyticsUnavailable   = "analytics_unavailable"
+	ErrorCodeAnalyticsTimeout       = "analytics_timeout"
 )
 
 type Server struct {

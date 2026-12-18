@@ -139,25 +139,6 @@ func isolationCostHold(t *testing.T, ctx context.Context, q *store.Queries, owne
 	}
 }
 
-// The cost analytics reads take a project id rather than a scope value; the harness binds
-// the scope's id.
-func isolationCostStats(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
-	t.Helper()
-	hour := time.Now().UTC().Truncate(time.Hour)
-	_, err := testDB.Pool.Exec(ctx, `
-		INSERT INTO cost_stats_hourly (project_id, hour, compute_cost_microusd, run_count)
-		VALUES ($1, $2, 20, 1)`, owner.ProjectID(), hour)
-	require.NoError(t, err)
-	return isolationRow{
-		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
-			points, err := q.GetCostTrendsScoped(ctx, scope, hour.Add(-48*time.Hour), hour.Add(time.Hour))
-			return len(points) > 0, err
-		},
-		where: `project_id = $1`,
-		args:  []any{owner.ProjectID()},
-	}
-}
-
 func isolationUsageDaily(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
 	t.Helper()
 	now := time.Now()

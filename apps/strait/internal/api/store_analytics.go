@@ -2,18 +2,19 @@ package api
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
-
+	"strait/internal/clickhouse"
 	"strait/internal/store"
 )
 
 // The store of the analytics area.
 
-// AnalyticsStore is every analytics query, backed by either Postgres
-// (store.Queries) or ClickHouse (clickhouse.AnalyticsStore). It declares no method
-// of its own.
+// AnalyticsStore is every analytics query. ClickHouse answers them all
+// (clickhouse.AnalyticsStore), and nothing answers in its place. It declares no
+// method of its own.
 //
 //go:generate moq -stub -out mock_analyticsstore_test.go -pkg api . AnalyticsStore
 type AnalyticsStore interface {
@@ -27,8 +28,7 @@ type AnalyticsStore interface {
 	SpendAnalytics
 }
 
-// CostRollupStore is the analytics both Postgres and ClickHouse answer and APIStore
-// carries: performance, cost and approval rollups.
+// CostRollupStore is what the performance, cost and approval handlers need.
 type CostRollupStore interface {
 	GetPerformanceAnalyticsScoped(ctx context.Context, scope store.ProjectScope, periodHours int) (*store.PerformanceAnalytics, error)
 	GetCostAnalyticsScoped(ctx context.Context, scope store.ProjectScope, from, to time.Time) (*store.CostAnalytics, error)
@@ -44,7 +44,6 @@ type RunStatsStore interface {
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID string, timezone string) (int64, error)
 	QueueStats(ctx context.Context) (*store.QueueStats, error)
 	GetQueueStatsScoped(ctx context.Context, scope store.TenantScope) (*store.QueueStats, error)
-	AggregateCostStatsHourly(ctx context.Context, hour time.Time) error
 }
 
 // RunAnalytics is what the run analytics handlers need.
@@ -100,39 +99,48 @@ type SpendAnalytics interface {
 }
 
 var (
-	_ AnalyticsStore    = (*store.Queries)(nil)
-	_ CostRollupStore   = (*store.Queries)(nil)
-	_ RunStatsStore     = (*store.Queries)(nil)
-	_ RunAnalytics      = (*store.Queries)(nil)
-	_ JobAnalytics      = (*store.Queries)(nil)
-	_ TagAnalytics      = (*store.Queries)(nil)
-	_ PipelineAnalytics = (*store.Queries)(nil)
-	_ WebhookAnalytics  = (*store.Queries)(nil)
-	_ EventAnalytics    = (*store.Queries)(nil)
-	_ SpendAnalytics    = (*store.Queries)(nil)
+	_ RunStatsStore = (*store.Queries)(nil)
+
+	_ AnalyticsStore    = (*clickhouse.AnalyticsStore)(nil)
+	_ CostRollupStore   = (*clickhouse.AnalyticsStore)(nil)
+	_ RunAnalytics      = (*clickhouse.AnalyticsStore)(nil)
+	_ JobAnalytics      = (*clickhouse.AnalyticsStore)(nil)
+	_ TagAnalytics      = (*clickhouse.AnalyticsStore)(nil)
+	_ PipelineAnalytics = (*clickhouse.AnalyticsStore)(nil)
+	_ WebhookAnalytics  = (*clickhouse.AnalyticsStore)(nil)
+	_ EventAnalytics    = (*clickhouse.AnalyticsStore)(nil)
+	_ SpendAnalytics    = (*clickhouse.AnalyticsStore)(nil)
 )
 
 func (s *Server) statsStore() RunStatsStore { return s.store }
 
-// analytics returns the ClickHouse analytics store when available, falling back to Postgres.
-func (s *Server) analytics() AnalyticsStore {
-	if s.analyticsStore != nil {
-		return s.analyticsStore
+// requireAnalytics returns the analytics store, or the answer that this
+// deployment has none.
+func (s *Server) requireAnalytics() (AnalyticsStore, error) {
+	if s.analyticsStore == nil {
+		return nil, &typedAPIError{status: http.StatusServiceUnavailable, apiError: APIError{
+			Code:    ErrorCodeAnalyticsNotConfigured,
+			Message: "analytics need ClickHouse, which this deployment does not have; set CLICKHOUSE_ENABLED and CLICKHOUSE_URL",
+		}}
 	}
-	if as, ok := s.store.(AnalyticsStore); ok {
-		return as
-	}
-	return nil
+	return s.analyticsStore, nil
 }
 
-// requireAnalytics returns the analytics store or an error suitable for huma
-// handlers when no analytics backend is configured.
-func (s *Server) requireAnalytics() (AnalyticsStore, error) {
-	a := s.analytics()
-	if a == nil {
-		return nil, huma.Error503ServiceUnavailable("analytics store unavailable")
+// analyticsAnswer reads why ClickHouse did not answer. It reports false for an
+// error that says neither.
+func analyticsAnswer(cause error) (errorAnswer, bool) {
+	switch {
+	case errors.Is(cause, clickhouse.ErrQueryTimeout):
+		return errorAnswer{status: http.StatusGatewayTimeout, body: APIError{
+			Code: ErrorCodeAnalyticsTimeout, Message: "the analytics query took too long; ask for a shorter time range or try again",
+		}, cause: cause}, true
+	case errors.Is(cause, clickhouse.ErrUnavailable):
+		return errorAnswer{status: http.StatusServiceUnavailable, body: APIError{
+			Code: ErrorCodeAnalyticsUnavailable, Message: "analytics are unavailable because ClickHouse does not answer; try again later",
+		}, cause: cause}, true
+	default:
+		return errorAnswer{}, false
 	}
-	return a, nil
 }
 
 // The narrow forms of requireAnalytics, for a handler that calls the backend

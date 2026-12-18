@@ -219,7 +219,7 @@ func TestRunTenantScope(t *testing.T) {
 			require.ErrorIs(t, err, store.ErrRunNotFound, name)
 			_, err = q.BulkCancelRunsScoped(ctx, scope, []string{fx.run.ID}, time.Now(), "outside")
 			require.ErrorIs(t, err, store.ErrRunNotFound, name)
-			_, err = q.GetDebugBundleScoped(ctx, scope, fx.run.ID)
+			_, err = readDebugBundle(ctx, q, scope, fx.run.ID)
 			require.ErrorIs(t, err, store.ErrRunNotFound, name)
 		}
 

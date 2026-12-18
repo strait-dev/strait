@@ -17,7 +17,6 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
-	"strait/internal/testutil/tasks"
 )
 
 // Mock stores for the reaper passes. Each embeds a base that answers nothing and
@@ -512,48 +511,6 @@ func TestIntegration_ReapStuckWebhookDeliveries_StoreError(t *testing.T) {
 	r := scheduler.NewReaper(ms, time.Second, 5*time.Minute, 0, 0, false, nil)
 	// Should log the error, not crash.
 	r.ReapOnce(ctx)
-}
-
-// 5. StatsAggregator.Run
-
-// intMockStatsStore implements scheduler.StatsAggregatorStore.
-type intMockStatsStore struct {
-	aggregateCalls     atomic.Int32
-	aggregateCostCalls atomic.Int32
-}
-
-func (s *intMockStatsStore) AggregateHourlyStats(_ context.Context, _ time.Time) error {
-	s.aggregateCalls.Add(1)
-	return nil
-}
-
-func (s *intMockStatsStore) AggregateCostStatsHourly(_ context.Context, _ time.Time) error {
-	s.aggregateCostCalls.Add(1)
-	return nil
-}
-
-func TestIntegration_StatsAggregator_ContextCancellation(t *testing.T) {
-	concWG := tasks.New(t)
-	defer concWG.Wait()
-	ms := &intMockStatsStore{}
-	agg := scheduler.NewStatsAggregator(ms)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	concWG.Go(func() {
-		agg.Job().Run(ctx)
-		close(done)
-	})
-
-	// Cancel immediately -- the aggregator should exit without crashing.
-	cancel()
-
-	select {
-	case <-done:
-		// success
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "StatsAggregator.Run did not exit after context cancellation")
-	}
 }
 
 // 6. recordCronDrift

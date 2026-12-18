@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -661,7 +662,7 @@ func TestAtomicRecordHealthResult(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	endpoint := "https://example.com/health-" + covID()
+	endpoint := dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/health")
 
 	// First call inserts a new row.
 	result, err := q.AtomicRecordHealthResult(ctx,
@@ -731,13 +732,13 @@ func TestINS066_PruneSLOEvaluationsBefore(t *testing.T) {
 	now := time.Now().UTC()
 	ages := []time.Duration{0, 24 * time.Hour, 89 * 24 * time.Hour, 91 * 24 * time.Hour, 200 * 24 * time.Hour}
 	for _, age := range ages {
-		require.NoError(t, q.InsertSLOEvaluation(ctx, &domain.JobSLOEvaluation{
+		require.NoError(t, q.RecordSLOEvaluation(ctx, mustProjectScope(t, projectID), &domain.JobSLOEvaluation{
 			ID:              covID(),
 			SLOID:           slo.ID,
 			CurrentValue:    99.0,
 			BudgetRemaining: 0.5,
 			EvaluatedAt:     now.Add(-age),
-		}))
+		}, nil))
 	}
 
 	// INS-066: rows older than 90 days go, the others stay.
@@ -748,21 +749,6 @@ func TestINS066_PruneSLOEvaluationsBefore(t *testing.T) {
 	pruned2, err := q.PruneSLOEvaluationsBefore(ctx, now.Add(-90*24*time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, pruned2)
-}
-
-// GetCostOutliers.
-
-func TestGetCostOutliers_EmptyResult(t *testing.T) {
-	ctx := context.Background()
-	q := covStore(t)
-	covClean(t, ctx)
-
-	from := time.Now().UTC().Add(-24 * time.Hour)
-	to := time.Now().UTC()
-
-	outliers, err := q.GetCostOutliersScoped(ctx, scopedProject(testutil.ID("nonexistent-project")), from, to, 2.0)
-	require.NoError(t, err)
-	require.Empty(t, outliers)
 }
 
 // ScanAll generic helper

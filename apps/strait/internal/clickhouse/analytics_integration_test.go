@@ -162,7 +162,19 @@ func TestAnalyticsOfNothingOnClickHouse(t *testing.T) {
 	})
 
 	// Every query, so that a new average or ratio cannot answer with NaN.
-	queries := map[string]func() (any, error){
+	for name, query := range everyRead(ctx, a, project, id, from, to, limit, bucket) {
+		t.Run("INS-026 "+name+" of nothing can be written as JSON", func(t *testing.T) {
+			got, err := query()
+			require.NoError(t, err)
+			_, err = json.Marshal(got)
+			assert.NoError(t, err)
+		})
+	}
+}
+
+// everyRead is every read of the store, by name. id names the job and the pipeline of the reads that take one.
+func everyRead(ctx context.Context, a *clickhouse.AnalyticsStore, project, id string, from, to time.Time, limit int, bucket string) map[string]func() (any, error) {
+	return map[string]func() (any, error){
 		"performance":      func() (any, error) { return a.GetPerformanceAnalytics(ctx, project, 24) },
 		"cost":             func() (any, error) { return a.GetCostAnalytics(ctx, project, from, to) },
 		"cost trends":      func() (any, error) { return a.GetCostTrends(ctx, project, from, to) },
@@ -193,14 +205,6 @@ func TestAnalyticsOfNothingOnClickHouse(t *testing.T) {
 		"failing webhooks": func() (any, error) { return a.GetTopFailingWebhooks(ctx, project, from, to, limit) },
 		"event volume":     func() (any, error) { return a.GetEventVolume(ctx, project, from, to, bucket) },
 		"event latency":    func() (any, error) { return a.GetEventLatency(ctx, project, from, to) },
-	}
-	for name, query := range queries {
-		t.Run("INS-026 "+name+" of nothing can be written as JSON", func(t *testing.T) {
-			got, err := query()
-			require.NoError(t, err)
-			_, err = json.Marshal(got)
-			assert.NoError(t, err)
-		})
 	}
 }
 

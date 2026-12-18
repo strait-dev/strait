@@ -62,6 +62,8 @@ DELETE /v1/runs/{runID}/idempotency-key | key | 404 run not found
 DELETE /v1/runs/{runID}/idempotency-key | internal | 404 run not found
 DELETE /v1/secrets/{secretID} | key | 404 secret not found
 DELETE /v1/secrets/{secretID} | internal | 404 secret not found
+DELETE /v1/support-grants/{grantID} | key | 404 support grant not found
+DELETE /v1/support-grants/{grantID} | internal | 404 support grant not found
 DELETE /v1/tag-policies/{policyID} | key | 404 tag policy not found
 DELETE /v1/tag-policies/{policyID} | internal | 404 tag policy not found
 DELETE /v1/webhooks/subscriptions/{id} | key | 404 webhook subscription not found

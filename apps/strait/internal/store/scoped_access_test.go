@@ -474,12 +474,13 @@ var platformAccess = map[string]int{
 	"internal/store/read_scope.go ContextAcrossProjects":   1,
 
 	// Credentials are looked up before the caller's project is known.
-	"internal/api/auth_prefetch.go newAuthPrefetch":  1,
-	"internal/workers/auth.go queryAPIKeyResolver":   1,
-	"internal/api/middleware.go apiKeyAuth":          1,
-	"internal/api/middleware.go databaseScopeFor":    2,
-	"internal/api/middleware.go lookupAPIKeyForAuth": 2,
-	"internal/api/sdk.go admitRunToken":              1,
+	"internal/api/auth_prefetch.go newAuthPrefetch":     1,
+	"internal/workers/auth.go queryAPIKeyResolver":      1,
+	"internal/api/middleware.go apiKeyAuth":             1,
+	"internal/api/middleware.go databaseScopeFor":       2,
+	"internal/api/middleware.go lookupAPIKeyForAuth":    2,
+	"internal/api/sdk.go admitRunToken":                 1,
+	"internal/api/support_grants.go lookupSupportGrant": 1,
 
 	// The audit drainer writes the entries of every project.
 	"internal/api/audit_emit.go auditWriterContext": 1,

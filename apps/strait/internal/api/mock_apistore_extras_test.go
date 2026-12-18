@@ -409,6 +409,14 @@ func (mock *APIStoreMock) DeleteJobMemoryForActiveRun(ctx context.Context, _ sto
 	return mock.DeleteJobMemory(ctx, jobID, key)
 }
 
+// debugModeOff holds the mocks whose runs have debug mode off. The runs of any other mock have it on.
+var debugModeOff mockKeyed[bool]
+
+func (mock *APIStoreMock) IsActiveRunInDebugMode(context.Context, store.ProjectScope, string, int) (bool, error) {
+	off, _ := debugModeOff.get(mock)
+	return !off, nil
+}
+
 func (mock *APIStoreMock) CreateRunResourceSnapshotForActiveRun(ctx context.Context, _ store.ProjectScope, snapshot *domain.RunResourceSnapshot, _ int) error {
 	return mock.CreateRunResourceSnapshot(ctx, snapshot)
 }
@@ -479,6 +487,50 @@ func (mock *APIStoreMock) ListDeadLetterRunsFilteredScoped(ctx context.Context, 
 func (mock *APIStoreMock) ListChildRunsScoped(ctx context.Context, scope store.TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	runs, err := mock.ListChildRuns(ctx, parentRunID, limit, cursor)
 	return mock.runsInEnvironment(ctx, scope, runs), err
+}
+
+// ReadDebugBundle serves the bundle of GetDebugBundleFunc, as the snapshot of a store would.
+func (mock *APIStoreMock) ReadDebugBundle(ctx context.Context, _ store.TenantScope, runID string, read func(*store.DebugBundleParts) error) error {
+	bundle, err := mock.GetDebugBundle(ctx, runID)
+	if err != nil {
+		return err
+	}
+	return read(&store.DebugBundleParts{
+		Head:              *bundle,
+		Attempts:          debugPartOf(bundle.Attempts),
+		Steps:             debugPartOf(bundle.Steps),
+		StepRuns:          debugPartOf(bundle.StepRuns),
+		StepDecisions:     debugPartOf(bundle.StepDecisions),
+		Events:            debugPartOf(bundle.Events),
+		Outputs:           debugPartOf(bundle.Outputs),
+		Checkpoints:       debugPartOf(bundle.Checkpoints),
+		ResourceSnapshots: debugPartOf(bundle.ResourceSnapshots),
+	})
+}
+
+func debugPartOf[T any](rows []T) store.DebugPart[T] {
+	return store.DebugPart[T]{Stored: len(rows), Rows: func(yield func(T, error) bool) {
+		for _, row := range rows {
+			if !yield(row, nil) {
+				return
+			}
+		}
+	}}
+}
+
+// hiddenRunOverrides is what ListHiddenRunIDs answers, per mock. Without one no run is hidden.
+var hiddenRunOverrides mockKeyed[func([]string) ([]string, error)]
+
+// SetHiddenRunsFunc sets which of the runs asked about are hidden.
+func (mock *APIStoreMock) SetHiddenRunsFunc(fn func([]string) ([]string, error)) {
+	hiddenRunOverrides.set(mock, fn)
+}
+
+func (mock *APIStoreMock) ListHiddenRunIDs(_ context.Context, _ store.TenantScope, ids []string) ([]string, error) {
+	if fn, ok := hiddenRunOverrides.get(mock); ok {
+		return fn(ids)
+	}
+	return nil, nil
 }
 
 func (mock *APIStoreMock) ListRunLineageScoped(ctx context.Context, scope store.TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {

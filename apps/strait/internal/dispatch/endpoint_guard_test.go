@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,8 +16,23 @@ func TestEndpointKey(t *testing.T) {
 	t.Parallel()
 	const url = "https://api.example.com/hook?token=url-secret"
 
-	assert.NotEqual(t, EndpointKey("proj-a", url), EndpointKey("proj-b", url))
-	assert.NotContains(t, EndpointKey("proj-a", url), "url-secret")
+	t.Run("INS-047 a project and an environment have keys of their own", func(t *testing.T) {
+		t.Parallel()
+		keys := []string{
+			EndpointKey("proj-a", "", url), EndpointKey("proj-b", "", url),
+			EndpointKey("proj-a", "env-1", url), EndpointKey("proj-a", "env-2", url),
+		}
+		slices.Sort(keys)
+		assert.Len(t, slices.Compact(keys), 4)
+	})
+
+	t.Run("INS-049 a key holds a hash and never the URL, also with no project", func(t *testing.T) {
+		t.Parallel()
+		for _, key := range []string{EndpointKey("proj-a", "", url), EndpointKey("proj-a", "env-1", url), EndpointKey("", "", url)} {
+			assert.NotContains(t, key, "url-secret")
+			assert.NotContains(t, key, "example.com")
+		}
+	})
 }
 
 func TestGuardCache(t *testing.T) {

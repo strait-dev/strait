@@ -35,6 +35,8 @@ type batchEvent struct {
 	held *versionHeldPayload
 	// cleanup is set for a cleanup run that ended and left a cleanup undone.
 	cleanup *cleanupFailedPayload
+	// insight is set for what the Insights module found out.
+	insight *insightNews
 	// stale is set for an event that makes a cached value stale.
 	stale *staleEntry
 
@@ -93,6 +95,10 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 		if news, ok := decodeApprovalNews(event); ok {
 			e.approval = &news
 		}
+	case store.TopicSLOBudgetWarning, store.TopicJobAnomaly:
+		if news, ok := decodeInsight(event); ok {
+			e.insight = &news
+		}
 	default:
 		e.decodeStepEvent()
 	}
@@ -140,7 +146,7 @@ func (e *batchEvent) finished() bool {
 // mayDeliver reports whether a subscription, a channel or a log drain could ask
 // for the event.
 func (e *batchEvent) mayDeliver() bool {
-	if e.approval != nil || e.stage != nil || e.held != nil || e.cleanup != nil {
+	if e.approval != nil || e.stage != nil || e.held != nil || e.cleanup != nil || e.insight != nil {
 		return true
 	}
 	if e.pipeline != nil {
@@ -240,6 +246,8 @@ func (r *Relay) buildRows(
 		return r.buildVersionHeld(e, due)
 	case e.cleanup != nil:
 		return r.buildCleanupFailed(e, due)
+	case e.insight != nil:
+		return r.buildInsight(e, due)
 	default:
 		return nil
 	}
@@ -290,6 +298,8 @@ func (e *batchEvent) matchProjectTargets(hooks []store.OutboxWebhookTarget, chan
 	case e.cleanup != nil:
 		e.hooks = approvalHooks(hooks, domain.WebhookEventCleanupFailed)
 		e.channels = channels
+	case e.insight != nil:
+		e.matchInsight(hooks, channels)
 	default:
 		e.matchRunTargets(hooks, channels, drained)
 	}

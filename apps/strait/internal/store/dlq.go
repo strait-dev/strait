@@ -27,8 +27,8 @@ const DeadLetterQueuedSQL = "r.state = 'dead_letter' AND r.index_state = 'dead_l
 // ErrRunAlreadyReplayed refuses to replay a dead letter that has left the queue.
 var ErrRunAlreadyReplayed = fmt.Errorf("%w: run was already replayed", ErrRunConflict)
 
-// ListDeadLetterRunsScoped lists the project's dead letter queue, newest first. A soft-deleted
-// project lists none.
+// ListDeadLetterRunsScoped lists the project's dead letter queue with its hidden runs, newest first.
+// A soft-deleted project lists none.
 func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope TenantScope, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsScoped")
 	defer span.End()
@@ -94,8 +94,8 @@ func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope Te
 	return q.queryRuns(ctx, "list dead letter runs filtered", query, args...)
 }
 
-// ListDeadLetterRunIDs returns up to limit runs of the scope's dead letter
-// queue, oldest first.
+// ListDeadLetterRunIDs returns up to limit visible runs of the scope's dead
+// letter queue, oldest first.
 func (q *Queries) ListDeadLetterRunIDs(ctx context.Context, scope TenantScope, limit int) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunIDs")
 	defer span.End()
@@ -111,7 +111,7 @@ func (q *Queries) ListDeadLetterRunIDs(ctx context.Context, scope TenantScope, l
 	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `
 		SELECT r.id FROM runs r
-		WHERE r.project_id = $1 AND r.state = 'dead_letter' AND r.index_state = 'dead_letter' AND ` + dlqNotReplayed +
+		WHERE r.project_id = $1 AND ` + DeadLetterQueuedSQL +
 		inEnvironment(&args, "r.environment_id", environmentID) + `
 		ORDER BY r.created_at
 		LIMIT ` + args.add(limit)

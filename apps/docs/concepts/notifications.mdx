@@ -40,6 +40,7 @@ Subscribe a channel to one or more of these events:
 | `approval.completed` | An approval was granted or denied. |
 | `budget.threshold_reached` | The month's spend crosses 80%, 90%, or 100% of the project budget. Each level is sent once per month per project. |
 | `cost.anomaly_detected` | Anomaly detection flags unusual spending patterns. `kind` is `spend` or `reported_cost`. |
+| `job.anomaly_detected` | The failure rate or p95 duration of a job [rises over its usual range](/concepts/slos#job-anomalies). |
 | `spending.limit_warning` | A run or daily budget is approaching its limit. |
 | `spending.limit_reached` | A budget limit was hit and runs are being rejected. |
 
@@ -131,7 +132,7 @@ Strait sends to `events.pagerduty.com`. PagerDuty accounts in the EU service reg
 
 ## Environments
 
-A channel created by an [environment-scoped API key](/concepts/environments#what-a-key-reads) is pinned to that environment and receives only its events. A channel created by a project-wide key receives the events of every environment, and only such channels receive alerts about the whole project, such as budget and anomaly alerts.
+A channel created by an [environment-scoped API key](/concepts/environments#what-a-key-reads) is pinned to that environment and receives only its events. A channel created by a project-wide key receives the events of every environment, and only such channels receive alerts about the whole project, such as budget and cost anomaly alerts.
 
 ## Delivery Tracking
 

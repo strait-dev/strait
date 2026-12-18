@@ -25,7 +25,6 @@ var schemaNaturalKeys = map[string]string{
 	"cost_budget_counters":       "budget_id",
 	"cost_holds":                 "run_id",
 	"cost_reservations":          "run_id",
-	"cost_stats_hourly":          "project_id,hour",
 	// One row while deliveries are paused, none otherwise.
 	"delivery_pause":         "only_row",
 	"endpoint_circuit_state": "endpoint_url",
@@ -33,7 +32,6 @@ var schemaNaturalKeys = map[string]string{
 	"idempotency_keys":       "project_id,key",
 	"job_cost_estimates":     "job_id",
 	"run_stats":              "project_id,job_id,span_secs,bucket,outcome,latency_bin",
-	"job_stats_hourly":       "job_id,hour",
 	"log_drain_cursors":      "project_id,drain_id",
 	// seq is the order drain cursors resume from.
 	"log_drain_feed":            "project_id,seq",

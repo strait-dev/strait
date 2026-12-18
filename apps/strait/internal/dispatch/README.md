@@ -15,7 +15,7 @@ state.
 - `Target` has one method, `Send`. `HTTPTarget` and `WorkerTarget` implement it.
 - `Result.WorkerTask` is the typed result a worker answered ([`workertask`](workertask/README.md)),
   nil when no worker did. It stays set next to the error of a failed task.
-- `EndpointKey` and `GuardCache` hold the state of the guards on an endpoint. The circuit itself is a database row the worker keeps, with the defaults `DefaultCircuitFailureThreshold` and `DefaultCircuitOpenDuration`.
+- `EndpointKey` names an endpoint of a project and, for a job of an environment, of that environment, by a hash of its URL. `GuardCache` holds the state of the guards under that key. `store.ListBusyJobWindows` builds the same key in SQL. The circuit itself is a database row the worker keeps, with the defaults `DefaultCircuitFailureThreshold` and `DefaultCircuitOpenDuration`.
 - `NewHTTPClient` builds the only client that may call a customer endpoint.
 
 Errors, tested with `errors.Is` and `errors.As`:

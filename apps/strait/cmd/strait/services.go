@@ -430,7 +430,6 @@ func startOutboxRelay(deps workerRuntimeDeps) {
 
 func newSLOEvaluator(queries *store.Queries) *scheduler.SLOEvaluator {
 	return scheduler.NewSLOEvaluator(queries, slog.Default(),
-		scheduler.WithSLOWebhookNotifier(scheduler.NewSLOWebhookAdapter(queries)),
 		scheduler.WithSLOEvaluatorAdvisoryLocker(queries),
 	)
 }
@@ -1672,13 +1671,13 @@ func (a *anomalyMonitorStore) CreateNotificationDelivery(ctx context.Context, d 
 	return a.queries.CreateNotificationDelivery(ctx, d)
 }
 
-// appendAnomalySchedulerOptions registers the cost anomaly monitor owned by
-// Insights. It runs in every deployment: the monitor only reads cost data.
+// appendAnomalySchedulerOptions registers the monitor of cost and of jobs that
+// Insights owns. It runs in every deployment: it reads cost data and run counts.
 func appendAnomalySchedulerOptions(opts []scheduler.SchedulerOption, deps workerRuntimeDeps) []scheduler.SchedulerOption {
 	anomalyMonitor := scheduler.NewAnomalyMonitor(
 		&anomalyMonitorStore{PgStore: insights.NewPgStore(deps.analyticsDB), queries: deps.queries},
 		anomalyCheckInterval,
-	).WithAdvisoryLocker(deps.queries)
+	).WithAdvisoryLocker(deps.queries).WithJobAlerts(deps.queries)
 	if deps.redisClient != nil {
 		// Share the cooldown through Redis so a restart or a second node does
 		// not repeat an alert.

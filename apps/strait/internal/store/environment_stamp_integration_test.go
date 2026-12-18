@@ -116,12 +116,11 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, q.UpsertJobMemory(ctx, project, &domain.JobMemory{JobID: job.ID, ProjectID: projectID, MemoryKey: "k", Value: []byte(`1`)}))
 		require.NoError(t, q.CreateJobSLO(ctx, &domain.JobSLO{ID: newID(), JobID: job.ID, ProjectID: projectID, Metric: "success_rate", Target: 0.9, WindowHours: 24}))
-		require.NoError(t, q.AggregateHourlyStats(ctx, time.Now()))
 		duration := time.Second
 		require.NoError(t, q.FoldJobRunStats(ctx, system, []store.JobRunSample{{
 			ProjectID: projectID, JobID: job.ID, CreatedAt: time.Now(), State: domain.RunStateCompleted, Duration: &duration,
 		}}))
-		check(t, "batch_buffer", "batch_operations", "debounce_pending", "job_memory", "job_slos", "job_stats_hourly", "run_stats", "job_versions")
+		check(t, "batch_buffer", "batch_operations", "debounce_pending", "job_memory", "job_slos", "run_stats", "job_versions")
 
 		writeConsumedOutboxRow(t, ctx, projectID, job.ID, newID(), time.Now(), "")
 		check(t, "enqueue_outbox")
@@ -181,7 +180,7 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		current.EnvironmentID = production.EnvironmentID()
 		require.NoError(t, q.UpdateJob(ctx, project, current))
 
-		for _, table := range []string{"batch_buffer", "batch_operations", "debounce_pending", "enqueue_outbox_history", "job_memory", "job_slos", "job_stats_hourly", "run_stats"} {
+		for _, table := range []string{"batch_buffer", "batch_operations", "debounce_pending", "enqueue_outbox_history", "job_memory", "job_slos", "run_stats"} {
 			assertEnvironment(t, ctx, table, projectID, production.EnvironmentID())
 		}
 		var scheduled, ran string

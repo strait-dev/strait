@@ -424,6 +424,9 @@ var _ APIStore = &APIStoreMock{}
 //			GetProjectRoleFunc: func(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error) {
 //				panic("mock out the GetProjectRole method")
 //			},
+//			GetProjectRedactionFunc: func(ctx context.Context, scope store.ProjectScope) (store.ProjectRedaction, error) {
+//				panic("mock out the GetProjectRedaction method")
+//			},
 //			GetProjectSettingsFunc: func(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error) {
 //				panic("mock out the GetProjectSettings method")
 //			},
@@ -1339,6 +1342,9 @@ type APIStoreMock struct {
 
 	// GetProjectRoleFunc mocks the GetProjectRole method.
 	GetProjectRoleFunc func(ctx context.Context, scope store.ProjectScope, id string) (*domain.ProjectRole, error)
+
+	// GetProjectRedactionFunc mocks the GetProjectRedaction method.
+	GetProjectRedactionFunc func(ctx context.Context, scope store.ProjectScope) (store.ProjectRedaction, error)
 
 	// GetProjectSettingsFunc mocks the GetProjectSettings method.
 	GetProjectSettingsFunc func(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)
@@ -3009,6 +3015,13 @@ type APIStoreMock struct {
 			Scope store.ProjectScope
 			// ID is the id argument value.
 			ID string
+		}
+		// GetProjectRedaction holds details about calls to the GetProjectRedaction method.
+		GetProjectRedaction []struct {
+			// Ctx is the ctx argument value.
+			Ctx context.Context
+			// Scope is the scope argument value.
+			Scope store.ProjectScope
 		}
 		// GetProjectSettings holds details about calls to the GetProjectSettings method.
 		GetProjectSettings []struct {
@@ -4841,6 +4854,7 @@ type APIStoreMock struct {
 	lockGetProject                                  sync.RWMutex
 	lockGetProjectQuota                             sync.RWMutex
 	lockGetProjectRole                              sync.RWMutex
+	lockGetProjectRedaction                         sync.RWMutex
 	lockGetProjectSettings                          sync.RWMutex
 	lockGetProjectState                             sync.RWMutex
 	lockGetRecordHead                               sync.RWMutex
@@ -10715,6 +10729,46 @@ func (mock *APIStoreMock) GetProjectRoleCalls() []struct {
 	mock.lockGetProjectRole.RLock()
 	calls = mock.calls.GetProjectRole
 	mock.lockGetProjectRole.RUnlock()
+	return calls
+}
+
+// GetProjectRedaction calls GetProjectRedactionFunc.
+func (mock *APIStoreMock) GetProjectRedaction(ctx context.Context, scope store.ProjectScope) (store.ProjectRedaction, error) {
+	callInfo := struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}{
+		Ctx:   ctx,
+		Scope: scope,
+	}
+	mock.lockGetProjectRedaction.Lock()
+	mock.calls.GetProjectRedaction = append(mock.calls.GetProjectRedaction, callInfo)
+	mock.lockGetProjectRedaction.Unlock()
+	if mock.GetProjectRedactionFunc == nil {
+		var (
+			projectRedactionOut store.ProjectRedaction
+			errOut              error
+		)
+		return projectRedactionOut, errOut
+	}
+	return mock.GetProjectRedactionFunc(ctx, scope)
+}
+
+// GetProjectRedactionCalls gets all the calls that were made to GetProjectRedaction.
+// Check the length with:
+//
+//	len(mockedAPIStore.GetProjectRedactionCalls())
+func (mock *APIStoreMock) GetProjectRedactionCalls() []struct {
+	Ctx   context.Context
+	Scope store.ProjectScope
+} {
+	var calls []struct {
+		Ctx   context.Context
+		Scope store.ProjectScope
+	}
+	mock.lockGetProjectRedaction.RLock()
+	calls = mock.calls.GetProjectRedaction
+	mock.lockGetProjectRedaction.RUnlock()
 	return calls
 }
 

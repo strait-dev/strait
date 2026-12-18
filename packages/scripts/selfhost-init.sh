@@ -6,7 +6,7 @@ ENV_FILE=".env.selfhost"
 # --reset: wipe everything and start fresh.
 if [ "$1" = "--reset" ]; then
     echo "Resetting self-hosted deployment..."
-    docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile split --profile dashboard --profile observability down -v 2>/dev/null || true
+    docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile split --profile dashboard --profile observability --profile analytics down -v 2>/dev/null || true
     rm -f "$ENV_FILE"
     echo "Reset complete. Run this script again to generate new secrets."
     exit 0
@@ -26,6 +26,28 @@ fi
 
 gen_hex() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 gen_base64() { head -c 32 /dev/urandom | base64 | tr -d '\n'; }
+
+PROFILES="--profile core --profile dashboard"
+if [ "$1" = "--analytics" ]; then
+    PROFILES="$PROFILES --profile analytics"
+fi
+
+# --analytics: add the settings of the stack's ClickHouse. A setting the file
+# already has is kept, so an installation with a ClickHouse of its own stays on it.
+add_analytics() {
+    if ! grep -q "^CLICKHOUSE_PASSWORD=" "$ENV_FILE"; then
+        printf '\nCLICKHOUSE_PASSWORD=%s\n' "$(gen_hex)" >> "$ENV_FILE"
+        echo "Added CLICKHOUSE_PASSWORD to $ENV_FILE"
+    fi
+    for name in CLICKHOUSE_ENABLED CLICKHOUSE_EXPORT_ENABLED; do
+        if ! grep -q "^${name}=" "$ENV_FILE"; then
+            printf '%s=true\n' "$name" >> "$ENV_FILE"
+            echo "Added $name to $ENV_FILE"
+        elif ! grep -q "^${name}=true" "$ENV_FILE"; then
+            echo "Warning: $ENV_FILE sets $name to something other than true, so analytics stay off." >&2
+        fi
+    done
+}
 
 # Keep existing secrets, adding the ones this release needs. The database owner's
 # password is not added: an existing database already has one.
@@ -64,10 +86,14 @@ if [ -f "$ENV_FILE" ]; then
         fi
     done
 
+    if [ "$1" = "--analytics" ]; then
+        add_analytics
+    fi
+
     echo "Secrets already exist at $ENV_FILE (use --reset to regenerate)."
     echo ""
     echo "Start Strait:"
-    echo "  docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d"
+    echo "  docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml $PROFILES up -d"
     echo ""
     echo "  Dashboard: http://localhost:3000"
     echo "  API:       http://localhost:8080/health"
@@ -117,10 +143,14 @@ REDIS_MIN_IDLE_CONNS=5
 BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
 EOF
 
+if [ "$1" = "--analytics" ]; then
+    add_analytics
+fi
+
 echo "Secrets written to $ENV_FILE"
 echo ""
 echo "Next steps:"
-echo "  docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d"
+echo "  docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml $PROFILES up -d"
 echo ""
 echo "  Dashboard: http://localhost:3000"
 echo "  API:       http://localhost:8080/health"

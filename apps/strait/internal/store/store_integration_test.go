@@ -5455,7 +5455,7 @@ func TestGetDebugBundle(t *testing.T) {
 	require.NoError(t, q.UpsertRunOutput(ctx,
 		out))
 
-	bundle, err := q.GetDebugBundle(ctx, run.ID)
+	bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.
 		Run)
@@ -5474,7 +5474,7 @@ func TestGetDebugBundle(t *testing.T) {
 		1)
 
 	// Nonexistent run
-	_, err = q.GetDebugBundle(ctx, newID())
+	_, err = readDebugBundle(ctx, q, scopedProject(run.ProjectID), newID())
 	require.ErrorIs(t, err, store.
 		ErrRunNotFound)
 }
@@ -5487,7 +5487,7 @@ func TestGetDebugBundle_EmptyCollections(t *testing.T) {
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-debug-bundle-empty"))
 	run := mustCreateRun(t, ctx, q, job)
 
-	bundle, err := q.GetDebugBundle(ctx, run.ID)
+	bundle, err := readDebugBundle(ctx, q, scopedProject(run.ProjectID), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, bundle.
 		Run)
@@ -8517,89 +8517,6 @@ func TestResumeJobsByGroup(t *testing.T) {
 	require.False(t, gotA.Paused ||
 		gotB.
 			Paused,
-	)
-}
-
-func TestGetPerformanceAnalytics(t *testing.T) {
-	ctx := context.Background()
-	q := mustStore(t)
-	mustClean(t, ctx)
-	pq := queue.NewPostgresRunWriter(testDB.Pool)
-
-	projectID := testutil.ID("project-analytics-" + newID())
-	job := testutil.MustCreateJob(t, ctx, q, &testutil.JobOpts{ProjectID: new(projectID), Slug: new("analytics-job-" + newID())})
-
-	statuses := []domain.RunStateName{
-		domain.RunStateCompleted,
-		domain.RunStateCompleted,
-		domain.RunStateCompleted,
-		domain.RunStateFailed,
-		domain.RunStateFailed,
-		domain.RunStateTimedOut,
-	}
-
-	now := time.Now().UTC()
-	for i, st := range statuses {
-		run := testutil.BuildRun(job, &testutil.RunOpts{Status: testutil.Ptr(domain.RunStateQueued)})
-		require.NoError(t, pq.Enqueue(ctx,
-			run))
-
-		startedAt := now.Add(-time.Duration(i+12) * time.Minute)
-		finishedAt := startedAt.Add(time.Duration(20+i*5) * time.Second)
-		createdAt := startedAt.Add(-15 * time.Second)
-		if _, err := testDB.Pool.Exec(ctx, `
-			UPDATE runs
-			SET state = $2, started_at = $3, finished_at = $4, created_at = $5, failure_reason = $6
-			WHERE id = $1
-		`, run.ID, st, startedAt, finishedAt, createdAt, testutil.FailureReasonFor(st)); err != nil {
-			require.Failf(t, "test failure",
-
-				"update run(%d) status/times error = %v", i, err)
-		}
-	}
-
-	analytics, err := q.GetPerformanceAnalyticsScoped(ctx, scopedProject(projectID), 24)
-	require.NoError(t, err)
-	require.False(t, analytics.
-		Throughput.
-		Completed !=
-		3 ||
-		analytics.Throughput.
-			Failed !=
-			2 || analytics.
-		Throughput.
-		TimedOut !=
-		1)
-	require.Equal(t, 24, analytics.
-		Throughput.
-		PeriodHours,
-	)
-	require.Len(t, analytics.
-		SlowestJobs,
-		1)
-	require.False(t, analytics.
-		SlowestJobs[0].
-		JobID != job.
-		ID || analytics.
-		SlowestJobs[0].TotalRuns !=
-		6 ||
-		analytics.
-			SlowestJobs[0].FailedRuns !=
-			2,
-	)
-	require.False(t, analytics.
-		HealthSummary.
-		TotalJobs !=
-		1 || analytics.HealthSummary.
-		ActiveJobs !=
-		1)
-	require.False(t, analytics.
-		HealthSummary.
-		SuccessRate <
-		0.49 || analytics.
-		HealthSummary.
-		SuccessRate >
-		0.51,
 	)
 }
 

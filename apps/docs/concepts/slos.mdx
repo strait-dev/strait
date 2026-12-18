@@ -1,6 +1,6 @@
 ---
 title: 'SLOs and Anomaly Detection'
-description: 'Evaluate job reliability objectives and detect cost anomalies automatically.'
+description: 'Evaluate job reliability objectives and detect cost and job anomalies automatically.'
 icon: 'chart-line'
 ---
 
@@ -47,7 +47,7 @@ Each evaluation records the current value and the share of the error budget that
 | `success_rate` | `1 - (1 - current) / (1 - target)` |
 | Latency | `1 - current / target` |
 
-A success rate objective with a budget under 0.2 raises `slo.budget_warning` to the [webhook subscriptions](/concepts/webhook-subscriptions) of the project that ask for it. A latency objective raises no warning: its budget is recorded with each evaluation. The warning repeats at each 5 minute evaluation while the budget stays low. Its body has `event`, `slo_id`, `job_id`, `metric`, `target`, `current_value`, and `budget_remaining`.
+A success rate objective with a budget under 0.2 raises `slo.budget_warning` to the [webhook subscriptions](/concepts/webhook-subscriptions) of the project that ask for it. A latency objective raises no warning: its budget is recorded with each evaluation. The warning repeats at each 5 minute evaluation while the budget stays low. Its body has `type`, `project_id`, `slo_id`, `job_id`, `metric`, `target`, `current_value`, `budget_remaining`, `timestamp`, and the [three event fields](/concepts/webhook-subscriptions#event-ids). `event` repeats `type`.
 
 ## Alerting in your own monitoring
 
@@ -64,11 +64,29 @@ curl "http://localhost:8080/v1/analytics/performance?period_hours=168" \
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). |
+| `GET /v1/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). Needs [ClickHouse](/concepts/clickhouse-analytics). |
 | `GET /v1/usage/anomalies` | List detected usage and spend anomalies. |
 | `GET /v1/anomaly-config` | Read the anomaly detection thresholds and minimum amount. |
 | `PUT /v1/anomaly-config` | Update the anomaly detection thresholds and minimum amount. |
 | `GET /metrics` | Export Prometheus metrics for external alerting. |
+
+## Job anomalies
+
+Every 15 minutes Strait compares the last hour of each busy job with the job's own hours over the 7 days before. It watches two figures:
+
+| `metric` | What it measures |
+|---|---|
+| `failure_rate` | Runs that failed, timed out, or crashed, as a share of those and the completed ones. |
+| `p95_duration_secs` | 95th percentile run duration, in seconds. |
+
+A figure raises an alert when it is above its average by more than 3 standard deviations. The distance is never less than 0.1 for the failure rate, or the larger of half the average and 1 second for the duration. A fall raises nothing.
+
+- A job is checked when at least 20 of the runs created in the last hour have ended.
+- It needs 24 hours of history, each with at least 5 runs.
+- A run counts in the hour it was created, so a slowdown of runs that take longer than an hour shows late.
+- The same job and metric is reported once in 4 hours, and a project gets at most 10 job alerts per check, the worst first.
+
+The alert goes to the [notification channels](/concepts/notifications) of the job's project and environment as `job.anomaly_detected`. It carries `job_id`, `metric`, `value`, `average`, `limit`, `runs`, and `endpoint_health_score`, which is how well recent calls to the job's endpoint went, from 0 to 100, or `null`. There is nothing to configure.
 
 ## Anomaly Detection
 

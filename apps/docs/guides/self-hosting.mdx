@@ -135,6 +135,7 @@ A deleted project is purged 30 days after the delete, and its audit log with it.
 | `split` | The same, with Strait as one `api`, one `engine`, and one `gateway` process, and the dashboard | `make selfhost-split` |
 | `dashboard` | Dashboard and dashboard migrations | `make selfhost` |
 | `observability` | Prometheus scrape endpoint | `make selfhost-observability` |
+| `analytics` | ClickHouse, which the [analytics pages](/concepts/clickhouse-analytics) need | `make selfhost-analytics` |
 
 The default `make selfhost` command starts `core` and `dashboard`. Use `make selfhost-core` for an API-only host. Use `split` in place of `core`, never both: each server process is a service of its own, so `--scale strait-engine=2` adds an engine. `API_DB_MAX_CONNS`, `ENGINE_DB_MAX_CONNS`, and `GATEWAY_DB_MAX_CONNS` size their connection pools.
 

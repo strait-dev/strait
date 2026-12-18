@@ -164,7 +164,7 @@ func (s *Server) handleCreateAPIKey(ctx context.Context, input *CreateAPIKeyInpu
 	s.apiKeyCache.Set(ctx, key)
 	s.emitAuditEvent(auditContextWithProject(ctx, key.ProjectID), domain.AuditActionAPIKeyCreated, fieldAPIKey, key.ID, map[string]any{
 		fieldName:                   key.Name,
-		"key_prefix":                key.KeyPrefix,
+		fieldKeyPrefix:              key.KeyPrefix,
 		fieldScopes:                 key.Scopes,
 		fieldExpiresAt:              key.ExpiresAt,
 		fieldEnvironmentID:          key.EnvironmentID,

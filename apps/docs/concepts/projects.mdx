@@ -145,6 +145,7 @@ A key or user reaches only the settings of the project it is acting in. An organ
 | `retention_events_days` | Days an inbound [event](/concepts/event-sources#event-dispatch) is kept, counted from when it arrived. 7 to 30, default 30. |
 | `retention_record_days` | How long Record entries are kept. |
 | `retention_record_forever` | Keeps Record entries with no end date. |
+| `hidden_fields` | Fields whose values a [debug bundle](/concepts/debug-bundles#what-is-hidden) shows only as a hash, each a path of object keys such as `customer.email`. At most 64, none by default. A `PUT` replaces the whole list. |
 | `preferences.description` | A free-text description of the project. |
 
 ---

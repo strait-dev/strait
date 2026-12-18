@@ -38,7 +38,7 @@ func (e *Executor) prefetchDispatchGuards(
 	job *domain.Job,
 	policy executionPolicy,
 ) dispatchPrefetch {
-	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	now := time.Now().UTC()
 	if state, ok := e.endpointGuardCache.Get(endpointKey, now); ok {
 		cached := dispatchPrefetch{
@@ -223,7 +223,7 @@ func (e *Executor) checkEndpointGuards(
 		return false
 	}
 	if !prefetch.circuitAllowed {
-		gate := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+		gate := dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 		e.holdAtGate(ctx, run, gate, "endpoint circuit breaker open", prefetch.circuitRetryAt)
 		return false
 	}
@@ -246,7 +246,7 @@ func (e *Executor) checkEndpointGuards(
 		"health_score", prefetch.healthScore.HealthScore,
 	)
 	probeAt := time.Now().Add(domain.EndpointProbeCooldown)
-	gate := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	gate := dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	e.holdAtGate(ctx, run, gate, "endpoint health score below threshold", &probeAt)
 	return false
 }

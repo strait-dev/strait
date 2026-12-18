@@ -16,6 +16,7 @@ import (
 var schemaIndexesNotByProject = map[string][]string{
 	"looked up by a secret before the caller has a project": {
 		"cli_device_codes_device_code_key", "cli_device_codes_user_code_key", "idx_api_keys_key_hash",
+		"idx_support_grants_key_hash",
 	},
 	"a queue, relay, timer or retention scan across projects": {
 		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_big_values_sweep_after", "idx_cli_device_codes_expires_at",
@@ -93,7 +94,7 @@ var schemaIndexesByProjectOnly = map[string][]string{
 	"a project-wide caller pages or ranges over the project's rows": {
 		"idx_approval_routes_project", "idx_approvals_pending", "idx_approvals_project", "idx_batch_operations_project", "idx_billing_cost_events_project_created",
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
-		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
+		"idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
 		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_webhook_deliveries_waiting", "idx_pipeline_dead_letters_project",
 	},
@@ -105,6 +106,9 @@ var schemaIndexesByProjectOnly = map[string][]string{
 	"an event and its key, which a project-wide sender reaches in every environment": {
 		"idx_events_key", "idx_events_received", "idx_events_source", "idx_run_waits_open_key", "idx_run_waits_project_key",
 		"idx_workflow_run_waits_open_key",
+	},
+	"support grants, which only a project-wide caller lists": {
+		"idx_support_grants_project_created",
 	},
 	"an environment table from before environment scoping, whose reads this order serves": {
 		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_run_waits_project",

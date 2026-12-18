@@ -329,9 +329,9 @@ type RunListFilter struct {
 }
 
 // conditions returns the WHERE terms of the filter over runs r. project is the placeholder of the
-// project the list is of. No pipeline run is listed, whatever the filter names.
+// project the list is of. No pipeline run and no hidden run is listed, whatever the filter names.
 func (f RunListFilter) conditions(args *sqlArgs, project string) (where []string) {
-	where = append(where, "r.kind <> 'pipeline'")
+	where = append(where, "r.kind <> 'pipeline'", visibleRun)
 	if term := f.stateTerm(args, project); term != "" {
 		where = append(where, term)
 	}
@@ -522,7 +522,7 @@ func (q *Queries) ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error) 
 	return q.queryRuns(ctx, "list expired runs", query)
 }
 
-// ListChildRunsScoped lists the children of a run as summaries, oldest first.
+// ListChildRunsScoped lists the children of a run as summaries, oldest first, without the hidden ones.
 func (q *Queries) ListChildRunsScoped(ctx context.Context, scope TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListChildRunsScoped")
 	defer span.End()
@@ -533,7 +533,7 @@ func (q *Queries) ListChildRunsScoped(ctx context.Context, scope TenantScope, pa
 	}
 	args := sqlArgs{parentRunID, projectID}
 	query := `SELECT ` + runSummaryColumns() + ` FROM runs r
-		WHERE r.parent_run_id = $1 AND r.project_id = $2 AND r.kind <> 'pipeline' AND ` + liveProject("$2") +
+		WHERE r.parent_run_id = $1 AND r.project_id = $2 AND r.kind <> 'pipeline' AND ` + liveProject("$2") + " AND " + visibleRun +
 		inEnvironment(&args, "r.environment_id", environmentID)
 	query += keysetAfter(&args, cursor, "r.created_at", "r.id", oldestFirst)
 	query += keysetOrder("r.created_at", "r.id", oldestFirst) + " LIMIT " + args.add(limit)
@@ -582,66 +582,8 @@ func (q *Queries) ListQueueDepthByJob(ctx context.Context) ([]QueueJobDepth, err
 	return results, rows.Err()
 }
 
-// runDetailRows bounds the events and outputs read with one run.
-const runDetailRows = 10000
-
-// GetDebugBundle returns a run with its timeline, checkpoints, outputs and resource samples.
-func (q *Queries) GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetDebugBundle")
-	defer span.End()
-
-	// Refuse to materialize a debug bundle for runs that the DLQ
-	// age-out / explicit mask flow has hidden. Masked rows carry rich
-	// PII (raw payloads, prompts, tool outputs) that operators have
-	// already chosen to take out of circulation; surfacing them via
-	// the debug endpoint would defeat that decision. UnmaskDLQRun is
-	// the supported path back to visibility.
-	var visibleUntil *time.Time
-	if err := q.db.QueryRow(ctx, `SELECT visible_until FROM runs WHERE id = $1 AND kind <> 'pipeline'`, runID).Scan(&visibleUntil); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrRunNotFound
-		}
-		return nil, fmt.Errorf("get debug bundle visibility: %w", err)
-	}
-	if visibleUntil != nil && !visibleUntil.After(time.Now()) {
-		return nil, ErrRunNotFound
-	}
-
-	run, err := q.GetRun(ctx, runID)
-	if err != nil {
-		return nil, err
-	}
-
-	events, err := q.ListEvents(ctx, runID, runDetailRows, nil)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle events: %w", err)
-	}
-
-	checkpoints, err := q.ListRunCheckpoints(ctx, runID, 1000, nil)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle checkpoints: %w", err)
-	}
-
-	outputs, err := q.ListRunOutputs(ctx, runID, runDetailRows, nil)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle outputs: %w", err)
-	}
-
-	resourceSnapshots, err := q.ListRunResourceSnapshots(ctx, runID, nil, nil, 1000)
-	if err != nil {
-		return nil, fmt.Errorf("get debug bundle resource snapshots: %w", err)
-	}
-
-	return &domain.DebugBundle{
-		Run:               run,
-		Events:            events,
-		Checkpoints:       checkpoints,
-		Outputs:           outputs,
-		ResourceSnapshots: resourceSnapshots,
-	}, nil
-}
-
-// ListRunLineageScoped lists the continuation chain the run belongs to as summaries, root first.
+// ListRunLineageScoped lists the continuation chain the run belongs to as summaries, root first, without the
+// hidden runs.
 // It lists only the runs of the chain that are in the scope.
 func (q *Queries) ListRunLineageScoped(ctx context.Context, scope TenantScope, runID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunLineageScoped")
@@ -673,7 +615,7 @@ func (q *Queries) ListRunLineageScoped(ctx context.Context, scope TenantScope, r
 	// Walk forward from root via recursive CTE. The chain is ordered by depth, and the id
 	// orders the runs that continued from the same one.
 	args := sqlArgs{rootID, projectID}
-	inScope := " AND " + liveProject("$2") + inEnvironment(&args, "r.environment_id", environmentID)
+	inScope := " AND " + visibleRun + " AND " + liveProject("$2") + inEnvironment(&args, "r.environment_id", environmentID)
 	pageStart := keysetAfterRank(&args, cursor, "(r.lineage_depth, r.id)", "r.created_at", oldestFirst, func(id string) string {
 		// run-kinds: job, workflow, agent, external. The cursor names a run of the list.
 		return "SELECT c.lineage_depth, c.id FROM runs c WHERE c.id = " + id

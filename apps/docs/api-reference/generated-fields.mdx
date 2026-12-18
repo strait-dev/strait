@@ -274,6 +274,7 @@ bun run generate:api-fields
 
 | Field | Type | Required | Description |
 |---|---|---|---|
+| `hidden_fields` | string[] | No | Fields whose values a debug bundle shows only as a hash, each a path of object keys such as customer.email. At most 64, none by default. Replaces the list |
 | `max_child_runs` | integer | No | 1 to 10000. Defaults to 1000 |
 | `max_key_lifetime_days` | integer | No |  |
 | `max_lineage_depth` | integer | No | 1 to 50. Defaults to 10 |

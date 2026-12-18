@@ -63,6 +63,18 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 	AuditActionAPIKeyListRead: {
 		Description: "API key list read.",
 	},
+	AuditActionSupportGrantCreated: {
+		Required:    []string{"name", "key_prefix", "expires_at", "values_allowed"},
+		Forbidden:   []string{"key", "rawKey"},
+		Description: "An admin let support staff read the debug bundles of the project until expires_at. values_allowed says whether they see payloads and outputs.",
+	},
+	AuditActionSupportGrantRevoked: {
+		Description: "A support grant was revoked.",
+	},
+	AuditActionSupportBundleRead: {
+		Required:    []string{"grant_id", "values_allowed"},
+		Description: "Support staff read the debug bundle of a run with a support grant.",
+	},
 	AuditActionAuthRunTokenRejected: {
 		Required:    []string{"reason", "run_id"},
 		Description: "SDK run-token authentication rejected before run-scoped API access.",

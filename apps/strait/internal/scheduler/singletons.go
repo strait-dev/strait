@@ -36,7 +36,6 @@ const (
 	apiKeyRotationLockID             int64 = 900_100_076
 	retentionDeploymentsLockID       int64 = 900_100_077
 	reaperAdvisoryLockID             int64 = 0x5374726169745265
-	statsAggregatorLockID            int64 = 0x5374726169745361
 	indexMaintainerAdvisoryLockID    int64 = 0x5374726169744978
 	promoterAdvisoryLockID           int64 = 0x5374706F6D6F7465
 	partitionEnsurerAdvisoryLockID   int64 = 0x5450727448454E00
@@ -62,7 +61,6 @@ const (
 	pipelineRepairName     = "pipeline_repair"
 	reaperHousekeepingName = "reaper_housekeeping"
 	apiKeyRotationName     = "api_key_rotation"
-	statsAggregatorName    = "stats_aggregator"
 )
 
 // LateResultsName is the job that applies the worker results whose engine died. cmd/strait
@@ -131,7 +129,6 @@ func Singletons() []Singleton {
 		{Name: "purge_project", LockID: retentionPurgeLockID, Bound: time.Hour},
 		{Name: "retention_deployments", LockID: retentionDeploymentsLockID, Bound: time.Hour},
 		{Name: "purge_connections", LockID: retentionConnectionsLockID, Bound: time.Hour},
-		{Name: statsAggregatorName, LockID: statsAggregatorLockID, Bound: time.Hour},
 		{Name: "index_maintainer", LockID: indexMaintainerAdvisoryLockID, Bound: 24 * time.Hour},
 		{Name: "partition_ensurer", LockID: partitionEnsurerAdvisoryLockID, Bound: defaultPartitionEnsureInterval},
 		// Off unless PARTITION_RECLAIM_ENABLED is set.

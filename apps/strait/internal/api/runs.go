@@ -401,7 +401,17 @@ func (s *Server) handleListDeadLetterRuns(ctx context.Context, input *ListDeadLe
 		return nil, err
 	}
 
-	runs, err := s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
+	masked, err := s.maskedFilterFor(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var runs []domain.JobRun
+	if masked == nil {
+		runs, err = s.deadLetterStore().ListDeadLetterRunsScoped(ctx, scope, limit+1, cursor)
+	} else {
+		runs, err = s.deadLetterStore().ListDeadLetterRunsFilteredScoped(ctx, scope, nil, masked, limit+1, cursor)
+	}
 	if err != nil {
 		return nil, internalError("failed to list dead letter runs", err)
 	}
@@ -695,32 +705,6 @@ func (s *Server) handleListChildRuns(ctx context.Context, input *ListChildRunsIn
 	}
 
 	return &ListChildRunsOutput{Body: runListPage(children, limit)}, nil
-}
-
-// GetDebugBundleInput is the typed input for getting a debug bundle.
-type GetDebugBundleInput struct {
-	RunID string `path:"runID"`
-}
-
-// GetDebugBundleOutput is the typed output for getting a debug bundle.
-type GetDebugBundleOutput struct {
-	Body *domain.DebugBundle
-}
-
-func (s *Server) handleGetDebugBundle(ctx context.Context, input *GetDebugBundleInput) (*GetDebugBundleOutput, error) {
-	if err := s.requireRunAccess(ctx, input.RunID); err != nil {
-		return nil, err
-	}
-
-	bundle, err := s.runStore().GetDebugBundle(ctx, input.RunID)
-	if err != nil {
-		if errors.Is(err, store.ErrRunNotFound) {
-			return nil, huma.Error404NotFound("run not found")
-		}
-		return nil, internalError("failed to get debug bundle", err)
-	}
-
-	return &GetDebugBundleOutput{Body: bundle}, nil
 }
 
 // SetDebugModeRequest is the request body for setting debug mode.

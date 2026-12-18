@@ -2133,14 +2133,29 @@ func TestHandleGetResolvedVariables_Success(t *testing.T) {
 		resp["variables"]["API_URL"])
 }
 
+// debugBundleKey finds the key that debugBundleRequest sends, in projectID.
+func debugBundleKey(projectID string) func(context.Context, string) (*domain.APIKey, error) {
+	return func(_ context.Context, keyHash string) (*domain.APIKey, error) {
+		return &domain.APIKey{ID: "key-1", ProjectID: projectID, KeyHash: keyHash, Scopes: []string{domain.ScopeRunsRead}}, nil
+	}
+}
+
+func debugBundleRequest(runID string) *http.Request {
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/runs/"+runID+"/debug-bundle", http.NoBody)
+	r.Header.Set("Authorization", "Bearer strait_"+strings.Repeat("a", 64))
+	return r
+}
+
 func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetAPIKeyByHashFunc: debugBundleKey("proj-1"),
+		GetRunFunc:          runInOneProject,
 		GetDebugBundleFunc: func(_ context.Context, runID string) (*domain.DebugBundle, error) {
 			require.Equal(t, "run-1", runID)
 
 			return &domain.DebugBundle{
-				Run:         &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted},
+				Run:         &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Status: domain.RunStateCompleted},
 				Events:      []domain.RunEvent{{ID: "evt-1", RunID: "run-1", Message: "started"}},
 				Checkpoints: []domain.RunCheckpoint{{ID: "cp-1", RunID: "run-1", Sequence: 1}},
 				Outputs:     []domain.RunOutput{},
@@ -2151,7 +2166,7 @@ func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/runs/run-1/debug-bundle", ""))
+	srv.ServeHTTP(w, debugBundleRequest("run-1"))
 	require.Equal(t, http.StatusOK,
 		w.Code)
 
@@ -2172,6 +2187,8 @@ func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 func TestHandleGetDebugBundle_RunNotFound_DBG030(t *testing.T) {
 	t.Parallel()
 	ms := &APIStoreMock{
+		GetAPIKeyByHashFunc: debugBundleKey("proj-1"),
+		GetRunFunc:          runInOneProject, // The run is deleted between the two reads.
 		GetDebugBundleFunc: func(_ context.Context, _ string) (*domain.DebugBundle, error) {
 			return nil, store.ErrRunNotFound
 		},
@@ -2180,7 +2197,7 @@ func TestHandleGetDebugBundle_RunNotFound_DBG030(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodGet, "/v1/runs/run-1/debug-bundle", ""))
+	srv.ServeHTTP(w, debugBundleRequest("run-1"))
 	require.Equal(t, http.StatusNotFound,
 		w.
 			Code)

@@ -92,11 +92,12 @@ var environmentUnread = map[string]string{
 	"approval_routes":        "approval routes are project-wide",
 	"enqueue_outbox":         "no route reads it",
 	"enqueue_outbox_history": "no route reads it",
-	"job_stats_hourly":       "analytics is project-wide",
 	"run_stats":              "analytics is project-wide",
+	"endpoint_health_scores": "endpoint gate",
 	"pipeline_dead_letters":  "pipeline dead letters are project-wide",
 	"webhook_subscriptions":  "subscriptions are project-wide",
 	"log_drains":             "log drains are project-wide",
+	"support_grants":         "only a caller bound to no environment makes, lists or revokes one",
 	"log_drain_cursors":      "log drains are project-wide",
 	"log_drain_feed":         "log drains are project-wide",
 

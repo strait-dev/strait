@@ -151,7 +151,7 @@ func TestCompleteRunWithWebhook_Batched(t *testing.T) {
 		assert.Equal(t, domain.RunStateRunning, move.From)
 		assert.Equal(t, domain.RunStateCompleted, move.To)
 		assert.Equal(t, int64(7), move.Claim)
-		assert.Equal(t, dispatch.EndpointKey(job.ProjectID, job.EndpointURL), move.ClosedCircuit)
+		assert.Equal(t, dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL), move.ClosedCircuit)
 		require.Len(t, move.Deliveries, 1, "the relay writes subscription deliveries")
 		assert.Equal(t, "run.completed", move.Deliveries[0].EventType)
 		assert.Equal(t, job.WebhookURL, move.Deliveries[0].Delivery.WebhookURL)

@@ -29,7 +29,7 @@ func BenchmarkEndpointStateKey(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		key := dispatch.EndpointKey(projectID, endpoint)
+		key := dispatch.EndpointKey(projectID, "", endpoint)
 		if key == "" {
 			b.Fatal("EndpointKey returned empty key")
 		}

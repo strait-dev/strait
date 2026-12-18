@@ -127,6 +127,8 @@ func emailMessageForEvent(to []string, from, deliveryID, eventType string, paylo
 			safeStr(data, "org_id"),
 		)
 		return msg
+	case domain.NotificationEventJobAnomaly:
+		return jobAnomalyEmail(msg, data)
 	case domain.NotificationEventBudgetThreshold:
 		msg.Subject = fmt.Sprintf("Budget threshold reached (%.0f%%)", safeFloat(data, "threshold_pct"))
 		msg.Text = fmt.Sprintf(
@@ -140,6 +142,25 @@ func emailMessageForEvent(to []string, from, deliveryID, eventType string, paylo
 	default:
 		return genericEmailMessage(msg, eventType, payload)
 	}
+}
+
+// jobAnomalyEmail fills msg with an alert about the runs of a job.
+func jobAnomalyEmail(msg EmailMessage, data map[string]any) EmailMessage {
+	figure, unit := "failure rate", ""
+	if safeStr(data, "metric") == "p95_duration_secs" {
+		figure, unit = "p95 duration", " seconds"
+	}
+	msg.Subject = "Job anomaly detected (" + figure + ")"
+	msg.Text = fmt.Sprintf(
+		"The %s of a job is over its usual range.\nProject: %s\nJob: %s\nLast hour: %.2f%s over %d runs\n7 day average: %.2f%s\nLimit: %.2f%s\n",
+		figure,
+		safeStr(data, "project_id"),
+		safeStr(data, "job_id"),
+		safeFloat(data, "value"), unit, int64(safeFloat(data, "runs")),
+		safeFloat(data, "average"), unit,
+		safeFloat(data, "limit"), unit,
+	)
+	return msg
 }
 
 func genericEmailMessage(msg EmailMessage, eventType string, payload json.RawMessage) EmailMessage {

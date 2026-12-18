@@ -63,15 +63,15 @@ func TestHandlersReachTheStoreByArea(t *testing.T) {
 	})
 }
 
-// APIStore and AnalyticsStore are compositions, and Postgres is proved to answer
-// each part of them when the package compiles.
-func TestStoreAreasAreCheckedAgainstPostgres(t *testing.T) {
+// APIStore and AnalyticsStore are compositions. Postgres is proved to answer each part of
+// the first when the package compiles, and ClickHouse each part of the second.
+func TestStoreAreasAreCheckedAgainstTheirBackend(t *testing.T) {
 	t.Parallel()
 
 	t.Run("REST-421 each area is embedded and asserted", func(t *testing.T) {
 		t.Parallel()
 		_, files := apiSources(t)
-		asserted := map[string]bool{}
+		asserted := map[string]string{}
 		compositions := map[string]*ast.InterfaceType{}
 		for _, file := range files {
 			ast.Inspect(file, func(node ast.Node) bool {
@@ -81,8 +81,8 @@ func TestStoreAreasAreCheckedAgainstPostgres(t *testing.T) {
 						compositions[spec.Name.Name] = iface
 					}
 				case *ast.ValueSpec:
-					if name, ok := spec.Type.(*ast.Ident); ok && len(spec.Names) == 1 && spec.Names[0].Name == "_" && isNilQueries(spec.Values) {
-						asserted[name.Name] = true
+					if name, ok := spec.Type.(*ast.Ident); ok && len(spec.Names) == 1 && spec.Names[0].Name == "_" {
+						asserted[name.Name] = nilBackend(spec.Values)
 					}
 				}
 				return true
@@ -90,36 +90,45 @@ func TestStoreAreasAreCheckedAgainstPostgres(t *testing.T) {
 		}
 
 		require.Len(t, compositions, 2)
+		backends := map[string]string{"APIStore": "store.Queries", "AnalyticsStore": "clickhouse.AnalyticsStore"}
 		for composition, iface := range compositions {
+			backend := backends[composition]
 			require.NotEmpty(t, iface.Methods.List)
 			for _, member := range iface.Methods.List {
 				embedded, ok := member.Type.(*ast.Ident)
 				if !assert.True(t, ok && len(member.Names) == 0, "%s declares a method of its own: add it to an area", composition) {
 					continue
 				}
-				assert.True(t, asserted[embedded.Name], "%s embeds %s, which has no `var _ %s = (*store.Queries)(nil)`", composition, embedded.Name, embedded.Name)
+				assert.Equal(t, backend, asserted[embedded.Name], "%s embeds %s, which has no `var _ %s = (*%s)(nil)`", composition, embedded.Name, embedded.Name, backend)
 			}
 		}
 	})
 }
 
-// isNilQueries reports whether values is (*store.Queries)(nil).
-func isNilQueries(values []ast.Expr) bool {
+// nilBackend returns the package and type of a (*pkg.Type)(nil), or an empty string.
+func nilBackend(values []ast.Expr) string {
 	if len(values) != 1 {
-		return false
+		return ""
 	}
 	call, ok := values[0].(*ast.CallExpr)
 	if !ok {
-		return false
+		return ""
 	}
 	paren, ok := call.Fun.(*ast.ParenExpr)
 	if !ok {
-		return false
+		return ""
 	}
 	star, ok := paren.X.(*ast.StarExpr)
 	if !ok {
-		return false
+		return ""
 	}
 	sel, ok := star.X.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "Queries"
+	if !ok {
+		return ""
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	return pkg.Name + "." + sel.Sel.Name
 }

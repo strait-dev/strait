@@ -144,7 +144,7 @@ itself; check there first.
 | `domain/` | Types, run and pipeline FSMs, execution modes |
 | `bigvalue/` | Payloads and results too large for a row: upload, reference, read, release with the owner, and the sweep |
 | `deadletter/` | When work is dead-lettered and how many dead letters are kept |
-| `clickhouse/` | Optional analytics export, schema, exporter |
+| `clickhouse/` | Optional analytics: the schema, the exporter, and the reads behind `/v1/analytics`, which have no Postgres form |
 | `webhook/` | Signed outbound webhook delivery, retry, circuit breaker, and the checks of inbound signatures |
 | `events/` | Transactional event outbox and its relay |
 | `fanout/` | One delivery row per receiver, for the events the scheduler and the pipeline engine announce themselves |
@@ -158,9 +158,9 @@ itself; check there first.
 | `health/` | Health checks and scoring |
 | `cache/` | Multi-layer caching primitives |
 | `dbscan/` | Row scanning helpers shared by the store and the queue claim statement |
-| `insights/` | Cost-spike anomaly detection and per-organization anomaly thresholds |
+| `insights/` | Anomaly detection: cost spikes with per-organization thresholds, and jobs whose duration or failure rate rises |
 | `bundle/` | The portable YAML form of a project's configuration and its diff; `api` checks and applies it |
-| `debug/` | The statsviz and pprof routes of a running server, behind the internal secret |
+| `debug/` | The redaction of debug bundles, and the statsviz and pprof routes of a running server, behind the internal secret |
 | `migrationlint/` | Safety linter for SQL migrations |
 | `depguardcheck/` | The import rules between packages and their allow-list |
 | `skiplocklint/` | The lint that keeps queues off row locks that skip locked rows |

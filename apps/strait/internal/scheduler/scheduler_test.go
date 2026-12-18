@@ -282,15 +282,6 @@ func (m *mockSchedulerStore) ListFlushableBatches(context.Context, store.HeldBat
 	return nil, nil
 }
 
-// StatsAggregatorStore methods (no-op for tests).
-func (m *mockSchedulerStore) AggregateHourlyStats(_ context.Context, _ time.Time) error {
-	return nil
-}
-
-func (m *mockSchedulerStore) AggregateCostStatsHourly(_ context.Context, _ time.Time) error {
-	return nil
-}
-
 // CostEstimateRefresherStore methods (no-op for tests).
 func (m *mockSchedulerStore) ListActiveJobIDs(_ context.Context) ([]string, error) {
 	return nil, nil
@@ -415,7 +406,6 @@ func TestScheduler_Components_RegistersRequiredLoops(t *testing.T) {
 		"index_maintainer",
 		"debounce_poller",
 		"batch_flusher",
-		"stats_aggregator",
 	}
 	for _, name := range required {
 		require.True(t, names[name])

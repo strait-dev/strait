@@ -118,11 +118,12 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    that take one project at a time, and an eleventh that trims the Record when `internal/record` gives
    one: finished runs past each project's retention, capped by the
    deployment's limit, and inbound events (both waiting for the analytics export when it lags), webhook and
-   notification deliveries that ended, 30 days after they were made, idempotency keys, ready-event rows, engine tables, project
+   notification deliveries that ended, 30 days after they were made, idempotency keys, ready-event rows, engine tables,
+   idle endpoint health scores, project
    purges, deployments that no environment uses and no rollback goes to, revoked connections, stale buffers and the
    project delete alert.
-7. **Upkeep and alerts.** `SLOEvaluator` and `AnomalyMonitor` raise alerts, `StatsAggregator` writes the
-   hourly totals, the index maintainer keeps the indexes healthy, `PartitionEnsurer` creates the next monthly
+7. **Upkeep and alerts.** `SLOEvaluator` writes a low budget as an event with its evaluation, and `AnomalyMonitor`
+   tells of cost spikes and writes an event for a job out of its range; the index maintainer keeps the indexes healthy, `PartitionEnsurer` creates the next monthly
    partitions of the enqueue outbox history and, with `WithWorkflowJournal`, the day partitions of the workflow
    journal a week ahead, dropping empty days older than 45 days, and `PartitionReclaimer` drops old ones when
    `PARTITION_RECLAIM_ENABLED` is set, `PlanDriftMonitor` watches the plans of the hot queries, and

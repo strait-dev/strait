@@ -185,6 +185,10 @@ When the job has secrets and the version calls another endpoint than the job doe
 
 A `dead_letter` run replayed with `/dlq-replay` leaves the dead letter queue. A second dead-letter replay of it answers `409`.
 
+### Hidden dead letters
+
+The caps and the age limit of the dead letter queue hide the oldest dead letters. A hidden run answers `404` on every route, as if it did not exist, and no run list, export or event wait shows it. The dead letter lists, `GET /v1/runs/dlq` and `GET /v1/admin/dlq`, still show it to a caller with `dlq:replay`. To read or replay it, the same caller first brings it back with `POST /v1/admin/dlq/{run_id}/unmask`. A caller with `dlq:purge` can delete it as it is.
+
 Use replay after you have fixed the endpoint, restored a dependency, or corrected bad configuration.
 
 ## Metadata and Tags

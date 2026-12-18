@@ -416,14 +416,14 @@ var readRoutes = []struct{ name, path string }{
 	{"runs_list", "/v1/runs?limit=50"},
 	{"run_detail", ""},
 	{"stats", "/v1/stats"},
-	{"dashboard", "/v1/analytics/performance"},
 }
 
-// apiReadsArea is area 10: run list, run detail, stats and the performance
-// dashboard read at a rising rate over a project that already has runs.
+// apiReadsArea is area 10: run list, run detail and stats read at a rising rate
+// over a project that already has runs. The analytics reads need ClickHouse, which
+// the box does not run.
 func apiReadsArea() area {
 	return area{
-		Name: "10-api-reads", Title: "API reads under load: run list, run detail, dashboard", Unit: "reads/s", Kind: kindRate,
+		Name: "10-api-reads", Title: "API reads under load: run list, run detail, stats", Unit: "reads/s", Kind: kindRate,
 		Steps: []float64{100, 200, 400, 800, 1600, 3200}, Warmup: true,
 		Setup: func(ctx context.Context, c *cell) (stepFunc, error) {
 			project, err := c.e.newProject(ctx)
@@ -520,7 +520,7 @@ func routeName(url string) string {
 	case strings.HasSuffix(url, "/v1/stats"):
 		return "stats"
 	default:
-		return "dashboard"
+		return "other"
 	}
 }
 

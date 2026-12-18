@@ -104,7 +104,7 @@ func (q *Queries) GetEventTriggerByEventKey(ctx context.Context, eventKey string
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM run_waits
-		WHERE event_key = $1 ` + openWaitFirst + ` LIMIT 1`
+		WHERE event_key = $1 AND ` + visibleWait + ` ` + openWaitFirst + ` LIMIT 1`
 
 	trigger, err := scanEventTrigger(q.db.QueryRow(ctx, query, eventKey))
 	if err != nil {
@@ -152,7 +152,7 @@ func (q *Queries) listWaitsOfKey(ctx context.Context, eventKey, projectID, envir
 		SELECT `+eventTriggerReturning+`
 		FROM run_waits
 		WHERE event_key = $1 AND project_id = $2 AND ($3::text = '' OR environment_id = NULLIF($3::text, '')::uuid)
-		  AND ($5::text = '' OR id = $5)
+		  AND ($5::text = '' OR id = $5) AND `+visibleWait+`
 		`+openWaitFirst+` LIMIT $4`, eventKey, projectID, environmentID, limit, triggerID)
 	if err != nil {
 		return nil, fmt.Errorf("list waits of event key: %w", err)
@@ -362,7 +362,7 @@ func (q *Queries) ListEventTriggersByProjectScoped(ctx context.Context, scope Te
 		       timeout_secs, requested_at, received_at, expires_at, error,
 		       notify_url, notify_status, trigger_type, sent_by, filter_expr
 		FROM run_waits
-		WHERE project_id = $1 AND ` + liveProject("$1")
+		WHERE project_id = $1 AND ` + visibleWait + ` AND ` + liveProject("$1")
 
 	args := sqlArgs{projectID}
 
