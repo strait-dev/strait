@@ -85,6 +85,8 @@ func runServe(ctx context.Context, modeOverride string) error {
 			MaxBreadcrumbs:          cfg.SentryMaxBreadcrumbs,
 			MaxSpans:                cfg.SentryMaxSpans,
 			MaxErrorDepth:           cfg.SentryMaxErrorDepth,
+			Mode:                    cfg.Mode,
+			Region:                  cfg.DefaultRegion,
 			StrictTraceContinuation: cfg.SentryStrictTraceContinuation,
 		})
 		if err != nil {
