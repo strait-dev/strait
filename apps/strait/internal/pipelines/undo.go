@@ -56,11 +56,15 @@ type UndoPlanStep struct {
 	CompensationJobID string          `json:"compensation_job_id"`
 	TimeoutSecs       int             `json:"timeout_secs,omitempty"`
 	OriginalOutput    json.RawMessage `json:"original_output,omitempty"`
-	Status            string          `json:"status,omitempty"`
-	JobRunID          string          `json:"job_run_id,omitempty"`
-	Error             string          `json:"error,omitempty"`
-	StartedAt         *time.Time      `json:"started_at,omitempty"`
-	FinishedAt        *time.Time      `json:"finished_at,omitempty"`
+	// OriginalOutputRef is set in place of OriginalOutput when the output is in object storage.
+	OriginalOutputRef *domain.ValueRef `json:"original_output_ref,omitempty"`
+	Status            string           `json:"status,omitempty"`
+	JobRunID          string           `json:"job_run_id,omitempty"`
+	Error             string           `json:"error,omitempty"`
+	StartedAt         *time.Time       `json:"started_at,omitempty"`
+	FinishedAt        *time.Time       `json:"finished_at,omitempty"`
+	// from is who the undo step takes OriginalOutputRef from.
+	from storepkg.ValueOwner
 }
 
 // CheckUndoRequest returns an error wrapping domain.ErrUndoRefused when a run in this state cannot be
@@ -105,13 +109,14 @@ func NewUndoPlan(run *domain.PipelineRun, steps []domain.PipelineStep, work []st
 		if step.CompensationJobID == "" || !ok {
 			continue
 		}
-		output, undo := leftBehind(left)
+		output, undo := leftBehind(run.ProjectID, left)
 		if !undo {
 			continue
 		}
 		plan.Steps = append(plan.Steps, UndoPlanStep{
 			StepRef: step.StepRef, StepRunID: left.StepRunID, CompensationJobID: step.CompensationJobID,
-			TimeoutSecs: step.CompensationTimeoutSecs, OriginalOutput: output,
+			TimeoutSecs: step.CompensationTimeoutSecs, OriginalOutput: output.inline,
+			OriginalOutputRef: output.ref, from: output.from,
 		})
 	}
 	return plan
@@ -133,7 +138,8 @@ func SavedUndoPlan(run *domain.PipelineRun, steps []domain.PipelineStep, saved [
 		plan.Steps[i] = UndoPlanStep{
 			StepRef: one.StepRef, StepRunID: one.StepRunID, CompensationJobID: one.CompensationJobID,
 			TimeoutSecs: timeouts[one.StepRef], OriginalOutput: input.OriginalStepOutput,
-			Status: one.Status, JobRunID: one.JobRunID, Error: one.Error,
+			OriginalOutputRef: one.OriginalOutputRef,
+			Status:            one.Status, JobRunID: one.JobRunID, Error: one.Error,
 			StartedAt: one.StartedAt, FinishedAt: one.FinishedAt,
 		}
 	}
@@ -144,34 +150,44 @@ func SavedUndoPlan(run *domain.PipelineRun, steps []domain.PipelineStep, saved [
 type lateAnswer struct {
 	Status domain.RunStateName `json:"status"`
 	Result json.RawMessage     `json:"result"`
+	// ResultRef is set in place of Result for a large one, which the run keeps.
+	ResultRef *domain.ValueRef `json:"result_ref"`
+}
+
+// leftOutput is the output a step left, inline or as a reference of from.
+type leftOutput struct {
+	inline json.RawMessage
+	ref    *domain.ValueRef
+	from   storepkg.ValueOwner
 }
 
 // leftBehind reports whether a step may have done its work, and the output it gave if it is known. A
 // job that answered with a failure said itself that its work is not done.
-func leftBehind(w *storepkg.UndoStepWork) (json.RawMessage, bool) {
+func leftBehind(projectID string, w *storepkg.UndoStepWork) (leftOutput, bool) {
+	ofRun := storepkg.RunValueOwner(projectID, w.JobRunID)
 	if w.Status == domain.StepCompleted {
-		return w.Output, true
+		return leftOutput{w.Output, w.OutputRef, storepkg.StepValueOwner(projectID, w.StepRunID)}, true
 	}
 	if w.State == domain.RunStateCompleted {
-		return w.Result, true
+		return leftOutput{w.Result, w.ResultRef, ofRun}, true
 	}
 	if !w.Started {
-		return nil, false
+		return leftOutput{}, false
 	}
 	if len(w.Late) > 0 {
 		var late lateAnswer
 		if err := json.Unmarshal(w.Late, &late); err == nil {
-			return late.Result, late.Status == domain.RunStateCompleted
+			return leftOutput{late.Result, late.ResultRef, ofRun}, late.Status == domain.RunStateCompleted
 		}
 	}
 	if w.State == domain.RunStateFailed || w.State == domain.RunStateDeadLetter {
 		switch w.FailureReason {
 		case domain.FailureReasonJobError, domain.FailureReasonNonRetryable, domain.FailureReasonCodeChanged:
-			return nil, false
+			return leftOutput{}, false
 		default:
 		}
 	}
-	return nil, true
+	return leftOutput{}, true
 }
 
 // undoOrder is the order an undo runs backwards: the definition's own order when it lists every
@@ -184,7 +200,8 @@ func undoOrder(steps []domain.PipelineStep) []int {
 	return g.topoOrder()
 }
 
-// undoJobInput is the payload of an undo job.
+// undoJobInput is the payload of an undo job. The saved input of a step with a large output leaves the
+// output out: the step keeps the reference, and the job gets the output itself.
 type undoJobInput struct {
 	PipelineRunID      string          `json:"pipeline_run_id"`
 	StepRunID          string          `json:"step_run_id"`
@@ -490,6 +507,7 @@ func (s *StepCallback) planUndo(ctx context.Context, scope storepkg.ProjectScope
 		return nil, nil
 	}
 	steps := make([]domain.CompensationRun, len(plan.Steps))
+	from := make(map[string]storepkg.ValueOwner)
 	for i := range plan.Steps {
 		step := &plan.Steps[i]
 		input, err := json.Marshal(undoJobInput{
@@ -503,10 +521,14 @@ func (s *StepCallback) planUndo(ctx context.Context, scope storepkg.ProjectScope
 			// The ids grow in plan order, which is the order the steps are listed in.
 			ID: uuid.Must(uuid.NewV7()).String(), PipelineRunID: wc.run.ID, StepRunID: step.StepRunID,
 			StepRef: step.StepRef, CompensationJobID: step.CompensationJobID,
-			Status: domain.CompensationPending, Input: input,
+			Status: domain.CompensationPending, Input: input, OriginalOutputRef: step.OriginalOutputRef,
+		}
+		if step.OriginalOutputRef != nil {
+			from[steps[i].ID] = step.from
+			s.values.readThrough(steps[i].ID, step.from)
 		}
 	}
-	if err := s.store.CreateUndoSteps(ctx, scope, steps); err != nil {
+	if err := s.store.CreateUndoSteps(ctx, scope, steps, from); err != nil {
 		return nil, err
 	}
 	crashpoint.Hit(crashpoint.PipelineUndoPlanned)
@@ -542,8 +564,15 @@ func (s *StepCallback) startUndoSteps(ctx context.Context, scope storepkg.Projec
 			wait = 0
 			break
 		}
-		job := undoJobRun(ctx, wc, step)
-		err := s.enqueueUndoJob(ctx, job)
+		job, err := s.undoJobRun(ctx, wc, step)
+		if errors.Is(err, errValuesWanted) {
+			// The other steps of this firing ask for their values too.
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("start undo of step %s: %w", step.StepRef, err)
+		}
+		err = s.enqueueUndoJob(ctx, job)
 		if overProjectLimit(err) {
 			// A limit of the project delays an undo and never ends it.
 			_, delay := retryAfter(0, err)
@@ -564,6 +593,9 @@ func (s *StepCallback) startUndoSteps(ctx context.Context, scope storepkg.Projec
 		}
 		ids, jobRunIDs = append(ids, step.ID), append(jobRunIDs, job.ID)
 		step.Status, step.JobRunID = domain.CompensationRunning, job.ID
+	}
+	if err := s.values.wanted(); err != nil {
+		return 0, err
 	}
 	if len(ids) == 0 {
 		return wait, nil
@@ -592,15 +624,33 @@ func (s *StepCallback) enqueueUndoJob(ctx context.Context, run *domain.JobRun) e
 }
 
 // undoJobRun is the one job run that undoes a step. It names no step run, so the deadline of the
-// pipeline run does not reach it.
-func undoJobRun(ctx context.Context, wc *wfCtx, step *domain.CompensationRun) *domain.JobRun {
+// pipeline run does not reach it. It returns errValuesWanted when a large value has to be moved first.
+func (s *StepCallback) undoJobRun(ctx context.Context, wc *wfCtx, step *domain.CompensationRun) (*domain.JobRun, error) {
+	payload := step.Input
+	if step.OriginalOutputRef != nil {
+		output, ok, err := s.values.output(wc.run.ProjectID, step.ID, nil, step.OriginalOutputRef)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, errValuesWanted
+		}
+		var input undoJobInput
+		if err := json.Unmarshal(step.Input, &input); err != nil {
+			return nil, fmt.Errorf("decode input: %w", err)
+		}
+		input.OriginalStepOutput = output
+		if payload, err = json.Marshal(input); err != nil {
+			return nil, fmt.Errorf("encode input: %w", err)
+		}
+	}
 	// The job is not read here: the insert pins its version, queue and mode.
 	job := &domain.Job{ID: step.CompensationJobID, ProjectID: wc.run.ProjectID}
 	// The undo stays in the trace of the pipeline run, not in that of the timer that starts it.
 	trace := storepkg.ContextInTrace(ctx, wc.run.TraceContext["traceparent"], wc.run.TraceContext["tracestate"])
-	return runs.NewRun(job, runs.Spec{Run: domain.JobRun{
+	run := runs.NewRun(job, runs.Spec{Run: domain.JobRun{
 		Tags:                wc.run.Tags,
-		Payload:             step.Input,
+		Payload:             payload,
 		TriggeredBy:         domain.TriggerPipeline,
 		TimeoutSecsOverride: wc.stepByRef[step.StepRef].CompensationTimeoutSecs,
 		CreatedBy:           undoActor,
@@ -610,6 +660,10 @@ func undoJobRun(ctx context.Context, wc *wfCtx, step *domain.CompensationRun) *d
 			domain.RunMetadataCompensationStepRef:       step.StepRef,
 		}),
 	}})
+	if !s.values.savePayload(run) {
+		return nil, errValuesWanted
+	}
+	return run, nil
 }
 
 // endUndo records the end of the undo and lets go what waited for it: the retries of the run, and the

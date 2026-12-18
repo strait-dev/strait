@@ -360,7 +360,7 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `schedules_crash_test.go`: the schedule leader killed inside a fire transaction with a second
   worker standing by (TRIG-034).
 - `pipelines_crash_test.go`: a kill inside a step transition and inside a timer batch (PIPE-194,
-  PIPE-196).
+  PIPE-196), and between the upload of a large step value and the save of the step (PIPE-051).
 - `undo_crash_test.go`: the undo of a pipeline run killed at each of its points and in the middle of an
   undo step (PIPE-164), and a step retry whose engine is killed while it waits (PIPE-101).
 - `runs_trigger_test.go`, `runs_shared_txn_test.go`, `runs_zombie_test.go`: a run and its ready

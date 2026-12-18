@@ -245,10 +245,6 @@ const maxValueRefBytes = 1024
 
 var errInvalidValueRef = errors.New("a value reference has a key, a size and a lowercase hex SHA-256")
 
-// ErrStepResultRef refuses a reference as the result of a job run that is a step of a pipeline: the
-// steps after it read the result itself.
-var ErrStepResultRef = errors.New("a run that is a step of a pipeline cannot end with a reference, return the result itself")
-
 // ParseValueRef reads a reference customer code sent and checks its shape. It does not say that the
 // value exists or whose it is.
 func ParseValueRef(document []byte) (ValueRef, error) {

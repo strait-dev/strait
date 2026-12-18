@@ -3,6 +3,7 @@
 package crash
 
 import (
+	"bytes"
 	"crypto/md5" //nolint:gosec // the ETag of S3 is the MD5 of the object; nothing is secured with it
 	"encoding/hex"
 	"io"
@@ -47,6 +48,13 @@ func (o *ObjectStore) Puts() int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.puts
+}
+
+// Object returns the bytes under key, or nil when there is no such object.
+func (o *ObjectStore) Object(key string) []byte {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return bytes.Clone(o.objects[key])
 }
 
 func (o *ObjectStore) serve(w http.ResponseWriter, r *http.Request) {

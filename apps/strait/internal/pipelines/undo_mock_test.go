@@ -37,7 +37,7 @@ func (m *mockCallbackStore) ListUndoStepWork(context.Context, store.ProjectScope
 	return nil, nil
 }
 
-func (m *mockCallbackStore) CreateUndoSteps(context.Context, store.ProjectScope, []domain.CompensationRun) error {
+func (m *mockCallbackStore) CreateUndoSteps(context.Context, store.ProjectScope, []domain.CompensationRun, map[string]store.ValueOwner) error {
 	return nil
 }
 

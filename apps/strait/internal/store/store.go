@@ -322,7 +322,7 @@ type PipelineStepRunStore interface {
 	ListRunningStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int) ([]domain.PipelineStepRun, error)
 	ListStepRunStatusesByPipelineRun(ctx context.Context, pipelineRunID string) (map[string]domain.StepRunStatus, error)
 	UpdateStepRunStatus(ctx context.Context, id string, status domain.StepRunStatus, fields map[string]any) error
-	GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error)
+	GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]StepOutput, error)
 	IncrementStepRunAttempt(ctx context.Context, id string, newAttempt int) error
 	CreatePipelineStepDecision(ctx context.Context, d *domain.PipelineStepDecision) error
 	ListPipelineStepDecisions(ctx context.Context, pipelineRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error)

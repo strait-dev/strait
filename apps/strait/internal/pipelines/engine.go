@@ -44,7 +44,9 @@ type PipelineEngine struct {
 	// callback is the step callback built on this engine, which progression copies.
 	callback  *StepCallback
 	approvals stepApprovals
-	unbound   *PipelineEngine
+	// keeper holds the large values, nil without object storage.
+	keeper  *valueKeeper
+	unbound *PipelineEngine
 }
 
 // EngineStore is what starting a pipeline run and its steps needs. Every method
@@ -652,7 +654,7 @@ func (e *PipelineEngine) startFirstSteps(
 	ready := readySteps{
 		candidates:    slices.Clone(stepRuns),
 		statuses:      make(map[string]domain.StepRunStatus, len(stepRuns)),
-		outputs:       make(map[string]json.RawMessage),
+		outputs:       make(map[string]store.StepOutput),
 		holdAsWaiting: true,
 	}
 	sortStepRuns(ready.candidates)
@@ -660,7 +662,10 @@ func (e *PipelineEngine) startFirstSteps(
 		sr := &stepRuns[i]
 		ready.statuses[sr.StepRef] = sr.Status
 		if sr.Status == domain.StepCompleted {
-			ready.outputs[sr.StepRef] = sr.Output
+			ready.outputs[sr.StepRef] = store.StepOutput{StepRunID: sr.ID, Inline: sr.Output, Ref: sr.OutputRef}
+			if sr.OutputRef != nil && sr.OutputFrom != "" {
+				e.values.readThrough(sr.ID, store.StepValueOwner(wfRun.ProjectID, sr.OutputFrom))
+			}
 		}
 	}
 	d := newDefinition(steps)

@@ -90,7 +90,8 @@ func (s *StepCallback) WithHandoffGroups() *StepCallback {
 // finishRun records the end of the step that run executed and advances its
 // pipeline run.
 func (s *StepCallback) finishRun(ctx context.Context, run *domain.JobRun) error {
-	if s.handoffs != nil && s.effects == nil && !heldTransaction(ctx) {
+	// A large result may need object storage, which a group does not wait for.
+	if s.handoffs != nil && run.ResultRef == nil && s.effects == nil && !heldTransaction(ctx) {
 		return s.handoffs.submit(ctx, s, run)
 	}
 	return s.finishRunAlone(ctx, run)
@@ -281,7 +282,9 @@ func (g *handoffGroups) lead(ctx context.Context, s *StepCallback, req *handoffR
 // recordHandoffs records the step ends of job runs of one project in one transaction.
 func (s *StepCallback) recordHandoffs(ctx context.Context, runs []*domain.JobRun) error {
 	s.prepareLeases(ctx, runs...)
-	return s.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
+	group := *s
+	group.together = true
+	return group.inTransition(ctx, func(ctx context.Context, s *StepCallback) error {
 		return s.finishJobSteps(ctx, runs)
 	})
 }
@@ -334,7 +337,11 @@ func (s *StepCallback) finishJobSteps(ctx context.Context, runs []*domain.JobRun
 			s.wakeUndoOfStep(ctx, wc.run)
 			continue
 		}
-		finished = append(finished, s.jobStepEnd(wc, run, &steps[i]))
+		end, err := s.jobStepEnd(wc, run, &steps[i])
+		if err != nil {
+			return err
+		}
+		finished = append(finished, end)
 	}
 	return s.finishSteps(ctx, finished)
 }

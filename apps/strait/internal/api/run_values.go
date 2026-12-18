@@ -287,9 +287,6 @@ func (s *Server) takeRunResult(ctx context.Context, run *domain.JobRun, ref *dom
 	if ref == nil {
 		return nil
 	}
-	if run.PipelineStepRunID != "" {
-		return huma.Error422UnprocessableEntity(domain.ErrStepResultRef.Error())
-	}
 	owner := store.RunValueOwner(run.ProjectID, run.ID)
 	job, err := s.tenantJob(ctx, run.JobID)
 	if err == nil && job != nil && len(job.ResultSchema) > 0 {
@@ -312,11 +309,10 @@ func (s *Server) takeRunResult(ctx context.Context, run *domain.JobRun, ref *dom
 }
 
 // storeRunResult moves a result that is too large for the row of its run to object storage and returns
-// the reference that takes its place, or nil while the row has to hold it: the result is small, or the
-// run is a step of a pipeline, which reads results from the row. A result that cannot be stored stays in
-// the row too, for a run never fails because of where its result is kept.
+// the reference that takes its place, or nil while the row has to hold it, because it is small or cannot
+// be stored: a run never fails because of where its result is kept.
 func (s *Server) storeRunResult(ctx context.Context, run *domain.JobRun, result json.RawMessage) *domain.ValueRef {
-	if len(result) <= domain.InlineValueLimit || !s.values.Configured() || run.PipelineStepRunID != "" || run.Status.IsTerminal() {
+	if len(result) <= domain.InlineValueLimit || !s.values.Configured() || run.Status.IsTerminal() {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, storeResultTimeout)

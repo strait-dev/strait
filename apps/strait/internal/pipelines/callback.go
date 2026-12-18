@@ -30,6 +30,8 @@ type StepCallback struct {
 	unbound       *StepCallback
 	jobDependents *jobDependents
 	handoffs      *handoffGroups
+	// together is set on the copy that records many step ends in one transaction.
+	together bool
 }
 
 // WaitFilter reports whether a payload satisfies the filter expression of an
@@ -84,7 +86,7 @@ type CallbackStore interface {
 	CancelJobRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 	SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (storepkg.SkippedSteps, error)
 	CancelStepWaitsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID, stepRunID, reason string) error
-	GetStepOutputsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error)
+	GetStepOutputsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]storepkg.StepOutput, error)
 	ListStepsByPipelineVersionScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
 	GetPipelineScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.Pipeline, error)
 	GetStepRunByPipelineRunAndRefScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error)
@@ -107,7 +109,7 @@ type undoStore interface {
 	EndPipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, state domain.UndoState) error
 	CancelIdleJobRunsByPipelineRun(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 	ListUndoStepWork(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]storepkg.UndoStepWork, error)
-	CreateUndoSteps(ctx context.Context, scope storepkg.ProjectScope, steps []domain.CompensationRun) error
+	CreateUndoSteps(ctx context.Context, scope storepkg.ProjectScope, steps []domain.CompensationRun, from map[string]storepkg.ValueOwner) error
 	SettleUndoSteps(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) error
 	StartUndoSteps(ctx context.Context, scope storepkg.ProjectScope, ids, jobRunIDs []string) error
 	FailUndoStep(ctx context.Context, scope storepkg.ProjectScope, id, reason string) error
@@ -195,9 +197,7 @@ func (s *StepCallback) OnJobRunTerminal(ctx context.Context, run *domain.JobRun)
 // recorded, goes through OnJobRunTerminal on its own. A failure of one run is joined into the
 // result and does not stop the rest: the repair sweep finds a step that stayed behind.
 func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.JobRun) error {
-	inSteps, alone := lo.FilterReject(runs, func(run *domain.JobRun, _ int) bool {
-		return run != nil && run.PipelineStepRunID != "" && run.Status.IsFinal() && !isCompensationJobRun(run)
-	})
+	inSteps, alone := lo.FilterReject(runs, func(run *domain.JobRun, _ int) bool { return endsInGroup(run) })
 	// A caller's transaction cannot outlive a group that fails in it.
 	if s.effects != nil || heldTransaction(ctx) {
 		inSteps, alone = nil, runs
@@ -218,6 +218,12 @@ func (s *StepCallback) OnJobRunsTerminal(ctx context.Context, runs []*domain.Job
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// endsInGroup reports whether the step end of run may be recorded with others. A large result may need object
+// storage, which a group does not wait for.
+func endsInGroup(run *domain.JobRun) bool {
+	return run != nil && run.ResultRef == nil && run.PipelineStepRunID != "" && run.Status.IsFinal() && !isCompensationJobRun(run)
 }
 
 // OnEventReceived handles progression when an external event is received for a pipeline step.
@@ -335,44 +341,77 @@ func (s *StepCallback) finishJobStep(ctx context.Context, run *domain.JobRun) er
 	if err != nil {
 		return fmt.Errorf("load pipeline context: %w", err)
 	}
-	return s.finishSteps(ctx, []finishedStep{s.jobStepEnd(wc, run, stepRun)})
+	end, err := s.jobStepEnd(wc, run, stepRun)
+	if err != nil {
+		return err
+	}
+	return s.finishSteps(ctx, []finishedStep{end})
 }
 
 // jobStepEnd is the end of the step stepRun, executed by the job run run. It
 // applies the output transform of the step and moves stepRun to its final state
 // in memory.
-//
-//nolint:nestif // Decides how a job run finalizes its step; the finalize path stays whole.
-func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain.PipelineStepRun) finishedStep {
+func (s *StepCallback) jobStepEnd(wc *wfCtx, run *domain.JobRun, stepRun *domain.PipelineStepRun) (finishedStep, error) {
 	stepStatus, fields := mapRunStatusToStepStatus(run)
-
-	// Apply output transformation for completed steps before persisting.
-	if stepStatus == domain.StepCompleted {
-		if rawOut, ok := fields["output"].(json.RawMessage); ok && len(rawOut) > 0 {
-			if step, ok := wc.stepByRef[stepRun.StepRef]; ok && step.OutputTransform != "" {
-				transformed, transformErr := ApplyOutputTransform(rawOut, step.OutputTransform)
-				if transformErr != nil {
-					s.logger.Warn("output transform failed, keeping original output",
-						"step_ref", stepRun.StepRef, "transform", step.OutputTransform, "error", transformErr)
-				} else {
-					fields["output"] = transformed
-				}
-			}
-		}
-	}
 
 	from := stepRun.Status
 	finishedAt := time.Now()
 	stepRun.Status = stepStatus
 	stepRun.FinishedAt = &finishedAt
-	if out, ok := fields["output"].(json.RawMessage); ok {
-		stepRun.Output = out
-	}
 	if stepErr, ok := fields[fieldError].(string); ok {
 		stepRun.Error = stepErr
 	}
+	end := finishedStep{wc: wc, from: from, outputFrom: storepkg.RunValueOwner(wc.run.ProjectID, run.ID)}
+	if stepStatus == domain.StepCompleted {
+		var err error
+		if stepRun.Output, stepRun.OutputRef, err = s.stepOutput(wc, run, stepRun.StepRef, end.outputFrom); err != nil {
+			return finishedStep{}, err
+		}
+	}
+	end.step = *stepRun
+	return end, nil
+}
 
-	return finishedStep{wc: wc, step: *stepRun, from: from}
+// stepOutput is the output of the step stepRef from the result of its completed job run, inline or
+// as a reference of owner, which is the run. Only a transform needs the bytes of a large result.
+func (s *StepCallback) stepOutput(
+	wc *wfCtx, run *domain.JobRun, stepRef string, owner storepkg.ValueOwner,
+) (json.RawMessage, *domain.ValueRef, error) {
+	transform := wc.stepByRef[stepRef].OutputTransform
+	if transform == "" || len(run.Result) == 0 && run.ResultRef == nil {
+		if run.ResultRef != nil {
+			return nil, run.ResultRef, nil
+		}
+		return run.Result, nil, nil
+	}
+	result := run.Result
+	if run.ResultRef != nil {
+		loaded, ok, err := s.values.load(owner, *run.ResultRef)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read result of step %s: %w", stepRef, err)
+		}
+		if !ok {
+			return nil, nil, errValuesWanted
+		}
+		result = loaded
+	}
+	transformed, err := ApplyOutputTransform(result, transform)
+	if err != nil {
+		s.logger.Warn("output transform failed, keeping original output",
+			"step_ref", stepRef, "transform", transform, "error", err)
+		if run.ResultRef != nil {
+			return nil, run.ResultRef, nil
+		}
+		return run.Result, nil, nil
+	}
+	ref, ok := s.values.saveFor(owner, transformed)
+	if !ok {
+		return nil, nil, errValuesWanted
+	}
+	if ref != nil {
+		return nil, ref, nil
+	}
+	return transformed, nil, nil
 }
 
 func (s *StepCallback) finishEventStep(ctx context.Context, trigger *domain.EventTrigger) error {

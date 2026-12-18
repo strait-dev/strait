@@ -1458,11 +1458,16 @@ type CompensationRun struct {
 	JobRunID          string          `json:"job_run_id,omitempty"`
 	Status            string          `json:"status"` // pending, running, completed, failed
 	Input             json.RawMessage `json:"input,omitempty"`
+	// OriginalOutputRef is the output of the step to undo when it is kept in object storage. Input then
+	// leaves it out.
+	OriginalOutputRef *ValueRef       `json:"original_output_ref,omitempty"`
 	Output            json.RawMessage `json:"output,omitempty"`
-	Error             string          `json:"error,omitempty"`
-	StartedAt         *time.Time      `json:"started_at,omitempty"`
-	FinishedAt        *time.Time      `json:"finished_at,omitempty"`
-	CreatedAt         time.Time       `json:"created_at"`
+	// OutputRef is set in place of Output when the result of the undo job is kept in object storage.
+	OutputRef  *ValueRef  `json:"output_ref,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 // CompensationRunStatus constants.
@@ -1620,10 +1625,14 @@ type PipelineStepRun struct {
 	DepsCompleted  int             `json:"deps_completed"`
 	DepsRequired   int             `json:"deps_required"`
 	Output         json.RawMessage `json:"output,omitempty"`
-	Error          string          `json:"error,omitempty"`
-	StartedAt      *time.Time      `json:"started_at,omitempty"`
-	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
-	CreatedAt      time.Time       `json:"created_at"`
+	// OutputRef is set in place of Output when the output is kept in object storage.
+	OutputRef  *ValueRef  `json:"output_ref,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	// OutputFrom is the step run a new step run takes OutputRef from, as in a retried run.
+	OutputFrom string `json:"-"`
 	// Counted is set when a step is created already final and its dependents'
 	// counts already include it, as in a retried run.
 	Counted bool `json:"-"`

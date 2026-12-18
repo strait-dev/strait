@@ -245,6 +245,114 @@ func TakeBigValues(ctx context.Context, tx DBTX, owner ValueOwner, from []ValueO
 	return nil
 }
 
+// ValueTake is one reference that the caller's transaction writes into the row of Owner. From is who the
+// reference comes from.
+type ValueTake struct {
+	Owner ValueOwner
+	From  ValueOwner
+	Ref   domain.ValueRef
+}
+
+// TakeEachBigValue is TakeBigValues for many owners of one project. It takes two statements however many
+// there are, locks the values in one order, and holds each take to its own From.
+func TakeEachBigValue(ctx context.Context, tx DBTX, takes []ValueTake) error {
+	if len(takes) == 0 {
+		return nil
+	}
+	projectID := takes[0].Owner.ProjectID
+	n := len(takes)
+	ids, kinds, owners := make([]string, n), make([]string, n), make([]string, n)
+	fromKinds, fromIDs := make([]string, n), make([]string, n)
+	for i := range takes {
+		take := &takes[i]
+		if err := errors.Join(take.Owner.Check(), take.From.Check()); err != nil {
+			return err
+		}
+		if take.Owner.ProjectID != projectID || take.From.ProjectID != projectID {
+			return ErrInvalidValueOwner
+		}
+		id, err := BigValueID(projectID, take.Ref.Key)
+		if err != nil {
+			return err
+		}
+		ids[i], kinds[i], owners[i] = id, string(take.Owner.Kind), take.Owner.ID
+		fromKinds[i], fromIDs[i] = string(take.From.Kind), take.From.ID
+	}
+
+	if err := lockValueTakes(ctx, tx, projectID, takes, ids, fromKinds, fromIDs); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		WITH taken AS (
+			UPDATE big_values SET state = 'used', sweep_after = NULL
+			WHERE project_id = $1 AND id = ANY($4::uuid[])
+			RETURNING id
+		)
+		INSERT INTO big_value_refs (project_id, owner_kind, owner_id, value_id)
+		SELECT $1, o.kind, o.id, o.value_id
+		FROM unnest($2::text[], $3::uuid[], $4::uuid[]) AS o(kind, id, value_id)
+		JOIN taken ON taken.id = o.value_id
+		ON CONFLICT DO NOTHING`, projectID, kinds, owners, ids); err != nil {
+		return fmt.Errorf("take big values: %w", err)
+	}
+	return nil
+}
+
+// lockValueTakes locks the values of takes and refuses one that its From may not read or whose reference is not
+// the stored one. The lock holds off a sweep and the delete of another owner, as in lockBigValues.
+func lockValueTakes(ctx context.Context, tx DBTX, projectID string, takes []ValueTake, ids, fromKinds, fromIDs []string) error {
+	rows, err := tx.Query(ctx, `
+		SELECT t.n, v.size_bytes, v.sha256
+		FROM unnest($2::uuid[], $3::text[], $4::uuid[]) WITH ORDINALITY AS t(value_id, from_kind, from_id, n)
+		JOIN big_values v ON v.id = t.value_id
+		WHERE v.project_id = $1 AND v.state IN ('stored', 'used') AND ((t.from_kind = 'run' AND t.from_id = v.run_id) OR EXISTS (
+			SELECT 1 FROM big_value_refs x
+			WHERE x.project_id = v.project_id AND x.owner_kind = t.from_kind AND x.owner_id = t.from_id AND x.value_id = v.id))
+		ORDER BY v.id
+		FOR UPDATE OF v`, projectID, ids, fromKinds, fromIDs)
+	if err != nil {
+		return fmt.Errorf("lock big values: %w", err)
+	}
+	defer rows.Close()
+	found := make([]*domain.ValueRef, len(takes))
+	for rows.Next() {
+		var at, size int64
+		var sum []byte
+		if err := rows.Scan(&at, &size, &sum); err != nil {
+			return fmt.Errorf("scan big value: %w", err)
+		}
+		found[at-1] = &domain.ValueRef{Key: takes[at-1].Ref.Key, Size: size, SHA256: hex.EncodeToString(sum)}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("lock big values: %w", err)
+	}
+	for i, stored := range found {
+		if stored == nil {
+			return BigValueNotFound(takes[i].Ref.Key)
+		}
+		if *stored != takes[i].Ref {
+			return &BigValueIntegrityError{Key: takes[i].Ref.Key, Problem: BigValueBadReference}
+		}
+	}
+	return nil
+}
+
+// StepValueOwner is a step run of a pipeline, or an undo step, as the owner of its output.
+func StepValueOwner(projectID, id string) ValueOwner {
+	return ValueOwner{ProjectID: projectID, Kind: ValueOwnerStep, ID: id}
+}
+
+// valueRefText is a reference as the JSON its column holds, or nil for none.
+func valueRefText(ref *domain.ValueRef) *string {
+	if ref == nil {
+		return nil
+	}
+	// A struct of two strings and a number always marshals.
+	encoded, _ := json.Marshal(ref) //nolint:errchkjson // See above.
+	return new(string(encoded))
+}
+
 func bigValueIDs(projectID string, refs []domain.ValueRef) ([]string, error) {
 	ids := make([]string, len(refs))
 	for i, ref := range refs {

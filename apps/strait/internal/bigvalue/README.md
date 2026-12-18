@@ -5,7 +5,7 @@ storage, the `big_values` row that follows the object from before the upload unt
 `big_value_refs` rows that say who refers to it.
 
 `cmd/strait` builds one `Values` for each pool that uses it: the API (triggers, the routes of a run token and the
-downloads), the executor and the sweep.
+downloads), the executor, the sweep, and the pipeline engine of each path.
 
 ## Interface
 
@@ -42,6 +42,13 @@ the run, and the statement that deletes runs releases it. A save that names a va
 not own, or one with another size or hash, saves nothing and is refused `value_missing`. An event that several steps
 took is one more owner of the same value. Nothing else is needed: the sweep already looks for every kind of owner.
 
+## A step of a pipeline with a large output
+
+The step of a pipeline and the undo of one are owners of the kind `step`, and outlive their job runs. The transaction that
+writes the output into the step takes the value with `store.TakeEachBigValue`, which is `Use` for many owners that each have
+their own source, in two statements. `internal/pipelines` loads and uploads the values before that transaction. The delete of the
+pipeline run, or of its pipeline, releases them.
+
 ## Hides
 
 The states of a row, the leases of a sweep, how a hash is checked while bytes pass, and how the S3 client is
@@ -56,14 +63,15 @@ made to send a body it can read only once.
 
 Imports `domain` and `store`, the AWS SDK and tick. The statements that others run in their own transactions are in
 [`internal/store/bigvalue.go`](../store/bigvalue.go), because the delete of runs and the intake of a run are there.
-Built by `cmd/strait`. `api`, `worker` and `scheduler` each declare the few methods they call and do not import it.
+Built by `cmd/strait`. `api`, `worker`, `pipelines` and `scheduler` each declare the few methods they call and do not import it.
 
 ## Data
 
 Owns `big_values` and `big_value_refs`. Neither has a foreign key to runs or projects: the payload of a run is
 uploaded before the run exists, and a row outlives its run and its project until the object is gone. The key of an
-object is `values/<project id>/<row id>`, and the only rows that hold one are `runs.payload_ref` and
-`runs.result_ref`.
+object is `values/<project id>/<row id>`. The rows that hold one are `runs.payload_ref` and `runs.result_ref`, the saved
+steps and waits of a workflow run, `pipeline_step_runs.output_ref`, and `original_output_ref` and `output_ref` of
+`compensation_runs`.
 
 | State | The object | `sweep_after` |
 |---|---|---|

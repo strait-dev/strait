@@ -110,6 +110,9 @@ const (
 	// finished steps are counted and before the job runs of the dependents that
 	// became ready are created.
 	PipelineBeforeStartReady Point = "pipeline.before_start_ready"
+	// PipelineAfterValuesMoved fires after the large step values a pipeline transition needs were loaded and
+	// uploaded, with no transaction open, and before the transaction that takes them begins.
+	PipelineAfterValuesMoved Point = "pipeline.after_values_moved"
 	// PipelineAfterEventsReceived fires inside the transaction that resumes a batch of event
 	// waits, after the waits were marked received and their steps completed and before those
 	// steps are counted and advanced.
@@ -215,6 +218,7 @@ func Names() []Point {
 		PipelineRunCreated,
 		PipelineAfterGateApproved,
 		PipelineBeforeStartReady,
+		PipelineAfterValuesMoved,
 		PipelineUndoPlanned,
 		PipelineUndoStepsStarted,
 		PipelineUndoEnded,

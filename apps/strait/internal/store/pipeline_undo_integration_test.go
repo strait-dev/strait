@@ -110,10 +110,10 @@ func TestConform_PipelineUndoRows(t *testing.T) {
 			ID: newID(), PipelineRunID: run.ID, StepRunID: stepRun.ID, StepRef: "charge", CompensationJobID: job.ID,
 			Input: json.RawMessage(`{"first":true}`),
 		}
-		require.NoError(t, q.CreateUndoSteps(ctx, scope, []domain.CompensationRun{planned}))
+		require.NoError(t, q.CreateUndoSteps(ctx, scope, []domain.CompensationRun{planned}, nil))
 		second := planned
 		second.ID, second.Input = newID(), json.RawMessage(`{"first":false}`)
-		require.NoError(t, q.CreateUndoSteps(ctx, scope, []domain.CompensationRun{second}))
+		require.NoError(t, q.CreateUndoSteps(ctx, scope, []domain.CompensationRun{second}, nil))
 
 		jobRun := testutil.MustCreateRun(t, ctx, q, job, nil)
 		require.NoError(t, q.StartUndoSteps(ctx, scope, []string{planned.ID}, []string{jobRun.ID}))

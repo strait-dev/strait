@@ -399,7 +399,7 @@ func TestCreatePipelineRunBootstrapUnit(t *testing.T) {
 		require.NoError(t, New(db).CreatePipelineRunBootstrap(context.Background(), run, stepRuns, time.Now().UTC(), 0))
 		require.Equal(t, domain.WfStatusRunning, run.Status)
 		require.NotNil(t, run.StartedAt)
-		require.Len(t, sent, 37)
+		require.Len(t, sent, 38)
 		assert.Equal(t, []string{"step-1", "step-2"}, sent[25])
 		assert.Equal(t, []*string{nil, new("run-1")}, sent[27])
 		assert.Equal(t, []string{"pending", "completed"}, sent[28])

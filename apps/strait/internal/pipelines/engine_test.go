@@ -159,9 +159,10 @@ func (m *mockEngineStore) UpdateStepRunStatus(ctx context.Context, id string, st
 	return nil
 }
 
-func (m *mockEngineStore) GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
+func (m *mockEngineStore) GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]store.StepOutput, error) {
 	if m.getStepOutputsFn != nil {
-		return m.getStepOutputsFn(ctx, pipelineRunID, stepRefs)
+		outputs, err := m.getStepOutputsFn(ctx, pipelineRunID, stepRefs)
+		return inlineOutputs(outputs), err
 	}
 	return nil, nil
 }
@@ -1309,9 +1310,10 @@ func (m *mockCallbackStore) CancelStepWaitsScoped(context.Context, store.Project
 	return nil
 }
 
-func (m *mockCallbackStore) GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
+func (m *mockCallbackStore) GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]store.StepOutput, error) {
 	if m.getStepOutputsFn != nil {
-		return m.getStepOutputsFn(ctx, pipelineRunID, stepRefs)
+		outputs, err := m.getStepOutputsFn(ctx, pipelineRunID, stepRefs)
+		return inlineOutputs(outputs), err
 	}
 	return nil, nil
 }

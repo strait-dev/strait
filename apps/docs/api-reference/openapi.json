@@ -3528,6 +3528,9 @@
             "type": "string"
           },
           "output": {},
+          "output_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "started_at": {
             "format": "date-time",
             "type": "string"
@@ -7079,6 +7082,9 @@
             "type": "string"
           },
           "output": {},
+          "output_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "pipeline_run_id": {
             "type": "string"
           },
@@ -10218,6 +10224,9 @@
             "type": "string"
           },
           "original_output": {},
+          "original_output_ref": {
+            "$ref": "#/components/schemas/ValueRef"
+          },
           "started_at": {
             "format": "date-time",
             "type": "string"

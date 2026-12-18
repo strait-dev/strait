@@ -93,7 +93,7 @@ Before the undo starts, this is a preview.
 
 The undo first waits until no step of the run is working any more. Then it makes its plan:
 
-- A step that completed is undone. Its undo job gets the output of the step in `original_step_output`.
+- A step that completed is undone. Its undo job gets the output of the step in `original_step_output`. The plan shows an output over 256 KB as `original_output_ref`: see [Large Values](/concepts/large-values#pipeline-steps).
 - A step that started and never answered is undone too, because its work may be done. Its `original_step_output` is `null`.
 - A step whose job answered with a failure is not undone, and neither is a step that never started.
 

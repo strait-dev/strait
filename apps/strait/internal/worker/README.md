@@ -45,8 +45,9 @@ batched, and the lifecycle event fan-out. The endpoint guard, the environment `E
 - `RunAdmission`: `usage.Budgets` through `cmd/strait`, and none. Real.
 - `RunCostRecorder`: `usage.RunCostRecorder`, and none. Real.
 - `RunValues`: `bigvalue.Values`, and none. Real. A successful answer over 256 KB is stored through it before the run
-  ends (`storeResult`). It stays in the run when the run is a pipeline step, and when object storage does not take it
-  within 10 seconds: a run never fails for where its result is kept.
+  ends (`storeResult`), a step of a pipeline included. It stays in the run when object storage does not take it within
+  10 seconds: a run never fails for where its result is kept. The value of a late answer is the
+  run's too, so the undo of a pipeline can read it.
 - The completion writer (`runMover`): `store.Queries.MoveRuns`. Hypothetical.
 
 ## Edges

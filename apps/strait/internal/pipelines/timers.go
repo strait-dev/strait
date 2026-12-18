@@ -283,13 +283,16 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 	var taken []store.Timer
 	var fired firedTimers
 	var pending *effects
-	err := runTransaction(ctx, d.queries, d.callback.runQueue(), func(ctx context.Context, q *store.Queries) error {
+	values := d.callback.valueSession()
+	err := runTransaction(ctx, d.queries, d.callback.runQueue(), values, func(ctx context.Context, q *store.Queries) error {
 		// This runs again after a serialization failure or an unprepared route.
 		fired, pending = firedTimers{}, &effects{}
 		var err error
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {
 			return err
 		}
+		// A batch that needs large values is fired in halves: what one timer waits for delays no other.
+		values.together = len(taken) > 1
 		wakes, err := d.wakesOf(ctx, q, taken)
 		if err != nil {
 			return err
@@ -300,7 +303,7 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 		if err := d.apply(ctx, q, taken, &wakes, &fired); err != nil {
 			return err
 		}
-		return d.settle(ctx, q, &fired, pending)
+		return d.settle(ctx, q, &fired, transition{effects: pending, queries: q, values: values})
 	})
 	if err != nil {
 		return err
@@ -316,8 +319,8 @@ func (d *TimerDriver) fire(ctx context.Context, take TakeTimers) error {
 
 // settle moves what the timers settled: the job runs back to the queue and the pipelines on. It is
 // the last of the transaction.
-func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *firedTimers, pending *effects) error {
-	bound, err := d.callback.bind(ctx, q, transition{effects: pending, queries: q})
+func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *firedTimers, in transition) error {
+	bound, err := d.callback.bind(ctx, q, in)
 	if err != nil {
 		return err
 	}
@@ -330,7 +333,7 @@ func (d *TimerDriver) settle(ctx context.Context, q *store.Queries, fired *fired
 	if err := d.advance(ctx, q, bound, fired); err != nil {
 		return err
 	}
-	if err := pending.beforeCommit(ctx); err != nil {
+	if err := in.effects.beforeCommit(ctx); err != nil {
 		return err
 	}
 	crashpoint.Hit(crashpoint.TimersBeforeCommit)

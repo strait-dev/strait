@@ -97,7 +97,6 @@ func TestWorkerAnswersWithAReference(t *testing.T) {
 
 	for name, tc := range map[string]struct {
 		values RunValues
-		change func(*domain.JobRun)
 		want   string
 	}{
 		"WRK-180 a value the schema rejects": {
@@ -107,18 +106,10 @@ func TestWorkerAnswersWithAReference(t *testing.T) {
 		"WFL-056 a value that is not the run's":  {values: &fakeValues{}, want: "cannot be used"},
 		"WFL-052 a value with another hash":      {values: &fakeValues{loadErr: &store.BigValueIntegrityError{Key: "k"}}, want: "cannot be used"},
 		"DB-080 a server without object storage": {want: "cannot be used"},
-		"PIPE-051 a run that is a pipeline step": {
-			values: &fakeValues{},
-			change: func(r *domain.JobRun) { r.PipelineStepRunID = "step-run-1" },
-			want:   domain.ErrStepResultRef.Error(),
-		},
 	} {
 		t.Run(name+" fails the attempt", func(t *testing.T) {
 			t.Parallel()
 			run := testRun(1)
-			if tc.change != nil {
-				tc.change(run)
-			}
 
 			ms, dispatcher := answer(t, tc.values, run, schemaJob())
 
@@ -172,7 +163,7 @@ func TestLargeResultsThatArriveInline(t *testing.T) {
 		"PROTO-020 without object storage it stays inline":         {output: over},
 		"PROTO-020 storage that does not answer keeps it inline":   {values: &fakeValues{saveErr: down}, output: over},
 		"PROTO-020 a value the run cannot take is left to a sweep": {values: &fakeValues{takeErr: down}, output: over},
-		"PIPE-051 the result of a pipeline step stays inline":      {values: &fakeValues{}, run: step, output: over},
+		"PIPE-051 the result of a pipeline step is stored too":     {values: &fakeValues{}, run: step, output: over, stored: true},
 	} {
 		for mode, end := range map[string]func(*Executor, *domain.JobRun){
 			"http": func(exec *Executor, run *domain.JobRun) {

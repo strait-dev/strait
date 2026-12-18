@@ -275,6 +275,12 @@ func (e *PipelineEngine) startJobSteps(ctx context.Context, starts []jobStepStar
 	if len(starts) == 0 {
 		return nil
 	}
+	for i := range starts {
+		e.values.savePayload(starts[i].run)
+	}
+	if err := e.values.wanted(); err != nil {
+		return err
+	}
 	now := time.Now()
 	if one, ok := e.queue.(stepStartQueue); ok && len(starts) == 1 {
 		// One step starts in the statement that creates its run.

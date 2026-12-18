@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -232,12 +233,23 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.P
 	now := time.Now()
 	from := parentStepRun.Status
 	finished := *parentStepRun
+	childOwner := storepkg.RunValueOwner(childRun.ProjectID, childRun.ID)
 	finished.FinishedAt = &now
 	switch childRun.Status {
 	case domain.WfStatusCompleted:
 		// Aggregate child step outputs as the parent step's output.
 		finished.Status = domain.StepCompleted
+		if childStepRuns, err = s.loadOutputs(childRun.ProjectID, childStepRuns); err != nil {
+			return err
+		}
 		finished.Output = aggregateChildStepOutputs(childStepRuns)
+		ref, ok := s.values.saveFor(childOwner, finished.Output)
+		if !ok {
+			return errValuesWanted
+		}
+		if ref != nil {
+			finished.Output, finished.OutputRef = nil, ref
+		}
 	case domain.WfStatusFailed:
 		finished.Status = domain.StepFailed
 		finished.Error = childRun.Error
@@ -254,10 +266,27 @@ func (s *StepCallback) propagateToParent(ctx context.Context, childRun *domain.P
 	if err != nil {
 		return fmt.Errorf("load parent pipeline context: %w", err)
 	}
-	if err := s.finishSteps(ctx, []finishedStep{{wc: parentWc, step: finished, from: from}}); err != nil {
+	if err := s.finishSteps(ctx, []finishedStep{{wc: parentWc, step: finished, from: from, outputFrom: childOwner}}); err != nil {
 		return fmt.Errorf("advance parent step %s after sub-pipeline: %w", finished.StepRef, err)
 	}
 	return nil
+}
+
+// loadOutputs returns stepRuns with the large outputs in place of their references.
+func (s *StepCallback) loadOutputs(projectID string, stepRuns []domain.PipelineStepRun) ([]domain.PipelineStepRun, error) {
+	loaded := slices.Clone(stepRuns)
+	for i := range loaded {
+		sr := &loaded[i]
+		if sr.OutputRef == nil {
+			continue
+		}
+		data, _, err := s.values.output(projectID, sr.ID, sr.Output, sr.OutputRef)
+		if err != nil {
+			return nil, fmt.Errorf("read output of step %s: %w", sr.StepRef, err)
+		}
+		sr.Output, sr.OutputRef = data, nil
+	}
+	return loaded, s.values.wanted()
 }
 
 func aggregateChildStepOutputs(childStepRuns []domain.PipelineStepRun) json.RawMessage {
@@ -388,33 +417,60 @@ func (s *StepCallback) ForceCompleteStep(ctx context.Context, pipelineRunID, ste
 	})
 }
 
-//nolint:gocyclo,cyclop // force-complete checks the step, writes completion and advances in one path.
+// completeWithValue ends a step that has not started with a value of owner. The statement that takes the value
+// writes the end of the step too.
+func (s *StepCallback) completeWithValue(ctx context.Context, wc *wfCtx, stepRun *domain.PipelineStepRun, owner storepkg.ValueOwner, ref *domain.ValueRef, now time.Time) error {
+	from := stepRun.Status
+	stepRun.Status, stepRun.FinishedAt, stepRun.OutputRef = domain.StepCompleted, &now, ref
+	if err := s.finishSteps(ctx, []finishedStep{{wc: wc, step: *stepRun, from: from, outputFrom: owner}}); err != nil {
+		return fmt.Errorf("force-complete step: %w", err)
+	}
+	return nil
+}
+
+// stepToComplete is the step run a person may force-complete, or why they may not.
+func (s *StepCallback) stepToComplete(ctx context.Context, wc *wfCtx, stepRef string) (*domain.PipelineStepRun, error) {
+	scope, err := wc.scope()
+	if err != nil {
+		return nil, err
+	}
+	stepRun, err := s.store.GetStepRunByPipelineRunAndRefScoped(ctx, scope, wc.run.ID, stepRef)
+	if errors.Is(err, storepkg.ErrPipelineStepRunNotFound) || (err == nil && stepRun == nil) {
+		return nil, refuseStep("step run not found for %s", stepRef)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get step run: %w", err)
+	}
+	if !isPendingOrWaitingStepStatus(stepRun.Status) {
+		return nil, refuseStep("cannot force-complete step in %s status", stepRun.Status)
+	}
+	if wc.stepByRef[stepRef].StepType == domain.PipelineStepTypeApproval {
+		return nil, refuseStep("cannot force-complete approval step %s; approve it instead", stepRef)
+	}
+	return stepRun, nil
+}
+
 func (s *StepCallback) forceCompleteStep(ctx context.Context, pipelineRunID, stepRef string, result json.RawMessage) error {
 	wc, wcErr := s.loadWfCtx(ctx, pipelineRunID)
 	if wcErr != nil {
 		return fmt.Errorf("load pipeline context: %w", wcErr)
 	}
-	scope, err := wc.scope()
+	stepRun, err := s.stepToComplete(ctx, wc, stepRef)
 	if err != nil {
 		return err
-	}
-	stepRun, err := s.store.GetStepRunByPipelineRunAndRefScoped(ctx, scope, pipelineRunID, stepRef)
-	if errors.Is(err, storepkg.ErrPipelineStepRunNotFound) || (err == nil && stepRun == nil) {
-		return refuseStep("step run not found for %s", stepRef)
-	}
-	if err != nil {
-		return fmt.Errorf("get step run: %w", err)
-	}
-	if !isPendingOrWaitingStepStatus(stepRun.Status) {
-		return refuseStep("cannot force-complete step in %s status", stepRun.Status)
-	}
-	if wc.stepByRef[stepRef].StepType == domain.PipelineStepTypeApproval {
-		return refuseStep("cannot force-complete approval step %s; approve it instead", stepRef)
 	}
 
 	now := time.Now()
+	owner := storepkg.RunValueOwner(wc.run.ProjectID, wc.run.ID)
+	ref, ok := s.values.saveFor(owner, result)
+	if !ok {
+		return errValuesWanted
+	}
 	if err := s.stopStepWait(ctx, wc.run, stepRun, approvals.ReasonStepCompleted); err != nil {
 		return err
+	}
+	if ref != nil {
+		return s.completeWithValue(ctx, wc, stepRun, owner, ref, now)
 	}
 	fields := map[string]any{fieldFinishedAt: now}
 	if len(result) > 0 {
@@ -555,7 +611,7 @@ func (s *StepCallback) prefetchStepOutputs(
 	pipelineRunID string,
 	runnableStepRuns []domain.PipelineStepRun,
 	stepByRef map[string]domain.PipelineStep,
-) (map[string]json.RawMessage, error) {
+) (map[string]storepkg.StepOutput, error) {
 	allDeps := make(map[string]struct{})
 	for i := range runnableStepRuns {
 		sr := &runnableStepRuns[i]

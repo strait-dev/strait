@@ -27,6 +27,8 @@ const (
 	// retryRecordTimeout bounds recording a retry for a caller that is already
 	// canceled.
 	retryRecordTimeout = 5 * time.Second
+	// storageRetryDelay is how soon an event that needs object storage, which did not answer, is tried again.
+	storageRetryDelay = 30 * time.Second
 )
 
 // retryDelay doubles from one second per failed attempt, up to five minutes.
@@ -40,10 +42,14 @@ func retryDelay(attempt int) time.Duration {
 
 // retryAfter says how many attempts a failure uses up and how long to wait, for
 // an event that already used attempts. A project over its enqueue rate limit is
-// waiting its turn and uses none.
+// waiting its turn and uses none, and neither does one that object storage does not
+// answer: an outage longer than the retries must not end in dead letters.
 func retryAfter(attempts int, cause error) (failures int, delay time.Duration) {
 	if throttled, ok := queue.AsThrottled(cause); ok {
 		return 0, min(max(throttled.RetryAfter, retryBase), retryCap)
+	}
+	if storageDown(cause) {
+		return 0, storageRetryDelay
 	}
 	return 1, retryDelay(attempts + 1)
 }

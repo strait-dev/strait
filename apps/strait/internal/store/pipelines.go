@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -378,6 +379,18 @@ func (q *Queries) DeletePipeline(ctx context.Context, id string) error {
 // runs that are not over, or whose undo is not.
 var ErrPipelineHasActiveRuns = errors.New("pipeline has active runs")
 
+// releaseStepsOfPipelineSQL lets go of the outputs that the steps and the undo steps of every run of the
+// pipeline $1 keep in object storage.
+var releaseStepsOfPipelineSQL = `
+	WITH doomed AS (SELECT id, project_id FROM runs WHERE kind = 'pipeline' AND definition_id = $1),
+	step_owners AS (
+		SELECT r.project_id, s.id FROM doomed r JOIN pipeline_step_runs s ON s.pipeline_run_id = r.id
+		UNION ALL
+		SELECT r.project_id, c.id FROM doomed r JOIN compensation_runs c ON c.pipeline_run_id = r.id
+	),
+	` + strings.TrimSuffix(releaseBigValues("step_owners", ValueOwnerStep), ",\n") + `
+	SELECT count(*) FROM gone_value_refs`
+
 func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 	if err := q.sharePipelineConfig(ctx, id); err != nil {
 		return fmt.Errorf("delete pipeline: %w", err)
@@ -411,6 +424,10 @@ func (q *Queries) deletePipelineTx(ctx context.Context, id string) error {
 		id,
 	); err != nil {
 		return fmt.Errorf("delete pipeline event triggers: %w", err)
+	}
+	// The steps go with their runs by a cascade, which would leave the outputs they keep in object storage.
+	if _, err := q.db.Exec(ctx, releaseStepsOfPipelineSQL, id); err != nil {
+		return fmt.Errorf("delete pipeline step outputs: %w", err)
 	}
 	if _, err := q.db.Exec(ctx, deletePipelineRunsSQL(`SELECT id FROM runs WHERE kind = 'pipeline' AND definition_id = $1`), id); err != nil {
 		return fmt.Errorf("delete pipeline runs: %w", err)

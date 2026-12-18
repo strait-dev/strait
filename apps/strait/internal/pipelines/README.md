@@ -93,6 +93,7 @@ definition cache, the order locks are taken in, the retry backoff, and the timer
   is required, so a transition cannot silently split a write or skip a limit. A mock's `RunInTx` runs the
   transition with no queries and makes each write on its own.
 - `EngineQueue`: `queue.PgQueQueue` and a mock.
+- `Values`: `bigvalue.Values` through `WithValues`, and none. Real. Without it every output and payload stays in its row.
 
 ## Edges
 
@@ -180,6 +181,23 @@ most `store.TimerIdleInterval` (1 s), or until the node that committed a timer d
 knows, and those of a `TimerOwner` (approvals), which brings its own transaction and whose timers never
 become dead letters. So a rollback does not lose the timers of a newer version. A due timer of another kind stays, and once
 a minute the leader logs it as an error and records how many there are in `strait_pipeline_unhandled_timers`.
+
+### Large values
+
+An output over 256 KB (`domain.InlineValueLimit`) is a reference (`output_ref`) to a value in object storage, and so is the
+payload of a job run that carries it (`values.go`, models `specs/pipelinerun` and `specs/bigvalue`). The step is an owner of
+its value, and takes it in the transaction that ends the step.
+
+**No transaction waits for object storage.** A transition that needs the bytes of a value, or has one to upload, notes it in
+its `valueSession` and stops with `errValuesWanted`. The transaction rolls back, the session moves the values, and the
+transition runs again from the start with them in hand. A transition with small values never stops and costs no more
+statements. A value that was uploaded for a transition that did not commit has no owner, and the sweep deletes it.
+
+- A group of step ends or timers moves no values: an end that needs one leaves the group and is recorded alone.
+- A value that cannot be uploaded stays in the row. One that cannot be loaded, because storage does not answer, holds the step
+  back: its `step_advance` timer tries again every 30 s (`storageRetryDelay`) without using up its retries.
+- The payload of an event, and of a child pipeline run, always carries the whole output.
+- A retry whose first run was deleted in the meantime is refused, for its outputs are gone with it.
 
 ### Retries and dead letters
 

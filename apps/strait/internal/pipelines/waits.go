@@ -306,9 +306,14 @@ func (s *StepCallback) emitEvent(ctx context.Context, wc *wfCtx, f *finishedStep
 	if err != nil {
 		return fmt.Errorf("read environment of event of step %s: %w", f.step.StepRef, err)
 	}
+	// Who waits for the event reads its payload from the event, so a large output goes into it whole.
+	payload, err := s.eventPayload(wc, f)
+	if err != nil {
+		return err
+	}
 	err = s.store.SendKeyEvent(ctx, scope, &domain.KeyEvent{
 		EventKey: key,
-		Payload:  f.step.Output,
+		Payload:  payload,
 		Reach:    domain.EventReach{EnvironmentID: environmentID, Jobs: true, Pipelines: true},
 		SentBy:   "pipeline-step:" + f.step.ID,
 	})
@@ -316,6 +321,18 @@ func (s *StepCallback) emitEvent(ctx context.Context, wc *wfCtx, f *finishedStep
 		return fmt.Errorf("emit event of step %s: %w", f.step.StepRef, err)
 	}
 	return nil
+}
+
+// eventPayload is the output of the step that ended, for the event it emits.
+func (s *StepCallback) eventPayload(wc *wfCtx, f *finishedStep) (json.RawMessage, error) {
+	payload, ok, err := s.values.output(wc.run.ProjectID, f.step.ID, f.step.Output, f.step.OutputRef)
+	if err != nil {
+		return nil, fmt.Errorf("read output of step %s for its event: %w", f.step.StepRef, err)
+	}
+	if !ok {
+		return nil, errValuesWanted
+	}
+	return payload, nil
 }
 
 // environmentOfJobs is the environment a pipeline sits in, given the
