@@ -71,14 +71,17 @@ func Stale(key []byte, projectID, checksum string, entries []DiffEntry) ([]int, 
 		return nil, fmt.Errorf("compare checksum of bundle diff: %w", err)
 	}
 	seen, err := base64.RawURLEncoding.DecodeString(checksum)
-	if err == nil && hmac.Equal(seen, now) {
+	if err != nil {
+		seen = nil // Text that does not decode is the checksum of no diff.
+	}
+	if hmac.Equal(seen, now) {
 		return []int{}, nil
 	}
 	every := make([]int, len(entries))
 	for i := range every {
 		every[i] = i
 	}
-	if err != nil || len(seen) != len(now) {
+	if len(seen) != len(now) {
 		return every, nil
 	}
 	changed := []int{}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"slices"
 
 	"strait/internal/domain"
@@ -30,6 +31,17 @@ func (s *Server) storeBatch(ctx context.Context, batch jobBatch) error {
 	return nil
 }
 
+// shareProjectConfigs takes the configuration lock of every project of a batch before the first limit lock,
+// or the batch could hold a limit that the apply of a bundle to one of its later projects waits for.
+func (s *Server) shareProjectConfigs(ctx context.Context, sortedProjectIDs []string) error {
+	for _, projectID := range sortedProjectIDs {
+		if err := s.shareProjectConfig(ctx, projectID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // lockBatchLimits takes every limit lock the inserts will ask for, before the
 // first: by project, jobs then cron schedules then max_jobs, the order a single
 // create takes them in. A lock taken between two inserts is waited for while the
@@ -41,17 +53,9 @@ func (s *Server) lockBatchLimits(ctx context.Context, batch jobBatch) error {
 			cronOf[job.ProjectID] = cronOf[job.ProjectID] || job.Cron != ""
 		}
 	}
-	projects := make([]string, 0, len(cronOf))
-	for projectID := range cronOf {
-		projects = append(projects, projectID)
-	}
-	slices.Sort(projects)
-	// Every configuration lock before the first limit lock, or the batch could hold a limit that the apply of
-	// a bundle to one of its later projects waits for.
-	for _, projectID := range projects {
-		if err := s.shareProjectConfig(ctx, projectID); err != nil {
-			return err
-		}
+	projects := slices.Sorted(maps.Keys(cronOf))
+	if err := s.shareProjectConfigs(ctx, projects); err != nil {
+		return err
 	}
 	for _, projectID := range projects {
 		if err := s.lockCreate(ctx, projectID, usage.LimitJobs); err != nil {
