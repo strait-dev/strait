@@ -97,6 +97,9 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
 
 ## Testing
 
+A test reads spans, metrics and logs with `internal/testutil/telemetrytest`. In a test binary `Init` and
+`InitLogBridge` return `ErrExportFromTest` for an address outside the machine.
+
 Unit tests cover the guards, redaction, sampling and shutdown drain. Policy tests read the repository:
 metric naming, the Prometheus rules (`monitoring/prometheus-rules.yaml`) and Grafana dashboards
 reference only registered metrics, each `runbook_url` of an alert opens a page of `apps/docs` that names

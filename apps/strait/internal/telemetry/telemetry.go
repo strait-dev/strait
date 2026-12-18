@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"strings"
+	"testing"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -47,6 +49,9 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 	u, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, otlpEndpointParseError("trace", err)
+	}
+	if err := refuseExportFromTest(u); err != nil {
+		return nil, err
 	}
 	exporterOpts := []otlptracehttp.Option{
 		otlptracehttp.WithEndpoint(u.Host),
@@ -92,6 +97,25 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 	slog.Info("otel tracing enabled", "endpoint", redactOTLPEndpoint(u))
 
 	return tp.Shutdown, nil
+}
+
+// ErrExportFromTest is the refusal to build an exporter in a test binary.
+var ErrExportFromTest = errors.New("a test exports telemetry only to this machine; record it with internal/testutil/telemetrytest")
+
+// refuseExportFromTest keeps the telemetry of a test on the machine: an endpoint from the
+// environment of the developer or of CI must not receive it.
+func refuseExportFromTest(u *url.URL) error {
+	if !testing.Testing() {
+		return nil
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return ErrExportFromTest
 }
 
 // otlpEndpointParseError reports an unusable OTLP endpoint without repeating

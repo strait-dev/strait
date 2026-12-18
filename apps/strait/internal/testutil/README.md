@@ -32,7 +32,7 @@ integration, end-to-end and crash test uses it; no product code imports it. Most
   a statement that reaches a tenant table without a scope raise instead of returning nothing).
 - `GenerateTest*`: secrets, keys, run and SSE tokens for tests.
 - Subpackages: `tasks` (the goroutines of a test: `New`, `Limit`, `Go`, `Wait`), `leakcheck` (goroutine leak options for `TestMain`), `netfault` (a TCP proxy that cuts
-  and restores a connection, and cuts it once before a request is read or after it is answered), `pgxslow` (a pgx tracer that adds latency to matching queries).
+  and restores a connection, and cuts it once before a request is read or after it is answered), `telemetrytest` (records spans, metrics and logs in memory), `pgxslow` (a pgx tracer that adds latency to matching queries).
 
 ## Hides
 
