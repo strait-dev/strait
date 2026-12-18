@@ -26,6 +26,7 @@ which function or statement each action stands for.
 | [child-limit](child-limit/README.md) | the limit on the runs one run starts: racing spawns, rollbacks, retention |
 | [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against reconnects whose row write is lost or late, disconnect cleanup and the lost-worker sweep |
 | [outbox](outbox/README.md) | the event outbox relay: leader election, the fence, producers, sinks |
+| [sinkowed](sinkowed/README.md) | one sink of the relay that cannot take its rows: what it is owed, its retries, outages, rows that can never be written, and a relay that is replaced |
 | [wake](wake/README.md) | the wake a node sends after its commits: coalescing, lost notifications and the poll |
 | [job-stats](job-stats/README.md) | finished runs reaching the job health rollup exactly once through the outbox relay |
 | [record](record/README.md) | the per-project hash chain: concurrent appends, crashes, retention, verification |
