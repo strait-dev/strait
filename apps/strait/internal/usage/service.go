@@ -221,22 +221,6 @@ func validateAmount(meter Meter, amount int64) error {
 	return nil
 }
 
-// AdmitRun counts one run on the runs meter. Whatever its kind, a run counts once: a child
-// run (step.invoke), a replay, a scheduled, batch, or event-triggered run, and a run that
-// later ends in dead_letter all count. Retries (Attempt above 1) and idempotent repeats
-// count nothing and are never refused, because their run was already admitted. Steps and
-// activities have no entry point here, so they cannot count. A run refused by a limit is
-// not counted (USE-008).
-func (s *Service) AdmitRun(ctx context.Context, tx DBTX, run RunMeta) (Receipt, error) {
-	if run.Kind == "" {
-		return Receipt{}, errors.New("usage: run kind is required")
-	}
-	if run.Attempt > 1 || run.Repeat {
-		return Receipt{}, nil
-	}
-	return s.Admit(ctx, tx, run.ProjectID, MeterRuns, 1)
-}
-
 // AdmitResource checks a counted-resource limit (jobs, environments, members, log drains,
 // channels, cron schedules, workers, event triggers) before the caller inserts one more row, in the
 // caller's transaction. count must count the project's current rows with the same
@@ -434,31 +418,6 @@ func (s *Service) countedToDecide(ctx context.Context, tx DBTX, projectID string
 		counts[i] = committed[i].Used
 	}
 	return counts, nil
-}
-
-// RunKind is what started a run. Every kind counts once (USE-Q4).
-type RunKind string
-
-// Run kinds.
-const (
-	RunKindJob      RunKind = "job"
-	RunKindPipeline RunKind = "pipeline"
-	RunKindWorkflow RunKind = "workflow"
-	RunKindChild    RunKind = "child"
-	RunKindReplay   RunKind = "replay"
-	RunKindAgent    RunKind = "agent"
-	RunKindExternal RunKind = "external"
-)
-
-// RunMeta describes one run for AdmitRun.
-type RunMeta struct {
-	ProjectID string
-	Kind      RunKind
-	// Attempt is 1 for the first attempt. Later attempts of the same run never count.
-	Attempt int
-	// Repeat is true when an idempotency key matched an existing run, so the caller
-	// returns the first run and nothing new is counted (USE-006).
-	Repeat bool
 }
 
 // checkFailed applies USE-Q8: a hard limit that cannot be checked fails closed.

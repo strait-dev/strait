@@ -27,10 +27,11 @@ modules.
 
 ## How callers use it
 
-**A run is triggered.** The trigger path opens the transaction that inserts the run, calls
-`usage.AdmitRun` with it, then inserts the run. When a limit refuses, the caller returns the
-`*OverLimitError` and nothing was written. When the insert fails, the transaction rolls back and
-the meter with it. An idempotency-key match skips the call (`RunMeta.Repeat`).
+**A run is triggered.** The queue counts each run it creates (`queue.UsageRunAdmission`, which calls
+`usage.Admit` for the `runs` meter) in the transaction that inserts the run. When a limit refuses,
+the caller returns the `*OverLimitError` and nothing was written. When the insert fails, the
+transaction rolls back and the meter with it. An idempotency-key match, a retry and a step create
+no run, so they count nothing. A pipeline run counts nothing either: the job runs of its steps do.
 
 Every node runs `usage.Service.RunLeases`, so most triggers are counted on a slice of the limit
 that the node leased from Postgres, with one statement and no lock. The last stretch of a limit

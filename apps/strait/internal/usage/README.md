@@ -18,8 +18,6 @@ product view.
   to decide it (a leased slice, or no limit). The caller makes `Count.Write()` part of the statement that
   writes what is counted, then calls `Count.Done`. `ok` false, or `Done` false (the lease was taken back),
   means the caller calls `Admit`.
-- `AdmitRun(ctx, tx, RunMeta)`: counts one run on the `runs` meter. Every run kind counts once. `Attempt > 1`
-  and `Repeat` (an idempotency key matched an existing run) count nothing and are never refused.
 - `AdmitResource` and `AdmitCreate(ctx, tx, scope, key)`: before inserting a counted resource (jobs,
   environments, members, log drains, channels, cron schedules, workers, projects, event triggers).
   `scope` is a project id, or an organization id for `projects`. With a nil `tx` the check is not atomic with
@@ -152,7 +150,7 @@ the project's `timezone`.
 
 ## How it works
 
-1. A caller opens its transaction and calls `AdmitRun` (or `Admit`, `AdmitResource`) with it.
+1. A caller opens its transaction and calls `Admit` (or `AdmitResource`) with it.
 2. When the node holds a lease with enough left, or the meter has no limit, `Admit` adds the amount to one of
    the lease's rows (or `usage_daily`) in the caller's transaction and returns. No lock is taken.
 3. Otherwise the call takes `pg_advisory_xact_lock` on the project and meter, reads what the UTC day and
@@ -225,7 +223,10 @@ every 15 s in `engine` and `all` modes. Model: `specs/budgets`.
   behind a savepoint. A failed meter write is always an error so the caller rolls back.
 - **The count cache never decides a limit.** It has a TTL, a mark that rejects a load which a
   write overtook (kept only while the load runs), and a Redis script that adds only to an existing key.
-- **A retry or an idempotent repeat must not call `Admit` for a new run:** pass `Attempt` and `Repeat`.
+- **A run is counted where it is created, by the queue** (`queue.UsageRunAdmission`, `internal/queue`), and nowhere
+  else: one `Admit` of the `runs` meter for a job run or a workflow run, whatever started it. A retry, a step and an
+  idempotent repeat create no run, so they count nothing and a used up limit never refuses them. A pipeline run
+  counts nothing; the job runs of its steps do.
 - **Project create and member assign checks are guards, not hard caps:** they run before the insert in a
   separate step. Counted-resource creates are atomic when the request has its transaction.
 - **Cost reports are totals per claim**, keyed by run and claim generation, and record only the difference.
