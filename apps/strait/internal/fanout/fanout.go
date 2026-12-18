@@ -1,13 +1,12 @@
 // Package fanout queues one delivery row for each receiver of an event. It does
-// not send: the notification and webhook workers send the rows, and own their
-// retries and dead letters.
+// not send: the notification worker sends the rows, and owns their retries and
+// dead letters.
 package fanout
 
 import (
 	"context"
 	"errors"
 	"sync/atomic"
-	"time"
 
 	"github.com/leonardomso/tick"
 
@@ -44,15 +43,9 @@ type notificationBatchStoreValues interface {
 	CreateNotificationDeliveries(ctx context.Context, deliveries []domain.NotificationDelivery) error
 }
 
-// WebhookStore writes webhook delivery rows. *store.Queries is one.
-type WebhookStore interface {
-	CreateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
-}
-
 var (
 	_ NotificationStore      = (*store.Queries)(nil)
 	_ NotificationBatchStore = (*store.Queries)(nil)
-	_ WebhookStore           = (*store.Queries)(nil)
 )
 
 // Notifications queues each delivery. The caller names the channel, project,
@@ -105,20 +98,6 @@ func writeNotificationsBatch(ctx context.Context, rows NotificationStore, delive
 		return false, p
 	}
 	return err == nil, nil
-}
-
-// Webhooks queues each delivery, due at once on the exponential retry policy.
-// The caller names the subscription, project, URL and payload. Otherwise it
-// behaves as Notifications does.
-func Webhooks(ctx context.Context, rows WebhookStore, deliveries []domain.WebhookDelivery) (errs []error) {
-	return each(ctx, len(deliveries), func(i int) error {
-		d := &deliveries[i]
-		now := time.Now().UTC()
-		d.ID = domain.NewIDString()
-		d.RetryPolicy = domain.WebhookRetryPolicyExponential
-		d.Status, d.MaxAttempts, d.NextRetryAt = domain.WebhookStatusPending, maxAttempts, &now
-		return rows.CreateWebhookDelivery(ctx, d)
-	})
 }
 
 // each calls write for rows 0 to n-1 and waits for all of them. A transaction on

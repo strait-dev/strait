@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"testing"
@@ -189,19 +188,10 @@ func TestSLOMetricConstants(t *testing.T) {
 	}
 }
 
-type mockSLOWebhookNotifier struct {
-	calls []sloWebhookCall
-	err   error
-}
-
-type sloWebhookCall struct {
+// sloWarningCall is a budget warning the evaluator asked the store to write.
+type sloWarningCall struct {
 	projectID string
-	payload   []byte
-}
-
-func (m *mockSLOWebhookNotifier) NotifySLOBudgetWarning(_ context.Context, projectID string, payload json.RawMessage) error {
-	m.calls = append(m.calls, sloWebhookCall{projectID: projectID, payload: payload})
-	return m.err
+	warning   store.SLOBudgetWarning
 }
 
 type mockSLOEvaluationStore struct {
@@ -217,6 +207,7 @@ type mockSLOEvaluationStore struct {
 	statsReads  int
 	windows     []store.JobStatsWindow
 	inserted    []*domain.JobSLOEvaluation
+	warnings    []sloWarningCall
 	pruneCalls  int
 	pruneCutoff time.Time
 }
@@ -247,11 +238,16 @@ func (m *mockSLOEvaluationStore) GetJobHealthStatsForWindows(
 	return out, nil
 }
 
-func (m *mockSLOEvaluationStore) InsertSLOEvaluation(_ context.Context, eval *domain.JobSLOEvaluation) error {
+func (m *mockSLOEvaluationStore) RecordSLOEvaluation(
+	_ context.Context, scope store.ProjectScope, eval *domain.JobSLOEvaluation, warning *store.SLOBudgetWarning,
+) error {
 	if m.insertErr != nil {
 		return m.insertErr
 	}
 	m.inserted = append(m.inserted, eval)
+	if warning != nil {
+		m.warnings = append(m.warnings, sloWarningCall{projectID: scope.ProjectID(), warning: *warning})
+	}
 	return nil
 }
 
@@ -462,8 +458,7 @@ func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.
 		},
 		pruneRows: 2,
 	}
-	notifier := &mockSLOWebhookNotifier{}
-	evaluator := NewSLOEvaluator(st, nil, WithSLOWebhookNotifier(notifier))
+	evaluator := NewSLOEvaluator(st, nil)
 
 	require.NoError(t, evaluator.Evaluate(context.Background()))
 	require.Equal(t, 1, st.statsReads)
@@ -473,14 +468,9 @@ func TestSLOEvaluator_EvaluateSuccessRateRecordsAndNotifiesLowBudget(t *testing.
 	require.InDelta(t, 0, st.inserted[0].BudgetRemaining, 1e-9)
 	require.Equal(t, 1, st.pruneCalls)
 	require.WithinDuration(t, time.Now().Add(-90*24*time.Hour), st.pruneCutoff, time.Minute)
-	require.Len(t, notifier.calls, 1)
-	require.Equal(t, "proj-1", notifier.calls[0].projectID)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(notifier.calls[0].payload, &payload))
-	require.Equal(t, domain.WebhookEventSLOBudgetWarning, payload["event"])
-	require.Equal(t, "slo-1", payload["slo_id"])
-	require.Equal(t, "job-1", payload["job_id"])
+	require.Equal(t, []sloWarningCall{{projectID: "proj-1", warning: store.SLOBudgetWarning{
+		SLOID: "slo-1", JobID: "job-1", Metric: domain.SLOMetricSuccessRate, Target: 0.99, CurrentValue: 0.9,
+	}}}, st.warnings)
 }
 
 func TestSLOEvaluator_EvaluateLatencyUsesHealthStatsWithoutNotification(t *testing.T) {
@@ -511,15 +501,14 @@ func TestSLOEvaluator_EvaluateLatencyUsesHealthStatsWithoutNotification(t *testi
 				}},
 				stats: &tc.stats,
 			}
-			notifier := &mockSLOWebhookNotifier{}
-			evaluator := NewSLOEvaluator(st, nil, WithSLOWebhookNotifier(notifier))
+			evaluator := NewSLOEvaluator(st, nil)
 
 			require.NoError(t, evaluator.Evaluate(context.Background()))
 
 			require.Equal(t, 1, st.statsReads)
 			require.Len(t, st.inserted, 1)
 			require.Less(t, st.inserted[0].BudgetRemaining, 0.2)
-			require.Empty(t, notifier.calls)
+			require.Empty(t, st.warnings)
 		})
 	}
 }
@@ -551,28 +540,6 @@ func TestSLOEvaluator_EvaluateContinuesAfterEvaluationErrors(t *testing.T) {
 	require.Equal(t, 1, st.statsReads)
 	require.Empty(t, st.inserted)
 	require.Equal(t, 1, st.pruneCalls)
-}
-
-func TestSLOEvaluator_WebhookFiredWhenBudgetLow(t *testing.T) {
-	t.Parallel()
-
-	// CalculateErrorBudget with success_rate: current=0.90, target=0.99 => budget=0 (over budget)
-	// So we just need to verify metricValue + CalculateErrorBudget gives budget < 0.2
-	// Stats: 90% success rate (percentage), target 0.99 => fraction 0.9 => budget = 1 - (0.1/0.01) = -9 => clamped to 0
-	notifier := &mockSLOWebhookNotifier{}
-
-	budget := CalculateErrorBudget(0.90, 0.99, domain.SLOMetricSuccessRate)
-	require.Less(t, budget, 0.2)
-
-	// Verify the notifier interface works by calling it directly
-	err := notifier.NotifySLOBudgetWarning(context.Background(), "proj-1", json.RawMessage(`{}`))
-	require.NoError(t,
-		err)
-	require.Len(t, notifier.
-		calls, 1)
-	assert.Equal(t, "proj-1",
-		notifier.calls[0].
-			projectID)
 }
 
 func TestSLOEvaluator_WebhookNotFiredWhenBudgetHealthy(t *testing.T) {
@@ -650,9 +617,9 @@ func TestSLOEvaluator_OneReadPerPass(t *testing.T) {
 		t.Parallel()
 		st := &mockSLOEvaluationStore{
 			slos: []domain.JobSLO{
-				{ID: "slo-1", JobID: "job-1", Metric: domain.SLOMetricSuccessRate, Target: 0.5, WindowHours: 24},
-				{ID: "slo-2", JobID: "job-1", Metric: domain.SLOMetricP95LatencySecs, Target: 10, WindowHours: 168},
-				{ID: "slo-3", JobID: "job-2", Metric: domain.SLOMetricP99LatencySecs, Target: 10, WindowHours: 720, EvaluationHours: 48},
+				{ID: "slo-1", JobID: "job-1", ProjectID: "proj-1", Metric: domain.SLOMetricSuccessRate, Target: 0.5, WindowHours: 24},
+				{ID: "slo-2", JobID: "job-1", ProjectID: "proj-1", Metric: domain.SLOMetricP95LatencySecs, Target: 10, WindowHours: 168},
+				{ID: "slo-3", JobID: "job-2", ProjectID: "proj-1", Metric: domain.SLOMetricP99LatencySecs, Target: 10, WindowHours: 720, EvaluationHours: 48},
 			},
 			stats: &store.JobHealthStats{TotalRuns: 4, SuccessRate: 100, P95DurationSecs: 1, P99DurationSecs: 2},
 		}
@@ -675,7 +642,7 @@ func TestSLOEvaluator_OneReadPerPass(t *testing.T) {
 		t.Parallel()
 		wantErr := errors.New("database unavailable")
 		st := &mockSLOEvaluationStore{
-			slos:     []domain.JobSLO{{ID: "slo-1", JobID: "job-1", Metric: domain.SLOMetricSuccessRate, WindowHours: 24}},
+			slos:     []domain.JobSLO{{ID: "slo-1", JobID: "job-1", ProjectID: "proj-1", Metric: domain.SLOMetricSuccessRate, WindowHours: 24}},
 			statsErr: wantErr,
 		}
 

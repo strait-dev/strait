@@ -158,7 +158,7 @@ itself; check there first.
 | `health/` | Health checks and scoring |
 | `cache/` | Multi-layer caching primitives |
 | `dbscan/` | Row scanning helpers shared by the store and the queue claim statement |
-| `insights/` | Cost-spike anomaly detection and per-organization anomaly thresholds |
+| `insights/` | Anomaly detection: cost spikes with per-organization thresholds, and jobs whose duration or failure rate rises |
 | `bundle/` | The portable YAML form of a project's configuration and its diff; `api` checks and applies it |
 | `debug/` | The redaction of debug bundles, and the statsviz and pprof routes of a running server, behind the internal secret |
 | `migrationlint/` | Safety linter for SQL migrations |

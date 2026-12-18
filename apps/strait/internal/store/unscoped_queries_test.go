@@ -155,7 +155,7 @@ var unscopedStatements = map[string][]string{
 		"DeferLogDrain", "DelayTimer", "DeleteBatchBufferItems", "DeleteDebouncePending", "DeleteJobSLO",
 		"DeleteRunState", "DeletePipeline", "DisableAPIKeyAutoRotation",
 		"DrainBatchBuffer", "DrainBatchBufferInTx", "FindRecentRunByPayload", "FinishSleeps", "HoldRunClaim",
-		"IncrementAuditDeadletterAttempt", "IncrementStepRunAttempt", "InsertEvent", "InsertSLOEvaluation",
+		"IncrementAuditDeadletterAttempt", "IncrementStepRunAttempt", "InsertEvent",
 		"LockRunOfEventWait", "LockRunsOfEventWaits", "LockPipelineRuns", "LockPipelineRunsOfTimers", "LockPipelineStep",
 		"LockPipelineStepByJobRunID", "LockPipelineStepsByJobRunIDs", "MarkAPIKeyRotated",
 		"MarkAuditDeadletterReclaimed",

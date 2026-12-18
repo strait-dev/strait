@@ -13,7 +13,28 @@ import (
 	"strait/internal/domain"
 	"strait/internal/fanout"
 	"strait/internal/insights"
+	"strait/internal/store"
 )
+
+// payloadEventKey names the event in the body of a notification the scheduler
+// sends.
+const payloadEventKey = "event"
+
+// JobAnomalyStore is what the job part of the monitor reads and writes.
+// *store.Queries is one.
+type JobAnomalyStore interface {
+	insights.JobWindowReader
+	RecordJobAnomaly(ctx context.Context, scope store.ProjectScope, anomaly store.JobAnomaly) (bool, error)
+}
+
+var _ JobAnomalyStore = (*store.Queries)(nil)
+
+var anomalyMonitorScope = store.NewSystemScope("anomaly_monitor")
+
+// maxJobAlertsPerProject bounds what one pass tells a project about its jobs. An
+// endpoint that fails can take every job of a project with it. The worst are told
+// first and the rest by the next passes.
+const maxJobAlertsPerProject = 10
 
 // AnomalyMonitorStore defines the store operations needed by AnomalyMonitor.
 type AnomalyMonitorStore interface {
@@ -24,12 +45,13 @@ type AnomalyMonitorStore interface {
 	CreateNotificationDelivery(ctx context.Context, d *domain.NotificationDelivery) error
 }
 
-// AnomalyCooldown manages per-org cooldown state for anomaly alerts.
+// AnomalyCooldown keeps an alert from being repeated. Its subject is an
+// organization and a kind of cost, or a job and a figure.
 type AnomalyCooldown interface {
-	// InCooldown returns true if the org is within its cooldown window.
-	InCooldown(ctx context.Context, orgID string) (bool, error)
-	// SetCooldown marks the org as alerted, starting a cooldown window.
-	SetCooldown(ctx context.Context, orgID string) error
+	// InCooldown returns true if the subject is within its cooldown window.
+	InCooldown(ctx context.Context, subject string) (bool, error)
+	// SetCooldown marks the subject as alerted, starting a cooldown window.
+	SetCooldown(ctx context.Context, subject string) error
 }
 
 // anomalyLookbackDays bounds which orgs the monitor checks: an org with no cost
@@ -39,6 +61,7 @@ const anomalyLookbackDays = 8
 // AnomalyMonitor periodically runs anomaly detection and fires notifications.
 type AnomalyMonitor struct {
 	store          AnomalyMonitorStore
+	jobs           JobAnomalyStore
 	cooldown       AnomalyCooldown
 	advisoryLocker AdvisoryLocker
 	interval       time.Duration
@@ -71,14 +94,20 @@ func (am *AnomalyMonitor) WithCooldown(c AnomalyCooldown) *AnomalyMonitor {
 	return am
 }
 
+// WithJobAlerts makes each pass also look at the duration and the failure rate of
+// every busy job.
+func (am *AnomalyMonitor) WithJobAlerts(jobs JobAnomalyStore) *AnomalyMonitor {
+	am.jobs = jobs
+	return am
+}
+
 // WithAdvisoryLocker enables distributed single-leader anomaly detection.
 func (am *AnomalyMonitor) WithAdvisoryLocker(locker AdvisoryLocker) *AnomalyMonitor {
 	am.advisoryLocker = locker
 	return am
 }
 
-// Run starts the anomaly monitoring loop. Blocks until ctx is canceled.
-// Job looks for projects whose cost is out of line.
+// Job looks for organizations whose cost, and jobs whose runs, are out of line.
 func (am *AnomalyMonitor) Job() Job {
 	return Job{
 		Name: "anomaly_monitor", Long: true, Interval: am.interval, Logger: am.logger,
@@ -93,20 +122,74 @@ func (am *AnomalyMonitor) check(ctx context.Context) {
 }
 
 func (am *AnomalyMonitor) checkLocked(ctx context.Context) error {
+	am.checkCosts(ctx)
+	if am.jobs == nil {
+		return nil
+	}
+	return am.checkJobs(ctx)
+}
+
+// checkJobs writes an event for each job whose runs are out of line. The relay
+// tells the channels.
+func (am *AnomalyMonitor) checkJobs(ctx context.Context) error {
+	alerts, err := insights.DetectJobAnomalies(ctx, am.jobs, anomalyMonitorScope, time.Now())
+	if err != nil {
+		return err
+	}
+	told := make(map[string]int)
+	for i := range alerts {
+		alert := &alerts[i]
+		if told[alert.ProjectID] >= maxJobAlertsPerProject {
+			continue
+		}
+		sent, err := am.tellJobAlert(ctx, alert)
+		if err != nil {
+			am.logger.Warn("anomaly monitor: failed to tell of a job", "job_id", alert.JobID, "metric", alert.Metric, "error", err)
+			continue
+		}
+		if sent {
+			told[alert.ProjectID]++
+		}
+	}
+	return nil
+}
+
+// tellJobAlert writes the alert unless its job was told of for the same figure
+// during the cooldown. The cooldown starts once the event is written, so an alert
+// that could not be is tried again by the next pass.
+func (am *AnomalyMonitor) tellJobAlert(ctx context.Context, alert *insights.JobAlert) (bool, error) {
+	subject := "job:" + alert.JobID + ":" + alert.Metric
+	cooled, err := am.cooldown.InCooldown(ctx, subject)
+	if err != nil || cooled {
+		return false, err
+	}
+	scope, err := store.NewProjectScope(alert.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	written, err := am.jobs.RecordJobAnomaly(ctx, scope, alert.JobAnomaly)
+	if err != nil || !written {
+		return false, err
+	}
+	am.logger.Warn("job anomaly detected",
+		"job_id", alert.JobID, "metric", alert.Metric, "value", alert.Value, "average", alert.Average, "limit", alert.Limit)
+	if err := am.cooldown.SetCooldown(ctx, subject); err != nil {
+		am.logger.Warn("anomaly monitor: failed to set cooldown", "job_id", alert.JobID, "error", err)
+	}
+	return true, nil
+}
+
+// checkCosts sends the alerts of every organization with recent cost.
+func (am *AnomalyMonitor) checkCosts(ctx context.Context) {
 	orgIDs, err := am.store.ListOrgIDsWithCost(ctx, time.Now().UTC().AddDate(0, 0, -anomalyLookbackDays))
 	if err != nil {
 		am.logger.Warn("anomaly monitor: failed to list orgs with cost", "error", err)
-		return nil
-	}
-
-	if len(orgIDs) == 0 {
-		return nil
+		return
 	}
 
 	for _, orgID := range orgIDs {
 		am.checkOrg(ctx, orgID)
 	}
-	return nil
 }
 
 // checkOrg detects the organization's anomalies and sends those that are due.

@@ -88,6 +88,8 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 | `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
 | `record.appended` | every Record append except the relay's own, one event per chain | log drain |
+| `slo.budget_warning` | `store.RecordSLOEvaluation`, with the evaluation | webhooks (`insight_sinks.go`) |
+| `job.anomaly_detected` | `store.RecordJobAnomaly` | notifications, for the channels that hear of the job's environment (`insight_sinks.go`) |
 | `usage.limit_reached`, `budget.breached` | `internal/store` | none |
 | `bundle.applied` | the apply of a bundle in `internal/api`, under the project's configuration lock | none |
 | `workflow_run.version_held`, `cleanup.failed` | the statement of `internal/store` in the transaction that pauses the run, or ends the cleanup run | realtime, webhooks, notifications (`version_held_sinks.go`, `cleanup_failed_sinks.go`) |

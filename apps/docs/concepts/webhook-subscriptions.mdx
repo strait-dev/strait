@@ -224,7 +224,7 @@ Deliveries can arrive out of order: when one is retried, a later one can reach y
 
 New fields can be added to a body without a new `version`, so ignore the ones you do not know. The `version` changes only when a field that is there changes its meaning. The keys of one kind of body always come in the same order. Verify the signature over the raw bytes you received, not over JSON you parsed and wrote again.
 
-Subscription deliveries for runs, pipelines and approvals and [event wait notifications](/concepts/webhooks) carry the header and the three fields. A job's own callback URL, `slo.budget_warning`, and deliveries written before an upgrade, or by an instance of the earlier version during one, do not.
+Subscription deliveries for runs, pipelines, approvals and `slo.budget_warning`, and [event wait notifications](/concepts/webhooks) carry the header and the three fields. A job's own callback URL, and deliveries written before an upgrade, or by an instance of the earlier version during one, do not.
 
 ## Circuit Breaker
 

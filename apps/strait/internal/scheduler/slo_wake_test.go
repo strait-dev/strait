@@ -81,14 +81,13 @@ func TestSLOEvaluatorWake(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			st := &sloWakeStore{status: []domain.JobSLOStatus{sloWakeObjective(tc.previous)}}
 			st.stats = failing
-			notifier := &mockSLOWebhookNotifier{}
-			evaluator := NewSLOEvaluator(st, slog.New(slog.DiscardHandler), WithSLOWebhookNotifier(notifier))
+			evaluator := NewSLOEvaluator(st, slog.New(slog.DiscardHandler))
 
 			evaluator.Wake("job-1")
 			require.NoError(t, evaluator.evaluateWoken(context.Background()))
 
 			assert.Len(t, st.inserted, 1)
-			assert.Len(t, notifier.calls, tc.warnings)
+			assert.Len(t, st.warnings, tc.warnings)
 		})
 	}
 }

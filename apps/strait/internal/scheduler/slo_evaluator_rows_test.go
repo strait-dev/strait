@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -37,23 +36,19 @@ func TestINS061_BudgetUnderTwentyPercentPublishesWarningOnce(t *testing.T) {
 				}},
 				stats: &store.JobHealthStats{TotalRuns: 1000, SuccessRate: tc.successPct},
 			}
-			notifier := &mockSLOWebhookNotifier{}
-			evaluator := NewSLOEvaluator(st, nil, WithSLOWebhookNotifier(notifier))
+			evaluator := NewSLOEvaluator(st, nil)
 
 			require.NoError(t, evaluator.Evaluate(context.Background()))
 
 			require.Len(t, st.inserted, 1)
 			assert.InDelta(t, tc.wantBudget, st.inserted[0].BudgetRemaining, 1e-9)
 			if !tc.wantWarning {
-				assert.Empty(t, notifier.calls)
+				assert.Empty(t, st.warnings)
 				return
 			}
-			require.Len(t, notifier.calls, 1, "one event per evaluation")
-			assert.Equal(t, "proj-1", notifier.calls[0].projectID)
-			var payload map[string]any
-			require.NoError(t, json.Unmarshal(notifier.calls[0].payload, &payload))
-			assert.Equal(t, domain.WebhookEventSLOBudgetWarning, payload["event"])
-			assert.Equal(t, "slo-1", payload["slo_id"])
+			require.Len(t, st.warnings, 1, "one event per evaluation")
+			assert.Equal(t, "proj-1", st.warnings[0].projectID)
+			assert.Equal(t, "slo-1", st.warnings[0].warning.SLOID)
 		})
 	}
 }

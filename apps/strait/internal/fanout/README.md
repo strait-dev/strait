@@ -1,9 +1,8 @@
 # fanout
 
 Queues one delivery row for each receiver of an event, for the events a background pass or the
-pipeline engine announces itself: approval requests, decisions, expiries and reminders, cost
-anomalies, and SLO budget warnings. It sends nothing; the notification and webhook workers send
-the rows. Events that go through the outbox are fanned out by the relay in `events`, not here.
+pipeline engine announces itself: approval requests, decisions, expiries and reminders, and cost
+anomalies. It sends nothing; the notification worker sends the rows. Events that go through the outbox are fanned out by the relay in `events`, not here.
 
 ## Interface
 
@@ -11,12 +10,9 @@ the rows. Events that go through the outbox are fanned out by the relay in `even
   channel, project, event type and payload; the status and attempt budget are filled in, in place.
   When the store supports `NotificationBatchStore`, the rows go in one statement; a failed batch
   falls back to one write per row.
-- `Webhooks(ctx, rows, deliveries)`: one webhook row per delivery, due at once on the exponential
-  policy. The caller names the subscription, project, URL and payload; the ID is filled in too.
-- Both return when every row was tried, with `errs[i]` the failure of `deliveries[i]`. A failed row
+- It returns when every row was tried, with `errs[i]` the failure of `deliveries[i]`. A failed row
   is not tried again and stops no other; the caller logs it.
-- `NotificationStore`, `NotificationBatchStore`, `WebhookStore`: one method each.
-  `*store.Queries` satisfies all three.
+- `NotificationStore`, `NotificationBatchStore`: one method each. `*store.Queries` satisfies both.
 
 Who receives (subscribed, active, in the run's environment) is the caller's rule.
 
@@ -27,8 +23,8 @@ single-row writes are in flight at once.
 
 ## Seams
 
-`NotificationStore`, `NotificationBatchStore` and `WebhookStore`: `*store.Queries` in production,
-fakes in tests. Real.
+`NotificationStore` and `NotificationBatchStore`: `*store.Queries` in production, fakes in tests.
+Real.
 
 ## Edges
 
@@ -36,7 +32,7 @@ Imports `domain` and `store`. Imported by `scheduler` and `pipelines`.
 
 ## Data
 
-Writes `notification_deliveries` and `webhook_deliveries` through the store.
+Writes `notification_deliveries` through the store.
 
 ## How it works
 
@@ -64,7 +60,7 @@ Writes `notification_deliveries` and `webhook_deliveries` through the store.
 Unit tests with slow fake stores under `synctest`, including the batch store, its fallback and
 transaction contexts, and integration tests on a real database for batch records, statement
 count, fallback row attribution and a request transaction. The scenario IDs are `EVT-325` to
-`EVT-327`; the callers hold `EVT-321` to `EVT-324`.
+`EVT-327`; the callers hold `EVT-321` to `EVT-323`.
 
 ## Changing it
 

@@ -80,8 +80,7 @@ func TestConform_SLO_ListJobSLOs_WithEvaluation(t *testing.T) {
 		BudgetRemaining: 0.5,
 		EvaluatedAt:     time.Now().UTC(),
 	}
-	require.NoError(t, q.InsertSLOEvaluation(ctx,
-		eval))
+	require.NoError(t, q.RecordSLOEvaluation(ctx, mustProjectScope(t, job.ProjectID), eval, nil))
 
 	results, err := q.ListJobSLOs(ctx, job.ID)
 	require.NoError(t, err)
@@ -205,11 +204,11 @@ func TestConform_SLO_ListAllJobSLOs_HappyPath(t *testing.T) {
 	job1 := mustCreateJob(t, ctx, q, testutil.ID("project-slo-all-1"))
 	job2 := mustCreateJob(t, ctx, q, testutil.ID("project-slo-all-2"))
 
-	for _, jid := range []string{job1.ID, job2.ID} {
+	for _, job := range []*domain.Job{job1, job2} {
 		slo := &domain.JobSLO{
 			ID:          newID(),
-			JobID:       jid,
-			ProjectID:   testutil.ID("project-slo-all-1"),
+			JobID:       job.ID,
+			ProjectID:   job.ProjectID,
 			Metric:      "success_rate",
 			Target:      99.0,
 			WindowHours: 24,

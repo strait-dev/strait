@@ -57,6 +57,8 @@ const (
 	NotificationEventApprovalCompleted = "approval.completed"
 	NotificationEventBudgetThreshold   = "budget.threshold_reached"
 	NotificationEventCostAnomaly       = "cost.anomaly_detected"
+	// NotificationEventJobAnomaly is a job whose duration or failure rate left its usual range.
+	NotificationEventJobAnomaly = "job.anomaly_detected"
 )
 
 // NotificationChannel represents a configured notification destination for a project.

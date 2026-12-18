@@ -732,13 +732,13 @@ func TestINS066_PruneSLOEvaluationsBefore(t *testing.T) {
 	now := time.Now().UTC()
 	ages := []time.Duration{0, 24 * time.Hour, 89 * 24 * time.Hour, 91 * 24 * time.Hour, 200 * 24 * time.Hour}
 	for _, age := range ages {
-		require.NoError(t, q.InsertSLOEvaluation(ctx, &domain.JobSLOEvaluation{
+		require.NoError(t, q.RecordSLOEvaluation(ctx, mustProjectScope(t, projectID), &domain.JobSLOEvaluation{
 			ID:              covID(),
 			SLOID:           slo.ID,
 			CurrentValue:    99.0,
 			BudgetRemaining: 0.5,
 			EvaluatedAt:     now.Add(-age),
-		}))
+		}, nil))
 	}
 
 	// INS-066: rows older than 90 days go, the others stay.
