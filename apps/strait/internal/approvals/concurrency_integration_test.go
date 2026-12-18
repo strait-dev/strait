@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -171,6 +172,27 @@ func TestRemovedWhileDeciding(t *testing.T) {
 			require.NoError(t, err)
 			require.ErrorContains(t, removed, "lock timeout")
 			settled(t, a)
+		})
+	}
+}
+
+// APPR-090: the time to answer passes after the look at the approval and before the write of the answer. The write
+// checks the clock again, so nothing of the answer is kept, and the timer still ends the approval as expired.
+func TestExpiresWhileDeciding(t *testing.T) {
+	for _, answer := range []func(*approvals.Approval) approvals.Answer{approve, reject} {
+		w := newWorld(t)
+		a := w.step(t, func(r *approvals.StepRequest) { r.Timeout = time.Hour })
+		t.Run("APPR-090 "+string(answer(a).Verdict), func(t *testing.T) {
+			w.onRuns(t, testRuns{q: w.q, lock: sync.OnceFunc(func() { elapse(t, a.ID, time.Hour) })})
+			_, err := w.s.Decide(t.Context(), w.scope, w.user("ana"), answer(a))
+			require.ErrorIs(t, err, approvals.ErrExpired)
+			assert.Equal(t, approvals.StatePending, state(t, a))
+			assert.Zero(t, decisions(t, a))
+			assert.Zero(t, wakes(t, a))
+			assert.Equal(t, []string{approvals.ActionRequested}, recorded(t, a))
+
+			require.NoError(t, w.fire(t.Context(), a.ID))
+			assert.Equal(t, approvals.StateExpired, settled(t, a))
 		})
 	}
 }

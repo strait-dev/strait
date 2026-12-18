@@ -79,7 +79,8 @@ type CallbackStore interface {
 	GetRunsByIDsScoped(ctx context.Context, scope storepkg.TenantScope, ids []string) (map[string]*domain.JobRun, error)
 	ListCanceledStepJobIDsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]string, error)
 	CancelJobRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
-	SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (int64, error)
+	SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (storepkg.SkippedSteps, error)
+	CancelStepWaitsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID, stepRunID, reason string) error
 	GetStepOutputsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	ListStepsByPipelineVersionScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineID string, version int) ([]domain.PipelineStep, error)
 	GetPipelineScoped(ctx context.Context, scope storepkg.ProjectScope, id string) (*domain.Pipeline, error)

@@ -4,7 +4,8 @@
 
 An event ends every open wait on its key that may take it, also a wait that opens while the event is sent, and
 also after a kill at any point. Each wait ends once, by an event, its timeout or a cancel. A run takes an event
-for one of its waits only.
+for one of its waits only, and only for a step that still waits: the wait of a step that an operator skipped or
+completed takes nothing.
 
 ## What each action stands for
 
@@ -17,6 +18,7 @@ for one of its waits only.
 | `KillDelivery` | the leader dies before that commit, and the next one takes the same timer |
 | `FireMatch`, `TimeOut` | the `event_match` and `event_timeout` timers of a wait; a timeout takes a stored event first |
 | `Cancel` | the cancel of a wait or of its run, which locks the run first |
+| `EndByHand` | `StepCallback.SkipStep` and `ForceCompleteStep`, which close the wait with `store.CancelStepWaitsScoped`, and the skip of the steps after a failed one (`store.SkipStepRunsByRefs`) |
 
 The locks are in [wait-lock-order](../wait-lock-order/README.md) and [lockorder](../lockorder/README.md).
 
@@ -29,6 +31,7 @@ everystate EventWait.tla                                          # exit 0
 everystate -config EventWaitBroken.cfg EventWait.tla              # exit 12, NothingMissed
 everystate -config EventWaitBrokenRecheck.cfg EventWait.tla       # exit 12, OneWinner
 everystate -config EventWaitBrokenCursor.cfg EventWait.tla        # exit 12, NothingMissed
+everystate -config EventWaitBrokenHand.cfg EventWait.tla          # exit 12, LiveWaitTakesIt
 ```
 
 | Constant | Without the guard | Configuration |
@@ -36,6 +39,7 @@ everystate -config EventWaitBrokenCursor.cfg EventWait.tla        # exit 12, Not
 | `Barrier` | a wait whose insert did not see the event commits after the delivery read the open waits, and nobody looks at it again | `EventWaitBroken.cfg` |
 | `Recheck` | a delivery ends a wait that a timeout or a cancel ended after it was read | `EventWaitBrokenRecheck.cfg` |
 | `OneCommit` | the leader dies after the cursor moved past a wait and before the wait ended | `EventWaitBrokenCursor.cfg` |
+| `HandCloses` | a step ends by hand and its wait stays open, so it takes the event from the wait of another step | `EventWaitBrokenHand.cfg` |
 
 ## Bounds and limits
 

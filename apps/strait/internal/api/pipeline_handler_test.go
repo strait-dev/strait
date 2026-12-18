@@ -2693,11 +2693,12 @@ func TestHandleTriggerPipelineWithStepOverrides(t *testing.T) {
 		)
 	})
 
-	t.Run("step_overrides error propagated", func(t *testing.T) {
+	t.Run("PIPE-063 an override of an unknown step is a bad request", func(t *testing.T) {
 		t.Parallel()
 		trigger := &mockPipelineTrigger{
 			triggerPipelineFn: func(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride) (*domain.PipelineRun, error) {
-				return nil, fmt.Errorf("apply step overrides: step override references unknown step_ref %q", "nonexistent")
+				return nil, fmt.Errorf("apply step overrides: %w: step override references unknown step_ref %q",
+					domain.ErrStepOverrideRefused, "nonexistent")
 			},
 		}
 		ms := &APIStoreMock{
@@ -2710,9 +2711,8 @@ func TestHandleTriggerPipelineWithStepOverrides(t *testing.T) {
 		w := httptest.NewRecorder()
 		body := `{"project_id":"proj-1","step_overrides":[{"step_ref":"nonexistent","enabled":false}]}`
 		srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/pipelines/wf-1/trigger", body))
-		require.Equal(t, http.StatusInternalServerError,
-
-			w.Code)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+		require.Contains(t, w.Body.String(), "nonexistent")
 	})
 }
 

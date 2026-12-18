@@ -860,28 +860,71 @@ const cancelStepRunsSQL = `
 		WHERE pipeline_run_id = $1
 		  AND status NOT IN ('completed', 'failed', 'skipped', 'canceled')`
 
-// SkipStepRunsByRefs skips the named steps that have not started or that wait. A step that runs
-// keeps running: running to skipped is no move of the step table, and its job run would go on with
-// no step to end. It is reached when an operator completed a step between it and the failed one.
-func (q *Queries) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (int64, error) {
+// SkippedSteps is what SkipStepRunsByRefs skipped.
+type SkippedSteps struct {
+	Steps int64
+	// AskedPeople names the skipped step runs whose approval still waits. The caller cancels it.
+	AskedPeople []string
+}
+
+// SkipStepRunsByRefs skips the named steps that have not started or that wait, and closes the waits
+// of those that wait: a wait left open would take the next event of its key from a step that needs
+// it (specs/event-wait). A step that runs keeps running: running to skipped is no move of the step
+// table, and its job run would go on with no step to end. A step that runs or waits is reached when
+// an operator completed a step between it and the failed one.
+func (q *Queries) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (SkippedSteps, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SkipStepRunsByRefs")
 	defer span.End()
 
 	if len(refs) == 0 {
-		return 0, nil
+		return SkippedSteps{}, nil
 	}
 
 	query := `
-		UPDATE pipeline_step_runs
-		SET status = 'skipped', advanced = true, finished_at = $3
-		WHERE pipeline_run_id = $1
-		  AND step_ref = ANY($2)
-		  AND status IN ('pending', 'waiting')`
-	tag, err := q.db.Exec(ctx, query, pipelineRunID, refs, finishedAt)
-	if err != nil {
-		return 0, fmt.Errorf("skip step runs by refs: %w", err)
+		WITH skipped AS (
+			UPDATE pipeline_step_runs
+			SET status = 'skipped', advanced = true, finished_at = $3
+			WHERE pipeline_run_id = $1
+			  AND step_ref = ANY($2)
+			  AND status IN ('pending', 'waiting')
+			RETURNING id
+		),
+		waits AS (
+			UPDATE run_waits SET status = 'canceled', error = 'step skipped', updated_at = now()
+			WHERE pipeline_run_id = $1 AND status = 'waiting' AND pipeline_step_run_id IN (SELECT id FROM skipped)
+		)
+		SELECT (SELECT count(*) FROM skipped),
+		       ARRAY(SELECT a.pipeline_step_run_id::text FROM approvals a
+		             WHERE a.project_id = (SELECT r.project_id FROM runs r WHERE r.id = $1 AND r.kind = 'pipeline')
+		               AND a.run_id = $1 AND a.state = 'pending' AND a.pipeline_step_run_id IN (SELECT id FROM skipped)
+		             ORDER BY a.id)`
+	var skipped SkippedSteps
+	if err := q.db.QueryRow(ctx, query, pipelineRunID, refs, finishedAt).Scan(&skipped.Steps, &skipped.AskedPeople); err != nil {
+		return SkippedSteps{}, fmt.Errorf("skip step runs by refs: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	return skipped, nil
+}
+
+// CancelStepWaitsScoped closes the open waits of a step that an operator ends by hand, for an event
+// or for a sleep, so that a later event goes to a step that still waits. The timers of the waits stay,
+// and do nothing when they fire: the timer driver takes a timer before the run, so a writer that
+// holds the run and deletes the timer could deadlock with it (specs/lockorder, EndLeavesTimer).
+// The caller holds the pipeline run.
+func (q *Queries) CancelStepWaitsScoped(ctx context.Context, scope ProjectScope, pipelineRunID, stepRunID, reason string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelStepWaitsScoped")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("cancel waits of step: %w", err)
+	}
+	if _, err := q.db.Exec(ctx, `
+		UPDATE run_waits SET status = 'canceled', error = $4, updated_at = now()
+		WHERE project_id = $1 AND pipeline_run_id = $2 AND pipeline_step_run_id = $3 AND status = 'waiting'`,
+		projectID, pipelineRunID, stepRunID, reason); err != nil {
+		return fmt.Errorf("cancel waits of step: %w", err)
+	}
+	return nil
 }
 
 func scanPipelineStepRun(scanner scanTarget) (*domain.PipelineStepRun, error) {

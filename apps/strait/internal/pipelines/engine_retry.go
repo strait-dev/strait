@@ -70,7 +70,7 @@ func (e *PipelineEngine) retryDefinition(ctx context.Context, original *domain.P
 	if err != nil {
 		return nil, fmt.Errorf("list pipeline steps: %w", err)
 	}
-	if steps, err = ApplyStepOverrides(steps, original.StepOverrides); err != nil {
+	if steps, err = ApplyNewRunOverrides(steps, original.StepOverrides); err != nil {
 		return nil, fmt.Errorf("apply step overrides: %w", err)
 	}
 	return steps, nil
@@ -313,6 +313,30 @@ func (e *PipelineEngine) retryRun(
 	return wfRun, nil
 }
 
+// ApplyNewRunOverrides is ApplyStepOverrides for a run that is about to start, or a plan of one. It refuses
+// overrides that turn off a step the condition of a remaining step reads: that condition could never be
+// evaluated, and its step would hold the run open. A run that exists already is read with
+// ApplyStepOverrides, so that it can still be moved and canceled. Each refusal is the caller's to correct and
+// wraps ErrStepOverrideRefused.
+func ApplyNewRunOverrides(steps []domain.PipelineStep, overrides []domain.StepOverride) ([]domain.PipelineStep, error) {
+	kept, err := ApplyStepOverrides(steps, overrides)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrStepOverrideRefused, err)
+	}
+	if len(kept) == len(steps) {
+		return kept, nil
+	}
+	for i := range kept {
+		for _, ref := range conditionStepRefs(kept[i].Condition) {
+			if !stepRefExists(kept, ref) && stepRefExists(steps, ref) {
+				return nil, fmt.Errorf("%w: the condition of step %q reads step %q, which is turned off",
+					domain.ErrStepOverrideRefused, kept[i].StepRef, ref)
+			}
+		}
+	}
+	return kept, nil
+}
+
 // ApplyStepOverrides filters steps based on trigger-time overrides.
 // Steps whose step_ref appears in overrides with enabled=false are removed.
 // Remaining steps have their depends_on lists pruned of any removed refs.
@@ -448,13 +472,7 @@ func applySingleDisabledStepOverride(steps []domain.PipelineStep, disabledRef st
 	copy(filtered[disabledIdx:], steps[disabledIdx+1:])
 
 	for i := range filtered {
-		deps := filtered[i].DependsOn
-		if at := slices.Index(deps, disabledRef); at >= 0 {
-			pruned := make([]string, 0, len(deps)-1)
-			pruned = append(pruned, deps[:at]...)
-			pruned = append(pruned, deps[at+1:]...)
-			filtered[i].DependsOn = pruned
-		}
+		filtered[i].DependsOn = withoutDependencies(filtered[i].DependsOn, func(ref string) bool { return ref == disabledRef })
 	}
 
 	return filtered, nil

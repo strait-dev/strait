@@ -997,7 +997,7 @@ type mockCallbackStore struct {
 	listFailedStepRunRefsFn             func(ctx context.Context, pipelineRunID string) ([]string, error)
 	getPipelineStepCompletionSummaryFn  func(ctx context.Context, pipelineRunID string) (store.PipelineStepCompletionSummary, error)
 	cancelNonTerminalStepRunsFn         func(ctx context.Context, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
-	skipStepRunsByRefsFn                func(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (int64, error)
+	skipStepRunsByRefsFn                func(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (store.SkippedSteps, error)
 	getStepOutputsFn                    func(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error)
 	listStepsByPipelineVerFn            func(ctx context.Context, pipelineID string, version int) ([]domain.PipelineStep, error)
 	getPipelineFn                       func(ctx context.Context, id string) (*domain.Pipeline, error)
@@ -1273,12 +1273,12 @@ func (m *mockCallbackStore) CancelNonTerminalStepRuns(ctx context.Context, pipel
 	return count, nil
 }
 
-func (m *mockCallbackStore) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (int64, error) {
+func (m *mockCallbackStore) SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (store.SkippedSteps, error) {
 	if m.skipStepRunsByRefsFn != nil {
 		return m.skipStepRunsByRefsFn(ctx, pipelineRunID, refs, finishedAt)
 	}
 	if m.listStepRunsByPipelineRun == nil {
-		return 0, nil
+		return store.SkippedSteps{}, nil
 	}
 	want := make(map[string]struct{}, len(refs))
 	for _, ref := range refs {
@@ -1286,10 +1286,10 @@ func (m *mockCallbackStore) SkipStepRunsByRefs(ctx context.Context, pipelineRunI
 	}
 	runs, err := m.listStepRunsByPipelineRun(ctx, pipelineRunID, 10000, nil)
 	if err != nil {
-		return 0, err
+		return store.SkippedSteps{}, err
 	}
 	if m.updateStepRunStatusFn == nil {
-		return 0, nil
+		return store.SkippedSteps{}, nil
 	}
 	var count int64
 	for i := range runs {
@@ -1298,11 +1298,15 @@ func (m *mockCallbackStore) SkipStepRunsByRefs(ctx context.Context, pipelineRunI
 			continue
 		}
 		if err := m.updateStepRunStatusFn(ctx, sr.ID, domain.StepSkipped, map[string]any{"finished_at": finishedAt}); err != nil {
-			return count, err
+			return store.SkippedSteps{Steps: count}, err
 		}
 		count++
 	}
-	return count, nil
+	return store.SkippedSteps{Steps: count}, nil
+}
+
+func (m *mockCallbackStore) CancelStepWaitsScoped(context.Context, store.ProjectScope, string, string, string) error {
+	return nil
 }
 
 func (m *mockCallbackStore) GetStepOutputs(ctx context.Context, pipelineRunID string, stepRefs []string) (map[string]json.RawMessage, error) {
@@ -2368,8 +2372,8 @@ func TestStepCallback_skipDependentSteps(t *testing.T) {
 	t.Run("skip_step_runs_by_refs_error", func(t *testing.T) {
 		t.Parallel()
 		ms := &mockCallbackStore{
-			skipStepRunsByRefsFn: func(_ context.Context, _ string, _ []string, _ time.Time) (int64, error) {
-				return 0, errors.New("db down")
+			skipStepRunsByRefsFn: func(_ context.Context, _ string, _ []string, _ time.Time) (store.SkippedSteps, error) {
+				return store.SkippedSteps{}, errors.New("db down")
 			},
 		}
 		cb := NewStepCallback(ms, NewPipelineEngine(&mockEngineStore{}, &mockEngineQueue{}, slog.Default()), slog.Default())

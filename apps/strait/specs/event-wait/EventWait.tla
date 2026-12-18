@@ -8,7 +8,8 @@ EXTENDS Naturals, FiniteSets
 CONSTANTS
   Barrier,   \* TRUE: a delivery waits for the transactions that are opening a wait on the key
   Recheck,   \* TRUE: what ends a wait reads it again under the lock of its run
-  OneCommit  \* TRUE: the delivery moves its cursor in the transaction that ends the waits
+  OneCommit, \* TRUE: the delivery moves its cursor in the transaction that ends the waits
+  HandCloses \* TRUE: an operator who skips or completes the step of a wait closes the wait with it
 
 \* The waits 1 and 2 are of one run, and the wait 3 is of another. Their ids are in this order.
 Waits == 1..3
@@ -26,10 +27,11 @@ VARIABLES
   holding,    \* the block a delivery has read, or None
   ends,       \* per wait: how many times it ended
   uses,       \* per run: how many of its waits took the event
+  over,       \* the waits whose step an operator ended by hand
   opens,      \* how many more opening transactions may die
   kills       \* how many more deliveries may die
 
-vars == <<open, seen, match, stored, due, cursor, holding, ends, uses, opens, kills>>
+vars == <<open, seen, match, stored, due, cursor, holding, ends, uses, over, opens, kills>>
 
 Ended == {"received", "overdue", "canceled"}
 
@@ -43,6 +45,7 @@ Init ==
   /\ holding = None
   /\ ends = [w \in Waits |-> 0]
   /\ uses = [r \in Runs |-> 0]
+  /\ over = {}
   /\ opens = 1
   /\ kills = 1
 
@@ -53,26 +56,26 @@ Send ==
   /\ ~stored
   /\ stored' = TRUE
   /\ due' = TRUE
-  /\ UNCHANGED <<open, seen, match, cursor, holding, ends, uses, opens, kills>>
+  /\ UNCHANGED <<over, open, seen, match, cursor, holding, ends, uses, opens, kills>>
 
 \* store.CreateEventTrigger: the shared lock of the key, then one statement that inserts the wait and
 \* reads what is committed at that moment, then the commit.
 TakeKey(w) ==
   /\ open[w] = "no"
   /\ open' = [open EXCEPT ![w] = "locked"]
-  /\ UNCHANGED <<seen, match, stored, due, cursor, holding, ends, uses, opens, kills>>
+  /\ UNCHANGED <<over, seen, match, stored, due, cursor, holding, ends, uses, opens, kills>>
 
 Insert(w) ==
   /\ open[w] = "locked"
   /\ open' = [open EXCEPT ![w] = "written"]
   /\ seen' = [seen EXCEPT ![w] = MayUse(w)]
-  /\ UNCHANGED <<match, stored, due, cursor, holding, ends, uses, opens, kills>>
+  /\ UNCHANGED <<over, match, stored, due, cursor, holding, ends, uses, opens, kills>>
 
 CommitOpen(w) ==
   /\ open[w] = "written"
   /\ open' = [open EXCEPT ![w] = "waiting"]
   /\ match' = IF seen[w] THEN match \cup {w} ELSE match
-  /\ UNCHANGED <<seen, stored, due, cursor, holding, ends, uses, opens, kills>>
+  /\ UNCHANGED <<over, seen, stored, due, cursor, holding, ends, uses, opens, kills>>
 
 AbortOpen(w) ==
   /\ open[w] \in {"locked", "written"}
@@ -80,7 +83,7 @@ AbortOpen(w) ==
   /\ opens' = opens - 1
   /\ open' = [open EXCEPT ![w] = "no"]
   /\ seen' = [seen EXCEPT ![w] = FALSE]
-  /\ UNCHANGED <<match, stored, due, cursor, holding, ends, uses, kills>>
+  /\ UNCHANGED <<over, match, stored, due, cursor, holding, ends, uses, kills>>
 
 Opening == {w \in Waits : open[w] \in {"locked", "written"}}
 
@@ -99,7 +102,7 @@ ReadBlock ==
      ELSE /\ holding' = First(Reachable)
           /\ cursor' = IF OneCommit THEN cursor ELSE First(Reachable)
           /\ UNCHANGED due
-  /\ UNCHANGED <<open, seen, match, stored, ends, uses, opens, kills>>
+  /\ UNCHANGED <<over, open, seen, match, stored, ends, uses, opens, kills>>
 
 Receive(w) ==
   /\ open' = [open EXCEPT ![w] = "received"]
@@ -115,21 +118,21 @@ CommitBlock ==
      ELSE UNCHANGED <<open, ends, uses>>
   /\ cursor' = holding
   /\ holding' = None
-  /\ UNCHANGED <<seen, match, stored, due, opens, kills>>
+  /\ UNCHANGED <<over, seen, match, stored, due, opens, kills>>
 
 KillDelivery ==
   /\ holding # None
   /\ kills > 0
   /\ kills' = kills - 1
   /\ holding' = None
-  /\ UNCHANGED <<open, seen, match, stored, due, cursor, ends, uses, opens>>
+  /\ UNCHANGED <<over, open, seen, match, stored, due, cursor, ends, uses, opens>>
 
 \* The event_match timer of one wait.
 FireMatch(w) ==
   /\ w \in match
   /\ match' = match \ {w}
   /\ IF open[w] = "waiting" /\ MayUse(w) THEN Receive(w) ELSE UNCHANGED <<open, ends, uses>>
-  /\ UNCHANGED <<seen, stored, due, cursor, holding, opens, kills>>
+  /\ UNCHANGED <<over, seen, stored, due, cursor, holding, opens, kills>>
 
 \* The event_timeout timer takes a stored event first.
 TimeOut(w) ==
@@ -139,18 +142,29 @@ TimeOut(w) ==
      ELSE /\ open' = [open EXCEPT ![w] = "overdue"]
           /\ ends' = [ends EXCEPT ![w] = @ + 1]
           /\ UNCHANGED uses
-  /\ UNCHANGED <<seen, match, stored, due, cursor, holding, opens, kills>>
+  /\ UNCHANGED <<over, seen, match, stored, due, cursor, holding, opens, kills>>
 
 Cancel(w) ==
   /\ open[w] = "waiting"
   /\ open' = [open EXCEPT ![w] = "canceled"]
   /\ ends' = [ends EXCEPT ![w] = @ + 1]
+  /\ UNCHANGED <<over, seen, match, stored, due, cursor, holding, uses, opens, kills>>
+
+\* StepCallback.SkipStep and ForceCompleteStep, and the skip of the steps after a failed one: the step of the wait
+\* ends without its event.
+EndByHand(w) ==
+  /\ open[w] = "waiting" /\ w \notin over
+  /\ over' = over \cup {w}
+  /\ IF HandCloses
+     THEN /\ open' = [open EXCEPT ![w] = "canceled"]
+          /\ ends' = [ends EXCEPT ![w] = @ + 1]
+     ELSE UNCHANGED <<open, ends>>
   /\ UNCHANGED <<seen, match, stored, due, cursor, holding, uses, opens, kills>>
 
 Next ==
   \/ Send \/ ReadBlock \/ CommitBlock \/ KillDelivery
   \/ \E w \in Waits :
-       TakeKey(w) \/ Insert(w) \/ CommitOpen(w) \/ AbortOpen(w) \/ FireMatch(w) \/ TimeOut(w) \/ Cancel(w)
+       TakeKey(w) \/ Insert(w) \/ CommitOpen(w) \/ AbortOpen(w) \/ FireMatch(w) \/ TimeOut(w) \/ Cancel(w) \/ EndByHand(w)
 
 Spec == Init /\ [][Next]_vars
 
@@ -164,6 +178,7 @@ TypeOK ==
   /\ holding \in 0..3
   /\ ends \in [Waits -> Nat]
   /\ uses \in [Runs -> Nat]
+  /\ over \subseteq Waits
   /\ opens \in 0..1
   /\ kills \in 0..1
 
@@ -172,6 +187,9 @@ OneWinner == \A w \in Waits : ends[w] <= 1
 
 \* A run takes the event for one of its waits only.
 UsedOnce == \A r \in Runs : uses[r] <= 1
+
+\* The event is for a step that still waits: one that ended by hand does not use it up for its run.
+LiveWaitTakesIt == \A w \in over : open[w] # "received"
 
 \* Once nothing is left to deliver, no open wait is left that may take the event.
 NothingMissed ==

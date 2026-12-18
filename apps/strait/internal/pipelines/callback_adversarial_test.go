@@ -16,6 +16,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 	"strait/internal/testutil/tasks"
 )
@@ -439,11 +440,11 @@ func TestSkipDependentSteps_NoDependents_PIPE085(t *testing.T) {
 	t.Parallel()
 	skippedRefs := make(map[string]bool)
 	ms := &mockCallbackStore{
-		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (int64, error) {
+		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (store.SkippedSteps, error) {
 			for _, ref := range refs {
 				skippedRefs[ref] = true
 			}
-			return int64(len(refs)), nil
+			return store.SkippedSteps{Steps: int64(len(refs))}, nil
 		},
 	}
 	cb := newTestCallback(ms)
@@ -468,11 +469,11 @@ func TestSkipDependentSteps_DiamondDAG(t *testing.T) {
 	t.Parallel()
 	skippedRefs := make(map[string]bool)
 	ms := &mockCallbackStore{
-		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (int64, error) {
+		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (store.SkippedSteps, error) {
 			for _, ref := range refs {
 				skippedRefs[ref] = true
 			}
-			return int64(len(refs)), nil
+			return store.SkippedSteps{Steps: int64(len(refs))}, nil
 		},
 	}
 	cb := newTestCallback(ms)
@@ -500,11 +501,11 @@ func TestSkipDependentSteps_FanOut(t *testing.T) {
 	t.Parallel()
 	skippedRefs := make(map[string]bool)
 	ms := &mockCallbackStore{
-		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (int64, error) {
+		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (store.SkippedSteps, error) {
 			for _, ref := range refs {
 				skippedRefs[ref] = true
 			}
-			return int64(len(refs)), nil
+			return store.SkippedSteps{Steps: int64(len(refs))}, nil
 		},
 	}
 	cb := newTestCallback(ms)
@@ -531,11 +532,11 @@ func TestSkipDependentSteps_DeepChain(t *testing.T) {
 	t.Parallel()
 	skippedRefs := make(map[string]bool)
 	ms := &mockCallbackStore{
-		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (int64, error) {
+		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (store.SkippedSteps, error) {
 			for _, ref := range refs {
 				skippedRefs[ref] = true
 			}
-			return int64(len(refs)), nil
+			return store.SkippedSteps{Steps: int64(len(refs))}, nil
 		},
 	}
 	cb := newTestCallback(ms)
@@ -564,11 +565,11 @@ func TestSkipDependentSteps_MiddleNodeFail(t *testing.T) {
 	t.Parallel()
 	skippedRefs := make(map[string]bool)
 	ms := &mockCallbackStore{
-		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (int64, error) {
+		skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (store.SkippedSteps, error) {
 			for _, ref := range refs {
 				skippedRefs[ref] = true
 			}
-			return int64(len(refs)), nil
+			return store.SkippedSteps{Steps: int64(len(refs))}, nil
 		},
 	}
 	cb := newTestCallback(ms)
@@ -592,8 +593,8 @@ func TestSkipDependentSteps_MiddleNodeFail(t *testing.T) {
 func TestSkipDependentSteps_StoreError(t *testing.T) {
 	t.Parallel()
 	ms := &mockCallbackStore{
-		skipStepRunsByRefsFn: func(_ context.Context, _ string, _ []string, _ time.Time) (int64, error) {
-			return 0, errors.New("db error")
+		skipStepRunsByRefsFn: func(_ context.Context, _ string, _ []string, _ time.Time) (store.SkippedSteps, error) {
+			return store.SkippedSteps{}, errors.New("db error")
 		},
 	}
 	cb := newTestCallback(ms)

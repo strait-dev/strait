@@ -124,15 +124,15 @@ func conditionJSONDepth(raw []byte) int {
 func evaluateConditionResult(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
 	condType := cond.Get("type").String()
 	switch condType {
-	case "step_status":
+	case conditionStepStatus:
 		return evaluateStepStatusCondition(cond, stepStatuses)
-	case "step_status_in":
+	case conditionStepStatusIn:
 		return evaluateStepStatusInCondition(cond, stepStatuses)
-	case "not":
+	case conditionNot:
 		return evaluateNotCondition(cond, stepStatuses)
-	case "all_of":
+	case conditionAllOf:
 		return evaluateAllOfCondition(cond, stepStatuses)
-	case "any_of":
+	case conditionAnyOf:
 		return evaluateAnyOfCondition(cond, stepStatuses)
 	case "eq", "ne", "gt", conditionGTE, "lt", conditionLTE, conditionContains, "in", conditionRegex:
 		return evaluateBinaryCondition(condType, cond, stepStatuses)
@@ -157,7 +157,7 @@ func evaluateStepStatusCondition(cond gjson.Result, stepStatuses map[string]doma
 	invalidShape := stepRefValue.Exists() && stepRefValue.Type != gjson.String
 	invalidShape = invalidShape || (statusValue.Exists() && statusValue.Type != gjson.String)
 	if invalidShape {
-		if err := decodeCondition(cond, "step_status", &stepStatusCondition{}); err != nil {
+		if err := decodeCondition(cond, conditionStepStatus, &stepStatusCondition{}); err != nil {
 			return false, err
 		}
 	}
@@ -179,7 +179,7 @@ func evaluateStepStatusInCondition(cond gjson.Result, stepStatuses map[string]do
 	invalidShape := stepRefValue.Exists() && stepRefValue.Type != gjson.String
 	invalidShape = invalidShape || (allowedStatuses.Exists() && !allowedStatuses.IsArray())
 	if invalidShape {
-		if err := decodeCondition(cond, "step_status_in", &stepStatusInCondition{}); err != nil {
+		if err := decodeCondition(cond, conditionStepStatusIn, &stepStatusInCondition{}); err != nil {
 			return false, err
 		}
 	}
@@ -207,7 +207,7 @@ func evaluateStepStatusInCondition(cond gjson.Result, stepStatuses map[string]do
 		return true
 	})
 	if invalidAllowedStatus {
-		if err := decodeCondition(cond, "step_status_in", &stepStatusInCondition{}); err != nil {
+		if err := decodeCondition(cond, conditionStepStatusIn, &stepStatusInCondition{}); err != nil {
 			return false, err
 		}
 	}
@@ -227,7 +227,7 @@ func evaluateNotCondition(cond gjson.Result, stepStatuses map[string]domain.Step
 }
 
 func evaluateAllOfCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	conditions, err := compositeConditions(cond, "all_of")
+	conditions, err := compositeConditions(cond, conditionAllOf)
 	if err != nil {
 		return false, err
 	}
@@ -253,7 +253,7 @@ func evaluateAllOfCondition(cond gjson.Result, stepStatuses map[string]domain.St
 }
 
 func evaluateAnyOfCondition(cond gjson.Result, stepStatuses map[string]domain.StepRunStatus) (bool, error) {
-	conditions, err := compositeConditions(cond, "any_of")
+	conditions, err := compositeConditions(cond, conditionAnyOf)
 	if err != nil {
 		return false, err
 	}

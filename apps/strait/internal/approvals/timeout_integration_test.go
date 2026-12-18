@@ -3,6 +3,7 @@
 package approvals_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/approvals"
+	"strait/internal/store"
 )
 
 func TestTimeout(t *testing.T) {
@@ -97,6 +99,31 @@ func TestTimeout(t *testing.T) {
 		require.NoError(t, err)
 		_, err = w.s.Decide(t.Context(), w.scope, w.user("ana"), approve(b))
 		require.NoError(t, err, "the first approvers keep their rights")
+	})
+
+	t.Run("APPR-036 a timer that fires again after the escalation changes nothing", func(t *testing.T) {
+		w := newWorld(t)
+		w.channel(t, "")
+		w.route(t, func(r *approvals.Route) { r.EscalateTo, r.EscalateAfter = []string{"cy"}, 30*time.Minute })
+		a := w.action(t)
+		elapse(t, a.ID, 30*time.Minute)
+		require.NoError(t, w.fire(t.Context(), a.ID))
+		const marked = `SELECT escalated_at FROM approvals WHERE id = $1`
+		first := scan[time.Time](t, marked, a.ID)
+
+		execSQL(t, `INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('approval_escalation', $1, $2, now())`, a.ID, w.project)
+		require.NoError(t, w.fire(t.Context(), a.ID))
+		assert.Zero(t, scan[int](t, `SELECT count(*) FROM timers WHERE subject_id = $1 AND kind = 'approval_escalation'`, a.ID), "the timer was taken")
+		assert.Equal(t, first, scan[time.Time](t, marked, a.ID))
+		assert.Equal(t, []string{approvals.ActionRequested, approvals.ActionEscalated}, recorded(t, a))
+
+		system := store.NewSystemScope("approvals test")
+		require.NoError(t, w.q.RunInTx(store.PlatformContext(t.Context(), store.PlatformPipeline), func(ctx context.Context, q *store.Queries) error {
+			again, err := q.EscalateApprovals(ctx, system, []string{a.ID})
+			assert.Empty(t, again, "the write refuses it too, for a caller that read the approval before the escalation")
+			return err
+		}))
+		assert.Equal(t, first, scan[time.Time](t, marked, a.ID))
 	})
 
 	t.Run("APPR-045 outcome escalate gives the time again once, and the end never moves", func(t *testing.T) {

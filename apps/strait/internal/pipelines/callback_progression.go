@@ -358,7 +358,7 @@ func (s *StepCallback) skipStep(ctx context.Context, pipelineRunID, stepRef, rea
 
 	now := time.Now()
 
-	if err := s.cancelStepApproval(ctx, wc.run, stepRun, approvals.ReasonStepSkipped); err != nil {
+	if err := s.stopStepWait(ctx, wc.run, stepRun, approvals.ReasonStepSkipped); err != nil {
 		return err
 	}
 
@@ -413,7 +413,7 @@ func (s *StepCallback) forceCompleteStep(ctx context.Context, pipelineRunID, ste
 	}
 
 	now := time.Now()
-	if err := s.cancelStepApproval(ctx, wc.run, stepRun, approvals.ReasonStepCompleted); err != nil {
+	if err := s.stopStepWait(ctx, wc.run, stepRun, approvals.ReasonStepCompleted); err != nil {
 		return err
 	}
 	fields := map[string]any{fieldFinishedAt: now}

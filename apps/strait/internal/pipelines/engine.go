@@ -291,7 +291,7 @@ func (e *PipelineEngine) preparePipelineTrigger(
 		return preparedPipelineTrigger{}, fmt.Errorf("list pipeline steps by version: %w", err)
 	}
 	if len(stepOverrides) > 0 {
-		steps, err = ApplyStepOverrides(steps, stepOverrides)
+		steps, err = ApplyNewRunOverrides(steps, stepOverrides)
 		if err != nil {
 			return preparedPipelineTrigger{}, fmt.Errorf("apply step overrides: %w", err)
 		}

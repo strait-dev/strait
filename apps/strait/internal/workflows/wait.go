@@ -146,6 +146,9 @@ func checkWaitIdentity(step *StepWrite, field string) *ProtocolError {
 	return nil
 }
 
+// checkSelect checks a step.select (specs/workflowselect). A select is one journal row, opened waiting with one wait
+// for each branch. Strait decides it: the first wait that resolves is saved on the row with its label in decided_by,
+// and the waits of the other branches close in the same transaction, so every replay returns the same winner.
 func checkSelect(step *StepWrite, field string) *ProtocolError {
 	if step.Wait != nil {
 		return refuse(CodeBadRequest, field+".wait", "a select has branches, not wait")
@@ -283,7 +286,7 @@ func parseEventWait(wire *WaitWire, field string) (store.WorkflowWaitSpec, *Prot
 		return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field, "an event wait has no input")
 	}
 	if !utf8.ValidString(wire.Event) || utf8.RuneCountInString(wire.Event) > MaxEventKeyRunes ||
-		strings.ContainsFunc(wire.Event, unicode.IsControl) {
+		hasControl(wire.Event) {
 		return store.WorkflowWaitSpec{}, refuse(CodeBadRequest, field+".event",
 			fmt.Sprintf("is 1 to %d characters without control characters", MaxEventKeyRunes))
 	}
@@ -388,6 +391,8 @@ func checkInvokeTarget(target *InvokeWire, field string) *ProtocolError {
 	}
 	return nil
 }
+
+func hasControl(text string) bool { return strings.ContainsFunc(text, unicode.IsControl) }
 
 func waitTimeout(ms *int64, field string) (time.Duration, *ProtocolError) {
 	if ms == nil {
