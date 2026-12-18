@@ -4,7 +4,7 @@ description: "Diagnose delayed webhook deliveries and replay them without duplic
 icon: "send-horizontal"
 ---
 
-Use this runbook when webhook deliveries are delayed, failing, or accumulating for review.
+Use this runbook when webhook deliveries are delayed, failing, or accumulating for review. Two alerts lead here: `StraitDeliveriesBehind` and `StraitDeliveriesPausedLong`.
 
 Fix the receiver before replaying. Replay against a broken receiver only grows the backlog.
 
@@ -14,6 +14,23 @@ Fix the receiver before replaying. Replay against a broken receiver only grows t
 - Receiver URL or subscription ID
 - Receiver logs
 - Webhook signing secret
+
+## If an Alert Fired
+
+| Metric | Meaning |
+|---|---|
+| `strait_deliveries_oldest_due_seconds` | How long the delivery that is due the longest has waited to be sent, for each `sink`: `webhook`, `notification` and `log_drain`. `StraitDeliveriesBehind` fires above 900 for 10 minutes. It is 0 while deliveries are paused. |
+| `strait_deliveries_paused_seconds` | How long deliveries have been paused. `StraitDeliveriesPausedLong` fires above 3600. |
+
+For `StraitDeliveriesBehind`, a delivery that waits for its next attempt does not count, so the wait is on Strait's side:
+
+- Check that an `engine` or `all` mode process is running, and its log for errors of the delivery workers.
+- Check whether one slow receiver has a long queue. Each process sends at most `WEBHOOK_HOST_CONCURRENCY` requests to one host at once, so the queue of one host alone can raise the metric. The steps below show how to find it.
+- Check that the database is not [saturated](/operations/database-saturation).
+
+For `StraitDeliveriesPausedLong`, an operator [paused deliveries](/api-reference/admin-ops#pause-deliveries). Ask them whether the reason still holds, then lift the pause. What waited is sent then, and no attempt was used.
+
+When events do not become deliveries at all, the alert is `StraitEventSinkBehind`. See [Event Sink Behind](/operations/event-sink-behind).
 
 ## 1. Confirm Delivery Health
 

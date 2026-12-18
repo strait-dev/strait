@@ -208,6 +208,37 @@ groups:
             than 5 minutes. The other sinks are served. What this one misses is
             kept in event_sink_owed and written once the sink takes its rows.
 
+      - alert: StraitDeliveriesBehind
+        expr: max by (sink) (strait_deliveries_oldest_due_seconds) > 900
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Deliveries to customers are late
+          runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+          description: |
+            A {{ $labels.sink }} delivery has been due for more than 15 minutes
+            and was not sent. A delivery that waits for its next attempt is not
+            counted. Check the delivery workers, and whether one slow receiver
+            holds a long queue of its own.
+
+      - alert: StraitDeliveriesPausedLong
+        expr: max(strait_deliveries_paused_seconds) > 3600
+        for: 1m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: Deliveries have been paused for over an hour
+          runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+          description: |
+            An operator paused webhooks, notifications and log drains more than
+            an hour ago. Nothing is lost and no attempt is used, but customers
+            hear of nothing until the pause is lifted.
+
       - alert: StraitAnalyticsExportBehind
         expr: max(strait_events_outbox_oldest_unexported_seconds) > 900
         for: 10m

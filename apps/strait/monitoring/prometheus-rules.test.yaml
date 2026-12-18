@@ -1,0 +1,105 @@
+# Unit tests of the delivery alerts: promtool test rules prometheus-rules.test.yaml
+# (TestPrometheusRules_Promtool runs them when promtool is installed).
+rule_files:
+  - prometheus-rules.yaml
+
+evaluation_interval: 30s
+
+tests:
+  # One sink is owed events from minute 10 on and catches up at minute 40. The others stay at 0, and a second node
+  # reports the same sink.
+  - interval: 1m
+    input_series:
+      - series: 'strait_events_outbox_sink_oldest_owed_seconds{sink="webhook deliveries", instance="a"}'
+        values: '0x10 60+60x29 0x20'
+      - series: 'strait_events_outbox_sink_oldest_owed_seconds{sink="webhook deliveries", instance="b"}'
+        values: '0x10 60+60x29 0x20'
+      - series: 'strait_events_outbox_sink_oldest_owed_seconds{sink="notification deliveries", instance="a"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: StraitEventSinkBehind
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: StraitEventSinkBehind
+        exp_alerts:
+          - exp_labels: {app: strait, owner: platform, severity: page, sink: webhook deliveries}
+            exp_annotations:
+              summary: A sink of the event relay does not take its rows
+              runbook_url: https://docs.strait.dev/operations/event-sink-behind
+              description: |
+                The relay could not write to the webhook deliveries sink for more
+                than 5 minutes. The other sinks are served. What this one misses is
+                kept in event_sink_owed and written once the sink takes its rows.
+      - eval_time: 45m
+        alertname: StraitEventSinkBehind
+        exp_alerts: []
+
+  # Each of the three sinks that send to customers has its own alert.
+  - interval: 1m
+    input_series:
+      - series: 'strait_deliveries_oldest_due_seconds{sink="webhook"}'
+        values: '0+60x60'
+      - series: 'strait_deliveries_oldest_due_seconds{sink="notification"}'
+        values: '800x60'
+      - series: 'strait_deliveries_oldest_due_seconds{sink="log_drain"}'
+        values: '0x30 1000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: StraitDeliveriesBehind
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: StraitDeliveriesBehind
+        exp_alerts:
+          - exp_labels: {app: strait, owner: platform, severity: warning, sink: webhook}
+            exp_annotations: &webhook_late
+              summary: Deliveries to customers are late
+              runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+              description: |
+                A webhook delivery has been due for more than 15 minutes
+                and was not sent. A delivery that waits for its next attempt is not
+                counted. Check the delivery workers, and whether one slow receiver
+                holds a long queue of its own.
+      - eval_time: 50m
+        alertname: StraitDeliveriesBehind
+        exp_alerts:
+          - exp_labels: {app: strait, owner: platform, severity: warning, sink: webhook}
+            exp_annotations: *webhook_late
+          - exp_labels: {app: strait, owner: platform, severity: warning, sink: log_drain}
+            exp_annotations:
+              summary: Deliveries to customers are late
+              runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+              description: |
+                A log_drain delivery has been due for more than 15 minutes
+                and was not sent. A delivery that waits for its next attempt is not
+                counted. Check the delivery workers, and whether one slow receiver
+                holds a long queue of its own.
+
+  # A pause of 59 minutes says nothing, one of more than an hour does, and the end of the pause ends the alert.
+  - interval: 1m
+    input_series:
+      - series: 'strait_deliveries_paused_seconds'
+        values: '0+60x70 0x10'
+      - series: 'strait_deliveries_oldest_due_seconds{sink="webhook"}'
+        values: '0x80'
+    alert_rule_test:
+      - eval_time: 59m
+        alertname: StraitDeliveriesPausedLong
+        exp_alerts: []
+      - eval_time: 65m
+        alertname: StraitDeliveriesPausedLong
+        exp_alerts:
+          - exp_labels: {app: strait, owner: platform, severity: warning}
+            exp_annotations:
+              summary: Deliveries have been paused for over an hour
+              runbook_url: https://docs.strait.dev/operations/webhook-delivery-backlog
+              description: |
+                An operator paused webhooks, notifications and log drains more than
+                an hour ago. Nothing is lost and no attempt is used, but customers
+                hear of nothing until the pause is lifted.
+      - eval_time: 65m
+        alertname: StraitDeliveriesBehind
+        exp_alerts: []
+      - eval_time: 75m
+        alertname: StraitDeliveriesPausedLong
+        exp_alerts: []

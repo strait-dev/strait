@@ -73,6 +73,8 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_db_pool_max_conns` | gauge | Maximum pool size |
 | `strait_db_pool_total_conns` | gauge | Total connections in the pool (acquired, idle and being opened) |
 | `strait_db_stale_replication_slots` | gauge | Number of inactive replication slots that may pin the xmin horizon |
+| `strait_deliveries_oldest_due_seconds` | gauge | How long the delivery that is due the longest has waited to be sent, by sink, 0 while deliveries are paused |
+| `strait_deliveries_paused_seconds` | gauge | How long an operator has had deliveries paused, 0 when they are sent |
 | `strait_dispatch_attempts_total` | counter | Dispatch attempts by execution mode and outcome |
 | `strait_dispatch_canceled_before_send_total` | counter | Calls not made because the run was canceled after its claim, by mode and call |
 | `strait_dispatch_errors_total` | counter | Total dispatch errors |
