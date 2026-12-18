@@ -246,6 +246,8 @@ The drain goes on with the oldest run that still waits, and the 7 days start ane
 
 Reading drains needs `jobs:read`, and a create, update or delete needs `jobs:write`.
 
+Changing the `endpoint_url` of a drain that has a stored credential also needs `secrets:write`, because the credential would go to the new address. Without it the update is refused with `403`, unless it sends a new `auth_config` in the same request.
+
 A log drain forwards the events of every environment in the project. Every drain request, including list and get, therefore needs a project-wide API key; a key bound to one environment is refused with `403`.
 
 ## Related Concepts
