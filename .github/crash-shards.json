@@ -21,8 +21,8 @@
   {
     "name": "pipelines",
     "job": 4,
-    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestApprovalStepHeldAcrossCrashes|TestApprovedCostGateSurvivesACrash|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency|TestPipelineStepStartKilledBeforeCommit|TestPipelineJobStepOnAWorkerSurvivesItsGateway|TestPipelineKilledEverySecond)$",
-    "seconds": 840
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestApprovalStepHeldAcrossCrashes|TestApprovedCostGateSurvivesACrash|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency|TestPipelineStepStartKilledBeforeCommit|TestPipelineJobStepOnAWorkerSurvivesItsGateway)$",
+    "seconds": 684
   },
   {
     "name": "timers",
@@ -168,5 +168,11 @@
     "job": 3,
     "run": "^(TestWorkflowCleanupKill|TestWorkflowLeaseHandoff|TestWorkflowKillInWaits)$",
     "seconds": 127
+  },
+  {
+    "name": "pipelines-kill-every-second",
+    "job": 5,
+    "run": "^TestPipelineKilledEverySecond$",
+    "seconds": 156
   }
 ]
