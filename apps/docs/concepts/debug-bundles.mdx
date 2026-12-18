@@ -154,6 +154,40 @@ read from then on, also of older runs.
 
 Two equal values of one project have the same hash, so you can still see that they are equal.
 
+## Let support read a bundle
+
+Support staff cannot open the bundles of your project on their own. An admin of the project can let them, with a support grant:
+
+```bash
+curl -X POST http://localhost:8080/v1/support-grants \
+  -H "Authorization: Bearer $SESSION_TOKEN" \
+  -H "X-Project-Id: $PROJECT_ID" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "ticket 4121", "expires_in_hours": 24}'
+```
+
+The answer holds a `key` that starts with `strait_support_` and is shown once. Give it to support. They send it
+as a bearer token to read a bundle, and it opens nothing else: every other route and every change refuses it.
+
+| Field | Meaning |
+|---|---|
+| `name` | What the grant is for, such as a ticket number |
+| `expires_in_hours` | From 1 to 72 |
+| `environment_id` | Limits the grant to the runs of one environment. Left out, it covers the project |
+| `values_allowed` | Shows support the values that the project itself sees. `false` when left out |
+
+Without `values_allowed`, support gets a hash in the place of every payload, result, output, checkpoint, log
+message, metadata and tag value, idempotency and concurrency key, and the path of every URL. Secrets and the
+fields in `hidden_fields` are hashes in both cases. Names that your code gives, such as the names of steps,
+outputs, tags and queues, stay readable.
+
+Only a signed-in person with the admin role can make a grant; an API key cannot. A project has at most 20 open
+grants. `GET /v1/support-grants` lists them and `DELETE /v1/support-grants/{grantID}` ends one at once.
+
+The [audit log](/guides/audit-events) has an entry for each grant, each revoke and each read by support:
+`support_grant.created`, `support_grant.revoked` and `support_grant.bundle_read`. A read that cannot be written
+to it is refused. Your own reads are not recorded.
+
 ## Performance note
 
 Debug mode adds a database write for each resource sample your code reports and one for the start of each attempt. Use it when investigating a specific failure, not on every run in production.

@@ -25,7 +25,7 @@ var schemaEnvironment = map[string]string{
 	"connections": "required",
 
 	"api_keys": "caller's", "approval_routes": "caller's", "deployment_versions": "caller's", "events": "caller's", "jobs": "caller's", "log_drains": "caller's",
-	"notification_channels": "caller's", "secrets": "caller's", "webhook_subscriptions": "caller's",
+	"notification_channels": "caller's", "secrets": "caller's", "support_grants": "caller's", "webhook_subscriptions": "caller's",
 	"workers": "caller's", "pipelines": "caller's",
 	"workflow_endpoints": "caller's", "workflows": "caller's",
 

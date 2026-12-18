@@ -45,8 +45,9 @@ Redaction goes by Go type, so a part added later is covered before anyone writes
 | In the part | What the reader gets |
 |---|---|
 | A secret format, a sealed value, the user, query values and fragment of a URL, a header value | A hash, always |
+| Tag values, the idempotency and concurrency key of a run, and the path of an absolute URL | Support without `ValuesAllowed` gets a hash |
 | The error of a run, an attempt or a step, and the message of a declared error | The kind of failure and a hash of the text |
-| JSON values, string maps (but not tags) and event messages | For the project, and for support with `ValuesAllowed`: the value, with its hidden fields as hashes. For support: a hash |
+| JSON values, other string maps and event messages | For the project, and for support with `ValuesAllowed`: the value, with its hidden fields as hashes. For support: a hash |
 | The key of a large value | Support without `ValuesAllowed` gets a hash, because the key leads to the raw value |
 | Any other string | The text, without what the first row names |
 | A field with the JSON tag `-` | Nothing |

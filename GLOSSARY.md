@@ -432,6 +432,12 @@ Everything Strait stored about one run, in one answer, for finding out what went
 is read at one moment and goes through redaction, and it names the parts that do not hold everything.
 _Avoid_: Bundle (alone, which is a project's configuration), dump
 
+**Support grant**:
+What lets support staff read the debug bundles of one project, and nothing else, for at most 72 hours. An
+admin of the project makes it and can revoke it, and every read is in the Record.
+_Avoid_: Support access, impersonation
+_In code today_: `domain.SupportGrant`, table `support_grants`. Its key is a support key, not an API key.
+
 **Hidden field**:
 A field whose value leaves Strait only as a keyed hash, named by a path of object keys such as
 `customer.email`. A project lists its own in the setting `hidden_fields`, for debug bundles.

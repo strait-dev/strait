@@ -73,7 +73,7 @@ func (g *generator) secret() string {
 	case 7:
 		return g.plant("AIza" + g.chars(alnum, 35))
 	case 8:
-		return g.plant("strait_" + g.chars(hexa, 64))
+		return g.plant([]string{"strait_", "strait_support_"}[g.rng.IntN(2)] + g.chars(hexa, 64))
 	case 9:
 		return "-----BEGIN RSA PRIVATE KEY-----\n" + g.plant(g.chars(alnum, 64)) + "\n-----END RSA PRIVATE KEY-----"
 	case 10:
@@ -258,7 +258,7 @@ func FuzzRedactLetsNoSecretOut_DBG027(f *testing.F) {
 						t.Fatalf("DBG-027 %s reader: %q holds the secret %q", name, out, secret)
 					}
 				}
-				for _, shape := range store.SecretShapes() {
+				for _, shape := range crypto.SecretShapes() {
 					if shape.Pattern.MatchString(out) {
 						t.Fatalf("DBG-027 %s reader: %q has the shape %s", name, out, shape.Name)
 					}

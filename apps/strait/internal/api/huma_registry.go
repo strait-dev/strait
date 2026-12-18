@@ -15,6 +15,7 @@ const (
 
 	tagAnalytics         = "Analytics"
 	tagAPIKeys           = "API Keys"
+	tagSupportGrants     = "Support Grants"
 	tagApprovals         = "Approvals"
 	tagCanaryDeployments = "Canary Deployments"
 	tagDeployments       = "Deployments"
@@ -577,7 +578,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp[GetDebugBundleInput, GetDebugBundleOutput](api, OpMeta{
 		ID: "get-debug-bundle", Method: http.MethodGet, Path: "/v1/runs/{runID}/debug-bundle",
-		Summary: "Get debug bundle", Description: "Returns what is stored of a job, workflow or pipeline run, read in one moment and in time order. A part that does not hold everything is named in truncated. The bundle of a pipeline run also needs pipelines:read. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.",
+		Summary: "Get debug bundle", Description: "Returns what is stored of a job, workflow or pipeline run, read in one moment and in time order. A part that does not hold everything is named in truncated. The bundle of a pipeline run also needs pipelines:read. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off. Support staff read it with the key of a support grant, and get hashes of payloads, outputs, keys, tag values and URL paths too, unless the grant allows values.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, nil)
 
@@ -914,6 +915,25 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "List expiring API keys", Description: "Returns API keys that are expiring within the specified number of days.",
 		Tags: []string{tagAPIKeys}, Security: bearerSecurity, Errors: []int{400, 401, 500},
 	}, s.handleListExpiringKeys)
+
+	// -- Support grants --
+	RegisterTypedOp(api, OpMeta{
+		ID: "create-support-grant", Method: http.MethodPost, Path: routeSupportGrants,
+		Summary: "Create a support grant", Description: "Lets support staff read the debug bundles of the project for at most 72 hours, and nothing else. The answer holds the key, which is shown once. Only an admin of the project who is signed in can make one: API keys are refused. A project has at most 20 open grants. Each read is written to the audit log.",
+		Tags: []string{tagSupportGrants}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 422, 429, 500},
+	}, s.handleCreateSupportGrant)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "list-support-grants", Method: http.MethodGet, Path: routeSupportGrants,
+		Summary: "List support grants", Description: "Returns the support grants of the project, also those that ended, newest first. Requires the * permission.",
+		Tags: []string{tagSupportGrants}, Security: bearerSecurity, Errors: []int{400, 401, 403, 500},
+	}, s.handleListSupportGrants)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "revoke-support-grant", Method: http.MethodDelete, Path: "/v1/support-grants/{grantID}",
+		Summary: "Revoke a support grant", Description: "Ends a support grant at once. Requires the * permission.",
+		Tags: []string{tagSupportGrants}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
+	}, s.handleRevokeSupportGrant)
 
 	// -- CLI Auth (approve) --
 	RegisterTypedOp(api, OpMeta{

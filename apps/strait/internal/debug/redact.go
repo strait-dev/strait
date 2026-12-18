@@ -70,7 +70,7 @@ var (
 	headerPattern = regexp.MustCompile(`(?i)\b(` + headerNameRegexp + `\\*["']?\s*[:=]\s*)([^\r\n]+)`)
 	headerName    = regexp.MustCompile(`(?i)^` + headerNameRegexp + `$`)
 
-	secretShapes = store.SecretShapes()
+	secretShapes = crypto.SecretShapes()
 
 	errUnknownPart = errors.New("debug: a bundle part has a type that redaction does not know")
 )
@@ -282,14 +282,19 @@ func (r *Redactor) copyOfRun(v reflect.Value) (reflect.Value, error) {
 		part.Error, part.Tags = "", nil
 		return finish(r, part, func(out *domain.JobRun) {
 			out.Error = r.failure(part.Status, part.FailureReason, message)
-			out.Tags = r.labels(tags, false)
+			out.Tags = r.labels(tags, r.hidesValues)
+			if r.hidesValues {
+				// The customer makes these keys from its own data, such as an order or an email.
+				out.IdempotencyKey = r.hashText(part.IdempotencyKey)
+				out.ConcurrencyKey = r.hashText(part.ConcurrencyKey)
+			}
 		})
 	case domain.PipelineRun:
 		message, tags := part.Error, part.Tags
 		part.Error, part.Tags = "", nil
 		return finish(r, part, func(out *domain.PipelineRun) {
 			out.Error = r.errorText(endedText("the pipeline run", string(part.Status)), message)
-			out.Tags = r.labels(tags, false)
+			out.Tags = r.labels(tags, r.hidesValues)
 		})
 	case domain.RunAttempt:
 		message := part.Error
@@ -565,8 +570,9 @@ func (r *Redactor) text(s string) string {
 }
 
 // link hashes the user, the query values and the fragment of a URL, and keeps its scheme, host and
-// path. bundle.RedactWebhookURL does the same with a fixed marker; this module may not import it,
-// and works on URLs that do not parse.
+// path. For a reader who may not see values it hashes the path too. bundle.RedactWebhookURL does the
+// same with a fixed marker and keeps the path; this module may not import it, and works on URLs that
+// do not parse.
 func (r *Redactor) link(link string) string {
 	scheme, rest, absolute := strings.Cut(link, "://")
 	if !absolute || strings.ContainsAny(scheme, "?&") {
@@ -590,7 +596,7 @@ func (r *Redactor) link(link string) string {
 
 	rest, fragment, hasFragment := strings.Cut(rest, "#")
 	path, query, hasQuery := strings.Cut(rest, "?")
-	out := scheme + "://" + user + path
+	out := scheme + "://" + user + r.hostAndPath(path)
 	if hasQuery {
 		pairs := strings.Split(query, "&")
 		for i, pair := range pairs {
@@ -607,6 +613,15 @@ func (r *Redactor) link(link string) string {
 		out += "#" + r.hashText(fragment)
 	}
 	return out
+}
+
+// hostAndPath hashes what follows the host of a URL for a reader who may not see values.
+func (r *Redactor) hostAndPath(s string) string {
+	slash := strings.IndexAny(s, `/\`)
+	if !r.hidesValues || slash < 0 {
+		return s
+	}
+	return s[:slash+1] + r.hashText(s[slash+1:])
 }
 
 // hasPassword reports whether what follows the last colon of a host is not a port.

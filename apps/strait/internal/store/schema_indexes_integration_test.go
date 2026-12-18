@@ -16,6 +16,7 @@ import (
 var schemaIndexesNotByProject = map[string][]string{
 	"looked up by a secret before the caller has a project": {
 		"cli_device_codes_device_code_key", "cli_device_codes_user_code_key", "idx_api_keys_key_hash",
+		"idx_support_grants_key_hash",
 	},
 	"a queue, relay, timer or retention scan across projects": {
 		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_big_values_sweep_after", "idx_cli_device_codes_expires_at",
@@ -105,6 +106,9 @@ var schemaIndexesByProjectOnly = map[string][]string{
 	"an event and its key, which a project-wide sender reaches in every environment": {
 		"idx_events_key", "idx_events_received", "idx_events_source", "idx_run_waits_open_key", "idx_run_waits_project_key",
 		"idx_workflow_run_waits_open_key",
+	},
+	"support grants, which only a project-wide caller lists": {
+		"idx_support_grants_project_created",
 	},
 	"an environment table from before environment scoping, whose reads this order serves": {
 		"idx_api_keys_project_active_created", "idx_api_keys_project_id", "idx_run_waits_project",

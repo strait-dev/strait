@@ -147,7 +147,7 @@ func TestE2E_DebugBundle_GetBundle(t *testing.T) {
 	runID := asString(t, mustDecodeObject(t, w), "id")
 
 	// Get debug bundle
-	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s/debug-bundle", runID), "")
+	w = keyRequest(http.MethodGet, fmt.Sprintf("/v1/runs/%s/debug-bundle", runID), projectAPIKey(t, projectID, "", domain.ScopeRunsRead))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)

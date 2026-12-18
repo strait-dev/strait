@@ -131,6 +131,7 @@ func TestRedactForReader(t *testing.T) {
 			Status: domain.RunStateFailed, FailureReason: domain.FailureReasonJobError, Error: "card of Jane declined",
 			Payload: json.RawMessage(`{"a": 1}`), ResultRef: &domain.ValueRef{Key: "values/p/v", Size: 9},
 			Metadata: map[string]string{"customer": "jane"}, Tags: map[string]string{"team": "pay"},
+			IdempotencyKey: "order-jane", ConcurrencyKey: "customer-jane",
 			DeclaredError: &domain.DeclaredError{Type: "card_declined", Message: "Jane", Data: json.RawMessage(`{"b":2}`)},
 		},
 		Events: []domain.RunEvent{
@@ -168,6 +169,9 @@ func TestRedactForReader(t *testing.T) {
 			assert.JSONEq(t, `2`, string(out.Outputs[0].Value))
 			assert.Equal(t, "hello Jane", out.Events[1].Message)
 			assert.Equal(t, "values/p/v", out.Run.ResultRef.Key)
+			assert.Equal(t, map[string]string{"team": "pay"}, out.Run.Tags)
+			assert.Equal(t, "order-jane", out.Run.IdempotencyKey)
+			assert.Equal(t, "customer-jane", out.Run.ConcurrencyKey)
 		}
 	})
 	t.Run("DBG-026 the zero policy is a support reader, who gets hashes of all values", func(t *testing.T) {
@@ -179,13 +183,32 @@ func TestRedactForReader(t *testing.T) {
 		assert.Equal(t, `"`+hash(`2`)+`"`, string(out.Outputs[0].Value))
 		assert.Equal(t, hash("values/p/v"), out.Run.ResultRef.Key)
 		assert.Equal(t, map[string]string{"customer": hash("jane")}, out.Run.Metadata)
-		assert.Equal(t, map[string]string{"team": "pay"}, out.Run.Tags)
+		assert.Equal(t, map[string]string{"team": hash("pay")}, out.Run.Tags)
+		assert.Equal(t, hash("order-jane"), out.Run.IdempotencyKey)
+		assert.Equal(t, hash("customer-jane"), out.Run.ConcurrencyKey)
 		assert.Equal(t, "run moved to running", out.Events[0].Message)
 		assert.Equal(t, hash("hello Jane"), out.Events[1].Message)
 		assert.Equal(t, hash("run moved to Jane"), out.Events[2].Message, "the type of an event is the customer's word")
 		raw, err := json.Marshal(out)
 		require.NoError(t, err)
 		assert.NotContains(t, strings.ToLower(string(raw)), "jane")
+	})
+}
+
+func TestRedactLinkPathForSupport(t *testing.T) {
+	t.Parallel()
+	key := testKey(t)
+	hash := func(value string) string { return hashOf(t, key, value) }
+	const in = "call https://me@x.io/users/jane?id=7 and https://x.io then http://x.io/"
+
+	t.Run("DBG-036 a support reader gets the host of a URL and a hash of its path", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "call https://"+hash("me")+"@x.io/"+hash("users/jane")+"?id="+hash("7")+" and https://x.io then http://x.io/",
+			redactorFor(t, Policy{Key: key}).text(in))
+	})
+	t.Run("DBG-036 the path stays when the grant allows values", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, redactorFor(t, Policy{Key: key, ValuesAllowed: true}).text(in), "@x.io/users/jane?id=")
 	})
 }
 

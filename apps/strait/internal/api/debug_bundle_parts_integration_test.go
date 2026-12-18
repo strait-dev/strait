@@ -504,7 +504,7 @@ func TestDebugBundleAccess(t *testing.T) {
 
 	t.Run("DBG-039 a database that is down is an error with no part of a bundle", func(t *testing.T) {
 		b.api.pool.Close()
-		rec := b.api.internal(http.MethodGet, "/v1/runs/"+b.own["run"]+"/debug-bundle", b.mine, "")
+		rec := b.get(b.key, b.own["run"])
 		assert.GreaterOrEqual(t, rec.Code, http.StatusInternalServerError)
 		assert.Contains(t, rec.Body.String(), `"code"`)
 		assert.NotContains(t, rec.Body.String(), "attempts")

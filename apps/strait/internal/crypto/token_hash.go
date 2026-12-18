@@ -18,6 +18,7 @@ const (
 	TokenKindAPIKey       TokenKind = "api_key"
 	TokenKindDeviceCode   TokenKind = "device_code"
 	TokenKindApprovalLink TokenKind = "approval_link"
+	TokenKindSupportKey   TokenKind = "support_key"
 )
 
 const tokenHashDomain = "strait/token/v1"

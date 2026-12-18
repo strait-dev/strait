@@ -90,6 +90,7 @@ type APIStore interface {
 
 	// Access and keys.
 	APIKeyStore
+	SupportGrantStore
 	DeviceCodeStore
 	OIDCMappingStore
 	SessionStore

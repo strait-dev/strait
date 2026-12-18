@@ -86,7 +86,7 @@ var unscopedReads = map[string][]string{
 	},
 	// Platform paths: the secret is what finds the tenant.
 	"looked up by a secret before the caller has a project": {
-		"GetAPIKeyByHash", "GetDeviceCodeByDeviceCode", "GetDeviceCodeByUserCode",
+		"GetAPIKeyByHash", "GetDeviceCodeByDeviceCode", "GetDeviceCodeByUserCode", "GetOpenSupportGrantByHash",
 	},
 	"reads no tenant row": {
 		"GetCacheNamespaceVersion", "GetDeliveryPause", "GetEndpointCircuitState",

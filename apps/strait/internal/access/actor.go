@@ -14,6 +14,9 @@ const (
 	KindSSEToken Kind = "sse_token"
 	// KindRunToken is the token a run's own code reports with.
 	KindRunToken Kind = "run_token"
+	// KindSupport is staff of the operator with a support key. Authorize gives it
+	// no permission: only the debug bundle route takes it.
+	KindSupport Kind = "support_grant"
 	// KindInternal is a holder of the management secret.
 	KindInternal Kind = "internal"
 )

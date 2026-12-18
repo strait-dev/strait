@@ -731,6 +731,7 @@ var cleanedTables = []string{
 	"project_event_counts",
 	"trigger_keys",
 	"log_drains",
+	"support_grants",
 	"batch_operations",
 	"worker_tasks",
 	"workers",

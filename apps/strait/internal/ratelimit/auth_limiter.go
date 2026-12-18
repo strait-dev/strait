@@ -26,6 +26,7 @@ const (
 	AuthScopeInternalSecret = "internal_secret"
 	AuthScopeProfiling      = "profiling"
 	AuthScopeGRPCWorker     = "grpc_worker"
+	AuthScopeSupportKey     = "support_key"
 )
 
 // AuthLimiterThreshold defines a lockout level triggered at a given failure count.

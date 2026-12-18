@@ -35,6 +35,7 @@ const (
 	fieldKey                           = "key"
 	fieldMetadata                      = "metadata"
 	fieldMethod                        = "method"
+	fieldKeyPrefix                     = "key_prefix"
 	fieldName                          = "name"
 	fieldNewVersion                    = "new_version"
 	fieldPreviousVersionID             = "previous_version_id"
@@ -80,6 +81,7 @@ const (
 	fieldPipelineRunIDs                = "pipeline_run_ids"
 	mediaTypeJSON                      = "application/json"
 	routeAPIKeys                       = "/v1/api-keys" //nolint:gosec // A name, not a credential.
+	routeSupportGrants                 = "/v1/support-grants"
 	routeApprovalRoutesRouteID         = "/v1/approval-routes/{routeID}"
 	routeEnvironmentsEnvID             = "/v1/environments/{envID}"
 	routeEventSourcesSourceID          = "/v1/event-sources/{sourceID}"

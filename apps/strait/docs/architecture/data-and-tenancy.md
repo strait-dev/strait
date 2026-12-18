@@ -139,6 +139,7 @@ bound key.
 | `log_drains` | environment | caller's | Log forwarding. A bound key is refused, so every drain is the project's today. |
 | `notification_channels` | environment | caller's | Alert settings of one environment. A pinned channel hears only its own. |
 | `secrets` | environment | caller's | A value of one environment; `NULL` applies to all of them. |
+| `support_grants` | environment | caller's | A support key opens the debug bundles of one environment; `NULL` is every environment. A bound key is refused. |
 | `webhook_subscriptions` | environment | caller's | A customer endpoint. A bound key is refused, so every one is the project's today. |
 | `workers` | environment | caller's | The environment the connection key of the worker is bound to. |
 | `pipelines` | environment | caller's | A pipeline pinned by the key that created it. |

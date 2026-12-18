@@ -63,6 +63,7 @@ var TenantSeeds = []TenantSeed{
 	{"log_drain_feed", `INSERT INTO log_drain_feed (project_id, run_id) VALUES ('{p}', uuidv7())`},
 	{"notification_channels", `INSERT INTO notification_channels (id, project_id, channel_type, name, config) VALUES ('{channel}', '{p}', 'webhook', 'c', '\x00')`},
 	{"notification_deliveries", `INSERT INTO notification_deliveries (channel_id, project_id, event_type) VALUES ('{channel}', '{p}', 'run.completed')`},
+	{"support_grants", `INSERT INTO support_grants (project_id, name, key_hash, key_prefix, created_by, expires_at) VALUES ('{p}', 'g', '{p}', 'pre', 'u', now() + interval '1 hour')`},
 	{"resource_policies", `INSERT INTO resource_policies (project_id, resource_type, resource_id, user_id) VALUES ('{p}', 'job', '{job}', 'u')`},
 	{"tag_policies", `INSERT INTO tag_policies (project_id, resource_type, user_id, tag_key) VALUES ('{p}', 'job', 'u', 'k')`},
 	{"trigger_keys", `INSERT INTO trigger_keys (project_id, scope_kind, scope_id, key, run_id, expires_at) VALUES ('{p}', 'job', '{job}', 'k', uuidv7(), now() + interval '1 hour')`},

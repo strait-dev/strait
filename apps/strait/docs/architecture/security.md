@@ -15,6 +15,7 @@ which keys, and which hashes and signatures it computes. Words come from the
 | OIDC token of a user with a role | a person | their project role, capped by the token's scopes | `X-Project-Id`, checked against their role |
 | OIDC token matching a claim mapping | a machine, `oidc:<subject>` | the mapping's role and scopes, capped by the token's scopes; never `*`, `api-keys:manage`, or `rbac:manage` | `X-Project-Id`, checked against `oidc_claim_mappings`; refused when the subject is or was a member of the project's organization |
 | Run token | one run | the run | the run |
+| Support key | support staff, `support:<grant id>` | the debug bundles, and no permission | the `support_grants` row |
 | Management secret | the operator, or a person it names in `X-Actor-Id` | everything | `X-Project-Id` |
 
 A credential with no scopes grants nothing, and a check that cannot be made refuses the
@@ -64,6 +65,26 @@ Every write made with the management secret is audited. When the handler records
 its own, or the request ends in a server error, `auth.internal_secret_write` records the
 method, route, path, and status; a write refused with a 4xx changed nothing and is not
 recorded. Reads are not audited: each one under `/v1/` is written to the log.
+
+## Support grants
+
+Support staff read a debug bundle with the key of a support grant. The management secret opens no bundle: it
+gets the answer of a run that does not exist.
+
+- Only a person whose role in the project grants `*` makes one, with their own session or OIDC token
+  (`access.CanGrantSupport`). An API key is refused, and so is the management secret, because the staff it
+  lets in hold it and can name any person in `X-Actor-Id`. Both may list and revoke.
+- It is good for at most 72 hours, for one project or one environment of it, and a project has at most 20 open
+  ones. The table holds the 72 hours too.
+- The key starts with `strait_support_` and is in `support_grants`, not in `api_keys`, with a hash of its own
+  kind. So every other route, and the worker gateway, refuses it as an unknown API key.
+- Only `GET /v1/runs/{runID}/debug-bundle` takes it (`supportKeyFirst`). Whatever the reason it does not open a
+  run, the answer is that of a run that does not exist.
+- The grant is never cached. `GetOpenSupportGrantByHash` checks it on the clock of the database before the read,
+  and `RecordSupportRead` again after it, in the transaction that writes `support_grant.bundle_read`. Nothing is
+  sent before that commits, so a revoke counts at once and a read that cannot be recorded does not happen.
+- Support gets hashes of payloads, outputs, keys, tag values and URL paths, unless the admin allowed values when
+  making the grant. Secrets are hidden in both cases.
 
 ## Sessions
 
@@ -217,7 +238,7 @@ can test guesses of the application key against it, which is why the key must be
 
 | Use | Function | Form |
 |---|---|---|
-| API keys and CLI device codes, looked up by hash | `crypto.HashToken(kind, value)` | SHA-256 under a fixed label per kind, so a value of one kind never matches another |
+| API keys, support keys and CLI device codes, looked up by hash | `crypto.HashToken(kind, value)` | SHA-256 under a fixed label per kind, so a value of one kind never matches another |
 | Stand-ins for hidden field values | `crypto.HashHiddenField(projectKey, value)` | HMAC-SHA256 under a per-project secret, so a short value cannot be guessed from the hash |
 
 The labels are part of every stored hash. Changing one invalidates the stored secrets of

@@ -281,8 +281,9 @@ func (s *Server) routes() chi.Router {
 	// The debug bundle of a run, which is written as it is read. Outside /v1, whose transaction keeps the
 	// whole answer in memory.
 	r.Group(func(r chi.Router) {
-		r.Use(s.apiKeyOrSecretAuth)
 		r.Use(requireJSONAccept)
+		r.Use(s.supportKeyFirst)
+		r.Use(s.apiKeyOrSecretAuth)
 		r.Use(s.projectContextMiddleware)
 		r.Use(s.projectRateLimit)
 		r.Use(s.usageHeaders)
@@ -529,6 +530,15 @@ func (s *Server) routes() chi.Router {
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage)).Get("/expiring-soon", TypedHandler(s, http.StatusOK, s.handleListExpiringKeys))
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Post("/{keyID}/rotate", TypedHandler(s, http.StatusCreated, s.handleRotateAPIKey))
 			r.With(s.requirePermission(domain.ScopeAPIKeysManage), rateLimit(10, time.Minute)).Delete("/{keyID}", TypedHandler(s, http.StatusOK, s.handleRevokeAPIKey))
+		})
+
+		// No idempotency on the create: it would store the answer, which holds the key.
+		r.Route("/support-grants", func(r chi.Router) {
+			r.Use(s.requireProjectContext)
+			r.Use(s.requirePermission(domain.ScopeAll))
+			r.With(rateLimit(10, time.Minute)).Post("/", TypedHandler(s, http.StatusCreated, s.handleCreateSupportGrant))
+			r.Get("/", TypedHandler(s, http.StatusOK, s.handleListSupportGrants))
+			r.Delete("/{grantID}", TypedHandler(s, http.StatusNoContent, s.handleRevokeSupportGrant))
 		})
 
 		r.With(s.requirePermission(domain.ScopeAPIKeysManage)).Post("/cli/device-codes/approve", TypedHandler(s, http.StatusOK, s.handleApproveDeviceCode))

@@ -123,11 +123,12 @@ var (
 		"/v1/runs/bulk-cancel-all",
 		"/v1/pipeline-runs/bulk-cancel",
 	}
-	// Each prefix takes one id: cancel a run, revoke a key, remove a member.
+	// Each prefix takes one id: cancel a run, revoke a key or a support grant, remove a member.
 	projectStopWorkDeletes = []string{
 		"/v1/runs/",
 		"/v1/pipeline-runs/",
 		"/v1/api-keys/",
+		"/v1/support-grants/",
 		"/v1/members/",
 	}
 )

@@ -71,7 +71,7 @@ else; the import rules are enforced by `internal/depguardcheck`.
 
 Every table of the product, by area: runs (`runs`, `run_attempts`, `run_slots`, `run_parked`, the child
 tables), jobs and versions, pipelines and their step runs, `timers` and dead letters, the event outbox
-and the Record, webhook and notification deliveries, the delivery pause and the review of webhook URLs, API keys, RBAC, projects, environments and secrets,
+and the Record, webhook and notification deliveries, the delivery pause and the review of webhook URLs, API keys, support grants, RBAC, projects, environments and secrets,
 usage and cost (`usage_daily`, `usage_leases`, `billing_cost_events`, `cost_*`), idempotency keys, workers,
 and the retention sweeps. The schema is the embedded migrations (`apps/strait/migrations`); a database
 created by Strait v1 is refused.
@@ -103,6 +103,9 @@ created by Strait v1 is refused.
 - **A debug bundle is one read-only snapshot.** `ReadDebugBundle` holds one transaction while its callback walks the
   parts, and gives the rows as they arrive. It checks a hidden dead letter and the environment itself, except that
   of a pipeline run, which the API checks. `runs.debug_since` is when debug mode was last turned on for a run.
+- **A support grant is open by the clock of the database.** `GetOpenSupportGrantByHash` and `RecordSupportRead` both
+  check it, and nothing caches it. The second holds the grant while it writes the Record entry, so no read is
+  recorded after a revoke.
 - **Debug mode gates resource samples.** The SDK routes ask `IsActiveRunInDebugMode` before they store one.
 - `Cooldown` coalesces writes that repeat on every request into one per id, value and window, in
   one process: an API key's `last_used_at` here, and the known actor the API writes. `Claim` before

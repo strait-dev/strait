@@ -77,6 +77,7 @@ var isolationScoped = map[string]isolationCase{
 	"project_roles":        isolationProjectRole,
 	"resource_policies":    isolationResourcePolicy,
 	"tag_policies":         isolationTagPolicy,
+	"support_grants":       isolationSupportGrant,
 
 	"jobs":               isolationJob,
 	"job_versions":       isolationJobVersion,
@@ -407,6 +408,31 @@ func isolationAPIKey(t *testing.T, ctx context.Context, q *store.Queries, owner 
 		},
 		where: `id = $1`,
 		args:  []any{key.ID},
+	}
+}
+
+func isolationSupportGrant(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) isolationRow {
+	t.Helper()
+	grant := &domain.SupportGrant{Name: "isolated", KeyHash: newID(), KeyPrefix: "strait_support_abcde", CreatedBy: "admin"}
+	require.NoError(t, q.CreateSupportGrant(ctx, owner, grant, time.Hour))
+	return isolationRow{
+		get: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			// No route reads one grant. Recording a read of it is what a scope can do with its id.
+			err := q.RecordSupportRead(ctx, scope, grant.ID, domain.AuditEvent{
+				ActorID: "a", ActorType: "support_grant", Action: domain.AuditActionSupportBundleRead, ResourceType: "run", ResourceID: newID(),
+			})
+			return isolationSeen(err, store.ErrSupportGrantNotFound)
+		},
+		list: func(ctx context.Context, scope store.ProjectScope) (bool, error) {
+			listed, err := q.ListSupportGrants(ctx, scope, 10, nil)
+			return slices.ContainsFunc(listed, func(g domain.SupportGrant) bool { return g.ID == grant.ID }), err
+		},
+		// Revoking is the one change a caller makes to a grant.
+		remove: func(ctx context.Context, scope store.ProjectScope) error {
+			return isolationRefused(q.RevokeSupportGrant(ctx, scope, grant.ID), store.ErrSupportGrantNotFound)
+		},
+		where: `id = $1`,
+		args:  []any{grant.ID},
 	}
 }
 

@@ -345,6 +345,7 @@ var purgeSteps = []purgeStep{
 		AND NOT EXISTS (SELECT 1 FROM environments child WHERE child.project_id = t.project_id AND child.parent_environment_id = t.id)`)),
 
 	purgeOwned("api_keys"),
+	purgeOwned("support_grants"),
 	purgeOwned("cli_device_codes"),
 	purgeOwned("project_member_roles"),
 	purgeOwned("oidc_claim_mappings"),

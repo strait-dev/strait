@@ -94,10 +94,16 @@ func TestDebugBundleRedaction(t *testing.T) {
 		RunID: run.ID, OutputKey: "reply", Schema: json.RawMessage(`{}`), Value: json.RawMessage(`{"customer":{"email":"` + email + `"}}`),
 	}))
 
+	minted := api.internal(http.MethodPost, "/v1/api-keys", projectID,
+		`{"project_id":"`+projectID+`","name":"reader","scopes":["runs:read"],"expires_in_days":1}`)
+	require.Equal(t, http.StatusCreated, minted.Code, minted.Body.String())
+	var reader CreateAPIKeyResponse
+	require.NoError(t, json.Unmarshal(minted.Body.Bytes(), &reader))
+
 	const route = "/debug-bundle"
 	read := func(t *testing.T, query string) (string, domain.DebugBundle) {
 		t.Helper()
-		rec := api.internal(http.MethodGet, "/v1/runs/"+run.ID+route+query, projectID, "")
+		rec := api.bearer(http.MethodGet, "/v1/runs/"+run.ID+route+query, reader.Key, "")
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var bundle domain.DebugBundle
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &bundle))
@@ -159,7 +165,7 @@ func TestDebugBundleRedaction(t *testing.T) {
 	t.Run("DBG-029 a bundle whose secrets cannot be looked for is refused", func(t *testing.T) {
 		served.SetSealer(brokenSealer{sealer})
 		defer served.SetSealer(sealer)
-		rec := api.internal(http.MethodGet, "/v1/runs/"+run.ID+route, projectID, "")
+		rec := api.bearer(http.MethodGet, "/v1/runs/"+run.ID+route, reader.Key, "")
 		assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
 		assert.NotContains(t, rec.Body.String(), email)
 	})

@@ -98,6 +98,7 @@ var environmentUnread = map[string]string{
 	"pipeline_dead_letters":  "pipeline dead letters are project-wide",
 	"webhook_subscriptions":  "subscriptions are project-wide",
 	"log_drains":             "log drains are project-wide",
+	"support_grants":         "only a caller bound to no environment makes, lists or revokes one",
 	"log_drain_cursors":      "log drains are project-wide",
 	"log_drain_feed":         "log drains are project-wide",
 
