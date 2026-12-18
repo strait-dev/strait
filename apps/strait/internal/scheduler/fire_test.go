@@ -353,6 +353,35 @@ func TestCronPipelineRefusedFire(t *testing.T) {
 		assert.Len(t, trigger.tags, 2)
 	})
 
+	t.Run("TRIG-151 a later time replaces a fire that failed, and one run stands for both", func(t *testing.T) {
+		t.Parallel()
+		started := map[string]int{}
+		st := &replayPipelineStore{mockCronStore: &mockCronStore{
+			listCronPipelinesFn: func(context.Context) ([]domain.Pipeline, error) {
+				every := pipeline
+				every.Cron = "*/10 * * * *"
+				return []domain.Pipeline{every}, nil
+			},
+			tryAcquireCronFireFn: func(_ context.Context, _, key string, _ time.Duration) (bool, error) {
+				started[key]++
+				return started[key] == 1, nil
+			},
+		}}
+		trigger := &taggingPipelineTrigger{err: errors.New("db down")}
+		cs := NewCronScheduler(st, &mockQueue{}, trigger)
+		load(t, cs, nine.Add(10*time.Minute))
+		require.Len(t, trigger.tags, 1)
+		require.Equal(t, cronFireKey(pipeline.ID, nine.Add(10*time.Minute)), trigger.tags[0][cronTagFireKey])
+
+		trigger.err, trigger.tags = nil, nil
+		for minute := 20; minute < 30; minute++ {
+			load(t, cs, nine.Add(time.Duration(minute)*time.Minute))
+		}
+
+		require.Len(t, trigger.tags, 1)
+		assert.Equal(t, cronFireKey(pipeline.ID, nine.Add(20*time.Minute)), trigger.tags[0][cronTagFireKey])
+	})
+
 	t.Run("S1 TRIG-029 a refused fire whose run exists is asked about once", func(t *testing.T) {
 		t.Parallel()
 		l := &lease{held: true}
