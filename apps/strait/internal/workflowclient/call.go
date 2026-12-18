@@ -432,7 +432,12 @@ func (cs *callState) newWork(c *Context) error {
 	if err := cs.mayStart(c); err != nil {
 		return err
 	}
-	return c.takeSlots()
+	if err := c.takeSlots(); err != nil {
+		return err
+	}
+	// A branch that waited for its place may have been canceled (failFast, a lost race) or
+	// halted meanwhile: it must not start. Its place goes back when the branch ends.
+	return cs.mayStart(c)
 }
 
 // leaveLocked: one branch stops working.

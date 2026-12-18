@@ -151,7 +151,7 @@ func TestPurgeProjectBatch_BesideClaims(t *testing.T) {
 		go func() { purged <- f.purge(1000) }()
 
 		require.Eventually(t, func() bool {
-			return f.count(`SELECT count(*) FROM pg_locks WHERE NOT granted`) > 0
+			return f.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0
 		}, 10*time.Second, 20*time.Millisecond, "the purge never waited for the row the claim holds")
 
 		_, err = claim.Exec(ctx, `SELECT 1 FROM webhook_deliveries WHERE id = $1 FOR UPDATE`, high)

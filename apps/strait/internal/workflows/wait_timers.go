@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
@@ -392,7 +393,7 @@ func encodeStepError(e *StepError) json.RawMessage {
 	if len(e.Type)+len(e.Message)+len(e.Data) > MaxStepErrorBytes {
 		e.Data, e.Cut = nil, true
 		if len(e.Type)+len(e.Message) > MaxStepErrorBytes {
-			e.Message = e.Message[:MaxStepErrorBytes-len(e.Type)]
+			e.Message = cutAtCharacter(e.Message, max(MaxStepErrorBytes-len(e.Type), 0))
 		}
 	}
 	encoded, err := json.Marshal(e)
@@ -400,6 +401,17 @@ func encodeStepError(e *StepError) json.RawMessage {
 		return json.RawMessage(fmt.Sprintf(`{"type":%q,"message":"the step failed"}`, errorType))
 	}
 	return encoded
+}
+
+// cutAtCharacter cuts s to at most limit bytes without splitting a UTF-8 character, so the cut text stays valid.
+func cutAtCharacter(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
 }
 
 // eventCandidatesPerRead is how many events one read of a key returns.

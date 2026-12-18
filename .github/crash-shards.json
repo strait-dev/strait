@@ -21,8 +21,8 @@
   {
     "name": "pipelines",
     "job": 4,
-    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestApprovalStepHeldAcrossCrashes|TestApprovedCostGateSurvivesACrash|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency)$",
-    "seconds": 591
+    "run": "^(TestDUR0[0-9]+Pipeline.*|TestP0BarPipelineKills|TestPipelineKilledBefore.*|TestPipelineTriggerKilledBeforeItsFirstStep|TestApprovalStepHeldAcrossCrashes|TestApprovedCostGateSurvivesACrash|TestDependencyHeldRunSurvivesWorkerKill|TestStepHandoffLatency|TestPipelineStepStartKilledBeforeCommit|TestPipelineJobStepOnAWorkerSurvivesItsGateway)$",
+    "seconds": 684
   },
   {
     "name": "timers",
@@ -117,7 +117,7 @@
   },
   {
     "name": "undo",
-    "job": 5,
+    "job": 1,
     "run": "^(TestUndoKills|TestPipelineStepRetryKilledBeforeDue)$",
     "seconds": 80
   },
@@ -162,5 +162,17 @@
     "job": 2,
     "run": "^TestWorkflowGatewayKill$",
     "seconds": 120
+  },
+  {
+    "name": "workflows-cleanup-waits",
+    "job": 3,
+    "run": "^(TestWorkflowCleanupKill|TestWorkflowLeaseHandoff|TestWorkflowKillInWaits)$",
+    "seconds": 127
+  },
+  {
+    "name": "pipelines-kill-every-second",
+    "job": 5,
+    "run": "^TestPipelineKilledEverySecond$",
+    "seconds": 156
   }
 ]

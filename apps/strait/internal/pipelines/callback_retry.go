@@ -48,6 +48,20 @@ func (s *StepCallback) cancelRemainingSteps(ctx context.Context, projectID, pipe
 	if err != nil {
 		return fmt.Errorf("cancel non-terminal step runs: %w", err)
 	}
+	// The job runs of the open steps end with their rows, as when the cancel route ends the run:
+	// a queued one ends canceled and a running one gets the cancel its worker or endpoint receives.
+	scope, err := projectScopeOf(projectID)
+	if err != nil {
+		return err
+	}
+	if _, err := s.store.CancelJobRunsByPipelineRunScoped(ctx, scope, pipelineRunID, now, ""); err != nil {
+		return fmt.Errorf("cancel job runs of open steps: %w", err)
+	}
+	canceledJobs, err := s.store.ListCanceledStepJobIDsScoped(ctx, scope, pipelineRunID)
+	if err != nil {
+		return fmt.Errorf("read the jobs of the canceled runs: %w", err)
+	}
+	s.ReleaseDependents(ctx, canceledJobs...)
 	if canceled.AskedPeople {
 		return s.cancelRunApprovals(ctx, projectID, pipelineRunID)
 	}
