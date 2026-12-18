@@ -260,7 +260,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "update-job", Method: http.MethodPatch, Path: routeJobsJobID,
 		Summary: "Update a job", Description: "Updates an existing job's configuration.",
-		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleUpdateJob)
 
 	RegisterTypedOp(api, OpMeta{
@@ -272,7 +272,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "trigger-job", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/trigger",
 		Summary: "Trigger a job", Description: "Triggers immediate execution of a job. With object storage, a payload over 256 KB and up to 10 MB is stored as a large value and the run holds payload_ref; a larger one answers 413.",
-		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 413, 429, 500, 503},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 413, 429, 500, 503},
 	}, s.handleTriggerJob)
 
 	RegisterTypedOp(api, OpMeta{
@@ -338,7 +338,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "set-job-endpoint", Method: http.MethodPost, Path: "/v1/jobs/{jobID}/endpoint",
 		Summary: "Set job endpoint", Description: "Sets the HTTP endpoint URL for a job and generates a fresh HMAC signing secret. SSRF-safe: private/loopback addresses are rejected at registration time.",
-		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
+		Tags: []string{tagJobs}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 500},
 	}, s.handleSetJobEndpoint)
 
 	RegisterTypedOp(api, OpMeta{
@@ -492,7 +492,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-replay-dead-letter-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-dlq-replay",
 		Summary: "Bulk replay dead-letter runs", Description: "Replays multiple runs from the dead-letter queue.",
-		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleBulkReplayDeadLetterRuns)
 
 	RegisterTypedOp(api, OpMeta{
@@ -528,13 +528,13 @@ func registerAllTypedOps(api huma.API, s *Server) {
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/replay",
 		Summary: "Replay a run", Description: "Creates a new run with the same configuration as the original. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.",
-		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleReplayRun)
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "replay-dead-letter-run", Method: http.MethodPost, Path: "/v1/runs/{runID}/dlq-replay",
 		Summary: "Replay a dead-letter run", Description: "Replays a single run from the dead-letter queue. A workflow run is refused with 409: replay it with POST /v1/workflows/runs/{runID}/replay.",
-		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
+		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 403, 404, 409, 500},
 	}, s.handleReplayDeadLetterRun)
 
 	RegisterTypedOp(api, OpMeta{

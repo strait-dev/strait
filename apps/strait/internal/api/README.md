@@ -191,6 +191,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   (`bypassRLSTxBuffer`) so a slow receiver holds no database connection.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.
+- A job's secrets go only where a caller with `secrets:write` sent them. Every route that can change where
+  the calls of a job go asks `requireSecretsWriteToEdit` (an edit) or `requireSecretsWriteToRunVersion` (a
+  trigger, replay or canary of an older version) in `job_endpoints.go`. A secret of any environment counts.
 - An environment-bound key cannot hold project-wide administrative scopes (`*`, `api-keys:manage`,
   `rbac:manage`, `projects:manage`), and project-wide RBAC, member, OIDC mapping and policy routes refuse
   one. Creating an environment-bound key also checks that its environment belongs to the key's project.

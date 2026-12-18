@@ -181,6 +181,8 @@ curl -X POST http://localhost:8080/v1/runs/run_abc123/replay \
 
 A run in any finished state can be replayed. The new run is in the environment the job is in now, so a key bound to one [environment](/concepts/environments#what-a-key-reads) can replay only a run and a job that are both in it. A run it reads whose job has moved elsewhere answers `403`. Rescheduling, resuming and restarting a run follow the same rule. By default the new run uses the job version the original ran. Add `?version=N` to run it on a newer version of the job.
 
+When the job has secrets and the version calls another endpoint than the job does now, the replay needs `secrets:write` and answers `403` without it. Name the current version to replay the run on the current endpoint. A bulk replay skips such a run and replays the others.
+
 A `dead_letter` run replayed with `/dlq-replay` leaves the dead letter queue. A second dead-letter replay of it answers `409`.
 
 Use replay after you have fixed the endpoint, restored a dependency, or corrected bad configuration.

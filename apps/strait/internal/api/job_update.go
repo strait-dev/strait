@@ -163,15 +163,14 @@ func (s *Server) applyJobBasicUpdate(job *domain.Job, req UpdateJobRequest) erro
 
 //nolint:gocyclo,cyclop // The SSRF guard of every endpoint field stays in one place.
 func (s *Server) applyJobEndpointUpdate(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
-	nextEndpointURL := job.EndpointURL
-	nextFallbackEndpointURL := job.FallbackEndpointURL
-	if req.EndpointURL != nil {
-		nextEndpointURL = *req.EndpointURL
+	next := addressOf(job)
+	next.endpointURL = lo.FromPtrOr(req.EndpointURL, next.endpointURL)
+	next.fallbackURL = lo.FromPtrOr(req.FallbackEndpointURL, next.fallbackURL)
+	next.environmentID = lo.FromPtrOr(req.EnvironmentID, next.environmentID)
+	if req.ExecutionMode != nil {
+		next.workerMode = *req.ExecutionMode == string(domain.ExecutionModeWorker)
 	}
-	if req.FallbackEndpointURL != nil {
-		nextFallbackEndpointURL = *req.FallbackEndpointURL
-	}
-	if err := s.requireSecretsWriteForSecretBearingEndpointChange(ctx, job, nextEndpointURL, nextFallbackEndpointURL); err != nil {
+	if err := s.requireSecretsWriteToEdit(ctx, job, next); err != nil {
 		return err
 	}
 	if req.EndpointURL != nil {

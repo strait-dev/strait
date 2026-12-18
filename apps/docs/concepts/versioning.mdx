@@ -44,6 +44,8 @@ curl -X POST http://localhost:8080/v1/jobs/job_abc123/trigger \
 
 A version the job never had answers `404` with `not_found`. A disabled or paused job refuses the trigger whichever version it names. A debounced or batched job creates its run later, so it takes no `version`.
 
+An older version that calls another endpoint than the job does now needs `secrets:write` as well when the job has [secrets](/concepts/jobs#what-your-endpoint-receives), because the call carries them. Without it the trigger answers `403`.
+
 For jobs, `version_policy` is always `pin`.
 
 ## Pipeline Versioning

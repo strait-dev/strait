@@ -58,6 +58,8 @@ Strait calls your endpoint with an HTTP POST. The body is the run payload, byte 
 
 Job secrets arrive as `X-Secret-<name>` headers. Create one with `POST /v1/secrets` and replace its value with `PATCH /v1/secrets/{secretID}`. Values are sealed at rest and no response returns them. A run is not sent while one of its secrets cannot be opened.
 
+Only a caller with `secrets:write` can send a job's secrets to another address. While a job has a secret, these answer `403` without it: a change of its endpoint, fallback endpoint or environment, a change from `worker` to `http` mode, and a trigger, replay or canary of an older version that calls another endpoint.
+
 ## Verify the Signature
 
 Every call is signed with the job's endpoint signing secret. Compute the HMAC-SHA256 of
