@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -70,17 +71,18 @@ func (p Problem) String() string {
 // Scan reads every SQL file and every string literal of every non-test Go file
 // under root. Comments do not count, in either language.
 //
-//nolint:cyclop,gocognit,gocyclo // one directory walk, one case per file kind
+//nolint:cyclop,gocognit,gocyclo,maintidx // one directory walk, one case per file kind
 func Scan(root string) ([]Use, error) {
 	var uses []Use
+	var files []goFile
 	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(root, func(file string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		rel, err := filepath.Rel(root, path)
+		rel, err := filepath.Rel(root, file)
 		if err != nil {
-			return fmt.Errorf("relative path of %s: %w", path, err)
+			return fmt.Errorf("relative path of %s: %w", file, err)
 		}
 		rel = filepath.ToSlash(rel)
 		name := d.Name()
@@ -93,7 +95,7 @@ func Scan(root string) ([]Use, error) {
 		switch {
 		case slices.Contains(vendored, rel):
 		case strings.HasSuffix(name, ".sql"):
-			content, err := os.ReadFile(path) // #nosec G122 -- the walk reads the repository tree its caller names, not an attacker-writable directory
+			content, err := os.ReadFile(file) // #nosec G122 -- the walk reads the repository tree its caller names, not an attacker-writable directory
 			if err != nil {
 				return fmt.Errorf("read %s: %w", rel, err)
 			}
@@ -101,18 +103,22 @@ func Scan(root string) ([]Use, error) {
 				uses = append(uses, Use{File: rel, Line: line})
 			}
 		case strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go"):
-			found, err := scanGo(fset, path)
+			parsed, err := parser.ParseFile(fset, file, nil, parser.SkipObjectResolution)
 			if err != nil {
-				return fmt.Errorf("scan %s: %w", rel, err)
+				return fmt.Errorf("parse %s: %w", rel, err)
 			}
-			for _, line := range found {
-				uses = append(uses, Use{File: rel, Line: line})
-			}
+			files = append(files, goFile{rel: rel, file: parsed})
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("walk %s: %w", root, err)
+	}
+	values := constants(files)
+	for _, f := range files {
+		for _, line := range (goScanner{goFile: f, fset: fset, values: values}).uses() {
+			uses = append(uses, Use{File: f.rel, Line: line})
+		}
 	}
 	return uses, nil
 }
@@ -181,83 +187,220 @@ func stripSQLComments(sql string) string {
 	return string(out)
 }
 
-// scanGo returns the line of each use in the string literals of a Go file.
-// Literals joined with "+" are read as one string.
-//
-//nolint:cyclop,gocognit,gocyclo,maintidx // one walk of the syntax tree
-func scanGo(fset *token.FileSet, path string) ([]int, error) {
-	file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, fmt.Errorf("parse: %w", err)
+// goFile is one parsed file. dir and the name of its package find the names it uses.
+type goFile struct {
+	rel  string
+	file *ast.File
+}
+
+func (f goFile) dir() string { return path.Dir(f.rel) }
+
+// constants returns the value of every constant and package-level variable of the files, by
+// directory and by package name. A constant of a function counts for its whole package, and a name
+// with two values has none.
+func constants(files []goFile) map[string]ast.Expr {
+	values := map[string]ast.Expr{}
+	set := func(key string, value ast.Expr) {
+		if _, again := values[key]; again {
+			value = nil
+		}
+		values[key] = value
 	}
+	for _, f := range files {
+		ast.Inspect(f.file, func(n ast.Node) bool {
+			if spec, ok := n.(*ast.ValueSpec); ok && len(spec.Names) == len(spec.Values) {
+				for i, name := range spec.Names {
+					set(f.dir()+"."+name.Name, spec.Values[i])
+					set(f.file.Name.Name+":"+name.Name, spec.Values[i])
+				}
+			}
+			return true
+		})
+	}
+	return values
+}
+
+// part is one piece of a string that an expression builds.
+type part struct {
+	text string
+	// line is where the text starts. Only a raw literal spans source lines.
+	line int
+	raw  bool
+	// named is set for the value of a name, which is also read where it is declared.
+	named bool
+}
+
+// goScanner finds the uses in one Go file.
+type goScanner struct {
+	goFile
+
+	fset   *token.FileSet
+	values map[string]ast.Expr
+}
+
+// uses returns the line of each use in the strings of the file. Parts joined with "+" or by a
+// format are read as one string, with the value of a constant in the place of its name.
+func (s goScanner) uses() []int {
 	var lines []int
 	var visit func(ast.Node) bool
-	scanJoined := func(parts []*ast.BasicLit) {
-		var text strings.Builder
-		for _, lit := range parts {
-			value, err := strconv.Unquote(lit.Value)
-			if err != nil {
+	visit = func(n ast.Node) bool {
+		expr, ok := n.(ast.Expr)
+		if !ok || !builds(expr) {
+			return true
+		}
+		parts, others := s.render(expr, 0)
+		lines = append(lines, usesIn(parts)...)
+		for _, other := range others {
+			ast.Inspect(other, visit)
+		}
+		return false
+	}
+	ast.Inspect(s.file, visit)
+	slices.Sort(lines)
+	return lines
+}
+
+// builds reports whether an expression makes a string that render reads.
+func builds(expr ast.Expr) bool {
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		return e.Kind == token.STRING
+	case *ast.BinaryExpr:
+		return e.Op == token.ADD
+	case *ast.CallExpr:
+		return isFormat(e)
+	}
+	return false
+}
+
+func isFormat(call *ast.CallExpr) bool {
+	function, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && function.Sel.Name == "Sprintf" && len(call.Args) > 0
+}
+
+// maxNameDepth bounds how many names in a row are followed, so a cycle ends.
+const maxNameDepth = 5
+
+// render returns the parts an expression joins, and the expressions in it that it cannot read.
+func (s goScanner) render(expr ast.Expr, depth int) (parts []part, others []ast.Expr) {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return s.render(e.X, depth)
+	case *ast.BasicLit:
+		if text, err := strconv.Unquote(e.Value); err == nil && e.Kind == token.STRING {
+			return []part{{text: text, line: s.fset.Position(e.Pos()).Line, raw: strings.HasPrefix(e.Value, "`")}}, nil
+		}
+	case *ast.BinaryExpr:
+		if e.Op == token.ADD {
+			left, unread := s.render(e.X, depth)
+			right, more := s.render(e.Y, depth)
+			return slices.Concat(left, right), slices.Concat(unread, more)
+		}
+	case *ast.CallExpr:
+		if isFormat(e) {
+			return s.renderFormat(e, depth)
+		}
+	case *ast.Ident:
+		return s.renderName(e, s.dir()+"."+e.Name, depth), nil
+	case *ast.SelectorExpr:
+		if pkg, ok := e.X.(*ast.Ident); ok {
+			return s.renderName(e, pkg.Name+":"+e.Sel.Name, depth), nil
+		}
+	}
+	return nil, []ast.Expr{expr}
+}
+
+// renderName returns the value of a name as one part, at the line that uses it.
+func (s goScanner) renderName(use ast.Expr, key string, depth int) []part {
+	value := s.values[key]
+	if value == nil || depth >= maxNameDepth {
+		return nil
+	}
+	parts, _ := s.render(value, depth+1)
+	return []part{{text: joined(parts), line: s.fset.Position(use.Pos()).Line, named: true}}
+}
+
+// formatVerb matches one verb of a format, with the number of its argument when it names one.
+var formatVerb = regexp.MustCompile(`%[-+# 0]*[\d.]*(?:\[(\d+)\])?[a-zA-Z%]`)
+
+// renderFormat puts the arguments of a Sprintf in the place of their verbs.
+//
+//nolint:gocognit // One walk over the verbs of a format.
+func (s goScanner) renderFormat(call *ast.CallExpr, depth int) (parts []part, others []ast.Expr) {
+	format, others := s.render(call.Args[0], depth)
+	args := make([][]part, len(call.Args)-1)
+	for i, arg := range call.Args[1:] {
+		read, unread := s.render(arg, depth)
+		args[i], others = read, append(others, unread...)
+	}
+	next := 0
+	used := make([]bool, len(args))
+	for _, piece := range format {
+		from := 0
+		cut := func(to int) {
+			before := piece
+			before.text = piece.text[from:to]
+			if piece.raw {
+				before.line += strings.Count(piece.text[:from], "\n")
+			}
+			parts = append(parts, before)
+		}
+		for _, verb := range formatVerb.FindAllStringSubmatchIndex(piece.text, -1) {
+			cut(verb[0])
+			from = verb[1]
+			if piece.text[verb[1]-1] == '%' {
 				continue
 			}
-			text.WriteString(value)
-		}
-		first := fset.Position(parts[0].Pos()).Line
-		raw := strings.HasPrefix(parts[0].Value, "`")
-		for _, line := range matchLines(text.String()) {
-			// Only a raw literal spans source lines; elsewhere the literal's
-			// own line is the useful one.
-			if !raw {
-				line = 1
-			}
-			lines = append(lines, first+line-1)
-		}
-	}
-	visit = func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.BinaryExpr:
-			if node.Op != token.ADD {
-				return true
-			}
-			var literals []*ast.BasicLit
-			var others []ast.Expr
-			var flatten func(ast.Expr)
-			flatten = func(e ast.Expr) {
-				switch x := e.(type) {
-				case *ast.BinaryExpr:
-					if x.Op == token.ADD {
-						flatten(x.X)
-						flatten(x.Y)
-						return
-					}
-				case *ast.ParenExpr:
-					flatten(x.X)
-					return
-				case *ast.BasicLit:
-					if x.Kind == token.STRING {
-						literals = append(literals, x)
-						return
-					}
+			if verb[2] >= 0 {
+				if number, err := strconv.Atoi(piece.text[verb[2]:verb[3]]); err == nil {
+					next = number - 1
 				}
-				others = append(others, e)
 			}
-			flatten(node)
-			if len(literals) > 0 {
-				scanJoined(literals)
+			if next >= 0 && next < len(args) {
+				parts = append(parts, args[next]...)
+				used[next] = true
 			}
-			for _, e := range others {
-				ast.Inspect(e, visit)
-			}
-			return false
-		case *ast.BasicLit:
-			if node.Kind == token.STRING {
-				scanJoined([]*ast.BasicLit{node})
-			}
+			next++
 		}
-		return true
+		cut(len(piece.text))
 	}
-	ast.Inspect(file, visit)
-	slices.Sort(lines)
-	return lines, nil
+	for i, arg := range args {
+		if !used[i] {
+			parts = append(append(parts, part{text: "\n"}), arg...)
+		}
+	}
+	return parts, others
+}
+
+func joined(parts []part) string {
+	var text strings.Builder
+	for _, p := range parts {
+		text.WriteString(p.text)
+	}
+	return text.String()
+}
+
+// usesIn returns the line of each use in the text that parts make. A use inside the value of one
+// name is left to the place that declares it.
+func usesIn(parts []part) []int {
+	code := stripSQLComments(joined(parts))
+	var lines []int
+	for _, use := range clauseRe.FindAllStringIndex(code, -1) {
+		at, start := 0, 0
+		for use[0] >= start+len(parts[at].text) {
+			start += len(parts[at].text)
+			at++
+		}
+		p := parts[at]
+		if p.named && use[1] <= start+len(p.text) {
+			continue
+		}
+		if p.raw {
+			p.line += strings.Count(p.text[:use[0]-start], "\n")
+		}
+		lines = append(lines, p.line)
+	}
+	return lines
 }
 
 // ParseAllowList reads one entry per line as "file count owner", with an
