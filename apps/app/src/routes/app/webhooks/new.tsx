@@ -112,6 +112,11 @@ const EVENTS = [
     description:
       "Fired when a workflow run is paused because its code version is gone",
   },
+  {
+    value: "cleanup.failed",
+    label: "Workflow cleanup failed",
+    description: "Fired when a cleanup run ends and leaves a cleanup undone",
+  },
 ] as const;
 
 const createWebhookSchema = z.object({

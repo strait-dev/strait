@@ -139,6 +139,10 @@ the store directly, with the same definition checks from `internal/domain`.
   signed token, over HTTP and on workers, so a replay of the parent that runs on past its journal starts no step of
   the parent (`specs/workflowcleanup`, NoNewStep). A save on a worker stream has no token and takes the flag of its
   run, read once for each run (`Saver.saveStream`). Only that token reads the parent's journal, found from its own run.
+- A cleanup run that ends `failed`, `dead_letter` or `timed_out` left a cleanup undone. The transaction that ends it, of
+  the call, of the lease sweep or of the deadline timer, writes the event `cleanup.failed` and a Record entry
+  (`store.Queries.PublishCleanupsFailed`; `specs/workflowcleanup`, FailureIsTold). A cancel by a person writes neither. The
+  error type `strait.cleanup_failed` counts only from a cleanup run; from any other run it is an ordinary error.
 - A call is a `workflow.call` span. The work of each step it saves is a `workflow.step` span under it, recorded by
   the save that wrote the row and not by one sent again. A result the call gets back is a span with `replay=true`
   that links to the first: the id of that one comes from the run, the step and the try, so nothing is stored for

@@ -35,7 +35,8 @@ func SubscribedTo(types []string, eventType string) bool {
 }
 
 // SubscribableWebhookEventTypes returns every event type a webhook subscription
-// may name: one per run state, and the pipeline, undo, SLO, approval and held workflow run events.
+// may name: one per run state, and the pipeline, undo, SLO, approval, held workflow run and failed
+// cleanup events.
 func SubscribableWebhookEventTypes() []string {
 	states := RunStates()
 	others := []string{
@@ -43,7 +44,7 @@ func SubscribableWebhookEventTypes() []string {
 		WebhookEventUndoCompleted, WebhookEventUndoFailed, WebhookEventSLOBudgetWarning,
 		WebhookEventApprovalRequested, WebhookEventApprovalEscalated, WebhookEventApprovalApproved,
 		WebhookEventApprovalRejected, WebhookEventApprovalExpired, WebhookEventApprovalCanceled,
-		WebhookEventWorkflowRunVersionHeld,
+		WebhookEventWorkflowRunVersionHeld, WebhookEventCleanupFailed,
 	}
 	types := make([]string, 0, len(states)+len(others))
 	for _, state := range states {

@@ -43,6 +43,8 @@ When the run ends in any way but `code_changed`, Strait creates one cleanup run.
 
 A cleanup function may not run steps, and the call of a cleanup run can save only `cleanup` steps. A cleanup run has a run timeout of 5 minutes.
 
+When a cleanup run ends `failed`, `dead_letter` or `timed_out`, a cleanup was left undone, such as a lock still held or a refund not made. Strait then sends the event `cleanup.failed` to every [webhook subscription](/concepts/webhook-subscriptions) that names it and to every [notification channel](/concepts/notifications) of the project, and writes an entry in the audit log. A cleanup run that you cancel sends nothing.
+
 A run that ends `code_changed` gets no cleanup run: its journal no longer fits the code, so the cleanup functions cannot be found. See [Workflow Versions](/concepts/workflow-versions).
 
 ## Failed Calls and Dead Letters

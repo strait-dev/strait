@@ -132,6 +132,8 @@ type WorkflowCallState struct {
 	Held                 bool
 	Attempt, MaxAttempts int
 	PauseRequested       bool
+	// Cleanup says the run carries out the cleanups of another run, as WorkflowCallRun.Cleanup does.
+	Cleanup bool
 	// Saved says the claim of the call saved a step.
 	Saved bool
 	// LastSavedAttempt is the highest attempt number on which some claim saved a step, or 0.
@@ -234,7 +236,9 @@ func (q *Queries) settleWorkflowCall(ctx context.Context, projectID string, end 
 // saved and the move (specs/workflowall-tools, EndLocksAttempt).
 const workflowCallLockSQL = `
 WITH r AS (
-	SELECT r.id, r.state, r.ready_generation, r.attempt, r.max_attempts FROM runs r
+	SELECT r.id, r.state, r.ready_generation, r.attempt, r.max_attempts,
+		r.triggered_by IS NOT DISTINCT FROM '` + WorkflowCleanupTrigger + `' AS cleanup
+	FROM runs r
 	WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow'
 	FOR NO KEY UPDATE
 ),
@@ -244,7 +248,8 @@ a AS (
 	WHERE a.outcome IS NULL AND r.state = 'running' AND r.ready_generation = $3::bigint AND r.attempt = $4
 	FOR NO KEY UPDATE OF a
 )
-SELECT r.state, r.ready_generation, r.attempt, r.max_attempts, COALESCE((SELECT a.pause_requested FROM a), false)
+SELECT r.state, r.ready_generation, r.attempt, r.max_attempts, COALESCE((SELECT a.pause_requested FROM a), false),
+	r.cleanup
 FROM r`
 
 // workflowCallSavedSQL reads what the claim of the call saved, the rows of the journal the end asks about and,
@@ -321,7 +326,11 @@ func (q *Queries) endWorkflowCallInTx(ctx context.Context, scope ProjectScope, p
 	if err := q.moveWorkflowCall(ctx, scope, end, state, move); err != nil {
 		return WorkflowCallMove{}, err
 	}
-	return move, q.releaseCleanupAtCallEnd(ctx, end, move.To)
+	if err := q.releaseCleanupAtCallEnd(ctx, end, move.To); err != nil {
+		return WorkflowCallMove{}, err
+	}
+	// Last, because the append holds the head of the project's chain until the commit.
+	return move, q.tellCleanupFailed(ctx, end.RunID, state, move.To)
 }
 
 // takeWorkflowOutput makes the run the owner of the large value its call gives as output, in the transaction of
@@ -362,7 +371,7 @@ func (q *Queries) lockWorkflowCall(ctx context.Context, projectID string, end Wo
 		attempt, maxAttempts int32
 	)
 	err := q.db.QueryRow(ctx, workflowCallLockSQL, end.RunID, projectID, end.Claim, end.Attempt).Scan(&name, &generation,
-		&attempt, &maxAttempts, &state.PauseRequested)
+		&attempt, &maxAttempts, &state.PauseRequested, &state.Cleanup)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WorkflowCallState{}, ErrRunNotFound
 	}

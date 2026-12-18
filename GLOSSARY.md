@@ -237,7 +237,8 @@ _Avoid_: Finalizer, undo (undo belongs to pipelines)
 **Cleanup run**:
 The linked run that runs the cleanup steps of a workflow run that ended.
 _Avoid_: Undo run, finalizer
-_In code today_: table `workflow_cleanups`, created by the database trigger `workflow_run_cleanup`.
+_In code today_: table `workflow_cleanups`, created by the database trigger `workflow_run_cleanup`. One that leaves a
+cleanup undone writes the event `cleanup.failed`.
 
 ## States and ids
 

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -119,4 +120,95 @@ func (q *Queries) GetWorkflowCleanupOf(ctx context.Context, scope TenantScope, r
 		return WorkflowCleanupRun{}, fmt.Errorf("get workflow cleanup run: %w", err)
 	}
 	return run, nil
+}
+
+// TopicCleanupFailed is the event of a cleanup run that ended and left a cleanup undone. It and its Record entry are
+// written in the transaction that ends the run (specs/workflowcleanup, FailureIsTold).
+const TopicCleanupFailed = "cleanup.failed"
+
+// cleanupLeftUndone reports whether a cleanup run that ends in state left a cleanup undone and has to say so: its call
+// gave up on one, its calls were used up, or its deadline came. A person who cancels it knows already.
+func cleanupLeftUndone(state domain.RunStateName) bool {
+	switch state {
+	case domain.RunStateFailed, domain.RunStateDeadLetter, domain.RunStateTimedOut:
+		return true
+	default:
+		return false
+	}
+}
+
+// cleanupFailedSQL writes one cleanup.failed event for each cleanup run in $1 that ended and left a cleanup undone,
+// and returns what its Record entry says. A run that is no cleanup run, or ended another way, is passed over. The
+// caller holds the lock of the runs, from the moves that ended them. The error stays on the run: it is the customer's
+// text.
+const cleanupFailedSQL = `
+WITH ended AS (
+	SELECT r.id, r.project_id, r.environment_id, r.metadata->>'` + domain.RunMetadataTraceParent + `' AS trace_parent,
+		jsonb_strip_nulls(jsonb_build_object(
+			'run_id', r.id, 'parent_run_id', l.parent_run_id, 'project_id', r.project_id,
+			'workflow_id', r.definition_id, 'version_id', r.version_id,
+			'state', r.state, 'failure_reason', r.failure_reason)) AS payload
+	FROM runs r
+	LEFT JOIN workflow_cleanups l ON l.cleanup_run_id = r.id AND l.project_id = r.project_id
+	WHERE r.id = ANY($1::uuid[]) AND r.kind = 'workflow' AND r.triggered_by = '` + WorkflowCleanupTrigger + `'
+	  AND r.state IN ('failed', 'dead_letter', 'timed_out')
+),
+told AS (
+	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
+	SELECT e.project_id, e.environment_id, '` + TopicCleanupFailed + `', 'run', e.id::text, e.trace_parent, e.payload
+	FROM ended e
+)
+SELECT e.id::text, e.project_id::text, COALESCE(e.environment_id::text, ''), e.payload FROM ended e ORDER BY e.id`
+
+// PublishCleanupsFailed writes the cleanup.failed event of each cleanup run in runIDs that ended and left a cleanup
+// undone, and returns their Record entries. It is called in the transaction that ended the runs, and the caller
+// appends the entries as the last write of that same transaction, so whoever sees the end finds both. The runs may be
+// of many projects: each event and entry goes to the project of its own run.
+func (q *Queries) PublishCleanupsFailed(ctx context.Context, system SystemScope, runIDs []string) ([]*domain.AuditEvent, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.PublishCleanupsFailed")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return nil, fmt.Errorf("publish failed cleanups: %w", err)
+	}
+	return q.publishCleanupsFailed(ctx, runIDs)
+}
+
+func (q *Queries) publishCleanupsFailed(ctx context.Context, runIDs []string) ([]*domain.AuditEvent, error) {
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := q.db.Query(ctx, cleanupFailedSQL, runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("publish failed cleanups: %w", err)
+	}
+	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.AuditEvent, error) {
+		entry := &domain.AuditEvent{
+			ActorID: auditSystemActor, ActorType: auditSystemActor, Action: domain.AuditActionCleanupFailed,
+			ResourceType: recordSubjectRun,
+		}
+		var details json.RawMessage
+		if err := row.Scan(&entry.ResourceID, &entry.ProjectID, &entry.EnvironmentID, &details); err != nil {
+			return nil, err
+		}
+		entry.Details = details
+		return entry, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("publish failed cleanups: %w", err)
+	}
+	return entries, nil
+}
+
+// tellCleanupFailed writes the event and the Record entry of the run runID that its call moved from state to to, in
+// the transaction of that move. It writes nothing for a run that is no cleanup run or left no cleanup undone.
+func (q *Queries) tellCleanupFailed(ctx context.Context, runID string, state WorkflowCallState, to domain.RunStateName) error {
+	if !state.Cleanup || !cleanupLeftUndone(to) {
+		return nil
+	}
+	entries, err := q.publishCleanupsFailed(ctx, []string{runID})
+	if err != nil {
+		return err
+	}
+	return q.AppendAuditEvents(ctx, entries...)
 }

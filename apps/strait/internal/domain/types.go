@@ -37,6 +37,9 @@ const (
 	// WebhookEventWorkflowRunVersionHeld is a workflow run the hold policy paused because no endpoint or worker
 	// runs its code version any more. It waits for that version to be registered again, or for a person.
 	WebhookEventWorkflowRunVersionHeld = "workflow_run.version_held"
+
+	// WebhookEventCleanupFailed is a cleanup run that ended and left a cleanup of its workflow run undone.
+	WebhookEventCleanupFailed = "cleanup.failed"
 )
 
 const (

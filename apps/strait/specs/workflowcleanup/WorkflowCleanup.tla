@@ -1,7 +1,7 @@
 -------------------------- MODULE WorkflowCleanup --------------------------
 \* step.defer: cleanups that a run registers, and the cleanup run that carries them out after the run has
-\* ended and its last call is over. Checked against the code of P5-25 (branch v2-p5-wf-lifecycle, 4cc4c4f37):
-\* the trigger workflow_run_cleanup and workflows.cleanupFailed.
+\* ended and its last call is over. The code is the trigger workflow_run_cleanup, workflows.cleanupFailed,
+\* store.Queries.EndWorkflowCall and the deadline timer of pipelines.TimerDriver.
 EXTENDS Integers, Sequences, FiniteSets, RunFSM
 
 CONSTANTS
@@ -15,9 +15,10 @@ CONSTANTS
   SaveEach,      \* each finished cleanup is saved before the next one starts
   GoOn,          \* a cleanup that used up its tries does not stop the others
   ReportFailure, \* the cleanup run ends failed when one of its cleanups failed (WFL-Q21)
-  EventWith,     \* when the event cleanup.failed is written: "end" in the move that ends the cleanup run failed,
+  EventWith,     \* when the event cleanup.failed is written: "end" in the move that ends the cleanup run badly,
                  \* "after" in a later transaction, "before" in one of its own, as soon as a cleanup has failed
   RecordWith,    \* when the Record entry is written: "end" or "after"
+  DeadlineTells,   \* the deadline of the cleanup run tells as the end of its call does
   OnlyCleanupRuns, \* only a cleanup run tells; FALSE: any run that throws strait.cleanup_failed does (WFL-149)
   OldJournalOnly \* a cleanup call replays the run only as far as its journal goes
 
@@ -125,11 +126,13 @@ Begin(i) ==
   /\ cur' = reg[i]
   /\ bad' = bad \cup (IF i # Last THEN {"Order"} ELSE {}) \cup (IF reg[i] \in done /\ ~(reg[i] \in over) /\ ~SaveEach THEN {"Repeat"} ELSE {})
   /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, clean, due, todo, over, done, failedOne, faults, told>>
-\* The move that ends the cleanup run failed. With "end" it writes the event and the Record entry itself.
+\* The ends of a cleanup run that leave a cleanup undone. A cancel is the choice of a person and tells nobody.
+ToldEnds == {"failed", "dead_letter", "timed_out"}
+\* The move that ends the cleanup run badly. With "end" it writes the event and the Record entry itself.
 TellAtEnd ==
   /\ (EventWith = "before" /\ clean = "running" /\ cur = 0 /\ failedOne) => events > 0
-  /\ events' = events + (IF EventWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
-  /\ records' = records + (IF RecordWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
+  /\ events' = events + (IF EventWith = "end" /\ clean' \in ToldEnds THEN 1 ELSE 0)
+  /\ records' = records + (IF RecordWith = "end" /\ clean' \in ToldEnds THEN 1 ELSE 0)
 \* Its result is saved. ok: FALSE means that its tries are used up.
 EndOne(ok) ==
   /\ clean = "running" /\ cur # 0 /\ cur' = 0
@@ -150,11 +153,21 @@ Finish == clean = "running" /\ cur = 0 /\ Left = {}
   /\ clean' = (IF failedOne /\ ReportFailure THEN "failed" ELSE "completed")
   /\ TellAtEnd
   /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, cur, over, done, failedOne, faults, bad>>
+\* The cleanup run ends with cleanups left, and keeps the one under way unsaved.
+CutShort(to) == clean' = to /\ cur' = 0
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, over, done, failedOne, faults, bad>>
+\* Its last empty call is over: the endpoint is away, or the code no longer fits the journal of the parent.
+GiveUp == clean = "running" /\ CutShort("dead_letter") /\ TellAtEnd
+\* Its deadline of 5 minutes. The timer moves it from the queue or from under its call.
+Deadline == clean \in {"queued", "running"} /\ CutShort("timed_out")
+  /\ IF DeadlineTells THEN TellAtEnd ELSE UNCHANGED told
+\* A person cancels the cleanup run.
+CancelClean == clean \in {"scheduled", "queued", "running"} /\ CutShort("canceled") /\ UNCHANGED told
 
 \* ------------------------------------------------------- who hears of a cleanup that failed (WFL-149)
 \* The transaction after the end. A kill between the two leaves nothing that would do it later.
 TellLater ==
-  /\ clean = "failed"
+  /\ clean \in ToldEnds
   /\ \/ EventWith = "after" /\ events = 0 /\ events' = 1 /\ UNCHANGED records
      \/ RecordWith = "after" /\ records = 0 /\ records' = 1 /\ UNCHANGED events
   /\ UNCHANGED work
@@ -166,11 +179,14 @@ TellFirst ==
 CleanStep == Release \/ Claim \/ Finish \/ (\E i \in 1..Len(reg) : Begin(i)) \/ EndOne(TRUE)
 Next == (\E k \in Cleanups : Register(k)) \/ Beat \/ Complete("completed") \/ Complete("failed")
         \/ Cancel("canceled") \/ Cancel("timed_out") \/ Suspend \/ Wake \/ CreateLater \/ CreateLost \/ CodeChanged
-        \/ Report \/ Dies \/ LeaseOut \/ Tick \/ CleanStep \/ EndOne(FALSE) \/ NewStep \/ CrashClean \/ TellLater \/ TellFirst
+        \/ Report \/ Dies \/ LeaseOut \/ Tick \/ CleanStep \/ EndOne(FALSE) \/ NewStep \/ CrashClean
+        \/ GiveUp \/ Deadline \/ CancelClean \/ TellLater \/ TellFirst
 Spec == Init /\ [][Next]_vars /\ WF_vars(Cancel("canceled")) /\ WF_vars(CreateLater) /\ WF_vars(LeaseOut) /\ WF_vars(Tick) /\ WF_vars(CleanStep)
 
 -----------------------------------------------------------------------------
-CleanFinal == {"completed", "failed"}
+\* The ends of a cleanup run that its own call reported after the last cleanup.
+CleanDone == {"completed", "failed"}
+CleanFinal == CleanDone \cup ToldEnds \cup {"canceled"}
 TypeOK ==
   /\ run \in {"running", "waiting"} \cup Final /\ clean \in {"none", "scheduled", "queued", "running"} \cup CleanFinal
   /\ events \in 0..2 /\ records \in 0..2
@@ -183,20 +199,20 @@ CleanupAlone == ~(clean = "running" /\ live /\ open /\ now < leaseEnd)
 ReverseOrder == "Order" \notin bad
 \* A cleanup that finished is never run again.
 NoRepeat == "Repeat" \notin bad
-\* The cleanup run ends only after every cleanup had its turn.
-EachHasItsTurn == clean \in CleanFinal => Listed \subseteq done
+\* The call of the cleanup run ends it only after every cleanup had its turn.
+EachHasItsTurn == clean \in CleanDone => Listed \subseteq done
 \* A cleanup call starts no step of the run that ended.
 NoNewStep == "NewStep" \notin bad
 \* Code that changed runs no cleanup.
 NoneAfterChange == run = "dead_letter" => clean = "none"
 RunMovesLegal == [][RunStep(run, run') /\ (clean = "none" \/ RunStep(clean, clean'))]_vars
-\* Every cleanup that was registered gets its turn.
+\* Every cleanup run comes to an end, with EachHasItsTurn after every cleanup had its turn unless it was cut short.
 CleanupEnds == (run \in CleanedEnds /\ reg # <<>>) ~> clean \in CleanFinal
 \* The cleanup run says so when one of its cleanups failed.
 FailureShows == clean = "completed" => ~failedOne
-\* The failed end of a cleanup run, the event cleanup.failed and its Record entry are one step: whoever sees the end
+\* The bad end of a cleanup run, the event cleanup.failed and its Record entry are one step: whoever sees the end
 \* finds both, whatever is killed (WFL-149).
-FailureIsTold == clean = "failed" => events = 1 /\ records = 1
-\* Nobody hears of a failed cleanup that did not fail, or of one twice.
-OnlyFailuresAreTold == (events > 0 \/ records > 0) => clean = "failed"
+FailureIsTold == clean \in ToldEnds => events = 1 /\ records = 1
+\* Nobody hears of a failed cleanup that did not fail, or that a person canceled, or of one twice.
+OnlyFailuresAreTold == (events > 0 \/ records > 0) => clean \in ToldEnds
 =============================================================================

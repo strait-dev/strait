@@ -64,6 +64,13 @@ func (r *Relay) buildVersionHeld(e *batchEvent, due time.Time) error {
 	if err != nil {
 		return &sinkError{sink: sinkWebhook, err: fmt.Errorf("marshal version held payload: %w", err)}
 	}
+	r.tellWorkflowNews(e, domain.WebhookEventWorkflowRunVersionHeld, payload, due)
+	return nil
+}
+
+// tellWorkflowNews gives the event one delivery of payload for each of its subscriptions and each of its channels
+// that hears of the run's environment.
+func (r *Relay) tellWorkflowNews(e *batchEvent, eventType string, payload []byte, due time.Time) {
 	webhooks := make([]store.OutboxWebhookDelivery, 0, len(e.hooks))
 	for _, hook := range e.hooks {
 		webhooks = append(webhooks, store.OutboxWebhookDelivery{
@@ -73,6 +80,5 @@ func (r *Relay) buildVersionHeld(e *batchEvent, due time.Time) error {
 		})
 	}
 	e.webhooks = webhooks
-	e.notifications = channelDeliveries(e, e.event.EnvironmentID, domain.WebhookEventWorkflowRunVersionHeld, payload, due)
-	return nil
+	e.notifications = channelDeliveries(e, e.event.EnvironmentID, eventType, payload, due)
 }

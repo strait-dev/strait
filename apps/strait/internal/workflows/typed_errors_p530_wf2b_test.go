@@ -76,7 +76,9 @@ func TestFailedCleanup_WFL149_RetriesByThePolicyThenEndsFailed(t *testing.T) {
 	end := CallEnd{Outcome: &Outcome{
 		Outcome: OutcomeFailed, Met: new(1), Error: &StepError{Type: ErrTypeCleanupFailed, Message: "1 cleanups failed"},
 	}}
-	move := lifecycleDecider(t, end).decide(heldOn(1, 3))
+	last := heldOn(1, 3)
+	last.Cleanup = true
+	move := lifecycleDecider(t, end).decide(last)
 	assert.Equal(t, domain.RunStateFailed, move.To)
 	assert.Equal(t, domain.FailureReasonNonRetryable, move.Reason)
 	require.NotNil(t, move.Declared)

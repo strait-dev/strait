@@ -83,6 +83,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionJobBatchDisabled:                {"count": 5, "job_ids": []string{"job-1"}},
 	domain.AuditActionJobTriggered:                    {"run_id": "run-1"},
 	domain.AuditActionJobBulkTriggered:                {"batch_id": "batch-1", "total": 100, "created": 100},
+	domain.AuditActionCleanupFailed:                   {"run_id": "run-2", "parent_run_id": "run-1", "state": "failed"},
 	domain.AuditActionWorkflowTriggered:               {"run_id": "run-1", "workflow_id": "wf-1", "created": true},
 	domain.AuditActionJobsExported:                    {"format": "ndjson", "project_id": "proj-1"},
 	domain.AuditActionJobGroupCreated:                 {"name": "daily-group", "slug": "daily"},

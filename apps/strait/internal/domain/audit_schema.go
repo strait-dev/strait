@@ -217,6 +217,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"batch_id", "total"},
 		Description: "Bulk job triggering (hot path, async audit).",
 	},
+	AuditActionCleanupFailed: {
+		Required:    []string{"run_id", "parent_run_id", "state"},
+		Description: "A cleanup run ended and left a cleanup of its workflow run undone; records both runs and how it ended, never the error.",
+	},
 	AuditActionWorkflowTriggered: {
 		Required:    []string{"run_id", "workflow_id", "created"},
 		Description: "Workflow run triggered via API (hot path, async audit). created is false when an idempotency key returned an earlier run.",

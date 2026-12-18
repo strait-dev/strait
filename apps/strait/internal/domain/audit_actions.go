@@ -78,6 +78,7 @@ const (
 
 	// Workflows.
 	AuditActionWorkflowTriggered = "workflow.triggered"
+	AuditActionCleanupFailed     = "cleanup.failed"
 
 	// Job groups.
 	AuditActionJobGroupCreated    = "job_group.created"
@@ -297,6 +298,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionJobBulkTriggered:                {},
 	AuditActionJobsExported:                    {},
 	AuditActionWorkflowTriggered:               {},
+	AuditActionCleanupFailed:                   {},
 	AuditActionJobGroupCreated:                 {},
 	AuditActionJobGroupUpdated:                 {},
 	AuditActionJobGroupDeleted:                 {},
