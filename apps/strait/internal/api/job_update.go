@@ -100,6 +100,7 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 
 // editJob checks the request against job, applies it and writes the job.
 func (s *Server) editJob(ctx context.Context, job *domain.Job, req UpdateJobRequest) error {
+	savedCron := job.Cron
 	if err := s.validateUpdateJobRequest(req, job); err != nil {
 		return err
 	}
@@ -124,6 +125,9 @@ func (s *Server) editJob(ctx context.Context, job *domain.Job, req UpdateJobRequ
 	// The saved job is checked, not only the fields in the request: the chain
 	// receives what this job returns.
 	if err := s.finalizeUpdatedJobFields(ctx, job); err != nil {
+		return err
+	}
+	if err := s.admitSchedule(ctx, job.ProjectID, savedCron, job.Cron); err != nil {
 		return err
 	}
 	return s.persistUpdatedJob(ctx, job)

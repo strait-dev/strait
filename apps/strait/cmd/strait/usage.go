@@ -62,18 +62,11 @@ func startUsageReconcile(g *serviceGroup, rt *usageRuntime) {
 		return
 	}
 	goPlatform(g, "usage reconcile", usageWork, func(ctx context.Context) error {
-		ticker := time.NewTicker(usageReconcileInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-				if err := rt.svc.Reconcile(ctx, rt.projects); err != nil {
-					slog.Warn("usage reconcile failed", "error", err)
-				}
+		return everyInterval(ctx, "usage reconcile", usageReconcileInterval, func() {
+			if err := rt.svc.Reconcile(ctx, rt.projects); err != nil {
+				slog.Warn("usage reconcile failed", "error", err)
 			}
-		}
+		})
 	})
 }
 
@@ -100,7 +93,7 @@ func startBudgetRelease(g *serviceGroup, budgets *usage.Budgets) {
 		return
 	}
 	goPlatform(g, "budget release", usageWork, func(ctx context.Context) error {
-		return everyInterval(ctx, budgetReleaseInterval, func() {
+		return everyInterval(ctx, "budget release", budgetReleaseInterval, func() {
 			released, err := budgets.ReleaseHeld(ctx)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("releasing budget holds failed", "error", err)
@@ -116,8 +109,8 @@ func startBudgetRelease(g *serviceGroup, budgets *usage.Budgets) {
 // ends.
 func startGatewayLimits(g *serviceGroup, limits *usage.GatewayLimits) {
 	goPlatform(g, "gateway limits", usageWork, func(ctx context.Context) error {
-		return everyInterval(ctx, usage.GatewayLimitsRefreshInterval, func() {
-			telemetry.RunRecovered("gateway limits refresh", func() { limits.Refresh(ctx) })
+		return everyInterval(ctx, "gateway limits refresh", usage.GatewayLimitsRefreshInterval, func() {
+			limits.Refresh(ctx)
 		})
 	})
 }
@@ -132,7 +125,7 @@ func startRunCostSweep(g *serviceGroup, recorder *usage.RunCostRecorder) {
 		return
 	}
 	g.Go("run cost sweep", func(ctx context.Context) error {
-		return everyInterval(ctx, runCostSweepInterval, func() {
+		return everyInterval(ctx, "run cost sweep", runCostSweepInterval, func() {
 			recorded, err := recorder.SweepOwed(ctx)
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("recording owed run costs failed", "recorded", recorded, "error", err)
@@ -144,8 +137,9 @@ func startRunCostSweep(g *serviceGroup, recorder *usage.RunCostRecorder) {
 	})
 }
 
-// everyInterval calls tick once per interval until ctx ends.
-func everyInterval(ctx context.Context, interval time.Duration, tick func()) error {
+// everyInterval calls tick once per interval until ctx ends. A tick that panics is logged under name and ends
+// only itself.
+func everyInterval(ctx context.Context, name string, interval time.Duration, tick func()) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -153,7 +147,7 @@ func everyInterval(ctx context.Context, interval time.Duration, tick func()) err
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			tick()
+			telemetry.RunRecovered(name, tick)
 		}
 	}
 }

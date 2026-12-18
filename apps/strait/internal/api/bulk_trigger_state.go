@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/danielgtaylor/huma/v2"
 	"github.com/samber/lo"
 
 	"strait/internal/domain"
@@ -257,14 +256,14 @@ func (b *bulkTriggerState) payloadHit(itemIdx int) (bulkItemAnswer, bool) {
 func (b *bulkTriggerState) checkAdmissionLimits() error {
 	if quota := b.projectQuota; quota != nil {
 		if quota.MaxQueuedRuns > 0 && b.queuedRuns+len(b.newRuns) >= quota.MaxQueuedRuns {
-			return huma.Error429TooManyRequests("project queued quota exceeded")
+			return newTriggerLimit429("project queued quota exceeded")
 		}
 		if quota.MaxExecutingRuns > 0 && b.activeRuns >= quota.MaxExecutingRuns {
-			return huma.Error429TooManyRequests("project executing quota exceeded")
+			return newTriggerLimit429("project executing quota exceeded")
 		}
 	}
 	if jobHasRateLimit(b.job) && b.recentRuns+len(b.newRuns) >= b.job.RateLimitMax {
-		return huma.Error429TooManyRequests("job rate limit exceeded")
+		return newTriggerLimit429("job rate limit exceeded")
 	}
 	return nil
 }

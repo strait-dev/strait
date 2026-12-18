@@ -1533,13 +1533,15 @@ func recordWorkerBacklogMetrics(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if chExporter != nil {
-				metrics.ClickHouseExporterPending.Record(ctx, int64(chExporter.PendingCount()))
-			}
-			count, err := queries.CountPendingWebhookDeliveries(ctx)
-			if err == nil {
-				metrics.WebhookBacklogDepth.Record(ctx, count)
-			}
+			telemetry.RunRecovered("worker backlog metrics", func() {
+				if chExporter != nil {
+					metrics.ClickHouseExporterPending.Record(ctx, int64(chExporter.PendingCount()))
+				}
+				count, err := queries.CountPendingWebhookDeliveries(ctx)
+				if err == nil {
+					metrics.WebhookBacklogDepth.Record(ctx, count)
+				}
+			})
 		}
 	}
 }
