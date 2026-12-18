@@ -177,6 +177,60 @@ func TestTRIG017_FallBackAmbiguousHour(t *testing.T) {
 	})
 }
 
+// On the American fall-back day the time package picks the first pass of the repeated hour by itself. In these
+// zones it picks the second one.
+func TestTRIG144_FallBackOutsideAmerica(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		zone, cron string
+		from       time.Time
+		first      time.Time // of the two instants that show the local time
+		nextDay    string
+	}{
+		{
+			zone: "Europe/Berlin", cron: "30 2 * * *", from: time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC),
+			first: time.Date(2026, time.October, 25, 0, 30, 0, 0, time.UTC), nextDay: "2026-10-26 02:30",
+		},
+		{
+			zone: "Europe/London", cron: "30 1 * * *", from: time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC),
+			first: time.Date(2026, time.October, 25, 0, 30, 0, 0, time.UTC), nextDay: "2026-10-26 01:30",
+		},
+		{
+			zone: "Australia/Sydney", cron: "30 2 * * *", from: time.Date(2026, time.April, 4, 2, 0, 0, 0, time.UTC),
+			first: time.Date(2026, time.April, 4, 15, 30, 0, 0, time.UTC), nextDay: "2026-04-06 02:30",
+		},
+	} {
+		t.Run("TRIG-017 DUR-097 "+tc.zone, func(t *testing.T) {
+			t.Parallel()
+			loc := trigMustLoad(t, tc.zone)
+			spec := "CRON_TZ=" + tc.zone + " " + tc.cron
+
+			fires := trigNextFires(t, spec, tc.from, 2)
+			assert.Equal(t, tc.first, fires[0].UTC(), "the first pass of the repeated hour")
+			assert.Equal(t, tc.nextDay, fires[1].In(loc).Format("2006-01-02 15:04"))
+
+			schedule, err := newTrigDSTParser().Parse(spec)
+			require.NoError(t, err)
+			between := schedule.Next(tc.first.Add(40 * time.Minute)) // the second pass has begun
+			assert.Equal(t, tc.nextDay, between.In(loc).Format("2006-01-02 15:04"), "the second pass does not fire")
+
+			s := &mockCronStore{listCronJobsFn: func(context.Context) ([]domain.Job, error) {
+				return []domain.Job{{ID: "job", ProjectID: "proj-1", Cron: tc.cron, Timezone: tc.zone}}, nil
+			}}
+			sink := &trigRunSink{}
+			cs := NewCronScheduler(s, sink.queue(), nil)
+			setClock(cs, tc.from)
+			fireDue(t, cs)
+			for _, now := range []time.Time{tc.first, tc.first.Add(time.Hour)} {
+				setClock(cs, now)
+				fireDue(t, cs)
+				assert.Equal(t, 1, sink.count(), "the leader fires the first pass only")
+			}
+		})
+	}
+}
+
 func trigUniqueInstants(times []time.Time) map[int64]struct{} {
 	out := make(map[int64]struct{}, len(times))
 	for _, ts := range times {

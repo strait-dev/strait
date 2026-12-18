@@ -142,6 +142,58 @@ func TestRUNS204_DroppedScheduleFireIsRecorded(t *testing.T) {
 	})
 }
 
+// Each limit a schedule fire is held to drops it with one event that names the limit.
+func TestTRIG143_EachLimitRecordsTheFireItDrops(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name, reason string
+		// limit fills the limit of the project $1, whose one job has one queued run.
+		limit []string
+		// running claims that run.
+		running bool
+	}{
+		{name: "queued runs", reason: "project_quota", limit: []string{
+			`INSERT INTO project_settings (project_id, max_queued_runs) VALUES ($1, 1)
+			 ON CONFLICT (project_id) DO UPDATE SET max_queued_runs = 1`,
+		}},
+		{name: "executing runs", reason: "project_quota", running: true, limit: []string{
+			`INSERT INTO project_settings (project_id, max_running_runs) VALUES ($1, 1)
+			 ON CONFLICT (project_id) DO UPDATE SET max_running_runs = 1`,
+		}},
+		{name: "daily cost", reason: "limit_reached", limit: []string{
+			`INSERT INTO project_settings (project_id) VALUES ($1) ON CONFLICT DO NOTHING`,
+			`INSERT INTO cost_budgets (project_id, scope_kind, scope_id, period, limit_microusd, on_breach)
+			 VALUES ($1, 'project', NULL, 'day', 5, 'block')`,
+			`INSERT INTO billing_cost_events (idempotency_key, org_id, project_id, period_date, dispatch_mode, compute_cost_microusd)
+			 VALUES ('cost', 'org', $1, current_date, 'http', 5)`,
+		}},
+		{name: "job rate", reason: "rate_limit", limit: []string{
+			`UPDATE jobs SET rate_limit_max = 1, rate_limit_window_secs = 60 WHERE project_id = $1`,
+		}},
+	} {
+		t.Run("TRIG-143 "+tc.name, func(t *testing.T) {
+			f := newTrigCronFixture(t, ctx)
+			f.enqueue(t, ctx, f.job)
+			for _, statement := range tc.limit {
+				_, err := f.pool.Exec(ctx, statement, f.job.ProjectID)
+				require.NoError(t, err)
+			}
+			if tc.running {
+				require.Eventually(t, func() bool {
+					claimed, err := f.pq.DequeueN(ctx, 1)
+					return err == nil && len(claimed) == 1 || f.pq.ForceTick(ctx, "http") != nil
+				}, 5*time.Second, 20*time.Millisecond)
+			}
+			at := f.makeAllDue(t, ctx)
+
+			fireDue(t, f.scheduler(ctx, f.pq, time.Now()))
+
+			require.Equal(t, 1, f.runsOf(t, ctx, f.job), "the fire starts no run")
+			assert.Equal(t, []rejectedEvent{f.scheduleRejection("job", f.job.ID, tc.reason, at)}, f.rejections(t, ctx))
+		})
+	}
+}
+
 type refusingPipelineTrigger struct{ err error }
 
 func (r refusingPipelineTrigger) TriggerPipeline(context.Context, string, string, json.RawMessage, string,

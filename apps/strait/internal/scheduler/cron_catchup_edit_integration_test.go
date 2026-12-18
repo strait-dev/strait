@@ -161,6 +161,7 @@ func TestIntegration_TRIG137_AnEditOfTheScheduleRacesItsFire(t *testing.T) {
 		fireDue(t, f.scheduler(ctx, q, time.Now()))
 		group.Wait()
 
+		require.Len(t, edited, 1, "the fire never reached its run")
 		require.NoError(t, <-edited)
 		settled(t, f, 1)
 	})
