@@ -91,7 +91,7 @@ func TestChunkStreamReleasesOnHandlerReturn(t *testing.T) {
 	req := authedRequest(http.MethodGet, "/v1/runs/run-1/stream/chunks", "")
 	req.Header.Set("Accept", "text/event-stream")
 	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
+	require.Equal(t, http.StatusServiceUnavailable,
 		w.Code,
 	)
 
@@ -121,7 +121,7 @@ func TestChunkStreamReleasesOnEarlyError(t *testing.T) {
 	req := authedRequest(http.MethodGet, "/v1/runs/run-1/stream/chunks", "")
 	req.Header.Set("Accept", "text/event-stream")
 	srv.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK,
+	require.Equal(t, http.StatusInternalServerError,
 		w.Code,
 	)
 	require.EqualValues(t, 1, subscribeCalls.

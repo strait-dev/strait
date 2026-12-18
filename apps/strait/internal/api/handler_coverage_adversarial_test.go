@@ -556,12 +556,8 @@ func TestHandlerRunChunkStream_NoPubSub(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	srv.handleRunChunkStream(w, chunkStreamRequest("run-1"))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	body := w.Body.String()
-	require.Contains(
-		t, body, "streaming not available")
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.Contains(t, w.Body.String(), "streaming not available")
 }
 
 func TestHandlerRunChunkStream_StoreError(t *testing.T) {
@@ -599,12 +595,9 @@ func TestHandlerRunChunkStream_SubscribeError(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	srv.handleRunChunkStream(w, chunkStreamRequest("run-1"))
-	require.Equal(t, http.StatusOK,
-		w.Code)
-
-	body := w.Body.String()
-	require.Contains(
-		t, body, "failed to subscribe")
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+	require.Contains(t, w.Body.String(), "failed to subscribe")
 }
 
 func TestHandlerRunChunkStream_ReceivesMessage(t *testing.T) {

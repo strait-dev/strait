@@ -85,11 +85,11 @@ func TestChunkStreamRouteAcceptsSSEAcceptHeader(t *testing.T) {
 	require.NotEqual(t, http.
 		StatusNotAcceptable,
 		w.Code)
-	require.Equal(t, http.StatusOK,
+	require.Equal(t, http.StatusServiceUnavailable,
 		w.Code)
 
-	// pubsub is nil so handler emits a 200 with an SSE error body. The
-	// important assertion is that we cleared the JSON Accept gate.
+	// pubsub is nil, so the stream cannot open. What counts is that the request
+	// passed the JSON Accept gate.
 }
 
 // TestChunkStreamPreservesTerminalGuard confirms the run-state guard at

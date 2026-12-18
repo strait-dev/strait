@@ -16,6 +16,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/pubsub"
+	"strait/internal/store"
 )
 
 // sseStreamOptions configures the shared SSE pump used by every
@@ -32,7 +33,7 @@ type sseStreamOptions struct {
 	// disambiguate from the default unnamed events.
 	eventName string
 	// rejectIfTerminal, when true, returns 410 Gone if the run is
-	// already in a terminal state at handler entry. Log streams skip
+	// already in a terminal state when the stream opens. Log streams skip
 	// this so historical runs can replay buffered logs.
 	rejectIfTerminal bool
 	// runProjectOnly drops a message that names a project other than the run's.
@@ -186,21 +187,13 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 	}
 	defer s.releaseSSEConn(run.ProjectID)
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	if _, ok := w.(http.Flusher); !ok {
 		respondError(w, r, http.StatusInternalServerError, "streaming not supported")
 		return
 	}
 
-	response := s.startSSE(w)
-	defer response.finish()
-	if err := response.send(nil); err != nil {
-		return
-	}
-
 	if s.pubsub == nil {
-		slog.Error("pubsub not configured", fieldRunID, runID, "channel", opts.channel)
-		writeSSEErrorEvent(w, flusher, runID, "streaming not available", "failed to write SSE error")
+		respondError(w, r, http.StatusServiceUnavailable, "streaming not available")
 		return
 	}
 
@@ -210,11 +203,20 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 	channel := fmt.Sprintf(opts.channel, runID)
 	sub, err := s.pubsub.Subscribe(ctx, channel)
 	if err != nil {
-		slog.Error("failed to subscribe", fieldRunID, runID, "channel", channel, fieldError, err)
-		writeSSEErrorEvent(w, flusher, runID, "failed to subscribe", "failed to write SSE subscribe error")
+		respondServerError(w, r, "failed to subscribe", err)
 		return
 	}
 	defer sub.Close()
+
+	if opts.rejectIfTerminal && !s.runGoesOn(w, r, runID) {
+		return
+	}
+
+	response := s.startSSE(w)
+	defer response.finish()
+	if err := response.send(nil); err != nil {
+		return
+	}
 
 	ticker := time.NewTicker(s.sseKeepalive())
 	defer ticker.Stop()
@@ -235,18 +237,30 @@ func (s *Server) admitRunStream(w http.ResponseWriter, r *http.Request, runID st
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(r.Context(), run.ProjectID, "stream_sse.project_match", "streamSSE", "run", run.ID)
 	if opts.rejectIfTerminal && run.Status.IsFinal() {
-		respondError(w, r, http.StatusGone, "run already in terminal state")
+		respondRunEnded(w, r)
 		return nil, false
 	}
 	return run, true
 }
 
-// writeSSEErrorEvent ends an opened stream with why it cannot go on.
-func writeSSEErrorEvent(w http.ResponseWriter, flusher http.Flusher, runID, message, failure string) {
-	if _, err := fmt.Fprintf(w, "event: error\ndata: {\"error\":\"%s\"}\n\n", message); err != nil {
-		slog.Warn(failure, fieldRunID, runID, fieldError, err)
+// runGoesOn reads the run again after the subscription: an end before it was sent to nobody and is not sent
+// again. It answers the request itself when the run has ended. It does not use the status read model, which
+// answers from its copy when the database cannot.
+func (s *Server) runGoesOn(w http.ResponseWriter, r *http.Request, runID string) bool {
+	run, err := s.tenantRun(r.Context(), runID)
+	if err != nil {
+		writeTypedError(w, r, lookupError(err, store.ErrRunNotFound, "run not found", "failed to get run"))
+		return false
 	}
-	flusher.Flush()
+	if run.Status.IsFinal() {
+		respondRunEnded(w, r)
+		return false
+	}
+	return true
+}
+
+func respondRunEnded(w http.ResponseWriter, r *http.Request) {
+	respondError(w, r, http.StatusGone, "run already in terminal state")
 }
 
 // runStreamFeed is what one client of a run's stream is sent.

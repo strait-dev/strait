@@ -215,18 +215,9 @@ func TestHandleRunStream_NoPubSub(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs/run-123/stream", "", "proj-1"))
-	require.Equal(t, http.StatusOK,
-		w.Code,
-	)
-	require.Equal(t, "text/event-stream",
-
-		w.Header().Get("Content-Type"))
-
-	// When pubsub is nil, handler writes SSE headers then error event
-
-	body := w.Body.String()
-	require.Contains(
-		t, body, "event: error")
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+	require.Contains(t, w.Body.String(), "streaming not available")
 }
 
 func TestHandleRunStream_RejectsWhenProjectSSELimitExceeded(t *testing.T) {
@@ -305,6 +296,7 @@ func TestHandleRunLogStream_RejectsWhenProjectSSELimitExceeded(t *testing.T) {
 		w.Code)
 }
 
+// A stream that cannot subscribe answers an error status (REST-514).
 func TestHandleRunStream_SubscribeError(t *testing.T) {
 	t.Parallel()
 
@@ -327,15 +319,10 @@ func TestHandleRunStream_SubscribeError(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, pub)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/runs/run-123/stream", "", "proj-1"))
-	require.Equal(t, http.StatusOK,
-		w.Code,
-	)
-
-	// Handler writes SSE headers then error event for subscribe failure
-
-	body := w.Body.String()
-	require.Contains(
-		t, body, "event: error")
+	// The failure comes before the headers, so the client sees an error and not an empty stream.
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.Equal(t, "application/json", w.Header().Get("Content-Type"))
+	require.Contains(t, w.Body.String(), "failed to subscribe")
 }
 
 func TestHandleRunStream_ReceivesMessage(t *testing.T) {

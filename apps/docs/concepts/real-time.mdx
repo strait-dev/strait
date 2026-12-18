@@ -39,6 +39,8 @@ source.onerror = () => {
 };
 ```
 
+A run that has ended answers `410` instead of a stream, also when it ends while the stream opens. When the server cannot reach Redis, the run, chunk, and log streams answer `500` or `503`. `EventSource` does not retry after such an answer, so open a new one yourself.
+
 ## Event Types
 
 Each SSE message contains a JSON object with a `type` field. The table below covers the event types you will encounter.
