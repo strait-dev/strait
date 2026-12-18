@@ -35,16 +35,15 @@ var sourceGuards = []guard{
 	{dir: "internal/api", tests: []string{
 		"TestAuditSchemaGeneratedIsFresh", "TestDocsRequestExamplesMatchRuntimeOpenAPI_REST147",
 		"TestEveryAuditActionConstHasCallSite_REC011", "TestSecurityCIGates", "TestSecurityFindingRegistry",
-		"TestSecurityPentestMapping",
+		"TestSecurityPentestMapping", "TestWorkflowProtocol_WFL231_TheOpenAPIDocumentNamesTheFieldsOfTheSchemas",
+		"TestWorkflowProtocol_WFL231_TheWorkerProtoCarriesTheFieldsOfTheCall",
 	}},
 	{dir: "internal/worker", tests: []string{"TestDUR095_DueTimesDoNotComeFromTheProcessClock"}},
 	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent_PROTO043", "TestProtocolMessages"}},
-	{dir: "internal/workflows", tests: []string{"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163"}},
-	{dir: "internal/workflowclient", tests: []string{
-		"TestWorkflowClientErrorCodesMatchErrorsJSON", "TestWorkflowClientFlows", "TestWorkflowClientLimitsMatchLimitsJSON",
-		"TestWorkflowClientReplayVectors", "TestWorkflowClientSignatureVectors_SEC051_DUR096_DISP147",
-		"TestWorkflowClientStepKeyVectors",
+	{dir: "internal/workflows", tests: []string{
+		"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163", "TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas",
 	}},
+	{dir: "internal/workflowclient"},
 	{dir: "internal/workers/protocol", tests: []string{"TestProtocolBreakingChanges", "TestProtocolFixtures"}},
 	{dir: "internal/config", tests: []string{
 		"TestCFG042OnlyConfigReadsTheEnvironment", "TestCFG043EnvDocsListEveryVariable",

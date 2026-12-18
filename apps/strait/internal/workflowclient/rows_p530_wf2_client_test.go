@@ -431,12 +431,17 @@ func TestAll_WFL134_WithoutFailFastEveryBranchEndsAndAFailureIsInTheList(t *test
 func TestRace_WFL140_TheFirstBranchToEndGivesItsResultAndTheOthersAreCanceled(t *testing.T) {
 	t.Parallel()
 	var canceled atomic.Int32
+	// The client does not start the step of a branch once the race is decided, so the fast branch
+	// ends only after both slow steps run.
+	var started sync.WaitGroup
+	started.Add(2)
 	transport := &memTransport{answer: savedAll}
 	var label string
 	var value jsontext.Value
 	out := Execute(t.Context(), testCall(), func(c *Context, _ jsontext.Value) (any, error) {
 		slow := func(c *Context) (any, error) {
 			return c.Run("call", func(ctx context.Context, _ StepInfo) (any, error) {
+				started.Done()
 				select {
 				case <-ctx.Done():
 					canceled.Add(1)
@@ -447,7 +452,10 @@ func TestRace_WFL140_TheFirstBranchToEndGivesItsResultAndTheOthersAreCanceled(t 
 			})
 		}
 		fast := func(c *Context) (any, error) {
-			return c.Run("call", func(context.Context, StepInfo) (any, error) { return "b", nil })
+			return c.Run("call", func(context.Context, StepInfo) (any, error) {
+				started.Wait()
+				return "b", nil
+			})
 		}
 		var err error
 		label, value, err = c.Race("fastest", []Branch{{Label: "a", Run: slow}, {Label: "b", Run: fast}, {Label: "c", Run: slow}})
