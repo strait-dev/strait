@@ -325,6 +325,8 @@ redelivered while it waits.
 Whatever makes room sends the events again, in its own transaction (`queue_release_parked`,
 migration `000025_parked_runs`): any statement that deletes a slot, and a job update that
 resumes, enables, or raises or removes a limit. Releases go highest priority first, then oldest.
+A run whose key is full is passed over, so a free place goes to the next run whose key has room,
+however many runs of full keys are ahead of it (`specs/parked-keys`).
 A released run takes up room until it is claimed, for at most 20 seconds, so one slot is not
 filled twice. The claim still counts slots, so an extra release costs a re-park and never a run
 over the limit.
