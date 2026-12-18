@@ -2376,7 +2376,7 @@
     },
     "log_drain.runs_dropped": {
       "type": "object",
-      "description": "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused or server_error_outlasted_retries.",
+      "description": "A log drain gave up on runs and passed them without sending their events. run_ids names the first 100; reason is endpoint_refused, server_error_outlasted_retries or older_than_retention.",
       "properties": {
         "reason": {
           "type": "string",
@@ -2390,6 +2390,46 @@
       "required": [
         "run_count",
         "reason"
+      ],
+      "x-forbidden-keys": [
+        "endpoint_url",
+        "auth_config",
+        "auth_token",
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
+    "log_drain.stopped": {
+      "type": "object",
+      "description": "Strait turned a log drain off because it failed for 7 days. Its unsent runs wait until they are 7 days old; a person turns the drain on again.",
+      "properties": {
+        "drain_name": {
+          "type": "string",
+          "description": "required"
+        },
+        "failing_since": {
+          "type": "string",
+          "description": "required"
+        },
+        "last_error": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "drain_name",
+        "failing_since",
+        "last_error"
       ],
       "x-forbidden-keys": [
         "endpoint_url",

@@ -2885,9 +2885,16 @@
             "type": "object"
           },
           "auth_type": {
+            "description": "none, bearer, basic or header. token is for datadog and splunk: auth_config.token is the API key or the collector token.",
             "type": "string"
           },
           "drain_type": {
+            "description": "The shape of the requests: http sends a JSON array, datadog the v2 logs intake and splunk the HTTP Event Collector.",
+            "enum": [
+              "http",
+              "datadog",
+              "splunk"
+            ],
             "type": "string"
           },
           "enabled": {
@@ -5867,7 +5874,20 @@
           "endpoint_url": {
             "type": "string"
           },
+          "failing_since": {
+            "description": "When sends began to fail. Time the drain waited for Strait moves it forward.",
+            "format": "date-time",
+            "type": "string"
+          },
           "id": {
+            "type": "string"
+          },
+          "last_error": {
+            "description": "Why the last refused or failed send did not succeed. It stays after the drain works again.",
+            "type": "string"
+          },
+          "last_error_at": {
+            "format": "date-time",
             "type": "string"
           },
           "level_filter": {
@@ -5885,6 +5905,26 @@
           "project_id": {
             "type": "string"
           },
+          "state": {
+            "description": "active: on, and the last send did not fail. failing: on, and sends fail. stopped: Strait turned it off because it failed for 7 days; set enabled to true to turn it on again. disabled: a person turned it off.",
+            "enum": [
+              "active",
+              "failing",
+              "stopped",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "stopped_at": {
+            "description": "When Strait turned the drain off.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "stops_at": {
+            "description": "When Strait turns the drain off if it keeps failing.",
+            "format": "date-time",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "type": "string"
@@ -5899,7 +5939,8 @@
           "auth_type",
           "enabled",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "state"
         ],
         "type": "object"
       },
@@ -10963,7 +11004,17 @@
           "auth_type": {
             "type": "string"
           },
+          "drain_type": {
+            "description": "The shape of the requests. A vendor type needs the auth config the vendor reads.",
+            "enum": [
+              "http",
+              "datadog",
+              "splunk"
+            ],
+            "type": "string"
+          },
           "enabled": {
+            "description": "true turns on a drain that is off, also one Strait stopped. It goes on with the oldest run that still waits for it.",
             "type": "boolean"
           },
           "endpoint_url": {

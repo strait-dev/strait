@@ -48,7 +48,7 @@ func BenchmarkClaimLogDrains(b *testing.B) {
 				require.NoError(b, err)
 				defer conn.Release()
 				claim := func(tx pgx.Tx) int {
-					got, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 100, time.Minute)
+					got, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 100, time.Minute, logDrainTestRetention)
 					require.NoError(b, err)
 					return len(got)
 				}
@@ -99,11 +99,11 @@ func seedLogDrains(tb testing.TB, ctx context.Context, drains, pending int) {
 	for range passedRunsPerDrain {
 		require.NoError(tb, q.CreateOutboxLogDrainRuns(ctx, logDrainTestScope, runs))
 	}
-	claims, err := q.ClaimLogDrains(ctx, logDrainTestScope, drains, 100, time.Minute)
+	claims, err := q.ClaimLogDrains(ctx, logDrainTestScope, drains, 100, time.Minute, logDrainTestRetention)
 	require.NoError(tb, err)
 	require.Len(tb, claims, drains)
 	for _, claim := range claims {
-		_, err := q.AdvanceLogDrain(ctx, claim, claim.UpTo, 0)
+		_, err := q.AdvanceLogDrain(ctx, claim, claim.UpTo, 0, domain.LogDrainAnswer{})
 		require.NoError(tb, err)
 	}
 	if pending > 0 {

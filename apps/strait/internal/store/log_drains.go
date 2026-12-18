@@ -163,29 +163,38 @@ func (q *Queries) GetLogDrainScoped(ctx context.Context, scope ProjectScope, dra
 		return nil, fmt.Errorf("get log drain: %w", err)
 	}
 
-	var d domain.LogDrain
-	var authConfigJSON []byte
-	err = q.db.QueryRow(ctx, `
-		SELECT id, project_id, name, drain_type, endpoint_url, auth_type, auth_config, level_filter, enabled, created_at, updated_at
-		FROM log_drains WHERE id = $1 AND project_id = $2 AND `+liveProject("$2")+`
-	`, drainID, projectID).Scan(
-		&d.ID, &d.ProjectID, &d.Name, &d.DrainType, &d.EndpointURL,
-		&d.AuthType, &authConfigJSON, &d.LevelFilter, &d.Enabled, &d.CreatedAt, &d.UpdatedAt,
-	)
+	d, err := q.readLogDrain(q.db.QueryRow(ctx, `
+		SELECT `+logDrainColumns+` WHERE d.id = $1 AND d.project_id = $2 AND `+liveProject("$2"), drainID, projectID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrLogDrainNotFound
+	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrLogDrainNotFound
-		}
 		return nil, fmt.Errorf("get log drain: %w", err)
 	}
-	if authConfigJSON != nil {
-		cfg, err := q.openLogDrainAuthConfig(authConfigJSON)
-		if err != nil {
-			return nil, err
-		}
-		d.AuthConfig = cfg
-	}
 	return &d, nil
+}
+
+// logDrainColumns are what readLogDrain scans. A drain no run was fed to has no cursor row.
+const logDrainColumns = `d.id, d.project_id, d.name, d.drain_type, d.endpoint_url, d.auth_type, d.auth_config, d.level_filter,
+		d.enabled, d.created_at, d.updated_at,
+		COALESCE(c.last_error, ''), c.last_error_at, c.failing_since, c.stopped_at
+		FROM log_drains d
+		LEFT JOIN log_drain_cursors c ON c.project_id = d.project_id AND c.drain_id = d.id`
+
+func (q *Queries) readLogDrain(row pgx.Row) (domain.LogDrain, error) {
+	var d domain.LogDrain
+	var authConfig []byte
+	if err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.DrainType, &d.EndpointURL, &d.AuthType, &authConfig,
+		&d.LevelFilter, &d.Enabled, &d.CreatedAt, &d.UpdatedAt,
+		&d.LastError, &d.LastErrorAt, &d.FailingSince, &d.StoppedAt); err != nil {
+		return d, fmt.Errorf("scan log drain: %w", err)
+	}
+	var err error
+	if d.AuthConfig, err = q.openLogDrainAuthConfig(authConfig); err != nil {
+		return d, err
+	}
+	d.Settle(d.Enabled)
+	return d, nil
 }
 
 // ListLogDrainsScoped lists the drains of the project, newest first.
@@ -199,8 +208,7 @@ func (q *Queries) ListLogDrainsScoped(ctx context.Context, scope ProjectScope) (
 	}
 
 	rows, err := q.db.Query(ctx, `
-		SELECT id, project_id, name, drain_type, endpoint_url, auth_type, auth_config, level_filter, enabled, created_at, updated_at
-		FROM log_drains WHERE project_id = $1 AND `+liveProject("$1")+` ORDER BY created_at DESC
+		SELECT `+logDrainColumns+` WHERE d.project_id = $1 AND `+liveProject("$1")+` ORDER BY d.created_at DESC
 	`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list log drains: %w", err)
@@ -209,24 +217,17 @@ func (q *Queries) ListLogDrainsScoped(ctx context.Context, scope ProjectScope) (
 
 	drains := make([]domain.LogDrain, 0)
 	for rows.Next() {
-		var d domain.LogDrain
-		var authConfigJSON []byte
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.Name, &d.DrainType, &d.EndpointURL,
-			&d.AuthType, &authConfigJSON, &d.LevelFilter, &d.Enabled, &d.CreatedAt, &d.UpdatedAt); err != nil {
-			return nil, fmt.Errorf("list log drains scan: %w", err)
-		}
-		if authConfigJSON != nil {
-			cfg, err := q.openLogDrainAuthConfig(authConfigJSON)
-			if err != nil {
-				return nil, fmt.Errorf("list log drains auth config: %w", err)
-			}
-			d.AuthConfig = cfg
+		d, err := q.readLogDrain(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list log drains: %w", err)
 		}
 		drains = append(drains, d)
 	}
 	return drains, rows.Err()
 }
 
+// UpdateLogDrain changes the columns of patch. A drain that this turns on starts anew: it keeps its place in
+// the feed and its last error, and the times it failed, worked and stopped are cleared.
 func (q *Queries) UpdateLogDrain(ctx context.Context, drainID, projectID string, patch map[string]any) error {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateLogDrain")
@@ -266,14 +267,34 @@ func (q *Queries) UpdateLogDrain(ctx context.Context, drainID, projectID string,
 		param++
 	}
 
-	query := fmt.Sprintf("UPDATE log_drains SET %s WHERE id = $1 AND project_id = $2",
-		strings.Join(setClauses, ", "))
+	return q.applyLogDrainPatch(ctx, setClauses, args)
+}
 
-	result, err := q.db.Exec(ctx, query, args...)
-	if err != nil {
+// applyLogDrainPatch runs an update of a drain. The first two args are the drain's id and its project's.
+func (q *Queries) applyLogDrainPatch(ctx context.Context, setClauses []string, args []any) error {
+	// The drain is locked before its cursor, as StopLogDrain does, and read under that lock, so a stop that
+	// commits first is seen here as off.
+	query := fmt.Sprintf(`
+		WITH before AS MATERIALIZED (
+			SELECT id, project_id, enabled FROM log_drains WHERE id = $1 AND project_id = $2 FOR NO KEY UPDATE
+		), changed AS MATERIALIZED (
+			UPDATE log_drains d SET %s
+			FROM before b
+			WHERE d.id = b.id AND d.project_id = b.project_id
+			RETURNING d.id, d.project_id, d.enabled AND NOT b.enabled AS turned_on
+		), restarted AS (
+			UPDATE log_drain_cursors c
+			SET failing_since = NULL, working_since = NULL, stopped_at = NULL, failures = 0, next_attempt_at = NULL
+			FROM changed
+			WHERE changed.turned_on AND c.project_id = changed.project_id AND c.drain_id = changed.id
+		)
+		SELECT count(*) FROM changed`, strings.Join(setClauses, ", "))
+
+	var changed int
+	if err := q.db.QueryRow(ctx, query, args...).Scan(&changed); err != nil {
 		return fmt.Errorf("update log drain: %w", err)
 	}
-	if result.RowsAffected() == 0 {
+	if changed == 0 {
 		return ErrLogDrainNotFound
 	}
 	return nil

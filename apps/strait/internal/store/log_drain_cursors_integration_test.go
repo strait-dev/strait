@@ -60,7 +60,7 @@ func (f logDrainFixture) feedRun(t *testing.T, ctx context.Context, events int) 
 
 func (f logDrainFixture) claim(t *testing.T, ctx context.Context, batchRuns int) []domain.LogDrainClaim {
 	t.Helper()
-	claims, err := f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, batchRuns, time.Minute)
+	claims, err := f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, batchRuns, time.Minute, logDrainTestRetention)
 	require.NoError(t, err)
 	return claims
 }
@@ -91,14 +91,14 @@ func TestLogDrainCursor(t *testing.T) {
 		assert.Equal(t, map[string]string{"token": "drain-token"}, claim.Drain.AuthConfig)
 		assert.Equal(t, []string{first.ID, second.ID}, runIDsOf(f.batch(t, ctx, claim)))
 
-		held, err := f.q.AdvanceLogDrain(ctx, claim, claim.UpTo, 0)
+		held, err := f.q.AdvanceLogDrain(ctx, claim, claim.UpTo, 0, domain.LogDrainAnswer{})
 		require.NoError(t, err)
 		assert.True(t, held)
 
 		next := f.claim(t, ctx, 2)
 		require.Len(t, next, 1)
 		assert.Equal(t, []string{third.ID}, runIDsOf(f.batch(t, ctx, next[0])))
-		_, err = f.q.AdvanceLogDrain(ctx, next[0], next[0].UpTo, 0)
+		_, err = f.q.AdvanceLogDrain(ctx, next[0], next[0].UpTo, 0, domain.LogDrainAnswer{})
 		require.NoError(t, err)
 		assert.Empty(t, f.claim(t, ctx, 2), "a passed run is claimed again")
 	})
@@ -119,7 +119,7 @@ func TestLogDrainCursor(t *testing.T) {
 		require.Len(t, taken, 1)
 		assert.Equal(t, stale[0].UpTo, taken[0].UpTo, "the repeat is not the same batch")
 
-		held, err := f.q.AdvanceLogDrain(ctx, stale[0], stale[0].UpTo, 0)
+		held, err := f.q.AdvanceLogDrain(ctx, stale[0], stale[0].UpTo, 0, domain.LogDrainAnswer{})
 		require.NoError(t, err)
 		assert.False(t, held, "a node that lost its lease moved the cursor")
 		held, err = f.q.DeferLogDrain(ctx, stale[0], domain.LogDrainRetry{UpTo: stale[0].UpTo, Failures: 9})
@@ -199,7 +199,7 @@ func TestLogDrainCursor(t *testing.T) {
 		wg := tasks.New(t)
 		for node := range results {
 			wg.Go(func() {
-				claims, err := f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute)
+				claims, err := f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute, logDrainTestRetention)
 				assert.NoError(t, err)
 				results[node] = claims
 			})
@@ -222,7 +222,7 @@ func TestLogDrainCursor(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, sweep.Passed+sweep.Expired, "a row was removed before its drain passed it")
 
-		_, err = f.q.AdvanceLogDrain(ctx, claim, claim.UpTo, 0)
+		_, err = f.q.AdvanceLogDrain(ctx, claim, claim.UpTo, 0, domain.LogDrainAnswer{})
 		require.NoError(t, err)
 		sweep, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
 		require.NoError(t, err)
@@ -241,7 +241,11 @@ func TestLogDrainCursor(t *testing.T) {
 		require.NoError(t, err)
 		sweep, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
 		require.NoError(t, err)
-		assert.Zero(t, sweep.Passed)
+		assert.Zero(t, sweep.Passed+sweep.Expired, "a drain that is on lost a run to its age")
+		require.NoError(t, f.q.UpdateLogDrain(ctx, f.drain.ID, f.drain.ProjectID, map[string]any{"enabled": false}))
+		sweep, err = f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), sweep.Passed)
 		assert.Equal(t, int64(1), sweep.Expired, "only a run a drain still needed counts as expired")
 		var left int
 		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT count(*) FROM log_drain_feed`).Scan(&left))
@@ -257,7 +261,7 @@ func TestLogDrainCursor(t *testing.T) {
 		_, err := testDB.Pool.Exec(ctx, `UPDATE log_drains SET auth_config = '{"token": 5}' WHERE id = $1`, broken.drain.ID)
 		require.NoError(t, err)
 
-		claims, err := healthy.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute)
+		claims, err := healthy.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute, logDrainTestRetention)
 		require.ErrorContains(t, err, broken.drain.ID)
 		require.Len(t, claims, 1)
 		assert.Equal(t, healthy.drain.ID, claims[0].Drain.ID)
@@ -295,7 +299,7 @@ func TestLogDrainCursor(t *testing.T) {
 		)
 		wg.Go(func() {
 			var err error
-			claimed, err = f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute)
+			claimed, err = f.q.ClaimLogDrains(ctx, logDrainTestScope, 10, 10, time.Minute, logDrainTestRetention)
 			assert.NoError(t, err)
 		})
 		require.Eventually(t, func() bool {
@@ -316,6 +320,7 @@ func TestLogDrainCursor(t *testing.T) {
 		f := newLogDrainFixture(t, ctx)
 		f.feedRun(t, ctx, 1)
 		expireLogDrainFeed(t, ctx)
+		require.NoError(t, f.q.UpdateLogDrain(ctx, f.drain.ID, f.drain.ProjectID, map[string]any{"enabled": false}))
 
 		sweep, err := f.q.SweepLogDrainFeed(ctx, logDrainTestScope, time.Hour, 100)
 		require.NoError(t, err)
@@ -323,6 +328,7 @@ func TestLogDrainCursor(t *testing.T) {
 		assert.Zero(t, sweep.Behind, "a drain with nothing left is still listed")
 		assert.Zero(t, listedLogDrains(t, ctx))
 
+		require.NoError(t, f.q.UpdateLogDrain(ctx, f.drain.ID, f.drain.ProjectID, map[string]any{"enabled": true}))
 		run := f.feedRun(t, ctx, 1)
 		claims := f.claim(t, ctx, 10)
 		require.Len(t, claims, 1)
@@ -437,7 +443,7 @@ func TestLogDrainCursor(t *testing.T) {
 
 	t.Run("EVT-189 the cross-project statements need a system scope", func(t *testing.T) {
 		q := mustStore(t)
-		_, err := q.ClaimLogDrains(ctx, store.SystemScope{}, 1, 1, time.Minute)
+		_, err := q.ClaimLogDrains(ctx, store.SystemScope{}, 1, 1, time.Minute, logDrainTestRetention)
 		require.ErrorIs(t, err, store.ErrMissingScope)
 		_, err = q.SweepLogDrainFeed(ctx, store.SystemScope{}, time.Hour, 1)
 		require.ErrorIs(t, err, store.ErrMissingScope)
@@ -487,7 +493,7 @@ func TestClaimLogDrains_ReadsHeadsWithStaleStatistics(t *testing.T) {
 	}
 
 	before := rowsRead()
-	claims, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 20, time.Minute)
+	claims, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 20, time.Minute, logDrainTestRetention)
 	require.NoError(t, err)
 
 	assert.Len(t, claims, 10, "EVT-195")
@@ -527,7 +533,7 @@ func TestClaimLogDrains_ReadsOnlyDrainsBehindTheirFeed(t *testing.T) {
 	defer func() { _ = tx.Rollback(ctx) }()
 	tables := []string{"log_drains", "log_drain_cursors", "log_drain_feed"}
 	before := rowsReturned(t, ctx, tx, tables...)
-	claims, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 20, time.Minute)
+	claims, err := store.New(tx).ClaimLogDrains(ctx, logDrainTestScope, 10, 20, time.Minute, logDrainTestRetention)
 	require.NoError(t, err)
 
 	assert.Len(t, claims, behind, "EVT-195")

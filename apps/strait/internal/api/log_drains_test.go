@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -408,4 +409,111 @@ func TestHandleBulkReplayRuns_EmptyRunIDs(t *testing.T) {
 	require.Equal(t, http.StatusUnprocessableEntity,
 
 		w.Code)
+}
+
+func TestLogDrainShape(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, drainType, authType, config string
+		status                            int
+	}{
+		{"EVT-192 datadog with a key", "datadog", "token", `{"token":"dd-key"}`, http.StatusCreated},
+		{"EVT-192 datadog with its own headers", "datadog", "header", `{"DD-API-KEY":"dd-key"}`, http.StatusCreated},
+		{"EVT-193 splunk with a token", "splunk", "token", `{"token":"hec"}`, http.StatusCreated},
+		{"EVT-192 datadog without a key", "datadog", "token", `{}`, http.StatusBadRequest},
+		{"EVT-192 datadog with a blank key", "datadog", "token", `{"token":" "}`, http.StatusBadRequest},
+		{"EVT-192 datadog with bearer", "datadog", "bearer", `{"token":"dd-key"}`, http.StatusBadRequest},
+		{"EVT-193 splunk with no auth", "splunk", "none", `{}`, http.StatusBadRequest},
+		{"EVT-193 splunk with headers and none named", "splunk", "header", `{}`, http.StatusBadRequest},
+		{"EVT-184 http with a vendor's token", "http", "token", `{"token":"x"}`, http.StatusBadRequest},
+		{"EVT-184 a type nobody writes", "syslog", "none", `{}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := &APIStoreMock{CreateLogDrainFunc: func(context.Context, *domain.LogDrain) error { return nil }}
+			srv := newTestServer(t, ms, &mockQueue{}, nil)
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/log-drains", `{"project_id":"proj-1","name":"d","drain_type":"`+tc.drainType+
+				`","endpoint_url":"https://example.com/logs","auth_type":"`+tc.authType+`","auth_config":`+tc.config+`}`))
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			if tc.status != http.StatusCreated {
+				assert.Empty(t, ms.CreateLogDrainCalls())
+				return
+			}
+			assert.Contains(t, w.Body.String(), `"state":"active"`)
+			assert.NotContains(t, w.Body.String(), "dd-key")
+		})
+	}
+}
+
+func TestUpdateLogDrainShape(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		patch      map[string]any
+	}{
+		{
+			"EVT-192 a type with its key", `{"drain_type":"datadog","auth_type":"token","auth_config":{"token":"k"}}`, http.StatusOK,
+			map[string]any{"drain_type": "datadog", "auth_type": "token", "auth_config": []byte(`{"token":"k"}`)},
+		},
+		{
+			"EVT-192 a type that reads the stored config", `{"drain_type":"splunk","auth_type":"token"}`, http.StatusOK,
+			map[string]any{"drain_type": "splunk", "auth_type": "token"},
+		},
+		{"EVT-192 a type alone, with bearer stored", `{"drain_type":"datadog"}`, http.StatusBadRequest, nil},
+		{"EVT-184 an unknown type", `{"drain_type":"syslog"}`, http.StatusBadRequest, nil},
+		{"EVT-186 a protected header in a new config", `{"auth_type":"header","auth_config":{"Host":"x"}}`, http.StatusBadRequest, nil},
+		{"EVT-197 a stopped drain turned on", `{"enabled":true}`, http.StatusOK, map[string]any{"enabled": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var patched map[string]any
+			ms := &APIStoreMock{
+				GetLogDrainFunc: func(_ context.Context, drainID, projectID string) (*domain.LogDrain, error) {
+					return &domain.LogDrain{
+						ID: drainID, ProjectID: projectID, DrainType: "http", AuthType: "bearer",
+						AuthConfig: map[string]string{"token": "stored"}, EndpointURL: "https://example.com",
+					}, nil
+				},
+				UpdateLogDrainFunc: func(_ context.Context, _, _ string, patch map[string]any) error {
+					patched = patch
+					return nil
+				},
+			}
+			srv := newTestServer(t, ms, &mockQueue{}, nil)
+			w := httptest.NewRecorder()
+			srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/log-drains/drain-1", tc.body, "proj-1"))
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			assert.Equal(t, tc.patch, patched)
+		})
+	}
+}
+
+func TestLogDrainHealthIsShown_EVT197(t *testing.T) {
+	t.Parallel()
+	since := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	ms := &APIStoreMock{
+		GetLogDrainFunc: func(_ context.Context, drainID, projectID string) (*domain.LogDrain, error) {
+			drain := &domain.LogDrain{
+				ID: drainID, ProjectID: projectID, DrainType: "splunk", AuthType: "token",
+				AuthConfig: map[string]string{"token": "hec-secret"}, EndpointURL: "https://example.com", Enabled: true,
+				LastError: "the endpoint answered 503", LastErrorAt: &since, FailingSince: &since,
+			}
+			drain.Settle(true)
+			return drain, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v1/log-drains/drain-1", "", "proj-1"))
+	require.Equal(t, http.StatusOK, w.Code)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	assert.Equal(t, "failing", got["state"])
+	assert.Equal(t, "the endpoint answered 503", got["last_error"])
+	assert.Equal(t, "2026-01-02T03:04:05Z", got["failing_since"])
+	assert.Equal(t, "2026-01-09T03:04:05Z", got["stops_at"])
+	assert.NotContains(t, got, "stopped_at")
+	assert.NotContains(t, w.Body.String(), "hec-secret")
 }

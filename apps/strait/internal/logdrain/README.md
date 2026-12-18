@@ -10,16 +10,17 @@ hands it. `cmd/strait` runs both in `engine` and `all` mode.
   `ctx` ends or `Stop` is called, then waits up to 10 s for requests in flight. `Wake` makes it look
   for new runs now; `cmd/strait` calls it on `wake.LogDrainQueue`. `WithEventsCounter` counts
   events by `success`, `error`, and `dead`.
-- `Service.DrainBatch(ctx, drain, events)` makes one request, with the drain's authentication
-  and an `Idempotency-Key` that is the same for the same drain and events. Each line is the timeline entry, then
+- `Service.DrainBatch(ctx, drain, events)` sends a batch in the shape of the drain's type (`shape.go`): one JSON
+  array for `http`, and for `datadog` and `splunk` as many requests as the vendor's limits ask for. Each
+  request has the drain's authentication and an `Idempotency-Key` that is the same for the same drain and events. Each line is the timeline entry, then
   `event_id`, `seq` and `version` of the outbox event that announced the run's end. `DrainRunEvents` sends
   entries that have no such event.
   `WithRetryBackoff` adds retries inside the call. `NewService(guard)` takes the SSRF guard: the server
   passes `httputil.Allowing(list)` with the private destinations an operator listed
   (`LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`, read once at startup by `cmd/strait`); with no list every
   private and loopback endpoint is refused, at registration and again on every dial.
-- `DrainStore`: claim, read, pin, advance, defer, and sweep. Every write names the claim's lease
-  token and does nothing without it.
+- `DrainStore`: claim, read, pin, advance, defer, drop overdue runs, stop, and sweep. Every write for a claimed
+  drain names the claim's lease token and does nothing without it.
 - `IsProtectedHeader(name)`: reports whether a drain's custom auth header is one Strait owns and
   refuses to let user configuration override.
 
@@ -43,7 +44,7 @@ Imports `crashpoint`, `deadletter`, `domain`, `httputil`, `store` and `telemetry
 
 Owns `log_drain_cursors`. Reads and deletes `log_drain_feed`, which only the event relay writes; the
 relay also writes `log_drain_cursors.fed_seq` in the statement that appends the feed.
-Reads `log_drains`, `runs`, and `run_events`.
+Reads `log_drains`, `runs`, and `run_events`, and sets `log_drains.enabled` to false when it stops a drain.
 
 ## How it works
 
@@ -70,8 +71,16 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
    given up on: `RecordLogDrainDead` appends a `log_drain.runs_dropped` entry to the project's
    audit record, then the cursor passes it. If the entry cannot be written the batch is deferred
    with the usual backoff, so no run is passed unrecorded.
-5. Every minute each node removes the feed rows every drain of the project has passed and those
-   older than 7 days. It lists again a drain that has a fed row past both marks, which happens to a
+5. Every answer is stored with the cursor: `failing_since` starts at the first failed send and ends at
+   the next accepted batch, and `last_error` is the text the API shows. When a send fails and the drain has
+   failed for 7 days, `StopLogDrain` writes a `log_drain.stopped` entry and turns the drain off in one
+   transaction. Turning it on again (`PATCH` with `enabled: true`) clears the state.
+6. A claim is overdue when the drain works, and its whole batch waited over 7 days in which the drain had its
+   chance. `DropOverdueLogDrainRuns` passes every such run with one `log_drain.runs_dropped` entry, in one
+   transaction.
+7. Every minute each node removes the feed rows every drain of the project has passed. A row over 7 days
+   old goes only when no drain that is on needs it: the sweep first moves the cursor of a drain that is off,
+   stopped or turned off by a person, past its old runs, whole batches only. It lists again a drain that has a fed row past both marks, which happens to a
    drain created while a relay pass ran, then sets `fed_seq = last_seq` on drains whose remaining
    rows are gone, so they leave the list. That write checks both marks are still what it read, so a run fed in
    between keeps its drain listed. `strait_log_drain_behind` reports how many drains remain behind.
@@ -92,7 +101,19 @@ The models are `specs/logdrain/LogDrain.tla` and `specs/logdrainpending/LogDrain
   halved, so an outage gives nothing up quickly. An outage that answers only `500` still gives up
   every run in turn; each give-up is an audit entry and
   counts in `strait_log_drain_runs_given_up_total`. `502`, `503`, `504`, `408`, `429`, and transport
-  errors are never given up on; the 7 day retention is their limit.
+  errors are never given up on; the stop after 7 days of failing is their limit.
+- Time the drain waited for Strait (a pause, no worker) is no time of failing: the claim moves `failing_since`
+  forward by it, and starts `working_since` again. A backoff is time of failing.
+- A `400`, `413` or `422` is about the content, so it neither starts nor ends the time of failing. A `401` or
+  `403` gives the batch up and counts as failing.
+- No run is removed by its age alone while its drain is on. A drain that is off passes its runs over 7 days
+  old without an audit entry; `strait_log_drain_feed_expired_total` counts them.
+- `last_error` is shown in the API, so `publicReason` builds it from the kind of failure and it never holds an
+  address or a URL.
+- Datadog answers `202` to a log older than 18 hours and then drops it, so an older line goes without its
+  timestamp, and Datadog uses the time it arrived. The line keeps `created_at`.
+- A batch of several requests that fails midway is sent again from its start. It is cut at the same places, so
+  each request has the same `Idempotency-Key`.
 - A run is read only when it belongs to the drain's project.
 - The feed keeps the id, number and version of the run's event, because the outbox row is gone after a day. A row
   fed by an earlier version has only the version, so its lines leave `event_id` and `seq` out.

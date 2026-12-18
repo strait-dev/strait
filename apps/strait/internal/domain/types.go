@@ -627,6 +627,8 @@ type LogDrain struct {
 	Enabled     bool              `json:"enabled"`
 	CreatedAt   time.Time         `json:"created_at"`
 	UpdatedAt   time.Time         `json:"updated_at"`
+
+	LogDrainHealth //nolint:embeddedstructfieldcheck // The drain's own fields come first in the API's answer.
 }
 
 // LogDrainClaim is a drain's cursor leased to one worker, with its drain. The
@@ -639,6 +641,11 @@ type LogDrainClaim struct {
 	After    int64
 	UpTo     int64
 	Failures int
+	// FailingFor is how long sends have failed since the last accepted batch, without the time the drain
+	// waited for Strait.
+	FailingFor time.Duration
+	// Overdue says that the drain has worked for as long as runs are kept and the whole batch is older.
+	Overdue bool
 }
 
 // LogDrainEvent is a run event of a claimed batch.
@@ -658,7 +665,7 @@ type LogDrainEvent struct {
 type LogDrainSweep struct {
 	// Passed counts feed rows removed after every drain of their project had them.
 	Passed int64
-	// Expired counts rows retention removed before some drain received them.
+	// Expired counts the runs that drains which are off passed for their age, once for each drain.
 	Expired int64
 	// Behind counts the drains left with fed runs they have not received.
 	Behind int64
@@ -668,9 +675,10 @@ type LogDrainSweep struct {
 // and they are never sent.
 type LogDrainDead struct {
 	RunIDs []string
-	// Reason is DeadRefused when the endpoint rejected the events, and
-	// DeadServerError when it answered a lone run with a server error for
-	// longer than the backoff.
+	// Reason is LogDrainDeadRefused when the endpoint rejected the events,
+	// LogDrainDeadServerError when it answered a lone run with a server error for
+	// longer than the backoff, and LogDrainDeadOverdue when the drain works but is
+	// too far behind.
 	Reason     string
 	StatusCode int
 	Events     int
@@ -680,6 +688,7 @@ type LogDrainDead struct {
 const (
 	LogDrainDeadRefused     = "endpoint_refused"
 	LogDrainDeadServerError = "server_error_outlasted_retries"
+	LogDrainDeadOverdue     = "older_than_retention"
 )
 
 // LogDrainRetry gives a claimed cursor back without moving it.
@@ -688,6 +697,7 @@ type LogDrainRetry struct {
 	UpTo     int64
 	Failures int
 	Delay    time.Duration
+	Answer   LogDrainAnswer
 }
 
 type EventSource struct {

@@ -7121,8 +7121,13 @@ export type components = {
             auth_config?: {
                 [key: string]: string;
             };
+            /** @description none, bearer, basic or header. token is for datadog and splunk: auth_config.token is the API key or the collector token. */
             auth_type: string;
-            drain_type: string;
+            /**
+             * @description The shape of the requests: http sends a JSON array, datadog the v2 logs intake and splunk the HTTP Event Collector.
+             * @enum {string}
+             */
+            drain_type: "http" | "datadog" | "splunk";
             enabled?: boolean;
             endpoint_url: string;
             /** @description Levels to send: debug, info, warn or error, in any case. Empty sends every level. */
@@ -8198,10 +8203,34 @@ export type components = {
             drain_type: string;
             enabled: boolean;
             endpoint_url: string;
+            /**
+             * Format: date-time
+             * @description When sends began to fail. Time the drain waited for Strait moves it forward.
+             */
+            failing_since?: string;
             id: string;
+            /** @description Why the last refused or failed send did not succeed. It stays after the drain works again. */
+            last_error?: string;
+            /** Format: date-time */
+            last_error_at?: string;
             level_filter?: string[] | null;
             name: string;
             project_id: string;
+            /**
+             * @description active: on, and the last send did not fail. failing: on, and sends fail. stopped: Strait turned it off because it failed for 7 days; set enabled to true to turn it on again. disabled: a person turned it off.
+             * @enum {string}
+             */
+            state: "active" | "failing" | "stopped" | "disabled";
+            /**
+             * Format: date-time
+             * @description When Strait turned the drain off.
+             */
+            stopped_at?: string;
+            /**
+             * Format: date-time
+             * @description When Strait turns the drain off if it keeps failing.
+             */
+            stops_at?: string;
             /** Format: date-time */
             updated_at: string;
         };
@@ -10197,6 +10226,12 @@ export type components = {
                 [key: string]: string;
             };
             auth_type?: string;
+            /**
+             * @description The shape of the requests. A vendor type needs the auth config the vendor reads.
+             * @enum {string}
+             */
+            drain_type?: "http" | "datadog" | "splunk";
+            /** @description true turns on a drain that is off, also one Strait stopped. It goes on with the oldest run that still waits for it. */
             enabled?: boolean;
             endpoint_url?: string;
             /** @description Levels to send: debug, info, warn or error, in any case. Replaces the filter; empty sends every level. */

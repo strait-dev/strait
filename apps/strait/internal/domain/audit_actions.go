@@ -193,6 +193,8 @@ const (
 	AuditActionLogDrainDeleted = "log_drain.deleted"
 	// AuditActionLogDrainRunsDropped records runs a log drain gave up on.
 	AuditActionLogDrainRunsDropped = "log_drain.runs_dropped"
+	// AuditActionLogDrainStopped records that Strait turned a log drain off because it kept failing.
+	AuditActionLogDrainStopped = "log_drain.stopped"
 
 	// Notification channels.
 	AuditActionNotificationChannelCreated = "notification_channel.created"
@@ -390,6 +392,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionLogDrainUpdated:                 {},
 	AuditActionLogDrainDeleted:                 {},
 	AuditActionLogDrainRunsDropped:             {},
+	AuditActionLogDrainStopped:                 {},
 	AuditActionNotificationChannelCreated:      {},
 	AuditActionNotificationChannelUpdated:      {},
 	AuditActionNotificationChannelDeleted:      {},

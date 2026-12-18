@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -15,12 +16,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/logdrain"
+	"strait/internal/projects"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/leakcheck"
@@ -230,7 +234,12 @@ func (e *endpoint) eventsAt(path string) []string {
 // startNode runs a worker until the returned stop is called or the test ends.
 func startNode(t *testing.T) (stop func()) {
 	t.Helper()
-	w := logdrain.NewWorker(mustStore(t), logdrain.NewTestService(), 20*time.Millisecond)
+	return startNodeOn(t, mustStore(t))
+}
+
+func startNodeOn(t *testing.T, st *store.Queries) (stop func()) {
+	t.Helper()
+	w := logdrain.NewWorker(st, logdrain.NewTestService(), 20*time.Millisecond)
 	running := tasks.New(t)
 	running.Go(func() { w.Run(context.Background()) })
 	stop = sync.OnceFunc(func() {
@@ -619,4 +628,90 @@ func TestService_DrainRunEvents_EndpointError(t *testing.T) {
 	svc := logdrain.NewTestService()
 	err := svc.DrainRunEvents(context.Background(), drain, events)
 	require.Error(t, err)
+}
+
+// TestDrainCarriesNoSecret runs every shape against a sink and looks for the secrets of the project in what
+// the sink got.
+func TestDrainCarriesNoSecret(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	st := mustStore(t)
+	const key = "0123456789abcdef0123456789abcdef"
+	provider, err := crypto.NewLocalKeyProvider(crypto.NewSecretString(key))
+	require.NoError(t, err)
+	st.SetSealer(projects.NewStoreSealer(projects.NewSealer(provider)))
+	st.SetSecretEncryptionKey(key)
+	job := newDrainProject(t, ctx, st)
+	scope, err := store.NewProjectScope(job.ProjectID)
+	require.NoError(t, err)
+
+	const sealed, apiKey = "sealed-value-of-a-job", "strait_e2e037_api_key_in_the_clear"
+	env := &domain.Environment{ProjectID: job.ProjectID, Name: "prod", Slug: "prod"}
+	require.NoError(t, st.CreateEnvironment(ctx, scope, env))
+	require.NoError(t, st.CreateJobSecret(ctx, scope, &domain.JobSecret{
+		ProjectID: job.ProjectID, JobID: job.ID, Environment: env.ID, SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte(sealed)),
+	}))
+	require.NoError(t, st.CreateAPIKey(ctx, &domain.APIKey{
+		ID: newID(), ProjectID: job.ProjectID, Name: "key", KeyHash: crypto.HashAPIKey(apiKey), KeyPrefix: apiKey[:10], Scopes: []string{"*"},
+	}))
+
+	type request struct{ body, authorization, datadogKey string }
+	var (
+		mu  sync.Mutex
+		got = map[string][]request{}
+	)
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, readErr := io.ReadAll(r.Body)
+		if readErr != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		got[r.URL.Path] = append(got[r.URL.Path], request{string(body), r.Header.Get("Authorization"), r.Header.Get("Dd-Api-Key")})
+	}))
+	t.Cleanup(sink.Close)
+	for _, kind := range domain.LogDrainTypes() {
+		auth := domain.LogDrainAuthToken
+		if kind == domain.LogDrainTypeHTTP {
+			auth = "bearer"
+		}
+		require.NoError(t, st.CreateLogDrain(ctx, &domain.LogDrain{
+			ID: newID(), ProjectID: job.ProjectID, Name: kind, DrainType: kind, EndpointURL: sink.URL + "/" + kind, AuthType: auth,
+			AuthConfig: map[string]string{"token": "credential-of-" + kind}, Enabled: true,
+		}))
+	}
+
+	run, lines := seedFedRun(t, ctx, st, job, 3)
+	runToken, err := crypto.SignRunToken(key, crypto.RunTokenClaims{
+		RegisteredClaims: jwt.RegisteredClaims{Subject: run.ID}, Attempt: 1, Claim: 1,
+	}, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	var apiKeyHash, storedSecret string
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT key_hash FROM api_keys WHERE project_id = $1`, job.ProjectID).Scan(&apiKeyHash))
+	require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT row_to_json(s)::text FROM secrets s WHERE project_id = $1`, job.ProjectID).Scan(&storedSecret))
+	require.NotContains(t, storedSecret, sealed, "the job's value is stored in the clear")
+
+	startNodeOn(t, st)
+	waitDelivered(t, ctx)
+
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, "Bearer credential-of-http", got["/http"][0].authorization)
+	assert.Equal(t, "credential-of-datadog", got["/datadog"][0].datadogKey)
+	assert.Equal(t, "Splunk credential-of-splunk", got["/splunk"][0].authorization)
+	for _, kind := range domain.LogDrainTypes() {
+		requests := got["/"+kind]
+		require.Len(t, requests, 1, kind)
+		for _, id := range lines {
+			assert.Contains(t, requests[0].body, id, "%s missed a line", kind)
+		}
+		assert.Contains(t, requests[0].body, run.ID)
+		for name, secret := range map[string]string{
+			"sealed value": sealed, "API key": apiKey, "API key hash": apiKeyHash, "run token": runToken,
+			"credential": "credential-of-", "encryption key": key,
+		} {
+			assert.NotContains(t, requests[0].body, secret, "%s carries the %s", kind, name)
+		}
+	}
 }

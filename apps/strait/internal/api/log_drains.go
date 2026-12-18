@@ -35,11 +35,30 @@ func validateAuthConfig(authType string, config map[string]string) error {
 		if !isValidHeaderName(k) {
 			return fmt.Errorf("auth_config key %q is not a valid HTTP header name", k)
 		}
-		if authType == "header" && logdrain.IsProtectedHeader(k) {
+		if authType == domain.LogDrainAuthHeader && logdrain.IsProtectedHeader(k) {
 			return fmt.Errorf("auth_config key %q is a protected HTTP header and cannot be used", k)
 		}
 	}
 	return nil
+}
+
+// validateLogDrainShape checks that the drain's type is one Strait writes and that a vendor's drain has what
+// the vendor authenticates it with. config is the whole auth config the drain will have.
+func validateLogDrainShape(drainType, authType string, config map[string]string) error {
+	if !slices.Contains(domain.LogDrainTypes(), drainType) {
+		return fmt.Errorf("drain_type must be one of %s", strings.Join(domain.LogDrainTypes(), ", "))
+	}
+	switch {
+	case drainType == domain.LogDrainTypeHTTP && authType == domain.LogDrainAuthToken:
+		return errors.New("auth_type token is for the drain types datadog and splunk; use bearer, basic or header")
+	case drainType == domain.LogDrainTypeHTTP:
+		return nil
+	case authType == domain.LogDrainAuthToken && strings.TrimSpace(config["token"]) == "":
+		return fmt.Errorf("a %s drain needs its key in auth_config.token", drainType)
+	case authType == domain.LogDrainAuthToken, authType == domain.LogDrainAuthHeader && len(config) > 0:
+		return nil
+	}
+	return fmt.Errorf("a %s drain needs auth_type token with auth_config.token, or auth_type header with the headers to send", drainType)
 }
 
 // hasHeaderInjectionChars reports whether s contains any byte that would
@@ -116,20 +135,21 @@ func parseLevelFilter(names []string) ([]string, error) {
 type CreateLogDrainRequest struct {
 	ProjectID   string            `json:"project_id" validate:"required"`
 	Name        string            `json:"name" validate:"required,max=255"`
-	DrainType   string            `json:"drain_type" validate:"required"`
+	DrainType   string            `json:"drain_type" validate:"required" enum:"http,datadog,splunk" doc:"The shape of the requests: http sends a JSON array, datadog the v2 logs intake and splunk the HTTP Event Collector."`
 	EndpointURL string            `json:"endpoint_url" validate:"required"`
-	AuthType    string            `json:"auth_type" validate:"required"`
+	AuthType    string            `json:"auth_type" validate:"required" doc:"none, bearer, basic or header. token is for datadog and splunk: auth_config.token is the API key or the collector token."`
 	AuthConfig  map[string]string `json:"auth_config,omitempty"`
 	LevelFilter []string          `json:"level_filter,omitempty" doc:"Levels to send: debug, info, warn or error, in any case. Empty sends every level."`
 	Enabled     *bool             `json:"enabled,omitempty"`
 }
 type UpdateLogDrainRequest struct {
 	Name        *string           `json:"name,omitempty"`
+	DrainType   *string           `json:"drain_type,omitempty" enum:"http,datadog,splunk" doc:"The shape of the requests. A vendor type needs the auth config the vendor reads."`
 	EndpointURL *string           `json:"endpoint_url,omitempty"`
 	AuthType    *string           `json:"auth_type,omitempty"`
 	AuthConfig  map[string]string `json:"auth_config,omitempty"`
 	LevelFilter []string          `json:"level_filter,omitempty" doc:"Levels to send: debug, info, warn or error, in any case. Replaces the filter; empty sends every level."`
-	Enabled     *bool             `json:"enabled,omitempty"`
+	Enabled     *bool             `json:"enabled,omitempty" doc:"true turns on a drain that is off, also one Strait stopped. It goes on with the oldest run that still waits for it."`
 }
 
 type (
@@ -192,6 +212,9 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 	if err := validateAuthConfig(req.AuthType, req.AuthConfig); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
+	if err := validateLogDrainShape(req.DrainType, req.AuthType, req.AuthConfig); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
 	levels, err := parseLevelFilter(req.LevelFilter)
 	if err != nil {
 		return nil, err
@@ -201,6 +224,7 @@ func (s *Server) handleCreateLogDrain(ctx context.Context, input *CreateLogDrain
 		enabled = *req.Enabled
 	}
 	drain := &domain.LogDrain{ID: domain.NewIDString(), ProjectID: req.ProjectID, Name: req.Name, DrainType: req.DrainType, EndpointURL: req.EndpointURL, AuthType: req.AuthType, AuthConfig: req.AuthConfig, LevelFilter: levels, Enabled: enabled}
+	drain.Settle(enabled)
 	if err := s.admitCreate(ctx, req.ProjectID, usage.LimitLogDrains); err != nil {
 		return nil, err
 	}
@@ -314,15 +338,10 @@ func (s *Server) logDrainPatch(ctx context.Context, scope store.ProjectScope, dr
 		}
 		patch["endpoint_url"] = *req.EndpointURL
 	}
-	if req.AuthType != nil {
-		patch["auth_type"] = *req.AuthType
-	}
-	if req.AuthConfig != nil {
-		authJSON, err := s.logDrainAuthPatch(ctx, scope, drainID, req)
-		if err != nil {
+	if req.DrainType != nil || req.AuthType != nil || req.AuthConfig != nil {
+		if err := s.patchLogDrainShape(ctx, scope, drainID, req, patch); err != nil {
 			return nil, err
 		}
-		patch["auth_config"] = authJSON
 	}
 	if req.LevelFilter != nil {
 		levels, err := parseLevelFilter(req.LevelFilter)
@@ -340,27 +359,37 @@ func (s *Server) logDrainPatch(ctx context.Context, scope store.ProjectScope, dr
 	return patch, nil
 }
 
-// logDrainAuthPatch checks a new auth config against the auth type the drain
-// will have, which is the stored one when the request does not change it.
-func (s *Server) logDrainAuthPatch(ctx context.Context, scope store.ProjectScope, drainID string, req *UpdateLogDrainRequest) ([]byte, error) {
-	var authType string
-	if req.AuthType != nil {
-		authType = *req.AuthType
-	} else {
-		existing, err := s.logDrainStore().GetLogDrainScoped(ctx, scope, drainID)
-		if err != nil {
-			if errors.Is(err, store.ErrLogDrainNotFound) {
-				return nil, huma.Error404NotFound("log drain not found")
-			}
-			return nil, internalError("failed to get log drain", err)
+// patchLogDrainShape checks the type and the auth the drain will have, which are the stored ones where the
+// request does not change them, and adds the changed ones to the patch.
+func (s *Server) patchLogDrainShape(ctx context.Context, scope store.ProjectScope, drainID string, req *UpdateLogDrainRequest, patch map[string]any) error {
+	drain, err := s.logDrainStore().GetLogDrainScoped(ctx, scope, drainID)
+	if err != nil {
+		if errors.Is(err, store.ErrLogDrainNotFound) {
+			return huma.Error404NotFound("log drain not found")
 		}
-		authType = existing.AuthType
+		return internalError("failed to get log drain", err)
 	}
-	if err := validateAuthConfig(authType, req.AuthConfig); err != nil {
-		return nil, huma.Error400BadRequest(err.Error())
+	if req.AuthType != nil {
+		drain.AuthType = *req.AuthType
+		patch["auth_type"] = drain.AuthType
 	}
-	authJSON, _ := json.Marshal(req.AuthConfig) //nolint:errchkjson // A map of strings always marshals.
-	return authJSON, nil
+	if req.AuthConfig != nil {
+		drain.AuthConfig = req.AuthConfig
+		authJSON, _ := json.Marshal(req.AuthConfig) //nolint:errchkjson // A map of strings always marshals.
+		patch["auth_config"] = authJSON
+	}
+	if req.DrainType != nil {
+		drain.DrainType = *req.DrainType
+		patch["drain_type"] = drain.DrainType
+	}
+	// A new auth type gives the stored config another meaning, so the config is checked with it.
+	if err := validateAuthConfig(drain.AuthType, drain.AuthConfig); err != nil {
+		return huma.Error400BadRequest(err.Error())
+	}
+	if err := validateLogDrainShape(drain.DrainType, drain.AuthType, drain.AuthConfig); err != nil {
+		return huma.Error400BadRequest(err.Error())
+	}
+	return nil
 }
 
 type DeleteLogDrainInput struct {

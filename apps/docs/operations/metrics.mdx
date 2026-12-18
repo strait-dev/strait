@@ -116,10 +116,11 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_log_drain_batches_total` | counter | Log drain batches, by outcome |
 | `strait_log_drain_behind` | gauge | Drains with fed runs they have not received, at the last sweep |
 | `strait_log_drain_events_total` | counter | Total log drain events by status |
-| `strait_log_drain_feed_expired_total` | counter | Fed runs removed by retention before every drain received them |
+| `strait_log_drain_feed_expired_total` | counter | Runs a log drain passed without sending because they were over 7 days old, once for each drain |
 | `strait_log_drain_in_flight` | gauge | Drains this node is sending a batch for |
 | `strait_log_drain_lag_seconds` | histogram | Age of the oldest run of a delivered batch since it was fed |
 | `strait_log_drain_runs_given_up_total` | counter | Runs a log drain gave up on and passed without sending, by reason |
+| `strait_log_drain_stopped_total` | counter | Log drains turned off because they failed for 7 days |
 | `strait_notification_deliveries_total` | counter | Total notification deliveries by status |
 | `strait_notification_delivery_failures_total` | counter | Total notification delivery creation failures |
 | `strait_permission_cache_entries` | gauge | Entries in the permission cache |

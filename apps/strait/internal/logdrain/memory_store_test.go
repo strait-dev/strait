@@ -32,7 +32,7 @@ type memoryStore struct {
 	looks int
 
 	// fail names a call that returns its error: "claim", "list", "pin",
-	// "advance", "defer", "record" or "sweep".
+	// "advance", "defer", "record", "drop", "stop" or "sweep".
 	fail map[string]error
 	// delays are the delays of every deferral, in order.
 	delays []time.Duration
@@ -41,6 +41,14 @@ type memoryStore struct {
 	// dead is every batch of runs given up on, in order, with the cursor
 	// position when it was recorded.
 	dead []memoryDead
+	// failingFor and overdue are what the next claims of a drain carry.
+	failingFor map[string]time.Duration
+	overdue    map[string]bool
+	// answers are what the sends said, stops the stops and drops the ends of the
+	// dropped batches, each in order.
+	answers []domain.LogDrainAnswer
+	stops   []domain.LogDrainStop
+	drops   []int64
 }
 
 type memoryDead struct {
@@ -71,6 +79,9 @@ func newMemoryStore(drains ...domain.LogDrain) *memoryStore {
 		events:  map[string][]domain.RunEvent{},
 		cursors: map[string]*memoryCursor{},
 		fail:    map[string]error{},
+
+		failingFor: map[string]time.Duration{},
+		overdue:    map[string]bool{},
 	}
 }
 
@@ -79,7 +90,7 @@ func testDrain(id, projectID, endpoint string) domain.LogDrain {
 }
 
 func (m *memoryStore) ClaimLogDrains(
-	_ context.Context, _ store.SystemScope, limit, batchRuns int, _ time.Duration,
+	_ context.Context, _ store.SystemScope, limit, batchRuns int, _, _ time.Duration,
 ) ([]domain.LogDrainClaim, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -126,6 +137,7 @@ func (m *memoryStore) ClaimLogDrains(
 		m.cursors[d.ID] = c
 		claims = append(claims, domain.LogDrainClaim{
 			Drain: *d, Token: c.owner, After: c.last, UpTo: c.upTo, Failures: c.failures,
+			FailingFor: m.failingFor[d.ID], Overdue: m.overdue[d.ID],
 		})
 	}
 	return claims, nil
@@ -169,7 +181,7 @@ func (m *memoryStore) PinLogDrainBatch(_ context.Context, claim domain.LogDrainC
 	return true, nil
 }
 
-func (m *memoryStore) AdvanceLogDrain(_ context.Context, claim domain.LogDrainClaim, upTo int64, failures int) (bool, error) {
+func (m *memoryStore) AdvanceLogDrain(_ context.Context, claim domain.LogDrainClaim, upTo int64, failures int, answer domain.LogDrainAnswer) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.fail["advance"]; err != nil {
@@ -179,6 +191,7 @@ func (m *memoryStore) AdvanceLogDrain(_ context.Context, claim domain.LogDrainCl
 	if c == nil {
 		return false, nil
 	}
+	m.answers = append(m.answers, answer)
 	*c = memoryCursor{last: upTo, failures: failures, servedAt: c.servedAt}
 	return true, nil
 }
@@ -193,6 +206,7 @@ func (m *memoryStore) DeferLogDrain(_ context.Context, claim domain.LogDrainClai
 	if c == nil {
 		return false, nil
 	}
+	m.answers = append(m.answers, retry.Answer)
 	m.delays = append(m.delays, retry.Delay)
 	c.upTo, c.failures, c.owner, c.nextAt = retry.UpTo, retry.Failures, "", time.Now().Add(retry.Delay)
 	return true, nil
@@ -206,6 +220,45 @@ func (m *memoryStore) RecordLogDrainDead(_ context.Context, _ store.SystemScope,
 	}
 	m.dead = append(m.dead, memoryDead{LogDrainDead: dead, cursorThen: m.cursors[claim.Drain.ID].last})
 	return nil
+}
+
+func (m *memoryStore) DropOverdueLogDrainRuns(
+	_ context.Context, _ store.SystemScope, claim domain.LogDrainClaim, _ time.Duration,
+) (runs int64, held bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail["drop"]; err != nil {
+		return 0, false, err
+	}
+	c := m.held(claim)
+	if c == nil {
+		return 0, false, nil
+	}
+	m.drops = append(m.drops, claim.UpTo)
+	*c = memoryCursor{last: claim.UpTo, failures: c.failures, servedAt: c.servedAt}
+	return claim.UpTo - claim.After, true, nil
+}
+
+func (m *memoryStore) StopLogDrain(
+	_ context.Context, _ store.SystemScope, claim domain.LogDrainClaim, stop domain.LogDrainStop,
+) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.fail["stop"]; err != nil {
+		return false, err
+	}
+	c := m.held(claim)
+	if c == nil {
+		return false, nil
+	}
+	for i := range m.drains {
+		if m.drains[i].ID == claim.Drain.ID {
+			m.drains[i].Enabled = false
+		}
+	}
+	m.stops = append(m.stops, stop)
+	c.upTo, c.failures, c.owner = stop.UpTo, stop.Failures, ""
+	return true, nil
 }
 
 func (m *memoryStore) SweepLogDrainFeed(context.Context, store.SystemScope, time.Duration, int) (domain.LogDrainSweep, error) {
