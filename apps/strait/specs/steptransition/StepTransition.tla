@@ -4,10 +4,12 @@
 (* timers it waits on, process kills between transactions, and the retry   *)
 (* of a failing transition into the dead letter.                           *)
 (*                                                                         *)
-(* The pipeline is a diamond:                                              *)
+(* The pipeline is a diamond whose join also needs the first step, so one   *)
+(* parent of the join has a callback and an advance timer:                 *)
 (*                                                                         *)
-(*     a (job) -> b (sleep)             -> d (job)                         *)
+(*     a (job) -> b (sleep)              -> d (job)                        *)
 (*             -> c (event with timeout) ->                                *)
+(*             ->                        ->                                *)
 (*                                                                         *)
 (* Every action below is one transaction in the code. README.md names the  *)
 (* function behind each one.                                               *)
@@ -21,6 +23,7 @@ CONSTANTS
   AtomicTransition,  \* TRUE: finishing a step and starting its children commit together
   CountOnce,         \* TRUE: a step's outcome is counted by its dependents only once
   GuardedWake,       \* TRUE: a timer's effect applies only to a step still waiting
+  EndLeavesTimer,    \* TRUE: the statement that ends a job run writes an advance timer for its step
   SweepRepairs,      \* TRUE: the repair sweep finds work whose process died
   EnvScoped,         \* TRUE: an event wakes only a wait recorded in the emitter's own environment
   WaitEnv            \* the environment recorded on the event wait "c" when it was created
@@ -43,7 +46,7 @@ Parents  == [s \in Steps |->
                CASE s = "a" -> {}
                  [] s = "b" -> {"a"}
                  [] s = "c" -> {"a"}
-                 [] s = "d" -> {"b", "c"}]
+                 [] s = "d" -> {"a", "b", "c"}]
 Children(s) == {c \in Steps : s \in Parents[c]}
 
 \* A timer row is <<kind, step>>. "wake" ends a wait; "advance" runs the
@@ -60,7 +63,7 @@ VARIABLES
   halfway,    \* children a split transition still has to start, lost on a kill
   timers,     \* rows of the timers table
   dead,       \* rows of the dead letter table
-  fails,      \* timers.attempts: recorded failures per key
+  fails,      \* timers.attempts: recorded failures of each kind and step, 0 without a timer
   starts,     \* ghost: how many times a step was started
   settles,    \* ghost: how many times a step's outcome was written
   effects,    \* ghost: how many times a wake timer's effect was applied
@@ -80,7 +83,7 @@ Init ==
   /\ halfway = {}
   /\ timers = {}
   /\ dead = {}
-  /\ fails = [k \in TimerKeys |-> 0]
+  /\ fails = [k \in Kinds |-> [s \in Steps |-> 0]]
   /\ starts = [s \in Steps |-> IF Parents[s] = {} THEN 1 ELSE 0]
   /\ settles = [s \in Steps |-> 0]
   /\ effects = [s \in Steps |-> 0]
@@ -107,23 +110,27 @@ WakesOf(cs)     == {<<"wake", x>> : x \in cs \cap Waits}
 StartsOf(cs)    == [x \in Steps |-> IF x \in cs /\ starts[x] < 2 THEN starts[x] + 1 ELSE starts[x]]
 
 \* The writes of a transition of s. settled is the status map after the step's
-\* own outcome; drop is the set of timer rows the same transaction deletes.
-Apply(s, settled, drop) ==
+\* own outcome; taken is the set of timer rows the same transaction took. The
+\* transition that counts a step also takes the advance timer of the step away.
+Apply(s, settled, taken) ==
   /\ IF Counts(s)
        THEN /\ count' = [c \in Steps |-> IF NewCount(s, c) > 3 THEN 3 ELSE NewCount(s, c)]
             /\ counted' = [counted EXCEPT ![s] = TRUE]
-       ELSE UNCHANGED <<wokenBy, count, counted>>
-  /\ LET ready == IF Counts(s) THEN Ready(s) ELSE {} IN
-       IF AtomicTransition
-         THEN /\ status' = Started(ready, settled)
-              /\ job' = JobsOf(ready)
-              /\ timers' = (timers \ drop) \cup WakesOf(ready)
-              /\ starts' = StartsOf(ready)
-              /\ UNCHANGED halfway
-         ELSE /\ status' = settled
-              /\ halfway' = halfway \cup ready
-              /\ timers' = timers \ drop
-              /\ UNCHANGED <<wokenBy, job, starts>>
+       ELSE UNCHANGED <<count, counted>>
+  /\ LET ready == IF Counts(s) THEN Ready(s) ELSE {}
+         drop  == taken \cup IF Counts(s) THEN {<<"advance", s>>} ELSE {}
+     IN
+       /\ fails' = [k \in Kinds |-> [x \in Steps |-> IF <<k, x>> \in drop THEN 0 ELSE fails[k][x]]]
+       /\ IF AtomicTransition
+            THEN /\ status' = Started(ready, settled)
+                 /\ job' = JobsOf(ready)
+                 /\ timers' = (timers \ drop) \cup WakesOf(ready)
+                 /\ starts' = StartsOf(ready)
+                 /\ UNCHANGED halfway
+            ELSE /\ status' = settled
+                 /\ halfway' = halfway \cup ready
+                 /\ timers' = timers \ drop
+                 /\ UNCHANGED <<job, starts>>
 
 Settled(s) == [status EXCEPT ![s] = "done"]
 SettleGhost(s) ==
@@ -144,29 +151,31 @@ StartHalfway(c) ==
 (* What finishes a step.                                                   *)
 (***************************************************************************)
 
-\* The worker or the API ends a job run, in its own transaction.
+\* The worker or the API ends a job run, in its own transaction. The statement
+\* leaves the step an advance timer for the case that the callback never comes.
 FinishJob(s) ==
   /\ job[s] = "enqueued"
   /\ job' = [job EXCEPT ![s] = "finished"]
   /\ callbacks' = callbacks \cup {s}
-  /\ UNCHANGED <<wokenBy, status, count, counted, halfway, timers, dead, fails, starts, settles,
+  /\ timers' = IF EndLeavesTimer /\ <<"advance", s>> \notin dead
+                 THEN timers \cup {<<"advance", s>>} ELSE timers
+  /\ UNCHANGED <<wokenBy, status, count, counted, halfway, dead, fails, starts, settles,
                  effects, failures, crashes>>
 
 \* An event_emit_key step of a pipeline in environment e finishes, and the wait
-\* "c" is the wait the key names: the API writes the step's outcome, then calls
-\* the transition. With EnvScoped the wait is resolved only when e is the
+\* "c" is the wait the key names: the delivery of the event writes the step's
+\* outcome and runs the transition, in one transaction. The timeout of the wait
+\* stays and does nothing later. With EnvScoped the wait is resolved only when e is the
 \* environment recorded on the wait, noenv included; otherwise the event is
 \* dropped and the wait keeps waiting.
 \* StepCallback.emitEvent stores the event with the environment, and the delivery compares it.
 EventArrives(e) ==
   /\ status["c"] = "started"
   /\ (~EnvScoped \/ e = WaitEnv)
-  /\ status' = Settled("c")
   /\ SettleGhost("c")
   /\ wokenBy' = e
-  /\ callbacks' = callbacks \cup {"c"}
-  /\ UNCHANGED <<count, counted, job, halfway, timers, dead, fails, starts, effects,
-                 failures, crashes>>
+  /\ Apply("c", Settled("c"), {})
+  /\ UNCHANGED <<callbacks, dead, effects, failures, crashes>>
 
 \* A live process runs the transition of a step it saw finish.
 Callback(s) ==
@@ -174,7 +183,7 @@ Callback(s) ==
   /\ callbacks' = callbacks \ {s}
   /\ SettleGhost(s)
   /\ Apply(s, Settled(s), {})
-  /\ UNCHANGED <<wokenBy, dead, fails, effects, failures, crashes>>
+  /\ UNCHANGED <<wokenBy, dead, effects, failures, crashes>>
 
 (***************************************************************************)
 (* Timers.                                                                 *)
@@ -187,11 +196,12 @@ FireWake(s) ==
   /\ IF GuardedWake /\ status[s] # "started"
        THEN \* The wait already ended: the row goes and nothing else changes.
             /\ timers' = timers \ {<<"wake", s>>}
-            /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, starts, settles, effects>>
+            /\ fails' = [fails EXCEPT !["wake"][s] = 0]
+            /\ UNCHANGED <<status, count, counted, job, halfway, starts, settles, effects>>
        ELSE /\ effects' = [effects EXCEPT ![s] = IF @ < 2 THEN @ + 1 ELSE @]
             /\ settles' = [settles EXCEPT ![s] = IF @ < 2 THEN @ + 1 ELSE @]  \* writes the outcome
             /\ Apply(s, Settled(s), {<<"wake", s>>})
-  /\ UNCHANGED <<wokenBy, callbacks, dead, fails, failures, crashes>>
+  /\ UNCHANGED <<wokenBy, callbacks, dead, failures, crashes>>
 
 \* The leader fires an advance timer: the transition of a step whose outcome is
 \* in the database, read again from the rows.
@@ -201,32 +211,27 @@ FireAdvance(s) ==
        THEN /\ SettleGhost(s)
             /\ Apply(s, Settled(s), {<<"advance", s>>})
        ELSE /\ timers' = timers \ {<<"advance", s>>}
-            /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, starts, settles>>
-  /\ UNCHANGED <<wokenBy, callbacks, dead, fails, effects, failures, crashes>>
+            /\ fails' = [fails EXCEPT !["advance"][s] = 0]
+            /\ UNCHANGED <<status, count, counted, job, halfway, starts, settles>>
+  /\ UNCHANGED <<wokenBy, callbacks, dead, effects, failures, crashes>>
 
 (***************************************************************************)
 (* Failures, kills, repair and replay.                                     *)
 (***************************************************************************)
 
-Record(k, rest) ==
-  /\ fails' = [fails EXCEPT ![k] = IF @ <= MaxRetries THEN @ + 1 ELSE @]
-  /\ IF fails[k] >= MaxRetries
-       THEN /\ dead' = dead \cup {k}
-            /\ timers' = rest \ {k}
-       ELSE /\ timers' = rest \cup {k}
-            /\ UNCHANGED dead
-
-\* The transition of a callback rolls back and the failure is recorded as an
-\* advance timer. A kill before the record is CrashAll.
+\* The transition of a callback rolls back. A step that has an advance timer
+\* keeps it as it is, a dead letter stays dead, and any other step gets a timer
+\* with one failure. A kill before the record is CrashAll.
 FailCallback(s) ==
   /\ s \in callbacks
   /\ failures < MaxFailures
   /\ failures' = failures + 1
   /\ callbacks' = callbacks \ {s}
-  /\ IF <<"advance", s>> \in dead
-       THEN UNCHANGED <<wokenBy, timers, dead, fails>>
-       ELSE Record(<<"advance", s>>, timers)
-  /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, starts, settles, effects, crashes>>
+  /\ IF <<"advance", s>> \in timers \cup dead
+       THEN UNCHANGED <<timers, fails>>
+       ELSE /\ timers' = timers \cup {<<"advance", s>>}
+            /\ fails' = [fails EXCEPT !["advance"][s] = 1]
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, dead, starts, settles, effects, crashes>>
 
 \* A timer's transaction rolls back: the row stays with one more attempt, or
 \* becomes a dead letter.
@@ -234,7 +239,12 @@ FailTimer(k) ==
   /\ k \in timers
   /\ failures < MaxFailures
   /\ failures' = failures + 1
-  /\ Record(k, timers)
+  /\ IF fails[k[1]][k[2]] >= MaxRetries
+       THEN /\ dead' = dead \cup {k}
+            /\ timers' = timers \ {k}
+            /\ fails' = [fails EXCEPT ![k[1]][k[2]] = 0]
+       ELSE /\ fails' = [fails EXCEPT ![k[1]][k[2]] = @ + 1]
+            /\ UNCHANGED <<timers, dead>>
   /\ UNCHANGED <<wokenBy, status, count, counted, job, callbacks, halfway, starts, settles,
                  effects, crashes>>
 
@@ -247,17 +257,22 @@ CrashAll ==
   /\ UNCHANGED <<wokenBy, status, count, counted, job, timers, dead, fails, starts, settles,
                  effects, failures>>
 
-\* The slow repair sweep: a step with an outcome that no transition counted,
-\* with no timer and no dead letter for it, gets an advance timer. Its grace
+\* The slow repair sweep. A step whose job run ended, with no timer and no dead
+\* letter for it, is reported again. A step with an outcome that no transition
+\* counted gets an advance timer; no action of this model leaves one. The grace
 \* period is not a promise: a slow process may still run the callback, so a
 \* step's transition can run twice.
 Sweep(s) ==
   /\ SweepRepairs
-  /\ job[s] = "finished" \/ status[s] = "done"
-  /\ ~counted[s]
+  /\ ~counted[s] /\ s \notin callbacks
   /\ <<"advance", s>> \notin timers \cup dead
-  /\ timers' = timers \cup {<<"advance", s>>}
-  /\ UNCHANGED <<wokenBy, status, count, counted, job, callbacks, halfway, dead, fails, starts,
+  /\ \/ /\ status[s] = "done"
+        /\ timers' = timers \cup {<<"advance", s>>}
+        /\ UNCHANGED callbacks
+     \/ /\ status[s] = "started" /\ job[s] = "finished"
+        /\ callbacks' = callbacks \cup {s}
+        /\ UNCHANGED timers
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, halfway, dead, fails, starts,
                  settles, effects, failures, crashes>>
 
 \* An operator replays a dead letter.
@@ -265,8 +280,7 @@ Replay(k) ==
   /\ k \in dead
   /\ dead' = dead \ {k}
   /\ timers' = timers \cup {k}
-  /\ fails' = [fails EXCEPT ![k] = 0]
-  /\ UNCHANGED <<wokenBy, status, count, counted, job, callbacks, halfway, starts, settles,
+  /\ UNCHANGED <<wokenBy, status, count, counted, job, callbacks, halfway, fails, starts, settles,
                  effects, failures, crashes>>
 
 Next ==
@@ -298,7 +312,7 @@ TypeOK ==
   /\ halfway \subseteq Steps
   /\ timers \subseteq TimerKeys
   /\ dead \subseteq TimerKeys
-  /\ fails \in [TimerKeys -> 0..(MaxRetries + 1)]
+  /\ fails \in [Kinds -> [Steps -> 0..(MaxRetries + 1)]]
   /\ wokenBy \in Envs \cup {"nobody"}
 
 ChildStartsOnce == \A s \in Steps : starts[s] <= 1

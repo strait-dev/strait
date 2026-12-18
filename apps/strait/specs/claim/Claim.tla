@@ -63,7 +63,7 @@ cancelVars == <<cancels, canceling>>
 
 Final == {"completed", "dead_letter", "canceled"}
 
-MaxGen == MaxAttempts + MaxPauses + 2
+MaxGen == MaxAttempts + 2 * MaxPauses + 2
 
 None == <<"none", 0>>
 
@@ -111,9 +111,10 @@ Forget(w) ==
   /\ tok' = [tok EXCEPT ![w] = None]
   /\ held' = [held EXCEPT ![w] = 0]
 
-\* pgque receive. A batch is redelivered until it is finished. A run over the limit is nacked
-\* and redelivered without writing anything, so a consumer is only shown to read an event it can
-\* act on; the limit can still be taken before its claim.
+\* pgque receive. A batch is redelivered until it is finished. The event of a run over the limit is
+\* parked with its run and sent again when there is room (specs/returnbatch). Here it stays in log,
+\* and a consumer is only shown to read an event it can act on; the limit can still be taken before
+\* its claim.
 Receive(w, x) ==
   /\ inbox[w] = None /\ toAck[w] = None /\ tok[w] = None
   /\ \E e \in log :
@@ -143,7 +144,7 @@ ClaimRun(w) ==
                   /\ Touch(x)
                   /\ UNCHANGED log
              ELSE IF Claimable(e)
-               \* Over the limit: nacked, so the event comes again.
+               \* Over the limit: parked, so the event comes again.
                THEN /\ log' = log \cup {e}
                     /\ UNCHANGED <<state, slot, age, claimAge, tok, held, toAck, beaten>>
                ELSE /\ toAck' = [toAck EXCEPT ![w] = e]
@@ -216,14 +217,15 @@ Fail(w) ==
   /\ UNCHANGED <<age, claimAge, log, inbox, toAck, seen, beaten, pauses, crashes, stalls,
                  spentLive>>
 
-\* Operator pause and resume: running to paused to queued, without telling the holder.
+\* Operator pause and resume: running to paused to queued, without telling the holder. Each of the
+\* two moves ends the claim the run had, so the generation goes up by two.
 PauseResume(x) ==
   /\ state[x] = "running" /\ pauses < MaxPauses
   /\ pauses' = pauses + 1
   /\ state' = [state EXCEPT ![x] = "queued"]
-  /\ gen' = [gen EXCEPT ![x] = @ + 1]
+  /\ gen' = [gen EXCEPT ![x] = @ + 2]
   /\ slot' = [slot EXCEPT ![x] = 0]
-  /\ log' = log \cup {Event(x, gen[x] + 1)}
+  /\ log' = log \cup {Event(x, gen[x] + 2)}
   /\ UNCHANGED cancelVars
   /\ UNCHANGED <<attempt, retryPending, age, claimAge, inbox, toAck, tok, held, seen, beaten,
                  crashes, stalls, spends, spentGens, spentLive, staleWrite>>

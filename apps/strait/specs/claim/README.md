@@ -36,11 +36,11 @@ everystate -workers auto -config specs/claim/ClaimBrokenLateSlot.cfg specs/claim
 | Action | Code |
 |---|---|
 | `Receive` | `PgQueQueue.reserveFromActiveBatch` (`internal/queue/pgque_batch.go`): a PgQue batch is redelivered until it is finished. |
-| `ClaimRun` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): the advisory lock of a limited job, then one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that counts `run_slots` and also writes the attempt and the slot. A run over the limit is nacked. |
+| `ClaimRun` | `PgQueQueue.claimBatch` (`internal/queue/pgque_claim.go`): the advisory lock of a limited job, then one `UPDATE runs ... WHERE state = 'queued' AND ready_generation = ...` that counts `run_slots` and also writes the attempt and the slot. A run over the limit is parked (`PgQueQueue.parkBlocked`), and its event is sent again when there is room. |
 | `Ack` | `PgQueQueue.finishBatchReservation` (`internal/queue/pgque_batch.go`): `finish_batch` in its own transaction, after the claim of every slice committed. |
 | `Heartbeat` | `Queries.UpdateHeartbeat` and `BatchUpdateHeartbeat` (`internal/store/run_moves.go`): `SET heartbeat_at = now()` on the open attempt of the caller's claim. |
 | `Complete`, `Fail` | the holder's completion writes (`internal/worker`, `Queries.UpdateRunStatus`): `WHERE state = 'running' AND ready_generation = <claim generation>`. The same statement deletes the slot. |
-| `PauseResume` | pipeline pause and resume: running to paused to queued with a new generation. |
+| `PauseResume` | pipeline pause and resume (`Queries.MarkJobRunsPausedByPipelineRun`, `PgQueQueue.RequeuePausedJobRuns`): running to paused to queued. Each of the two moves ends the claim the run had, so the generation goes up by two. |
 | `ReapScan` | `Queries.ListStaleRuns` (`internal/store/runs.go`): open attempts of running runs whose `heartbeat_at` is older than the reaper's threshold or than the attempt's `lease_duration`. |
 | `ReapWrite` | the lost-worker reaper's move (`internal/scheduler/reaper.go`): checks the claim generation again, and that `heartbeat_at` is the one the scan read (`store.WithRunSilentSince`). |
 | `ReleaseRetry` | `PgQueQueue.ActivateDueRuns` (`internal/queue/pgque_ready.go`): clears `next_retry_at` and sends the ready event in one transaction. |
@@ -64,6 +64,23 @@ Each constant turns one guard off. Every one fails the check when set to `FALSE`
 run was requeued and claimed again takes the slot its snapshot shows for the one to free, and the
 slot of the new claim outlives the run (`SlotMatchesState`).
 
+## Checked against the code
+
+`TestConform_Claim` (`internal/queue/claim_conform_integration_test.go`) records the real code on PostgreSQL and
+has the checker say whether the model allows it, as [tracelog](../../internal/testutil/tracelog/README.md)
+describes:
+
+- two processes that read one event, where the winner dies before it finishes the batch, then two reapers that
+  find the same lost claim, the retry, a kill between a read and a claim, and the dead letter;
+- a pause and resume under a holder, whose late heartbeat and completion are refused, and a heartbeat that
+  arrives between the scan and the write of the reaper;
+- a cancel that waits while its run is requeued and claimed again;
+- two processes that claim at the same time for a job with one slot.
+
+Each commit is one line, read from the rows and from the tables of PgQue. A lease lapses because the test makes
+the heartbeat older. A recording with the slot left behind, and one where the old holder completes the run, must
+be refused.
+
 ## Bounds
 
 `Claim.cfg`: 1 run, 2 workers, 2 reapers, 2 attempts, 1 pause, 2 crashes, 1 stall, no binding
@@ -78,8 +95,9 @@ limit (333,774 distinct states).
 
 - The open attempt of a claim. A cancel reads it from its snapshot and frees a later one with the same
   function and the same rule as the slot.
-- A limit-bound run is nacked and redelivered without writing anything, so the model only lets a
-  consumer read an event it can act on. The limit can still be taken between its read and its
+- A run over the limit is parked: its event is finished and sent again when there is room, which
+  [returnbatch](../returnbatch/README.md) models. Here the event stays in `log`, and the model only
+  lets a consumer read an event it can act on. The limit can still be taken between its read and its
   claim.
 - Per-key concurrency limits count the same slot rows with one more column.
 - The reaper's age threshold and the attempt's `lease_duration` are one `Lease`: both come from
