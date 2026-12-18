@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,15 +14,16 @@ import (
 )
 
 type createDeploymentVersionRequest struct {
-	ProjectID      string `json:"project_id" validate:"required"`
-	Environment    string `json:"environment" validate:"required"`
-	Runtime        string `json:"runtime" validate:"required"`
-	ArtifactURI    string `json:"artifact_uri" validate:"required,url"`
-	Manifest       any    `json:"manifest"`
-	Checksum       string `json:"checksum"`
-	Strategy       string `json:"strategy"`
-	CanaryPercent  *int   `json:"canary_percent"`
-	CanaryDuration string `json:"canary_duration"`
+	ProjectID   string `json:"project_id" validate:"required"`
+	Environment string `json:"environment" validate:"required"`
+	Runtime     string `json:"runtime" validate:"required"`
+	ArtifactURI string `json:"artifact_uri" validate:"required,url"`
+	// Manifest is kept as it was sent, number for number.
+	Manifest       json.RawMessage `json:"manifest"`
+	Checksum       string          `json:"checksum"`
+	Strategy       string          `json:"strategy"`
+	CanaryPercent  *int            `json:"canary_percent"`
+	CanaryDuration string          `json:"canary_duration"`
 }
 
 type deploymentVersionMutationRequest struct {
@@ -29,15 +31,12 @@ type deploymentVersionMutationRequest struct {
 	Environment string `json:"environment" validate:"required"`
 }
 
-func marshalRaw(value any) json.RawMessage {
-	if value == nil {
+// manifestOrEmpty is the manifest, or an empty object when the request names none.
+func manifestOrEmpty(manifest json.RawMessage) json.RawMessage {
+	if len(manifest) == 0 || bytes.Equal(bytes.TrimSpace(manifest), []byte("null")) {
 		return json.RawMessage(`{}`)
 	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		return json.RawMessage(`{}`)
-	}
-	return json.RawMessage(b)
+	return manifest
 }
 
 type CreateDeploymentVersionInput struct {
@@ -105,7 +104,7 @@ func (s *Server) handleCreateDeploymentVersion(ctx context.Context, input *Creat
 		}
 		canaryDuration = &d
 	}
-	manifest := marshalRaw(req.Manifest)
+	manifest := manifestOrEmpty(req.Manifest)
 	deployment := &domain.DeploymentVersion{
 		ProjectID: req.ProjectID, Environment: req.Environment, Runtime: req.Runtime,
 		ArtifactURI: req.ArtifactURI, Manifest: manifest, Checksum: req.Checksum,

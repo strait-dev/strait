@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"strait/internal/httputil"
@@ -26,7 +27,9 @@ func sanitizedJobUpdateAuditChanges(req UpdateJobRequest) map[string]any {
 		return map[string]any{"marshal_error": true, "signing_credential_changed": secretChanged}
 	}
 	var changes map[string]any
-	if err := json.Unmarshal(raw, &changes); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber() // A schema may hold numbers a float64 rounds.
+	if err := decoder.Decode(&changes); err != nil {
 		return map[string]any{"marshal_error": true, "signing_credential_changed": secretChanged}
 	}
 	if changes == nil {

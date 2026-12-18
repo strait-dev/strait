@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"strait/internal/domain"
@@ -108,11 +110,61 @@ func pipelineDefinitionJSONEqual(a, b json.RawMessage) bool {
 	if len(bytes.TrimSpace(a)) == 0 || bytes.Equal(bytes.TrimSpace(a), []byte("null")) {
 		return len(bytes.TrimSpace(b)) == 0 || bytes.Equal(bytes.TrimSpace(b), []byte("null"))
 	}
-	var left, right any
-	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
-		return false
+	left, errLeft := comparableJSON(a)
+	right, errRight := comparableJSON(b)
+	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
+}
+
+// comparableJSON encodes a document so that equal values have equal bytes. A number is compared by every
+// digit, however it is spelled: a float64 would take two large ids for one.
+func comparableJSON(raw json.RawMessage) ([]byte, error) {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
 	}
-	leftOut, errLeft := json.Marshal(left)
-	rightOut, errRight := json.Marshal(right)
-	return errLeft == nil && errRight == nil && bytes.Equal(leftOut, rightOut)
+	return json.Marshal(withPlainNumbers(value))
+}
+
+func withPlainNumbers(value any) any {
+	switch v := value.(type) {
+	case json.Number:
+		return plainNumber(v)
+	case []any:
+		for i := range v {
+			v[i] = withPlainNumbers(v[i])
+		}
+	case map[string]any:
+		for key := range v {
+			v[key] = withPlainNumbers(v[key])
+		}
+	}
+	return value
+}
+
+// plainNumber spells a number as its digits without outer zeros and a power of ten, so 100, 1e2 and
+// 100.0 are one spelling.
+func plainNumber(n json.Number) json.Number {
+	unsigned, negative := strings.CutPrefix(n.String(), "-")
+	mantissa, power, hasPower := strings.Cut(strings.ToLower(unsigned), "e")
+	exponent := 0
+	if hasPower {
+		var err error
+		if exponent, err = strconv.Atoi(power); err != nil {
+			return n
+		}
+	}
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	exponent -= len(fraction)
+	trimmed := strings.TrimRight(digits, "0")
+	exponent += len(digits) - len(trimmed)
+	if trimmed == "" {
+		return "0"
+	}
+	if negative {
+		trimmed = "-" + trimmed
+	}
+	return json.Number(trimmed + "e" + strconv.Itoa(exponent))
 }

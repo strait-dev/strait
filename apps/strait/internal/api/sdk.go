@@ -494,11 +494,11 @@ func (s *Server) handleSDKGetPayload(ctx context.Context, input *SDKRunIDInput) 
 	if len(run.Payload) == 0 {
 		return &SDKGetPayloadOutput{Body: nil}, nil
 	}
-	var payload any
-	if err := json.Unmarshal(run.Payload, &payload); err != nil {
-		return nil, internalError("failed to parse payload", err)
+	// The stored JSON goes out as it is: a decoded number would lose the digits a float64 cannot hold.
+	if !json.Valid(run.Payload) {
+		return nil, internalError("failed to parse payload", fmt.Errorf("the payload of run %s is not JSON", run.ID))
 	}
-	return &SDKGetPayloadOutput{Body: payload}, nil
+	return &SDKGetPayloadOutput{Body: run.Payload}, nil
 }
 
 type SDKLogRequest struct {
