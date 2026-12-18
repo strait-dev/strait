@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -493,14 +494,51 @@ func TestAnalyticsStore_SuccessfulRowScans_INS027(t *testing.T) {
 	assert.InDelta(t, 75.0, costByTrigger[1].Pct, 0.001)
 }
 
-func TestCreateSchema_SucceedsWithScriptedClient(t *testing.T) {
+// An ALTER TABLE takes the locks of its table also when it changes nothing, so it is sent only when it is needed.
+func TestCreateSchema_AltersOnlyWhatIsMissing(t *testing.T) {
 	t.Parallel()
+	looks := len(schemaAlterations) + len(tokenWindows) + 1 // and the average of run_stats_daily
+	const always = 1 + 11 + 2*2                             // the rename of a table, the tables, and each view with its query
 
-	state := &scriptedSQLState{acceptsExecs: true}
-	client := newScriptedClient(t, state)
+	for name, tt := range map[string]struct {
+		there int64
+		execs int
+	}{
+		"EVT-229 every change of an older schema is made": {there: 0, execs: always + looks},
+		"EVT-229 a current schema has no table to alter":  {there: 1, execs: always},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			state := &scriptedSQLState{acceptsExecs: true}
+			for range looks {
+				state.queries = append(state.queries, q(tt.there))
+			}
+			require.NoError(t, CreateSchema(t.Context(), newScriptedClient(t, state)))
+			assert.Equal(t, tt.execs, state.execCount)
+			assert.Equal(t, looks, state.queryIndex)
+		})
+	}
+}
 
-	require.NoError(t, CreateSchema(context.Background(), client))
-	assert.Positive(t, state.execCount)
+// A statement that met one of another process is sent again; any other error ends the schema step at once.
+func TestChangeSchema_RetriesOnlyABusyTable(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		err   error
+		execs int
+	}{
+		"EVT-229 a lock held by another statement":   {&clickhouse.Exception{Code: codeTimeoutExceeded}, schemaRetry.Attempts},
+		"EVT-229 a rename that another one began":    {&clickhouse.Exception{Code: codeBadArguments, Message: "affected by mutation"}, schemaRetry.Attempts},
+		"EVT-229 a statement the server cannot take": {&clickhouse.Exception{Code: codeBadArguments, Message: "bad"}, 1},
+		"EVT-229 a server that is gone":              {errors.New("connection refused"), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			state := &scriptedSQLState{acceptsExecs: true, execErr: tt.err}
+			require.ErrorIs(t, changeSchema(t.Context(), newScriptedClient(t, state), "ALTER TABLE t"), tt.err)
+			assert.Equal(t, tt.execs, state.execCount)
+		})
+	}
 }
 
 func TestExporter_DefaultMaxBufferRecordsAndNilSnapshot(t *testing.T) {

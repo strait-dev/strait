@@ -78,7 +78,7 @@ it already reads, so it costs no extra round trip.
 Only the configuration tables have a foreign key to `environments`, on `(project_id,
 environment_id)` so that a row cannot name an environment of another project. Deleting an
 environment deletes its connections, secrets, log drains, notification channels, webhook
-subscriptions and deployment versions. It is refused while a job or a pipeline is in it. Run,
+subscriptions, support grants and deployment versions. It is refused while a job or a pipeline is in it. Run,
 queue, ledger and history tables have no foreign key: a cascade would delete spend history, and a
 refusing key would keep an environment from ever being deleted. Their rows keep the id of a deleted
 environment, which no bound key can name any more.
@@ -224,8 +224,8 @@ beside it for bound keys. `schema_indexes_integration_test.go` lists the excepti
 
 ## Row level security
 
-The tables named in `000010_rls` have `ENABLE` and `FORCE ROW LEVEL SECURITY` and one tenant
-policy each. A policy shows a row when the row's project is `rls_project_id()`, which reads
+A tenant table has `ENABLE` and `FORCE ROW LEVEL SECURITY` and one tenant policy, from `000010_rls` or
+from the migration that adds the table. A policy shows a row when the row's project is `rls_project_id()`, which reads
 `app.current_project_id`, or when `rls_platform()` is true: `app.platform_scope` is `on` and no
 project is set. No role carries a default for either setting.
 
@@ -253,6 +253,28 @@ holds this, and `TestRLSEveryPolicyBlocksCrossProjectWrites` tries an insert, an
 of another project's row on every table that has a policy.
 
 Policies are the second layer. Store queries for a tenant also filter by `project_id`.
+
+`TestRLSAnotherProjectReachesNoRow` (DB-023) takes every table with a `project_id` and a policy from the catalog. With the
+application role, another project reads, changes and deletes no row of the owner and adds none for a third project, and the owner cannot give a row away.
+
+### Tables of events and deliveries
+
+Every table below has the tenant policy, unless the last column says otherwise.
+
+| Table | Who writes it | Note |
+|---|---|---|
+| `webhook_subscriptions`, `notification_channels`, `log_drains` | A request, in its project | What a customer sets |
+| `webhook_deliveries`, `notification_deliveries` | The relay, or the transaction that makes the change | A worker claims them in the platform scope. A delivery with no parent row has the nil project, which no project session sees |
+| `log_drain_feed`, `log_drain_cursors` | The relay and the log drain worker | The cursor holds the position of a drain and how its sends go |
+| `event_sink_owed` | The relay, in the platform scope | Ids of an event and the sink that missed it |
+| `webhook_url_reviews`, `webhook_url_approvals` | A request of a project admin | The trigger that holds a delivery back reads them with the rights of the writer. Who may write the delivery may read the review of its project |
+| `support_grants` | A signed-in admin of the project | A support key is looked up by its hash in the platform scope, and the read of the bundle then has the project of the grant |
+| `endpoint_health_scores` | The executor | `project_id` and `environment_id` are computed from the key, so no writer can name another project. A key of another form is refused |
+| `delivery_pause` | The internal secret routes | No `project_id` and no policy. At most one row, for the whole installation, with no data of a project |
+| `event_export_batch` | The relay that holds the fence | No `project_id` and no policy. At most one row, with the ids of events and runs of many projects and nothing else of them |
+
+The last two are open to every session of the application role. What keeps a request away from them is that no route of a
+project reads or writes them.
 
 ### How a statement gets its scope
 
@@ -567,25 +589,10 @@ short wait instead of an error.
 
 ## The event outbox
 
-`event_outbox` holds changes that other parts of Strait react to. A row is written in the
-transaction that made the change, so an event exists exactly when its change committed. The
-statements that create, move, or delete a run, a pipeline run too, write its event themselves; capture
-triggers on the pipeline step, approval, event trigger, project, environment, secret, connection, member, and cached tables
-write the others. The relay in
-[`internal/events`](../../internal/events/README.md) delivers committed rows and marks them.
-
-- The payload holds ids, states, and times, and for a project, environment, or secret change its
-  name. Inputs, outputs, errors, tags, and secret values stay in their own tables, and a sink reads what it needs when it delivers.
-- `version` is the shape of the payload, 1 by default. Writers do not name it, and receivers get it with the event's
-  public id and `seq`.
-- The table is partitioned by day on the time inside the UUIDv7 id. Published partitions are
-  dropped after a day; a partition with a failed event is kept for 14 days.
-- A sink that cannot take its rows does not hold back the others. The event is published, and
-  `event_sink_owed` notes in the same transaction what that sink missed. The event is kept until the
-  note is gone.
-- Its policy is in `000011_events_outbox`. Reads follow the rules above. An insert is also
-  allowed from a session that never set a project, because capture triggers fire for every
-  writer.
+A change that others react to is written to `event_outbox` in its own transaction, and a relay delivers it after the commit.
+[Events and sinks](events-and-sinks.md) describes the outbox, the sinks and what is kept. Reads of the outbox follow the
+rules above. An insert is also allowed from a session that never set a project, because capture triggers fire for every
+writer (`000011_events_outbox`).
 
 ## Retention and purge
 
@@ -630,11 +637,8 @@ arriving. One still buffered a day after that was never going to start (its job 
 project is over a limit, or its poller keeps failing); the sweep drops it and logs a warning.
 `specs/debounce` models the sweep against new triggers and the poller.
 
-The retention of runs and of inbound events waits when an event older than 6 hours is still to be
-exported to analytics, because the export reads parts of a run from its row. Age is counted from the
-moment the pass asked (`specs/retention`). An outbox event is never dropped before its export. A
-process that could not reach ClickHouse as it started has no exporter: with the export configured
-(`events.Config.ExportConfigured`) it leaves the events it publishes to be exported. The runs of a deleted project are kept until the
+The retention of runs and of inbound events waits while the
+[analytics export](events-and-sinks.md#retention) is more than 6 hours behind. The runs of a deleted project are kept until the
 purge, so a revived project has them all.
 
 A delete is announced from `project_tombstones`, so one made with SQL is heard of too. In one

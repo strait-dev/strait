@@ -28,6 +28,9 @@ type Actor struct {
 	Kind Kind
 	// ID is the user id, "apikey:<id>", or "oidc:<subject>".
 	ID string
+	// InternalSecret is set for a caller with the internal secret. Its ID is the
+	// user the caller named, who did not sign in.
+	InternalSecret bool
 	// ProjectID is the one project the actor acts in. It is empty for a
 	// management request that names none.
 	ProjectID string

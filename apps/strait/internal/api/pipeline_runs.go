@@ -404,9 +404,9 @@ func (s *Server) handleSkipPipelineStep(ctx context.Context, input *SkipPipeline
 		return nil, stepActionError("failed to skip pipeline step", err)
 	}
 
-	stepRun, err := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, scope, input.PipelineRunID, input.StepRef)
+	stepRun, err := s.stepRunAnswer(ctx, scope, run.ProjectID, input.PipelineRunID, input.StepRef)
 	if err != nil {
-		return nil, internalError("failed to fetch pipeline step run", err)
+		return nil, err
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionPipelineStepSkipped, "pipeline_step", stepRun.ID, map[string]any{
@@ -416,6 +416,19 @@ func (s *Server) handleSkipPipelineStep(ctx context.Context, input *SkipPipeline
 	})
 
 	return &SkipPipelineStepOutput{Body: map[string]any{fieldStepRun: stepRun}}, nil
+}
+
+// stepRunAnswer is the step run as the answer to a change of it, without the values of a hidden run.
+func (s *Server) stepRunAnswer(ctx context.Context, scope store.ProjectScope, projectID, pipelineRunID, stepRef string) (*domain.PipelineStepRun, error) {
+	stepRun, err := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, scope, pipelineRunID, stepRef)
+	if err != nil {
+		return nil, internalError("failed to fetch pipeline step run", err)
+	}
+	shown := []domain.PipelineStepRun{*stepRun}
+	if err := s.hideStepValues(ctx, projectID, shown); err != nil {
+		return nil, err
+	}
+	return &shown[0], nil
 }
 
 type ForceCompletePipelineStepInput struct {
@@ -443,9 +456,9 @@ func (s *Server) handleForceCompletePipelineStep(ctx context.Context, input *For
 		return nil, stepActionError("failed to force-complete pipeline step", err)
 	}
 
-	stepRun, err := s.pipelineRunStore().GetStepRunByPipelineRunAndRefScoped(ctx, scope, input.PipelineRunID, input.StepRef)
+	stepRun, err := s.stepRunAnswer(ctx, scope, run.ProjectID, input.PipelineRunID, input.StepRef)
 	if err != nil {
-		return nil, internalError("failed to fetch pipeline step run", err)
+		return nil, err
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionPipelineStepForceCompleted, "pipeline_step", stepRun.ID, map[string]any{

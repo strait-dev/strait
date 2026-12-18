@@ -47,7 +47,7 @@ type RunAnalyticsRecord struct {
 	ProjectID           string
 	EnvironmentID       string // empty for the whole project
 	Status              string
-	ExecutionMode       string
+	DispatchMode        string
 	Attempt             int
 	DurationMs          uint64
 	QueueWaitMs         uint64
@@ -142,8 +142,8 @@ type WebhookDeliveryEventRecord struct {
 	DeliveredAt    *time.Time
 }
 
-// BillingEventRecord maps to the billing_events ClickHouse table.
-type BillingEventRecord struct {
+// UsageEventRecord maps to the usage_events ClickHouse table.
+type UsageEventRecord struct {
 	Timestamp time.Time
 	OrgID     string
 	ProjectID string
@@ -481,7 +481,7 @@ type exportRecordBatch struct {
 	pipelineRuns      []PipelineRunAnalyticsRecord
 	pipelineSteps     []PipelineStepAnalyticsRecord
 	eventTriggers     []EventTriggerEventRecord
-	billing           []BillingEventRecord
+	usage             []UsageEventRecord
 }
 
 func (b *exportRecordBatch) add(logger *slog.Logger, rec any) {
@@ -502,8 +502,8 @@ func (b *exportRecordBatch) add(logger *slog.Logger, rec any) {
 		b.pipelineSteps = append(b.pipelineSteps, r)
 	case EventTriggerEventRecord:
 		b.eventTriggers = append(b.eventTriggers, r)
-	case BillingEventRecord:
-		b.billing = append(b.billing, r)
+	case UsageEventRecord:
+		b.usage = append(b.usage, r)
 	default:
 		logger.Warn("clickhouse exporter: unknown record type", "type", fmt.Sprintf("%T", rec))
 	}
@@ -519,7 +519,7 @@ func (b *exportRecordBatch) insert(ctx context.Context, e *Exporter, insertedAt 
 	errs = appendBatchInsertError(ctx, errs, tablePipelineRuns, b.pipelineRuns, at(insertedAt, e.insertPipelineRunAnalytics))
 	errs = appendBatchInsertError(ctx, errs, tablePipelineSteps, b.pipelineSteps, at(insertedAt, e.insertPipelineStepAnalytics))
 	errs = appendBatchInsertError(ctx, errs, tableEventTriggers, b.eventTriggers, at(insertedAt, e.insertEventTriggerEvents))
-	errs = appendBatchInsertError(ctx, errs, "billing_events", b.billing, e.insertBillingEvents)
+	errs = appendBatchInsertError(ctx, errs, tableUsageEvents, b.usage, e.insertUsageEvents)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("batch insert errors: %w", errors.Join(errs...))
@@ -558,7 +558,7 @@ func (b *exportRecordBatch) logFlush(logger *slog.Logger) {
 		"pipeline_runs", len(b.pipelineRuns),
 		"pipeline_steps", len(b.pipelineSteps),
 		"event_triggers", len(b.eventTriggers),
-		"billing_events", len(b.billing),
+		"usage_events", len(b.usage),
 	)
 }
 
@@ -609,7 +609,7 @@ func (e *Exporter) insertRunEvents(ctx context.Context, insertedAt time.Time, re
 func (e *Exporter) insertRunAnalytics(ctx context.Context, insertedAt time.Time, records []RunAnalyticsRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 	query := "INSERT INTO run_analytics " +
-		"(run_id, job_id, project_id, environment_id, status, execution_mode, attempt, duration_ms, queue_wait_ms, " +
+		"(run_id, job_id, project_id, environment_id, status, dispatch_mode, attempt, duration_ms, queue_wait_ms, " +
 		"cost_microusd, compute_cost_microusd, triggered_by, tags, job_version_id, created_at, started_at, finished_at, inserted_at) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*18)
@@ -617,7 +617,7 @@ func (e *Exporter) insertRunAnalytics(ctx context.Context, insertedAt time.Time,
 	for i := range records {
 		r := &records[i]
 		placeholders[i] = row
-		args = append(args, r.RunID, r.JobID, r.ProjectID, r.EnvironmentID, r.Status, r.ExecutionMode,
+		args = append(args, r.RunID, r.JobID, r.ProjectID, r.EnvironmentID, r.Status, r.DispatchMode,
 			r.Attempt, r.DurationMs, r.QueueWaitMs, r.CostMicrousd, r.ComputeCostMicrousd, r.TriggeredBy,
 			r.Tags, r.JobVersionID, r.CreatedAt, r.StartedAt, r.FinishedAt, insertedAt)
 	}
@@ -766,9 +766,9 @@ func (e *Exporter) insertWebhookDeliveryEvents(ctx context.Context, records []We
 	return e.client.Exec(ctx, query+strings.Join(placeholders, ", "), args...)
 }
 
-func (e *Exporter) insertBillingEvents(ctx context.Context, records []BillingEventRecord) error {
+func (e *Exporter) insertUsageEvents(ctx context.Context, records []UsageEventRecord) error {
 	const row = "(?, ?, ?, ?, ?, ?, ?)"
-	query := "INSERT INTO billing_events (timestamp, org_id, project_id, event_type, feature, plan_tier, details) VALUES "
+	query := "INSERT INTO usage_events (timestamp, org_id, project_id, event_type, feature, plan_tier, details) VALUES "
 	placeholders := make([]string, len(records))
 	args := make([]any, 0, len(records)*7)
 

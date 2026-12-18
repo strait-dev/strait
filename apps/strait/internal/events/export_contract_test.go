@@ -267,12 +267,12 @@ func TestRelayExportBatch(t *testing.T) {
 		stepStarted, stepFinished := pipelineEventTime.Add(time.Second), pipelineEventTime.Add(1500*time.Millisecond)
 		testutil.AssertEqual(t, analytics.records, []any{
 			clickhouse.RunAnalyticsRecord{
-				RunID: run, JobID: "job", ProjectID: project, Status: "completed", ExecutionMode: "http", Attempt: 2,
+				RunID: run, JobID: "job", ProjectID: project, Status: "completed", DispatchMode: "http", Attempt: 2,
 				TriggeredBy: "api", Tags: `{"a":"b"}`, JobVersionID: "v1", CreatedAt: created, StartedAt: &started,
 				FinishedAt: &finished, DurationMs: 2000, QueueWaitMs: 1000, ComputeCostMicrousd: 3, CostMicrousd: 4,
 			},
 			clickhouse.RunAnalyticsRecord{
-				RunID: gone, JobID: "job", ProjectID: project, Status: "completed", ExecutionMode: "http", Attempt: 2,
+				RunID: gone, JobID: "job", ProjectID: project, Status: "completed", DispatchMode: "http", Attempt: 2,
 				CreatedAt: pipelineEventTime, StartedAt: &started, FinishedAt: &finished, DurationMs: 2000,
 			},
 			clickhouse.PipelineStepAnalyticsRecord{

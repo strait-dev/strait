@@ -80,6 +80,8 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_dispatch_errors_total` | counter | Total dispatch errors |
 | `strait_dispatch_payload_bytes` | histogram | Dispatch payload size by execution mode |
 | `strait_dispatch_response_status_total` | counter | HTTP dispatch responses by status class |
+| `strait_dispatch_trace_dispatch_duration_seconds` | histogram | Connect, wait and transfer time of the HTTP call of a run |
+| `strait_dispatch_trace_queue_wait_duration_seconds` | histogram | Time in the queue of a run called over HTTP |
 | `strait_dlq_depth` | gauge | Dead letters held by jobs at or past their DLQ alert threshold |
 | `strait_event_triggers_created_total` | counter | Total event triggers created |
 | `strait_event_triggers_received_total` | counter | Total events received (triggers completed) |
@@ -94,8 +96,6 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_events_outbox_sink_errors_total` | counter | Failed deliveries to a sink, by sink |
 | `strait_events_outbox_sink_oldest_owed_seconds` | gauge | How long a sink has been owed its oldest event, by sink, 0 when it is owed none |
 | `strait_events_outbox_timeline_rows_total` | counter | Run timeline rows the analytics export copied |
-| `strait_execution_trace_dispatch_duration_seconds` | histogram | HTTP dispatch roundtrip duration from execution trace |
-| `strait_execution_trace_queue_wait_duration_seconds` | histogram | Queue wait duration from execution trace |
 | `strait_grpc_run_dispatch_e2e_seconds` | histogram | End-to-end gRPC worker dispatch latency from assignment to result |
 | `strait_grpc_worker_api_key_rechecks_total` | counter | API key re-reads of open streams, after a control channel gap or for a token refresh, by outcome |
 | `strait_grpc_worker_audit_group_batch_items` | histogram | Worker lifecycle audit events in one group commit |
@@ -254,7 +254,7 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_worker_completion_batch_splits_total` | counter | Completion batches written one run at a time after the batch statement failed |
 | `strait_worker_completion_flush_seconds` | histogram | Time to write one batch of run completions |
 | `strait_worker_dequeue_duration_seconds` | histogram | Duration of dequeue operations |
-| `strait_worker_dispatch_duration_seconds` | histogram | Worker dispatch duration by execution mode and outcome |
+| `strait_worker_dispatch_duration_seconds` | histogram | Time to dispatch one attempt of a job run and settle it, over HTTP or on a worker, by mode and outcome |
 | `strait_worker_drain_wake_coalesced_total` | counter | Number of internal executor drain wakes coalesced because one was already pending |
 | `strait_worker_drain_wake_delivered_total` | counter | Number of internal executor drain wakes delivered to the run loop |
 | `strait_worker_drain_wake_requested_total` | counter | Number of internal executor drain wakes requested after a full dequeue batch |

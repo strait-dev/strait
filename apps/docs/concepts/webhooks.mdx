@@ -9,28 +9,33 @@ description: "Real-time notifications when jobs complete, runs fail, or events t
 - [Troubleshoot webhooks](/guides/troubleshooting-webhooks)
 - [Use the Webhooks API](/api-reference/webhooks)
 
-Webhooks notify your services when something happens in Strait: a job completes, a run fails, or an event triggers. Strait signs every webhook so you can verify it came from us.
+Webhooks notify your services when something happens in Strait: a job completes, a run fails, or an event triggers. Strait signs the deliveries of [webhook subscriptions](/concepts/webhook-subscriptions), so you can verify that they came from Strait.
 
 ## Two Types of Webhooks
 
 Strait has two webhook models with different delivery guarantees:
 
-**Job webhooks** are configured on the job itself (`webhook_url`). When a run reaches a terminal state (`completed`, `failed`, `dead_letter`), Strait sends a signed POST to that URL. The delivery is recorded in the transaction that ends the run, so a process that stops cannot lose it.
+**Job webhooks** are configured on the job itself (`webhook_url`). When a run completes, fails or times out, Strait sends a POST to that URL. A run that is canceled or expires sends none. The delivery is recorded in the transaction that ends the run, so a process that stops cannot lose it.
 
 **Event trigger webhooks** announce a wait for an event. Set `event_notify_url` on a wait-for-event step, or `notify_url` when a running job waits for an event. These use durable delivery: the announcement is recorded in the transaction that creates the wait, so a process that stops cannot lose it, and Strait persists the delivery to the database before dispatch. The body names the `event_key`, the `trigger_id`, the `expires_at` time and the `callback_url` to send the event to. It also has the `event_id`, `seq` and `version` that [every event delivery carries](/concepts/webhook-subscriptions#event-ids).
 
+Neither type is signed. When the receiver has to prove that a request came from Strait, use a [webhook subscription](/concepts/webhook-subscriptions).
+
 ## Setting Up a Job Webhook
 
-Set `webhook_url` and optionally `webhook_secret` on the job:
+Set `webhook_url` on the job:
 
 ```json
 {
   "name": "process-order",
   "slug": "process-order",
-  "webhook_url": "https://api.example.com/webhooks/strait",
-  "webhook_secret": "whsec_your_secret_here"
+  "webhook_url": "https://api.example.com/webhooks/strait"
 }
 ```
+
+<Note>
+`webhook_secret` on a job does not sign this webhook. It is another name for `endpoint_signing_secret`, which signs the calls to the job's own endpoint.
+</Note>
 
 When a run finishes, Strait sends a POST with this payload:
 
@@ -39,15 +44,16 @@ When a run finishes, Strait sends a POST with this payload:
 | `run_id` | `string` | Which run triggered this webhook. |
 | `job_id` | `string` | The job this run belongs to. |
 | `project_id` | `string` | The project that owns the job. |
-| `status` | `string` | Terminal status: `completed`, `failed`, `dead_letter`. |
+| `status` | `string` | How the run ended: `completed`, `failed`, `timed_out` or `dead_letter`. |
 | `attempt` | `int` | How many attempts the run made. |
-| `result` | `json` | Output data from a successful run (null on failure). |
-| `error` | `string` | Error message from a failed run (null on success). |
+| `result` | `json` | Output data from a successful run. Left out when there is none. |
+| `result_ref` | `object` | In place of `result` when the result is a [large value](/concepts/large-values). |
+| `error` | `string` | Error message from a failed run. Left out when there is none. |
 | `timestamp` | `time` | When Strait generated the webhook. |
 
 ## Verifying Signatures
 
-If you set a `webhook_secret`, Strait signs the payload with HMAC-SHA256. The signature covers a timestamp and the raw JSON body, so you can reject replays older than 5 minutes.
+Strait signs each delivery of a subscription with HMAC-SHA256 and the `signing_secret` of the subscription. The signature covers a timestamp and the raw JSON body, so you can reject replays older than 5 minutes. It covers no other header: `X-Run-Id` is not signed.
 
 Headers included on signed deliveries:
 
@@ -57,7 +63,7 @@ Headers included on signed deliveries:
 **Signed payload format:**
 ```text
 signed_payload = "{unix_timestamp}.{raw_json_body}"
-signature      = HMAC-SHA256(webhook_secret, signed_payload)
+signature      = HMAC-SHA256(signing_secret, signed_payload)
 ```
 
 ### Verification Example (Go)
@@ -96,11 +102,11 @@ Strait can send one delivery more than once, for example when a server stops aft
 
 ## Failed Deliveries
 
-Failed event trigger deliveries are stored in the database. You can inspect and replay them until they are deleted, 30 days after they were made:
+A delivery that runs out of attempts, or that the endpoint refuses for good, has the status `dead`. You can inspect and retry it until it is deleted, 30 days after it was made:
 
 ```bash
-# List failed deliveries
-curl "https://your-strait-instance/v1/webhooks/deliveries?status=failed" \
+# List deliveries that were given up on
+curl "https://your-strait-instance/v1/webhooks/deliveries?status=dead" \
   -H "Authorization: Bearer strait_..."
 
 # Retry a specific delivery

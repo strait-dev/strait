@@ -654,7 +654,7 @@ func analyticsRecord(event store.OutboxEvent, run runPayload, detail store.Outbo
 		ProjectID:     event.ProjectID,
 		EnvironmentID: event.EnvironmentID,
 		Status:        run.State,
-		ExecutionMode: run.ExecutionMode,
+		DispatchMode:  run.ExecutionMode,
 		Attempt:       run.Attempt,
 		TriggeredBy:   detail.TriggeredBy,
 		Tags:          string(detail.Tags),

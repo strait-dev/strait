@@ -89,14 +89,14 @@ type secSweepStore struct {
 	panicWith any
 }
 
-func secSweepOnlySecretWrites(args []reflect.Value) bool {
+func secSweepOnlySecretRequests(args []reflect.Value) bool {
 	for _, a := range args {
 		events, ok := reflect.TypeAssert[[]*domain.AuditEvent](a)
 		if !ok {
 			continue
 		}
 		return len(events) > 0 && !slices.ContainsFunc(events, func(ev *domain.AuditEvent) bool {
-			return ev.Action != domain.AuditActionInternalSecretWrite
+			return ev.Action != domain.AuditActionInternalSecretWrite && ev.Action != domain.AuditActionInternalSecretRead
 		})
 	}
 	return false
@@ -156,7 +156,7 @@ func (s *secSweepStore) answer(name string, ft reflect.Type, args []reflect.Valu
 	s.mu.Lock()
 	s.calls = append(s.calls, secSweepCall{
 		Method: name, Args: strArgs, Ints: intArgs, Dump: dump.String(),
-		SecretWriteRecord: secSweepOnlySecretWrites(args),
+		SecretWriteRecord: secSweepOnlySecretRequests(args),
 	})
 	callIdx := len(s.calls) - 1
 	s.mu.Unlock()

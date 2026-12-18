@@ -8,6 +8,7 @@ effects, at least once, in order per aggregate. `cmd/strait` runs the relay in `
 modes. The events of a run, of every kind, are written by the statements in `internal/store` and
 `internal/queue` that change it, pipeline step and cache events by database capture triggers, and Go code that has an event of its
 own calls `Publish` in the transaction that makes the change.
+The path from a change to each sink is in [events and sinks](../../docs/architecture/events-and-sinks.md).
 
 ## Interface
 

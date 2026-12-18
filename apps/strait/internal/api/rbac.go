@@ -288,7 +288,7 @@ func (s *Server) buildAuditEventForProject(ctx context.Context, projectID, actio
 	if !ok {
 		return nil, nil //nolint:nilnil // A nil event is one that is not recorded.
 	}
-	detailsJSON, err := s.marshalAndCapDetails(ctx, action, details)
+	detailsJSON, err := s.marshalAndCapDetails(ctx, action, markInternalSecret(ctx, details))
 	if err != nil {
 		slog.Warn("failed to marshal audit event details", "action", action, fieldError, err)
 		return nil, errAuditDetailsMarshal

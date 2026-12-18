@@ -333,8 +333,8 @@ func (s *Server) logDrainPatch(ctx context.Context, scope store.ProjectScope, dr
 		patch[fieldName] = *req.Name
 	}
 	if req.EndpointURL != nil {
-		if err := s.validateLogDrainURL(ctx, *req.EndpointURL); err != nil {
-			return nil, huma.Error400BadRequest(err.Error())
+		if err := s.checkNewLogDrainAddress(ctx, scope, drainID, req); err != nil {
+			return nil, err
 		}
 		patch["endpoint_url"] = *req.EndpointURL
 	}
@@ -357,6 +357,30 @@ func (s *Server) logDrainPatch(ctx context.Context, scope store.ProjectScope, dr
 		return nil, huma.Error400BadRequest("no fields to update")
 	}
 	return patch, nil
+}
+
+// checkNewLogDrainAddress refuses an address a drain may not send to, and one that would send the stored
+// credential of the drain elsewhere, unless the caller may write secrets. An update that brings its own auth config
+// replaces the stored one, so it sends nothing the caller does not have. The auth type does not count:
+// the config stays stored under "none" and a later update could turn it back on.
+func (s *Server) checkNewLogDrainAddress(ctx context.Context, scope store.ProjectScope, drainID string, req *UpdateLogDrainRequest) error {
+	if err := s.validateLogDrainURL(ctx, *req.EndpointURL); err != nil {
+		return huma.Error400BadRequest(err.Error())
+	}
+	if req.AuthConfig != nil || s.hasProjectPermission(ctx, domain.ScopeSecretsWrite) {
+		return nil
+	}
+	drain, err := s.logDrainStore().GetLogDrainScoped(ctx, scope, drainID)
+	if err != nil {
+		if errors.Is(err, store.ErrLogDrainNotFound) {
+			return huma.Error404NotFound("log drain not found")
+		}
+		return internalError("failed to get log drain", err)
+	}
+	if len(drain.AuthConfig) > 0 && drain.EndpointURL != *req.EndpointURL {
+		return huma.Error403Forbidden("changing the address of a log drain with a stored credential requires secrets:write, or a new auth_config in the same request")
+	}
+	return nil
 }
 
 // patchLogDrainShape checks the type and the auth the drain will have, which are the stored ones where the

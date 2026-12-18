@@ -21,7 +21,7 @@ func TestCreateSchema_FailsOnFirstTable(t *testing.T) {
 	err := CreateSchema(context.Background(), client)
 	require.Error(t, err)
 	assert.Contains(t, err.
-		Error(), "create table")
+		Error(), "rename billing_events")
 }
 
 func TestCreateSchema_CanceledContext(t *testing.T) {
@@ -125,9 +125,7 @@ func TestSchemaAlterations_AreIdempotent_EVT229(t *testing.T) {
 	for _, alt := range schemaAlterations {
 		assert.NotEmpty(t, alt.
 			table)
-		assert.Contains(t, alt.
-			ddl, "ADD COLUMN IF NOT EXISTS",
-		)
+		assert.Regexp(t, "ADD COLUMN IF NOT EXISTS|RENAME COLUMN IF EXISTS", alt.ddl)
 	}
 }
 

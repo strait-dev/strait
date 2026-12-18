@@ -28,7 +28,8 @@ func initMetrics() {
 		meter := otel.Meter("strait/redisadapter")
 		breakerState, _ = meter.Int64Gauge("strait_redis_breaker_state",
 			metric.WithDescription("Redis breaker state: 0 closed, 1 half open, 2 open"))
-		breakerTransition, _ = meter.Int64Counter("strait_redis_breaker_transitions_total")
+		breakerTransition, _ = meter.Int64Counter("strait_redis_breaker_transitions_total",
+			metric.WithDescription("State changes of the Redis circuit breaker"))
 		unavailable, _ = meter.Int64Counter("strait_redis_unavailable_total",
 			metric.WithDescription("Redis calls that got no answer, so the use's failure policy applied"))
 	})

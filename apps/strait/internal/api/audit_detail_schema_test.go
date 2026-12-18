@@ -210,6 +210,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionJobCanaryUpdated:                {"job_id": "job-1", "traffic_pct": 50},
 	domain.AuditActionJobCanaryRolledBack:             {"job_id": "job-1"},
 	domain.AuditActionInternalSecretWrite:             {"method": "POST", "route": "/v1/projects/", "path": "/v1/projects", "status": 201},
+	domain.AuditActionInternalSecretRead:              {"method": "GET", "route": "/v1/runs/{runID}", "path": "/v1/runs/run-1", "status": 200},
 	domain.AuditActionDeploymentVersionCreated:        {"environment": "prod"},
 	domain.AuditActionDeploymentVersionFinalized:      {"environment": "prod"},
 	domain.AuditActionDeploymentVersionPromoted:       {"environment": "prod"},

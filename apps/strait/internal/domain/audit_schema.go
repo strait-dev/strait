@@ -792,6 +792,10 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Required:    []string{"method", "route", "path", "status"},
 		Description: "A write the management secret authenticated that the handler did not audit itself, or one that ended in a server error. A request refused with a 4xx changed nothing and is not recorded.",
 	},
+	AuditActionInternalSecretRead: {
+		Required:    []string{"method", "route", "path", "status"},
+		Description: "A read of run data with the internal secret: runs of every kind, dead letters, exports and event waits. A refused read showed nothing and is not recorded.",
+	},
 }
 
 // ForbiddenKeysFor returns the union of the action-specific forbidden keys

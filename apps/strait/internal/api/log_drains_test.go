@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -486,6 +487,53 @@ func TestUpdateLogDrainShape(t *testing.T) {
 			srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v1/log-drains/drain-1", tc.body, "proj-1"))
 			require.Equal(t, tc.status, w.Code, w.Body.String())
 			assert.Equal(t, tc.patch, patched)
+		})
+	}
+}
+
+// Regression contract: the stored credential of a drain is sent to another address only by a caller who may
+// write secrets, or not at all because the update brings its own.
+func TestMovingLogDrainKeepsItsCredential_EVT192(t *testing.T) {
+	t.Parallel()
+	const moved = `"endpoint_url":"https://other.example.com"`
+	for _, tc := range []struct {
+		name, body, scopes string
+		stored             map[string]string
+		status             int
+	}{
+		{"the address alone", `{` + moved + `}`, "jobs:write", map[string]string{"token": "stored"}, http.StatusForbidden},
+		{"the auth turned off, which keeps the config", `{` + moved + `,"auth_type":"none"}`, "jobs:write", map[string]string{"token": "stored"}, http.StatusForbidden},
+		{"with a new config", `{` + moved + `,"auth_config":{"token":"mine"}}`, "jobs:write", map[string]string{"token": "stored"}, http.StatusOK},
+		{"with secrets:write", `{` + moved + `}`, "secrets:write", map[string]string{"token": "stored"}, http.StatusOK},
+		{"the same address", `{"endpoint_url":"https://example.com"}`, "jobs:write", map[string]string{"token": "stored"}, http.StatusOK},
+		{"a drain with no credential", `{` + moved + `}`, "jobs:write", nil, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			patched := false
+			ms := &APIStoreMock{
+				GetAPIKeyByHashFunc: func(context.Context, string) (*domain.APIKey, error) {
+					return &domain.APIKey{ID: "key-1", ProjectID: "proj-1", Scopes: []string{"jobs:read", "jobs:write", tc.scopes}}, nil
+				},
+				TouchAPIKeyLastUsedFunc: func(context.Context, string) error { return nil },
+				GetLogDrainFunc: func(_ context.Context, drainID, projectID string) (*domain.LogDrain, error) {
+					return &domain.LogDrain{
+						ID: drainID, ProjectID: projectID, DrainType: "http", AuthType: "bearer",
+						AuthConfig: tc.stored, EndpointURL: "https://example.com",
+					}, nil
+				},
+				UpdateLogDrainFunc: func(context.Context, string, string, map[string]any) error {
+					patched = true
+					return nil
+				},
+			}
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/v1/log-drains/drain-1", strings.NewReader(tc.body))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Authorization", "Bearer strait_test_key")
+			w := httptest.NewRecorder()
+			newTestServer(t, ms, &mockQueue{}, nil).ServeHTTP(w, r)
+			assert.Equal(t, tc.status, w.Code, w.Body.String())
+			assert.Equal(t, tc.status == http.StatusOK, patched)
 		})
 	}
 }

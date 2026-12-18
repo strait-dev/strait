@@ -108,14 +108,14 @@ func FuzzInsertBatchRecordTyping(f *testing.F) {
 		now := time.Now()
 		batch := []any{
 			RunAnalyticsRecord{
-				RunID:         runID,
-				JobID:         jobID,
-				ProjectID:     projectID,
-				Status:        status,
-				ExecutionMode: execMode,
-				Attempt:       attempt,
-				TriggeredBy:   triggeredBy,
-				CreatedAt:     now,
+				RunID:        runID,
+				JobID:        jobID,
+				ProjectID:    projectID,
+				Status:       status,
+				DispatchMode: execMode,
+				Attempt:      attempt,
+				TriggeredBy:  triggeredBy,
+				CreatedAt:    now,
 			},
 			JobMetadataRecord{
 				JobID:     jobID,

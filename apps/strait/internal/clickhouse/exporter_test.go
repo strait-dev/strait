@@ -256,7 +256,7 @@ func TestExporter_NilExporter_NoPanic(t *testing.T) {
 	assert.Equal(t, 0, exporter.PendingCount())
 }
 
-func TestExporter_EnqueuesBillingEvent(t *testing.T) {
+func TestExporter_EnqueuesUsageEvent(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -265,7 +265,7 @@ func TestExporter_EnqueuesBillingEvent(t *testing.T) {
 		FlushInterval: time.Minute,
 	}, slog.Default())
 
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-1",
 		EventType: "plan_changed",
@@ -275,7 +275,7 @@ func TestExporter_EnqueuesBillingEvent(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_BillingEventWithAllFields(t *testing.T) {
+func TestExporter_UsageEventWithAllFields(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -284,7 +284,7 @@ func TestExporter_BillingEventWithAllFields(t *testing.T) {
 		FlushInterval: time.Minute,
 	}, slog.Default())
 
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-1",
 		ProjectID: "proj-1",
@@ -297,7 +297,7 @@ func TestExporter_BillingEventWithAllFields(t *testing.T) {
 		PendingCount())
 }
 
-func TestExporter_BillingEventMixedWithOtherTypes(t *testing.T) {
+func TestExporter_UsageEventMixedWithOtherTypes(t *testing.T) {
 	t.Parallel()
 
 	exporter := NewExporter(&Client{}, ExporterConfig{
@@ -306,7 +306,7 @@ func TestExporter_BillingEventMixedWithOtherTypes(t *testing.T) {
 		FlushInterval: time.Minute,
 	}, slog.Default())
 
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-1",
 		EventType: "spending_limit_hit",
@@ -318,7 +318,7 @@ func TestExporter_BillingEventMixedWithOtherTypes(t *testing.T) {
 		ProjectID: "proj-1",
 		CreatedAt: time.Now(),
 	})
-	exporter.Enqueue(BillingEventRecord{
+	exporter.Enqueue(UsageEventRecord{
 		Timestamp: time.Now(),
 		OrgID:     "org-2",
 		EventType: "plan_changed",

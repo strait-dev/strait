@@ -258,6 +258,16 @@ const (
 	// that was skipped and the resource that was touched.
 	AuditActionInternalSecretBypass = "auth.internal_secret_bypass"
 	AuditActionInternalSecretWrite  = "auth.internal_secret_write"
+	// A read of run data with the internal secret.
+	AuditActionInternalSecretRead = "auth.internal_secret_read"
+)
+
+// AuditDetailAuthenticatedWith is the detail that says how the request of an entry was authenticated. It is
+// set to AuditInternalSecret on every entry of a request made with the internal secret: the actor of such an
+// entry is the one the caller named, not one that signed in.
+const (
+	AuditDetailAuthenticatedWith = "authenticated_with"
+	AuditInternalSecret          = "internal_secret"
 )
 
 // allAuditActions is the set of every action name the emit path will accept.
@@ -439,6 +449,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionWorkerDeleteTimeout:             {},
 	AuditActionInternalSecretBypass:            {},
 	AuditActionInternalSecretWrite:             {},
+	AuditActionInternalSecretRead:              {},
 }
 
 // IsKnownAuditAction reports whether action is a registered audit action.

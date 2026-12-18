@@ -192,6 +192,7 @@ var secretShapeSamples = map[string]string{
 	"slack_bot_token":         "xoxb-" + strings.Repeat("d", 20),
 	"jwt_like":                "eyJhbGciOiJIUzI1NiJ9aaaa." + strings.Repeat("e", 12) + "." + strings.Repeat("f", 12),
 	"aws_access_key":          "AKIA" + strings.Repeat("A", 16),
+	"ai_provider_key":         "sk-ant-" + strings.Repeat("j", 20),
 	"google_api_key":          "AIza" + strings.Repeat("g", 35),
 	"bearer_token":            "Bearer " + strings.Repeat("h", 20),
 	"private_key_block":       "-----BEGIN RSA PRIVATE KEY-----",

@@ -13,7 +13,7 @@ import (
 	"strait/internal/domain"
 )
 
-func TestDeliverySecretGraceEdge(t *testing.T) {
+func TestDeliverySecretGraceEdge_SEC052(t *testing.T) {
 	t.Parallel()
 
 	graceEnd := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)

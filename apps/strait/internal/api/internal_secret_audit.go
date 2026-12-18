@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,36 @@ func markRequestAudited(ctx context.Context) {
 	}
 }
 
+// markInternalSecret returns details with the mark of a request made with the internal secret, whose actor is
+// the one the caller named. The details of any other request come back as they are.
+func markInternalSecret(ctx context.Context, details map[string]any) map[string]any {
+	if !isInternalCaller(ctx) {
+		return details
+	}
+	marked := make(map[string]any, len(details)+1)
+	maps.Copy(marked, details)
+	marked[domain.AuditDetailAuthenticatedWith] = domain.AuditInternalSecret
+	return marked
+}
+
+// readsRunData reports whether the route answers with the values of runs: runs of every kind, their dead
+// letters and exports, and event waits, which hold what a run asked and was answered. Analytics are sums.
+func readsRunData(route string) bool {
+	if strings.HasPrefix(route, "/v1/analytics/") {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(route, "/v1/events"); ok {
+		return rest != "/stats" && rest != "/storage"
+	}
+	for segment := range strings.SplitSeq(route, "/") {
+		switch segment {
+		case "runs", "pipeline-runs", "workflow-runs", "dlq", "pipeline-dead-letters":
+			return true
+		}
+	}
+	return false
+}
+
 // managementRequestRecord is the deferred completion of one management
 // request. Keeping it as a stack value avoids a per-request defer closure.
 type managementRequestRecord struct {
@@ -42,8 +73,8 @@ func (m *managementRequestRecord) finish() {
 }
 
 // recordManagementRequests follows every request the management secret
-// authenticated, so that no write it makes goes unaudited and every read of the
-// API is logged.
+// authenticated, so that no write it makes and no run data it reads goes
+// unaudited, and every read of the API is logged.
 func (s *Server) recordManagementRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var audited *atomic.Bool
@@ -92,12 +123,20 @@ func (s *Server) recordManagementRequest(r *http.Request, status int, audited bo
 				fieldProjectID, projectIDFromContext(ctx), "actor_id", actorFromContext(ctx),
 				fieldRequestID, requestIDFromContext(ctx))
 		}
+		// A refused read showed nothing.
+		if status < http.StatusBadRequest && !audited && readsRunData(route) {
+			s.recordManagementRoute(ctx, r, domain.AuditActionInternalSecretRead, route, status)
+		}
 		return
 	}
 	serverError := status >= http.StatusInternalServerError
 	if !serverError && (status >= http.StatusBadRequest || audited) {
 		return
 	}
+	s.recordManagementRoute(ctx, r, domain.AuditActionInternalSecretWrite, route, status)
+}
+
+func (s *Server) recordManagementRoute(ctx context.Context, r *http.Request, action, route string, status int) {
 	// The caller names the project in a header or the path. Anything but an id
 	// would keep the event from being stored.
 	projectID := projectIDFromContext(ctx)
@@ -108,7 +147,7 @@ func (s *Server) recordManagementRequest(r *http.Request, status int, audited bo
 		projectID = ""
 	}
 	ctx = context.WithValue(ctx, ctxProjectIDKey, projectID)
-	s.emitAuditEventAsync(ctx, domain.AuditActionInternalSecretWrite, "route", route, map[string]any{
+	s.emitAuditEventAsync(ctx, action, "route", route, map[string]any{
 		fieldMethod: r.Method,
 		"route":     route,
 		fieldPath:   r.URL.Path,

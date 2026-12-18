@@ -314,7 +314,7 @@ func (s *Service) write(
 		if decided, err = storeAnswer(ctx, q, scope, actor, voter, answer); err != nil {
 			return err
 		}
-		done, err := answered(decided)
+		done, err := answered(actor, decided)
 		if err != nil {
 			return err
 		}
@@ -348,14 +348,22 @@ func storeAnswer(
 	return &Decided{Approval: *approval, Decision: *decision}, nil
 }
 
-func answered(d *Decided) (effects, error) {
+// authenticated adds to details that the actor's request came with the internal secret, if it did.
+func authenticated(actor access.Actor, details map[string]any) map[string]any {
+	if actor.InternalSecret {
+		details[domain.AuditDetailAuthenticatedWith] = domain.AuditInternalSecret
+	}
+	return details
+}
+
+func answered(actor access.Actor, d *Decided) (effects, error) {
 	action := ActionApproved
 	if d.Approval.State == StateRejected {
 		action = ActionRejected
 	}
-	written, err := entry(action, d.Decision.ActorID, d.Decision.ActorType, &d.Approval, map[string]any{
+	written, err := entry(action, d.Decision.ActorID, d.Decision.ActorType, &d.Approval, authenticated(actor, map[string]any{
 		"decision_id": d.Decision.ID, "channel": d.Decision.Channel, "route_id": d.Approval.RouteID,
-	})
+	}))
 	if err != nil {
 		return effects{}, err
 	}
@@ -370,7 +378,7 @@ func (s *Service) recordRefusal(ctx context.Context, actor access.Actor, a *Appr
 	if s.callerRecords {
 		return nil
 	}
-	refused, err := entry(ActionRefused, actor.ID, string(actor.Kind), a, map[string]any{"verdict": string(answer.Verdict)})
+	refused, err := entry(ActionRefused, actor.ID, string(actor.Kind), a, authenticated(actor, map[string]any{"verdict": string(answer.Verdict)}))
 	if err != nil {
 		return err
 	}

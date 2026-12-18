@@ -71,10 +71,11 @@ func withAPIKeyActor(ctx context.Context, actor access.Actor, apiKey *domain.API
 func accessActor(ctx context.Context) access.Actor {
 	scopes := scopesFromContext(ctx)
 	actor := access.Actor{
-		ID:            actorFromContext(ctx),
-		ProjectID:     projectIDFromContext(ctx),
-		OrgID:         orgIDFromContext(ctx),
-		EnvironmentID: environmentIDFromContext(ctx),
+		ID:             actorFromContext(ctx),
+		InternalSecret: isInternalCaller(ctx),
+		ProjectID:      projectIDFromContext(ctx),
+		OrgID:          orgIDFromContext(ctx),
+		EnvironmentID:  environmentIDFromContext(ctx),
 	}
 	if scopes == nil && isInternalCaller(ctx) {
 		actor.Kind = access.KindInternal

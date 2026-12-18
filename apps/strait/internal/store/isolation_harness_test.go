@@ -91,6 +91,12 @@ var isolationScoped = map[string]isolationCase{
 	"approval_settings": isolationApprovalSettings,
 	"approvals":         isolationApproval,
 
+	"log_drains":              isolationLogDrain,
+	"notification_channels":   isolationNotificationChannel,
+	"notification_deliveries": isolationNotificationDelivery,
+	"webhook_deliveries":      isolationWebhookDelivery,
+	"webhook_subscriptions":   isolationWebhookSubscription,
+
 	"webhook_url_approvals": isolationWebhookURLApproval,
 	"webhook_url_reviews":   isolationWebhookURLReview,
 }
@@ -128,14 +134,11 @@ var isolationUnscoped = map[string]string{
 	"pipeline_versions":    "phase 5",
 	"pipelines":            "phase 5",
 
-	"log_drains":              "phase 6",
-	"notification_channels":   "phase 6",
-	"notification_deliveries": "phase 6",
-	"webhook_deliveries":      "phase 6",
-	"webhook_subscriptions":   "phase 6",
-	"job_slos":                "phase 6",
-	"run_stats":               "phase 6",
-	"deployment_versions":     "phase 6",
+	// No route reads or writes an objective. The evaluator works across projects.
+	"job_slos":  "SLO evaluator",
+	"run_stats": "event relay and the reads of one job's health",
+	// Its statements take a store.TenantScope.
+	"deployment_versions": "driven by TestEnvironmentIsolationHarness",
 
 	// Written only by the statements that move a run, or by the enqueue outbox
 	// retention, which works across projects. No query lists them for a caller.

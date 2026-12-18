@@ -2,8 +2,14 @@ package clickhouse
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/leonardomso/tick"
+	"github.com/leonardomso/tick/guard"
 )
 
 const (
@@ -14,6 +20,9 @@ const (
 	tablePipelineRuns      = "pipeline_run_analytics"
 	tablePipelineSteps     = "pipeline_step_analytics"
 	tableEventTriggers     = "event_trigger_events"
+	tableUsageEvents       = "usage_events"
+
+	columnEnvironment = "environment_id"
 )
 
 // How many of its last inserts a table remembers the tokens of. A repeat is dropped only while its token is remembered,
@@ -72,7 +81,7 @@ CREATE TABLE IF NOT EXISTS run_analytics (
     project_id String,
     environment_id String DEFAULT '',
     status LowCardinality(String),
-    execution_mode LowCardinality(String),
+    dispatch_mode LowCardinality(String),
     attempt UInt8,
     duration_ms UInt64,
     queue_wait_ms UInt64,
@@ -275,61 +284,79 @@ FROM run_analytics
 GROUP BY project_id, day
 `
 
-// schemaAlterations contains ALTER TABLE statements for adding columns on
-// existing tables. Each statement must be idempotent (ADD COLUMN IF NOT EXISTS).
+// schemaAlterations contains ALTER TABLE statements for renaming and adding columns on
+// existing tables. Each statement must be idempotent (RENAME COLUMN IF EXISTS, ADD COLUMN IF NOT EXISTS), and column
+// is the one it leaves behind: a table that has it is not altered.
 var schemaAlterations = []struct {
-	table string
-	ddl   string
+	table  string
+	column string
+	ddl    string
 }{
 	{
 		tableRunAnalytics,
+		"dispatch_mode",
+		"ALTER TABLE run_analytics RENAME COLUMN IF EXISTS execution_mode TO dispatch_mode",
+	},
+	{
+		tableRunAnalytics,
+		"tags",
 		"ALTER TABLE run_analytics ADD COLUMN IF NOT EXISTS tags String DEFAULT '{}'",
 	},
 	{
 		tableRunAnalytics,
+		"job_version_id",
 		"ALTER TABLE run_analytics ADD COLUMN IF NOT EXISTS job_version_id String DEFAULT ''",
 	},
 	{
 		tableRunEvents,
+		"message_class",
 		"ALTER TABLE run_events ADD COLUMN IF NOT EXISTS message_class LowCardinality(String) DEFAULT ''",
 	},
 	{
 		tableRunEvents,
+		"metadata_redacted",
 		"ALTER TABLE run_events ADD COLUMN IF NOT EXISTS metadata_redacted String DEFAULT '{}'",
 	},
 	{
 		"webhook_delivery_events",
+		"webhook_host",
 		"ALTER TABLE webhook_delivery_events ADD COLUMN IF NOT EXISTS webhook_host String DEFAULT ''",
 	},
 	{
 		tableRunEvents,
+		columnEnvironment,
 		"ALTER TABLE run_events ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
 	},
 	{
 		tableRunAnalytics,
+		columnEnvironment,
 		"ALTER TABLE run_analytics ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
 	},
 	{
 		tablePipelineApprovals,
+		columnEnvironment,
 		"ALTER TABLE pipeline_approval_events ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
 	},
 	{
 		tablePipelineRuns,
+		columnEnvironment,
 		"ALTER TABLE pipeline_run_analytics ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
 	},
 	{
 		tablePipelineSteps,
+		columnEnvironment,
 		"ALTER TABLE pipeline_step_analytics ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
 	},
 	{
 		tableEventTriggers,
+		columnEnvironment,
 		"ALTER TABLE event_trigger_events ADD COLUMN IF NOT EXISTS environment_id String DEFAULT '' AFTER project_id",
 	},
 }
 
-// BillingEventsTable is the DDL for the billing_events ClickHouse table.
-const BillingEventsTable = `
-CREATE TABLE IF NOT EXISTS billing_events (
+// UsageEventsTable is the DDL for the usage_events ClickHouse table.
+const UsageEventsTable = `
+CREATE TABLE IF NOT EXISTS usage_events (
     timestamp  DateTime64(3, 'UTC'),
     org_id     String,
     project_id String DEFAULT '',
@@ -342,11 +369,105 @@ ORDER BY (org_id, event_type, timestamp)
 TTL toDateTime(timestamp) + INTERVAL 90 DAY
 `
 
-// CreateSchema creates all ClickHouse tables. Idempotent (IF NOT EXISTS).
-// It also applies schema alterations for columns added after initial table creation.
+// Codes of errors of the server.
+const (
+	codeBadArguments       = 36
+	codeTableAlreadyExists = 57
+	codeUnknownTable       = 60
+	codeTimeoutExceeded    = 159
+	codeDeadlockAvoided    = 473
+	codeCannotAssignAlter  = 517
+)
+
+// schemaLockSeconds is how long a statement of CreateSchema waits for a table that another one changes.
+const schemaLockSeconds = 1
+
+// schemaRetry is for a statement that met one of another process on the same table.
+var schemaRetry = guard.RetryPolicy{
+	Attempts: 10,
+	Backoff:  tick.Backoff{Min: 50 * time.Millisecond, Max: time.Second},
+	RetryIf:  busyTable,
+}
+
+// busyTable reports whether the server refused a statement because another one changes the table at this moment.
+func busyTable(err error) bool {
+	exception, ok := errors.AsType[*clickhouse.Exception](err)
+	if !ok {
+		return false
+	}
+	switch exception.Code {
+	case codeTimeoutExceeded, codeDeadlockAvoided, codeCannotAssignAlter:
+		return true
+	case codeBadArguments:
+		// "Cannot rename column ... because it's affected by mutation ... which is not finished yet."
+		return strings.Contains(exception.Message, "mutation")
+	default:
+		return false
+	}
+}
+
+// changeSchema runs a statement of CreateSchema, which has to be one that can run again. Processes that start together
+// change the same tables, and two statements on one table can each hold what the other waits for, for two minutes by
+// default and with every later change of the table behind them. So a statement waits a second, gives up and tries again.
+func changeSchema(ctx context.Context, c *Client, ddl string) error {
+	return changeSchemaUnless(ctx, c, ddl, func(context.Context) (bool, error) { return false, nil })
+}
+
+// changeSchemaUnless is changeSchema for an ALTER TABLE. It asks done before each try: also a statement that has nothing
+// to change takes the locks, and enough of them at a time keep each other from ever finishing.
+func changeSchemaUnless(ctx context.Context, c *Client, ddl string, done func(context.Context) (bool, error)) error {
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"lock_acquire_timeout": schemaLockSeconds}))
+	_, err := guard.Retry(schemaRetry, func(ctx context.Context) (tick.None, error) {
+		is, err := done(ctx)
+		if err != nil || is {
+			return tick.None{}, err
+		}
+		return tick.None{}, c.Exec(ctx, ddl)
+	})(ctx)
+	return err
+}
+
+// found asks the system tables of the server a query of one number, and reports whether it is above zero.
+func found(c *Client, query string, args ...any) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		row, err := c.QueryRow(ctx, query, args...)
+		if err != nil {
+			return false, err
+		}
+		var n uint64
+		if err := row.Scan(&n); err != nil {
+			return false, fmt.Errorf("read the schema: %w", err)
+		}
+		return n > 0, nil
+	}
+}
+
+// renameUsageEvents gives the table of an earlier release its new name, with its rows. Another process may do the same
+// at this moment, and IF EXISTS does not cover that. A process of the earlier release that starts later makes an empty
+// billing_events again: nothing reads or writes it, so it stays.
+func renameUsageEvents(ctx context.Context, c *Client) error {
+	err := changeSchema(ctx, c, "RENAME TABLE IF EXISTS billing_events TO "+tableUsageEvents)
+	if exception, ok := errors.AsType[*clickhouse.Exception](err); ok &&
+		(exception.Code == codeTableAlreadyExists || exception.Code == codeUnknownTable) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("rename billing_events to %s: %w", tableUsageEvents, err)
+	}
+	return nil
+}
+
+// CreateSchema brings ClickHouse to the tables of this release: it renames what an earlier release named otherwise,
+// creates what is missing and adds later columns. Every step can run again, beside another process, and after one that
+// stopped anywhere in it.
 func CreateSchema(ctx context.Context, c *Client) error {
 	if c == nil {
 		return nil
+	}
+
+	// Before the tables, or an empty one would take the new name.
+	if err := renameUsageEvents(ctx, c); err != nil {
+		return err
 	}
 
 	tables := []struct {
@@ -363,18 +484,20 @@ func CreateSchema(ctx context.Context, c *Client) error {
 		{tableEventTriggers, EventTriggerEventsTable},
 		{"run_stats_daily", RunStatsDailyTable},
 		{"cost_daily", CostDailyTable},
-		{"billing_events", BillingEventsTable},
+		{tableUsageEvents, UsageEventsTable},
 	}
 
 	for _, t := range tables {
-		if err := c.Exec(ctx, t.ddl); err != nil {
+		if err := changeSchema(ctx, c, t.ddl); err != nil {
 			return fmt.Errorf("create table %s: %w", t.name, err)
 		}
 	}
 
-	// Apply column additions to existing tables.
+	// Bring the columns of existing tables up to date.
 	for _, alt := range schemaAlterations {
-		if err := c.Exec(ctx, alt.ddl); err != nil {
+		hasColumn := found(c, `SELECT count() FROM system.columns WHERE database = currentDatabase() AND table = ? AND name = ?`,
+			alt.table, alt.column)
+		if err := changeSchemaUnless(ctx, c, alt.ddl, hasColumn); err != nil {
 			return fmt.Errorf("alter table %s: %w", alt.table, err)
 		}
 	}
@@ -397,17 +520,19 @@ func createDailyViews(ctx context.Context, c *Client) error {
 		{"cost_daily_mv", CostDailyMV, costDailyQuery},
 	}
 	for _, v := range views {
-		if err := c.Exec(ctx, v.ddl); err != nil {
+		if err := changeSchema(ctx, c, v.ddl); err != nil {
 			return fmt.Errorf("create materialized view %s: %w", v.name, err)
 		}
 		// A view made by an earlier release keeps its query until it is told otherwise.
-		if err := c.Exec(ctx, "ALTER TABLE "+v.name+" MODIFY QUERY "+v.query); err != nil {
+		if err := changeSchema(ctx, c, "ALTER TABLE "+v.name+" MODIFY QUERY "+v.query); err != nil {
 			return fmt.Errorf("update materialized view %s: %w", v.name, err)
 		}
 	}
 
 	// The column held sums of averages. It goes after the view stopped writing it.
-	if err := c.Exec(ctx, "ALTER TABLE run_stats_daily DROP COLUMN IF EXISTS avg_duration_ms"); err != nil {
+	if err := changeSchemaUnless(ctx, c, "ALTER TABLE run_stats_daily DROP COLUMN IF EXISTS avg_duration_ms",
+		found(c, `SELECT count() = 0 FROM system.columns
+			WHERE database = currentDatabase() AND table = 'run_stats_daily' AND name = 'avg_duration_ms'`)); err != nil {
 		return fmt.Errorf("drop the average of run_stats_daily: %w", err)
 	}
 
@@ -420,7 +545,12 @@ func setTokenWindows(ctx context.Context, c *Client) error {
 		ddl := fmt.Sprintf("ALTER TABLE %s MODIFY SETTING non_replicated_deduplication_window = %d, "+
 			"replicated_deduplication_window = %d, replicated_deduplication_window_seconds = %d",
 			w.table, w.tokens, w.tokens, int(tokenMaxAge.Seconds()))
-		if err := c.Exec(ctx, ddl); err != nil {
+		hasWindow := found(c, `SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = ?
+			AND match(create_table_query, ?) AND match(create_table_query, ?) AND match(create_table_query, ?)`, w.table,
+			fmt.Sprintf(`\bnon_replicated_deduplication_window = %d\b`, w.tokens),
+			fmt.Sprintf(`\breplicated_deduplication_window = %d\b`, w.tokens),
+			fmt.Sprintf(`\breplicated_deduplication_window_seconds = %d\b`, int(tokenMaxAge.Seconds())))
+		if err := changeSchemaUnless(ctx, c, ddl, hasWindow); err != nil {
 			return fmt.Errorf("set the token window of %s: %w", w.table, err)
 		}
 	}

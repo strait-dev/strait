@@ -25,6 +25,7 @@ Two ways to turn it on:
 ```bash
 curl -X POST http://localhost:8080/v1/jobs/{jobID}/trigger \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"payload": {"order_id": "ord_123"}, "debug_mode": true}'
 ```
 
@@ -33,6 +34,7 @@ curl -X POST http://localhost:8080/v1/jobs/{jobID}/trigger \
 ```bash
 curl -X POST http://localhost:8080/v1/runs/{runID}/debug \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"debug_mode": true}'
 ```
 
@@ -182,7 +184,7 @@ fields in `hidden_fields` are hashes in both cases. Names that your code gives, 
 outputs, tags and queues, stay readable.
 
 Only a signed-in person with the admin role can make a grant; an API key cannot. A project has at most 20 open
-grants. `GET /v1/support-grants` lists them and `DELETE /v1/support-grants/{grantID}` ends one at once.
+grants, and one grant allows 30 reads a minute. `GET /v1/support-grants` lists them and `DELETE /v1/support-grants/{grantID}` ends one at once.
 
 The [audit log](/guides/audit-events) has an entry for each grant, each revoke and each read by support:
 `support_grant.created`, `support_grant.revoked` and `support_grant.bundle_read`. A read that cannot be written

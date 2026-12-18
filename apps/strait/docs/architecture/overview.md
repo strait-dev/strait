@@ -12,7 +12,7 @@ source of truth for run state, execution ownership, retries, pipelines, and work
 and modified SQL snapshot of PgQue is the ready-event log. Redis carries pub/sub, SSE, rate
 limits, and the cache bus. Changes other parts react to are written to a transactional outbox in
 Postgres, and a relay delivers them after the commit
-([`internal/events`](../../internal/events/README.md)).
+([events and sinks](events-and-sinks.md)).
 
 Strait never runs customer code. It reaches a job in one of two execution modes
 (`domain.ExecutionMode`):
@@ -75,8 +75,9 @@ its own workers their tasks in memory, and sends to the workers of gateways as a
    (`executor_completion.go`, `executor_failure.go`, `executor_retry.go`). A run that belongs
    to a pipeline calls back into `internal/pipelines`, which starts the next steps. Worker-mode
    results arrive over gRPC and are finalized by the same executor.
-6. **Tell everyone.** Run changes reach the dashboard and SSE through Redis pub/sub, webhooks
-   and notifications through their workers, and ClickHouse through the exporter when enabled.
+6. **Tell everyone.** The move commits with its event, and the relay takes it to the dashboard and
+   SSE through Redis, to webhooks, notifications and log drains through their workers, to the Record,
+   and to ClickHouse when the export is on ([events and sinks](events-and-sinks.md)).
 
 The scheduler loops recover what the path above can drop: the reaper retries or fails runs
 whose executor went stale and expires old ones (`reaper.go`), the ready-run reconciler re-emits

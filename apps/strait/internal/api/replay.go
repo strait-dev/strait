@@ -175,11 +175,11 @@ func (s *Server) replayDeadLetter(ctx context.Context, original *domain.JobRun, 
 		return err
 	}
 	if audit != nil {
-		details, err := json.Marshal(map[string]any{
+		details, err := json.Marshal(markInternalSecret(ctx, map[string]any{
 			fieldRunID:  original.ID,
 			fieldBefore: map[string]any{fieldStatus: original.Status},
 			fieldAfter:  map[string]any{"replay_run_id": replay.run.ID},
-		})
+		}))
 		if err != nil {
 			return fmt.Errorf("marshal audit details: %w", err)
 		}

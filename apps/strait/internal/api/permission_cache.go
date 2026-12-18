@@ -57,10 +57,14 @@ func newPermissionCache(ttl time.Duration, deps ...apiCacheDeps) *permissionCach
 		dep = deps[0]
 	}
 	meter := otel.Meter("strait")
-	hits, _ := meter.Int64Counter("strait_permission_cache_hits_total")
-	misses, _ := meter.Int64Counter("strait_permission_cache_misses_total")
-	evictions, _ := meter.Int64Counter("strait_permission_cache_evictions_total")
-	entriesUp, _ := meter.Int64UpDownCounter("strait_permission_cache_entries")
+	hits, _ := meter.Int64Counter("strait_permission_cache_hits_total",
+		metric.WithDescription("Permission lookups that the cache answered"))
+	misses, _ := meter.Int64Counter("strait_permission_cache_misses_total",
+		metric.WithDescription("Permission lookups that the cache did not answer"))
+	evictions, _ := meter.Int64Counter("strait_permission_cache_evictions_total",
+		metric.WithDescription("Entries removed from the permission cache"))
+	entriesUp, _ := meter.Int64UpDownCounter("strait_permission_cache_entries",
+		metric.WithDescription("Entries in the permission cache"))
 
 	var l2 straitcache.L2[string, []string]
 	if dep.Redis != nil {

@@ -55,9 +55,12 @@ type projectStateEntry struct {
 
 func newProjectStateCache(load func(context.Context, store.ProjectScope) (store.ProjectState, error)) *projectStateCache {
 	meter := otel.Meter("strait")
-	hits, _ := meter.Int64Counter("strait_project_state_cache_hits_total")
-	misses, _ := meter.Int64Counter("strait_project_state_cache_misses_total")
-	invalidations, _ := meter.Int64Counter("strait_project_state_cache_invalidations_total")
+	hits, _ := meter.Int64Counter("strait_project_state_cache_hits_total",
+		metric.WithDescription("Project state lookups that the cache answered"))
+	misses, _ := meter.Int64Counter("strait_project_state_cache_misses_total",
+		metric.WithDescription("Project state lookups that the cache did not answer"))
+	invalidations, _ := meter.Int64Counter("strait_project_state_cache_invalidations_total",
+		metric.WithDescription("Invalidations of the project state cache"))
 	return &projectStateCache{
 		load:          load,
 		now:           time.Now,

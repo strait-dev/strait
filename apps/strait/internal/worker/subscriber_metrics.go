@@ -20,8 +20,8 @@ func MetricsSubscriber(m *telemetry.Metrics) RunEventSubscriber {
 		))
 
 		if event.ExecTrace != nil {
-			m.ExecutionTraceDispatch.Record(ctx, millisecondsToSeconds(event.ExecTrace.DispatchMs))
-			m.ExecutionTraceQueueWait.Record(ctx, millisecondsToSeconds(event.ExecTrace.QueueWaitMs))
+			m.DispatchTraceDispatch.Record(ctx, millisecondsToSeconds(event.ExecTrace.DispatchMs))
+			m.DispatchTraceQueueWait.Record(ctx, millisecondsToSeconds(event.ExecTrace.QueueWaitMs))
 		}
 
 		if event.Type == EventSnoozed {

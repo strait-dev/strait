@@ -37,6 +37,7 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
 - **Secret**: holds bytes that print as `[redacted]`. `Reveal` copies them out.
 - **Secret formats**: `SecretShapes()` lists the known ones, such as a provider key or a Slack webhook, and
   `HoldsSecretShape(text)` looks for them. The Record and the export of a bundle remove what matches.
+  A private key matches with its body, to the end of the text when its last line is missing.
 - **Application-key ciphers**: `Encryptor`, `KeyRotator`, `EncryptField`, `DecryptField`.
 - `ConstantTimeEqual` and `ConstantTimeEqualString`: false when either side is empty.
 

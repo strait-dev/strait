@@ -28,8 +28,8 @@ type Metrics struct {
 	PollerRunsQueued        metric.Int64Counter
 	PipelineTriggers        metric.Int64Counter
 	QueueDepth              metric.Int64ObservableGauge
-	ExecutionTraceDispatch  metric.Float64Histogram
-	ExecutionTraceQueueWait metric.Float64Histogram
+	DispatchTraceDispatch   metric.Float64Histogram
+	DispatchTraceQueueWait  metric.Float64Histogram
 	WebhookDeliveriesTotal  metric.Int64Counter
 	WebhookDeliveryDuration metric.Float64Histogram
 	WebhookDeliveryAttempts metric.Int64Counter
@@ -304,24 +304,24 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		return nil, fmt.Errorf("create queue depth gauge: %w", err)
 	}
 
-	executionTraceDispatch, err := meter.Float64Histogram(
-		"strait_execution_trace_dispatch_duration_seconds",
-		metric.WithDescription("HTTP dispatch roundtrip duration from execution trace"),
+	dispatchTraceDispatch, err := meter.Float64Histogram(
+		"strait_dispatch_trace_dispatch_duration_seconds",
+		metric.WithDescription("Connect, wait and transfer time of the HTTP call of a run"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create execution trace dispatch histogram: %w", err)
+		return nil, fmt.Errorf("create dispatch trace dispatch histogram: %w", err)
 	}
 
-	executionTraceQueueWait, err := meter.Float64Histogram(
-		"strait_execution_trace_queue_wait_duration_seconds",
-		metric.WithDescription("Queue wait duration from execution trace"),
+	dispatchTraceQueueWait, err := meter.Float64Histogram(
+		"strait_dispatch_trace_queue_wait_duration_seconds",
+		metric.WithDescription("Time in the queue of a run called over HTTP"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("create execution trace queue wait histogram: %w", err)
+		return nil, fmt.Errorf("create dispatch trace queue wait histogram: %w", err)
 	}
 
 	webhookDeliveriesTotal, err := meter.Int64Counter(
@@ -837,8 +837,8 @@ func initMetricInstruments(meter metric.Meter) (*Metrics, error) {
 		PollerRunsQueued:            pollerRunsQueued,
 		PipelineTriggers:            pipelineTriggers,
 		QueueDepth:                  queueDepth,
-		ExecutionTraceDispatch:      executionTraceDispatch,
-		ExecutionTraceQueueWait:     executionTraceQueueWait,
+		DispatchTraceDispatch:       dispatchTraceDispatch,
+		DispatchTraceQueueWait:      dispatchTraceQueueWait,
 		WebhookDeliveriesTotal:      webhookDeliveriesTotal,
 		WebhookDeliveryDuration:     webhookDeliveryDuration,
 		WebhookDeliveryAttempts:     webhookDeliveryAttempts,

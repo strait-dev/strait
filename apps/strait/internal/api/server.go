@@ -471,7 +471,8 @@ func NewServer(deps ServerDeps) *Server {
 	srv.setUsageDeps(deps)
 
 	// The instrument is a no-op when it cannot be made.
-	srv.ignoredReadFailures, _ = otel.Meter("strait").Int64Counter("strait_api_ignored_read_failures_total")
+	srv.ignoredReadFailures, _ = otel.Meter("strait").Int64Counter("strait_api_ignored_read_failures_total",
+		metric.WithDescription("Reads refused because a statement failed and the handler still reported success"))
 	srv.setQueueHooks(deps.Queue)
 
 	srv.initProjectStates(deps.CacheRegistry)
@@ -690,7 +691,8 @@ func (s *Server) setQueueHooks(q any) {
 	}
 	if admitter, ok := q.(enqueueAdmitter); ok {
 		s.enqueueAdmitter = admitter
-		s.enqueueAdmissions, _ = otel.Meter("strait").Int64Counter("strait_api_enqueue_admissions_total")
+		s.enqueueAdmissions, _ = otel.Meter("strait").Int64Counter("strait_api_enqueue_admissions_total",
+			metric.WithDescription("Requests for room in the queue of a project, by outcome"))
 	}
 }
 

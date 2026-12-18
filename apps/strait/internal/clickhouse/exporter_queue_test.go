@@ -115,7 +115,7 @@ func TestRecordSizeCountsEveryStringField(t *testing.T) {
 		PipelineRunAnalyticsRecord{},
 		PipelineStepAnalyticsRecord{},
 		WebhookDeliveryEventRecord{},
-		BillingEventRecord{},
+		UsageEventRecord{},
 	} {
 		t.Run(reflect.TypeOf(zero).Name(), func(t *testing.T) {
 			t.Parallel()

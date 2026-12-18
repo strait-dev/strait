@@ -191,7 +191,7 @@ func TestAnalyticsReadsOnClickHouse(t *testing.T) {
 		check(t)
 	})
 
-	t.Run("INS-029 INS-032 every read stays in its project and answers the same twice", func(t *testing.T) {
+	t.Run("INS-005 INS-029 INS-032 every read stays in its project and answers the same twice", func(t *testing.T) {
 		const mine, theirs = "mine", "theirs"
 		at := today.Add(-36 * time.Hour)
 		for _, project := range []string{mine, theirs} {
@@ -289,7 +289,7 @@ func TestAnalyticsReadsOnClickHouse(t *testing.T) {
 		}
 	})
 
-	t.Run("INS-004 to INS-011 the grouped reads answer with the rows", func(t *testing.T) {
+	t.Run("INS-003 INS-004 INS-005 INS-006 INS-007 INS-008 INS-009 INS-010 INS-011 the grouped reads answer with the rows", func(t *testing.T) {
 		const project, job = "mine", "mine-job"
 		from, to := today.Add(-72*time.Hour), today.Add(time.Hour)
 		day := today.AddDate(0, 0, -2).Format(time.RFC3339)

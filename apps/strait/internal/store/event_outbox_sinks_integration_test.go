@@ -124,7 +124,7 @@ func TestOutboxSinkStatements(t *testing.T) {
 		assert.Equal(t, 1, count(t, `SELECT count(*) FROM webhook_deliveries WHERE run_id = $1 AND payload->>'type' = 'run.canceled'`, run.ID))
 	})
 
-	t.Run("EVT-209 notification deliveries of a taken dedupe key are skipped", func(t *testing.T) {
+	t.Run("EVT-179 EVT-209 notification deliveries of a taken dedupe key are skipped", func(t *testing.T) {
 		due := time.Now()
 		row := domain.NotificationDelivery{
 			ChannelID: ch.ID, ProjectID: project, EventType: "run.completed", Payload: json.RawMessage(`{"run_id":"x"}`),

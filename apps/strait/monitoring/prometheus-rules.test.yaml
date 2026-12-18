@@ -1,4 +1,4 @@
-# Unit tests of the delivery alerts: promtool test rules prometheus-rules.test.yaml
+# Unit tests of the delivery and dispatch alerts: promtool test rules prometheus-rules.test.yaml
 # (TestPrometheusRules_Promtool runs them when promtool is installed).
 rule_files:
   - prometheus-rules.yaml
@@ -103,3 +103,27 @@ tests:
       - eval_time: 75m
         alertname: StraitDeliveriesPausedLong
         exp_alerts: []
+
+  # Job runs over HTTP fail one time in five, and the runs on workers are fine.
+  - interval: 1m
+    input_series:
+      - series: 'strait_worker_dispatch_duration_seconds_count{mode="http", outcome="success"}'
+        values: '0+480x60'
+      - series: 'strait_worker_dispatch_duration_seconds_count{mode="http", outcome="error"}'
+        values: '0x20 120+120x39'
+      - series: 'strait_worker_dispatch_duration_seconds_count{mode="grpc", outcome="success"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: StraitWorkerDispatchErrorRateHigh
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: StraitWorkerDispatchErrorRateHigh
+        exp_alerts:
+          - exp_labels: {app: strait, owner: platform, severity: warning}
+            exp_annotations:
+              summary: Worker dispatch error rate is high
+              description: |
+                More than 5% of worker dispatch attempts are ending in errors
+                or timeouts. Check HTTP/gRPC split, customer endpoint health,
+                worker stream connectivity, and retry pressure.

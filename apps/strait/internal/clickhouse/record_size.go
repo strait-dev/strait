@@ -29,7 +29,7 @@ var (
 	_ sizedRecord = PipelineRunAnalyticsRecord{}
 	_ sizedRecord = PipelineStepAnalyticsRecord{}
 	_ sizedRecord = WebhookDeliveryEventRecord{}
-	_ sizedRecord = BillingEventRecord{}
+	_ sizedRecord = UsageEventRecord{}
 )
 
 func estimateRecordBytes(record any) int {
@@ -52,7 +52,7 @@ func (r RunEventRecord) sizeBytes() int {
 }
 
 func (r RunAnalyticsRecord) sizeBytes() int {
-	return len(r.RunID) + len(r.JobID) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.Status) + len(r.ExecutionMode) +
+	return len(r.RunID) + len(r.JobID) + len(r.ProjectID) + len(r.EnvironmentID) + len(r.Status) + len(r.DispatchMode) +
 		len(r.TriggeredBy) + len(r.Tags) + len(r.JobVersionID) + 5*numberBytes +
 		timeBytes + optionalTimeBytes(r.StartedAt) + optionalTimeBytes(r.FinishedAt)
 }
@@ -87,7 +87,7 @@ func (r WebhookDeliveryEventRecord) sizeBytes() int {
 		len(r.Status) + len(r.EventType) + 3*numberBytes + timeBytes + optionalTimeBytes(r.DeliveredAt)
 }
 
-func (r BillingEventRecord) sizeBytes() int {
+func (r UsageEventRecord) sizeBytes() int {
 	return len(r.OrgID) + len(r.ProjectID) + len(r.EventType) + len(r.Feature) + len(r.PlanTier) +
 		len(r.Details) + timeBytes
 }

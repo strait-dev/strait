@@ -299,7 +299,7 @@ func TestWorkerOnPostgres(t *testing.T) {
 		assert.NotEmpty(t, requests[0].token)
 	})
 
-	t.Run("EVT-190 a drain receives only the levels its filter names", func(t *testing.T) {
+	t.Run("EVT-190 EVT-201 a drain receives only the levels its filter names", func(t *testing.T) {
 		mustClean(t, ctx)
 		st := mustStore(t)
 		job := newDrainProject(t, ctx, st)
@@ -630,9 +630,9 @@ func TestService_DrainRunEvents_EndpointError(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestDrainCarriesNoSecret runs every shape against a sink and looks for the secrets of the project in what
+// TestDrainCarriesNoSecret_E2E037 runs every shape against a sink and looks for the secrets of the project in what
 // the sink got.
-func TestDrainCarriesNoSecret(t *testing.T) {
+func TestDrainCarriesNoSecret_E2E037(t *testing.T) {
 	ctx := context.Background()
 	mustClean(t, ctx)
 	st := mustStore(t)

@@ -10,11 +10,11 @@ icon: "bell"
 - [Respond to incidents](/operations/incident-response)
 - [Review audit events](/guides/audit-events)
 
-Notifications deliver alerts to your team when something needs attention: a deployment waiting for approval, daily spend crossing a threshold, or a critical job failing. You configure channels (where to send) and subscribe them to event types (what to send).
+Notifications deliver alerts to your team when something needs attention: a deployment that waits for approval, spend that crosses a threshold, or a job that fails. You create channels, and each channel gets every notification of its project.
 
 ## When to Use It
 
-You want your team notified when a deployment approval is waiting, when daily spend hits 80%, or when a critical job fails at 3am. Instead of polling the API or watching dashboards, set up a Slack channel for approvals and a webhook for cost alerts.
+You want your team notified when a deployment approval is waiting, when the month's spend reaches 80% of the budget, or when a job fails at 3am. Instead of polling the API or watching dashboards, create a Slack channel or a PagerDuty channel. To choose which events you get, use [webhook subscriptions](/concepts/webhook-subscriptions) instead.
 
 ## Channel Types
 
@@ -30,21 +30,25 @@ Each channel type has its own configuration:
 
 ## Event Types
 
-Subscribe a channel to one or more of these events:
+An enabled channel gets all of these. You cannot pick events for one channel. The one exception is an [approval](/concepts/approvals) that names its channels, which tells only those:
 
 | Event | Fires When |
 | :--- | :--- |
+| `run.completed` | A job run or a workflow run completed. |
+| `run.failed` | A run ended `failed`, `dead_letter` or `expired`. The `status` field has the state. |
+| `run.timed_out` | A run ended `timed_out`. |
+| `run.canceled` | A run was canceled. |
+| `step.completed`, `step.failed`, `step.skipped` | A pipeline step ended, when the step [asks for it](/concepts/durable-pipelines#step-notifications). |
+| `workflow_run.version_held` | A workflow run is [paused because its code version is gone](/concepts/workflow-versions#held-runs). |
+| `cleanup.failed` | A [cleanup run](/concepts/workflow-lifecycle#cleanup) of a workflow left a cleanup undone. |
 | `approval.requested` | A run reaches a step that requires human approval. |
 | `approval.reminder` | A pending approval has not been acted on. |
+| `approval.escalated` | An approval reached the people of its escalation list. |
 | `approval.expired` | An approval window closed without a decision. |
 | `approval.completed` | An approval was granted or denied. |
 | `budget.threshold_reached` | The month's spend crosses 80%, 90%, or 100% of the project budget. Each level is sent once per month per project. |
 | `cost.anomaly_detected` | Anomaly detection flags unusual spending patterns. `kind` is `spend` or `reported_cost`. |
 | `job.anomaly_detected` | The failure rate or p95 duration of a job [rises over its usual range](/concepts/slos#job-anomalies). |
-| `spending.limit_warning` | A run or daily budget is approaching its limit. |
-| `spending.limit_reached` | A budget limit was hit and runs are being rejected. |
-
-Runs that reach terminal states (`completed`, `failed`, `timed_out`, `dead_letter`) can also trigger notifications for subscribed channels.
 
 ## Setting Up Slack Notifications
 
@@ -53,6 +57,7 @@ Create a channel with its type and config. It receives every notification of the
 ```bash
 curl -X POST https://your-strait-instance/v1/notification-channels \
   -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "ops-approvals",
     "channel_type": "slack",
@@ -62,7 +67,7 @@ curl -X POST https://your-strait-instance/v1/notification-channels \
   }'
 ```
 
-Update, retrieve, or delete channels with the standard REST verbs:
+Update, retrieve, or delete channels with the standard REST verbs. An answer shows each `config` value as `***`, because it can hold a secret:
 
 ```bash
 # List all channels
@@ -72,6 +77,7 @@ curl https://your-strait-instance/v1/notification-channels \
 # Switch a channel off
 curl -X PATCH https://your-strait-instance/v1/notification-channels/{channelID} \
   -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{ "enabled": false }'
 
 # Delete a channel
@@ -86,6 +92,7 @@ Webhook channels include an HMAC secret so your endpoint can verify payloads:
 ```bash
 curl -X POST https://your-strait-instance/v1/notification-channels \
   -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "cost-alerts",
     "channel_type": "webhook",
@@ -109,6 +116,7 @@ In PagerDuty, add an **Events API v2** integration to a service and copy its int
 ```bash
 curl -X POST https://your-strait-instance/v1/notification-channels \
   -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "name": "on-call",
     "channel_type": "pagerduty",
@@ -124,7 +132,7 @@ told of those two, and the other channel types are. Strait does not resolve aler
 | Severity | Events |
 | :--- | :--- |
 | `critical` | A cost anomaly of critical severity. |
-| `error` | A run that failed, and a cost anomaly of high severity. |
+| `error` | A run that failed or timed out, a cost anomaly of high severity, a job anomaly, a pipeline step, a held workflow run, and a failed cleanup. |
 | `warning` | Other cost anomalies, a budget threshold, and an approval that expired. |
 | `info` | Other approval events. |
 
@@ -143,13 +151,13 @@ curl https://your-strait-instance/v1/notification-deliveries \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-Each delivery record includes the channel, event type, HTTP status code, and number of attempts. A delivery that was sent or has failed is deleted 30 days after it was made.
+Each delivery has its `channel_id`, `event_type`, `status` (`pending`, `delivered` or `failed`), number of `attempts` and `last_error`. A delivery stays `pending` and uses no attempt while an operator has [paused deliveries](/api-reference/admin-ops#pause-deliveries). A delivery that was sent or has failed is deleted 30 days after it was made.
 
 The list returns the newest deliveries first and takes `limit` and `cursor`. It answers with a plain array, so build the cursor of the next page from the last item as `<created_at>~<id>`.
 
 ## Retry Behavior
 
-Failed deliveries are retried up to 5 times with exponential backoff:
+A delivery gets 5 attempts, with exponential backoff. One about an approval, a budget or a cost anomaly gets 3:
 
 | Attempt | Delay |
 | :--- | :--- |
@@ -159,7 +167,7 @@ Failed deliveries are retried up to 5 times with exponential backoff:
 | 4 | 8 minutes |
 | 5 | ~32 minutes |
 
-A new notification is picked up at once, and a retry within 5 seconds of when it is due. After 5 failed attempts, the delivery is marked as permanently failed and visible in the deliveries API.
+A new notification is picked up at once, and a retry within 5 seconds of when it is due. After its last attempt fails, the delivery has the status `failed` and stays visible in the deliveries API.
 
 ## Slow Receivers
 

@@ -18,7 +18,8 @@ Strait logs every change, organized by category:
 - **Webhook operations**: subscription creation, deletion, delivery replays, endpoint tests
 - **Worker operations**: worker connections and force-disconnect requests. Handing a run to a worker is not an audit event; the run's worker task records which worker received it.
 - **Support access**: a support grant that was made or revoked, and each [debug bundle](/concepts/debug-bundles#let-support-read-a-bundle) that support read with one.
-- **Management secret writes**: a write made with the internal secret that records no event of its own, or ends in a server error, is recorded as `auth.internal_secret_write`. Reads with the secret go to the server log, not to the audit log.
+- **Management secret writes**: a write made with the internal secret that records no event of its own, or ends in a server error, is recorded as `auth.internal_secret_write`. A read of run data with it, such as a run, a pipeline run, a dead letter, an export or an event wait, is recorded as `auth.internal_secret_read`. Other reads go to the server log only.
+- **The internal secret in other events**: every event of a request made with the internal secret has `"authenticated_with": "internal_secret"` in its details. Its actor is the user the caller named in `X-Actor-Id`, not one that Strait signed in.
 
 Each event includes the actor, timestamp, resource type, resource ID, and a description of the change.
 
