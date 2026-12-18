@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 
 	"strait/internal/domain"
@@ -15,6 +16,7 @@ import (
 // The kinds of entry a diff reports.
 const (
 	KindEnvironment         = "environment"
+	KindJobGroup            = "job_group"
 	KindJob                 = "job"
 	KindPipeline            = "pipeline"
 	KindWebhookSubscription = "webhook_subscription"
@@ -23,26 +25,63 @@ const (
 
 // DependencyOrder returns the order a diff lists the kinds in, which is the order to apply them.
 func DependencyOrder() []string {
-	return []string{KindEnvironment, KindJob, KindPipeline, KindWebhookSubscription, KindWorkflow}
+	return []string{KindEnvironment, KindJobGroup, KindJob, KindPipeline, KindWebhookSubscription, KindWorkflow}
 }
 
-// defaultQueueName is the queue of a job that names none.
-const defaultQueueName = "default"
-
-// Defaults are the settings of the server that a bundle may leave out.
+// Defaults are the defaults that the configuration of the server sets.
 type Defaults struct {
 	JobMaxAttempts int
 	JobTimeoutSecs int
 }
 
-// FillDefaults writes the defaults of the server where a job names no max_attempts or timeout_secs.
-// Without it, Diff would see a change on each import of such a job.
+// FillDefaults writes what the API would give each setting that the bundle leaves out. Without it, Diff would see
+// a change on each import of a job that names no max_attempts or timeout_secs.
 func (b *Bundle) FillDefaults(d Defaults) {
 	for i := range b.Resources.Jobs {
 		job := &b.Resources.Jobs[i]
 		job.MaxAttempts = cmp.Or(job.MaxAttempts, d.JobMaxAttempts)
 		job.TimeoutSecs = cmp.Or(job.TimeoutSecs, d.JobTimeoutSecs)
+		fillJob(job)
 	}
+	for i := range b.Resources.Pipelines {
+		fillPipeline(&b.Resources.Pipelines[i])
+		for at := range b.Resources.Pipelines[i].Steps {
+			fillStep(&b.Resources.Pipelines[i].Steps[at])
+		}
+	}
+	for i := range b.Resources.WebhookSubscriptions {
+		subscription := &b.Resources.WebhookSubscriptions[i]
+		subscription.Active = new(subscription.IsActive())
+	}
+}
+
+func fillJob(j *JobSpec) {
+	defaults := domain.NewJobDefaults()
+	j.Enabled = cmp.Or(j.Enabled, &defaults.Enabled)
+	j.ExecutionMode = cmp.Or(j.ExecutionMode, string(defaults.ExecutionMode))
+	j.QueueName = cmp.Or(j.QueueName, defaults.Queue)
+	j.CronOverlapPolicy = cmp.Or(j.CronOverlapPolicy, string(defaults.CronOverlapPolicy))
+	j.VersionPolicy = cmp.Or(j.VersionPolicy, string(defaults.VersionPolicy))
+	j.RetryPriorityBoost = cmp.Or(j.RetryPriorityBoost, &defaults.RetryPriorityBoost)
+}
+
+func (j *JobSpec) callsEndpoint() bool {
+	return cmp.Or(j.ExecutionMode, string(domain.NewJobDefaults().ExecutionMode)) == string(domain.ExecutionModeHTTP)
+}
+
+func fillPipeline(p *PipelineSpec) {
+	defaults := domain.NewPipelineDefaults()
+	p.Enabled = cmp.Or(p.Enabled, &defaults.Enabled)
+	p.CronOverlapPolicy = cmp.Or(p.CronOverlapPolicy, string(defaults.CronOverlapPolicy))
+	p.VersionPolicy = cmp.Or(p.VersionPolicy, string(defaults.VersionPolicy))
+}
+
+func fillStep(s *PipelineStepSpec) {
+	defaults := domain.NewPipelineStepDefaults()
+	s.StepType = cmp.Or(s.StepType, string(defaults.StepType))
+	s.OnFailure = cmp.Or(s.OnFailure, string(defaults.OnFailure))
+	s.RetryBackoff = cmp.Or(s.RetryBackoff, string(defaults.RetryBackoff))
+	s.ResourceClass = cmp.Or(s.ResourceClass, defaults.ResourceClass)
 }
 
 // Diff compares a bundle that passed Check with current, a Snapshot of every resource of the
@@ -53,8 +92,8 @@ func (b *Bundle) FillDefaults(d Defaults) {
 // bundle leaves out means its default.
 //
 // The error is an *InvalidError when the bundle cannot be applied to this project: a reference to
-// nothing, a workflow the project does not have, or a redacted subscription URL that names no
-// subscription or more than one.
+// nothing, a workflow the project does not have, a redacted endpoint_url of a job that has to have one and
+// has none in the project, or a redacted subscription URL that names no subscription or more than one.
 func Diff(b *Bundle, current *Resources) ([]DiffEntry, error) {
 	d := differ{
 		desired: &b.Resources,
@@ -62,6 +101,7 @@ func Diff(b *Bundle, current *Resources) ([]DiffEntry, error) {
 		entries: make([]DiffEntry, 0, b.Resources.Count()),
 	}
 	d.environments()
+	d.jobGroups()
 	d.jobs()
 	d.pipelines()
 	d.subscriptions()
@@ -112,6 +152,8 @@ type differ struct {
 	entries  []DiffEntry
 	problems problemList
 	err      error
+
+	jobsBySlug, storedJobsBySlug map[string]*JobSpec
 }
 
 // compare adds an entry for a resource in its normal form. shown returns that form without secrets,
@@ -204,6 +246,7 @@ func indexBySlug[T any](items []T, slug func(*T) string) map[string]*T {
 }
 
 func environmentSlug(e *EnvironmentSpec) string { return e.Slug }
+func groupSlug(g *JobGroupSpec) string          { return g.Slug }
 func jobSlug(j *JobSpec) string                 { return j.Slug }
 func pipelineSlug(p *PipelineSpec) string       { return p.Slug }
 
@@ -314,74 +357,196 @@ func parentsFirst(environments []EnvironmentSpec) []int {
 	return order
 }
 
+func (d *differ) jobGroups() {
+	current := indexBySlug(d.current.JobGroups, groupSlug)
+	for i := range d.desired.JobGroups {
+		spec := &d.desired.JobGroups[i]
+		entry := DiffEntry{ResourceType: KindJobGroup, Path: indexPath(pathJobGroups, i), Slug: spec.Slug}
+		compare(d, entry, spec, current[spec.Slug], func(g JobGroupSpec) JobGroupSpec { return g })
+	}
+}
+
 func (d *differ) jobs() {
 	current := indexBySlug(d.current.Jobs, jobSlug)
 	environments := indexBySlug(d.desired.Environments, environmentSlug)
-	stored := indexBySlug(d.current.Environments, environmentSlug)
+	storedEnvironments := indexBySlug(d.current.Environments, environmentSlug)
+	groups := indexBySlug(d.desired.JobGroups, groupSlug)
+	storedGroups := indexBySlug(d.current.JobGroups, groupSlug)
 	for i := range d.desired.Jobs {
 		spec := normalJob(d.desired.Jobs[i])
 		entry := DiffEntry{ResourceType: KindJob, Path: indexPath(pathJobs, i), Slug: spec.Slug}
-		reference(d, entry.Path+".environment_slug", spec.EnvironmentSlug, environments, stored)
+		reference(d, entry.Path+"."+fieldEnvironmentSlug, spec.EnvironmentSlug, environments, storedEnvironments)
+		reference(d, entry.Path+"."+fieldGroupSlug, spec.GroupSlug, groups, storedGroups)
 
+		var stored JobSpec
 		var currentSpec *JobSpec
 		if job := current[spec.Slug]; job != nil {
-			currentSpec = new(normalJob(*job))
+			stored = normalJob(*job)
+			currentSpec = &stored
 		}
-		if holdsRedacted(spec.WebhookURL) {
-			// The stored URL stays as it is, whether the redacted one came from it or not.
-			storedURL := ""
-			if currentSpec != nil {
-				storedURL = currentSpec.WebhookURL
-			}
-			if !matchesURL(spec.WebhookURL, storedURL) {
-				entry.NeedsValue = []string{"webhook_url"}
-			}
-			spec.WebhookURL = storedURL
+		hadEndpoint := spec.EndpointURL != ""
+		entry.NeedsValue = append(keepJobSecrets(&spec, &stored), missingJobSecrets(&spec, currentSpec)...)
+		if hadEndpoint && spec.EndpointURL == "" && spec.callsEndpoint() {
+			d.problems.add(entry.Path+".endpoint_url", 0, "is redacted and the project has no URL to keep: write the full URL")
+			continue
 		}
-		compare(d, entry, &spec, currentSpec, func(j JobSpec) JobSpec {
-			j.WebhookURL = RedactWebhookURL(j.WebhookURL)
-			return j
-		})
+		// What secrets a job has is not content: an import neither sets nor removes one.
+		spec.HasEndpointSigningSecret, spec.HasWebhookSecret = false, false
+		stored.HasEndpointSigningSecret, stored.HasWebhookSecret = false, false
+		compare(d, entry, &spec, currentSpec, redactJob)
 	}
 }
 
 func normalJob(j JobSpec) JobSpec {
-	j.Enabled = new(j.IsEnabled())
-	j.ExecutionMode = cmp.Or(j.ExecutionMode, string(domain.ExecutionModeHTTP))
-	j.QueueName = cmp.Or(j.QueueName, defaultQueueName)
+	fillJob(&j)
 	j.PayloadSchema = j.PayloadSchema.canonical()
+	j.ResultSchema = j.ResultSchema.canonical()
+	if j.RetryPolicy != nil {
+		policy := *j.RetryPolicy
+		policy.RetryOn = sortedSet(policy.RetryOn)
+		j.RetryPolicy = &policy
+		// A policy that sets nothing retries as no policy does.
+		if reflect.DeepEqual(policy, RetryPolicySpec{RetryOn: []string{}}) {
+			j.RetryPolicy = nil
+		}
+	}
 	return j
 }
 
 func (d *differ) pipelines() {
 	current := indexBySlug(d.current.Pipelines, pipelineSlug)
-	jobs := indexBySlug(d.desired.Jobs, jobSlug)
-	stored := indexBySlug(d.current.Jobs, jobSlug)
-	for i := range d.desired.Pipelines {
-		path := indexPath(pathPipelines, i)
-		for at := range d.desired.Pipelines[i].Steps {
-			reference(d, indexPath(path+".steps", at)+".job_slug", d.desired.Pipelines[i].Steps[at].JobSlug, jobs, stored)
-		}
+	desired := indexBySlug(d.desired.Pipelines, pipelineSlug)
+	for _, i := range subPipelinesFirst(d.desired.Pipelines) {
 		spec := normalPipeline(d.desired.Pipelines[i])
+		entry := DiffEntry{ResourceType: KindPipeline, Path: indexPath(pathPipelines, i), Slug: spec.Slug}
+		d.pipelineReferences(entry.Path, &d.desired.Pipelines[i], desired, current)
+
 		var currentSpec *PipelineSpec
+		var stored map[string]*PipelineStepSpec
 		if pipeline := current[spec.Slug]; pipeline != nil {
 			currentSpec = new(normalPipeline(*pipeline))
+			stored = indexBySlug(currentSpec.Steps, stepRef)
 		}
-		entry := DiffEntry{ResourceType: KindPipeline, Path: path, Slug: spec.Slug}
-		compare(d, entry, &spec, currentSpec, func(p PipelineSpec) PipelineSpec { return p })
+		for at := range spec.Steps {
+			step := &spec.Steps[at]
+			storedStep := cmp.Or(stored[step.StepRef], &PipelineStepSpec{})
+			for _, field := range keepStepSecrets(step, storedStep) {
+				entry.NeedsValue = append(entry.NeedsValue, stepPath(step.StepRef, field))
+			}
+		}
+		compare(d, entry, &spec, currentSpec, redactPipeline)
+		d.nameStepFields(&spec, stored)
 	}
+}
+
+func (d *differ) pipelineReferences(path string, p *PipelineSpec, desired, current map[string]*PipelineSpec) {
+	environments := indexBySlug(d.desired.Environments, environmentSlug)
+	storedEnvironments := indexBySlug(d.current.Environments, environmentSlug)
+	reference(d, path+"."+fieldEnvironmentSlug, p.EnvironmentSlug, environments, storedEnvironments)
+	if d.jobsBySlug == nil {
+		d.jobsBySlug = indexBySlug(d.desired.Jobs, jobSlug)
+		d.storedJobsBySlug = indexBySlug(d.current.Jobs, jobSlug)
+	}
+	for at := range p.Steps {
+		step, stepAt := &p.Steps[at], indexPath(path+".steps", at)
+		reference(d, stepAt+".job_slug", step.JobSlug, d.jobsBySlug, d.storedJobsBySlug)
+		reference(d, stepAt+".compensation_job_slug", step.CompensationJobSlug, d.jobsBySlug, d.storedJobsBySlug)
+		reference(d, stepAt+"."+fieldSubPipelineSlug, step.SubPipelineSlug, desired, current)
+	}
+}
+
+func stepRef(s *PipelineStepSpec) string { return s.StepRef }
+
+func stepPath(ref, field string) string { return joinPath(joinPath("steps", ref), field) }
+
+// nameStepFields replaces steps in the fields of the last entry with the steps and the fields of them that
+// differ.
+func (d *differ) nameStepFields(desired *PipelineSpec, stored map[string]*PipelineStepSpec) {
+	if d.err != nil || len(d.entries) == 0 {
+		return
+	}
+	entry := &d.entries[len(d.entries)-1]
+	at := slices.Index(entry.Fields, "steps")
+	if at < 0 {
+		return
+	}
+	fields := slices.Delete(entry.Fields, at, at+1)
+	wanted := make(map[string]bool, len(desired.Steps))
+	for i := range desired.Steps {
+		step := &desired.Steps[i]
+		wanted[step.StepRef] = true
+		have := stored[step.StepRef]
+		if have == nil {
+			fields = append(fields, joinPath("steps", step.StepRef))
+			continue
+		}
+		changed, err := changedFields(step, have)
+		if err != nil {
+			d.fail(err)
+			return
+		}
+		for _, field := range changed {
+			fields = append(fields, stepPath(step.StepRef, field))
+		}
+	}
+	for ref := range stored {
+		if !wanted[ref] {
+			fields = append(fields, joinPath("steps", ref))
+		}
+	}
+	slices.Sort(fields)
+	entry.Fields = slices.Compact(fields)
+}
+
+// subPipelinesFirst returns the indexes of the pipelines with each sub-pipeline before the pipelines that
+// start it, and otherwise in the order of the bundle.
+func subPipelinesFirst(pipelines []PipelineSpec) []int {
+	order, _ := orderPipelines(pipelines)
+	if len(order) == len(pipelines) {
+		return order
+	}
+	// Check refuses a circle. A bundle nobody checked still gets each pipeline once.
+	placed := make([]bool, len(pipelines))
+	for _, i := range order {
+		placed[i] = true
+	}
+	for i := range pipelines {
+		if !placed[i] {
+			order = append(order, i)
+		}
+	}
+	return order
+}
+
+func orderPipelines(pipelines []PipelineSpec) (order, circle []int) {
+	index := make(map[string]int, len(pipelines))
+	for i := range pipelines {
+		index[pipelines[i].Slug] = i
+	}
+	return domain.OrderByDependency(len(pipelines), func(i int) []int {
+		var subs []int
+		for at := range pipelines[i].Steps {
+			if sub, ok := index[pipelines[i].Steps[at].SubPipelineSlug]; ok {
+				subs = append(subs, sub)
+			}
+		}
+		return subs
+	})
 }
 
 // normalPipeline sorts the steps and what each waits for: the dependencies order the steps, not
 // their place in the file.
 func normalPipeline(p PipelineSpec) PipelineSpec {
-	p.Enabled = new(p.IsEnabled())
+	fillPipeline(&p)
 	p.Steps = slices.Clone(p.Steps)
 	for i := range p.Steps {
 		step := &p.Steps[i]
+		fillStep(step)
 		step.DependsOn = sortedSet(step.DependsOn)
-		step.OnFailure = cmp.Or(step.OnFailure, string(domain.FailPipeline))
-		step.Condition = string(JSONValue(step.Condition).canonical())
+		step.ApprovalApprovers = sortedSet(step.ApprovalApprovers)
+		for _, value := range []*JSONValue{&step.Condition, &step.Payload, &step.EventFilterExpr, &step.StageNotifications} {
+			*value = value.canonical()
+		}
 	}
 	slices.SortStableFunc(p.Steps, func(a, b PipelineStepSpec) int { return cmp.Compare(a.StepRef, b.StepRef) })
 	return p
@@ -394,8 +559,8 @@ func sortedSet(values []string) []string {
 	return slices.Compact(sorted)
 }
 
-// subscriptions matches by URL. The event types are content, because a project has at most one
-// active subscription for each URL.
+// subscriptions matches by URL. The rest is content, because a project has at most one active
+// subscription for each URL, and Snapshot keeps one.
 func (d *differ) subscriptions() {
 	taken := make(map[int]string, len(d.current.WebhookSubscriptions))
 	for i := range d.desired.WebhookSubscriptions {
@@ -434,6 +599,7 @@ func (d *differ) subscriptions() {
 
 func normalSubscription(s WebhookSubscriptionSpec) WebhookSubscriptionSpec {
 	s.Events = sortedSet(s.Events)
+	s.Active = new(s.IsActive())
 	return s
 }
 

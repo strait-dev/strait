@@ -3,18 +3,22 @@ package bundle
 import (
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"strait/internal/domain"
 )
 
 // Check returns what is wrong with a bundle that can be seen without the project it goes to, or nil.
-// The error is an *InvalidError. It covers slugs, schedules, payload schemas, two resources with one
-// name and a circle of parent environments. Limits, permissions and the addresses of endpoints are
-// checked by the API, as for a single resource; references to the project are checked by Diff.
+// The error is an *InvalidError. It covers slugs, schedules, schemas, retry policies, two resources with one
+// name, the graph of the steps of a pipeline, and circles of parent environments and of sub-pipelines. Limits,
+// permissions, the addresses of endpoints and the other fields of a step are checked by the API, as for a
+// single resource; references to the project are checked by Diff.
 func Check(b *Bundle) error {
 	var problems problemList
 	checkEnvironments(&problems, b.Resources.Environments)
+	checkJobGroups(&problems, b.Resources.JobGroups)
 	checkJobs(&problems, b.Resources.Jobs)
 	checkPipelines(&problems, b.Resources.Pipelines)
 
@@ -87,22 +91,39 @@ func checkEnvironments(problems *problemList, environments []EnvironmentSpec) {
 	}
 }
 
+func checkJobGroups(problems *problemList, groups []JobGroupSpec) {
+	slugs := make(seenNames, len(groups))
+	for i := range groups {
+		slugs.addSlug(problems, indexPath(pathJobGroups, i)+".slug", groups[i].Slug, domain.MaxSlugLength)
+	}
+}
+
 func checkJobs(problems *problemList, jobs []JobSpec) {
 	slugs := make(seenNames, len(jobs))
 	for i := range jobs {
 		job, path := &jobs[i], indexPath(pathJobs, i)
 		slugs.addSlug(problems, path+".slug", job.Slug, domain.MaxJobSlugLength)
-		if job.Cron != "" {
-			if err := domain.CheckJobCron(job.Cron); err != nil {
-				problems.add(path+".cron", 0, err.Error())
-			}
+		checkJobFields(problems, path, job)
+	}
+}
+
+func checkJobFields(problems *problemList, path string, job *JobSpec) {
+	refuse := func(field string, err error) {
+		if err != nil {
+			problems.add(path+"."+field, 0, err.Error())
 		}
-		if err := domain.CheckTimezone(job.Timezone); err != nil {
-			problems.add(path+".timezone", 0, err.Error())
-		}
-		if err := domain.CheckPayloadSchema(json.RawMessage(job.PayloadSchema)); err != nil {
-			problems.add(path+".payload_schema", 0, err.Error())
-		}
+	}
+	if job.Cron != "" {
+		refuse("cron", domain.CheckJobCron(job.Cron))
+	}
+	if job.ExecutionWindowCron != "" {
+		refuse("execution_window_cron", domain.CheckJobCron(job.ExecutionWindowCron))
+	}
+	refuse("timezone", domain.CheckTimezone(job.Timezone))
+	refuse("payload_schema", domain.CheckPayloadSchema(json.RawMessage(job.PayloadSchema)))
+	refuse("result_schema", domain.CheckPayloadSchema(json.RawMessage(job.ResultSchema)))
+	if job.RetryPolicy != nil {
+		refuse("retry_policy", job.RetryPolicy.Policy().Validate())
 	}
 }
 
@@ -111,18 +132,72 @@ func checkPipelines(problems *problemList, pipelines []PipelineSpec) {
 	for i := range pipelines {
 		pipeline, path := &pipelines[i], indexPath(pathPipelines, i)
 		slugs.addSlug(problems, path+".slug", pipeline.Slug, domain.MaxSlugLength)
-		if pipeline.Cron == "" {
-			continue
-		}
-		err := domain.CheckCron(pipeline.Cron, pipeline.CronTimezone)
-		if err == nil {
-			err = domain.CheckScheduleInterval(pipeline.Cron, domain.DefaultMinScheduleIntervalSecs*time.Second)
-		}
-		switch {
-		case errors.Is(err, domain.ErrCronTimezone):
-			problems.add(path+".cron_timezone", 0, err.Error())
-		case err != nil:
-			problems.add(path+".cron", 0, err.Error())
-		}
+		checkPipelineSchedule(problems, path, pipeline)
+		checkSteps(problems, path+".steps", pipeline.Steps)
 	}
+	checkSubPipelines(problems, pipelines)
+}
+
+func checkPipelineSchedule(problems *problemList, path string, pipeline *PipelineSpec) {
+	if domain.CheckTimezone(pipeline.CronTimezone) != nil {
+		problems.add(path+".cron_timezone", 0, domain.ErrCronTimezone.Error())
+		return
+	}
+	if pipeline.Cron == "" {
+		return
+	}
+	err := domain.CheckCron(pipeline.Cron, pipeline.CronTimezone)
+	if err == nil {
+		err = domain.CheckScheduleInterval(pipeline.Cron, domain.DefaultMinScheduleIntervalSecs*time.Second)
+	}
+	if err != nil {
+		problems.add(path+".cron", 0, err.Error())
+	}
+}
+
+func checkSteps(problems *problemList, path string, steps []PipelineStepSpec) {
+	graph := make([]domain.PipelineStep, len(steps))
+	for i := range steps {
+		graph[i] = domain.PipelineStep{StepRef: steps[i].StepRef, DependsOn: steps[i].DependsOn}
+	}
+	refused, ok := errors.AsType[*domain.StepGraphError](domain.CheckStepGraph(graph))
+	if !ok {
+		return
+	}
+	message := refused.Reason
+	if refused.Circle != nil {
+		message = circleMessage(message, len(refused.Circle), func(at int) string { return indexPath(path, refused.Circle[at]) })
+	}
+	problems.add(indexPath(path, refused.Step)+"."+refused.Field, 0, message)
+}
+
+// checkSubPipelines refuses pipelines that start each other, and one that starts itself.
+func checkSubPipelines(problems *problemList, pipelines []PipelineSpec) {
+	_, circle := orderPipelines(pipelines)
+	if circle == nil {
+		return
+	}
+	// edge is the step through which a pipeline of the circle starts the next one.
+	edge := func(at int) string {
+		next := pipelines[circle[(at+1)%len(circle)]].Slug
+		steps := pipelines[circle[at]].Steps
+		step := slices.IndexFunc(steps, func(s PipelineStepSpec) bool { return s.SubPipelineSlug == next })
+		return indexPath(indexPath(pathPipelines, circle[at])+".steps", step)
+	}
+	problems.add(edge(0)+"."+fieldSubPipelineSlug, 0, circleMessage("makes a circle of pipelines", len(circle), edge))
+}
+
+// maxCirclePlaces keeps the problem of a long circle short.
+const maxCirclePlaces = 10
+
+// circleMessage names the places of a circle, and never a value of the bundle.
+func circleMessage(reason string, size int, place func(at int) string) string {
+	places := make([]string, 0, maxCirclePlaces+1)
+	for at := range min(size, maxCirclePlaces) {
+		places = append(places, place(at))
+	}
+	if size > maxCirclePlaces {
+		places = append(places, "...")
+	}
+	return reason + ": " + strings.Join(places, ", ")
 }

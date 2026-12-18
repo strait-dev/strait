@@ -21,6 +21,8 @@ func FuzzTOOL112ImportBundle(f *testing.F) {
 		"version: \"1\"\nresources:\n  jobs: &j\n    - *j\n",
 		"version: \"1\"\nexported_at: 10000-01-01T00:00:00Z\n",
 		"version: \"1\"\nresources:\n webhook_subscriptions:\n - url:",
+		"version: \"1\"\nresources:\n  job_groups: [{slug: g, name: G}]\n  jobs:\n    - {slug: a, group_slug: g, endpoint_url: 'https://e.com/?t=<REDACTED>', has_webhook_secret: true, retry_priority_boost: 0, retry_policy: {retry_on: [timeout, timeout]}}\n",
+		"version: \"1\"\nresources:\n  pipelines:\n    - {slug: p, steps: [{step_ref: s, sub_pipeline_slug: q, stage_notifications: {a: <REDACTED>, b: [x]}}]}\n    - {slug: q, steps: [{step_ref: s, sub_pipeline_slug: p, event_notify_url: <REDACTED>}]}\n",
 		"a: &a [x, x]\nb: &b [*a, *a]\nversion: \"1\"\n",
 	} {
 		f.Add([]byte(seed))

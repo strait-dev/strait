@@ -142,17 +142,6 @@ func TestBUN012_ParentEnvironmentIsTurnedIntoASlug(t *testing.T) {
 	})
 }
 
-func TestBUN005_StepABundleCannotHoldFailsTheExport(t *testing.T) {
-	t.Parallel()
-
-	in := fullExport()
-	in.Steps["pipe-1"] = append(in.Steps["pipe-1"], domain.PipelineStep{StepRef: "approve", StepType: domain.PipelineStepTypeApproval})
-	_, err := Export(in)
-	var unsupported *UnsupportedStepError
-	require.ErrorAs(t, err, &unsupported)
-	assert.Equal(t, "approve", unsupported.StepRef)
-}
-
 func TestBUN024_PayloadSchemaIsPlainYAML(t *testing.T) {
 	t.Parallel()
 
@@ -392,7 +381,7 @@ resources:
 		require.NoError(t, err)
 		short.FillDefaults(Defaults{JobMaxAttempts: 3, JobTimeoutSecs: 300})
 		current := mustSnapshot(t, ExportInput{
-			Jobs:      []domain.Job{{ID: "j", Slug: "a", Name: "A", EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 300, Enabled: true, ExecutionMode: domain.ExecutionModeHTTP, Queue: "default"}},
+			Jobs:      []domain.Job{{ID: "j", Slug: "a", Name: "A", EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 300, Enabled: true, ExecutionMode: domain.ExecutionModeHTTP, Queue: "default", RetryPriorityBoost: 1}},
 			Pipelines: []domain.Pipeline{{ID: "p", Slug: "p", Name: "P", Enabled: true}},
 			Steps: map[string][]domain.PipelineStep{"p": {
 				{StepRef: "one", JobID: "j", DependsOn: []string{}, OnFailure: domain.FailPipeline},

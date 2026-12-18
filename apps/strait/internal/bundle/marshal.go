@@ -123,7 +123,7 @@ func (r *strictReader) readKind(node *yaml.Node, want reflect.Type, path string)
 		r.readMap(node, want, path)
 	case reflect.Bool:
 		r.readScalar(node, want, path, "must be true or false")
-	case reflect.Int:
+	case reflect.Int, reflect.Int64:
 		r.readScalar(node, want, path, "must be a whole number")
 	default:
 		r.readScalar(node, want, path, "must be text")

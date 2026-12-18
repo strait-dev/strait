@@ -86,6 +86,7 @@ func indexPath(path string, index int) string { return fmt.Sprintf("%s[%d]", pat
 // Where each kind of resource is in a bundle.
 const (
 	pathEnvironments  = "resources.environments"
+	pathJobGroups     = "resources.job_groups"
 	pathJobs          = "resources.jobs"
 	pathPipelines     = "resources.pipelines"
 	pathSubscriptions = "resources.webhook_subscriptions"

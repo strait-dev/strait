@@ -1,8 +1,9 @@
 package bundle
 
 import (
-	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"strait/internal/domain"
@@ -32,22 +33,26 @@ func (e *MissingEnvironmentSlugError) Error() string {
 	return fmt.Sprintf("environment %q has the parent %q, which is not in this export", e.EnvironmentSlug, e.ParentID)
 }
 
-// UnsupportedStepError reports a pipeline step of a type a bundle cannot hold yet. Written without
-// its type, the step would come back as a job step with no job.
-type UnsupportedStepError struct {
-	PipelineSlug string
-	StepRef      string
-	StepType     domain.PipelineStepType
+// MissingReferenceError reports a resource that points at a row the export does not have. Leaving the
+// reference out would change what the resource does.
+type MissingReferenceError struct {
+	// Kind and Slug name the resource, and Field what points at the row, such as group_slug.
+	Kind  string
+	Slug  string
+	Field string
+	ID    string
 }
 
-func (e *UnsupportedStepError) Error() string {
-	return fmt.Sprintf("pipeline %q step %q has the type %q, which a bundle of version %s cannot hold", e.PipelineSlug, e.StepRef, e.StepType, Version)
+func (e *MissingReferenceError) Error() string {
+	return fmt.Sprintf("the %s of %s %q is %q, which is not in this export", e.Field, e.Kind, e.Slug, e.ID)
 }
 
 // ExportInput holds the project resources one export reads. Callers must load
-// them for a single project; the bundle records no tenant boundary of its own.
+// them for a single project; the bundle records no tenant boundary of its own. A job group or a
+// sub-pipeline that a row points at has to be in JobGroups or Pipelines.
 type ExportInput struct {
 	ProjectID     string
+	JobGroups     []domain.JobGroup
 	Jobs          []domain.Job
 	Pipelines     []domain.Pipeline
 	Steps         map[string][]domain.PipelineStep
@@ -80,16 +85,20 @@ func ExportBundle(
 	})
 }
 
-// Export creates a Bundle from the resources in in. Webhook URLs have their
-// query values and any password redacted, environment variable values are
-// replaced, and no secret of a job or subscription is copied.
+// Export creates a Bundle from the resources in in. URLs have their query values
+// and any password redacted, environment variable values and the texts of
+// stage_notifications are replaced, and no secret of a job or subscription is
+// copied.
 func Export(in ExportInput) (*Bundle, error) {
 	resources, err := Snapshot(in)
 	if err != nil {
 		return nil, err
 	}
 	for i := range resources.Jobs {
-		resources.Jobs[i].WebhookURL = RedactWebhookURL(resources.Jobs[i].WebhookURL)
+		resources.Jobs[i] = redactJob(resources.Jobs[i])
+	}
+	for i := range resources.Pipelines {
+		resources.Pipelines[i] = redactPipeline(resources.Pipelines[i])
 	}
 	for i := range resources.WebhookSubscriptions {
 		resources.WebhookSubscriptions[i].URL = RedactWebhookURL(resources.WebhookSubscriptions[i].URL)
@@ -103,123 +112,270 @@ func Export(in ExportInput) (*Bundle, error) {
 }
 
 // Snapshot returns the resources of one export as Diff compares them with a bundle. It is Export with the
-// webhook URLs in full, so that two subscriptions that differ only in a token stay apart. Use it in
+// URLs and stage_notifications in full, so that two subscriptions that differ only in a token stay apart. Use it in
 // memory only: it may hold a secret.
 func Snapshot(in ExportInput) (*Resources, error) {
-	pipelines, err := exportPipelines(in.Pipelines, in.Steps, in.JobIDToSlug)
+	slugs := newSlugIndex(&in)
+	environments, err := exportEnvironments(in.Environments, slugs)
 	if err != nil {
 		return nil, err
 	}
-	environments, err := exportEnvironments(in.Environments, in.EnvIDToSlug)
+	jobs, err := exportJobs(in.Jobs, slugs)
+	if err != nil {
+		return nil, err
+	}
+	pipelines, err := exportPipelines(in.Pipelines, in.Steps, slugs)
+	if err != nil {
+		return nil, err
+	}
+	workflows, err := exportWorkflows(in.Workflows, slugs)
 	if err != nil {
 		return nil, err
 	}
 	return &Resources{
-		Jobs:                 exportJobs(in.Jobs, in.EnvIDToSlug),
+		Jobs:                 jobs,
+		JobGroups:            exportJobGroups(in.JobGroups),
 		Pipelines:            pipelines,
 		Environments:         environments,
 		WebhookSubscriptions: exportSubscriptions(in.Subscriptions),
-		Workflows:            exportWorkflows(in.Workflows, in.EnvIDToSlug),
+		Workflows:            workflows,
 	}, nil
 }
 
-func exportJobs(jobs []domain.Job, envIDToSlug map[string]string) []JobSpec {
-	specs := make([]JobSpec, 0, len(jobs))
-	for i := range jobs {
-		j := &jobs[i]
-		spec := JobSpec{
-			Slug:                j.Slug,
-			Name:                j.Name,
-			Description:         j.Description,
-			EndpointURL:         j.EndpointURL,
-			FallbackEndpointURL: j.FallbackEndpointURL,
-			MaxAttempts:         j.MaxAttempts,
-			TimeoutSecs:         j.TimeoutSecs,
-			MaxConcurrency:      j.MaxConcurrency,
-			Cron:                j.Cron,
-			Timezone:            j.Timezone,
-			ExecutionMode:       string(j.ExecutionMode),
-			QueueName:           j.Queue,
-			PayloadSchema:       JSONValue(j.PayloadSchema),
-			Tags:                j.Tags,
-			RetryStrategy:       j.RetryStrategy,
-			Enabled:             new(j.Enabled),
-			// The webhook secret is never copied.
-			WebhookURL: j.WebhookURL,
-		}
-
-		// Resolve environment ID to slug.
-		if j.EnvironmentID != "" {
-			if slug, ok := envIDToSlug[j.EnvironmentID]; ok {
-				spec.EnvironmentSlug = slug
-			}
-		}
-
-		specs = append(specs, spec)
-	}
-	return specs
+// slugIndex turns the ids of one project into slugs.
+type slugIndex struct {
+	jobs, groups, pipelines, environments map[string]string
 }
 
-func exportPipelines(pipelines []domain.Pipeline, steps map[string][]domain.PipelineStep, jobIDToSlug map[string]string) ([]PipelineSpec, error) {
-	specs := make([]PipelineSpec, 0, len(pipelines))
-	for at := range pipelines {
-		w := &pipelines[at]
-		spec := PipelineSpec{
-			Slug:              w.Slug,
-			Name:              w.Name,
-			Description:       w.Description,
-			Enabled:           new(w.Enabled),
-			Cron:              w.Cron,
-			CronTimezone:      w.CronTimezone,
-			MaxConcurrentRuns: w.MaxConcurrentRuns,
-		}
+// newSlugIndex finds an environment among the environments themselves, or in EnvIDToSlug when the caller
+// exports only some of them.
+func newSlugIndex(in *ExportInput) slugIndex {
+	environments := make(map[string]string, len(in.Environments)+len(in.EnvIDToSlug))
+	maps.Copy(environments, in.EnvIDToSlug)
+	for i := range in.Environments {
+		environments[in.Environments[i].ID] = in.Environments[i].Slug
+	}
+	groups := make(map[string]string, len(in.JobGroups))
+	for i := range in.JobGroups {
+		groups[in.JobGroups[i].ID] = in.JobGroups[i].Slug
+	}
+	pipelines := make(map[string]string, len(in.Pipelines))
+	for i := range in.Pipelines {
+		pipelines[in.Pipelines[i].ID] = in.Pipelines[i].Slug
+	}
+	return slugIndex{jobs: in.JobIDToSlug, groups: groups, pipelines: pipelines, environments: environments}
+}
 
-		if pipelineSteps := steps[w.ID]; len(pipelineSteps) > 0 {
-			spec.Steps = make([]PipelineStepSpec, len(pipelineSteps))
-			for i := range pipelineSteps {
-				step, err := exportStep(w.Slug, &pipelineSteps[i], jobIDToSlug)
-				if err != nil {
-					return nil, err
-				}
-				spec.Steps[i] = step
-			}
-		}
+// resolve returns the slug of id. No id is no slug; an id without a slug is a *MissingReferenceError.
+func resolve(slugs map[string]string, id, kind, owner, field string) (string, error) {
+	if id == "" {
+		return "", nil
+	}
+	if slug := slugs[id]; slug != "" {
+		return slug, nil
+	}
+	return "", &MissingReferenceError{Kind: kind, Slug: owner, Field: field, ID: id}
+}
 
-		specs = append(specs, spec)
+const (
+	fieldEnvironmentSlug = "environment_slug"
+	fieldGroupSlug       = "group_slug"
+	fieldSubPipelineSlug = "sub_pipeline_slug"
+)
+
+func exportJobs(jobs []domain.Job, slugs slugIndex) ([]JobSpec, error) {
+	specs := make([]JobSpec, len(jobs))
+	for i := range jobs {
+		job := &jobs[i]
+		specs[i] = exportJob(job)
+		var err error
+		specs[i].EnvironmentSlug, err = resolve(slugs.environments, job.EnvironmentID, KindJob, job.Slug, fieldEnvironmentSlug)
+		if err != nil {
+			return nil, err
+		}
+		specs[i].GroupSlug, err = resolve(slugs.groups, job.GroupID, KindJob, job.Slug, fieldGroupSlug)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return specs, nil
 }
 
-// exportStep names the job of a step by its slug instead of its id.
-func exportStep(pipelineSlug string, s *domain.PipelineStep, jobIDToSlug map[string]string) (PipelineStepSpec, error) {
-	if s.StepType.OrJob() != domain.PipelineStepTypeJob {
-		return PipelineStepSpec{}, &UnsupportedStepError{PipelineSlug: pipelineSlug, StepRef: s.StepRef, StepType: s.StepType}
+// exportJob copies the settings of a job that need no other row.
+func exportJob(j *domain.Job) JobSpec {
+	return JobSpec{
+		Slug:                     j.Slug,
+		Name:                     j.Name,
+		Description:              j.Description,
+		Enabled:                  new(j.Enabled),
+		ExecutionMode:            string(j.ExecutionMode),
+		QueueName:                j.Queue,
+		EndpointURL:              j.EndpointURL,
+		FallbackEndpointURL:      j.FallbackEndpointURL,
+		WebhookURL:               j.WebhookURL,
+		HasEndpointSigningSecret: j.EndpointSigningSecret != "",
+		HasWebhookSecret:         j.WebhookSecret != "",
+		Cron:                     j.Cron,
+		CronOverlapPolicy:        string(j.CronOverlapPolicy),
+		Timezone:                 j.Timezone,
+		ExecutionWindowCron:      j.ExecutionWindowCron,
+		PayloadSchema:            JSONValue(j.PayloadSchema),
+		ResultSchema:             JSONValue(j.ResultSchema),
+		Tags:                     j.Tags,
+		DefaultRunMetadata:       j.DefaultRunMetadata,
+		MaxAttempts:              j.MaxAttempts,
+		TimeoutSecs:              j.TimeoutSecs,
+		RunTimeoutSecs:           j.RunTimeoutSecs,
+		RunTTLSecs:               j.RunTTLSecs,
+		RetryStrategy:            j.RetryStrategy,
+		RetryDelaysSecs:          slices.Clone(j.RetryDelaysSecs),
+		RetryPolicy:              exportRetryPolicy(j.RetryPolicy),
+		RetryPriorityBoost:       new(j.RetryPriorityBoost),
+		PoisonPillThreshold:      j.PoisonPillThreshold,
+		MaxConcurrency:           j.MaxConcurrency,
+		MaxConcurrencyPerKey:     j.MaxConcurrencyPerKey,
+		RateLimitMax:             j.RateLimitMax,
+		RateLimitWindowSecs:      j.RateLimitWindowSecs,
+		DedupWindowSecs:          j.DedupWindowSecs,
+		DebounceWindowSecs:       j.DebounceWindowSecs,
+		BatchWindowSecs:          j.BatchWindowSecs,
+		BatchMaxSize:             j.BatchMaxSize,
+		VersionPolicy:            string(j.VersionPolicy),
 	}
-	spec := PipelineStepSpec{
-		StepRef:   s.StepRef,
-		DependsOn: s.DependsOn,
-		Condition: string(s.Condition),
-		OnFailure: string(s.OnFailure),
-	}
-	if s.JobID == "" {
-		return spec, nil
-	}
-	spec.JobSlug = jobIDToSlug[s.JobID]
-	if spec.JobSlug == "" {
-		return PipelineStepSpec{}, &MissingJobSlugError{PipelineSlug: pipelineSlug, StepRef: s.StepRef, JobID: s.JobID}
-	}
-	return spec, nil
 }
 
-// exportEnvironments finds the slug of a parent among the environments themselves, or in
-// envIDToSlug when the caller exports only some of them.
-func exportEnvironments(environments []domain.Environment, envIDToSlug map[string]string) ([]EnvironmentSpec, error) {
-	slugs := make(map[string]string, len(environments))
-	for i := range environments {
-		if environments[i].ID != "" {
-			slugs[environments[i].ID] = environments[i].Slug
+func exportRetryPolicy(p *domain.RetryPolicy) *RetryPolicySpec {
+	if p == nil {
+		return nil
+	}
+	spec := &RetryPolicySpec{
+		Backoff:          string(p.Backoff),
+		InitialDelaySecs: p.InitialDelaySecs,
+		MaxDelaySecs:     p.MaxDelaySecs,
+		DelaysSecs:       slices.Clone(p.DelaysSecs),
+		JitterPct:        p.JitterPct,
+		GiveUpAfterSecs:  p.GiveUpAfterSecs,
+		WindowCron:       p.WindowCron,
+		WindowTimezone:   p.WindowTimezone,
+	}
+	for _, reason := range p.RetryOn {
+		spec.RetryOn = append(spec.RetryOn, string(reason))
+	}
+	return spec
+}
+
+// Policy returns the retry policy the spec describes.
+func (s *RetryPolicySpec) Policy() domain.RetryPolicy {
+	policy := domain.RetryPolicy{
+		Backoff:          domain.RetryBackoffPolicy(s.Backoff),
+		InitialDelaySecs: s.InitialDelaySecs,
+		MaxDelaySecs:     s.MaxDelaySecs,
+		DelaysSecs:       slices.Clone(s.DelaysSecs),
+		JitterPct:        s.JitterPct,
+		GiveUpAfterSecs:  s.GiveUpAfterSecs,
+		WindowCron:       s.WindowCron,
+		WindowTimezone:   s.WindowTimezone,
+	}
+	for _, reason := range s.RetryOn {
+		policy.RetryOn = append(policy.RetryOn, domain.FailureReason(reason))
+	}
+	return policy
+}
+
+func exportJobGroups(groups []domain.JobGroup) []JobGroupSpec {
+	specs := make([]JobGroupSpec, len(groups))
+	for i := range groups {
+		specs[i] = JobGroupSpec{Slug: groups[i].Slug, Name: groups[i].Name, Description: groups[i].Description}
+	}
+	return specs
+}
+
+func exportPipelines(pipelines []domain.Pipeline, steps map[string][]domain.PipelineStep, slugs slugIndex) ([]PipelineSpec, error) {
+	specs := make([]PipelineSpec, len(pipelines))
+	for at := range pipelines {
+		p := &pipelines[at]
+		environment, err := resolve(slugs.environments, p.EnvironmentID, KindPipeline, p.Slug, fieldEnvironmentSlug)
+		if err != nil {
+			return nil, err
+		}
+		specs[at] = PipelineSpec{
+			Slug:              p.Slug,
+			Name:              p.Name,
+			Description:       p.Description,
+			EnvironmentSlug:   environment,
+			Enabled:           new(p.Enabled),
+			Tags:              p.Tags,
+			Cron:              p.Cron,
+			CronTimezone:      p.CronTimezone,
+			CronOverlapPolicy: string(p.CronOverlapPolicy),
+			TimeoutSecs:       p.TimeoutSecs,
+			MaxConcurrentRuns: p.MaxConcurrentRuns,
+			MaxParallelSteps:  p.MaxParallelSteps,
+			UndoOnFailure:     p.UndoOnFailure,
+			VersionPolicy:     string(p.VersionPolicy),
+		}
+		pipelineSteps := steps[p.ID]
+		if len(pipelineSteps) == 0 {
+			continue
+		}
+		specs[at].Steps = make([]PipelineStepSpec, len(pipelineSteps))
+		for i := range pipelineSteps {
+			if specs[at].Steps[i], err = exportStep(p.Slug, &pipelineSteps[i], slugs); err != nil {
+				return nil, err
+			}
 		}
 	}
+	return specs, nil
+}
+
+// exportStep names the jobs and the sub-pipeline of a step by slug instead of by id.
+func exportStep(pipelineSlug string, s *domain.PipelineStep, slugs slugIndex) (PipelineStepSpec, error) {
+	for _, jobID := range []string{s.JobID, s.CompensationJobID} {
+		if jobID != "" && slugs.jobs[jobID] == "" {
+			return PipelineStepSpec{}, &MissingJobSlugError{PipelineSlug: pipelineSlug, StepRef: s.StepRef, JobID: jobID}
+		}
+	}
+	subPipeline, err := resolve(slugs.pipelines, s.SubPipelineID, KindPipeline, pipelineSlug, joinPath(joinPath("steps", s.StepRef), fieldSubPipelineSlug))
+	if err != nil {
+		return PipelineStepSpec{}, err
+	}
+	return PipelineStepSpec{
+		StepRef:                   s.StepRef,
+		StepType:                  string(s.StepType),
+		DependsOn:                 slices.Clone(s.DependsOn),
+		Condition:                 JSONValue(s.Condition),
+		OnFailure:                 string(s.OnFailure),
+		Payload:                   JSONValue(s.Payload),
+		OutputTransform:           s.OutputTransform,
+		JobSlug:                   slugs.jobs[s.JobID],
+		SubPipelineSlug:           subPipeline,
+		MaxNestingDepth:           s.MaxNestingDepth,
+		ApprovalTimeoutSecs:       s.ApprovalTimeoutSecs,
+		ApprovalApprovers:         slices.Clone(s.ApprovalApprovers),
+		EventKey:                  s.EventKey,
+		EventTimeoutSecs:          s.EventTimeoutSecs,
+		EventNotifyURL:            s.EventNotifyURL,
+		EventFilterExpr:           JSONValue(s.EventFilterExpr),
+		EventEmitKey:              s.EventEmitKey,
+		SleepDurationSecs:         s.SleepDurationSecs,
+		RetryMaxAttempts:          s.RetryMaxAttempts,
+		RetryBackoff:              string(s.RetryBackoff),
+		RetryInitialDelaySecs:     s.RetryInitialDelaySecs,
+		RetryMaxDelaySecs:         s.RetryMaxDelaySecs,
+		TimeoutSecsOverride:       s.TimeoutSecsOverride,
+		ExpectedDurationSecs:      s.ExpectedDurationSecs,
+		ConcurrencyKey:            s.ConcurrencyKey,
+		ResourceClass:             s.ResourceClass,
+		CostGateThresholdMicrousd: s.CostGateThresholdMicrousd,
+		CostGateTimeoutSecs:       s.CostGateTimeoutSecs,
+		CostGateDefaultAction:     s.CostGateDefaultAction,
+		StageNotifications:        JSONValue(s.StageNotifications),
+		CompensationJobSlug:       slugs.jobs[s.CompensationJobID],
+		CompensationTimeoutSecs:   s.CompensationTimeoutSecs,
+	}, nil
+}
+
+func exportEnvironments(environments []domain.Environment, slugs slugIndex) ([]EnvironmentSpec, error) {
 	specs := make([]EnvironmentSpec, 0, len(environments))
 	for i := range environments {
 		e := &environments[i]
@@ -229,7 +385,7 @@ func exportEnvironments(environments []domain.Environment, envIDToSlug map[strin
 			IsStandard: e.IsStandard,
 		}
 		if e.ParentID != "" {
-			spec.ParentSlug = cmp.Or(slugs[e.ParentID], envIDToSlug[e.ParentID])
+			spec.ParentSlug = slugs.environments[e.ParentID]
 			if spec.ParentSlug == "" {
 				return nil, &MissingEnvironmentSlugError{EnvironmentSlug: e.Slug, ParentID: e.ParentID}
 			}
@@ -249,41 +405,41 @@ func exportEnvironments(environments []domain.Environment, envIDToSlug map[strin
 	return specs, nil
 }
 
-// exportSubscriptions exports active subscriptions by URL and event types. An
-// inactive subscription is left out so an import cannot switch it back on, and
-// the signing secret is never copied.
+// exportSubscriptions keeps one subscription for each URL, because a bundle names it by URL: the active
+// one, of which a project has at most one, or else the first of the list. The signing secret is never
+// copied.
 func exportSubscriptions(subs []domain.WebhookSubscription) []WebhookSubscriptionSpec {
-	specs := make([]WebhookSubscriptionSpec, 0, len(subs))
+	var specs []WebhookSubscriptionSpec
+	kept := make(map[string]int, len(subs))
 	for i := range subs {
 		sub := &subs[i]
-		if !sub.Active {
-			continue
+		spec := WebhookSubscriptionSpec{URL: sub.WebhookURL, Events: slices.Clone(sub.EventTypes), Active: new(sub.Active)}
+		at, seen := kept[sub.WebhookURL]
+		switch {
+		case !seen:
+			kept[sub.WebhookURL] = len(specs)
+			specs = append(specs, spec)
+		case sub.Active && !specs[at].IsActive():
+			specs[at] = spec
 		}
-		specs = append(specs, WebhookSubscriptionSpec{
-			URL:    sub.WebhookURL,
-			Events: append([]string(nil), sub.EventTypes...),
-		})
-	}
-	if len(specs) == 0 {
-		return nil
 	}
 	return specs
 }
 
 // exportWorkflows records the code version new runs start on. An archived workflow takes no runs and
 // is left out.
-func exportWorkflows(workflows []domain.Workflow, envIDToSlug map[string]string) []WorkflowSpec {
+func exportWorkflows(workflows []domain.Workflow, slugs slugIndex) ([]WorkflowSpec, error) {
 	var specs []WorkflowSpec
 	for i := range workflows {
 		w := &workflows[i]
 		if w.ArchivedAt != nil {
 			continue
 		}
-		specs = append(specs, WorkflowSpec{
-			Slug:            w.Slug,
-			EnvironmentSlug: envIDToSlug[w.EnvironmentID],
-			CodeVersion:     w.Current.CodeVersion,
-		})
+		environment, err := resolve(slugs.environments, w.EnvironmentID, KindWorkflow, w.Slug, fieldEnvironmentSlug)
+		if err != nil {
+			return nil, err
+		}
+		specs = append(specs, WorkflowSpec{Slug: w.Slug, EnvironmentSlug: environment, CodeVersion: w.Current.CodeVersion})
 	}
-	return specs
+	return specs, nil
 }

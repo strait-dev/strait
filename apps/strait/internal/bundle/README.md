@@ -1,34 +1,39 @@
 # bundle
 
-The portable form of a project's configuration: jobs, pipelines, environments, webhook subscriptions
-and a record of its workflows, as one versioned YAML or JSON document. It reads a document strictly,
+The portable form of a project's configuration: environments, job groups, jobs, pipelines, webhook
+subscriptions and a record of its workflows, as one versioned YAML or JSON document. It carries every
+setting a request can set, under the name it has there, with slugs in place of ids. It reads a document strictly,
 names the path of each problem, compares it with what a project has, and gives the comparison a
 checksum. It is a library: no route or loop calls it in the server today.
 
 ## Interface
 
-- `Bundle`, `Resources`, `JobSpec`, `PipelineSpec`, `PipelineStepSpec`, `EnvironmentSpec`,
-  `WebhookSubscriptionSpec`, `WorkflowSpec`: the document, with `Version` (`"1"`). Read
-  `JobSpec.IsEnabled` and `PipelineSpec.IsEnabled`, not the field: an omitted `enabled` means enabled.
+- `Bundle`, `Resources`, `JobSpec`, `RetryPolicySpec`, `JobGroupSpec`, `PipelineSpec`, `PipelineStepSpec`,
+  `EnvironmentSpec`, `WebhookSubscriptionSpec`, `WorkflowSpec`: the document, with `Version` (`"1"`). Read
+  `JobSpec.IsEnabled`, `PipelineSpec.IsEnabled` and `WebhookSubscriptionSpec.IsActive`, not the field: what is
+  omitted is on.
 - `Export(ExportInput)` and `ExportBundle(...)`: build a bundle from stored rows, without secrets.
-  `MissingJobSlugError`, `MissingEnvironmentSlugError` and `UnsupportedStepError` report a row the
-  format cannot carry.
-- `Snapshot(ExportInput)`: the same resources with their full webhook URLs, for `Diff` only.
+  `MissingJobSlugError`, `MissingEnvironmentSlugError` and `MissingReferenceError` report a row that points
+  at one the caller did not pass.
+- `Snapshot(ExportInput)`: the same resources with their secrets in URLs and `stage_notifications`, for `Diff` only.
 - `MarshalYAML(*Bundle)` and `UnmarshalYAML([]byte)`. The read takes YAML or JSON.
-- `Check(*Bundle)`: slugs, duplicates, schedules, time zones, payload schemas and circles of parents.
+- `Check(*Bundle)`: slugs, duplicates, schedules, time zones, schemas, retry policies, the graph of the steps,
+  and circles of parents and of sub-pipelines.
 - `InvalidError` holds each `Problem` with its path, such as `resources.jobs[2].cron`. The read,
   `Check` and `Diff` return it.
-- `Bundle.FillDefaults(Defaults)`: writes the server's defaults where a job leaves them out.
+- `Bundle.FillDefaults(Defaults)`: writes the default of each setting that is left out. `Defaults` holds those
+  of the server's configuration; the others come from `domain`, where the API reads them too.
 - `Diff(bundle, current)`: one `DiffEntry` for each resource of the bundle, with a `DiffAction`
-  (`CREATE`, `UPDATE` or `SKIP`), the fields that change and the fields that need a value.
-  `DependencyOrder()` is the order of the kinds.
+  (`CREATE`, `UPDATE` or `SKIP`), the fields that change and the fields that need a value. A field of a step is
+  `steps.<step_ref>.<field>`. `DependencyOrder()` is the order of the kinds; a parent environment and a
+  sub-pipeline come before what uses them.
 - `Checksum(entries)`: names a diff, so that an apply can prove it does what a person saw.
 - `NewImportResult(diff, failures)`: tallies an apply, marking failed entries by index.
 - `RedactWebhookURL(raw)` and `RedactedPlaceholder`: what takes the place of a secret.
 
 ## Hides
 
-The YAML library, how a payload schema is written as plain YAML, the normal form two resources are
+The YAML library, how a JSON value is written as plain YAML, the normal form two resources are
 compared in, how a subscription is matched with a stored one, and the tally rules.
 
 ## Seams
@@ -46,8 +51,8 @@ None. It reads rows its caller passes and writes nothing.
 
 ## How it works
 
-1. `Export` maps rows to specs, replaces variables and the credentials of webhook URLs with
-   `RedactedPlaceholder`, and `MarshalYAML` writes the result.
+1. `Export` maps rows to specs, replaces variables, the credentials of URLs and the texts of
+   `stage_notifications` with `RedactedPlaceholder`, and `MarshalYAML` writes the result.
 2. An import calls `UnmarshalYAML`, `FillDefaults` and `Check`, in this order. None needs a database.
 3. It reads the rows of the project, calls `Snapshot`, then `Diff`, then `Checksum`.
 4. An apply computes the same again inside its transaction, refuses when the checksum is not the one
@@ -56,29 +61,38 @@ None. It reads rows its caller passes and writes nothing.
 ## Invariants and gotchas
 
 - An exported bundle, a problem, a diff and a checksum never hold a secret. Add a new sensitive field
-  to the redaction in the same change that adds it to a spec. `Snapshot` does hold full webhook URLs,
-  and so does `DiffEntry.CurrentURL`, a `domain.SecretValue`: never store or return them.
+  to `secrets.go` in the same change that adds it to a spec. `Snapshot` does hold full URLs, and so does
+  `DiffEntry.CurrentURL`, a `domain.SecretValue`: never store or return them. The payload of a step, tags, run
+  metadata and schemas are written as they are, as the API returns them.
+- The signing secret and the webhook secret of a job never travel. `has_endpoint_signing_secret` and
+  `has_webhook_secret` say that the job has one, and `NeedsValue` names it when the project has none. The server
+  makes the signing secret of a new job, so that one is not asked for.
+- A new job that calls an endpoint is refused when its `endpoint_url` is redacted: it has no URL to call.
 - The checksum does not see a change to the value of a secret, only to which values are set.
 - Never store `RedactedPlaceholder`. A placeholder keeps the stored value; `NeedsValue` lists those
   with no value to keep.
 - A diff never removes. A resource or a variable the bundle does not name is left alone, so an apply
-  must merge variables rather than replace them.
+  must merge variables rather than replace them. The steps of a pipeline are one list: a step the bundle
+  leaves out is removed, and the diff names it.
 - Subscriptions match by URL: the exact one, or else the one whose URL exports to it. A redacted URL
-  that fits none or more than one is refused, because two can differ only in a token.
+  that fits none or more than one is refused, because two can differ only in a token. An export writes one
+  for each URL: the active one, or else the first the caller passed.
 - An import never creates a workflow: only its code does. A bundle that names one the project lacks
   is refused.
-- Only steps that run a job can be exported. `Check` does not look for a circle of steps: the caller
-  runs the pipeline checks.
+- `Check` looks only at what the bundle holds. Limits, permissions, the addresses of endpoints and the rules of
+  each step type are the API's, and the store refuses a circle that goes through a pipeline the bundle does not name.
 - Resources are keyed by slug, not id, so a bundle moves between projects.
-- The read refuses unknown fields, so a field added to a spec needs a new `Version`. Settings a spec
-  does not carry are not exported, compared or restored.
+- The read refuses unknown fields, so a field added to a spec needs a new `Version`.
+- A new field of a create or update request or of the stored type has to be carried here, or be left out with
+  its reason in `TestBUN001_EverySettingTravelsInABundle` of `internal/api`, which fails otherwise.
 - Aliases, merge keys, more than 1 MiB, more than 128 levels and more than `MaxResources` resources
   are refused, so a small document cannot grow in memory.
 
 ## Testing
 
 Unit tests cover round trips, redaction (including a security test of the YAML output), checks, diffs
-and edge cases. `FuzzTOOL112ImportBundle` takes any document through the read, the diff, a write and a
+and edge cases. `everySetting` gives each setting a value other than its default; the tests export it, read it
+back, and change each field in turn. `FuzzTOOL112ImportBundle` takes any document through the read, the diff, a write and a
 second read. Scenario prefix: `BUN`.
 
 ## Changing it
