@@ -187,6 +187,12 @@ A pipeline run has one of these statuses. The `status` field on the run and the 
 
 `completed`, `failed`, `timed_out`, and `canceled` are final: the run never changes its status again. A retry or a replay makes a new run whose `retry_of_run_id` names the old one.
 
+A `failed` run has a `failure_reason`: `job_error` when a step failed, and `system_error` when Strait ended the run, for example because it made no progress. When the steps of a run are undone, `undo_state` says how far that is. See [Compensating Transactions](/concepts/compensating-transactions#undo-states).
+
+A job run of a step ends no later than its pipeline run: it gets the earlier of its own run timeout and the timeout of the pipeline run.
+
+Canceling a run, its timeout, and the `fail_pipeline` stalled-run action all cancel its open steps, job runs, and event waits. The sub-pipeline runs it started are canceled with it, as are the runs those started. When the run is a sub-pipeline, the step waiting for it fails and that step's failure policy applies.
+
 ## Pause and Resume
 
 `POST /v1/pipeline-runs/{pipelineRunID}/pause` pauses a running pipeline run, and `POST /v1/pipeline-runs/{pipelineRunID}/resume` lets it go on.
@@ -194,12 +200,6 @@ A pipeline run has one of these statuses. The `status` field on the run and the 
 While the run is paused, no step starts. The job runs of its steps that are queued, executing, or waiting for a retry become `paused`, and Strait ignores the result of an execution that was under way. A run that was not started yet because a limit or an endpoint held it back also stays where it is.
 
 The resume queues those job runs again. No attempt is spent, a retry keeps its time, and a job run that had not started gets its full start window again. A step that a [cost budget](/concepts/cost-budgets#held-runs) holds stays held: it starts when a person approves it or the budget has room. You can approve it while the run is paused, and it then starts with the resume.
-
-A `failed` run has a `failure_reason`: `job_error` when a step failed, and `system_error` when Strait ended the run, for example because it made no progress. When the steps of a run are undone, `undo_state` says how far that is. See [Compensating Transactions](/concepts/compensating-transactions#undo-states).
-
-A job run of a step ends no later than its pipeline run: it gets the earlier of its own run timeout and the timeout of the pipeline run.
-
-Canceling a run, its timeout, and the `fail_pipeline` stalled-run action all cancel its open steps, job runs, and event waits. The sub-pipeline runs it started are canceled with it, as are the runs those started. When the run is a sub-pipeline, the step waiting for it fails and that step's failure policy applies.
 
 ## Versioning
 

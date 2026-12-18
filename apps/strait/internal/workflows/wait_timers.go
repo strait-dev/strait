@@ -464,6 +464,9 @@ func (b *waitBatch) startUpTo(ctx context.Context, q *store.Queries, invokes []d
 }
 
 func refusalMessage(refused *store.WorkflowChildRefusal) string {
+	if refused == nil {
+		return "the project reached a run limit"
+	}
 	return fmt.Sprintf("the project reached its limit %s of %d runs, which resets at %s", refused.Limit, refused.Max,
 		refused.ResetAt.UTC().Format(time.RFC3339))
 }

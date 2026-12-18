@@ -453,7 +453,7 @@ func TestHandlePauseRun_AlreadyPaused(t *testing.T) {
 
 	ms := &APIStoreMock{
 		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			return &domain.JobRun{ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
+			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStatePaused, ExecutionMode: domain.ExecutionModeHTTP}, nil
 		},
 	}
 
