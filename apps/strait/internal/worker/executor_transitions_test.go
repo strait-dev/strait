@@ -324,10 +324,8 @@ func TestFailureRunTransition_PoisonPillTerminal(t *testing.T) {
 
 			"poison pill terminal transition should not set retry priority")
 	}
-	meta, ok := transition.fields["metadata"].(map[string]string)
-	require.True(t, ok)
-	require.Equal(t, "3",
-		meta["_error_hash_count"])
+	require.Equal(t, "3", run.Metadata["_error_hash_count"])
+	require.NotContains(t, transition.fields, "metadata", "the store refuses metadata on a final move")
 }
 
 func TestFailureRunTransition_NonRetryableSkipsPoisonMetadata(t *testing.T) {

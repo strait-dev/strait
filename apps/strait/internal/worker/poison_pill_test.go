@@ -341,13 +341,13 @@ func TestHandleFailure_PoisonPillDetection(t *testing.T) {
 			}
 
 			if tc.expectCount != "" {
-				meta, ok := last.fields["metadata"].(map[string]string)
-				require.True(t,
-					ok)
-				assert.Equal(t,
-					tc.expectCount,
-
-					meta["_error_hash_count"])
+				// The run holds the count. Only a retry writes it, for the next attempt.
+				assert.Equal(t, tc.expectCount, run.Metadata["_error_hash_count"])
+				meta, written := last.fields["metadata"].(map[string]string)
+				assert.Equal(t, last.to == domain.RunStateQueued, written, "metadata written by the move to %s", last.to)
+				if written {
+					assert.Equal(t, tc.expectCount, meta["_error_hash_count"])
+				}
 			}
 		})
 	}
@@ -792,9 +792,8 @@ func TestPoisonPill_SameClassDifferentMessage(t *testing.T) {
 		last.
 			to)
 
-	meta, _ := last.fields["metadata"].(map[string]string)
-	assert.Equal(t,
-		"3", meta["_error_hash_count"])
+	assert.Equal(t, "3", run.Metadata["_error_hash_count"])
+	assert.NotContains(t, last.fields, "metadata")
 	errField, _ := last.fields["error"].(string)
 	assert.Contains(t, errField, "poison pill detected")
 }
@@ -847,12 +846,8 @@ func TestPoisonPill_DLQFieldsCorrect(t *testing.T) {
 			"expected finished_at in DLQ fields")
 	}
 
-	meta, _ := last.fields["metadata"].(map[string]string)
-	assert.NotEmpty(
-		t, meta["_error_hash"],
-	)
-	assert.Equal(t,
-		"3", meta["_error_hash_count"])
+	// The store refuses metadata on a final move: the run would stay running.
+	assert.NotContains(t, last.fields, "metadata")
 }
 
 func TestPoisonPill_DoesNotInterfereWithCircuitBreaker(t *testing.T) {
@@ -1084,10 +1079,12 @@ func TestPoisonPill_Integration_VaryingEndpointBodiesCannotBypassThreshold(t *te
 			last.
 				to)
 
-		// Update meta for next iteration
-		meta, _ = last.fields["metadata"].(map[string]string)
-		require.Equal(t,
-			strconv.Itoa(i), meta["_error_hash_count"])
+		require.Equal(t, strconv.Itoa(i), run.Metadata["_error_hash_count"])
+		if i < 3 {
+			// The next attempt reads what the retry wrote.
+			meta, _ = last.fields["metadata"].(map[string]string)
+			require.Equal(t, strconv.Itoa(i), meta["_error_hash_count"])
+		}
 	}
 }
 

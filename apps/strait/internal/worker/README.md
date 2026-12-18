@@ -207,6 +207,8 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
   slots were full at some moment and shrinks when the executor waited too long for a connection on average.
   Slots empty together when a batch of completions commits, and the small dispatch pool is often full for a
   moment, so one sample of either says nothing.
+- **A final move writes no metadata.** The batch statement has no such field and refuses the move. The count of equal
+  errors of the poison pill check goes with the retry only, where the next attempt reads it.
 - **A failed budget check requeues; it does not end the run.** The wait doubles from 5 s to 5 min per failure in
   a row, counted in the run metadata, and spends no attempt.
 - **Do not hold a transaction across a call.** The executor holds no transaction while it calls the customer.
