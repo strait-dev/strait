@@ -3,8 +3,6 @@
 A plain step (`step.run`) that fails and is tried again: the count of its tries, the delay, lost replies, calls that die,
 and another branch that wakes the run during the delay.
 
-The model came before the code (P5-18). Tickets P5-16 and P5-20 fill in the Go names.
-
 ## Promises
 
 1. The saved tries never go above the policy, and the step runs at most once more for each call that died
@@ -39,12 +37,12 @@ A delay of 0 needs no new call: the client may try again in the same call.
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
 | `Claim`, `Crash`, `End` | the call of the run, see [workflowcall](../workflowcall/README.md) |
-| `Try` | the client runs the customer's function |
-| `Save`, `ReplyLost` | the save of the result or the failure, and one whose reply is lost |
-| `AskSleep`, `Suspend` | the client asks to end the call, and the server ends it |
+| `Try` | the client runs the customer's function: `workflowclient.Context.tryStep` |
+| `Save`, `ReplyLost` | the save of the result or the failure, and one whose reply is lost: `workflows.Saver.Save`, where `Saver.decideTry` and `stepPolicy.Next` decide the next try, written by `store.Queries.SaveWorkflowSteps` |
+| `AskSleep`, `Suspend` | the client asks to end the call (`callState.waitRetry`), and the server ends it (`decider.decideWaiting`, `store.Queries.EndWorkflowCall`) |
 | `Fire`, `Wake`, `Tick` | the timer of the next try, the wake of another branch, the database clock |
 
 ## Configurations

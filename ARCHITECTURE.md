@@ -24,6 +24,7 @@ flowchart LR
 
     api --> runs
     api --> pipelines
+    api --> workflows
     sched[scheduler] --> runs
     pipelines --> queue
     runs --> queue
@@ -34,6 +35,8 @@ flowchart LR
     executor[worker] -->|claim| queue
     executor --> dispatch
     executor --> pipelines
+    executor --> workflows
+    workflows --> dispatch
     dispatch -->|signed POST| endpoint([Customer HTTP endpoint])
     dispatch --> grpc
 
@@ -47,6 +50,7 @@ flowchart LR
 | Entry: authentication, tenant scope, REST, the worker plane | `api`, `access`, `projects` | [api](apps/strait/internal/api/README.md), [security](apps/strait/docs/architecture/security.md) |
 | Run path: create, queue, claim, call, finish | `runs`, `queue`, `worker`, `dispatch` | [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md) |
 | Pipelines and time | `pipelines`, `scheduler` | [pipelines](apps/strait/internal/pipelines/README.md), [scheduler](apps/strait/internal/scheduler/README.md) |
+| Code-first workflows, approvals | `workflows`, `approvals` | [workflows](apps/strait/docs/architecture/workflows.md), [approvals](apps/strait/internal/approvals/README.md) |
 | State | `domain`, `store`, `events`, `record` | [data and tenancy](apps/strait/docs/architecture/data-and-tenancy.md) |
 | Limits | `usage`, `ratelimit` | [usage and limits](apps/strait/docs/architecture/usage-and-limits.md) |
 

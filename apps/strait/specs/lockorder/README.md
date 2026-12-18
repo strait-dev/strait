@@ -117,26 +117,24 @@ the attempts left are still locked in run id order, so the order holds.
 
 ## The writers of workflow runs
 
-Checked against the engine branch (v2-p5-p3-engine) and the versions branch (v2-p5-wf-versions). Their names live
-on those branches, so they are written without code marks until they merge. Each takes the order the model already
-checks, so each stands for an actor that is there and adds no new one:
+Each takes the order the model already checks, so each stands for an actor that is there and adds no new one:
 
 | Writer | Locks | Actor |
 |---|---|---|
-| the save of steps (store.SaveWorkflowSteps, workflowSaveSQL) | the open attempts of the round, `ORDER BY a.run_id`, then step rows of those runs; never a run | `beat` |
-| the end of a call (store.EndWorkflowCall, lockWorkflowCall) | the run, then, while its claim holds the run, its open attempt (workflowCallLockSQL), both before the move | `single` |
-| the pause request (store.RequestWorkflowPause) | the run, then its attempt | `single` |
-| the end with version_gone (applyWorkflowVersionGone) | inside the end of the call: the run, then its attempt, then a share lock of its workflow row (store.lockWorkflowVersionGonePolicy) | `single` |
-| the release of held runs (store.ReleaseHeldWorkflowRuns) | the paused runs of a version by id (workflowHeldRunsSQL), then the attempt of each, in id order | `set` |
+| the save of steps (`store.Queries.SaveWorkflowSteps`, `workflowSaveSQL`) | the open attempts of the round, `ORDER BY a.run_id`, then step rows of those runs; never a run | `beat` |
+| the end of a call (`store.Queries.EndWorkflowCall`, `lockWorkflowCall`) | the run, then, while its claim holds the run, its open attempt (`workflowCallLockSQL`), both before the move | `single` |
+| the pause request (`store.Queries.RequestWorkflowPause`) | the run, then its attempt | `single` |
+| the end with version_gone (`applyWorkflowVersionGone`) | inside the end of the call: the run, then its attempt, then a share lock of its workflow row (`lockWorkflowVersionGonePolicy`) | `single` |
+| the release of held runs (`store.Queries.ReleaseHeldWorkflowRuns`) | the paused runs of a version by id (`workflowHeldRunsSQL`), then the attempt of each, in id order | `set` |
 
 The workflow row the end with version_gone locks last is a row no actor of the model takes: a registration
-(store.RegisterWorkflows) locks its workflow rows `FOR NO KEY UPDATE` and no run or attempt in its transaction, and
+(`store.Queries.RegisterWorkflows`) locks its workflow rows `FOR NO KEY UPDATE` and no run or attempt in its transaction, and
 releases held runs only after it committed, so the end, which waits for the workflow while it holds the run, and the
 registration never wait for each other in a cycle.
 
 A save holds attempts only, and every writer that holds an attempt and waits takes attempts in run id order, so a
 save can wait behind a move but never in a cycle with one. The fix of the end race in
-[workflowall-tools](../workflowall-tools/README.md) (workflowCallLockSQL locks the attempt after the run) keeps the
+[workflowall-tools](../workflowall-tools/README.md) (`workflowCallLockSQL` locks the attempt after the run) keeps the
 order of `single`. `workflow_run_steps` is partitioned and has no foreign key to `runs`, so an insert takes no lock
 on a run.
 

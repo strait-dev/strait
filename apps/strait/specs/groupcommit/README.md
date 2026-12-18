@@ -32,7 +32,7 @@ rows, moves and answers through it, so a lost turn there would stop every call o
 
 ## Rules the save of a step must follow
 
-Promises 5 to 8 are for the step saves of P5-20: `store.SaveWorkflowSteps`, `workflowSaveRounds`,
+Promises 5 to 8 are for the step saves: `store.SaveWorkflowSteps`, `workflowSaveRounds`,
 `workflowSaveSQL` and `workflows.Saver.Save`. `workflows.TestConform_SaverStepCap` runs three saves through the
 Saver's group against `GroupCommitSaver.cfg`.
 
