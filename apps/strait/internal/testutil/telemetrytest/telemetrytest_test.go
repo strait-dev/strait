@@ -11,16 +11,18 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
-// What the code reports through the globals is readable in the test, and the globals are back after it.
+// What the code reports through the globals is readable in the test, and nothing of it is left after the test.
 //
 //nolint:paralleltest // installs the global providers
 func TestOBS042_InstallRecordsTheGlobals(t *testing.T) {
-	tracer, meter, propagator, logger := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator(), slog.Default()
+	before, logger := otel.GetTracerProvider(), slog.Default()
+	var rec *Recorder
 
 	t.Run("record", func(t *testing.T) {
-		rec := Install(t)
+		rec = Install(t)
 
 		ctx, span := otel.Tracer("strait").Start(t.Context(), "outer")
 		carrier := propagation.MapCarrier{}
@@ -61,9 +63,15 @@ func TestOBS042_InstallRecordsTheGlobals(t *testing.T) {
 	})
 
 	assert.Same(t, logger, slog.Default())
-	assert.Equal(t, tracer, otel.GetTracerProvider())
-	assert.Equal(t, meter, otel.GetMeterProvider())
-	assert.Equal(t, propagator, otel.GetTextMapPropagator())
+	for name, provider := range map[string]trace.TracerProvider{"the global": otel.GetTracerProvider(), "the one from before": before} {
+		ctx, span := provider.Tracer("strait").Start(context.Background(), "after")
+		assert.False(t, span.SpanContext().IsValid(), "%s starts no span after the test", name)
+		span.End()
+		carrier := propagation.MapCarrier{}
+		otel.GetTextMapPropagator().Inject(ctx, carrier)
+		assert.Empty(t, carrier, name)
+	}
+	assert.Empty(t, rec.SpansNamed("after"), "the recorder of a test that ended hears nothing more")
 }
 
 // Two recorders made with New share nothing, so their tests can run in parallel.

@@ -20,8 +20,11 @@ a `MeterProvider` and a `Logger` to pass to the code. Both return a `Recorder`.
 - A test that calls `Install` must not be parallel: the globals belong to the process.
 - The recorder keeps what the code reported, before any exporter or log handler changes it. A test
   that a value is scrubbed must pass it through the production handler or processor.
-- An instrument or tracer that a package holds in a variable belongs to the first provider that was
-  installed in the process. Read it through `New` and the constructor of the package.
+- An instrument or tracer that a package holds in a variable reports nothing to `Install`. Read it
+  through `New` and the constructor of the package.
+- Do not swap the globals by hand. The defaults of OpenTelemetry pass everything on to the first
+  provider that is set, for ever, so every later test of the package would get real spans. `Install`
+  first replaces them with ones that do nothing.
 - `telemetry.Init` and `telemetry.InitLogBridge` refuse an address outside the machine in a test
   binary, so an environment variable of the developer cannot send the telemetry of a test away.
 

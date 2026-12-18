@@ -13,12 +13,22 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
+)
+
+// The globals OpenTelemetry starts with. Each passes everything on to the first one set after it, for as long as
+// the process lives.
+var (
+	defaultTracer     = otel.GetTracerProvider()
+	defaultMeter      = otel.GetMeterProvider()
+	defaultPropagator = otel.GetTextMapPropagator()
 )
 
 // Recorder holds what one test reported. It is safe for concurrent use.
@@ -50,10 +60,12 @@ func New(tb testing.TB, opts ...sdktrace.TracerProviderOption) *Recorder {
 
 // Install returns a recorder that receives what the code reports through the globals: the tracer
 // and meter providers and the default logger. It also sets the W3C trace propagator the server
-// sets. The test ends with the previous globals back, and it must not be parallel.
+// sets. The test ends with the previous globals back, or with ones that do nothing in place of the
+// defaults, and it must not be parallel.
 func Install(tb testing.TB, opts ...sdktrace.TracerProviderOption) *Recorder {
 	tb.Helper()
 	r := New(tb, opts...)
+	replaceDefaults()
 	tracer, meter, propagator, logger := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator(), slog.Default()
 	otel.SetTracerProvider(r.tracer)
 	otel.SetMeterProvider(r.meter)
@@ -66,6 +78,20 @@ func Install(tb testing.TB, opts ...sdktrace.TracerProviderOption) *Recorder {
 		otel.SetTracerProvider(tracer)
 	})
 	return r
+}
+
+// replaceDefaults puts providers that do nothing in place of the globals OpenTelemetry starts with. Set over a
+// default, a recorder would stay behind it after its test, and every later test of the package would get real spans.
+func replaceDefaults() {
+	if otel.GetTracerProvider() == defaultTracer {
+		otel.SetTracerProvider(tracenoop.NewTracerProvider())
+	}
+	if otel.GetMeterProvider() == defaultMeter {
+		otel.SetMeterProvider(metricnoop.NewMeterProvider())
+	}
+	if otel.GetTextMapPropagator() == defaultPropagator {
+		otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator())
+	}
 }
 
 // TracerProvider returns the provider whose spans the recorder keeps.

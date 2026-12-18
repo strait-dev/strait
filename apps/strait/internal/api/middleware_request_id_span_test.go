@@ -10,7 +10,6 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -20,14 +19,10 @@ import (
 // The chi RequestID middleware sets a request id on the request context;
 // attachAuditContext must in turn stamp that value onto the active OTel span
 // so trace explorers can pivot to the matching log line.
-//
-//nolint:paralleltest // swaps the global tracer provider.
 func TestAttachAuditContext_RequestIDOnSpan_REST134(t *testing.T) {
+	t.Parallel()
 	exporter := tracetest.NewInMemoryExporter()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
-	origTP := otel.GetTracerProvider()
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { otel.SetTracerProvider(origTP) })
 
 	srv := &Server{}
 
