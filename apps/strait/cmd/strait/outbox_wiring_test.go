@@ -26,6 +26,22 @@ func TestOutboxRelayWiringWithoutOptionalSinks(t *testing.T) {
 	require.NoError(t, relay.ExportPending(t.Context()), "no analytics store means nothing to export")
 }
 
+// EVT-069: the exporter of a process that starts while ClickHouse is down keeps its
+// client, or the process would export nothing until a restart.
+func TestConnectClickHouse(t *testing.T) {
+	t.Parallel()
+
+	down := &config.Config{ClickHouseEnabled: true, ClickHouseURL: "clickhouse://127.0.0.1:1", ClickHouseExportEnabled: true}
+	client, ready := connectClickHouse(t.Context(), down)
+	require.NotNil(t, client)
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+	assert.False(t, ready, "reads must not go to a server that is down")
+
+	client, ready = connectClickHouse(t.Context(), &config.Config{})
+	assert.Nil(t, client, "ClickHouse is off")
+	assert.False(t, ready)
+}
+
 func TestSessionURL(t *testing.T) {
 	t.Parallel()
 

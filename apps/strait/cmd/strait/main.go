@@ -184,28 +184,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		slog.SetDefault(slog.New(tee))
 	}
 
-	// Initialize ClickHouse (optional analytics backend).
-	// ClickHouse is never required for operational correctness; degrade gracefully.
-	chClient, err := clickhouse.New(clickhouse.Config{
-		URL:          cfg.ClickHouseURL,
-		Database:     cfg.ClickHouseDatabase,
-		Enabled:      cfg.ClickHouseEnabled,
-		MaxOpenConns: 10,
-		MaxIdleConns: 5,
-	}, slog.Default())
-	if err != nil {
-		slog.Warn("clickhouse unavailable, analytics disabled", "error", err)
-	}
-	if chClient != nil {
-		if err := clickhouse.CreateSchema(ctx, chClient); err != nil {
-			slog.Warn("clickhouse schema creation failed, analytics disabled", "error", err)
-			_ = chClient.Close()
-			chClient = nil
-		}
-	}
-	if chClient != nil {
-		slog.Info("clickhouse enabled", "database", cfg.ClickHouseDatabase)
-	}
+	chClient, chReady := connectClickHouse(ctx, cfg)
 
 	waker := wake.New(slog.Default())
 	pools, err := connectDatabasePools(ctx, cfg, waker.Instrument)
@@ -294,7 +273,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 		RunAdmission:        queue.UsageRunAdmission(usageRT.svc),
 		RunCounter:          queue.UsageRunCounter(usageRT.svc),
 	}, bp, func(queries *store.Queries) error {
-		if chClient != nil {
+		if chReady {
 			queries.SetClickHouseDB(chClient.DB())
 		}
 		queries.SetSealer(sealer)
@@ -366,7 +345,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	logPostgresSettings(ctx, paths.background.queries)
 	var chAnalytics api.AnalyticsStore
-	if chClient != nil {
+	if chReady {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
 	cacheRegistry, cacheBus := newCacheBus(pub)
@@ -462,6 +441,42 @@ func runServe(ctx context.Context, modeOverride string) error {
 
 	slog.Info("strait stopped")
 	return nil
+}
+
+// clickHouseStartTimeout bounds how long a ClickHouse that does not answer holds up the start.
+const clickHouseStartTimeout = 10 * time.Second
+
+// connectClickHouse returns the client and whether the server answered. ClickHouse is never required
+// for operational correctness, so a server that is down does not stop the start: the exporter keeps the
+// client, makes the tables when the server answers and exports what waited. Analytics reads stay on
+// PostgreSQL for the life of this process, because they would fail for as long as ClickHouse is down.
+func connectClickHouse(ctx context.Context, cfg *config.Config) (client *clickhouse.Client, ready bool) {
+	client, err := clickhouse.New(clickhouse.Config{
+		URL:          cfg.ClickHouseURL,
+		Database:     cfg.ClickHouseDatabase,
+		Enabled:      cfg.ClickHouseEnabled,
+		MaxOpenConns: 10,
+		MaxIdleConns: 5,
+	}, slog.Default())
+	if err != nil {
+		slog.Error("clickhouse client cannot be made, nothing is exported by this process", "error", err)
+		return nil, false
+	}
+	if client == nil {
+		return nil, false
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, clickHouseStartTimeout)
+	defer cancel()
+	err = client.Ping(pingCtx)
+	if err == nil {
+		err = client.EnsureSchema(ctx)
+	}
+	if err != nil {
+		slog.Warn("clickhouse unavailable at start, the export waits for it and analytics reads use postgres", "error", err)
+		return client, false
+	}
+	slog.Info("clickhouse enabled", "database", cfg.ClickHouseDatabase)
+	return client, true
 }
 
 // startExporter starts the analytics exporter on a context the shutdown signal does not end:

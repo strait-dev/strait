@@ -204,6 +204,21 @@ func TestBatchOnClickHouse(t *testing.T) {
 		assert.Equal(t, [3]int{}, f.runs(t, ctx, "unnamed"))
 	})
 
+	t.Run("INS-090 EVT-069 a client that made no schema makes it before its first batch", func(t *testing.T) {
+		f.exec(t, ctx, `CREATE DATABASE empty`)
+		late := make([]batchFixture, 2)
+		for i := range late {
+			client, err := clickhouse.New(clickhouse.Config{URL: server.URL, Database: "empty", Enabled: true}, nil)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, client.Close()) })
+			late[i] = batchFixture{client: client, exporter: clickhouse.NewExporter(client, clickhouse.ExporterConfig{Enabled: true}, nil)}
+		}
+		batch, rows := batchOf(now), spread("late")
+		require.NoError(t, late[0].exporter.Insert(ctx, batch, rows))
+		require.NoError(t, late[1].exporter.Insert(ctx, batch, rows))
+		assert.Equal(t, [3]int{2, 2, 2}, late[0].runs(t, ctx, "late"), "the views and the token windows were there for the first batch")
+	})
+
 	t.Run("EVT-231 a row of every table keeps its project and environment", func(t *testing.T) {
 		// A table made by a release before the column gets it at the next start.
 		f.exec(t, ctx, `ALTER TABLE run_events DROP COLUMN environment_id`)

@@ -87,9 +87,9 @@ type Config struct {
 	SLO               SLOWaker
 	Analytics         Analytics
 	// ExportConfigured says the installation exports to analytics, also when this
-	// process could not reach the store as it started and has no Analytics. Its events
-	// then wait for a process that can export them. Without it, and with no Analytics,
-	// a published event counts as exported and may be deleted.
+	// process has no Analytics because it could not make its client. Its events then
+	// wait for a process that can export them. Without it, and with no Analytics, a
+	// published event counts as exported and may be deleted.
 	ExportConfigured bool
 	Drain            LogDrain
 

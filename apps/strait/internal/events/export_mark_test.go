@@ -114,8 +114,8 @@ func TestRelayWithoutAnalyticsMarksEveryEventExported(t *testing.T) {
 	})
 }
 
-// EVT-069: a process that starts while the analytics store is down has no exporter. The
-// events it publishes must wait for one that has, or the prune would drop them unexported.
+// EVT-069: a process without an exporter in an installation that exports publishes events that must
+// wait for a process that has one, or the prune would drop them unexported.
 func TestRelayWithoutItsExporterLeavesEventsToExport(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("export-mark-outage-project")

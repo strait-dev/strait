@@ -409,7 +409,11 @@ func (e *Exporter) flushWithin(ctx context.Context, timeout time.Duration) {
 	batch := taken.records()
 	flushCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if err := e.insertBatch(flushCtx, batch); err != nil {
+	err := e.client.EnsureSchema(flushCtx)
+	if err == nil {
+		err = e.insertBatch(flushCtx, batch)
+	}
+	if err != nil {
 		e.logger.Error("clickhouse exporter flush failed", "count", len(batch), "error", err)
 		if e.metrics != nil && e.metrics.FlushFailures != nil {
 			e.metrics.FlushFailures.Add(ctx, 1)

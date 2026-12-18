@@ -6,6 +6,7 @@ package crash
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"testing"
 	"time"
 
@@ -39,15 +40,27 @@ type exportStack struct {
 
 func startExportStack(ctx context.Context, t *testing.T) exportStack {
 	t.Helper()
+	server := startClickHouse(ctx, t)
+	return startExportStackAt(ctx, t, server, server.URL)
+}
+
+func startClickHouse(ctx context.Context, t *testing.T) *testutil.TestClickHouse {
+	t.Helper()
 	server, err := testutil.SetupTestClickHouse(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, server.Terminate(context.WithoutCancel(ctx))) })
+	return server
+}
+
+// startExportStackAt gives the processes exportURL as the address of the server.
+func startExportStackAt(ctx context.Context, t *testing.T, server *testutil.TestClickHouse, exportURL string) exportStack {
+	t.Helper()
 	s := Start(t, Config{
 		Processes: RelayProcesses(nil),
 		Endpoint:  EndpointConfig{Dedupe: true},
 		Env: map[string]string{
 			"CLICKHOUSE_ENABLED":        "true",
-			"CLICKHOUSE_URL":            server.URL,
+			"CLICKHOUSE_URL":            exportURL,
 			"CLICKHOUSE_DATABASE":       testutil.TestClickHouseDatabase,
 			"CLICKHOUSE_EXPORT_ENABLED": "true",
 		},
@@ -167,6 +180,53 @@ func TestClickHouseExportKill(t *testing.T) {
 			s.assertExportedOnce(ctx, t, runs)
 		})
 	}
+}
+
+// TestClickHouseExportStartsDuringOutage starts every process while ClickHouse is
+// down and has no tables. They serve runs, lose no event, and export once the server
+// answers, with no restart.
+func TestClickHouseExportStartsDuringOutage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
+	defer cancel()
+	server := startClickHouse(ctx, t)
+	exportURL, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	direct := exportURL.Host
+	proxy, err := newPostgresProxy(ctx, direct)
+	require.NoError(t, err)
+	t.Cleanup(proxy.Close)
+	proxy.Cut()
+	exportURL.Host = proxy.Addr()
+	s := startExportStackAt(ctx, t, server, exportURL.String())
+
+	t.Run("EVT-069 EVT-224 processes that started without ClickHouse export once it answers", func(t *testing.T) {
+		const runs = 5
+		accepted := make(map[string]string, runs)
+		for i := range runs {
+			key := fmt.Sprintf("outage-%d", i)
+			run, err := s.TriggerRun(ctx, s.jobID, key)
+			require.NoError(t, err)
+			accepted[key] = run
+		}
+		_, err := s.WaitFinished(ctx, accepted, recoveryBound)
+		require.NoError(t, err, "runs do not wait for ClickHouse")
+		_, _, err = relayWait(ctx, time.Minute, "the finished runs to be published", func(ctx context.Context) (int, error) {
+			return s.countRows(ctx, `SELECT count(*) FROM event_outbox WHERE project_id = $1 AND published_at IS NULL`)
+		}, func(n int) bool { return n == 0 })
+		require.NoError(t, err)
+		waiting, err := s.countRows(ctx, `SELECT count(DISTINCT aggregate_id) FROM event_outbox WHERE project_id = $1 AND exported_at IS NULL`)
+		require.NoError(t, err)
+		assert.Equal(t, runs, waiting, "an event was marked exported while nothing could be exported")
+		tables, err := s.analytics.count(ctx, `SELECT count() FROM system.tables WHERE database = ?`, testutil.TestClickHouseDatabase)
+		require.NoError(t, err)
+		require.Zero(t, tables, "a process reached ClickHouse before it was up")
+		starts := []int{s.a.Starts(), s.b.Starts()}
+
+		proxy.Repoint(direct)
+		s.waitExported(ctx, t)
+		s.assertExportedOnce(ctx, t, runs)
+		assert.Equal(t, starts, []int{s.a.Starts(), s.b.Starts()}, "a process was restarted")
+	})
 }
 
 // TestClickHouseExportKills kills whichever relay exports, at both points and again

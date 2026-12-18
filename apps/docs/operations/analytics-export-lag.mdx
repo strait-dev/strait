@@ -41,10 +41,10 @@ The `engine` and `all` mode processes log `analytics export is behind` with two 
 | `export_configured` | `exporter_running` | Meaning |
 |---|---|---|
 | `true` | `true` | The process can export. Go to step 3. |
-| `true` | `false` | The process could not reach ClickHouse when it started, and does not try again. Fix ClickHouse, then restart this process. |
+| `true` | `false` | The process could not make its ClickHouse client, so it does not export. Look for `clickhouse client cannot be made` in its log, correct `CLICKHOUSE_URL`, then restart it. |
 | `false` | `false` | The export is switched off while events still wait. Go to step 4. |
 
-Only the process that leads the event relay exports. When the leader has no exporter, nothing is exported until it restarts.
+Only the process that leads the event relay exports. When the leader has no exporter, nothing is exported until another process leads or this one is restarted. A process that started while ClickHouse was down has an exporter, and exports once ClickHouse answers.
 
 ## 3. If the Export Fails
 
@@ -54,7 +54,7 @@ Check:
 - the logs for `export outbox events`, which carries the error of ClickHouse
 - free disk space on ClickHouse, and the permissions of its user
 
-Expected result: once ClickHouse answers, the age falls without a restart of a process that has an exporter. The backlog is sent one batch after another, and the next retention pass deletes what is due.
+Expected result: once ClickHouse answers, the age falls without a restart. The export tries again after 2 seconds, and waits longer after each failure, up to 60 seconds. The backlog is sent one batch after another, and the next retention pass deletes what is due.
 
 ## 4. If ClickHouse Was Removed on Purpose
 

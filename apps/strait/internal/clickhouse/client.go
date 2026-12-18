@@ -24,6 +24,9 @@ type Client struct {
 	logger *slog.Logger
 	// deduplicateInsert caches hasDeduplicateInsert.
 	deduplicateInsert atomic.Pointer[bool]
+	// schemaPending is set until EnsureSchema has made the tables. schemaLock holds one value while it does.
+	schemaPending atomic.Bool
+	schemaLock    chan struct{}
 }
 
 // Config holds ClickHouse connection settings.
@@ -35,7 +38,8 @@ type Config struct {
 	MaxIdleConns int    // Max idle connections (default 5)
 }
 
-// New creates a new ClickHouse client. Returns nil if disabled.
+// New creates a new ClickHouse client. Returns nil if disabled. It does not connect, so the server may be down: a caller
+// that writes calls EnsureSchema first, as the Exporter does.
 func New(cfg Config, logger *slog.Logger) (*Client, error) {
 	if !cfg.Enabled {
 		return nil, nil //nolint:nilnil // nil client is a valid disabled state.
@@ -69,7 +73,40 @@ func New(cfg Config, logger *slog.Logger) (*Client, error) {
 	db.SetMaxIdleConns(maxIdle)
 	db.SetConnMaxLifetime(connMaxLifetime)
 
-	return &Client{db: db, logger: logger}, nil
+	client := &Client{db: db, logger: logger, schemaLock: make(chan struct{}, 1)}
+	client.schemaPending.Store(true)
+	return client, nil
+}
+
+// EnsureSchema makes the tables, unless this client already has. Nothing may be written before it succeeded: a table
+// without its token window keeps no token, and a missing view counts nothing.
+func (c *Client) EnsureSchema(ctx context.Context) error {
+	if c == nil || !c.schemaPending.Load() {
+		return nil
+	}
+	select {
+	case c.schemaLock <- struct{}{}:
+		defer func() { <-c.schemaLock }()
+	case <-ctx.Done():
+		return fmt.Errorf("wait for the clickhouse schema: %w", ctx.Err())
+	}
+	if !c.schemaPending.Load() {
+		return nil
+	}
+	if err := CreateSchema(ctx, c); err != nil {
+		return fmt.Errorf("create the clickhouse schema: %w", err)
+	}
+	c.schemaPending.Store(false)
+	c.logger.Info("clickhouse schema ready")
+	return nil
+}
+
+// Ping reports why the server does not answer.
+func (c *Client) Ping(ctx context.Context) error {
+	if c == nil || c.db == nil {
+		return errors.New("clickhouse: client is nil")
+	}
+	return c.db.PingContext(ctx)
 }
 
 // Healthy returns true if the ClickHouse connection is alive.

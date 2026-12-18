@@ -13,6 +13,8 @@ works in full. `internal/events` (the relay's export step) and the webhook worke
   `DB`, `Exec`, `Query`, `QueryRow`.
 - `CreateSchema(ctx, client)`: creates the tables below if they are missing, adds later columns, and sets the
   token windows.
+- `Client.EnsureSchema(ctx)`: `CreateSchema`, once in the life of a client made by `New`. `Ping(ctx)` says why the server
+  does not answer. `New` does not connect, so a server that is down gives a client all the same.
 - `NewExporter(client, ExporterConfig, logger)`, `Start(ctx)`, `Stop()`, `Enqueue(record) bool`,
   `PendingCount`, `PendingSnapshot`, `WithMetrics`. Record types:
   `RunEventRecord`, `RunAnalyticsRecord`, `PipelineApprovalEventRecord`, `JobMetadataRecord`,
@@ -48,8 +50,9 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
 
 ## How it works
 
-1. `cmd/strait` builds the client and exporter when enabled, calls `CreateSchema`, and starts the
-   exporter before the workers.
+1. `cmd/strait` builds the client and exporter when enabled, calls `EnsureSchema`, and starts the
+   exporter before the workers. When the server is down, the start goes on, and `Insert` and the flush call
+   `EnsureSchema` again before they write: without the token windows a repeated batch would be counted twice.
 2. `Enqueue` appends to a bounded ring and returns false when the record is dropped; a flush runs every
    `CLICKHOUSE_FLUSH_INTERVAL` or `CLICKHOUSE_BATCH_SIZE` records.
 3. A failed batch is requeued until it is over the byte cap or out of retries, then dropped and

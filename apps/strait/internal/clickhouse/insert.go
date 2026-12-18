@@ -78,13 +78,14 @@ func (e *Exporter) Insert(ctx context.Context, batch Batch, records []any) error
 	if len(records) == 0 {
 		return nil
 	}
-	table := TableOf(records[0])
-	for _, record := range records {
-		if t := TableOf(record); t == "" || t != table {
-			return fmt.Errorf("clickhouse insert: a %T does not belong in a batch of %q", record, table)
-		}
+	if err := checkOneTable(records); err != nil {
+		return fmt.Errorf("clickhouse insert: %w", err)
 	}
 
+	// Its error is never ErrRefused: it says nothing about the rows.
+	if err := e.client.EnsureSchema(ctx); err != nil {
+		return fmt.Errorf("clickhouse insert: %w", err)
+	}
 	supersedes, err := e.client.hasDeduplicateInsert(ctx)
 	if err != nil {
 		return fmt.Errorf("clickhouse insert: %w", err)
@@ -107,6 +108,17 @@ func (e *Exporter) Insert(ctx context.Context, batch Batch, records []any) error
 			return fmt.Errorf("%w: %w", ErrRefused, err)
 		}
 		return err
+	}
+	return nil
+}
+
+// checkOneTable reports a record that goes to no table, or not to the first one's.
+func checkOneTable(records []any) error {
+	table := TableOf(records[0])
+	for _, record := range records {
+		if t := TableOf(record); t == "" || t != table {
+			return fmt.Errorf("a %T does not belong in a batch of %q", record, table)
+		}
 	}
 	return nil
 }

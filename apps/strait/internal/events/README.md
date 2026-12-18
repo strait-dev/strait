@@ -111,7 +111,7 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    a chain's head is locked only for that append and the commit. Round trips do not grow with the
    batch. With an analytics store, the same mark also sets exported on an event that would write no
    row; with none configured, on every event. `Config.ExportConfigured` without `Analytics` is a process that
-   started while the store was down: it marks nothing that has a row, so the events wait for one that can export.
+   could not make its client: it marks nothing that has a row, so the events wait for one that can export.
 4. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record entries
    the pass appended or announced are queued on the log drain.
 5. A loop on the leader exports finished runs, pipeline runs, steps, event waits and approvals to

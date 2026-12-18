@@ -172,9 +172,15 @@
   {
     "name": "clickhouse-export",
     "job": 2,
-    "run": "^TestClickHouseExport",
+    "run": "^TestClickHouseExportKills?$",
     "kills": "20",
     "seconds": 100
+  },
+  {
+    "name": "clickhouse-export-outage",
+    "job": 1,
+    "run": "^TestClickHouseExportStartsDuringOutage$",
+    "seconds": 40
   },
   {
     "name": "workflows-cleanup-waits",
