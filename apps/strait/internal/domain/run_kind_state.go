@@ -10,10 +10,8 @@ import (
 // holds for every kind.
 
 // codeFirstOnlyMoves are the moves a code-first run (a workflow or an agent) makes and a job does
-// not. A person can pause it between two calls, and a resume sends it back to a wait that is still
-// open.
+// not. A person can pause it while it waits, and a resume sends it back to a wait that is still open.
 var codeFirstOnlyMoves = map[RunStateName][]RunStateName{
-	RunStateQueued:  {RunStatePaused},
 	RunStateWaiting: {RunStatePaused},
 	RunStatePaused:  {RunStateWaiting},
 }

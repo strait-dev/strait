@@ -507,9 +507,10 @@ Purge ==
 (* Pause and resume                                                        *)
 (***************************************************************************)
 \* handlePauseRun and MarkJobRunsPausedByPipelineRun: running -> paused, which
-\* releases the claim. The open attempt stays.
+\* releases the claim. The open attempt stays. The second also takes a queued run,
+\* which keeps the time of its retry.
 Pause ==
-    /\ "pause" \in Features /\ pauses = 0 /\ st = "running"
+    /\ "pause" \in Features /\ pauses = 0 /\ st \in {"running", "queued"}
     /\ st' = "paused" /\ pauses' = 1
     /\ IF "release" \in Guards THEN owner' = 0 /\ kept' = {}
                                ELSE UNCHANGED <<owner, kept>>
@@ -518,13 +519,16 @@ Pause ==
 
 \* handleResumeRun and RequeuePausedRuns: paused -> queued, a new generation and
 \* the same attempt. Without "release" neither move raises the generation, so
-\* the paused holder still matches it.
+\* the paused holder still matches it. A retry that is not due yet keeps its time,
+\* and a run that never started gets its start window again.
 Resume ==
     /\ "pause" \in Features /\ st = "paused"
-    /\ st' = "queued" /\ reason' = "none" /\ owner' = 0 /\ retry' = "none"
+    /\ st' = "queued" /\ reason' = "none" /\ owner' = 0
+    /\ retry' = IF retry = "waiting" THEN retry ELSE "none"
+    /\ ttl' = (ttl /\ claims > 0)
     /\ wk' = "none"
     /\ kept' = IF "release" \in Guards \/ owner = 0 THEN {} ELSE kept \cup {owner}
-    /\ UNCHANGED <<att, gone, hb, ttl, ex, task, reaper, expirer, canceler, sched,
+    /\ UNCHANGED <<att, gone, hb, ex, task, reaper, expirer, canceler, sched,
                    history>>
 
 -----------------------------------------------------------------------------

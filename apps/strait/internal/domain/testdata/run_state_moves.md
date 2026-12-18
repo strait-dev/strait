@@ -5,7 +5,7 @@ either one alone fails the test.
 | From | To |
 |---|---|
 | `scheduled` | `queued`, `canceled`, `expired` |
-| `queued` | `running`, `canceled`, `expired`, `timed_out` |
+| `queued` | `running`, `canceled`, `expired`, `timed_out`, `paused` |
 | `running` | `waiting`, `paused`, `completed`, `failed`, `timed_out`, `canceled`, `dead_letter`, `queued` |
 | `waiting` | `running`, `queued`, `timed_out`, `canceled` |
 | `paused` | `queued`, `canceled`, `timed_out` |

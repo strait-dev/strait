@@ -471,7 +471,7 @@ func TestRuns_MarkJobRunsPausedByPipelineRun_HappyPath(t *testing.T) {
 	require.Equal(t, 1, openAttempts, "the same attempt continues when the run runs again")
 }
 
-func TestRuns_MarkJobRunsPausedByPipelineRun_SkipsNonExecuting(t *testing.T) {
+func TestRuns_MarkJobRunsPausedByPipelineRun_QueuedRun(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -488,7 +488,7 @@ func TestRuns_MarkJobRunsPausedByPipelineRun_SkipsNonExecuting(t *testing.T) {
 		ProjectID: new(projectID),
 	})
 
-	// Queued run should not be paused.
+	// PIPE-280: a run that is still queued is paused too, so that no claim starts it.
 	jobRun := baseRun(stepJob, newID())
 	jobRun.Status = domain.RunStateQueued
 	require.NoError(t, q.CreateRun(ctx,
@@ -500,7 +500,10 @@ func TestRuns_MarkJobRunsPausedByPipelineRun_SkipsNonExecuting(t *testing.T) {
 
 	count, err := q.MarkJobRunsPausedByPipelineRun(ctx, wfRun.ID)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.EqualValues(t, 1, count)
+	got, err := q.GetRun(ctx, jobRun.ID)
+	require.NoError(t, err)
+	require.Equal(t, domain.RunStatePaused, got.Status)
 }
 
 func TestRuns_MarkJobRunsPausedByPipelineRun_Empty(t *testing.T) {

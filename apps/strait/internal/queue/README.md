@@ -45,7 +45,7 @@ The API, the worker, the scheduler, the pipeline engine and `cmd/strait` call it
   caller report how its transaction ends so the lease is settled at that commit. `ReserveEnqueues` takes the
   tokens of many runs at once, and `EnqueueReservation.Release` gives back the ones no run used.
 - **Loops the caller runs:** `Backpressure.RunRefills` (refills the leases ahead of the enqueues), `RunTicker` (ticks, redelivery of returned events, table rotation),
-  `ActivateDueRuns` (due delayed runs, retries, snoozes), `ReconcileReadyRuns` (queued runs whose ready
+  `ActivateDueRuns` (due delayed runs, retries, snoozes, but none that a paused pipeline run holds), `ReconcileReadyRuns` (queued runs whose ready
   event is gone), `ReleaseParkedRuns` and `ReleaseGatedRuns` (parked runs that have room),
   `RequeuePausedJobRuns` (`RequeuePausedJobRunsInTx` on a transaction the caller holds),
   `HealthSampler.Run`, and the `QueueNotifier` that turns a wake into a poll.

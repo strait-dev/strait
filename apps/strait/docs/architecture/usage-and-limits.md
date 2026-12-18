@@ -99,7 +99,8 @@ claims, past the project setting `max_reported_cost_per_run_microusd` is refused
 that held it; a budget that blocks still applies at its next claim. A sweep in `engine` and `all`
 modes (`usage.Budgets.ReleaseHeld`, every 15 s) queues held runs whose budgets have room again,
 because a limit was raised, a budget removed, or a new period began. Either way the run is queued
-once.
+once. A run of a paused pipeline run is not queued: an approval is recorded and the resume queues the run,
+and the sweep waits for the resume (`specs/pipelinepause`).
 
 **A project is read.** `GET /v1/usage/meters?project_id=...&from=...&to=...` returns the
 per-meter totals, the daily rows, and the standing against each configured limit (`usage.Report`

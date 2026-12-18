@@ -87,6 +87,7 @@ which function or statement each action stands for.
 | [tickerleader](tickerleader/README.md) | the queue ticker on the one engine that leads: a gap between two leaders hides no committed event from a claim, and two leaders never rotate the event tables twice in a period |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
 | [pipelinerun](pipelinerun/README.md) | a pipeline run as a row of `runs`, with its step runs and its undo, against the tables of `internal/domain`: pause, failure policies, timeouts, retry, retention, the stalled-run pass, and who owns a large step output |
+| [pipelinepause](pipelinepause/README.md) | the pause of a pipeline run against the claim, the wake, the budget release and the resume of a step's job run |
 | [workflowcall](workflowcall/README.md) | the calls of a code-first workflow run: saved steps, the claim check, pause, cancel, crash loops, a pause request across a lost lease, and the cleanup run; checked against the engine and lifecycle branches |
 | [workflowselect](workflowselect/README.md) | the winner of `step.select` and `step.race`, and the keys of the steps in their branches |
 | [workflowwait](workflowwait/README.md) | the waits of a workflow run: sleeps, events, child runs, several at once and a select, against early events, timers of an old leader and crashes |

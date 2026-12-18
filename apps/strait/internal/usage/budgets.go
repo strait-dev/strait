@@ -48,6 +48,9 @@ type BudgetTx interface {
 	// the budgets that apply to a run of it.
 	CostBudgetsForRun(ctx context.Context, scope store.ProjectScope, runID string) (string, domain.CostBudgetSet, error)
 	RunJobID(ctx context.Context, scope store.ProjectScope, runID string) (string, error)
+	// LockPipelineOfRun reports whether the run is one of a paused pipeline run, which then stays
+	// paused until the transaction ends.
+	LockPipelineOfRun(ctx context.Context, scope store.ProjectScope, runID string) (bool, error)
 	LockRunForCost(ctx context.Context, scope store.ProjectScope, runID string) (domain.CostRun, error)
 	SumReportedRunCost(ctx context.Context, scope store.ProjectScope, runID, keyPrefix string) (int64, error)
 	GetProjectSettings(ctx context.Context, scope store.ProjectScope) (domain.ProjectSettings, error)

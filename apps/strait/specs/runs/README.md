@@ -41,13 +41,13 @@ Taken from [run-lifecycle.md](../../docs/architecture/run-lifecycle.md) and the 
 
 | File | Model | Checks | Result |
 |---|---|---|---|
-| `Runs.cfg` | the code, HTTP mode | every property | holds, 82,742 distinct states |
-| `RunsWorkerMode.cfg` | the code, worker mode | every property | holds, 154,922 distinct states |
+| `Runs.cfg` | the code, HTTP mode | every property | holds, 103,464 distinct states |
+| `RunsWorkerMode.cfg` | the code, worker mode | every property | holds, 182,292 distinct states |
 | `RunsAttempts.cfg` | the code, 3 attempts and 2 faults | the attempt properties | holds, 942 distinct states |
-| `RunsFull.cfg` | the code with every path that writes `runs.state` (dependency holds, snooze, non-retryable endings, the dead-letter cap, bulk cancel, retention) | every safety property | holds, 504,402 distinct states |
-| `RunsLive.cfg` | the same, with the loops and wakes fair | `Terminates`, `TimersFire`, `QueuedMovesOn` | holds, 5,309 distinct states |
+| `RunsFull.cfg` | the code with every path that writes `runs.state` (dependency holds, snooze, non-retryable endings, the dead-letter cap, bulk cancel, retention) | every safety property | holds, 695,405 distinct states |
+| `RunsLive.cfg` | the same, with the loops and wakes fair | `Terminates`, `TimersFire`, `QueuedMovesOn` | holds, 6,198 distinct states |
 | `RunsBroken*.cfg` | one guard removed | the property that guard keeps | must fail |
-| `RunsWorkflow.cfg` | a run of kind workflow (`"workflow"` in `Features`), with `beatWorkflow`, `workflowRules` and `sdkScope`, and the SDK routes on | every property | holds, 3,564 distinct states (the SDK routes are refused, so they add none) |
+| `RunsWorkflow.cfg` | a run of kind workflow (`"workflow"` in `Features`), with `beatWorkflow`, `workflowRules` and `sdkScope`, and the SDK routes on | every property | holds, 4,332 distinct states (the SDK routes are refused, so they add none) |
 | `RunsBrokenWorkflowBeat.cfg` | a workflow run without `beatWorkflow` | `ReaperSparesHealthyExecutor` | must fail |
 | `RunsBrokenWorkflowRetry.cfg` | a workflow run with `beatWorkflow`, without `workflowRules` | `DeadLetterOnlyWhenSpent` | must fail |
 | `RunsBrokenWorkflowSdk.cfg` | a workflow run without `sdkScope`: `/complete`, `/fail` and `/wait-for-event` take the token of its call | `EngineAloneMovesWorkflow` | must fail |

@@ -179,13 +179,21 @@ A pipeline run has one of these statuses. The `status` field on the run and the 
 | Status | Meaning |
 |---|---|
 | `running` | Steps are executing. A retry that waits for the undo of the run it retries is `running` with no `started_at`. |
-| `paused` | The run is paused. It can return to `running`, or end as `completed`, `failed`, `timed_out`, or `canceled`. |
+| `paused` | The run is [paused](#pause-and-resume). It can return to `running`, or end as `completed`, `failed`, `timed_out`, or `canceled`. |
 | `completed` | Every step finished. |
 | `failed` | The run ended because a step failed. |
 | `timed_out` | The run did not finish in time. |
 | `canceled` | The run was canceled. |
 
 `completed`, `failed`, `timed_out`, and `canceled` are final: the run never changes its status again. A retry or a replay makes a new run whose `retry_of_run_id` names the old one.
+
+## Pause and Resume
+
+`POST /v1/pipeline-runs/{pipelineRunID}/pause` pauses a running pipeline run, and `POST /v1/pipeline-runs/{pipelineRunID}/resume` lets it go on.
+
+While the run is paused, no step starts. The job runs of its steps that are queued, executing, or waiting for a retry become `paused`, and Strait ignores the result of an execution that was under way. A run that was not started yet because a limit or an endpoint held it back also stays where it is.
+
+The resume queues those job runs again. No attempt is spent, a retry keeps its time, and a job run that had not started gets its full start window again. A step that a [cost budget](/concepts/cost-budgets#held-runs) holds stays held: it starts when a person approves it or the budget has room. You can approve it while the run is paused, and it then starts with the resume.
 
 A `failed` run has a `failure_reason`: `job_error` when a step failed, and `system_error` when Strait ended the run, for example because it made no progress. When the steps of a run are undone, `undo_state` says how far that is. See [Compensating Transactions](/concepts/compensating-transactions#undo-states).
 

@@ -258,7 +258,7 @@ func TestDOM055_RUNS089_ExhaustiveMoveTable(t *testing.T) {
 	t.Parallel()
 	documented := documentedRunMoves(t)
 	require.Len(t, glossaryRunStates, 11)
-	require.Len(t, documented, 22)
+	require.Len(t, documented, 23)
 
 	accepted, rejected := 0, 0
 	for _, from := range glossaryRunStates {
@@ -273,8 +273,8 @@ func TestDOM055_RUNS089_ExhaustiveMoveTable(t *testing.T) {
 			rejected++
 		}
 	}
-	assert.Equal(t, 22, accepted)
-	assert.Equal(t, 99, rejected)
+	assert.Equal(t, 23, accepted)
+	assert.Equal(t, 98, rejected)
 }
 
 func TestDOM059_IsFinal(t *testing.T) {

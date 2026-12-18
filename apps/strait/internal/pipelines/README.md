@@ -268,6 +268,12 @@ are applied to that copy.
   commit, or like any held step when the run is paused or at a limit. A step whose cost was approved is never
   asked about again (`holdAtCostGate`). Model: `specs/cost-gate`. The Record entries
   go last (`effects`), because the append holds the project's chain until the commit.
+- **No step starts in a paused run** (`specs/pipelinepause`). The pause route writes the pipeline run, then
+  pauses the queued and running job runs of its steps (`store.MarkJobRunsPausedByPipelineRun`), in one transaction.
+  Whatever queues such a job run later locks the pipeline run first and leaves the run alone while it is paused:
+  the poller (`store.WakeSnoozedRuns`, `store.ActivateScheduledRuns`) and a budget release
+  (`store.LockPipelineOfRun`). `ResumePipelineRun` queues them, except one that a budget still holds. A job run
+  that waits for an event or a child run has started, and goes on when that comes.
 - **Environment-scoped waits.** A wait records its environment when created: `waitEnvironment` for the
   event and sleep waits of a step, and the run's own environment for a wait made through the SDK. An
   `event_emit_key` step stores its event with the environment of its pipeline (`emitEvent`), and the event

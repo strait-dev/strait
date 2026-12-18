@@ -32,7 +32,8 @@ var runMoves = map[RunStateName][]RunStateName{
 	RunStateScheduled: {RunStateQueued, RunStateCanceled, RunStateExpired},
 	// The run timeout covers the whole run, so it also ends one that waits for a
 	// retry in queued or that is paused.
-	RunStateQueued: {RunStateRunning, RunStateCanceled, RunStateExpired, RunStateTimedOut},
+	// A pause of a pipeline run also holds the runs of its steps that have not started.
+	RunStateQueued: {RunStateRunning, RunStateCanceled, RunStateExpired, RunStateTimedOut, RunStatePaused},
 	RunStateRunning: {
 		RunStateWaiting, RunStatePaused, RunStateCompleted, RunStateFailed,
 		RunStateTimedOut, RunStateCanceled, RunStateDeadLetter,

@@ -74,6 +74,30 @@ func (q *Queries) OpenCostHold(ctx context.Context, scope ProjectScope, hold dom
 	return nil
 }
 
+// LockPipelineOfRun reports whether the run executes a step of a pipeline run that is paused, and
+// keeps that answer true until the transaction ends. Call it before any job run is locked.
+func (q *Queries) LockPipelineOfRun(ctx context.Context, scope ProjectScope, runID string) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockPipelineOfRun")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return false, fmt.Errorf("lock pipeline of run: %w", err)
+	}
+	var state domain.RunStateName
+	err = q.db.QueryRow(ctx, `
+		SELECT p.state FROM pipeline_step_runs s JOIN runs p ON p.id = s.pipeline_run_id
+		WHERE s.job_run_id = $2 AND p.kind = 'pipeline' AND p.project_id = $1
+		FOR SHARE OF p`, projectID, runID).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock pipeline of run: %w", err)
+	}
+	return state == domain.RunStatePaused, nil
+}
+
 // CloseCostHold releases the run's open hold and adds the approved budgets. It reports
 // false when there is no open hold, so a hold is released once.
 func (q *Queries) CloseCostHold(ctx context.Context, scope ProjectScope, runID, releasedBy string, approved []string) (bool, error) {
