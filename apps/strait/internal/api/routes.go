@@ -349,7 +349,7 @@ func (s *Server) routes() chi.Router {
 
 				r.Route("/settings", func(r chi.Router) {
 					r.With(s.requirePermission(domain.ScopeJobsRead)).Get("/", TypedHandler(s, http.StatusOK, s.handleGetProjectSettings))
-					r.With(s.requirePermission(domain.ScopeJobsWrite)).Put("/", TypedHandler(s, http.StatusOK, s.handleUpdateProjectSettings))
+					r.With(s.requirePermission(domain.ScopeProjectsManage)).Put("/", TypedHandler(s, http.StatusOK, s.handleUpdateProjectSettings))
 				})
 			})
 		})

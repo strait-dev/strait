@@ -149,6 +149,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
 - `databaseScope` decides what the database shows a statement outside the request transaction: the
   caller's project, every project for the internal secret naming none, organization routes at
   organization scope, else nothing. Do not add a route that widens it.
+- A rotation clears the old key from the shared cache after it commits (`registerTxCompletionHooks`),
+  so the old key keeps working while the rotation runs and when it rolls back. A revocation clears it
+  before the answer, because it answers `503` when it cannot (`specs/revoke-barrier`).
 - A write holds one connection from its first statement to its commit. Keep slow work (outbound
   calls, large reads) out of the transaction. It must not wait for work of another request either (a
   cache load in flight): that request may be waiting for one of the connections such writers hold.
@@ -191,6 +194,9 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   (`bypassRLSTxBuffer`) so a slow receiver holds no database connection.
 - Auth boundaries are non-negotiable: do not weaken the internal secret flow, the SDK JWT run token,
   RBAC, or the SSRF guards of `httputil` for job endpoints.
+- A job's secrets go only where a caller with `secrets:write` sent them. Every route that can change where
+  the calls of a job go asks `requireSecretsWriteToEdit` (an edit) or `requireSecretsWriteToRunVersion` (a
+  trigger, replay or canary of an older version) in `job_endpoints.go`. A secret of any environment counts.
 - An environment-bound key cannot hold project-wide administrative scopes (`*`, `api-keys:manage`,
   `rbac:manage`, `projects:manage`), and project-wide RBAC, member, OIDC mapping and policy routes refuse
   one. Creating an environment-bound key also checks that its environment belongs to the key's project.

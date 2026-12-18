@@ -48,6 +48,8 @@ curl -X POST https://your-strait-instance/v1/members \
 
 A project always keeps one admin. Removing or demoting the only member whose role grants `*`, or editing or deleting that role so nobody holds `*`, answers `409`. Give another member an admin role first.
 
+Only an admin can remove an admin. A caller with `rbac:manage` and without `*` gets `403` for any change after which a member who held `*` no longer does: removing the member, giving them another role, or editing or deleting their role or a parent of it. In a bulk assign, only that item is refused. An API key or a token counts as an admin when its own scopes include `*`.
+
 Removing a member also deletes the resource and tag policies they hold in the project. If you add them again later, grant the policies they still need again.
 
 ## Organization owners

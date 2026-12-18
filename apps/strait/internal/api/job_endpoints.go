@@ -118,7 +118,9 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 		return nil, err
 	}
 	s.emitInternalSecretBypassAuditIfProjectless(ctx, job.ProjectID, "set_job_endpoint.project_match", "handleSetJobEndpoint", fieldJob, job.ID)
-	if err := s.requireSecretsWriteForSecretBearingEndpointChange(ctx, job, input.Body.EndpointURL, input.Body.FallbackEndpointURL); err != nil {
+	next := addressOf(job)
+	next.endpointURL, next.fallbackURL = input.Body.EndpointURL, input.Body.FallbackEndpointURL
+	if err := s.requireSecretsWriteToEdit(ctx, job, next); err != nil {
 		return nil, err
 	}
 
@@ -176,13 +178,52 @@ func (s *Server) handleSetJobEndpoint(ctx context.Context, input *SetJobEndpoint
 	}}, nil
 }
 
-func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.Context, job *domain.Job, endpointURL, fallbackURL string) error {
-	if job == nil {
+// jobAddress is where the calls of a job go, and with them the job's secrets.
+type jobAddress struct {
+	endpointURL, fallbackURL, environmentID string
+	workerMode                              bool
+}
+
+func addressOf(job *domain.Job) jobAddress {
+	return jobAddress{
+		endpointURL: job.EndpointURL, fallbackURL: job.FallbackEndpointURL, environmentID: job.EnvironmentID,
+		workerMode: job.ExecutionMode == domain.ExecutionModeWorker,
+	}
+}
+
+// requireSecretsWriteToEdit refuses an edit that moves a job that has secrets to another endpoint
+// or environment, or from worker to HTTP mode, unless the caller may write secrets. Only an HTTP
+// call carries the job's secrets, so a move to worker mode sends them nowhere.
+func (s *Server) requireSecretsWriteToEdit(ctx context.Context, job *domain.Job, next jobAddress) error {
+	current := addressOf(job)
+	switch {
+	case current.endpointURL != next.endpointURL || current.fallbackURL != next.fallbackURL:
+		return s.requireSecretsWriteOfJob(ctx, job, "changing endpoint for a job with attached secrets requires secrets:write")
+	case current.environmentID != next.environmentID:
+		return s.requireSecretsWriteOfJob(ctx, job, "changing environment for a job with attached secrets requires secrets:write")
+	case current.workerMode && !next.workerMode:
+		return s.requireSecretsWriteOfJob(ctx, job, "changing execution mode to http for a job with attached secrets requires secrets:write")
+	default:
 		return nil
 	}
-	if job.EndpointURL == endpointURL && job.FallbackEndpointURL == fallbackURL {
+}
+
+// requireSecretsWriteToRunVersion refuses to run an older version of a job that has secrets when
+// that version calls another endpoint than the job does now, unless the caller may write secrets.
+// Such a run carries the secrets the job has now.
+func (s *Server) requireSecretsWriteToRunVersion(ctx context.Context, job, versioned *domain.Job) error {
+	current, old := addressOf(job), addressOf(versioned)
+	sameCalls := !current.workerMode && current.endpointURL == old.endpointURL && current.fallbackURL == old.fallbackURL
+	if old.workerMode || sameCalls {
 		return nil
 	}
+	return s.requireSecretsWriteOfJob(ctx, job,
+		"running a version that calls another endpoint for a job with attached secrets requires secrets:write")
+}
+
+// requireSecretsWriteOfJob refuses, with refusal, a caller who may not write secrets when the job
+// has one. A secret of any environment counts, because the job can be moved to that environment.
+func (s *Server) requireSecretsWriteOfJob(ctx context.Context, job *domain.Job, refusal string) error {
 	if s.hasProjectPermission(ctx, domain.ScopeSecretsWrite) {
 		return nil
 	}
@@ -190,12 +231,12 @@ func (s *Server) requireSecretsWriteForSecretBearingEndpointChange(ctx context.C
 	if err != nil {
 		return err
 	}
-	secrets, err := s.jobSecretStore().ListJobSecrets(ctx, scope, job.ID, job.EnvironmentID, 1, nil)
+	secrets, err := s.jobSecretStore().ListJobSecrets(ctx, scope, job.ID, "", 1, nil)
 	if err != nil {
 		return internalError("failed to check job secrets", fmt.Errorf("job %s: %w", job.ID, err))
 	}
 	if len(secrets) > 0 {
-		return huma.Error403Forbidden("changing endpoint for a job with attached secrets requires secrets:write")
+		return huma.Error403Forbidden(refusal)
 	}
 	return nil
 }

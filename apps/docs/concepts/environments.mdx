@@ -21,7 +21,7 @@ An environment is a named set of key-value variables attached to a project. When
 
 No other variable reaches your endpoint or your worker. To send a value with each HTTP call, use a [job secret](/concepts/jobs), which arrives as an `X-Secret-<name>` header.
 
-A job that has secrets keeps its own `endpoint_url`: Strait ignores `ENDPOINT_URL` for it, so a change to an environment cannot move a job's secrets to another address. Give such a job its endpoint directly.
+A job that has secrets keeps its own `endpoint_url`: Strait ignores `ENDPOINT_URL` for it, so a change to an environment cannot move a job's secrets to another address. Give such a job its endpoint directly. Moving it to another environment needs `secrets:write`.
 
 Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets` without a `job_id`, because `ENDPOINT_URL` moves where the environment's jobs are dispatched. A secret that belongs to one job needs `secrets:write` only.
 

@@ -96,7 +96,7 @@ The split covers every new run of the job: triggers, schedules, events, spawned 
 | `POST /v1/jobs/{jobID}/canary/rollback` | Ends the canary. New runs use the source version until the job is edited again. |
 | `GET /v1/jobs/{jobID}/canary` | Returns the newest canary, running or ended. |
 
-Job canaries are moved by hand: they take no `auto_promote` settings. Reading needs `jobs:read`, and changing needs `jobs:write`.
+Job canaries are moved by hand: they take no `auto_promote` settings. Reading needs `jobs:read`, and changing needs `jobs:write`. When the job has secrets and the source version calls another endpoint, a change that starts to send runs there needs `secrets:write` too. A rollback of a canary that already sends runs to both versions does not.
 
 ## Health Thresholds
 

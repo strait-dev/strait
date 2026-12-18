@@ -284,6 +284,9 @@ func changedEnvironmentFields(req *UpdateEnvironmentRequest) []string {
 	if req.Variables != nil {
 		changed = append(changed, "variables")
 	}
+	if req.KMSKeyARN != nil {
+		changed = append(changed, "kms_key_arn")
+	}
 	return changed
 }
 

@@ -30,9 +30,9 @@ func TestSetJobEndpoint_SecretBearingJobRequiresSecretsWrite(t *testing.T) {
 				"proj-1" ||
 				jobID !=
 					"job-1" || environment !=
-				"env-1" || limit != 1)
+				"" || limit != 1)
 
-			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: environment}}, nil
+			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: "env-2"}}, nil
 		},
 		UpdateJobEndpointFunc: func(context.Context, store.TenantScope, string, string, string, string) error {
 			updateCalled = true
@@ -117,9 +117,9 @@ func TestUpdateJob_SecretBearingEndpointChangeRequiresSecretsWrite(t *testing.T)
 				"proj-1" ||
 				jobID !=
 					"job-1" || environment !=
-				"env-1" || limit != 1)
+				"" || limit != 1)
 
-			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: environment}}, nil
+			return []domain.JobSecret{{ID: "sec-1", ProjectID: projectID, JobID: jobID, Environment: "env-2"}}, nil
 		},
 		UpdateJobFunc: func(context.Context, store.TenantScope, *domain.Job) error {
 			updateCalled = true

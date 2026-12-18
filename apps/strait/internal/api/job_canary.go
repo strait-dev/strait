@@ -76,6 +76,33 @@ func jobCanaryError(err error) error {
 	}
 }
 
+// checkCanarySource holds a canary that sends runs to an older version to
+// requireSecretsWriteToRunVersion.
+func (s *Server) checkCanarySource(ctx context.Context, job *domain.Job, version int) error {
+	if s.hasProjectPermission(ctx, domain.ScopeSecretsWrite) {
+		return nil
+	}
+	source, err := s.jobAtVersion(ctx, job, version)
+	if err != nil {
+		return err
+	}
+	return s.requireSecretsWriteToRunVersion(ctx, job, source)
+}
+
+// checkCanaryReturn is checkCanarySource for a change of a canary that sends every run to its
+// target. A canary whose source version already gets runs is not held: the change sends the secrets
+// nowhere new, and a rollback has to work in a hurry.
+func (s *Server) checkCanaryReturn(ctx context.Context, canaries jobCanaryStore, scope store.ProjectScope, job *domain.Job) error {
+	canary, err := canaries.GetLatestJobCanary(ctx, scope, job.ID)
+	if err != nil {
+		return jobCanaryError(err)
+	}
+	if canary.Status != string(domain.CanaryActive) || canary.TrafficPct < 100 {
+		return nil
+	}
+	return s.checkCanarySource(ctx, job, canary.SourceVersion)
+}
+
 func (s *Server) handleCreateJobCanary(ctx context.Context, input *CreateJobCanaryInput) (*JobCanaryOutput, error) {
 	req := input.Body
 	job, canaries, scope, err := s.jobForCanary(ctx, input.JobID)
@@ -87,6 +114,9 @@ func (s *Server) handleCreateJobCanary(ctx context.Context, input *CreateJobCana
 	}
 	if req.TargetVersion != job.Version {
 		return nil, huma.Error400BadRequest("target_version must be the job's current version")
+	}
+	if err := s.checkCanarySource(ctx, job, req.SourceVersion); err != nil {
+		return nil, err
 	}
 
 	canary := &domain.CanaryDeployment{
@@ -124,6 +154,9 @@ func (s *Server) handleUpdateJobCanary(ctx context.Context, input *UpdateJobCana
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkCanaryReturn(ctx, canaries, scope, job); err != nil {
+		return nil, err
+	}
 	canary, err := canaries.SetJobCanaryTraffic(ctx, scope, job.ID, input.Body.TrafficPct)
 	if err != nil {
 		return nil, jobCanaryError(err)
@@ -138,6 +171,9 @@ func (s *Server) handleUpdateJobCanary(ctx context.Context, input *UpdateJobCana
 func (s *Server) handleRollbackJobCanary(ctx context.Context, input *JobCanaryInput) (*JobCanaryOutput, error) {
 	job, canaries, scope, err := s.jobForCanary(ctx, input.JobID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkCanaryReturn(ctx, canaries, scope, job); err != nil {
 		return nil, err
 	}
 	canary, err := canaries.RollBackJobCanary(ctx, scope, job.ID)

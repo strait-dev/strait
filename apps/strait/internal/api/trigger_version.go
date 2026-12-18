@@ -18,13 +18,8 @@ type jobVersionReader interface {
 
 var _ jobVersionReader = (*store.Queries)(nil)
 
-// pinJobVersion returns the job a run of version is built from: the version's
-// definition under the current job's switches, so an old version cannot start a
-// run of a job that is disabled or paused now. Zero means the current version.
-func (s *Server) pinJobVersion(ctx context.Context, job *domain.Job, version int) (*domain.Job, error) {
-	if version == 0 || version == job.Version {
-		return job, nil
-	}
+// jobAtVersion returns a job the caller may reach as it was at one of its versions.
+func (s *Server) jobAtVersion(ctx context.Context, job *domain.Job, version int) (*domain.Job, error) {
 	reader, ok := s.store.(jobVersionReader)
 	if !ok {
 		return nil, huma.Error500InternalServerError("failed to read job version")
@@ -35,6 +30,24 @@ func (s *Server) pinJobVersion(ctx context.Context, job *domain.Job, version int
 	}
 	if err != nil {
 		return nil, internalError("failed to read job version", err)
+	}
+	return versioned, nil
+}
+
+// pinJobVersion returns the job a run of version is built from: the version's
+// definition under the current job's switches, so an old version cannot start a
+// run of a job that is disabled or paused now. Zero means the current version. A
+// version that calls another endpoint is held to requireSecretsWriteToRunVersion.
+func (s *Server) pinJobVersion(ctx context.Context, job *domain.Job, version int) (*domain.Job, error) {
+	if version == 0 || version == job.Version {
+		return job, nil
+	}
+	versioned, err := s.jobAtVersion(ctx, job, version)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireSecretsWriteToRunVersion(ctx, job, versioned); err != nil {
+		return nil, err
 	}
 
 	pinned := *job
