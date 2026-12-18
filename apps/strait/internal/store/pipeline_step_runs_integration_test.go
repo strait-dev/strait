@@ -288,9 +288,10 @@ func TestConform_SkipStepRunsByRefs(t *testing.T) {
 	_, wfRun, stepRun := mustCreatePipelineStepFixture(t, ctx, q, testutil.ID("project-skip-step-runs"), domain.StepPending)
 
 	now := time.Now().UTC()
-	affected, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{stepRun.StepRef}, now)
+	skipped, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{stepRun.StepRef}, now)
 	require.NoError(t, err)
-	require.EqualValues(t, 1, affected)
+	require.EqualValues(t, 1, skipped.Steps)
+	require.Empty(t, skipped.AskedPeople)
 
 	got, err := q.GetPipelineStepRun(ctx, stepRun.ID)
 	require.NoError(t, err)
@@ -302,7 +303,7 @@ func TestConform_SkipStepRunsByRefs(t *testing.T) {
 	// Empty refs returns 0.
 	zero, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{}, now)
 	require.NoError(t, err)
-	require.EqualValues(t, 0, zero)
+	require.Zero(t, zero)
 }
 
 // A dependent that started (an operator completed the step between it and the failed one) keeps
@@ -320,9 +321,9 @@ func TestConform_SkipStepRunsByRefsLeavesStartedSteps(t *testing.T) {
 		require.NoError(t, err)
 		pending := mustAddDependent(t, ctx, running, "later", 1)
 
-		affected, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{running.StepRef, "approve", "later"}, time.Now().UTC())
+		skipped, err := q.SkipStepRunsByRefs(ctx, wfRun.ID, []string{running.StepRef, "approve", "later"}, time.Now().UTC())
 		require.NoError(t, err)
-		assert.EqualValues(t, 2, affected)
+		assert.EqualValues(t, 2, skipped.Steps)
 		assert.Equal(t, domain.StepRunning, stepRunStatus(t, ctx, q, running.ID))
 		assert.Equal(t, domain.StepSkipped, stepRunStatus(t, ctx, q, waiting))
 		assert.Equal(t, domain.StepSkipped, stepRunStatus(t, ctx, q, pending))

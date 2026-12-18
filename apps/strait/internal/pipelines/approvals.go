@@ -72,8 +72,9 @@ func (s *StepCallback) cancelRunApprovals(ctx context.Context, projectID, runID 
 	return s.record(ctx, s.store, entries...)
 }
 
-// cancelStepApproval cancels the approval of a step an operator moves on by hand.
-func (s *StepCallback) cancelStepApproval(ctx context.Context, wfRun *domain.PipelineRun, stepRun *domain.PipelineStepRun, reason string) error {
+// stopStepWait closes what a step an operator moves on by hand waits for: an event, a sleep or an approval.
+// The caller holds the run.
+func (s *StepCallback) stopStepWait(ctx context.Context, wfRun *domain.PipelineRun, stepRun *domain.PipelineStepRun, reason string) error {
 	// A step that waits for nobody yet has asked for nothing.
 	if stepRun.Status != domain.StepWaiting || stepRun.StartedAt == nil || s.engine == nil {
 		return nil
@@ -82,9 +83,21 @@ func (s *StepCallback) cancelStepApproval(ctx context.Context, wfRun *domain.Pip
 	if err != nil {
 		return err
 	}
-	entries, err := s.engine.approvals.CancelStep(ctx, s.queries, scope, wfRun.ID, stepRun.ID, reason)
+	if err := s.store.CancelStepWaitsScoped(ctx, scope, wfRun.ID, stepRun.ID, strings.ReplaceAll(reason, "_", " ")); err != nil {
+		return fmt.Errorf("stop the wait of step %s: %w", stepRun.StepRef, err)
+	}
+	return s.cancelApprovalOfStep(ctx, wfRun, stepRun.ID, reason)
+}
+
+// cancelApprovalOfStep cancels the approval a step run waits for, if it waits for one.
+func (s *StepCallback) cancelApprovalOfStep(ctx context.Context, wfRun *domain.PipelineRun, stepRunID, reason string) error {
+	scope, err := projectScopeOf(wfRun.ProjectID)
 	if err != nil {
-		return fmt.Errorf("cancel approval of step %s: %w", stepRun.StepRef, err)
+		return err
+	}
+	entries, err := s.engine.approvals.CancelStep(ctx, s.queries, scope, wfRun.ID, stepRunID, reason)
+	if err != nil {
+		return fmt.Errorf("cancel approval of step run %s: %w", stepRunID, err)
 	}
 	return s.record(ctx, s.store, entries...)
 }

@@ -662,10 +662,16 @@ func TestStepRunMaintenance(t *testing.T) {
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 				execs++
-				if strings.Contains(sql, "status = 'canceled'") {
-					return pgconn.NewCommandTag("UPDATE 2"), nil
-				}
-				return pgconn.NewCommandTag("UPDATE 3"), nil
+				require.Contains(t, sql, "status = 'canceled'")
+				return pgconn.NewCommandTag("UPDATE 2"), nil
+			},
+			queryRowFn: func(context.Context, string, ...any) pgx.Row {
+				execs++
+				return &mockRow{scanFn: func(dest ...any) error {
+					*mustBe[*int64](dest[0]) = 3
+					*mustBe[*[]string](dest[1]) = []string{"step-run-1"}
+					return nil
+				}}
 			},
 		}
 		q := New(db)
@@ -680,7 +686,7 @@ func TestStepRunMaintenance(t *testing.T) {
 
 		skipped, err = q.SkipStepRunsByRefs(context.Background(), "pipeline-run-1", []string{"step-a"}, time.Now().UTC())
 		require.NoError(t, err)
-		require.Equal(t, int64(3), skipped)
+		require.Equal(t, SkippedSteps{Steps: 3, AskedPeople: []string{"step-run-1"}}, skipped)
 		require.Equal(t, 2, execs)
 	})
 }

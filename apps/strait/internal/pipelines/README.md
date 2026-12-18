@@ -161,7 +161,11 @@ transaction of its batch:
 A wait that opens looks for a stored event in its own statement (`store.CreateEventTrigger`) and arms an
 `event_match` timer if there is one. A timeout takes a stored event before it fails the wait, and a cancel locks
 the run first, so the three have one winner. A delivery whose batch failed gives each of its waits an
-`event_match` timer, so a run that cannot move does not hold back the others. An event that a project rate
+`event_match` timer, so a run that cannot move does not hold back the others. A step that ends without its
+event (an operator skips or completes it, or a failed step before it has `skip_dependents`) closes its wait and
+its approval in the same transaction, so the event goes to a step that still waits. The timer of a closed wait
+stays and does nothing when it fires: deleting it under the lock of the run could deadlock with the timer leader
+(`specs/lockorder`, the rule that a writer leaves the timer of a run it holds). An event that a project rate
 limit refuses to admit is tried again by the same timer. Models: `specs/event-wait`, `specs/step-wait-send`.
 
 ### Timers

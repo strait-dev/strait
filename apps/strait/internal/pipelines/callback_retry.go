@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"strait/internal/approvals"
 	"strait/internal/domain"
 )
 
@@ -77,9 +78,14 @@ func (s *StepCallback) skipDependentSteps(ctx context.Context, pipelineRunID str
 		return nil
 	}
 	now := time.Now()
-	if _, err := s.store.SkipStepRunsByRefs(ctx, pipelineRunID, refs, now); err != nil {
+	skipped, err := s.store.SkipStepRunsByRefs(ctx, pipelineRunID, refs, now)
+	if err != nil {
 		return fmt.Errorf("skip step runs by refs: %w", err)
 	}
-
+	for _, stepRunID := range skipped.AskedPeople {
+		if err := s.cancelApprovalOfStep(ctx, wc.run, stepRunID, approvals.ReasonStepSkipped); err != nil {
+			return err
+		}
+	}
 	return nil
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func newTestCallback(ms *mockCallbackStore) *StepCallback {
@@ -624,11 +625,11 @@ func BenchmarkSkipDependentSteps(b *testing.B) {
 	for _, bm := range benchmarks {
 		b.Run(bm.name, func(b *testing.B) {
 			ms := &mockCallbackStore{
-				skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (int64, error) {
+				skipStepRunsByRefsFn: func(_ context.Context, _ string, refs []string, _ time.Time) (store.SkippedSteps, error) {
 					if len(refs) != bm.wantSkipped {
 						b.Fatalf("skipped refs = %d, want %d", len(refs), bm.wantSkipped)
 					}
-					return int64(len(refs)), nil
+					return store.SkippedSteps{Steps: int64(len(refs))}, nil
 				},
 			}
 			cb := newTestCallback(ms)
