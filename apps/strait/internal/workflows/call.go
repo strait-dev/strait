@@ -298,9 +298,11 @@ func (e *Engine) End(ctx context.Context, scope store.ProjectScope, run *store.W
 }
 
 const (
-	// endTries tries with endBackoff between them keep the end of a call for about two minutes while the
-	// database is away. The outcome of the call is only in this process until then.
-	endTries = 64
+	// endRetryFor is how long the end of a call is kept while the database is away. The outcome of the call is
+	// only in this process until then. It bounds the tries that hang as well as those that fail at once.
+	endRetryFor = 2 * time.Minute
+	// endTries tries with endBackoff between them last longer than endRetryFor, which is what ends them.
+	endTries = 128
 	// endTimeout bounds one try, so that a database that says nothing does not hold the call for ever.
 	endTimeout = 30 * time.Second
 )
@@ -384,10 +386,11 @@ func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.
 // finds that the claim no longer holds the run: it charges nothing, moves nothing and returns the zero move
 // (specs/workflowcall, CompleteAnswerLost).
 func (e *Engine) writeEnd(ctx context.Context, scope store.ProjectScope, end store.WorkflowCallEnd, decide func(store.WorkflowCallState) store.WorkflowCallMove) (store.WorkflowCallMove, error) {
-	return guard.Retry(guard.RetryPolicy{Attempts: endTries, Backoff: endBackoff, RetryIf: store.RetryableWriteError},
+	return guard.Timeout(endRetryFor, guard.Retry(
+		guard.RetryPolicy{Attempts: endTries, Backoff: endBackoff, RetryIf: store.RetryableWriteError},
 		guard.Timeout(endTimeout, func(ctx context.Context) (store.WorkflowCallMove, error) {
 			return e.db.EndWorkflowCall(ctx, scope, end, decide)
-		}))(ctx)
+		})))(ctx)
 }
 
 func (e *Engine) encodeBody(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen, budget, timeout time.Duration) ([]byte, error) {

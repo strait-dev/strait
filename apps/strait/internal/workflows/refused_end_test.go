@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
@@ -65,5 +67,41 @@ func TestAnEndTheDatabaseRefusesStillEndsTheRun_WFL261(t *testing.T) {
 
 		require.ErrorIs(t, err, refused)
 		assert.Len(t, db.ends, 1)
+	})
+}
+
+// silentStore never answers the end of a call: each try lasts until its context ends.
+type silentStore struct {
+	uncalledStore
+
+	tries int
+}
+
+func (s *silentStore) EndWorkflowCall(ctx context.Context, _ store.ProjectScope, _ store.WorkflowCallEnd, _ func(store.WorkflowCallState) store.WorkflowCallMove) (store.WorkflowCallMove, error) {
+	s.tries++
+	<-ctx.Done()
+	return store.WorkflowCallMove{}, ctx.Err()
+}
+
+// A database that takes the connection and says nothing holds each try for its whole time. The tries together end
+// after two minutes: past that the lease sweep has to get the run, and the slot of the call is needed.
+func TestTheEndOfACallIsNotRetriedForEver_WFL261(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		run := store.WorkflowCallRun{
+			RunID: "run-1", ProjectID: "00000000-0000-0000-0000-000000000001", State: domain.RunStateRunning, Attempt: 1, Claim: 3,
+			Mode: domain.ExecutionModeHTTP,
+		}
+		scope, err := store.NewProjectScope(run.ProjectID)
+		require.NoError(t, err)
+		db := &silentStore{}
+		started := time.Now()
+
+		_, err = newLifecycleEngine(t, db).End(t.Context(), scope, &run,
+			CallEnd{Outcome: &Outcome{Outcome: OutcomeCompleted, Met: new(0), Output: json.RawMessage(`1`)}})
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Equal(t, endRetryFor, time.Since(started))
+		assert.Greater(t, db.tries, 1)
 	})
 }
