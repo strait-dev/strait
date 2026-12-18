@@ -415,6 +415,8 @@ func (s *Server) handleRevokeAPIKey(ctx context.Context, input *RevokeAPIKeyInpu
 		slog.Info("api key revoked", "key_id", input.KeyID, "actor", actorFromContext(ctx), fieldProjectID, projectIDFromContext(ctx))
 		s.emitAuditEvent(ctx, domain.AuditActionAPIKeyRevoked, fieldAPIKey, input.KeyID, nil)
 	}
+	// From here a 503 only asks for a retry of the steps below: the revocation stands.
+	commitRequestTxOnServerError(ctx)
 	// A revoked key must stop authenticating everywhere, so the cached entry has
 	// to be cleared before success is reported. A retry of an already revoked
 	// key clears it again, which is how a failed first attempt is finished.

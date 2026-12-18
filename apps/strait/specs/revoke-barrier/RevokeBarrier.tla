@@ -15,6 +15,8 @@ CONSTANTS
   UseFloor,       \* TRUE: the revoking node keeps a process-local floor on failure
   Relay,          \* TRUE: the change commits an outbox row that the relay delivers
   AckedWrite,     \* TRUE: the relay marks the row delivered only after the barrier is in L2
+  KeepOnFailure,  \* TRUE: a request that answers 503 after the revoke commits it
+                  \* FALSE: the 503 rolls the request transaction back, the revoke with it
   MaxFlaps        \* how often Redis goes down; after that it stays up
 
 VARIABLES
@@ -100,13 +102,30 @@ DeleteWorked ==
   /\ acked' = TRUE
   /\ UNCHANGED <<db, floor, requests, leaked, leakedLocal, relay>>
 
+\* rollsBackRequestTx: what a 503 does to the revoke and its outbox row.
+KeepOrUndo ==
+  IF KeepOnFailure
+    THEN UNCHANGED <<db, outbox>>
+    ELSE /\ db' = "active"
+         /\ outbox' = "none"
+
 \* Tier.applyBarrier: the delete fails too. floorSet.raise on the revoking node, and
 \* the handler answers 503.
 DeleteFailed ==
   /\ step = "del"
   /\ step' = "failed"
   /\ floor' = IF UseFloor THEN [floor EXCEPT ![Revoker] = TRUE] ELSE floor
-  /\ UNCHANGED <<db, l2, requests, acked, leaked, leakedLocal, relay>>
+  /\ KeepOrUndo
+  /\ UNCHANGED <<l2, requests, acked, leaked, leakedLocal, redisUp, flaps>>
+
+\* handleRevokeAPIKey: the cache took the barrier, but the broadcast to the worker
+\* streams fails. The handler answers 503.
+BroadcastFailed ==
+  /\ step \in {"cas", "cas2"}
+  /\ l2' = "barrier"
+  /\ step' = "failed"
+  /\ KeepOrUndo
+  /\ UNCHANGED <<floor, requests, acked, leaked, leakedLocal, redisUp, flaps>>
 
 \* Tier.loadVersionedThroughL2: a node reads the shared entry and authenticates
 \* from it unless its floor refuses the entry.
@@ -154,6 +173,7 @@ Next ==
   \/ BarrierFailed
   \/ DeleteWorked
   \/ DeleteFailed
+  \/ BroadcastFailed
   \/ \E n \in Nodes : ServeFromEntry(n)
   \/ RelayWrites
   \/ RelayFails
@@ -164,6 +184,9 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(RelayWrites) /\ WF_vars(RedisRecovers)
 
 \* Once success was answered, no node serves the revoked key from the old entry.
 NoServeAfterSuccess == ~leaked
+
+\* A request that failed after the revoke leaves the key revoked.
+FailedRevokeStands == step = "failed" => db = "revoked"
 
 \* After a failed request the node that handled it already refuses the old entry.
 RevokerRefusesAfterFailure == ~leakedLocal
