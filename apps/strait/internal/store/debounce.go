@@ -12,7 +12,8 @@ import (
 	"strait/internal/domain"
 )
 
-// UpsertDebouncePending stores the last trigger of a debounce key, with the trace of the span in ctx.
+// UpsertDebouncePending stores the newest trigger of its debounce key, with the trace of the span in ctx. A
+// trigger with a Window fires that long after now on the database clock, and gets the time as its FireAt.
 func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebouncePending) error {
 	q = q.forRecord(ctx, d.ProjectID)
 	d.Traceparent = Traceparent(ctx)
@@ -29,7 +30,8 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 	query := `
 		WITH upserted AS (
 			INSERT INTO debounce_pending AS p (id, job_id, project_id, environment_id, debounce_key, payload, tags, priority, concurrency_key, ttl_secs, triggered_by, created_by, fire_at, traceparent)
-			VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11, $12, $13)
+			VALUES ($1, $2, $3, (SELECT j.environment_id FROM jobs j WHERE j.id = $2), $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, $11,
+			        CASE WHEN $13::bigint > 0 THEN now() + $13::bigint * interval '1 millisecond' ELSE $12 END, $14)
 			ON CONFLICT (job_id, debounce_key) DO UPDATE
 			SET payload = EXCLUDED.payload,
 			    tags = EXCLUDED.tags,
@@ -44,11 +46,11 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 			  AND ROW(p.payload, p.tags, p.priority, p.concurrency_key, p.ttl_secs, p.triggered_by, p.created_by, p.fire_at)
 			      IS DISTINCT FROM
 			      ROW(EXCLUDED.payload, EXCLUDED.tags, EXCLUDED.priority, EXCLUDED.concurrency_key, EXCLUDED.ttl_secs, EXCLUDED.triggered_by, EXCLUDED.created_by, EXCLUDED.fire_at)
-			RETURNING id, created_at
+			RETURNING id, created_at, fire_at
 		)
-		SELECT id, created_at FROM upserted
+		SELECT id, created_at, fire_at FROM upserted
 		UNION ALL
-		SELECT id, created_at
+		SELECT id, created_at, fire_at
 		FROM debounce_pending
 		WHERE job_id = $2
 		  AND debounce_key = $4
@@ -58,8 +60,9 @@ func (q *Queries) UpsertDebouncePending(ctx context.Context, d *domain.DebounceP
 
 	err := q.db.QueryRow(ctx, query,
 		d.ID, d.JobID, d.ProjectID, d.DebounceKey, d.Payload, d.Tags,
-		d.Priority, nilIfEmpty(d.ConcurrencyKey), d.TTLSecs, d.TriggeredBy, nilIfEmpty(d.CreatedBy), d.FireAt, nilIfEmpty(d.Traceparent),
-	).Scan(&d.ID, &d.CreatedAt)
+		d.Priority, nilIfEmpty(d.ConcurrencyKey), d.TTLSecs, d.TriggeredBy, nilIfEmpty(d.CreatedBy), d.FireAt, d.Window.Milliseconds(),
+		nilIfEmpty(d.Traceparent),
+	).Scan(&d.ID, &d.CreatedAt, &d.FireAt)
 	if err != nil {
 		return fmt.Errorf("upsert debounce pending: %w", err)
 	}
@@ -174,16 +177,17 @@ func (q *Queries) CompleteDebouncePending(ctx context.Context, id string, fireAt
 	return tag.RowsAffected() > 0, nil
 }
 
-func (q *Queries) RescheduleDebouncePending(ctx context.Context, id string, oldFireAt, nextFireAt time.Time) (bool, error) {
+// RescheduleDebouncePending puts a pending trigger off by delay, unless a newer one replaced it.
+func (q *Queries) RescheduleDebouncePending(ctx context.Context, id string, oldFireAt time.Time, delay time.Duration) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RescheduleDebouncePending")
 	defer span.End()
 
 	tag, err := q.db.Exec(ctx, `
 		UPDATE debounce_pending
-		SET fire_at = $3
+		SET fire_at = now() + $3::bigint * interval '1 millisecond'
 		WHERE id = $1
 		  AND fire_at = $2
-	`, id, oldFireAt, nextFireAt)
+	`, id, oldFireAt, delay.Milliseconds())
 	if err != nil {
 		return false, fmt.Errorf("reschedule debounce pending: %w", err)
 	}
@@ -249,7 +253,7 @@ type DebounceStore interface {
 	WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error
 	ClaimDueDebouncePendingInTx(ctx context.Context, tx DBTX, id string) (*domain.DebouncePending, bool, error)
 	CompleteDebouncePendingInTx(ctx context.Context, tx DBTX, id string, fireAt time.Time) (bool, error)
-	RescheduleDebouncePending(ctx context.Context, id string, oldFireAt, nextFireAt time.Time) (bool, error)
+	RescheduleDebouncePending(ctx context.Context, id string, oldFireAt time.Time, delay time.Duration) (bool, error)
 	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
 	GetRunScoped(ctx context.Context, scope TenantScope, id string) (*domain.JobRun, error)
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)

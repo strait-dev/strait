@@ -694,7 +694,7 @@ func (s *workerService) dbUpsertWorker(ctx context.Context, cw *ConnectedWorker)
 	ctx, cancel := context.WithTimeout(ctx, deliveryStatementTimeout)
 	defer cancel()
 	row := workerRow(s.registry.snapshotOf(cw), s.gatewayID())
-	row.StreamLeaseExpiresAt = new(time.Now().Add(s.workerConnectionLease()))
+	row.StreamLease = s.workerConnectionLease()
 	if err := s.queries.RegisterWorker(ctx, row); err != nil {
 		if s.delivery != nil || errors.Is(err, store.ErrWorkerIDInUse) {
 			return err

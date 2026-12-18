@@ -20,11 +20,10 @@ func TestRegisterWorkerRefusesAnotherKeyForALiveWorker(t *testing.T) {
 	q := mustStore(t)
 	projectID := newID()
 	keyOne, keyTwo := newID(), newID()
-	live := time.Now().Add(time.Hour)
 
 	first := &domain.Worker{
 		ID: "shared-id", ProjectID: projectID, QueueName: "default", Status: domain.WorkerStatusActive,
-		APIKeyID: keyOne, StreamLeaseExpiresAt: &live,
+		APIKeyID: keyOne, StreamLease: time.Hour,
 	}
 	require.NoError(t, q.RegisterWorker(ctx, first))
 
@@ -41,7 +40,7 @@ func TestRegisterWorkerRefusesAnotherKeyForALiveWorker(t *testing.T) {
 
 	t.Run("WRK-264 the same API key reconnects and the liveness flush keeps the owner", func(t *testing.T) {
 		same := *first
-		same.StreamLeaseExpiresAt = new(time.Now().Add(2 * time.Hour))
+		same.StreamLease = 2 * time.Hour
 		require.NoError(t, q.RegisterWorker(ctx, &same))
 
 		var keyID *string
@@ -60,7 +59,6 @@ func TestRegisterWorkerRefusesAnotherKeyForALiveWorker(t *testing.T) {
 
 		other := *first
 		other.APIKeyID = keyTwo
-		other.StreamLeaseExpiresAt = &live
 		require.NoError(t, q.RegisterWorker(ctx, &other))
 
 		var keyID string

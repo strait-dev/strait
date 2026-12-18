@@ -43,7 +43,7 @@ func TestCloseUnansweredWorkerTask_WRK267(t *testing.T) {
 
 		require.NoError(t, q.CloseUnansweredWorkerTask(ctx, scope(t, projectID), taskID))
 
-		swept, err := q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(time.Minute), 10)
+		swept, err := q.ClaimRecoverableWorkerTaskResults(ctx, -time.Minute, 10)
 		require.NoError(t, err)
 		assert.Len(t, swept, 1, "the sweep finds the answer")
 	})

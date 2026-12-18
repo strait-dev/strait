@@ -37,7 +37,7 @@ func TestIntegration_RecoverDurableResultHandoffs_FinalizesPersistedResult_WRK07
 	}
 
 	finalizer := &storeRunFinalizer{q: q}
-	RecoverLateResults(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, time.Now().Add(-5*time.Minute))
+	RecoverLateResults(ctx, q, func() WorkerRunResultFinalizer { return finalizer }, 5*time.Minute)
 	require.EqualValues(t, 1,
 		finalizer.
 			called.Load())
@@ -97,7 +97,7 @@ func TestIntegration_RecoverDurableResultHandoffs_RetryableAfterFinalizerFailure
 
 	RecoverLateResults(ctx, q, func() WorkerRunResultFinalizer {
 		return failingFinalizer{}
-	}, time.Now().Add(-5*time.Minute))
+	}, 5*time.Minute)
 
 	task, err := q.GetWorkerTask(ctx, taskID)
 	require.NoError(t,
@@ -124,9 +124,9 @@ type lateStaleTask struct {
 	arrive func(context.Context)
 }
 
-func (q lateStaleTask) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, active []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
+func (q lateStaleTask) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, silent time.Duration, reason string, active []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
 	q.arrive(ctx)
-	return q.Queries.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, active)
+	return q.Queries.RecoverStaleWorkerTasksExceptRefs(ctx, silent, reason, active)
 }
 
 func TestIntegration_SweepEnqueuesWhatItRequeues(t *testing.T) {

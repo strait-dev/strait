@@ -198,8 +198,7 @@ func (p *DebouncePoller) completePending(ctx context.Context, tx store.DBTX, d d
 }
 
 func (p *DebouncePoller) rescheduleThrottledPending(ctx context.Context, d domain.DebouncePending) {
-	nextFireAt := time.Now().UTC().Add(debounceAdmissionRetryBackoff)
-	rescheduled, err := p.store.RescheduleDebouncePending(ctx, d.ID, d.FireAt, nextFireAt)
+	rescheduled, err := p.store.RescheduleDebouncePending(ctx, d.ID, d.FireAt, debounceAdmissionRetryBackoff)
 	if err != nil {
 		slog.Error("debounce poller: reschedule throttled pending", "id", d.ID, "job_id", d.JobID, "error", err)
 		return

@@ -399,7 +399,8 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   and a shutdown may begin before the server has started. A loop gets the context that stops it from its caller.
 - `BenchmarkIdleWorkerStream` measures the goroutines and the memory of one idle stream. A gateway holds 10,000.
 - A node records liveness for all its streams in one batch per interval. The stored lease counts
-  from the heartbeat, not from the batch ([specs/workerliveness](../../specs/workerliveness/README.md)).
+  from the heartbeat, not from the batch, and on the clock of the database, so a gateway whose clock is wrong
+  gives its workers the same lease as any other ([specs/workerliveness](../../specs/workerliveness/README.md)).
 - A worker lifecycle audit event is committed before its stream counts as connected
   ([specs/auditgroup](../../specs/auditgroup/README.md)). While the database is away the stream goes on
   and the event waits in memory, in order, for at most `auditGroupQueue` events. An event that is lost

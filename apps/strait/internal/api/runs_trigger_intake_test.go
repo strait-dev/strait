@@ -70,6 +70,7 @@ func newRunsTriggerHarness(t *testing.T, opts runsTriggerOptions) *runsTriggerHa
 			return true, nil
 		},
 		UpsertDebouncePendingFunc: func(_ context.Context, pending *domain.DebouncePending) error {
+			pending.FireAt = time.Now().Add(pending.Window) // as the store does
 			clone := *pending
 			h.debounced.Store(&clone)
 			return nil

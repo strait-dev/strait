@@ -61,7 +61,7 @@ func TestLateAnswer(t *testing.T) {
 	settled := func(t *testing.T, p *plane, f *lateFinalizer, run *domain.JobRun) finalizerCall {
 		t.Helper()
 		sweep := func() {
-			RecoverLateResults(t.Context(), p.q, func() WorkerRunResultFinalizer { return f }, time.Now().Add(time.Minute))
+			RecoverLateResults(t.Context(), p.q, func() WorkerRunResultFinalizer { return f }, -time.Minute)
 		}
 		require.Eventually(t, func() bool {
 			sweep()
@@ -124,7 +124,7 @@ func TestLateAnswer(t *testing.T) {
 			// The worker's messages are handled in order, so the answer above was seen before this one.
 			assert.True(t, p.dispatchNext(1).Succeeded())
 
-			RecoverLateResults(t.Context(), p.q, func() WorkerRunResultFinalizer { return f }, time.Now().Add(time.Minute))
+			RecoverLateResults(t.Context(), p.q, func() WorkerRunResultFinalizer { return f }, -time.Minute)
 			assert.Empty(t, f.of(run))
 			assert.Equal(t, "failed", p.tasks(run.ID)[0].Status)
 		})

@@ -87,7 +87,8 @@ func (m *mockDebounceStore) CompleteDebouncePending(_ context.Context, id string
 	return false, nil
 }
 
-func (m *mockDebounceStore) RescheduleDebouncePending(_ context.Context, id string, oldFireAt, nextFireAt time.Time) (bool, error) {
+func (m *mockDebounceStore) RescheduleDebouncePending(_ context.Context, id string, oldFireAt time.Time, delay time.Duration) (bool, error) {
+	nextFireAt := time.Now().UTC().Add(delay)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.duePending {

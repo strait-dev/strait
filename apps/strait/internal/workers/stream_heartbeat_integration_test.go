@@ -95,12 +95,12 @@ func TestIntegration_WorkerLiveness(t *testing.T) {
 				newWorkerLiveness(registry, q, nil, lease, time.Hour).flush(ctx, time.Now())
 				stored := read().lease
 				require.NotNil(t, stored)
-				require.True(t, stored.Equal(heartbeat.Add(lease)), "lease %s, want %s", stored, heartbeat.Add(lease))
+				require.WithinDuration(t, heartbeat.Add(lease), *stored, 2*time.Second)
 				_, err := env.DB.Pool.Exec(ctx, `UPDATE workers SET last_seen_at = $1 WHERE id = $2`, heartbeat, w.WorkerID)
 				require.NoError(t, err)
 
 				// The sweep of a node that does not hold the stream.
-				evicted, err := q.EvictStaleWorkersExceptRefs(ctx, time.Now().Add(-30*time.Second), nil)
+				evicted, err := q.EvictStaleWorkersExceptRefs(ctx, 30*time.Second, nil)
 
 				require.NoError(t, err)
 				want, status := int64(0), domain.WorkerStatusActive

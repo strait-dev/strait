@@ -82,11 +82,20 @@ func (u unanswered) Exec() (pgconn.CommandTag, error) { return pgconn.CommandTag
 func (u unanswered) Query() (pgx.Rows, error)         { return nil, u.err }
 func (u unanswered) Close() error                     { return u.err }
 
-func (r *routing) leaseOf(id string) (lease time.Time) {
+// leaseLeft is how many seconds the database still gives the stream of a worker.
+func (r *routing) leaseLeft(id string) (seconds float64) {
 	r.t.Helper()
 	require.NoError(r.t, r.env.DB.Pool.QueryRow(context.Background(),
-		`SELECT stream_lease_expires_at FROM workers WHERE id = $1`, id).Scan(&lease))
-	return lease
+		`SELECT extract(epoch FROM stream_lease_expires_at - now())::float8 FROM workers WHERE id = $1`, id).Scan(&seconds))
+	return seconds
+}
+
+// useUpLease leaves the stream of a worker one second of its lease.
+func (r *routing) useUpLease(id string) {
+	r.t.Helper()
+	_, err := r.env.DB.Pool.Exec(context.Background(),
+		`UPDATE workers SET stream_lease_expires_at = now() + interval '1 second' WHERE id = $1`, id)
+	require.NoError(r.t, err)
 }
 
 // A statement whose answer is lost may be stored. What the process does next holds for both.
@@ -101,13 +110,13 @@ func TestLostAnswers(t *testing.T) {
 		g.connect("w1", workerOptions{slots: 1, work: neverAnswers})
 		require.False(t, pool.armed.Load(), "the answer was lost")
 
-		before := r.leaseOf("w1")
-		for i := range 2 {
-			beat := time.Now().Add(time.Duration(i+1) * 10 * time.Second)
+		for range 2 {
+			r.useUpLease("w1")
+			beat := time.Now()
 			g.server.registry.recordHeartbeat(r.projectID, "w1", beat)
 			g.server.liveness.flush(context.Background(), beat)
+			assert.Greater(t, r.leaseLeft("w1"), 15.0)
 		}
-		assert.Greater(t, r.leaseOf("w1").Sub(before), 15*time.Second)
 	})
 
 	t.Run("WRK-268 a row that a late write gave to an older stream is taken back", func(t *testing.T) {
@@ -116,13 +125,13 @@ func TestLostAnswers(t *testing.T) {
 		g.connect("w1", workerOptions{slots: 1, work: neverAnswers})
 		older := g.server.registry.Snapshot()[0]
 		g.connect("w1", workerOptions{slots: 1, work: neverAnswers})
-		before := r.leaseOf("w1")
 		g.server.liveness.restoreRow(context.Background(), older, time.Now())
 
-		beat := time.Now().Add(20 * time.Second)
+		r.useUpLease("w1")
+		beat := time.Now()
 		g.server.registry.recordHeartbeat(r.projectID, "w1", beat)
 		g.server.liveness.flush(context.Background(), beat)
-		assert.Greater(t, r.leaseOf("w1").Sub(before), 15*time.Second)
+		assert.Greater(t, r.leaseLeft("w1"), 15.0)
 	})
 
 	t.Run("WRK-270 a task left open by an outage does not take the run from its next worker", func(t *testing.T) {

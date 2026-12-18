@@ -141,8 +141,8 @@ func TestWorkerLiveness(t *testing.T) {
 		calls := st.calls()
 		require.Len(t, calls, 1)
 		assert.Equal(t, []store.WorkerLiveness{
-			{WorkerID: "a", ProjectID: "project-1", Status: "active", LeaseExpiresAt: start.Add(3*time.Second + lease).Local(), APIKeyID: "key-1"},
-			{WorkerID: "b", ProjectID: "project-1", Status: "active", LeaseExpiresAt: start.Add(3500*time.Millisecond + lease).Local(), APIKeyID: "key-1"},
+			{WorkerID: "a", ProjectID: "project-1", Status: "active", LeaseLeft: lease - time.Second, APIKeyID: "key-1"},
+			{WorkerID: "b", ProjectID: "project-1", Status: "active", LeaseLeft: lease - 500*time.Millisecond, APIKeyID: "key-1"},
 		}, calls[0])
 	})
 
@@ -156,7 +156,7 @@ func TestWorkerLiveness(t *testing.T) {
 
 		calls := st.calls()
 		require.Len(t, calls, 1)
-		assert.True(t, calls[0][0].LeaseExpiresAt.Equal(start.Add(time.Second+lease)))
+		assert.Equal(t, lease-13*time.Second, calls[0][0].LeaseLeft)
 	})
 
 	t.Run("WRK-077 a connected worker is marked seen once per sync interval without heartbeats", func(t *testing.T) {
@@ -172,7 +172,7 @@ func TestWorkerLiveness(t *testing.T) {
 		require.Len(t, calls, 2)
 		assert.True(t, calls[0][0].Seen)
 		assert.True(t, calls[1][0].Seen)
-		assert.True(t, calls[1][0].LeaseExpiresAt.Equal(start.Add(lease)), "seeing a worker must not renew its lease")
+		assert.Equal(t, lease-32*time.Second, calls[1][0].LeaseLeft, "seeing a worker must not renew its lease")
 	})
 
 	t.Run("WRK-066 a failed flush is written again and keeps the stream", func(t *testing.T) {
@@ -187,7 +187,7 @@ func TestWorkerLiveness(t *testing.T) {
 
 		calls := st.calls()
 		require.Len(t, calls, 1)
-		assert.True(t, calls[0][0].LeaseExpiresAt.Equal(start.Add(time.Second+lease)))
+		assert.Equal(t, lease-3*time.Second, calls[0][0].LeaseLeft)
 		assert.Len(t, registry.Snapshot(), 1)
 	})
 
@@ -209,7 +209,7 @@ func TestWorkerLiveness(t *testing.T) {
 		liveness.flush(t.Context(), start.Add(4*time.Second))
 		calls := st.calls()
 		require.Len(t, calls, 2)
-		assert.True(t, calls[1][0].LeaseExpiresAt.Equal(start.Add(time.Second+lease)))
+		assert.Equal(t, lease-3*time.Second, calls[1][0].LeaseLeft)
 	})
 
 	t.Run("WRK-047 reservations are renewed together at a third of their lease, without heartbeats", func(t *testing.T) {

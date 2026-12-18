@@ -332,8 +332,11 @@ type DebouncePending struct {
 	TTLSecs        *int            `json:"ttl_secs,omitempty"`
 	TriggeredBy    string          `json:"triggered_by"`
 	CreatedBy      string          `json:"created_by,omitempty"`
-	FireAt         time.Time       `json:"fire_at"`
-	CreatedAt      time.Time       `json:"created_at"`
+	// FireAt is judged by the database clock. UpsertDebouncePending sets it from Window when that is not
+	// zero: how long after the trigger it fires.
+	FireAt    time.Time     `json:"fire_at"`
+	Window    time.Duration `json:"-"`
+	CreatedAt time.Time     `json:"created_at"`
 	// Traceparent is the W3C traceparent of the last trigger, or empty. The run continues its trace.
 	Traceparent string `json:"-"`
 }
@@ -1757,12 +1760,12 @@ type Worker struct {
 	RegistrationID string `json:"-"`
 	// APIKeyID is the API key that owns the live stream of the worker, a UUID, "" for unknown.
 	APIKeyID string `json:"-"`
-	// StreamLeaseExpiresAt is when the lease of the worker's stream ends. RegisterWorker keeps the
-	// stored lease when it is nil.
-	StreamLeaseExpiresAt *time.Time   `json:"-"`
-	Status               WorkerStatus `json:"status"`
-	LastSeenAt           time.Time    `json:"last_seen_at"`
-	RegisteredAt         time.Time    `json:"registered_at"`
+	// StreamLease is how long the lease of the worker's stream runs from its registration.
+	// RegisterWorker keeps the stored lease when it is zero.
+	StreamLease  time.Duration `json:"-"`
+	Status       WorkerStatus  `json:"status"`
+	LastSeenAt   time.Time     `json:"last_seen_at"`
+	RegisteredAt time.Time     `json:"registered_at"`
 }
 
 // WorkerTaskStatus is the lifecycle state of a task assigned to a worker.

@@ -98,8 +98,8 @@ func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
 	require.Equal(t, int64(3), queries.evictedCount)
 	require.Equal(t, int64(4), queries.deletedCount)
 	require.Equal(t, []string{"run-queued"}, readyQueue.enqueuedRunIDs)
-	require.False(t, queries.recoverCutoff.IsZero())
-	require.False(t, queries.deleteCutoff.IsZero())
+	require.Equal(t, 5*time.Minute, queries.recoverSilent)
+	require.Equal(t, staleOfflineWorkerDeleteAfter, queries.deleteUnseen)
 }
 
 func TestSweepOnce_RecoverErrorSkipsEvictAndDelete_WRK074(t *testing.T) {
@@ -131,7 +131,7 @@ func TestRecoverLateResults_HandlesNilFinalizer(t *testing.T) {
 
 	queries := &fakeSweepQueries{claimedTasks: []domain.WorkerTask{{ID: "task-1"}}}
 
-	RecoverLateResults(context.Background(), queries, nil, time.Now())
+	RecoverLateResults(context.Background(), queries, nil, 0)
 
 	require.Zero(t, queries.claimCalls)
 }
@@ -145,7 +145,7 @@ func TestRecoverLateResults_ResetsMalformedResult(t *testing.T) {
 
 	RecoverLateResults(context.Background(), queries, func() WorkerRunResultFinalizer {
 		return &fakeWorkerRunResultFinalizer{}
-	}, time.Now())
+	}, 0)
 
 	require.Equal(t, []string{"task-malformed"}, queries.resetTaskIDs)
 	require.Empty(t, queries.updatedTaskStatuses)
@@ -167,7 +167,7 @@ func TestRecoverLateResults_ResetsFinalizerError(t *testing.T) {
 
 	RecoverLateResults(context.Background(), queries, func() WorkerRunResultFinalizer {
 		return &fakeWorkerRunResultFinalizer{err: errors.New("finalize failed")}
-	}, time.Now())
+	}, 0)
 
 	require.Equal(t, []string{"task-finalize"}, queries.resetTaskIDs)
 	require.Empty(t, queries.updatedTaskStatuses)
@@ -190,7 +190,7 @@ func TestRecoverLateResults_UpdatesRecoveredTaskStatus(t *testing.T) {
 
 	RecoverLateResults(context.Background(), queries, func() WorkerRunResultFinalizer {
 		return finalizer
-	}, time.Now())
+	}, 0)
 
 	require.Equal(t, []finalizedRun{{
 		runID:  "run-complete",
@@ -220,7 +220,7 @@ type fakeSweepQueries struct {
 	recoveredCount       int64
 	recoverErr           error
 	recoverCalls         int
-	recoverCutoff        time.Time
+	recoverSilent        time.Duration
 	recoverReason        string
 	recoverActiveWorkers []store.ActiveWorkerRef
 
@@ -232,12 +232,12 @@ type fakeSweepQueries struct {
 	deletedCount int64
 	deleteErr    error
 	deleteCalls  int
-	deleteCutoff time.Time
+	deleteUnseen time.Duration
 
 	runsByID map[string]*domain.JobRun
 }
 
-func (f *fakeSweepQueries) ClaimRecoverableWorkerTaskResults(_ context.Context, _ time.Time, limit int) ([]domain.WorkerTask, error) {
+func (f *fakeSweepQueries) ClaimRecoverableWorkerTaskResults(_ context.Context, _ time.Duration, limit int) ([]domain.WorkerTask, error) {
 	f.claimCalls++
 	f.claimLimit = limit
 	return f.claimedTasks, f.claimErr
@@ -256,23 +256,23 @@ func (f *fakeSweepQueries) UpdateWorkerTaskStatus(_ context.Context, taskID stri
 	return f.updateErr
 }
 
-func (f *fakeSweepQueries) RecoverStaleWorkerTasksExceptRefs(_ context.Context, cutoff time.Time, reason string, activeWorkers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
+func (f *fakeSweepQueries) RecoverStaleWorkerTasksExceptRefs(_ context.Context, silent time.Duration, reason string, activeWorkers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
 	f.recoverCalls++
-	f.recoverCutoff = cutoff
+	f.recoverSilent = silent
 	f.recoverReason = reason
 	f.recoverActiveWorkers = append([]store.ActiveWorkerRef(nil), activeWorkers...)
 	return store.LostWorkerTasks{Tasks: f.recoveredCount, RequeuedRunIDs: f.recoveredRunIDs}, f.recoverErr
 }
 
-func (f *fakeSweepQueries) EvictStaleWorkersExceptRefs(_ context.Context, _ time.Time, activeWorkers []store.ActiveWorkerRef) (int64, error) {
+func (f *fakeSweepQueries) EvictStaleWorkersExceptRefs(_ context.Context, _ time.Duration, activeWorkers []store.ActiveWorkerRef) (int64, error) {
 	f.evictCalls++
 	f.evictActiveWorkers = append([]store.ActiveWorkerRef(nil), activeWorkers...)
 	return f.evictedCount, f.evictErr
 }
 
-func (f *fakeSweepQueries) DeleteStaleOfflineWorkers(_ context.Context, cutoff time.Time) (int64, error) {
+func (f *fakeSweepQueries) DeleteStaleOfflineWorkers(_ context.Context, unseen time.Duration) (int64, error) {
 	f.deleteCalls++
-	f.deleteCutoff = cutoff
+	f.deleteUnseen = unseen
 	return f.deletedCount, f.deleteErr
 }
 
@@ -330,20 +330,20 @@ type blockingSweepQueries struct {
 	blockClaim, blockRecover bool
 }
 
-func (b *blockingSweepQueries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff time.Time, limit int) ([]domain.WorkerTask, error) {
+func (b *blockingSweepQueries) ClaimRecoverableWorkerTaskResults(ctx context.Context, waited time.Duration, limit int) ([]domain.WorkerTask, error) {
 	if b.blockClaim {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return b.fakeSweepQueries.ClaimRecoverableWorkerTaskResults(ctx, cutoff, limit)
+	return b.fakeSweepQueries.ClaimRecoverableWorkerTaskResults(ctx, waited, limit)
 }
 
-func (b *blockingSweepQueries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, workers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
+func (b *blockingSweepQueries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, silent time.Duration, reason string, workers []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
 	if b.blockRecover {
 		<-ctx.Done()
 		return store.LostWorkerTasks{}, ctx.Err()
 	}
-	return b.fakeSweepQueries.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, workers)
+	return b.fakeSweepQueries.RecoverStaleWorkerTasksExceptRefs(ctx, silent, reason, workers)
 }
 
 // TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline pins that the claim and the recovery of
@@ -359,7 +359,7 @@ func TestDUR329_ASweepStatementThatWaitsOnALockHasADeadline(t *testing.T) {
 	for name, pass := range map[string]func(){
 		"DUR-329 the result claim": func() {
 			q := &blockingSweepQueries{fakeSweepQueries: &fakeSweepQueries{}, blockClaim: true}
-			RecoverLateResults(context.Background(), q, func() WorkerRunResultFinalizer { return nopFinalizer{} }, time.Now())
+			RecoverLateResults(context.Background(), q, func() WorkerRunResultFinalizer { return nopFinalizer{} }, 0)
 		},
 		"DUR-329 the task recovery": func() {
 			q := &blockingSweepQueries{fakeSweepQueries: &fakeSweepQueries{}, blockRecover: true}

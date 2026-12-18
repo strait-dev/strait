@@ -106,7 +106,7 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 			"age result handoff: %v", err)
 	}
 
-	claimed, err := q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(-5*time.Minute), 10)
+	claimed, err := q.ClaimRecoverableWorkerTaskResults(ctx, 5*time.Minute, 10)
 	require.NoError(t, err)
 	require.Len(t, claimed,
 
@@ -125,7 +125,7 @@ func TestIntegration_ClaimRecoverableWorkerTaskResults_ClaimsOnlyOldExecutingHan
 		claimed[0].Result.DurationMS !=
 			7)
 
-	claimedAgain, err := q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(-5*time.Minute), 10)
+	claimedAgain, err := q.ClaimRecoverableWorkerTaskResults(ctx, 5*time.Minute, 10)
 	require.NoError(t, err)
 	require.Empty(t, claimedAgain)
 	require.NoError(t, q.ResetWorkerTaskFinalizingToResultReceived(ctx, taskID))

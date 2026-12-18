@@ -3,7 +3,8 @@
 One worker, the batched write of its stream lease, the cleanup of its closed stream, and the sweep of
 lost workers that another gateway node runs. The worker may connect again before the node saw its stream
 end. Each stream has a registration and the row names one of them. The write of a new one may fail, lose
-its answer, or land after that of a newer stream.
+its answer, or land after that of a newer stream. The clock of the node may be behind or ahead of the
+database clock, which judges every lease.
 
 ```sh
 cd apps/strait
@@ -15,18 +16,21 @@ everystate -config specs/workerliveness/WorkerLiveness.cfg specs/workerliveness/
 1. A run of a connected worker whose node is up is never swept: while it sends heartbeats its lease is
    renewed, whichever of its registrations the row names.
 2. The stored lease never outlives the last heartbeat by more than the lease, so batching the
-   writes never makes a lost worker take longer to notice than writing on every heartbeat did.
+   writes never makes a lost worker take longer to notice than writing on every heartbeat did. Both
+   hold however wrong the clock of the node is.
 3. A worker whose closed stream was cleaned up stays offline.
 
 ## Configurations
 
 | Configuration | Mutation | Result |
 |---|---|---|
-| `WorkerLiveness.cfg` | the code | holds, 92,080 distinct states |
+| `WorkerLiveness.cfg` | the code | holds, 276,240 distinct states |
 | `WorkerLivenessBroken.cfg` | the lease counts from the flush, not from the heartbeat | breaks promise 2 |
 | `WorkerLivenessBrokenFlushAfterOffline.cfg` | the cleanup does not wait for a flush that already read the stream | breaks promise 3: the flush marks the closed worker active again |
 | `WorkerLivenessBrokenOneStatement.cfg` | every flush fails, as when the database refuses a value in the row of another worker and the rows of all are one statement | breaks promise 1 for a worker that did nothing wrong |
 | `WorkerLivenessBrokenOneName.cfg` | a flush writes only a row that names the last registration whose write was answered | breaks promise 1: the write of a reconnect is stored and its answer lost, so no flush matches the row |
+| `WorkerLivenessBrokenSlowClock.cfg` | the end of the lease is a time of the node's clock, which is behind | breaks promise 1 |
+| `WorkerLivenessBrokenFastClock.cfg` | the same, with a clock that is ahead | breaks promise 2 |
 | `WorkerLivenessBrokenSlowFlush.cfg` | the flush interval is as long as the lease | breaks promise 1 |
 
 Bounds: a lease of 3 ticks, a heartbeat every tick, one failed flush, 8 ticks, two
@@ -40,6 +44,7 @@ is what promise 1 needs.
 | Action | Code, `internal/workers` unless said |
 |---|---|
 | `Heartbeat` | `handleHeartbeat`, which only records the time |
+| `LeaseFrom` | `LeaseLeft` of `store.WorkerLiveness` and `StreamLease` of `domain.Worker`: the node sends how much of the lease is left, and the statement adds it to the `now()` of the database |
 | `FlushRead`, `FlushWrite`, `FlushFail` | `workerLiveness.flush`; `store.FlushWorkerLiveness`. A statement the database refuses for one value is split by `workerLiveness.writeRows` until only the row with the value fails, so a worker meets `FlushFail` for an outage only |
 | `Names` | `names` of `ConnectedWorker`, once `rowNamed` says that the row names one of them |
 | `Reconnect` | `Register` of the registry, which hands the names of the old stream to the new one |
@@ -49,6 +54,9 @@ is what promise 1 needs.
 
 ## What it leaves out
 
+- The time between the read of a flush and its statement, at most the few seconds its timeouts allow, which the
+  stored lease is longer by; and a step of the node's clock between a heartbeat and the flush that records it, which
+  bends that one flush.
 - `last_seen_at`. The sweep also requires it to be older than `WORKER_HEARTBEAT_TIMEOUT`, which
   only delays the sweep. A flush refreshes it every `WORKER_DB_SYNC_INTERVAL`, as before.
 - A silent but connected stream. The gateway closes it from the heartbeat time it holds in memory,
