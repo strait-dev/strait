@@ -256,11 +256,15 @@ func TestLiveWorkersSelect(t *testing.T) {
 		db := &fakeLiveWorkers{workers: []store.RoutableWorker{liveWorker("a", 1000, 0)}, hold: make(chan struct{})}
 		l := NewLiveWorkers(db, "engine")
 		wg := tasks.New(t)
-		for range 100 {
-			wg.Go(func() {
-				_, err := l.Select(ctx, testRoute, nil)
-				assert.NoError(t, err)
-			})
+		ask := func() {
+			_, err := l.Select(ctx, testRoute, nil)
+			assert.NoError(t, err)
+		}
+		// The first read is under way before the others ask, or it could hold more than one of them.
+		wg.Go(ask)
+		require.Eventually(t, func() bool { return db.reads.Load() == 1 }, 5*time.Second, time.Millisecond)
+		for range 99 {
+			wg.Go(ask)
 		}
 		require.Eventually(t, func() bool { return l.reads.Waiting() == 99 }, 5*time.Second, time.Millisecond)
 		close(db.hold)

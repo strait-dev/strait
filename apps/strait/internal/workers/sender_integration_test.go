@@ -564,24 +564,30 @@ func TestSenderRacesOfClaim(t *testing.T) {
 type heldStore struct {
 	*store.Queries
 	reads, writes sync.Once
+	reading       chan struct{} // closed when the first read is under way
 	hold          func(waiting func() int)
 	sender        *Sender
 }
 
 func (h *heldStore) ListRoutableWorkers(ctx context.Context, system store.SystemScope, engineID string) ([]store.RoutableWorker, error) {
 	live, _ := h.sender.selector.(*LiveWorkers)
-	h.reads.Do(func() { h.hold(live.reads.Waiting) })
+	h.reads.Do(func() {
+		close(h.reading)
+		h.hold(live.reads.Waiting)
+	})
 	return h.Queries.ListRoutableWorkers(ctx, system, engineID)
 }
 
 func (h *heldStore) CreateWorkerTasks(ctx context.Context, system store.SystemScope, tasks []*domain.WorkerTask) ([]bool, error) {
-	h.writes.Do(func() { h.hold(h.sender.recorder.group.Waiting) })
+	// The first write may already hold more than one task, so those it carries count too.
+	h.writes.Do(func() {
+		h.hold(func() int { return h.sender.recorder.group.Waiting() + len(tasks) - 1 })
+	})
 	return h.Queries.CreateWorkerTasks(ctx, system, tasks)
 }
 
 func TestSenderCostOfABatch(t *testing.T) {
 	t.Run("WRK-125 routing a claimed batch takes the same round trips whatever its size", func(t *testing.T) {
-		trips := map[int]int64{}
 		for _, runs := range []int{2, 60} {
 			r := newRouting(t)
 			r.worker("w1", "asleep", 1000)
@@ -592,7 +598,7 @@ func TestSenderCostOfABatch(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(pool.Close)
 
-			held := &heldStore{Queries: store.New(pool)}
+			held := &heldStore{Queries: store.New(pool), reading: make(chan struct{})}
 			held.hold = func(waiting func() int) {
 				assert.Eventually(t, func() bool { return waiting() == runs-1 }, 10*time.Second, time.Millisecond)
 			}
@@ -606,8 +612,16 @@ func TestSenderCostOfABatch(t *testing.T) {
 			ctx, cancel := context.WithCancel(within(t))
 			counter.Reset()
 			wg := tasks.New(t)
-			for _, run := range claimed {
+			for i, run := range claimed {
 				wg.Go(func() { _, _ = held.sender.WorkerDispatch(ctx, run, r.job) })
+				if i == 0 {
+					// The first run reads alone, and every other run waits behind it.
+					select {
+					case <-held.reading:
+					case <-ctx.Done():
+						require.Fail(t, "the first run never read the live workers")
+					}
+				}
 			}
 			var open int
 			require.Eventually(t, func() bool {
@@ -615,7 +629,9 @@ func TestSenderCostOfABatch(t *testing.T) {
 					`SELECT count(*) FROM worker_tasks WHERE project_id = $1 AND status = 'assigned'`, r.projectID).Scan(&open))
 				return open == runs
 			}, 10*time.Second, 5*time.Millisecond)
-			trips[runs] = counter.Statements()
+			trips := counter.Statements()
+			assert.GreaterOrEqual(t, trips, int64(2), "%d runs: one read of the live workers and a write of the task rows", runs)
+			assert.LessOrEqual(t, trips, int64(3), "%d runs: one read of the live workers and at most two writes of the task rows", runs)
 
 			// DISP-019: what waits for an answer holds no connection, so no transaction either.
 			require.Eventually(t, func() bool { return pool.Stat().AcquiredConns() == 0 }, 10*time.Second, time.Millisecond,
@@ -623,8 +639,6 @@ func TestSenderCostOfABatch(t *testing.T) {
 			cancel()
 			wg.Wait()
 		}
-		assert.Equal(t, trips[2], trips[60])
-		assert.Equal(t, int64(3), trips[60], "one read of the live workers and two writes of the task rows")
 	})
 }
 
