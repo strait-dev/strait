@@ -6,21 +6,27 @@ import "fmt"
 // pool per path. Below it one pool serves every path.
 const DBMinConnsForPoolSplit = 16
 
+// DBMinConnsForLockSessions is the smallest DB_MAX_CONNS that keeps the lock sessions of an engine
+// apart from the connections of its work. Below it the locks can hold every connection that the
+// work under them waits for.
+const DBMinConnsForLockSessions int32 = 6
+
 // DBResidentLockSessions is how many loops of an engine keep their lock session for as long as
 // they lead: the schedule leader and the queue ticker. The passes of the other loops share what
 // is left of the lock sessions.
 const DBResidentLockSessions int32 = 2
 
-// validateLockSessions refuses a pool in which the resident loops would leave no session to the
-// others: the reaper and the retention would never run.
+// validateLockSessions refuses an engine whose pool has no room for lock sessions of their own, and
+// lock sessions of which the resident loops would leave none to the others: the reaper and the
+// retention would never run.
 func validateLockSessions(c *Config) []error {
 	if c.Mode != ModeEngine && c.Mode != ModeAll {
 		return nil
 	}
 	const least = DBResidentLockSessions + 1
 	var errs []error
-	if c.DBMaxConns > 0 && c.DBMaxConns < least {
-		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= %d in mode %s, got %d", least, c.Mode, c.DBMaxConns))
+	if c.DBMaxConns > 0 && c.DBMaxConns < DBMinConnsForLockSessions {
+		errs = append(errs, fmt.Errorf("DB_MAX_CONNS must be >= %d in mode %s, got %d", DBMinConnsForLockSessions, c.Mode, c.DBMaxConns))
 	}
 	if c.DBLockMaxConns > 0 && c.DBLockMaxConns < least {
 		errs = append(errs, fmt.Errorf("DB_LOCK_MAX_CONNS must be 0 or >= %d, got %d", least, c.DBLockMaxConns))

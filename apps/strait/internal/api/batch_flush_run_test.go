@@ -13,7 +13,9 @@ import (
 	"strait/internal/store"
 )
 
-func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
+// TRIG-152: the run of a full batch takes the priority and the creator of its oldest item, as the run of a batch whose
+// window ended does.
+func TestNewBatchFlushRun_BuildsQueuedRun_TRIG152(t *testing.T) {
 	t.Parallel()
 
 	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
@@ -41,10 +43,9 @@ func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
 	run := (&Server{config: &config.Config{}}).newBatchFlushRun(ctx, batchFlushRunRequest{
 		input: input,
 		job:   job,
-		req:   TriggerRequest{Priority: 8},
 		items: []domain.BatchBufferItem{
-			{Payload: json.RawMessage(`{"n":1}`)},
-			{Payload: json.RawMessage(`{"n":2}`)},
+			{Payload: json.RawMessage(`{"n":1}`), Priority: 8, CreatedBy: "apikey:oldest"},
+			{Payload: json.RawMessage(`{"n":2}`), Priority: 2, CreatedBy: "apikey:batch"},
 		},
 		now: now,
 	})
@@ -75,7 +76,7 @@ func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
 			Equal(now.Add(90*time.
 				Second,
 			)))
-	require.Equal(t, "apikey:batch",
+	require.Equal(t, "apikey:oldest",
 		run.CreatedBy,
 	)
 	require.False(t, run.ExecutionMode !=

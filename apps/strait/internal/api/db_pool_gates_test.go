@@ -60,7 +60,7 @@ func TestUsesTriggerPool(t *testing.T) {
 
 // A workflow trigger is admitted by the gate of the trigger pool when the server has one, and by the gate of the API
 // pool when it has none, as a job trigger is.
-func TestWorkflowTriggerTakesTheTriggerGate(t *testing.T) {
+func TestWorkflowTriggerTakesTheTriggerGate_DB171(t *testing.T) {
 	t.Parallel()
 
 	const workflowTrigger = "/v1/workflows/order-flow/trigger"

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -25,6 +27,9 @@ type SDKSetMemoryOutput struct{ Body *domain.JobMemory }
 
 const maxMemoryKeyLength = 256
 
+// maxMemoryTTLSecs is the longest time to live a duration holds, 292 years.
+const maxMemoryTTLSecs = int64(math.MaxInt64 / time.Second)
+
 const (
 	defaultMemoryPerKeyBytes = 1 << 20
 	defaultMemoryPerJobBytes = 10 << 20
@@ -36,6 +41,9 @@ func (s *Server) handleSDKSetMemory(ctx context.Context, input *SDKSetMemoryInpu
 		return nil, huma.Error400BadRequest("memory key must be 256 characters or fewer")
 	}
 	req := input.Body
+	if req.TTLSecs != nil && int64(*req.TTLSecs) > maxMemoryTTLSecs {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("ttl_secs must be at most %d", maxMemoryTTLSecs))
+	}
 	run, err := s.tenantRun(ctx, input.RunID)
 	if err != nil {
 		if errors.Is(err, store.ErrRunNotFound) {

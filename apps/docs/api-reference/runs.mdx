@@ -106,7 +106,7 @@ A reschedule accepts what a trigger accepts. `scheduled_at` must not be in the p
 | `409` | `invalid_run_state`: the run cannot be canceled, paused, resumed, or replayed from its current state. |
 | `409` | `conflict`: the run is a workflow run. Pause, resume, cancel and replay name the workflow run route that does it; restart and reschedule have none. |
 
-Canceling an already canceled run answers `200` with the run. `POST /v1/runs/bulk-cancel` reports each run that had already finished with the status `skipped`, counted in `skipped`, and leaves the child runs of that run alone. It reports each workflow run as `failed`, with the route that cancels it, and `POST /v1/runs/bulk-cancel-all` leaves workflow runs out. The bulk replays report each workflow run as `failed` too.
+Canceling an already canceled run answers `200` with the run. `POST /v1/runs/bulk-cancel` reports each run that had already finished with the status `skipped`, counted in `skipped`, and leaves the child runs of that run alone. It reports each workflow run as `failed`, with the route that cancels it, and `POST /v1/runs/bulk-cancel-all` leaves workflow runs out. One call to `bulk-cancel-all` cancels at most 10,000 runs. `has_more` is `true` when it stopped at that limit: call it again until it is `false`. The bulk replays report each workflow run as `failed` too.
 
 ## Next
 

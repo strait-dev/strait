@@ -162,12 +162,18 @@ func (s *Server) readableEventTrigger(w http.ResponseWriter, r *http.Request, ev
 // client, the server or the subscription ends the stream.
 func (s *Server) forwardEventTrigger(ctx context.Context, sub *pubsub.Subscription, keepalive <-chan time.Time, response sseResponse, trigger *domain.EventTrigger) {
 	var gapEnd <-chan time.Time
+	key := s.streamKeyOf(ctx)
+	defer key.stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.streamsDone:
 			return
+		case <-key.due():
+			if !key.works(ctx) {
+				return
+			}
 		case <-sub.Reconnected():
 			gapEnd = sseGapDelay()
 		case <-gapEnd:

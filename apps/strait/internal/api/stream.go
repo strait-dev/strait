@@ -292,12 +292,18 @@ type runStreamFeed struct {
 // the subscription ends the stream.
 func (s *Server) forwardRunStream(ctx context.Context, sub *pubsub.Subscription, keepalive <-chan time.Time, feed runStreamFeed) {
 	var gapEnd <-chan time.Time
+	key := s.streamKeyOf(ctx)
+	defer key.stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.streamsDone:
 			return
+		case <-key.due():
+			if !key.works(ctx) {
+				return
+			}
 		case <-sub.Reconnected():
 			gapEnd = armSSEGap(gapEnd)
 		case <-sub.Overflowed():

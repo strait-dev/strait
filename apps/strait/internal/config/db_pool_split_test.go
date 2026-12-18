@@ -54,8 +54,9 @@ func TestLockSessionsForTheOtherLoops(t *testing.T) {
 	}{
 		{name: "two lock sessions leave none to the reaper", mode: ModeAll, total: 50, locks: 2, refused: "DB_LOCK_MAX_CONNS must be 0 or >= 3"},
 		{name: "three are enough", mode: ModeEngine, total: 50, locks: 3},
-		{name: "two connections in all are too few for an engine", mode: ModeEngine, total: 2, refused: "DB_MAX_CONNS must be >= 3"},
-		{name: "three connections in all are enough", mode: ModeAll, total: 3},
+		{name: "two connections in all are too few for an engine", mode: ModeEngine, total: 2, refused: "DB_MAX_CONNS must be >= 6"},
+		{name: "with five the locks share the connections of the work", mode: ModeAll, total: 5, refused: "DB_MAX_CONNS must be >= 6"},
+		{name: "six connections in all are enough", mode: ModeAll, total: 6},
 		{name: "a gateway runs no singleton", mode: ModeGateway, total: 50, locks: 1},
 		{name: "an api runs no singleton", mode: ModeAPI, total: 2},
 	} {

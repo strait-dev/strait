@@ -36,6 +36,21 @@ func TestACC242_AKeyPublishedDuringAnOutageIsUnavailable(t *testing.T) {
 	require.ErrorIs(t, err, access.ErrUnavailable)
 	require.NotErrorIs(t, err, access.ErrTokenInvalid)
 
+	// The next request comes before the keys may be asked for again.
+	fetches = issuer.fetched()
+	_, err = keys.Key(t.Context(), "key-2")
+	require.Equal(t, fetches, issuer.fetched(), "the key set was not asked for")
+	require.ErrorIs(t, err, access.ErrUnavailable)
+
 	_, err = keys.Key(t.Context(), "key-1")
-	assert.NoError(t, err, "a key that is held still answers")
+	require.NoError(t, err, "a key that is held still answers")
+
+	issuer.setDown(false)
+	mu.Lock()
+	now = now.Add(time.Minute)
+	mu.Unlock()
+	_, err = keys.Key(t.Context(), "key-2")
+	require.NoError(t, err, "the issuer is back")
+	_, err = keys.Key(t.Context(), "key-3")
+	assert.ErrorIs(t, err, access.ErrTokenInvalid, "an id that the issuer does not publish")
 }

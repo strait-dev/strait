@@ -518,7 +518,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "bulk-cancel-all-runs", Method: http.MethodPost, Path: "/v1/runs/bulk-cancel-all",
-		Summary: "Bulk cancel all active runs", Description: "Cancels all active runs in the current project. Workflow runs are left out: the workflow run route cancels each.",
+		Summary: "Bulk cancel all active runs", Description: "Cancels the active runs in the current project that match the filter, at most 10,000. has_more is true when the call stopped at that limit: send it again until it is false. Workflow runs are left out: the workflow run route cancels each.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleBulkCancelAll)
 
@@ -1676,7 +1676,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "purge-event-triggers", Method: http.MethodPost, Path: "/v1/events/purge",
-		Summary: "Purge event triggers", Description: "Purges completed or expired event triggers.",
+		Summary: "Purge event triggers", Description: "Purges completed or expired event triggers, at most 10,000. has_more is true when the call stopped at that limit: send it again until it is false.",
 		Tags: []string{tagEvents}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handlePurgeEventTriggers)
 

@@ -46,6 +46,10 @@ func mustParsePrivateRanges() []*net.IPNet {
 		"2001:db8::/32",      // documentation
 		"2001:2::/48",        // benchmarking
 		"2001:10::/28",       // deprecated ORCHID
+		"2001::/32",          // Teredo tunnels (RFC 4380)
+		"3fff::/20",          // documentation (RFC 9637)
+		"5f00::/16",          // segment routing (RFC 9602)
+		"100::/64",           // discard-only (RFC 6666)
 		"64:ff9b::/96",       // NAT64 well-known prefix (RFC 6052)
 		"64:ff9b:1::/48",     // NAT64 local-use block (RFC 8215)
 		"2002::/16",          // 6to4 (RFC 3056)

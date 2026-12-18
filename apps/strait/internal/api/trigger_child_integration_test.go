@@ -76,7 +76,7 @@ func TestChildRunAdmission(t *testing.T) {
 	spawn := func(parent *domain.JobRun, slug string, await bool) error {
 		attemptCtx := context.WithValue(ctx, ctxRunAttemptKey, parent.Attempt)
 		_, err := srv.handleSDKSpawn(attemptCtx, &SDKSpawnInput{RunID: parent.ID, Body: SDKSpawnRequest{
-			JobSlug: slug, ProjectID: projectID, AwaitCompletion: await,
+			JobSlug: slug, ProjectID: projectID, AwaitCompletion: await, Payload: json.RawMessage(`{}`),
 		}})
 		return err
 	}
@@ -147,7 +147,7 @@ func TestChildRunAdmission(t *testing.T) {
 		spawnFrom := func(run *domain.JobRun) error {
 			attemptCtx := context.WithValue(ctx, ctxRunAttemptKey, run.Attempt)
 			_, err := srv.handleSDKSpawn(attemptCtx, &SDKSpawnInput{RunID: run.ID, Body: SDKSpawnRequest{
-				JobSlug: job.Slug, ProjectID: bounded,
+				JobSlug: job.Slug, ProjectID: bounded, Payload: json.RawMessage(`{}`),
 			}})
 			return err
 		}
@@ -255,7 +255,7 @@ func (f childWaitFixture) spawnAwaited(t *testing.T, parent *domain.JobRun) *dom
 func (f childWaitFixture) spawn(parent *domain.JobRun, await bool) error {
 	ctx := context.WithValue(context.Background(), ctxRunAttemptKey, parent.Attempt)
 	_, err := f.srv.handleSDKSpawn(ctx, &SDKSpawnInput{RunID: parent.ID, Body: SDKSpawnRequest{
-		JobSlug: f.childJob.Slug, ProjectID: f.projectID, AwaitCompletion: await,
+		JobSlug: f.childJob.Slug, ProjectID: f.projectID, AwaitCompletion: await, Payload: json.RawMessage(`{}`),
 	}})
 	return err
 }
@@ -450,7 +450,7 @@ func TestAwaitedSpawnAcrossProjects(t *testing.T) {
 	}
 	parent := f.runningParent(t)
 	spawned := call(parent.ID, "spawn", `{"job_slug":"`+other.childJob.Slug+`","project_id":"`+other.projectID+
-		`","target_api_key":"`+rawKey+`","await_completion":true}`)
+		`","target_api_key":"`+rawKey+`","payload":{},"await_completion":true}`)
 	require.Equal(t, http.StatusCreated, spawned.Code, spawned.Body.String())
 	var child struct {
 		ID string `json:"id"`

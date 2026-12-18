@@ -23,7 +23,10 @@ func TestREST543_APurgeThatStopsAtItsLimitSaysSo(t *testing.T) {
 	rec := api.internal(http.MethodPost, "/v1/events/purge", projectID, `{"older_than_days":30}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	left := api.count(t, `SELECT count(*) FROM run_waits WHERE project_id = $1`, projectID)
-	if left > 0 {
-		assert.True(t, saysMoreRemain(t, rec, fieldDeleted), "%d triggers are left and the answer does not say so", left)
-	}
+	require.Equal(t, 1, left)
+	assert.True(t, hasMore(t, rec))
+
+	rec = api.internal(http.MethodPost, "/v1/events/purge", projectID, `{"older_than_days":30}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.False(t, hasMore(t, rec), "the second call finished the work")
 }

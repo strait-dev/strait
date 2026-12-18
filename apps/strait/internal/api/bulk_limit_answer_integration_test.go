@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,22 +17,14 @@ import (
 // overBulkLimit is one row more than one call of a bulk route takes.
 const overBulkLimit = 10_001
 
-// saysMoreRemain reports whether the answer of a bulk route differs from one that finished the work: a field beside
-// the ones in done tells the caller to call again.
-func saysMoreRemain(t *testing.T, rec *httptest.ResponseRecorder, done ...string) bool {
+// hasMore is what the answer of a bulk route says about work that is left.
+func hasMore(t *testing.T, rec *httptest.ResponseRecorder) bool {
 	t.Helper()
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	for _, field := range done {
-		require.Contains(t, body, field)
-		delete(body, field)
-	}
-	for _, value := range body {
-		if value != nil && !reflect.ValueOf(value).IsZero() {
-			return true
-		}
-	}
-	return false
+	more, ok := body[fieldHasMore].(bool)
+	require.True(t, ok, rec.Body.String())
+	return more
 }
 
 // REST-531: a bulk cancel by filter that stops at its limit says so.
@@ -49,7 +40,11 @@ func TestREST531_ABulkCancelThatStopsAtItsLimitSaysSo(t *testing.T) {
 	rec := api.internal(http.MethodPost, "/v1/runs/bulk-cancel-all", projectID, `{"job_id":"`+job.ID+`"}`)
 	require.Equal(t, http.StatusOK, rec.Code)
 	left := api.count(t, `SELECT count(*) FROM runs WHERE definition_id = $1 AND state = 'queued'`, job.ID)
-	if left > 0 {
-		assert.True(t, saysMoreRemain(t, rec, wordCanceled, fieldRunIDs), "%d runs are left and the answer does not say so", left)
-	}
+	require.Equal(t, 1, left)
+	assert.True(t, hasMore(t, rec))
+
+	rec = api.internal(http.MethodPost, "/v1/runs/bulk-cancel-all", projectID, `{"job_id":"`+job.ID+`"}`)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.False(t, hasMore(t, rec), "the second call finished the work")
+	assert.Zero(t, api.count(t, `SELECT count(*) FROM runs WHERE definition_id = $1 AND state = 'queued'`, job.ID))
 }

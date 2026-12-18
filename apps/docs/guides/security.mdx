@@ -29,6 +29,7 @@ Strait resolves DNS for submitted URLs and rejects any that point to private IP 
 - Link-local: `169.254.0.0/16`
 - CGNAT: `100.64.0.0/10`
 - IPv6 Unique Local: `fc00::/7`
+- IPv6 with no public host behind it: Teredo `2001::/32`, documentation `2001:db8::/32` and `3fff::/20`, segment routing `5f00::/16`, and discard-only `100::/64`
 
 A self-hosted instance on a trusted network can open private destinations with `ALLOW_PRIVATE_ENDPOINTS=true`, or open them to log drains only with `LOG_DRAIN_ALLOWED_PRIVATE_HOSTS`. Neither setting opens the addresses in the next section.
 

@@ -47,7 +47,7 @@ The slug of a job starts with a letter or a digit and holds only letters, digits
 
 ## Payload Schema
 
-Set `payload_schema` to a JSON Schema object to check the payload of every trigger. The schema is checked when you create, update, or clone the job: one that is not valid, or that refers to another document, is refused with `400`.
+Set `payload_schema` to a JSON Schema object to check the payload of every trigger, and of every run that another run starts with `spawn` or `continue`. A payload that does not match is refused with `400`. A run that continues without a new payload keeps the one it has, which is not checked again. The schema is checked when you create, update, or clone the job: one that is not valid, or that refers to another document, is refused with `400`.
 
 ## What Your Endpoint Receives
 
@@ -186,6 +186,8 @@ curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
 Use `dedup_window_secs` or `debounce_window_secs` when duplicate triggers come from events rather than client retries.
 
 `debounce_window_secs` and `batch_window_secs` are at most 86400 (24 hours); a longer window is a `400`. A buffered trigger that has still not started 24 hours after its window ended, for example because its job stayed disabled or a limit left no room, is dropped and never starts. A debounced trigger that is dropped, this way or because its job is paused or disabled or a usage limit refuses it, is recorded as a `trigger.rejected` event with the reason.
+
+A batch starts one run, when its window ends or when it holds `batch_max_size` items. The run takes the `priority` and the creator of the oldest item in the batch.
 
 A batch whose window ends while its job is paused or disabled keeps its items and starts its run after the job is resumed. A batch run counts toward the project quotas and the job's rate limit like any other run: when there is no room, the items stay buffered and the batch starts once there is.
 

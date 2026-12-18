@@ -22,6 +22,8 @@ type SSETokenClaims struct {
 	ProjectID     string   `json:"pid"`
 	EnvironmentID string   `json:"eid,omitempty"`
 	Scopes        []string `json:"scp,omitempty"`
+	// APIKeyID is the key that asked for the token. A stream opened with the token ends when that key does.
+	APIKeyID string `json:"kid,omitempty"`
 }
 
 type (
@@ -58,6 +60,7 @@ func (s *Server) handleCreateSSEToken(ctx context.Context, _ *CreateSSETokenInpu
 		ProjectID:     projectID,
 		EnvironmentID: environmentIDFromContext(ctx),
 		Scopes:        scopes,
+		APIKeyID:      apiKeyIDFromContext(ctx),
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)

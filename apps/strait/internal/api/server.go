@@ -215,14 +215,16 @@ type Server struct {
 	leasePreparer leasePreparer
 	// enqueueReserver takes the tokens of a bulk trigger before the request begins its
 	// transaction.
-	enqueueReserver            enqueueReserver
-	enqueueAdmissions          metric.Int64Counter
-	pubsub                     pubsub.Publisher
-	config                     *config.Config
-	metrics                    *telemetry.Metrics
-	metricsHandler             http.Handler
-	healthSampler              *health.Sampler
-	streamsDone                chan struct{}
+	enqueueReserver   enqueueReserver
+	enqueueAdmissions metric.Int64Counter
+	pubsub            pubsub.Publisher
+	config            *config.Config
+	metrics           *telemetry.Metrics
+	metricsHandler    http.Handler
+	healthSampler     *health.Sampler
+	streamsDone       chan struct{}
+	// streamKeyEvery replaces how often a stream reads its API key again, in tests.
+	streamKeyEvery             time.Duration
 	endStreamsOnce             sync.Once
 	pipelineCallback           PipelineCallback
 	pipelineEngine             PipelineTrigger
