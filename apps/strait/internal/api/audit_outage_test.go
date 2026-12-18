@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -31,6 +32,8 @@ type outageAuditStore struct {
 	mu sync.Mutex
 	// away is the error of every write while the database is away.
 	away error
+	// spillAway is the error of the deadletter writes while the Record answers again.
+	spillAway error
 	// awayTries counts the Record writes that met the outage.
 	awayTries int
 	// beforeSpill runs before each deadletter write, with mu held.
@@ -83,8 +86,8 @@ func (o *outageAuditStore) spill(_ context.Context, ev *domain.AuditEvent, _ str
 	if o.beforeSpill != nil {
 		o.beforeSpill()
 	}
-	if o.away != nil {
-		return o.away
+	if err := cmp.Or(o.away, o.spillAway); err != nil {
+		return err
 	}
 	o.dead = append(o.dead, ev.ResourceID)
 	return nil
@@ -144,6 +147,9 @@ func TestDUR445_AuditEventsOutliveAnOutage(t *testing.T) {
 	} {
 		t.Run("DUR-445 events queued through "+tt.name+" are written once, in order, when the database is back", func(t *testing.T) {
 			o := newOutageAuditStore(tt.away)
+			// A write with no answer counts as a try, so the database could be back just before the deadletter write
+			// that follows the last one. That write stays away here, and the Record is tried again.
+			o.spillAway = tt.away
 			srv, h := o.server(t)
 			subjects := auditSubjects(10)
 			emitSubject(auditShutdownContext(), srv, subjects[0])

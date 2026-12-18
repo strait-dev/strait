@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/testutil/tasks"
 	"strait/internal/workflowclient"
 )
 
@@ -253,7 +254,8 @@ func (w *workflowApp) slowFlow(shape WorkflowShape, d time.Duration) workflowcli
 }
 
 // TestWorkflowKillEverySecond kills a random process (the API or an engine) every second for a minute while
-// 30-step runs go on.
+// 30-step runs go on. A slow machine takes longer than a minute to restart a process 60 times, so runs keep
+// starting until the last kill: a run takes at least 30 seconds, so one is always under way.
 func TestWorkflowKillEverySecond(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(15*time.Minute))
 	defer cancel()
@@ -261,13 +263,36 @@ func TestWorkflowKillEverySecond(t *testing.T) {
 		func(w *workflowApp) []WorkflowSpec {
 			return []WorkflowSpec{{Slug: "thirty", Code: w.slowFlow(thirtySteps, time.Second)}}
 		})
-	runs := make([]string, 0, 3)
-	for i := range 3 {
-		run, err := w.app.Trigger(ctx, "thirty", fmt.Sprintf("thirty-%d", i), nil)
-		require.NoError(t, err)
-		runs = append(runs, run)
+	runs := make([]string, 0, 16)
+	trigger := func() error {
+		run, err := w.app.Trigger(ctx, "thirty", fmt.Sprintf("thirty-%d", len(runs)), nil)
+		if err == nil {
+			runs = append(runs, run)
+		}
+		return err
 	}
+	for range 3 {
+		require.NoError(t, trigger())
+	}
+	killsOver := make(chan struct{})
+	var triggerErr error
+	more := tasks.New(t)
+	more.Go(func() {
+		every := time.NewTicker(15 * time.Second)
+		defer every.Stop()
+		for triggerErr == nil {
+			select {
+			case <-killsOver:
+				return
+			case <-every.C:
+				triggerErr = trigger()
+			}
+		}
+	})
 	stats, err := RunKills(ctx, KillPlan{Kills: 60, Targets: s.Processes(), MinGap: time.Second, MaxGap: time.Second})
+	close(killsOver)
+	more.Wait()
+	require.NoError(t, triggerErr, "trigger a run during the kills")
 	require.NoError(t, err, "%s", stats)
 	t.Logf("kills: %s", stats)
 	open := 0
