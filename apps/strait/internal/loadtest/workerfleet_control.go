@@ -159,6 +159,11 @@ func (c *fleetClient) hold(ctx context.Context, g *tick.Group) {
 				return
 			}
 		case err := <-ended:
+			if ctx.Err() != nil {
+				// The client was killed. Its workers left because of that, not because the test
+				// stopped them, so it must not look like a client that is done.
+				return
+			}
 			report := c.fleet.Report()
 			last := fleetAnswer{Report: &report, Done: true}
 			if err != nil {
