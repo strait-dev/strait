@@ -31,8 +31,9 @@ func TestRunLifecycle_CancelTerminalRun(t *testing.T) {
 			ms := &APIStoreMock{
 				GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
 					return &domain.JobRun{
-						ID:     "run-terminal",
-						Status: status,
+						ID:        "run-terminal",
+						ProjectID: "proj-1",
+						Status:    status,
 					}, nil
 				},
 			}
@@ -69,8 +70,8 @@ func TestRunLifecycle_CancelConcurrent(t *testing.T) {
 			}
 			return nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
-			return 0, nil
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
+			return store.CanceledDescendants{}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
@@ -224,12 +225,12 @@ func TestRunLifecycle_CancelChildRuns(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, parentIDs []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
 			childCancelCalled.Store(true)
 			if len(parentIDs) == 0 {
-				return 0, nil
+				return store.CanceledDescendants{}, nil
 			}
-			return 2, nil
+			return store.CanceledDescendants{Count: 2}, nil
 		},
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			return nil, nil
@@ -244,46 +245,6 @@ func TestRunLifecycle_CancelChildRuns(t *testing.T) {
 	require.True(
 		t, childCancelCalled.
 			Load())
-}
-
-// TestRunLifecycle_CancelMaxDepthExceeded verifies that the recursive child
-// cancellation stops at maxCancelDepth without entering an infinite loop.
-func TestRunLifecycle_CancelMaxDepthExceeded(t *testing.T) {
-	t.Parallel()
-
-	var depth atomic.Int64
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, _ string) (*domain.JobRun, error) {
-			return &domain.JobRun{
-				ProjectID: "proj-1",
-				ID:        "run-deep",
-				Status:    domain.RunStateRunning,
-			}, nil
-		},
-		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
-			return nil
-		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
-			depth.Add(1)
-			return 1, nil
-		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-			if cursor != nil {
-				return nil, nil
-			}
-			return []domain.JobRun{{ID: fmt.Sprintf("child-%d", depth.Load()), CreatedAt: time.Now()}}, nil
-		},
-	}
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-deep/", ""))
-	require.Equal(t, http.StatusOK,
-		w.Code,
-	)
-	require.LessOrEqual(t, depth.Load(),
-		int64(20))
-
-	// maxCancelDepth is 20.
 }
 
 // TestRunLifecycle_SnoozeNegativeDuration verifies that the snooze endpoint does
@@ -413,8 +374,8 @@ func TestRunLifecycle_DoubleCompletion(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
-			return 0, nil
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
+			return store.CanceledDescendants{}, nil
 		},
 	}
 	srv := newTestServer(t, ms, &mockQueue{}, nil)

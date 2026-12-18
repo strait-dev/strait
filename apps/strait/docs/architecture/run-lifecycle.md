@@ -325,6 +325,8 @@ redelivered while it waits.
 Whatever makes room sends the events again, in its own transaction (`queue_release_parked`,
 migration `000025_parked_runs`): any statement that deletes a slot, and a job update that
 resumes, enables, or raises or removes a limit. Releases go highest priority first, then oldest.
+A run whose key is full is passed over, so a free place goes to the next run whose key has room,
+however many runs of full keys are ahead of it (`specs/parked-keys`).
 A released run takes up room until it is claimed, for at most 20 seconds, so one slot is not
 filled twice. The claim still counts slots, so an extra release costs a re-park and never a run
 over the limit.
@@ -415,10 +417,17 @@ full bulkhead is not counted.
 ## Cancel
 
 A cancel moves a run in any unfinished state to `canceled` at once, with its unfinished
-descendants. Canceling a `canceled` run again returns it unchanged. A run in another final state,
+descendants, also those below a child that has finished. The run and the runs below it end in one
+transaction (`StepCallback.cancelJobRuns`, `specs/cancel-tree`): a process that stops on the way
+leaves all of them as they were, and the caller sends the cancel again. A run of another project is left as it is.
+A cancel of 10,000 children holds its locks for about half a second; `max_child_runs` and
+`max_lineage_depth` bound the size of a tree.
+
+Canceling a `canceled` run again returns it unchanged, after it ended any unfinished run still
+below it. A run in another final state,
 and any other call the state does not allow (pause, resume, replay), answers `409` with the code
 `invalid_run_state` and the `state` and `operation`. A bulk cancel reports a finished run as
-`skipped`.
+`skipped` and does not touch the runs below it.
 
 A run canceled after it was claimed is not sent: the executor reads the run right before an HTTP
 call and its fallback, and the insert of a worker task refuses a canceled run. Each skipped call

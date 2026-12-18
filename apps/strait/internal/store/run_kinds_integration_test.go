@@ -322,7 +322,7 @@ func TestRunKindsMovesRefusePipelineRuns(t *testing.T) {
 		}},
 		{"RUNS-014 a cancel of children", func(t *testing.T) {
 			k.insert(t, "job", parent, time.Minute, domain.RunStateQueued)
-			canceled, err := q.CancelChildRunsByParentIDs(ctx, []string{parent}, now, "test")
+			canceled, err := q.CancelDescendantsOfRuns(ctx, []string{parent}, now, "test")
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, canceled)
 		}},

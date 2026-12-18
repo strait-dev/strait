@@ -120,14 +120,14 @@ func TestConform_ScopedPipelineWritesHoldTheProject(t *testing.T) {
 		child.ParentRunID = parent.ID
 		require.NoError(t, q.CreateRun(ctx, child))
 
-		canceled, err := q.CancelChildRunsByParentIDsScoped(ctx, other, []string{parent.ID}, now, "stolen")
+		canceled, err := q.CancelDescendantsOfRunsScoped(ctx, other, []string{parent.ID}, now, "stolen")
 		require.NoError(t, err)
-		assert.Zero(t, canceled)
+		assert.Zero(t, canceled.Count)
 		assert.Equal(t, domain.RunStateQueued, jobRunStatus(t, child.ID))
 
-		canceled, err = q.CancelChildRunsByParentIDsScoped(ctx, owner, []string{parent.ID}, now, "mine")
+		canceled, err = q.CancelDescendantsOfRunsScoped(ctx, owner, []string{parent.ID}, now, "mine")
 		require.NoError(t, err)
-		assert.EqualValues(t, 1, canceled)
+		assert.Equal(t, store.CanceledDescendants{Count: 1, JobIDs: []string{job.ID}}, canceled)
 		assert.Equal(t, domain.RunStateCanceled, jobRunStatus(t, child.ID))
 	})
 

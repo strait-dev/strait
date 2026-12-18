@@ -174,7 +174,8 @@ a scope. The idempotency keys of requests are `idempotency_keys` rows managed by
   - bulk pipeline replay: the run limit locks of its pipelines and their sub-pipelines, a pipeline
     before its sub-pipelines and then by id, then the items by pipeline (`specs/bulk-replay`);
   - bulk run cancel: the pipeline runs of the steps the runs execute, a child before its parent, then the
-    run rows by id, one project at a time (`pipelines.StepCallback.CancelJobRuns`).
+    counters of the parents that await one, then the runs with every unfinished run below them by id, one
+    project at a time (`pipelines.StepCallback.CancelJobRuns`, `specs/lockorder`).
 
   A new bulk route that locks must say its order here. Locks a start takes inside one item (a
   sub-pipeline after a job step has taken the project's locks, or two parents whose sub-pipelines

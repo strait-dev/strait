@@ -52,6 +52,18 @@ func (m *mockCallbackStore) LockPipelineRunsOfBulkCancelScoped(context.Context, 
 	return nil
 }
 
+func (m *mockCallbackStore) LockRunTreesScoped(context.Context, storepkg.TenantScope, []string) error {
+	return nil
+}
+
+func (m *mockCallbackStore) CancelDescendantsOfRunsScoped(context.Context, storepkg.TenantScope, []string, time.Time, string) (storepkg.CanceledDescendants, error) {
+	return storepkg.CanceledDescendants{}, nil
+}
+
+func (m *mockCallbackStore) UpdateRunStatusScoped(ctx context.Context, _ storepkg.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error {
+	return m.UpdateRunStatus(ctx, id, from, to, fields)
+}
+
 func (m *mockCallbackStore) BulkCancelRunsScoped(context.Context, storepkg.TenantScope, []string, time.Time, string) ([]storepkg.BulkCancelResult, error) {
 	return nil, nil
 }

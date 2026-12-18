@@ -954,8 +954,6 @@ type APIStoreMock struct {
 	// BulkReplayDeadLetterRunsFunc mocks the BulkReplayDeadLetterRuns method.
 	BulkReplayDeadLetterRunsFunc func(ctx context.Context, runIDs []string, projectID string, limit int) ([]domain.JobRun, error)
 
-	// CancelChildRunsByParentIDsFunc mocks the CancelChildRunsByParentIDs method.
-
 	// CancelEventTriggersByPipelineRunFunc mocks the CancelEventTriggersByPipelineRun method.
 	// CancelJobRunsByPipelineRunFunc mocks the CancelJobRunsByPipelineRun method.
 
@@ -1816,7 +1814,7 @@ type APIStoreMock struct {
 
 	BulkCancelByFilterScopedFunc func(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 
-	CancelChildRunsByParentIDsScopedFunc func(ctx context.Context, scope store.ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
+	CancelDescendantsOfRunsScopedFunc func(ctx context.Context, scope store.TenantScope, parentIDs []string, finishedAt time.Time, reason string) (store.CanceledDescendants, error)
 
 	CancelJobRunsByPipelineRunScopedFunc func(ctx context.Context, scope store.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 
@@ -4618,12 +4616,12 @@ type APIStoreMock struct {
 			// Reason is the reason argument value.
 			Reason string
 		}
-		// CancelChildRunsByParentIDsScoped holds details about calls to the CancelChildRunsByParentIDsScoped method.
-		CancelChildRunsByParentIDsScoped []struct {
+		// CancelDescendantsOfRunsScoped holds details about calls to the CancelDescendantsOfRunsScoped method.
+		CancelDescendantsOfRunsScoped []struct {
 			// Ctx is the ctx argument value.
 			Ctx context.Context
 			// Scope is the scope argument value.
-			Scope store.ProjectScope
+			Scope store.TenantScope
 			// ParentIDs is the parentIDs argument value.
 			ParentIDs []string
 			// FinishedAt is the finishedAt argument value.
@@ -4690,7 +4688,7 @@ type APIStoreMock struct {
 	lockUpdateStepRunStatusScoped                   sync.RWMutex
 	lockCancelNonTerminalStepRunsScoped             sync.RWMutex
 	lockCancelJobRunsByPipelineRunScoped            sync.RWMutex
-	lockCancelChildRunsByParentIDsScoped            sync.RWMutex
+	lockCancelDescendantsOfRunsScoped               sync.RWMutex
 	lockBulkCancelByFilterScoped                    sync.RWMutex
 	lockAddOrgMember                                sync.RWMutex
 	lockAggregateCostStatsHourly                    sync.RWMutex
@@ -18161,11 +18159,11 @@ func (mock *APIStoreMock) BulkCancelByFilterScopedCalls() []struct {
 	return calls
 }
 
-// CancelChildRunsByParentIDsScoped calls CancelChildRunsByParentIDsScopedFunc.
-func (mock *APIStoreMock) CancelChildRunsByParentIDsScoped(ctx context.Context, scope store.ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
+// CancelDescendantsOfRunsScoped calls CancelDescendantsOfRunsScopedFunc.
+func (mock *APIStoreMock) CancelDescendantsOfRunsScoped(ctx context.Context, scope store.TenantScope, parentIDs []string, finishedAt time.Time, reason string) (store.CanceledDescendants, error) {
 	callInfo := struct {
 		Ctx        context.Context
-		Scope      store.ProjectScope
+		Scope      store.TenantScope
 		ParentIDs  []string
 		FinishedAt time.Time
 		Reason     string
@@ -18176,40 +18174,40 @@ func (mock *APIStoreMock) CancelChildRunsByParentIDsScoped(ctx context.Context, 
 		FinishedAt: finishedAt,
 		Reason:     reason,
 	}
-	mock.lockCancelChildRunsByParentIDsScoped.Lock()
-	mock.calls.CancelChildRunsByParentIDsScoped = append(mock.calls.CancelChildRunsByParentIDsScoped, callInfo)
-	mock.lockCancelChildRunsByParentIDsScoped.Unlock()
-	if mock.CancelChildRunsByParentIDsScopedFunc == nil {
+	mock.lockCancelDescendantsOfRunsScoped.Lock()
+	mock.calls.CancelDescendantsOfRunsScoped = append(mock.calls.CancelDescendantsOfRunsScoped, callInfo)
+	mock.lockCancelDescendantsOfRunsScoped.Unlock()
+	if mock.CancelDescendantsOfRunsScopedFunc == nil {
 		var (
-			nOut   int64
-			errOut error
+			canceledDescendantsOut store.CanceledDescendants
+			errOut                 error
 		)
-		return nOut, errOut
+		return canceledDescendantsOut, errOut
 	}
-	return mock.CancelChildRunsByParentIDsScopedFunc(ctx, scope, parentIDs, finishedAt, reason)
+	return mock.CancelDescendantsOfRunsScopedFunc(ctx, scope, parentIDs, finishedAt, reason)
 }
 
-// CancelChildRunsByParentIDsScopedCalls gets all the calls that were made to CancelChildRunsByParentIDsScoped.
+// CancelDescendantsOfRunsScopedCalls gets all the calls that were made to CancelDescendantsOfRunsScoped.
 // Check the length with:
 //
-//	len(mockedAPIStore.CancelChildRunsByParentIDsScopedCalls())
-func (mock *APIStoreMock) CancelChildRunsByParentIDsScopedCalls() []struct {
+//	len(mockedAPIStore.CancelDescendantsOfRunsScopedCalls())
+func (mock *APIStoreMock) CancelDescendantsOfRunsScopedCalls() []struct {
 	Ctx        context.Context
-	Scope      store.ProjectScope
+	Scope      store.TenantScope
 	ParentIDs  []string
 	FinishedAt time.Time
 	Reason     string
 } {
 	var calls []struct {
 		Ctx        context.Context
-		Scope      store.ProjectScope
+		Scope      store.TenantScope
 		ParentIDs  []string
 		FinishedAt time.Time
 		Reason     string
 	}
-	mock.lockCancelChildRunsByParentIDsScoped.RLock()
-	calls = mock.calls.CancelChildRunsByParentIDsScoped
-	mock.lockCancelChildRunsByParentIDsScoped.RUnlock()
+	mock.lockCancelDescendantsOfRunsScoped.RLock()
+	calls = mock.calls.CancelDescendantsOfRunsScoped
+	mock.lockCancelDescendantsOfRunsScoped.RUnlock()
 	return calls
 }
 

@@ -74,6 +74,9 @@ type CallbackStore interface {
 	LockPipelineRunTreesScoped(ctx context.Context, scope storepkg.ProjectScope, ids []string) ([]domain.PipelineRun, error)
 	LockPipelineRunsOfJobRunsScoped(ctx context.Context, scope storepkg.TenantScope, jobRunIDs []string) error
 	LockPipelineRunsOfBulkCancelScoped(ctx context.Context, scope storepkg.TenantScope, f storepkg.BulkCancelFilter) error
+	LockRunTreesScoped(ctx context.Context, scope storepkg.TenantScope, ids []string) error
+	CancelDescendantsOfRunsScoped(ctx context.Context, scope storepkg.TenantScope, parentIDs []string, finishedAt time.Time, reason string) (storepkg.CanceledDescendants, error)
+	UpdateRunStatusScoped(ctx context.Context, scope storepkg.TenantScope, id string, from, to domain.RunStateName, fields map[string]any) error
 	BulkCancelRunsScoped(ctx context.Context, scope storepkg.TenantScope, ids []string, finishedAt time.Time, reason string) ([]storepkg.BulkCancelResult, error)
 	BulkCancelByFilterScoped(ctx context.Context, scope storepkg.TenantScope, f storepkg.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	GetRunsByIDsScoped(ctx context.Context, scope storepkg.TenantScope, ids []string) (map[string]*domain.JobRun, error)

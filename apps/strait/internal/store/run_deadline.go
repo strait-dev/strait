@@ -6,13 +6,18 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/samber/lo"
 	"go.opentelemetry.io/otel"
 
 	"strait/internal/dbscan"
 )
 
-// maxRunDescendantDepth bounds the walk from a run to its descendants.
-const maxRunDescendantDepth = 20
+// CanceledDescendants is what the cancel of the runs below some runs ended.
+type CanceledDescendants struct {
+	Count int64
+	// JobIDs are the jobs of those runs, each once: runs may wait for an end of them.
+	JobIDs []string
+}
 
 // CancelRunDescendants cancels every unfinished run below parentID: its children, theirs, and so
 // on, including those under a child that already finished. A child can belong to another project
@@ -21,42 +26,119 @@ func (q *Queries) CancelRunDescendants(ctx context.Context, parentID string, fin
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelRunDescendants")
 	defer span.End()
 
-	return q.cancelDescendantsOf(ctx, []string{parentID}, finishedAt, reason)
+	canceled, err := q.cancelDescendantsOf(ctx, []string{parentID}, finishedAt, reason, "")
+	return canceled.Count, err
 }
 
-// CancelDescendantsOfRuns is CancelRunDescendants for many parents in one statement.
+// CancelDescendantsOfRuns is CancelRunDescendants for many parents.
 func (q *Queries) CancelDescendantsOfRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelDescendantsOfRuns")
 	defer span.End()
 
-	if len(parentIDs) == 0 {
-		return 0, nil
-	}
-	return q.cancelDescendantsOf(ctx, parentIDs, finishedAt, reason)
+	canceled, err := q.cancelDescendantsOf(ctx, parentIDs, finishedAt, reason, "")
+	return canceled.Count, err
 }
 
-func (q *Queries) cancelDescendantsOf(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
+// CancelDescendantsOfRunsScoped is CancelDescendantsOfRuns within the project of the scope, whatever
+// the environment of a run is. A run of another project is left as it is, with the runs below it.
+func (q *Queries) CancelDescendantsOfRunsScoped(ctx context.Context, scope TenantScope, parentIDs []string, finishedAt time.Time, reason string) (CanceledDescendants, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelDescendantsOfRunsScoped")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return CanceledDescendants{}, fmt.Errorf("cancel run descendants: %w", err)
+	}
+	return q.cancelDescendantsOf(ctx, parentIDs, finishedAt, reason, projectID)
+}
+
+// runTreeSQL selects the ids of the runs c that seed picks and of every run below them that within
+// allows. The walk goes on below a run that has finished. It does not enter a pipeline run, which its
+// own writer cancels. A run is taken once, so the walk ends whatever the parent links say.
+func runTreeSQL(seed, within string) string {
+	return `WITH RECURSIVE tree AS (
+				SELECT c.id FROM runs c WHERE ` + seed + ` AND c.kind <> 'pipeline'` + within + `
+				UNION
+				SELECT c.id FROM runs c JOIN tree t ON c.parent_run_id = t.id WHERE c.kind <> 'pipeline'` + within + `
+			)
+			SELECT id FROM tree`
+}
+
+// cancelDescendantsOf cancels the unfinished runs below parentIDs, those of one project when
+// projectID names it. A run the statement waits for may start a child, or start one and finish, after
+// the statement read the tree, so it runs until it reads no unfinished run (specs/cancel-tree). It ends:
+// a canceled run starts no child, so each pass finds only runs further down.
+func (q *Queries) cancelDescendantsOf(ctx context.Context, parentIDs []string, finishedAt time.Time, reason, projectID string) (CanceledDescendants, error) {
+	var canceled CanceledDescendants
+	if len(parentIDs) == 0 {
+		return canceled, nil
+	}
+	within, live := "", ""
+	args := []any{finishedAt, reason, parentIDs}
+	if projectID != "" {
+		within, live = ` AND c.project_id = $4::uuid`, ` AND `+liveProject("$4")
+		args = append(args, projectID)
+	}
 	query := moveRunsSQL(
-		// A pipeline run is canceled by its own writer, so the walk does not enter one.
-		//
 		// run-kinds: job, workflow, agent, external. The walk leaves out a pipeline run.
 		`SELECT id FROM runs WHERE id IN (
-			WITH RECURSIVE descendants AS (
-				SELECT c.id, 1 AS depth FROM runs c WHERE c.parent_run_id = ANY($3::uuid[]) AND c.kind <> 'pipeline'
-				UNION ALL
-				SELECT c.id, d.depth + 1 FROM runs c JOIN descendants d ON c.parent_run_id = d.id
-				WHERE d.depth < $4::int AND c.kind <> 'pipeline'
-			)
-			SELECT id FROM descendants
-		) AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
+			`+runTreeSQL(`c.parent_run_id = ANY($3::uuid[])`, within)+`
+		) AND state IN `+runUnfinishedStates+live+` ORDER BY id FOR UPDATE`,
 		runCancelSet,
-		`SELECT count(*) FROM moved`,
+		`SELECT (SELECT count(*) FROM end_picked), (SELECT count(*) FROM moved),
+			ARRAY(SELECT DISTINCT definition_id::text FROM moved WHERE definition_id IS NOT NULL)`,
 	)
-	var count int64
-	if err := q.db.QueryRow(ctx, query, finishedAt, reason, parentIDs, maxRunDescendantDepth).Scan(&count); err != nil {
-		return 0, fmt.Errorf("cancel run descendants: %w", err)
+	for {
+		var unfinished, moved int64
+		var jobIDs []string
+		if err := q.db.QueryRow(ctx, query, args...).Scan(&unfinished, &moved, &jobIDs); err != nil {
+			return CanceledDescendants{}, fmt.Errorf("cancel run descendants: %w", err)
+		}
+		canceled.Count += moved
+		canceled.JobIDs = lo.Union(canceled.JobIDs, jobIDs)
+		if unfinished == 0 {
+			return canceled, nil
+		}
 	}
-	return count, nil
+}
+
+// LockRunTreesScoped locks, until the transaction of ctx ends, the unfinished runs among ids and
+// those of the project below them, in the order every set move takes its locks: the counters of the
+// parents that await one of them, the runs and those parents by id, then the open attempts. A
+// transaction that cancels the runs and then the runs below them calls it first. Without it the
+// second statement would wait for a counter that the end of a child holds while that end waits for
+// the parent the first statement moved (specs/lockorder, CancelLocksTreeFirst).
+func (q *Queries) LockRunTreesScoped(ctx context.Context, scope TenantScope, ids []string) error {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockRunTreesScoped")
+	defer span.End()
+
+	q, projectID, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return fmt.Errorf("lock run trees: %w", err)
+	}
+	// run-kinds: job, workflow, agent, external. The walk leaves out a pipeline run.
+	query := `WITH ` + runChildEndCounters(`SELECT p.id FROM runs p WHERE p.id IN (
+			`+runTreeSQL(`c.id = ANY($1::uuid[])`, ` AND c.project_id = $2::uuid`)+`
+		) AND p.state IN `+runUnfinishedStates) + `,
+locked AS (
+	SELECT r.id FROM runs r
+	WHERE ` + runChildEndCounterGate + `
+	  AND r.id IN (SELECT id FROM end_picked UNION SELECT id FROM awaited) AND r.kind <> 'pipeline'
+	ORDER BY r.id
+	FOR UPDATE
+),
+attempts AS (
+	SELECT a.run_id FROM run_attempts a
+	WHERE a.run_id IN (SELECT id FROM locked) AND a.outcome IS NULL
+	ORDER BY a.run_id
+	FOR NO KEY UPDATE
+)
+SELECT (SELECT count(*) FROM locked) + (SELECT count(*) FROM attempts)`
+	var locks int64
+	if err := q.db.QueryRow(ctx, query, ids, projectID).Scan(&locks); err != nil {
+		return fmt.Errorf("lock run trees: %w", err)
+	}
+	return nil
 }
 
 // RecordLateRunResult keeps what a call answered after its run was canceled or timed out. The run

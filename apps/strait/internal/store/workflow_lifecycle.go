@@ -375,7 +375,8 @@ func (q *Queries) CancelWorkflowRun(ctx context.Context, scope TenantScope, runI
 			return err
 		}
 		out = WorkflowRunControl{From: domain.RunStateName(from), To: domain.RunStateCanceled, Changed: true}
-		out.Children, err = tx.cancelDescendantsOf(ctx, []string{runID}, now, "parent run canceled")
+		below, err := tx.cancelDescendantsOf(ctx, []string{runID}, now, "parent run canceled", "")
+		out.Children = below.Count
 		return err
 	})
 	if err != nil {

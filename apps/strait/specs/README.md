@@ -11,6 +11,7 @@ which function or statement each action stands for.
 | [claim](claim/README.md) | the claims of one job's runs: ready events, heartbeats, leases derived from them, lost-worker reapers, retry release and concurrency slots |
 | [queueroute](queueroute/README.md) | processes setting up a queue route, queue and consumer for the first time at once |
 | [returnbatch](returnbatch/README.md) | the ready events behind a concurrency limit: parking, release, return, redelivery and the reconciler |
+| [parked-keys](parked-keys/README.md) | which parked runs a release chooses when the runs of full keys fill the first look |
 | [gatepark](gatepark/README.md) | runs behind a closed endpoint gate: refusals, the one probe, and the release when the endpoint answers |
 | [projectturns](projectturns/README.md) | claims of the route every project shares: a batch held by one project's backlog, the look ahead for the runs of the others, and the turns they take |
 | [sharedconsumer](sharedconsumer/README.md) | processes receiving under one consumer name while another moves its cursor |
@@ -18,6 +19,7 @@ which function or statement each action stands for.
 | [handoffbatch](handoffbatch/README.md) | finished job runs handed on to their pipelines in batches: the bounded queue, its workers, a batch that fails, the step_advance timer and kills |
 | [moves](moves/README.md) | batched run moves: the completion coalescer, its per-row fence, crashes and shutdown |
 | [lockorder](lockorder/README.md) | the row lock order of set moves, the reaper batch, the heartbeat batch, single moves, the end of an awaited child and the spawn counter, and the same with pipeline runs in `runs` |
+| [cancel-tree](cancel-tree/README.md) | the cancel of runs with the runs below them: spawns and ends during the walk, another project, a process that stops |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
 | [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |
@@ -33,6 +35,7 @@ which function or statement each action stands for.
 | [usagelease](usagelease/README.md) | one usage limit shared by nodes: leased slices, spends, the exact path, flush, return and expiry |
 | [usage-admit-order](usage-admit-order/README.md) | the locks of transactions that admit several runs on usage limits: leases, the exact path and the order of the projects |
 | [retention](retention/README.md) | run retention against idempotency keys, replays and the ready-event sweep |
+| [replay-retention](replay-retention/README.md) | a dead letter, its replay and the two retention ages: the replay is kept while its original exists |
 | [logdrain](logdrain/README.md) | a log drain's durable cursor: the relay's feed, leases on several nodes, retries and refused runs |
 | [logdrainpending](logdrainpending/README.md) | which log drains a claim reads: the fed mark beside the cursor, and the sweep that clears it |
 | [webhooks](webhooks/README.md) | webhook delivery claims: leases, the per-host bulkhead and outcomes written together |

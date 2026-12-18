@@ -194,15 +194,14 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	}
 
 	if run.Status.IsFinal() {
-		return cancelOfFinalRun(run)
+		return s.cancelOfFinalRun(ctx, run)
 	}
 
+	var canceledCount int64
 	for attempt := 1; ; attempt++ {
-		err := s.moveRunForRequest(ctx, run, run.Status, domain.RunStateCanceled, map[string]any{
-			fieldFinishedAt: time.Now(),
-			fieldError:      reason,
-		})
+		count, err := s.cancelRunForRequest(ctx, run, time.Now(), reason)
 		if err == nil {
+			canceledCount = count
 			break
 		}
 		if !errors.Is(err, store.ErrRunConflict) {
@@ -215,7 +214,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 			return nil, runMoveError(getErr, "failed to cancel run")
 		}
 		if current.Status.IsFinal() {
-			return cancelOfFinalRun(current)
+			return s.cancelOfFinalRun(ctx, current)
 		}
 		if current.Status == run.Status || attempt >= cancelMoveAttempts {
 			return nil, huma.Error409Conflict("failed to cancel run")
@@ -223,7 +222,8 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		run = current
 	}
 
-	if s.pipelineCallback != nil {
+	// A callback that cancels runs has moved the step of this one in the same transaction.
+	if _, done := s.pipelineCallback.(jobRunCanceler); !done && s.pipelineCallback != nil {
 		canceledRun := *run
 		canceledRun.Status = domain.RunStateCanceled
 		canceledRun.Error = reason
@@ -232,14 +232,7 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 		}
 	}
 
-	childScope, err := requestProjectScope(run.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	canceledCount := s.cancelChildRunsRecursive(ctx, childScope, run.ID)
-	if canceledCount > 0 && s.metrics != nil {
-		s.metrics.ChildCancellationsTotal.Add(ctx, canceledCount)
-	}
+	s.recordChildCancellations(ctx, canceledCount)
 
 	updatedRun, err := s.tenantRun(ctx, run.ID)
 	if err != nil {
@@ -247,19 +240,22 @@ func (s *Server) handleCancelRun(ctx context.Context, input *CancelRunInput) (*C
 	}
 
 	s.emitAuditEvent(ctx, domain.AuditActionRunCancelled, "run", run.ID, map[string]any{
-		fieldJobID:          run.JobID,
-		fieldPreviousStatus: string(run.Status),
-		"children_canceled": canceledCount,
-		fieldReason:         reason,
+		fieldJobID:            run.JobID,
+		fieldPreviousStatus:   string(run.Status),
+		fieldChildrenCanceled: canceledCount,
+		fieldReason:           reason,
 	})
 
 	return &CancelRunOutput{Body: updatedRun}, nil
 }
 
 // cancelOfFinalRun answers a cancel of a finished run. Canceling a canceled run
-// again returns it unchanged.
-func cancelOfFinalRun(run *domain.JobRun) (*CancelRunOutput, error) {
+// again returns it unchanged, and cancels what is still unfinished below it.
+func (s *Server) cancelOfFinalRun(ctx context.Context, run *domain.JobRun) (*CancelRunOutput, error) {
 	if run.Status == domain.RunStateCanceled {
+		if err := s.cancelUnfinishedBelow(ctx, run); err != nil {
+			return nil, err
+		}
 		return &CancelRunOutput{Body: run}, nil
 	}
 	return nil, invalidRunState(run.Status, runOperationCancel)

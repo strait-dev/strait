@@ -117,12 +117,39 @@ type RunRetentionCutoffs struct {
 	DeadLetter time.Time
 }
 
+// retainedRunDue is the condition of a run DeleteRetainedRuns may delete. $3 is
+// the later cutoff, $4 the one of dead letters, $5 the one of other final states
+// and $6 the idempotency window in seconds.
+//
+// run-kinds: all. The original is found by its id.
+const retainedRunDue = `
+	r.project_id = $1
+	AND r.kind <> 'pipeline'
+	AND r.state IN (` + sweepFinalStates + `) AND r.index_state IN (` + sweepFinalStates + `)
+	AND r.finished_at < $3::timestamptz
+	AND r.finished_at < CASE WHEN r.state = 'dead_letter' THEN $4::timestamptz ELSE $5::timestamptz END
+	AND r.finished_at < now() - make_interval(secs => $6)
+	AND NOT EXISTS (
+		SELECT 1 FROM jobs j
+		WHERE j.id = r.definition_id
+		  AND r.created_at >= now() - make_interval(secs => GREATEST(
+			COALESCE(j.dedup_window_secs, 0),
+			CASE WHEN j.rate_limit_max > 0 THEN COALESCE(j.rate_limit_window_secs, 0) ELSE 0 END)))
+	AND NOT EXISTS (
+		SELECT 1 FROM pipeline_step_runs s
+		JOIN runs w ON w.id = s.pipeline_run_id AND w.kind = 'pipeline'
+		WHERE s.id = r.pipeline_step_run_id
+		  AND (w.state IN ('running', 'paused') OR w.undo_state = 'running'))
+	AND NOT EXISTS (SELECT 1 FROM runs original WHERE original.id = r.replay_of_run_id)`
+
 // DeleteRetainedRuns deletes up to limit runs of one project that finished
 // before their cutoff, with their child rows, in one transaction. Whatever the
 // cutoffs say, it keeps a run that still answers its idempotency key, a run its
-// job's payload deduplication or rate limit window still counts, and a run of a
-// pipeline run that has not finished. It deletes no pipeline run:
-// DeleteRetainedPipelineRuns does.
+// job's payload deduplication or rate limit window still counts, a run of a
+// pipeline run that has not finished, and a replay whose original still exists:
+// the replay is the only record that a dead letter has left its queue
+// (specs/replay-retention). It deletes no pipeline run: DeleteRetainedPipelineRuns
+// does.
 func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cutoffs RunRetentionCutoffs, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteRetainedRuns")
 	defer span.End()
@@ -139,25 +166,7 @@ func (q *Queries) DeleteRetainedRuns(ctx context.Context, scope ProjectScope, cu
 	var deleted int64
 	err = q.RunInTx(ctx, func(ctx context.Context, tq *Queries) error {
 		deleted = 0
-		ids, err := tq.sweepRunIDs(ctx, `
-			r.project_id = $1
-			AND r.kind <> 'pipeline'
-			AND r.state IN (`+sweepFinalStates+`) AND r.index_state IN (`+sweepFinalStates+`)
-			AND r.finished_at < $3::timestamptz
-			AND r.finished_at < CASE WHEN r.state = 'dead_letter' THEN $4::timestamptz ELSE $5::timestamptz END
-			AND r.finished_at < now() - make_interval(secs => $6)
-			AND NOT EXISTS (
-				SELECT 1 FROM jobs j
-				WHERE j.id = r.definition_id
-				  AND r.created_at >= now() - make_interval(secs => GREATEST(
-					COALESCE(j.dedup_window_secs, 0),
-					CASE WHEN j.rate_limit_max > 0 THEN COALESCE(j.rate_limit_window_secs, 0) ELSE 0 END)))
-			AND NOT EXISTS (
-				SELECT 1 FROM pipeline_step_runs s
-				JOIN runs w ON w.id = s.pipeline_run_id AND w.kind = 'pipeline'
-				WHERE s.id = r.pipeline_step_run_id
-				  AND (w.state IN ('running', 'paused') OR w.undo_state = 'running'))`,
-			sweepRunTimeline, "finished_at, id", projectID, limit,
+		ids, err := tq.sweepRunIDs(ctx, retainedRunDue, sweepRunTimeline, "finished_at, id", projectID, limit,
 			latest, cutoffs.DeadLetter, cutoffs.Finished, SweepKeyWindow.Seconds())
 		if err != nil || len(ids) == 0 {
 			return err

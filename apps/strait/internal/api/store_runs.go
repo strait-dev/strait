@@ -33,7 +33,7 @@ type RunStore interface {
 	GetRunsByIDsScoped(ctx context.Context, scope store.TenantScope, ids []string) (map[string]*domain.JobRun, error)
 	BulkCancelRunsScoped(ctx context.Context, scope store.TenantScope, ids []string, finishedAt time.Time, reason string) ([]store.BulkCancelResult, error)
 	BulkCancelByFilterScoped(ctx context.Context, scope store.TenantScope, f store.BulkCancelFilter, now time.Time, reason string) ([]string, error)
-	CancelChildRunsByParentIDsScoped(ctx context.Context, scope store.ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error)
+	CancelDescendantsOfRunsScoped(ctx context.Context, scope store.TenantScope, parentIDs []string, finishedAt time.Time, reason string) (store.CanceledDescendants, error)
 }
 
 // RunIntakeStore is what the trigger handlers ask before a run exists: dedup, quota,

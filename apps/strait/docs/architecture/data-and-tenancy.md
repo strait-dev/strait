@@ -600,7 +600,9 @@ is kept while:
 
 - it finished less than 24 hours ago, so its idempotency key may still answer with it,
 - its job's `dedup_window_secs` or rate limit window still counts it,
-- the pipeline run it belongs to is unfinished.
+- the pipeline run it belongs to is unfinished,
+- it is a replay and the run it replays still exists: the replay is the only record that a dead letter was
+  replayed (`specs/replay-retention`).
 
 A pipeline run is kept while it is being undone and while a run below it is left: a job run of one of
 its steps or of its undo, or a child pipeline run. So it goes after its members.

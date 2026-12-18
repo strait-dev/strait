@@ -305,13 +305,13 @@ func TestHandleCancelRun_PropagatesChildren_RUNS157(t *testing.T) {
 			updates[id] = to
 			return nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, parentIDs []string, _ time.Time, _ string) (int64, error) {
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, parentIDs []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
 			bulkCancelParentIDs = append(bulkCancelParentIDs, parentIDs...)
 			// Simulate canceling 1 non-terminal child (child-running), skipping the terminal one (child-done).
 			if len(parentIDs) > 0 && parentIDs[0] == "run-parent" {
-				return 1, nil
+				return store.CanceledDescendants{Count: 1}, nil
 			}
-			return 0, nil
+			return store.CanceledDescendants{}, nil
 		},
 		ListChildRunsFunc: func(_ context.Context, _ string, _ int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
 			if cursor != nil {
@@ -354,14 +354,14 @@ func TestHandleCancelRun_PropagatesChildren_MultiPage(t *testing.T) {
 		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _ domain.RunStateName, _ domain.RunStateName, _ map[string]any) error {
 			return nil
 		},
-		CancelChildRunsByParentIDsScopedFunc: func(_ context.Context, _ store.ProjectScope, _ []string, _ time.Time, _ string) (int64, error) {
+		CancelDescendantsOfRunsScopedFunc: func(_ context.Context, _ store.TenantScope, _ []string, _ time.Time, _ string) (store.CanceledDescendants, error) {
 			bulkCancelCalls++
 			// First call: cancel children of run-parent (3 children)
 			if bulkCancelCalls == 1 {
-				return 3, nil
+				return store.CanceledDescendants{Count: 3}, nil
 			}
 			// Second call: no grandchildren
-			return 0, nil
+			return store.CanceledDescendants{}, nil
 		},
 		ListChildRunsFunc: func(_ context.Context, parentRunID string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
 			// Only the parent has children; child runs have no grandchildren.
@@ -947,32 +947,6 @@ func TestHandleCancelRun_GetUpdatedRunError(t *testing.T) {
 	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-123", ""))
 	require.Equal(t, http.StatusInternalServerError,
 
-		w.Code)
-}
-
-func TestHandleCancelRun_ListChildrenErrorStillSucceeds(t *testing.T) {
-	t.Parallel()
-	getRunCalls := 0
-	ms := &APIStoreMock{
-		GetRunFunc: func(_ context.Context, id string) (*domain.JobRun, error) {
-			getRunCalls++
-			if getRunCalls == 1 {
-				return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateRunning}, nil
-			}
-			return &domain.JobRun{ProjectID: "proj-1", ID: id, Status: domain.RunStateCanceled}, nil
-		},
-		UpdateRunStatusScopedFunc: func(_ context.Context, _ store.TenantScope, _ string, _, _ domain.RunStateName, _ map[string]any) error {
-			return nil
-		},
-		ListChildRunsFunc: func(_ context.Context, _ string, _ int, _ *domain.PageCursor) ([]domain.JobRun, error) {
-			return nil, errors.New("list failed")
-		},
-	}
-
-	srv := newTestServer(t, ms, &mockQueue{}, nil)
-	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v1/runs/run-123", ""))
-	require.Equal(t, http.StatusOK,
 		w.Code)
 }
 

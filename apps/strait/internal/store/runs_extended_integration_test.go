@@ -730,9 +730,9 @@ func assertRunCanceled(t *testing.T, ctx context.Context, runID string, from dom
 	require.Zero(t, openAttempts)
 }
 
-// CancelChildRunsByParentIDs.
+// CancelDescendantsOfRuns.
 
-func TestRuns_CancelChildRunsByParentIDs_HappyPath(t *testing.T) {
+func TestRuns_CancelDescendantsOfRuns_HappyPath(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
@@ -746,7 +746,7 @@ func TestRuns_CancelChildRunsByParentIDs_HappyPath(t *testing.T) {
 	require.NoError(t, q.CreateRun(ctx,
 		child))
 
-	count, err := q.CancelChildRunsByParentIDs(ctx, []string{parent.ID}, time.Now().UTC(), "parent canceled")
+	count, err := q.CancelDescendantsOfRuns(ctx, []string{parent.ID}, time.Now().UTC(), "parent canceled")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 
@@ -760,22 +760,22 @@ func TestRuns_CancelChildRunsByParentIDs_HappyPath(t *testing.T) {
 	assertRunCanceled(t, ctx, child.ID, domain.RunStateRunning, "parent canceled")
 }
 
-func TestRuns_CancelChildRunsByParentIDs_NoChildren(t *testing.T) {
+func TestRuns_CancelDescendantsOfRuns_NoChildren(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	count, err := q.CancelChildRunsByParentIDs(ctx, []string{newID()}, time.Now().UTC(), "cancel")
+	count, err := q.CancelDescendantsOfRuns(ctx, []string{newID()}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
 }
 
-func TestRuns_CancelChildRunsByParentIDs_EmptyParentIDs(t *testing.T) {
+func TestRuns_CancelDescendantsOfRuns_EmptyParentIDs(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	count, err := q.CancelChildRunsByParentIDs(ctx, []string{}, time.Now().UTC(), "cancel")
+	count, err := q.CancelDescendantsOfRuns(ctx, []string{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
 	require.EqualValues(t, 0, count)
 }

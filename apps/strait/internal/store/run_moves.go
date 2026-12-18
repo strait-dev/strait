@@ -619,50 +619,6 @@ func (q *Queries) BulkCancelRuns(ctx context.Context, ids []string, finishedAt t
 	return results, nil
 }
 
-// CancelChildRunsByParentIDs cancels the unfinished children of the listed runs.
-func (q *Queries) CancelChildRunsByParentIDs(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelChildRunsByParentIDs")
-	defer span.End()
-
-	return q.cancelChildRuns(ctx, parentIDs, finishedAt, reason, "")
-}
-
-// CancelChildRunsByParentIDsScoped is CancelChildRunsByParentIDs for the children of the project.
-// A child of another project is left running, whatever parent it names.
-func (q *Queries) CancelChildRunsByParentIDsScoped(ctx context.Context, scope ProjectScope, parentIDs []string, finishedAt time.Time, reason string) (int64, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelChildRunsByParentIDsScoped")
-	defer span.End()
-
-	q, projectID, _, err := q.forWrite(ctx, scope)
-	if err != nil {
-		return 0, fmt.Errorf("cancel child runs: %w", err)
-	}
-	return q.cancelChildRuns(ctx, parentIDs, finishedAt, reason, projectID)
-}
-
-func (q *Queries) cancelChildRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason, projectID string) (int64, error) {
-	if len(parentIDs) == 0 {
-		return 0, nil
-	}
-	within := ""
-	args := []any{finishedAt, reason, parentIDs}
-	if projectID != "" {
-		within = ` AND project_id = $4::uuid AND ` + liveProject("$4")
-		args = append(args, projectID)
-	}
-	query := moveRunsSQL(
-		// state-ok: idx_runs_parent finds the children.
-		`SELECT id FROM runs WHERE parent_run_id = ANY($3::uuid[]) AND kind <> 'pipeline' AND state IN `+runUnfinishedStates+within+` ORDER BY id FOR UPDATE`,
-		runCancelSet,
-		`SELECT count(*) FROM moved`,
-	)
-	var count int64
-	if err := q.db.QueryRow(ctx, query, args...).Scan(&count); err != nil {
-		return 0, fmt.Errorf("cancel child runs: %w", err)
-	}
-	return count, nil
-}
-
 // BulkCancelFilter defines optional filters for bulk-canceling runs by criteria.
 type BulkCancelFilter struct {
 	JobID       string
