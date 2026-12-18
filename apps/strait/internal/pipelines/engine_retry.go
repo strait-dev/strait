@@ -70,7 +70,7 @@ func (e *PipelineEngine) retryDefinition(ctx context.Context, original *domain.P
 	if err != nil {
 		return nil, fmt.Errorf("list pipeline steps: %w", err)
 	}
-	if steps, err = ApplyStepOverrides(steps, original.StepOverrides); err != nil {
+	if steps, err = ApplyNewRunOverrides(steps, original.StepOverrides); err != nil {
 		return nil, fmt.Errorf("apply step overrides: %w", err)
 	}
 	return steps, nil
@@ -311,6 +311,26 @@ func (e *PipelineEngine) retryRun(
 		"root_count":               readyCount,
 	})
 	return wfRun, nil
+}
+
+// ApplyNewRunOverrides is ApplyStepOverrides for a run that is about to start, or a plan of one. It refuses
+// overrides that turn off a step the condition of a remaining step reads: that condition could never be
+// evaluated, and its step would hold the run open. A run that exists already is read with
+// ApplyStepOverrides, so that it can still be moved and canceled.
+func ApplyNewRunOverrides(steps []domain.PipelineStep, overrides []domain.StepOverride) ([]domain.PipelineStep, error) {
+	kept, err := ApplyStepOverrides(steps, overrides)
+	if err != nil || len(kept) == len(steps) {
+		return kept, err
+	}
+	for i := range kept {
+		for _, ref := range conditionStepRefs(kept[i].Condition) {
+			if !stepRefExists(kept, ref) && stepRefExists(steps, ref) {
+				return nil, fmt.Errorf("%w: the condition of step %q reads step %q, which is turned off",
+					domain.ErrStepOverrideRefused, kept[i].StepRef, ref)
+			}
+		}
+	}
+	return kept, nil
 }
 
 // ApplyStepOverrides filters steps based on trigger-time overrides.

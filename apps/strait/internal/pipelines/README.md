@@ -212,6 +212,9 @@ are applied to that copy.
   dependency NOTIFY) stays unscoped and names the project; every later read goes through the `...Scoped`
   method, so a row of another project is "not found". `store/engine_read_scope_test.go` lists each unscoped
   read still in use and fails on a new one.
+- **A new run cannot turn off a step that a condition reads.** A trigger, a retry and a plan apply step overrides
+  with `ApplyNewRunOverrides`, which refuses them with `domain.ErrStepOverrideRefused`. A run that exists is read
+  with `ApplyStepOverrides`, so it can still be moved and ended whatever its overrides are.
 - **A step starts only from `pending` or `waiting` with no `started_at`.** A start that finds the step started
   fails the whole transaction.
 - **A failing statement aborts the transaction.** Anything that may fail without failing the transition goes

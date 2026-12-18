@@ -505,6 +505,8 @@ func (s *Server) retryOwnedRun(
 	switch {
 	case errors.As(err, &answered):
 		return nil, nil, err
+	case errors.Is(err, domain.ErrStepOverrideRefused):
+		return nil, nil, huma.Error400BadRequest(err.Error())
 	case errors.Is(err, domain.ErrRetryRefused):
 		return nil, nil, huma.Error409Conflict(err.Error())
 	case errors.Is(err, domain.ErrPipelineRunLimit):

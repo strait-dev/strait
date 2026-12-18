@@ -30,8 +30,13 @@ const (
 	// defaultResourceClass is the class of a step that names none.
 	defaultResourceClass = "small"
 	// Operators of a step condition that more than one switch names.
-	conditionContains = "contains"
-	conditionGTE      = "gte"
-	conditionLTE      = "lte"
-	conditionRegex    = "regex"
+	conditionContains     = "contains"
+	conditionStepStatus   = "step_status"
+	conditionStepStatusIn = "step_status_in"
+	conditionNot          = "not"
+	conditionAllOf        = "all_of"
+	conditionAnyOf        = "any_of"
+	conditionGTE          = "gte"
+	conditionLTE          = "lte"
+	conditionRegex        = "regex"
 )

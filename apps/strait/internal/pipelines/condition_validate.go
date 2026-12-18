@@ -54,13 +54,13 @@ func validateCondition(cond gjson.Result, refs map[string]struct{}) error {
 	}
 	condType := cond.Get("type").String()
 	switch condType {
-	case "step_status":
+	case conditionStepStatus:
 		return errors.Join(validateConditionRef(cond.Get("step_ref"), refs), validateConditionStatus(cond.Get("status")))
-	case "step_status_in":
+	case conditionStepStatusIn:
 		return errors.Join(validateConditionRef(cond.Get("step_ref"), refs), validateEach(cond, "statuses", validateConditionStatus))
-	case "not":
+	case conditionNot:
 		return validateCondition(cond.Get("condition"), refs)
-	case "all_of", "any_of":
+	case conditionAllOf, conditionAnyOf:
 		return validateEach(cond, "conditions", func(nested gjson.Result) error { return validateCondition(nested, refs) })
 	case "exists":
 		_, _, err := conditionLiteral(cond, "operand", refs)
@@ -133,6 +133,38 @@ func conditionLiteral(cond gjson.Result, name string, refs map[string]struct{}) 
 		}
 	}
 	return operand, true, nil
+}
+
+// conditionStepRefs returns the steps a condition reads the status of, at any depth.
+func conditionStepRefs(raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var refs []string
+	addRef := func(of gjson.Result) {
+		if ref := of.Get("step_ref"); ref.Type == gjson.String {
+			refs = append(refs, ref.Str)
+		}
+	}
+	var read func(cond gjson.Result)
+	read = func(cond gjson.Result) {
+		switch cond.Get("type").String() {
+		case conditionStepStatus, conditionStepStatusIn:
+			addRef(cond)
+		case conditionNot:
+			read(cond.Get("condition"))
+		case conditionAllOf, conditionAnyOf:
+			for _, nested := range cond.Get("conditions").Array() {
+				read(nested)
+			}
+		default:
+			addRef(cond.Get("operand"))
+			addRef(cond.Get("left"))
+			addRef(cond.Get("right"))
+		}
+	}
+	read(gjson.ParseBytes(raw))
+	return refs
 }
 
 func validateConditionRef(ref gjson.Result, refs map[string]struct{}) error {

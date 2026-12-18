@@ -668,7 +668,25 @@ type TriggerPipelineOutput struct {
 	Body any
 }
 
-//nolint:gocognit,gocyclo,maintidx,cyclop // Access, admission and idempotency of a trigger stay in one place.
+// triggerPipelineError is the answer to a trigger the engine refused or could not carry out.
+func triggerPipelineError(pipelineID string, err error) error {
+	switch {
+	case errors.Is(err, store.ErrPipelineNotFound):
+		return huma.Error404NotFound("pipeline not found")
+	case errors.Is(err, domain.ErrPipelineRunLimit):
+		return huma.Error409Conflict("pipeline is at max_concurrent_runs")
+	case errors.Is(err, pipelines.ErrNoSteps):
+		return huma.Error409Conflict("pipeline has no steps")
+	case errors.Is(err, domain.ErrStepOverrideRefused):
+		return huma.Error400BadRequest(err.Error())
+	case errors.Is(err, domain.ErrPipelinePolicyViolation):
+		return huma.Error409Conflict(err.Error())
+	default:
+		return internalError("failed to trigger pipeline", fmt.Errorf("pipeline %s: %w", pipelineID, err))
+	}
+}
+
+//nolint:gocyclo,maintidx,cyclop // Access, admission and idempotency of a trigger stay in one place.
 func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipelineInput) (*TriggerPipelineOutput, error) {
 	if s.pipelineEngine == nil {
 		return nil, huma.Error503ServiceUnavailable("pipeline engine unavailable")
@@ -710,19 +728,7 @@ func (s *Server) handleTriggerPipeline(ctx context.Context, input *TriggerPipeli
 
 	run, err := s.triggerOwnedPipeline(ctx, wf, req.ProjectID, req.Payload, triggeredBy, req.StepOverrides, req.Tags)
 	if err != nil {
-		if errors.Is(err, store.ErrPipelineNotFound) {
-			return nil, huma.Error404NotFound("pipeline not found")
-		}
-		if errors.Is(err, domain.ErrPipelineRunLimit) {
-			return nil, huma.Error409Conflict("pipeline is at max_concurrent_runs")
-		}
-		if errors.Is(err, pipelines.ErrNoSteps) {
-			return nil, huma.Error409Conflict("pipeline has no steps")
-		}
-		if errors.Is(err, domain.ErrPipelinePolicyViolation) {
-			return nil, huma.Error409Conflict(err.Error())
-		}
-		return nil, internalError("failed to trigger pipeline", fmt.Errorf("pipeline %s: %w", pipelineID, err))
+		return nil, triggerPipelineError(pipelineID, err)
 	}
 
 	// Stamp audit field -- engine doesn't have access to actor context.
@@ -871,7 +877,7 @@ func (s *Server) handlePipelinePlan(ctx context.Context, input *PipelinePlanInpu
 	}
 
 	if len(req.StepOverrides) > 0 {
-		steps, err = pipelines.ApplyStepOverrides(steps, req.StepOverrides)
+		steps, err = pipelines.ApplyNewRunOverrides(steps, req.StepOverrides)
 		if err != nil {
 			return nil, huma.Error400BadRequest(err.Error())
 		}
