@@ -270,8 +270,9 @@ func (q *Queries) GetMemberRoleScoped(ctx context.Context, scope ProjectScope, u
 	return &m, nil
 }
 
-// RemoveMemberRole ends a member's role in a project. It is ErrLastAdmin for
-// the project's only admin.
+// RemoveMemberRole ends a member's role in a project and deletes the resource and
+// tag policies they hold there, so a later role starts without them. It is
+// ErrLastAdmin for the project's only admin.
 func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string) error {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RemoveMemberRole")
@@ -285,6 +286,14 @@ func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrMemberNotFound
+		}
+		for _, query := range []string{
+			`DELETE FROM resource_policies WHERE project_id = $1 AND user_id = $2`,
+			`DELETE FROM tag_policies WHERE project_id = $1 AND user_id = $2`,
+		} {
+			if _, err := q.db.Exec(ctx, query, projectID, userID); err != nil {
+				return fmt.Errorf("remove member policies: %w", err)
+			}
 		}
 		return nil
 	})
@@ -490,9 +499,10 @@ func (q *Queries) CreateResourcePolicy(ctx context.Context, p *domain.ResourcePo
 		INSERT INTO resource_policies (id, project_id, resource_type, resource_id, user_id, actions)
 		VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (project_id, resource_type, resource_id, user_id) DO UPDATE SET actions = EXCLUDED.actions
-		RETURNING created_at`
+		RETURNING id, created_at`
 
-	err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.ResourceID, p.UserID, p.Actions).Scan(&p.CreatedAt)
+	// Granting again keeps the stored row, so its id is the one that deletes the policy.
+	err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.ResourceID, p.UserID, p.Actions).Scan(&p.ID, &p.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("create resource policy: %w", err)
 	}
@@ -591,8 +601,8 @@ func (q *Queries) CreateTagPolicy(ctx context.Context, p *domain.TagPolicy) erro
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (project_id, resource_type, user_id, tag_key, tag_value)
 		DO UPDATE SET actions = EXCLUDED.actions
-		RETURNING created_at`
-	if err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.UserID, p.TagKey, dbscan.NilIfEmptyString(p.TagValue), p.Actions).Scan(&p.CreatedAt); err != nil {
+		RETURNING id, created_at`
+	if err := q.db.QueryRow(ctx, query, p.ID, p.ProjectID, p.ResourceType, p.UserID, p.TagKey, dbscan.NilIfEmptyString(p.TagValue), p.Actions).Scan(&p.ID, &p.CreatedAt); err != nil {
 		return fmt.Errorf("create tag policy: %w", err)
 	}
 	return nil

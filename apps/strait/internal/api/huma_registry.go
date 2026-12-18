@@ -1150,7 +1150,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "remove-member", Method: http.MethodDelete, Path: "/v1/members/{userID}",
-		Summary: "Remove a member", Description: "Removes a user's role assignment from the current project.",
+		Summary: "Remove a member", Description: "Removes a user's role assignment from the current project, with the resource and tag policies they hold in it.",
 		Tags: []string{tagRBAC}, Security: bearerSecurity, Errors: []int{400, 401, 404, 409, 500},
 	}, s.handleRemoveMember)
 

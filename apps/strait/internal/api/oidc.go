@@ -20,7 +20,8 @@ type oidcClaims struct {
 
 	Email string `json:"email,omitempty"`
 	Name  string `json:"name,omitempty"`
-	Scope string `json:"scope,omitempty"`
+	// Scope is nil when the token has no scope claim, which an empty claim is not.
+	Scope *string `json:"scope,omitempty"`
 }
 
 // Scopes returns the parsed scope claim as a string slice, filtered to only
@@ -29,10 +30,10 @@ type oidcClaims struct {
 // when the scope claim is absent. If a token supplied scopes but every scope is
 // stripped, the empty non-nil slice is an explicit deny-all upper bound.
 func (c *oidcClaims) Scopes() []string {
-	if c.Scope == "" {
+	if c.Scope == nil {
 		return nil
 	}
-	raw := strings.Split(c.Scope, " ")
+	raw := strings.Split(*c.Scope, " ")
 	var valid []string
 	for _, s := range raw {
 		// Accept recognized Strait API scopes but exclude privileged

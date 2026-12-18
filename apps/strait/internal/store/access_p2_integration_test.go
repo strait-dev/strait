@@ -49,7 +49,7 @@ func TestAccessKeyRotationIntegrationP2(t *testing.T) {
 			wg.Go(func() {
 				<-start
 				next := &domain.APIKey{ProjectID: projectID, Name: fmt.Sprintf("new-%d", i), KeyHash: "hash-new-" + newID(), KeyPrefix: "strait_new_", Scopes: []string{"jobs:read"}}
-				errs <- q.CreateRotatedAPIKey(ctx, old.ID, next, time.Now().Add(time.Hour))
+				errs <- q.CreateRotatedAPIKeyScoped(ctx, scopedProject(projectID), old.ID, next, time.Now().Add(time.Hour))
 			})
 		}
 		close(start)

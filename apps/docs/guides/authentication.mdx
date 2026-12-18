@@ -178,7 +178,7 @@ Turn on OIDC by configuring your server with:
 
 ### Context Mapping
 
-The request names its project with `X-Project-Id`. When the token's subject holds a role in that project, the request is that user's: the role and resource policies decide, narrowed by the token's `scope` claim when it has one.
+The request names its project with `X-Project-Id`. When the token's subject holds a role in that project, the request is that user's: the role and resource policies decide, narrowed by the token's `scope` claim when it has one. A `scope` claim that is empty, or that names no Strait permission, allows nothing.
 
 ### Machine tokens
 

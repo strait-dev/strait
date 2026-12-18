@@ -81,6 +81,36 @@ func (f serviceFixture) createJob(t *testing.T, projectID, environmentID, cron s
 	return job
 }
 
+// grantEveryAccess gives a user one row of each kind of access to a project, and its settings a row.
+func (f serviceFixture) grantEveryAccess(t *testing.T, orgID, projectID, user string) {
+	t.Helper()
+	ctx := t.Context()
+	org, err := f.q.ResolveOrgScope(ctx, orgID)
+	require.NoError(t, err)
+	require.NoError(t, f.q.AddOrgMember(ctx, org, user, domain.OrgRoleMember))
+	var admin string
+	require.NoError(t, f.db.Pool.QueryRow(ctx,
+		`SELECT id::text FROM project_roles WHERE project_id = $1 AND name = 'admin'`, projectID).Scan(&admin))
+	require.NoError(t, f.q.AssignMemberRole(ctx, &domain.ProjectMemberRole{ProjectID: projectID, UserID: user, RoleID: admin}))
+	require.NoError(t, f.q.CreateResourcePolicy(ctx, &domain.ResourcePolicy{
+		ProjectID: projectID, ResourceType: "job", ResourceID: testutil.ID("job"), UserID: user, Actions: []string{domain.ScopeJobsWrite},
+	}))
+	require.NoError(t, f.q.CreateTagPolicy(ctx, &domain.TagPolicy{
+		ProjectID: projectID, ResourceType: "job", UserID: user, TagKey: "team", Actions: []string{domain.ScopeJobsWrite},
+	}))
+	require.NoError(t, f.q.CreateAPIKey(ctx, &domain.APIKey{
+		ProjectID: projectID, Name: "key", KeyHash: crypto.HashAPIKey(uuid.NewString()), KeyPrefix: "strait_abcde", Scopes: []string{domain.ScopeJobsRead},
+	}))
+	for _, query := range []string{
+		`INSERT INTO oidc_claim_mappings (project_id, claim_name, claim_value, role_id)
+		 SELECT project_id, 'azp', 'bot', id FROM project_roles WHERE project_id = $1 AND name = 'viewer'`,
+		`INSERT INTO project_settings (project_id) VALUES ($1) ON CONFLICT (project_id) DO NOTHING`,
+	} {
+		_, err := f.db.Pool.Exec(ctx, query, projectID)
+		require.NoError(t, err)
+	}
+}
+
 func (f serviceFixture) count(t *testing.T, query string, args ...any) int {
 	t.Helper()
 	var n int
@@ -277,6 +307,39 @@ func TestDeleteProject(t *testing.T) {
 			f.count(t, `SELECT COUNT(*) FROM environments WHERE project_id = $1`, project.ID))
 		assert.Contains(t, f.topics(t, project.ID), "project.revived")
 		assert.NoError(t, f.svc.RequireWritable(ctx, scope))
+	})
+
+	t.Run("PROJ-110 a revived project keeps its settings and secrets and nobody's access", func(t *testing.T) {
+		project, scope := f.createProject(t, "org-revive-access", "Phoenix")
+		other, _ := f.createProject(t, "org-revive-access", "Bystander")
+		for _, id := range []string{project.ID, other.ID} {
+			f.grantEveryAccess(t, "org-revive-access", id, "alice")
+		}
+		require.NoError(t, f.svc.CreateSecret(ctx, scope, &domain.JobSecret{
+			SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("v")), Environment: f.environmentID(t, project.ID, "production"),
+		}))
+		kept := []string{"environments", "secrets", "project_settings"}
+		before := map[string]int{}
+		for _, table := range kept {
+			before[table] = f.count(t, `SELECT COUNT(*) FROM `+table+` WHERE project_id = $1`, project.ID)
+			require.NotZero(t, before[table], table)
+		}
+
+		require.NoError(t, f.svc.DeleteProject(ctx, scope))
+		revived, err := f.svc.CreateProject(ctx, &domain.Project{OrgID: "org-revive-access", Name: "Phoenix"}, nil)
+		require.NoError(t, err)
+		require.True(t, revived)
+
+		for _, table := range kept {
+			assert.Equal(t, before[table], f.count(t, `SELECT COUNT(*) FROM `+table+` WHERE project_id = $1`, project.ID), table)
+		}
+		for _, table := range []string{"project_member_roles", "resource_policies", "tag_policies", "api_keys", "oidc_claim_mappings"} {
+			rows := `SELECT COUNT(*) FROM ` + table + ` WHERE project_id = $1`
+			assert.Zero(t, f.count(t, rows, project.ID), table)
+			assert.Equal(t, 1, f.count(t, rows, other.ID), "%s of another project", table)
+		}
+		assert.Equal(t, len(domain.SystemRolePermissions),
+			f.count(t, `SELECT COUNT(*) FROM project_roles WHERE project_id = $1 AND is_system`, project.ID))
 	})
 
 	t.Run("PROJ-013 after the window the slug makes a new project", func(t *testing.T) {

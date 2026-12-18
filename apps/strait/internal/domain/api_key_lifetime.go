@@ -10,7 +10,17 @@ import (
 // time.Duration(days)*24*time.Hour overflows once days exceeds ~106,750.
 const MaxAPIKeyDurationDays = 36500
 
+// ErrAPIKeyExpired refuses a new key whose expiry has been reached, such as the
+// replacement of a key that has expired.
+var ErrAPIKeyExpired = errors.New("api key has expired; create a new key")
+
+// ApplyAPIKeyLifetimePolicy is the expiry of a new key: the requested one, or the
+// project's maximum when none is requested. A key that would never work is
+// ErrAPIKeyExpired.
 func ApplyAPIKeyLifetimePolicy(now time.Time, requested *time.Time, maxKeyLifetimeDays int) (*time.Time, error) {
+	if requested != nil && !now.Before(*requested) {
+		return nil, ErrAPIKeyExpired
+	}
 	expiresAt := requested
 	if maxKeyLifetimeDays > 0 {
 		effectiveMaxDays := min(maxKeyLifetimeDays, MaxAPIKeyDurationDays)

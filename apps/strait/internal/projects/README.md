@@ -130,8 +130,9 @@ forbids.
   refuses it.
 - A value is bound to its project and environment: a row moved elsewhere does not open.
 - Deleting a project is a soft delete. Creating one with the same slug in the organization
-  within `domain.ProjectReviveWindow` brings back the same id, environments, and secrets. After
-  that the scheduler purges it, and once the purge has started it is not revived. A trigger
+  within `domain.ProjectReviveWindow` brings back the same id, environments, settings, and secrets,
+  and no member, custom role, policy, API key, or claim mapping: the delete removed those. After
+  the window the scheduler purges it, and once the purge has started it is not revived. A trigger
   notes each soft delete and purge in `project_tombstones`, which lets the Record go afterwards.
 - A `project.Slug` given by the caller is refused when taken; a slug derived from the name
   takes a number instead.

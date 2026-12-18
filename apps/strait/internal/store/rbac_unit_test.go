@@ -230,6 +230,7 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 
 		now := time.Now().UTC()
 		grantedBy := "admin"
+		var deletes []string
 		db := &mockDBTX{
 			queryRowFn: func(ctx context.Context, sql string, args ...any) pgx.Row {
 				switch {
@@ -277,7 +278,7 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 				if strings.Contains(sql, "pg_advisory_xact_lock") {
 					return pgconn.NewCommandTag("SELECT 1"), nil
 				}
-				require.Contains(t, sql, "DELETE FROM project_member_roles")
+				deletes = append(deletes, sql)
 				require.Equal(t, []any{"project-1", "user-1"}, args)
 				return pgconn.NewCommandTag("DELETE 1"), nil
 			},
@@ -296,6 +297,10 @@ func TestRBACMembersAndPermissionsUnit(t *testing.T) {
 		require.Len(t, members, 1)
 
 		require.NoError(t, New(db).RemoveMemberRole(context.Background(), "project-1", "user-1"))
+		require.Len(t, deletes, 3)
+		require.Contains(t, deletes[0], "DELETE FROM project_member_roles")
+		require.Contains(t, deletes[1], "DELETE FROM resource_policies")
+		require.Contains(t, deletes[2], "DELETE FROM tag_policies")
 
 		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
 			return &mockRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
@@ -370,7 +375,8 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO resource_policies"):
 					require.NotEmpty(t, args[0])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*mustBe[*time.Time](dest[0]) = now
+						*mustBe[*string](dest[0]) = "stored-policy"
+						*mustBe[*time.Time](dest[1]) = now
 						return nil
 					}}
 				case strings.Contains(sql, "SELECT actions"):
@@ -405,7 +411,7 @@ func TestRBACPoliciesUnit(t *testing.T) {
 		}
 		policy := &domain.ResourcePolicy{ProjectID: "project-1", ResourceType: "job", ResourceID: "job-1", UserID: "user-1", Actions: []string{"read"}}
 		require.NoError(t, New(db).CreateResourcePolicy(context.Background(), policy))
-		require.NotEmpty(t, policy.ID)
+		require.Equal(t, "stored-policy", policy.ID, "a repeated grant answers the id of the stored row")
 
 		actions, err := New(db).GetResourcePoliciesScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "job-1", "user-1")
 		require.NoError(t, err)
@@ -441,7 +447,8 @@ func TestRBACPoliciesUnit(t *testing.T) {
 				case strings.Contains(sql, "INSERT INTO tag_policies"):
 					require.Nil(t, args[5])
 					return &mockRow{scanFn: func(dest ...any) error {
-						*mustBe[*time.Time](dest[0]) = now
+						*mustBe[*string](dest[0]) = "stored-policy"
+						*mustBe[*time.Time](dest[1]) = now
 						return nil
 					}}
 				default:
@@ -497,7 +504,7 @@ func TestRBACPoliciesUnit(t *testing.T) {
 
 		policy := &domain.TagPolicy{ProjectID: "project-1", ResourceType: "job", UserID: "user-1", TagKey: "team", Actions: []string{"read"}}
 		require.NoError(t, New(db).CreateTagPolicy(context.Background(), policy))
-		require.NotEmpty(t, policy.ID)
+		require.Equal(t, "stored-policy", policy.ID, "a repeated grant answers the id of the stored row")
 
 		list, err := New(db).ListTagPoliciesScoped(context.Background(), scopedProject(unitScopeProjectID), "job", "user-1", 10, &domain.PageCursor{CreatedAt: now})
 		require.NoError(t, err)

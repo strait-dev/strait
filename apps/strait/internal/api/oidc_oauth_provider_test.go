@@ -203,7 +203,7 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Run("wildcard scope stripped", func(t *testing.T) {
 		t.Parallel()
 
-		c := &oidcClaims{Scope: "* jobs:read"}
+		c := &oidcClaims{Scope: new("* jobs:read")}
 		scopes := c.Scopes()
 		for _, s := range scopes {
 			require.NotEqual(t, "*", s)
@@ -217,7 +217,7 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Run("api-keys:manage stripped", func(t *testing.T) {
 		t.Parallel()
 
-		c := &oidcClaims{Scope: "jobs:read api-keys:manage runs:read"}
+		c := &oidcClaims{Scope: new("jobs:read api-keys:manage runs:read")}
 		scopes := c.Scopes()
 		for _, s := range scopes {
 			require.NotEqual(t, "api-keys:manage",
@@ -231,7 +231,7 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Run("rbac:manage stripped", func(t *testing.T) {
 		t.Parallel()
 
-		c := &oidcClaims{Scope: "rbac:manage stats:read"}
+		c := &oidcClaims{Scope: new("rbac:manage stats:read")}
 		scopes := c.Scopes()
 		for _, s := range scopes {
 			require.NotEqual(t, "rbac:manage",
@@ -248,7 +248,7 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Run("all privileged scopes stripped returns empty upper bound", func(t *testing.T) {
 		t.Parallel()
 
-		c := &oidcClaims{Scope: "* api-keys:manage rbac:manage"}
+		c := &oidcClaims{Scope: new("* api-keys:manage rbac:manage")}
 		scopes := c.Scopes()
 		require.NotNil(t,
 			scopes)
@@ -265,7 +265,7 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Run("normal scopes pass through", func(t *testing.T) {
 		t.Parallel()
 
-		c := &oidcClaims{Scope: "jobs:read jobs:write runs:read pipelines:trigger"}
+		c := &oidcClaims{Scope: new("jobs:read jobs:write runs:read pipelines:trigger")}
 		scopes := c.Scopes()
 		require.Len(t, scopes,
 			4)
@@ -274,7 +274,7 @@ func TestOIDCScopeFiltering(t *testing.T) {
 	t.Run("OIDC scopes stripped", func(t *testing.T) {
 		t.Parallel()
 
-		c := &oidcClaims{Scope: "openid profile email jobs:read"}
+		c := &oidcClaims{Scope: new("openid profile email jobs:read")}
 		scopes := c.Scopes()
 		require.False(t,
 			len(scopes) != 1 ||
