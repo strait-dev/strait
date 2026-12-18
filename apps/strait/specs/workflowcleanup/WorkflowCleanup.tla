@@ -15,6 +15,10 @@ CONSTANTS
   SaveEach,      \* each finished cleanup is saved before the next one starts
   GoOn,          \* a cleanup that used up its tries does not stop the others
   ReportFailure, \* the cleanup run ends failed when one of its cleanups failed (WFL-Q21)
+  EventWith,     \* when the event cleanup.failed is written: "end" in the move that ends the cleanup run failed,
+                 \* "after" in a later transaction, "before" in one of its own, as soon as a cleanup has failed
+  RecordWith,    \* when the Record entry is written: "end" or "after"
+  OnlyCleanupRuns, \* only a cleanup run tells; FALSE: any run that throws strait.cleanup_failed does (WFL-149)
   OldJournalOnly \* a cleanup call replays the run only as far as its journal goes
 
 VARIABLES
@@ -26,9 +30,12 @@ VARIABLES
   cur,                     \* the cleanup under way, or 0
   over, done,              \* the finished cleanups that are saved, and all that finished in fact
   failedOne,               \* TRUE: a cleanup used up its tries
-  faults, bad
+  faults, bad,
+  events, records          \* how often cleanup.failed was written as an event, and in the Record
 
-vars == <<now, run, live, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+work == <<now, run, live, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+told == <<events, records>>
+vars == <<work, told>>
 Final == {"completed", "failed", "canceled", "timed_out", "dead_letter"}
 \* The ends that leave a cleanup run: all but code_changed, which is the only dead_letter here.
 CleanedEnds == Final \ {"dead_letter"}
@@ -37,7 +44,7 @@ Listed == {reg[i] : i \in 1..Len(reg)}
 Init ==
   /\ now = 0 /\ run = "running" /\ live = TRUE /\ open = TRUE /\ leaseEnd = Lease /\ reg = <<>>
   /\ clean = "none" /\ due = 0 /\ todo = FALSE /\ cur = 0 /\ over = {} /\ done = {} /\ failedOne = FALSE
-  /\ faults = 0 /\ bad = {}
+  /\ faults = 0 /\ bad = {} /\ events = 0 /\ records = 0
 
 \* step.defer returns after its row is saved, under the claim check of every save.
 Register(k) ==
@@ -134,16 +141,43 @@ Finish == clean = "running" /\ cur = 0 /\ Left = {}
   /\ clean' = (IF failedOne /\ ReportFailure THEN "failed" ELSE "completed")
   /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, cur, over, done, failedOne, faults, bad>>
 
-CleanStep == Release \/ Claim \/ Finish \/ (\E i \in 1..Len(reg) : Begin(i)) \/ EndOne(TRUE)
-Next == (\E k \in Cleanups : Register(k)) \/ Beat \/ Complete("completed") \/ Complete("failed")
+\* ------------------------------------------------------- who hears of a cleanup that failed (WFL-149)
+\* The move that ends the cleanup run failed. With "end" it writes the event and the Record entry itself.
+TellAtEnd ==
+  /\ (EventWith = "before" /\ clean = "running" /\ cur = 0 /\ failedOne) => events > 0
+  /\ events' = events + (IF EventWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
+  /\ records' = records + (IF RecordWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
+\* The transaction after the end. A kill between the two leaves nothing that would do it later.
+TellLater ==
+  /\ clean = "failed"
+  /\ \/ EventWith = "after" /\ events = 0 /\ events' = 1 /\ UNCHANGED records
+     \/ RecordWith = "after" /\ records = 0 /\ records' = 1 /\ UNCHANGED events
+  /\ UNCHANGED work
+\* The event goes out on its own when the last cleanup had its turn. A call that dies before it reports its end is
+\* followed by one that does the same again.
+TellFirst ==
+  /\ EventWith = "before" /\ clean = "running" /\ cur = 0 /\ Left = {} /\ failedOne /\ events < 2
+  /\ events' = events + 1 /\ UNCHANGED <<work, records>>
+\* The function of a customer threw the error type strait.cleanup_failed in a run that is no cleanup run.
+ParentFails ==
+  /\ Complete("failed")
+  /\ \/ UNCHANGED told
+     \/ ~OnlyCleanupRuns /\ events' = events + 1 /\ records' = records + 1
+
+CleanStep == ((Release \/ Claim \/ (\E i \in 1..Len(reg) : Begin(i)) \/ EndOne(TRUE)) /\ UNCHANGED told)
+             \/ (Finish /\ TellAtEnd)
+Quiet == (\E k \in Cleanups : Register(k)) \/ Beat \/ Complete("completed")
         \/ Cancel("canceled") \/ Cancel("timed_out") \/ Suspend \/ Wake \/ CreateLater \/ CreateLost \/ CodeChanged
-        \/ Report \/ Dies \/ LeaseOut \/ Tick \/ CleanStep \/ EndOne(FALSE) \/ NewStep \/ CrashClean
-Spec == Init /\ [][Next]_vars /\ WF_vars(Cancel("canceled")) /\ WF_vars(CreateLater) /\ WF_vars(LeaseOut) /\ WF_vars(Tick) /\ WF_vars(CleanStep)
+        \/ Report \/ Dies \/ LeaseOut \/ Tick \/ NewStep \/ CrashClean
+Next == (Quiet /\ UNCHANGED told) \/ ParentFails \/ CleanStep \/ (EndOne(FALSE) /\ TellAtEnd) \/ TellLater \/ TellFirst
+Spec == Init /\ [][Next]_vars /\ WF_vars(Cancel("canceled") /\ UNCHANGED told) /\ WF_vars(CreateLater /\ UNCHANGED told)
+        /\ WF_vars(LeaseOut /\ UNCHANGED told) /\ WF_vars(Tick /\ UNCHANGED told) /\ WF_vars(CleanStep)
 
 -----------------------------------------------------------------------------
 CleanFinal == {"completed", "failed"}
 TypeOK ==
   /\ run \in {"running", "waiting"} \cup Final /\ clean \in {"none", "scheduled", "queued", "running"} \cup CleanFinal
+  /\ events \in 0..2 /\ records \in 0..2
   /\ live \in BOOLEAN /\ open \in BOOLEAN /\ cur \in Cleanups \cup {0}
 \* Every end but code_changed leaves a cleanup run for what was registered.
 EndHasCleanup == (run \in CleanedEnds /\ reg # <<>>) => clean # "none"
@@ -164,4 +198,9 @@ RunMovesLegal == [][RunStep(run, run') /\ (clean = "none" \/ RunStep(clean, clea
 CleanupEnds == (run \in CleanedEnds /\ reg # <<>>) ~> clean \in CleanFinal
 \* The cleanup run says so when one of its cleanups failed.
 FailureShows == clean = "completed" => ~failedOne
+\* The failed end of a cleanup run, the event cleanup.failed and its Record entry are one step: whoever sees the end
+\* finds both, whatever is killed (WFL-149).
+FailureIsTold == clean = "failed" => events = 1 /\ records = 1
+\* Nobody hears of a failed cleanup that did not fail, or of one twice.
+OnlyFailuresAreTold == (events > 0 \/ records > 0) => clean = "failed"
 =============================================================================
