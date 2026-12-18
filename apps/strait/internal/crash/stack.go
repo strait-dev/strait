@@ -491,7 +491,11 @@ const (
 	freePortTries = 100
 )
 
-// freePort picks an unused loopback port.
+// handedOutPorts holds every port freePort gave out. A port is free again until its process binds it,
+// so without this two processes of one stack can get the same one.
+var handedOutPorts sync.Map
+
+// freePort picks an unused loopback port that it has not given out before.
 //
 //nolint:contextcheck,nolintlint // binding a loopback port cannot block, so callers need no context
 func freePort() (int, error) {
@@ -507,6 +511,10 @@ func freePort() (int, error) {
 		}
 		if err := l.Close(); err != nil {
 			return 0, fmt.Errorf("release port %d: %w", port, err)
+		}
+		if _, taken := handedOutPorts.LoadOrStore(port, struct{}{}); taken {
+			lastErr = fmt.Errorf("port %d was given out before", port)
+			continue
 		}
 		return port, nil
 	}
