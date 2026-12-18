@@ -140,11 +140,25 @@ func (a *bundleApply) requireSecretsPermission(ctx context.Context, diff []bundl
 			continue
 		}
 		job := jobs[spec.Slug]
-		if err := a.s.requireSecretsWriteForSecretBearingEndpointChange(ctx, &job, spec.EndpointURL, spec.FallbackEndpointURL); err != nil {
+		if err := a.s.requireSecretsWriteToEdit(ctx, &job, addressIn(&job, spec, entry.Fields)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// addressIn is where the calls of job go once the update of spec is applied.
+func addressIn(job *domain.Job, spec *bundle.JobSpec, fields []string) jobAddress {
+	next := addressOf(job)
+	next.endpointURL, next.fallbackURL = spec.EndpointURL, spec.FallbackEndpointURL
+	if slices.Contains(fields, "environment_slug") {
+		// The environment may not exist yet. Its slug differs from every id, so it stands for the move.
+		next.environmentID = spec.EnvironmentSlug
+	}
+	if slices.Contains(fields, "execution_mode") {
+		next.workerMode = spec.ExecutionMode == string(domain.ExecutionModeWorker)
+	}
+	return next
 }
 
 // writeAll writes each change of the diff, in its order. A refused one does not stop the others, so that the

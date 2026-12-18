@@ -579,10 +579,39 @@ func TestApplyBundlePermissions_BUN059(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, a.send(t, bound, "check", job, "", "").Code)
 	})
 
+	withSecret := func(t *testing.T, slug string) {
+		t.Helper()
+		for _, stored := range a.config(t).Jobs {
+			if stored.Slug == slug {
+				require.NoError(t, a.admin.CreateJobSecret(ctx, a.projectScope(t), &domain.JobSecret{
+					ProjectID: a.project, JobID: stored.ID, SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("value")),
+				}))
+			}
+		}
+	}
+	for _, tc := range []struct{ name, from, to, environments string }{
+		{"BUN-058 a new environment of a job that has secrets", `"execution_mode":"http"`, `"execution_mode":"http","environment_slug":"moved"`, `{"slug":"moved","name":"Moved"}`},
+		{"BUN-058 a worker job that has secrets becomes an HTTP job", `"execution_mode":"worker"`, `"execution_mode":"http"`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			slug := fmt.Sprintf("secret-%d", len(a.config(t).Jobs))
+			document := func(settings, environments string) string {
+				return fmt.Sprintf(`{"version":"1","resources":{"environments":[%s],"jobs":[{"slug":%q,"name":"S","endpoint_url":"https://example.com/s",%s}]}}`,
+					environments, slug, settings)
+			}
+			a.apply(t, document(tc.from, ""))
+			withSecret(t, slug)
+			moved := document(tc.to, tc.environments)
+			answer := a.refused(t, a.key(t, "", jobs...), moved, a.check(t, moved).Checksum, http.StatusForbidden)
+			assert.Contains(t, answer.Message, domain.ScopeSecretsWrite)
+			allowed := a.key(t, "", append([]string{domain.ScopeSecretsWrite}, jobs...)...)
+			answered[BundleResult](t, a.send(t, allowed, "apply", moved, a.check(t, moved).Checksum, ""), http.StatusOK)
+		})
+	}
+
 	t.Run("BUN-058 the endpoint of a job that has secrets", func(t *testing.T) {
 		a.apply(t, job)
-		secret := &domain.JobSecret{ProjectID: a.project, JobID: a.config(t).Jobs[0].ID, SecretKey: "TOKEN", Value: domain.NewSecretValue([]byte("value"))}
-		require.NoError(t, a.admin.CreateJobSecret(ctx, a.projectScope(t), secret))
+		withSecret(t, "report")
 		moved := strings.Replace(job, "example.com/report", "example.com/elsewhere", 1)
 		writer := a.key(t, "", jobs...)
 		answer := a.refused(t, writer, moved, a.check(t, moved).Checksum, http.StatusForbidden)
