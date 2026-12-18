@@ -71,6 +71,8 @@ What a caller must know:
 - An actor reaches only `Actor.ProjectID`. Only `KindInternal`, the management secret, is not
   bound to a project, and only it is not limited by `CanGrant`.
 - `ErrUnavailable` means the check could not be made. Refuse the request.
+- A nil `Actor.Ceiling` or `MachineToken.Scopes` means the token has no scope claim and is not
+  limited by one. An empty list is a claim that allows nothing.
 - An organization role opens no project. `Authorize` reads project roles only.
 - A pipeline or run pinned to another environment is refused. Otherwise it is in the actor's
   environment when it runs at least one job and every job it can run is there: step and
