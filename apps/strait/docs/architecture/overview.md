@@ -137,6 +137,7 @@ itself; check there first.
 | `pipelines/` | Pipeline engine: step progression, conditions, undo, durable waits |
 | `workflows/` | Code-first workflows: registration, trigger, the call of customer code, step saves, waits, branches, versions, pause, resume, cancel and cleanups |
 | `workflowclient/` | The Go client of code-first workflows (protocol 1.0), which the tests and the shared vectors drive; not part of the server |
+| `approvals/` | Who may say yes or no to a pipeline step, their answer, the expiry and the escalation |
 | `queue/` | PgQue enqueue and claim, backpressure, the executors' listener |
 | `scheduler/` | Cron, reaper, recovery, retention, pool pruner, and other background loops |
 | `store/` | Raw `pgx/v5` data access, one file per table area |
@@ -144,14 +145,14 @@ itself; check there first.
 | `bigvalue/` | Payloads and results too large for a row: upload, reference, read, release with the owner, and the sweep |
 | `deadletter/` | When work is dead-lettered and how many dead letters are kept |
 | `clickhouse/` | Optional analytics export, schema, exporter |
-| `webhook/` | HMAC delivery, retry, circuit breaker, review queue |
+| `webhook/` | Signed outbound webhook delivery, retry, circuit breaker, and the checks of inbound signatures |
 | `events/` | Transactional event outbox and its relay |
 | `fanout/` | One delivery row per receiver, for the events the scheduler and the pipeline engine announce themselves |
 | `wake/` | The notification a node sends after its commits, to wake the relay, the executors and the timer leader |
 | `pgtuning/` | The PostgreSQL server settings Strait recommends, and the startup check that logs where a server differs |
 | `record/` | The Record: one hash chain of audit events per project, its verification, export and retention |
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
-| `logdrain/` | Datadog, Splunk, and HTTP log forwarding |
+| `logdrain/` | Forwarding of the events of finished runs, and of the Record, to a customer's HTTP endpoint |
 | `eventfilter/` | Event-trigger matching rules |
 | `notification/` | Delivery to a project's Slack, Discord, email, and signed webhook channels, from rows written with the event |
 | `health/` | Health checks and scoring |
@@ -280,10 +281,12 @@ and [architecture.mdx](../../../docs/architecture.mdx); self-hosting is in
 | Area | Pages under `apps/docs` |
 |---|---|
 | Jobs and runs | `concepts/jobs.mdx`, `concepts/runs.mdx`, `concepts/execution-modes.mdx`, `concepts/versioning.mdx`, `concepts/job-chaining.mdx`, `concepts/batch-operations.mdx` |
-| Pipelines | `concepts/pipelines.mdx`, `concepts/compensating-transactions.mdx`, `concepts/durable-pipelines.mdx`, `concepts/pipeline-simulator.mdx`, `concepts/pipeline-test-suites.mdx`, `concepts/pipeline-debugger.mdx`, `guides/pipeline-approvals.mdx` |
+| Pipelines | `concepts/pipelines.mdx`, `concepts/compensating-transactions.mdx`, `concepts/durable-pipelines.mdx`, `concepts/pipeline-simulator.mdx`, `concepts/pipeline-test-suites.mdx`, `concepts/pipeline-debugger.mdx` |
+| Workflows | `concepts/durable-workflows.mdx`, `concepts/workflow-waits.mdx`, `concepts/workflow-versions.mdx`, `concepts/workflow-lifecycle.mdx`, `concepts/large-values.mdx`, `reference/workflow-protocol.mdx`, `reference/workflow-limits.mdx` |
+| Approvals | `concepts/approvals.mdx`, `guides/pipeline-approvals.mdx` |
 | Resilience and operations | `concepts/retry-strategies.mdx`, `concepts/adaptive-concurrency.mdx`, `concepts/canary-deployments.mdx`, `concepts/cost-budgets.mdx`, `concepts/environments.mdx` |
 | Triggers and events | `concepts/scheduling.mdx`, `concepts/event-triggers.mdx`, `concepts/event-sources.mdx`, `concepts/webhooks.mdx`, `concepts/webhook-subscriptions.mdx`, `guides/event-triggers.mdx` |
-| Monitoring | `concepts/clickhouse-analytics.mdx`, `concepts/audit-logging.mdx`, `concepts/log-drains.mdx`, `guides/audit-events.mdx` |
+| Monitoring | `concepts/clickhouse-analytics.mdx`, `concepts/audit-logging.mdx`, `concepts/log-drains.mdx`, `concepts/notifications.mdx`, `concepts/debug-bundles.mdx`, `concepts/slos.mdx`, `guides/audit-events.mdx` |
 | Security | `guides/authentication.mdx`, `guides/rbac.mdx`, `guides/security.mdx`, `guides/idempotency.mdx` |
 | Integration and operations | `guides/sdk-integration.mdx`, `guides/deployment.mdx`, `guides/handle-failed-runs.mdx` |
 | Reference | `api-reference/`, the runtime OpenAPI document at `/reference/openapi.json`, `configuration/environment-variables.mdx`, and `.env.example` |

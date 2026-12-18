@@ -4,8 +4,7 @@ A workflow run that is canceled, reaches its deadline or the end of its start wi
 steps, and while a child run of `step.invoke` runs. The sweeps read the run first and write it later, so an end can come
 after another one.
 
-The model came before the code (P5-18). Tickets P5-16 and P5-25 fill in the Go names. A cancel during a step and its
-cleanup run are in [workflowcall](../workflowcall/README.md) and [workflowcleanup](../workflowcleanup/README.md); the cancel
+A cancel during a step and its cleanup run are in [workflowcall](../workflowcall/README.md) and [workflowcleanup](../workflowcleanup/README.md); the cancel
 of a child run in [workflowwait](../workflowwait/README.md).
 
 ## Promises
@@ -33,12 +32,12 @@ of a child run in [workflowwait](../workflowwait/README.md).
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
 | `Claim`, `Save`, `Suspend`, `Complete`, `Stop`, `Crash`, `LeaseOut` | the call of the run, see [workflowcall](../workflowcall/README.md) |
-| `Invoke` | the save that opens `step.invoke` and creates the child run |
-| `ChildEnds`, `ChildTimesOut`, `CancelChild`, `Tell` | the child ends, reaches its deadline, is canceled after its parent, and its end reaches the parent |
-| `Ask`, `Write` | a cancel, the deadline sweep or the sweep of start windows reads the run as due, and later writes it |
+| `Invoke` | the save that opens `step.invoke` (`store.Queries.OpenWorkflowWaits`) and the timer that creates the child run (`store.Queries.StartWorkflowChildAdmitted`, with `workflows.ChildDeadline`) |
+| `ChildEnds`, `ChildTimesOut`, `CancelChild`, `Tell` | the child ends, reaches its deadline, is canceled after its parent, and its end reaches the parent: `workflows.ChildCancels.FireTaken` and `store.Queries.ReadWorkflowChildEnds` |
+| `Ask`, `Write` | a cancel, the deadline sweep or the sweep of start windows reads the run as due, and later writes it: `store.Queries.CancelWorkflowRun`, `pipelines.TimerDriver.timeOutRuns` for the `run_deadline` timer, and `scheduler.Reaper.reapExpired` |
 | `Tick` | the clock of the database |
 
 ## Configurations

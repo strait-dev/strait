@@ -82,6 +82,13 @@ worker. A job can run alone, on a schedule, or in a pipeline.
 _Avoid_: Task, function
 _In code today_: `domain.Job`, table `jobs`.
 
+**Workflow**:
+A customer's durable function, written as `step.*` calls in their own code. Strait saves each step's result, so
+the workflow survives crashes and waits.
+_Avoid_: Function, flow, pipeline (that is a fixed graph)
+_In code today_: package `internal/workflows`, tables `workflows`, `workflow_versions` and `workflow_endpoints`, routes
+under `/v1/workflows`.
+
 **Pipeline**:
 A fixed graph of steps, built in the console or as config, that Strait runs in order, with
 branches, waits, and approvals.
@@ -90,16 +97,17 @@ _In code today_: package `internal/pipelines`, `domain.Pipeline`, tables `pipeli
 `pipeline_*`, routes under `/v1/pipelines`.
 
 **Step**:
-One node in a pipeline. Strait saves each step's result.
+One node in a pipeline, or one named piece of work in a workflow. Strait saves each step's result.
 _Avoid_: Using "step" for anything inside an agent run
-_In code today_: pipeline steps only (`domain.PipelineStep`, `domain.PipelineStepRun`).
+_In code today_: pipeline steps are `domain.PipelineStep` and `domain.PipelineStepRun`; workflow steps are rows of
+`workflow_run_steps`.
 
 **Run**:
-One execution of a job or a pipeline, from start to finish.
+One execution of a job, a pipeline or a workflow, from start to finish.
 _Avoid_: Execution, job run, workflow run, agent run (as separate words)
 _In code today_: job runs (`domain.JobRun`, table `runs`) and pipeline runs
 (`domain.PipelineRun`, rows of `runs` with kind `pipeline`) are separate types with
-separate status sets.
+separate status sets. A workflow run is a row of `runs` with kind `workflow`.
 
 **Attempt**:
 One try at running a run or an action. A retry makes a new attempt.
@@ -148,6 +156,82 @@ covers the one before it.
 _Avoid_: Audit log, ledger
 _In code today_: `internal/record`, tables `record_entries`, `record_heads`, `record_checkpoints`
 and `record_legal_holds`.
+
+## Workflow building blocks
+
+**Code version**:
+One deployed build of a customer's workflow code, named by the customer. A run is pinned to one.
+_Avoid_: Release, workflow version
+_In code today_: `workflow_versions.code_version`, registered by `workflows.Service.Register`.
+
+**Call**:
+One visit of the engine to a workflow's code. It goes through the saved steps, runs new ones, and ends with one
+call outcome. A run usually needs several calls.
+_Avoid_: Attempt (a call that goes on with a run is not a retry), invocation, tick
+_In code today_: `workflows.Engine.RunCall`. A call has no table: it is one claim of the run.
+
+**Call outcome**:
+How a call ended: completed, failed, waiting, continue, step failed, or code changed.
+_Avoid_: Run state, status
+_In code today_: `workflows.Outcome`.
+
+**Claim number**:
+The number of a call. Only the call with the run's current number may save.
+_Avoid_: Generation, token
+_In code today_: `runs.ready_generation`; the field `claim` of the protocol.
+
+**Step journal**:
+The saved steps of one workflow run. A call goes through them before it runs anything new.
+_Avoid_: Event history, activity log
+_In code today_: table `workflow_run_steps`.
+
+**Step save**:
+The moment Strait accepts a step's result into the step journal. After it the step never runs again in that run.
+_Avoid_: Checkpoint (that is a job's own saved progress), commit, ack
+_In code today_: `workflows.Saver.Save`.
+
+**Step key**:
+The identity of a step in its run: its branch path, its name, and a counter for a name that occurs again.
+_Avoid_: Step id, index
+_In code today_: `workflowclient.Key`, the same bytes as `testdata/vectors/step-keys.json` of the protocol.
+
+**Branch path**:
+Where a step sits inside the parallel parts of a workflow. It is part of the step key.
+_Avoid_: Thread, index
+
+**Step attempt**:
+One try at running one step. It is separate from the attempts of its run.
+_Avoid_: Attempt (alone, inside a workflow)
+
+**Wait**:
+Something a run needs before it can go on: a time, an event or a child run. It resolves, expires, or is canceled,
+once.
+_Avoid_: Trigger, signal, block
+_In code today_: table `workflow_run_waits`.
+
+**Time budget**:
+How long one call may go on starting new steps before it hands the run back.
+_Avoid_: Timeout (that ends work; a time budget splits it)
+_In code today_: the field `budget_ms` of the protocol.
+
+**Patch marker**:
+A named point in workflow code, written with `step.patched`, that lets new runs take new code while old runs keep
+their old path.
+_Avoid_: Migration, version bump
+
+**Held version**:
+A run paused because its code version is gone and its workflow asks to hold such runs.
+_Avoid_: Stuck run, parked run
+_In code today_: the policy `hold` (`domain.VersionGoneHold`).
+
+**Cleanup step**:
+A step registered with `step.defer` that runs when the run ends, whatever the outcome.
+_Avoid_: Finalizer, undo (undo belongs to pipelines)
+
+**Cleanup run**:
+The linked run that runs the cleanup steps of a workflow run that ended.
+_Avoid_: Undo run, finalizer
+_In code today_: table `workflow_cleanups`, created by the database trigger `workflow_run_cleanup`.
 
 ## States and ids
 

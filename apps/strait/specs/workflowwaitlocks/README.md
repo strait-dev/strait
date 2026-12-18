@@ -4,8 +4,6 @@ Saves, opens of waits, the insert of an event, the wakes it causes, timers, the 
 the same two runs. Each transaction takes its locks one at a time. A shared lock also waits behind a transaction that
 stands in the queue for the same lock alone, as in Postgres.
 
-The model came before the code (P5-18). Tickets P5-20 and P5-22 fill in the Go names.
-
 ## Promises
 
 1. No set of transactions waits in a circle (`NoDeadlock`).
@@ -31,13 +29,21 @@ the run, and a cancel holds the run and waits for the attempt. `WorkflowWaitLock
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
 | `Ask`, `Get` | a statement asks for the next lock of its transaction, and has it |
 | `End` | the commit, or the rollback of a process that died |
 
 `Plan` names the transactions: `saves` (a group of plain saves), `open1` and `open2`, `event` (the insert), `match` (the runs
 an event or the due timers wake) and `cancel` (the same locks as the end of a call).
+
+| Plan | Code |
+|---|---|
+| `saves` | `store.Queries.SaveWorkflowSteps` |
+| `open1`, `open2` | `store.Queries.OpenWorkflowWaits`: `holdWorkflowEventKeys`, `lockWorkflowWaitRun`, then the waits and the journal rows |
+| `event` | `store.Queries.SendKeyEvent`, `AddressEvent` and `SendPrefixEvents` |
+| `match` | `fireWaitTimers` in `internal/workflows`: `store.Queries.PassWorkflowEventKeys`, `LockWorkflowRuns`, `ResolveWorkflowWaits` |
+| `cancel` | `store.Queries.CancelWorkflowRun` and `EndWorkflowCall` |
 
 ## Configurations
 

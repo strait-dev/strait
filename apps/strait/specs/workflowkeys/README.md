@@ -3,8 +3,7 @@
 `step.all` and `step.select` inside each other: branches start and run in any order, steps and groups share names, and
 calls die and replay from the beginning. Every call must give each step the key the first call gave it.
 
-The model came before the code (P5-18). Tickets P5-21 and P5-23 fill in the Go names. The key itself is section 4 of
-`protocol.md`: branch path, name and counter, hashed. The model keeps the three parts and leaves out the hash.
+The key itself is branch path, name and counter, hashed (`workflowclient.Key`, `workflows.KeyText`). The model keeps the three parts and leaves out the hash.
 
 ## Promises
 
@@ -27,12 +26,12 @@ check it.
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
-| `Call`, `Stop` | a call replays the function from the beginning; it ends or dies at any point |
-| `DoStep` | a branch reaches a step and computes its key |
-| `Enter`, `Leave` | a branch reaches a group and takes its counter; the group returns when every branch is done |
-| `Start` | a branch of a group starts, with the path of its parent and one segment more |
+| `Call`, `Stop` | a call replays the function from the beginning (`workflowclient.Execute`); it ends or dies at any point |
+| `DoStep` | a branch reaches a step and computes its key: `workflowclient.Context.next`, `callState.stepKey` |
+| `Enter`, `Leave` | a branch reaches a group and takes its counter; the group returns when every branch is done: `workflowclient.Context.runGroup` |
+| `Start` | a branch of a group starts, with the path of its parent and one segment more: `groupRun.runBranch`, `groupRun.children`; the server builds the same path with `workflows.ChildBranch` |
 
 ## Configurations
 
