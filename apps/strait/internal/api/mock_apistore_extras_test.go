@@ -409,6 +409,14 @@ func (mock *APIStoreMock) DeleteJobMemoryForActiveRun(ctx context.Context, _ sto
 	return mock.DeleteJobMemory(ctx, jobID, key)
 }
 
+// debugModeOff holds the mocks whose runs have debug mode off. The runs of any other mock have it on.
+var debugModeOff mockKeyed[bool]
+
+func (mock *APIStoreMock) IsActiveRunInDebugMode(context.Context, store.ProjectScope, string, int) (bool, error) {
+	off, _ := debugModeOff.get(mock)
+	return !off, nil
+}
+
 func (mock *APIStoreMock) CreateRunResourceSnapshotForActiveRun(ctx context.Context, _ store.ProjectScope, snapshot *domain.RunResourceSnapshot, _ int) error {
 	return mock.CreateRunResourceSnapshot(ctx, snapshot)
 }

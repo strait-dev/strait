@@ -42,6 +42,34 @@ func (q *Queries) CreateRunResourceSnapshot(ctx context.Context, snapshot *domai
 	return nil
 }
 
+// IsActiveRunInDebugMode reports whether the debug mode of a running or waiting run is on, which is when
+// its resource samples are stored. It refuses a caller that does not hold the attempt, as the write
+// of a sample does.
+func (q *Queries) IsActiveRunInDebugMode(ctx context.Context, scope ProjectScope, runID string, attempt int) (bool, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.IsActiveRunInDebugMode")
+	defer span.End()
+
+	projectID, _, err := bindScope(scope)
+	if err != nil {
+		return false, fmt.Errorf("read debug mode of active run: %w", err)
+	}
+	var debugMode bool
+	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
+	err = q.db.QueryRow(ctx, `
+		SELECT jr.debug_mode FROM runs jr
+		WHERE jr.id = $1
+		  AND jr.attempt = $2
+		  AND jr.state IN ('running', 'waiting') AND `+runHeldClaim("jr", 3)+`
+		  AND `+runOfProject("jr", 4), runID, attempt, runClaimParam(ctx, runID), projectID).Scan(&debugMode)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, q.refusedRunTokenWrite(ctx, scope, runID, attempt)
+	}
+	if err != nil {
+		return false, fmt.Errorf("read debug mode of active run: %w", err)
+	}
+	return debugMode, nil
+}
+
 func (q *Queries) CreateRunResourceSnapshotForActiveRun(ctx context.Context, scope ProjectScope, snapshot *domain.RunResourceSnapshot, attempt int) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateRunResourceSnapshotForActiveRun")
 	defer span.End()
@@ -129,15 +157,23 @@ func (q *Queries) ListRunResourceSnapshots(ctx context.Context, runID string, fr
 
 	snapshots := make([]domain.RunResourceSnapshot, 0, limit)
 	for rows.Next() {
-		var s domain.RunResourceSnapshot
-		if err := rows.Scan(
-			&s.ID, &s.RunID, &s.CPUPercent, &s.MemoryMB, &s.MemoryLimitMB,
-			&s.NetworkRxBytes, &s.NetworkTxBytes, &s.CreatedAt,
-		); err != nil {
+		s, err := scanRunResourceSnapshot(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan run resource snapshot: %w", err)
 		}
-		snapshots = append(snapshots, s)
+		snapshots = append(snapshots, *s)
 	}
 
 	return snapshots, rows.Err()
+}
+
+func scanRunResourceSnapshot(row scanTarget) (*domain.RunResourceSnapshot, error) {
+	var s domain.RunResourceSnapshot
+	if err := row.Scan(
+		&s.ID, &s.RunID, &s.CPUPercent, &s.MemoryMB, &s.MemoryLimitMB,
+		&s.NetworkRxBytes, &s.NetworkTxBytes, &s.CreatedAt,
+	); err != nil {
+		return nil, err
+	}
+	return &s, nil
 }

@@ -73,6 +73,7 @@ type activeRunMutationStore interface {
 	GetJobMemoryForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, jobID string, key string, attempt int) (*domain.JobMemory, error)
 	ListJobMemoryForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, jobID string, attempt int) ([]domain.JobMemory, error)
 	DeleteJobMemoryForActiveRun(ctx context.Context, scope store.ProjectScope, runID string, jobID string, key string, attempt int) error
+	IsActiveRunInDebugMode(ctx context.Context, scope store.ProjectScope, runID string, attempt int) (bool, error)
 	CreateRunResourceSnapshotForActiveRun(ctx context.Context, scope store.ProjectScope, snapshot *domain.RunResourceSnapshot, attempt int) error
 	UpdateRunStatusForActiveRunScoped(ctx context.Context, scope store.ProjectScope, id string, from domain.RunStateName, to domain.RunStateName, fields map[string]any, attempt int) error
 }

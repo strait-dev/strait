@@ -278,6 +278,10 @@ func (m *racingTerminalSDKStore) DeleteJobMemoryForActiveRun(context.Context, st
 	return store.ErrRunConflict
 }
 
+func (m *racingTerminalSDKStore) IsActiveRunInDebugMode(context.Context, store.ProjectScope, string, int) (bool, error) {
+	return false, store.ErrRunConflict
+}
+
 func (m *racingTerminalSDKStore) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }

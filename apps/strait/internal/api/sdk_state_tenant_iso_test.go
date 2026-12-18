@@ -89,6 +89,10 @@ func (m *activeRunReadMock) DeleteJobMemoryForActiveRun(context.Context, store.P
 	return store.ErrRunConflict
 }
 
+func (m *activeRunReadMock) IsActiveRunInDebugMode(context.Context, store.ProjectScope, string, int) (bool, error) {
+	return false, store.ErrRunConflict
+}
+
 func (m *activeRunReadMock) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }

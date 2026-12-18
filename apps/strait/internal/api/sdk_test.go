@@ -452,6 +452,10 @@ func (m *checkpointActiveRunMock) DeleteJobMemoryForActiveRun(context.Context, s
 	return store.ErrRunConflict
 }
 
+func (m *checkpointActiveRunMock) IsActiveRunInDebugMode(context.Context, store.ProjectScope, string, int) (bool, error) {
+	return false, store.ErrRunConflict
+}
+
 func (m *checkpointActiveRunMock) CreateRunResourceSnapshotForActiveRun(context.Context, store.ProjectScope, *domain.RunResourceSnapshot, int) error {
 	return store.ErrRunConflict
 }

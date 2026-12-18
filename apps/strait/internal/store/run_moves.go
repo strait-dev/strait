@@ -1207,7 +1207,9 @@ func (q *Queries) UpdateRunDebugMode(ctx context.Context, scope TenantScope, run
 		return fmt.Errorf("update run debug mode: %w", err)
 	}
 
-	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1 WHERE id = $2 AND kind <> 'pipeline'`, debugMode, runID)
+	tag, err := q.db.Exec(ctx, `UPDATE runs SET debug_mode = $1,
+		debug_since = CASE WHEN $1 AND NOT debug_mode THEN now() ELSE debug_since END
+		WHERE id = $2 AND kind <> 'pipeline'`, debugMode, runID)
 	if err != nil {
 		return fmt.Errorf("update run debug mode: %w", err)
 	}
