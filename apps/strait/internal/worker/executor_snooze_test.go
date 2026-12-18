@@ -514,7 +514,7 @@ func TestARunThatWasNotCalledIsHandedBackAfterALostConnection(t *testing.T) {
 			e.waitRun(context.Background(), run, "full", new(time.Now().Add(time.Minute)))
 		},
 		"RUNS-474 an admission that could not be checked": func(e *Executor, run *domain.JobRun) {
-			e.deferRun(context.Background(), run)
+			e.deferRun(context.Background(), run, admissionDeferredReason)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

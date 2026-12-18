@@ -511,7 +511,9 @@ that ends the attempt carries its answer.
    is reached.
 4. A platform failure (`system_error`) ends the run `dead_letter` without spending another
    attempt: a missing job, a permanent dispatch setup error, or too many snoozes
-   (`MAX_SNOOZE_COUNT`). A setup error that may pass is snoozed instead.
+   (`MAX_SNOOZE_COUNT`). A setup error that may pass is snoozed instead. A database read before the call that
+   fails, of the job, its policy, its circuit or its limits, queues the run again after 5 seconds, and up to
+   5 minutes while the reads keep failing. No attempt is spent.
 5. The SDK `fail` call, and a worker result handled with no executor attached, end the run
    `failed` with `job_error`.
 
