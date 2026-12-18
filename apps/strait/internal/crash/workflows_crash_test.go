@@ -214,7 +214,7 @@ func TestWorkflowKillPoints(t *testing.T) {
 		})
 	api, engine1, engine2 := s.Process(apiName), s.Process("engine-1"), s.Process("engine-2")
 
-	t.Run("WFL-223 the engine is killed before the call: the call goes out once after failover", func(t *testing.T) {
+	t.Run("DUR-025 WFL-223 the engine is killed before the call: the call goes out once after failover", func(t *testing.T) {
 		var run string
 		killAt(t, ctx, engine1, crashpoint.WorkflowBeforeCall, []*Process{engine2}, func() {
 			var err error

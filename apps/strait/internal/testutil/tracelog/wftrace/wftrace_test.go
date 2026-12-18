@@ -20,7 +20,7 @@ func lines(t *testing.T, r *Recorder) []string {
 func TestRecorderWritesTheLinesOfConform(t *testing.T) {
 	t.Parallel()
 
-	t.Run("SPECS-033 a line holds the run, its journal and its waits by the names of the model", func(t *testing.T) {
+	t.Run("TOOL-214 SPECS-033 a line holds the run, its journal and its waits by the names of the model", func(t *testing.T) {
 		t.Parallel()
 		r := New(Vars{}, Run("queued"), Step("1", "none"), Wait("w", "none"))
 		require.NoError(t, r.Record("Claim", nil, Run("running"), Set("claim", 1)))
@@ -90,7 +90,7 @@ func TestRecorderWritesTheLinesOfConform(t *testing.T) {
 func TestResumeGoesOnFromTheLastLine(t *testing.T) {
 	t.Parallel()
 
-	t.Run("SPECS-033 the lines of the file come back and new ones follow them", func(t *testing.T) {
+	t.Run("TOOL-214 SPECS-033 the lines of the file come back and new ones follow them", func(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), "run.jsonl")
 		first, err := Create(path, Vars{}, Run("queued"), Step("1", 0), Step("2", 0))

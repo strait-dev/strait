@@ -15,7 +15,7 @@ import (
 )
 
 func TestTimeout(t *testing.T) {
-	t.Run("APPR-039 an approval expires once", func(t *testing.T) {
+	t.Run("APPR-037 APPR-039 an approval expires once", func(t *testing.T) {
 		w := newWorld(t)
 		channel := w.channel(t, "")
 		w.route(t, func(r *approvals.Route) { r.ChannelIDs = []string{channel} })
@@ -51,7 +51,7 @@ func TestTimeout(t *testing.T) {
 		assert.Equal(t, approvals.StateExpired, settled(t, a))
 	})
 
-	t.Run("APPR-039 a late timer leaves an answered approval alone", func(t *testing.T) {
+	t.Run("APPR-041 APPR-039 a late timer leaves an answered approval alone", func(t *testing.T) {
 		w := newWorld(t)
 		w.route(t, nil)
 		a := w.action(t)

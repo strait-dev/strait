@@ -26,7 +26,7 @@ func (brokenChannel) Notify(context.Context, *store.Queries, store.ProjectScope,
 func TestAllOrNothing(t *testing.T) {
 	broken := func() error { return errBroken }
 	for name, breakIt := range map[string]func(*testing.T, *world){
-		"APPR-088 the notice fails": func(t *testing.T, w *world) {
+		"PIPE-187 APPR-088 the notice fails": func(t *testing.T, w *world) {
 			var err error
 			w.s, err = newService(w.q, w.runs, brokenChannel{})
 			require.NoError(t, err)

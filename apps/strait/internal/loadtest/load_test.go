@@ -69,7 +69,7 @@ func TestRunLoad(t *testing.T) {
 	})
 }
 
-func TestRampReportsABrokenOperation(t *testing.T) {
+func TestRampReportsABrokenOperation_LOAD041(t *testing.T) {
 	t.Parallel()
 
 	for name, mode := range map[string]RampMode{"throughput": RampThroughput, "concurrency": RampConcurrency} {
@@ -96,7 +96,7 @@ func TestRampReportsABrokenOperation(t *testing.T) {
 	}
 }
 
-func TestRampAbortsAnOperationThatHangs(t *testing.T) {
+func TestRampAbortsAnOperationThatHangs_LOAD041(t *testing.T) {
 	t.Parallel()
 
 	ramp := NewRampEngine(RampConfig{
@@ -113,7 +113,7 @@ func TestRampAbortsAnOperationThatHangs(t *testing.T) {
 	assert.Positive(t, result.TotalErrors, "an aborted operation is an error")
 }
 
-func TestLoadsReportABrokenTrigger(t *testing.T) {
+func TestLoadsReportABrokenTrigger_LOAD041(t *testing.T) {
 	t.Parallel()
 
 	sim := NewTenantSimulator(TenantSimulatorConfig{

@@ -305,7 +305,7 @@ func TestHandleRunLogStream_RejectsWhenProjectSSELimitExceeded(t *testing.T) {
 		w.Code)
 }
 
-func TestHandleRunStream_SubscribeError(t *testing.T) {
+func TestHandleRunStream_SubscribeError_REST514(t *testing.T) {
 	t.Parallel()
 
 	ms := &APIStoreMock{

@@ -27,7 +27,7 @@ func TestBUN067_PromoteOfAnUnfinalizedDeploymentIsAConflict(t *testing.T) {
 	srv := newTestServer(t, ms, &mockQueue{}, nil)
 
 	for _, action := range []string{"promote", "rollback"} {
-		t.Run("BUN-067 "+action+" of a draft returns 409", func(t *testing.T) {
+		t.Run("BUN-067 BUN-069 "+action+" of a draft returns 409", func(t *testing.T) {
 			t.Parallel()
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/deployments/dep-1/"+action, `{"project_id":"proj-1","environment":"production"}`))

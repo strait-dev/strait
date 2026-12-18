@@ -39,7 +39,7 @@ func answers(ctx context.Context, client *http.Client, url string) bool {
 // runs finish without kills, the ledger records one effect per key, and each
 // signal does what its name says.
 func TestHarness(t *testing.T) {
-	t.Run("a broken helper fails its test", testBrokenHelpers)
+	t.Run("LOAD-042 a broken helper fails its test", testBrokenHelpers)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()

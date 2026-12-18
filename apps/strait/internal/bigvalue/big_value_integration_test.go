@@ -287,7 +287,7 @@ func TestWFL053_FailedUploadLeavesNoReference(t *testing.T) {
 
 // WFL-053: a crash after the object, or after the row, leaves something the
 // sweep finds.
-func TestWFL053_CrashBetweenTheWritesIsSwept(t *testing.T) {
+func TestWFL053_CrashBetweenTheWritesIsSwept_DB081(t *testing.T) {
 	f := newFixture(t)
 	owner := newOwner()
 	for name, crash := range map[string]string{

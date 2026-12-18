@@ -113,7 +113,7 @@ func TestNotifications(t *testing.T) {
 		assert.Len(t, waiting, 1)
 	})
 
-	t.Run("APPR-010 a step tells every channel of its environment", func(t *testing.T) {
+	t.Run("EVT-321 APPR-010 a step tells every channel of its environment", func(t *testing.T) {
 		w := newWorld(t)
 		env := w.environment(t)
 		all, mine, off := w.channel(t, ""), w.channel(t, env), w.channel(t, "")
@@ -123,7 +123,7 @@ func TestNotifications(t *testing.T) {
 		assert.Equal(t, []string{all, mine}, deliveries(t, a))
 	})
 
-	t.Run("APPR-011 one channel fails and the other delivers", func(t *testing.T) {
+	t.Run("EVT-321 APPR-011 one channel fails and the other delivers", func(t *testing.T) {
 		w := newWorld(t)
 		bad, good := w.channel(t, ""), w.channel(t, "")
 		w.route(t, func(r *approvals.Route) { r.ChannelIDs = []string{bad, good} })

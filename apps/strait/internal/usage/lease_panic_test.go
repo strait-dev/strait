@@ -29,7 +29,7 @@ func (s *panickingLeaseStore) reap(context.Context, DBTX, int) (int64, error) {
 type unusedDB struct{ DBTX }
 
 // MODELS-B11: a pass of the lease loop that panics ends that pass, not the process.
-func TestRunLeases_APanicEndsOnePass(t *testing.T) {
+func TestRunLeases_APanicEndsOnePass_USE212(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

@@ -10,7 +10,7 @@ import (
 
 // A pass of a background loop that panics ends that pass. The next one runs, and the
 // process goes on: one bad row must not stop the server each time it is read.
-func TestEveryInterval_APanicEndsOnePass(t *testing.T) {
+func TestEveryInterval_APanicEndsOnePass_USE212(t *testing.T) {
 	t.Parallel()
 
 	passes := 0

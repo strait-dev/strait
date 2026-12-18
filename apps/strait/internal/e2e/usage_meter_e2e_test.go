@@ -21,6 +21,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -275,7 +276,7 @@ func TestRunsMeterE2E(t *testing.T) {
 		r.requireCounted(t, 3, "the parent, its child and its grandchild")
 	})
 
-	t.Run("USE-003 a run retried three times counts once and a used up limit does not stop its retries", func(t *testing.T) {
+	t.Run("RUNS-209 USE-003 a run retried three times counts once and a used up limit does not stop its retries", func(t *testing.T) {
 		var calls atomic.Int32
 		customer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			if calls.Add(1) < 4 {
@@ -368,5 +369,36 @@ func TestRunsMeterE2E(t *testing.T) {
 			SELECT (SELECT count(*) FROM billing_cost_events WHERE project_id = $1)
 			     + (SELECT count(*) FROM cost_reservations WHERE project_id = $1)`, r.project).Scan(&costs))
 		assert.Zero(t, costs, "a refused run leaves no cost row")
+	})
+
+	t.Run("USE-009 a run of a schedule counts once, and a second pass of the same hour counts nothing", func(t *testing.T) {
+		r := newMeterRig(t, "", endpoint)
+		w := wfProjectReq(t, r.srv, r.project, http.MethodPatch, "/v1/jobs/"+r.job, `{"cron":"0 * * * *"}`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		// The schedule was set yesterday and the time of this hour has not fired.
+		_, err := testEnv.DB.Pool.Exec(t.Context(), `UPDATE jobs SET updated_at = now() - interval '1 day' WHERE id = $1`, r.job)
+		require.NoError(t, err)
+		_, err = testEnv.DB.Pool.Exec(t.Context(),
+			`UPDATE schedules SET next_fire_at = date_trunc('hour', now()) WHERE project_id = $1`, r.project)
+		require.NoError(t, err)
+		schedules := scheduler.NewCronScheduler(store.NewWithContextRouting(testEnv.DB.Pool), r.queue, nil)
+		for range 2 {
+			_, err := schedules.FireDue(store.PlatformContext(t.Context(), store.PlatformScheduler))
+			require.NoError(t, err)
+		}
+		r.requireCounted(t, 1, "the run of the schedule")
+	})
+
+	t.Run("USE-009 a run of an event source counts once", func(t *testing.T) {
+		r := newMeterRig(t, "", endpoint)
+		w := r.send(t, "/v1/event-sources", `{"project_id":"`+r.project+`","name":"orders"}`)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		source := asString(t, mustDecodeObject(t, w), "id")
+		w = r.send(t, "/v1/event-sources/"+source+"/subscribe", `{"target_type":"job","target_id":"`+r.job+`"}`)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		r.requireCounted(t, 0, "before the event")
+		w = r.send(t, "/v1/events/dispatch", `{"project_id":"`+r.project+`","source":"orders","payload":{}}`)
+		require.Less(t, w.Code, http.StatusMultipleChoices, w.Body.String())
+		r.requireCounted(t, 1, "the run of the event")
 	})
 }

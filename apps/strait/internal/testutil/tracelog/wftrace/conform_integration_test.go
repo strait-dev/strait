@@ -33,7 +33,7 @@ func start(r func(...wftrace.Change) error) error {
 func TestConform_WorkflowRecorder(t *testing.T) {
 	t.Parallel()
 
-	t.Run("SPECS-033 a run with a step, a wait and a second call is a run of the model", func(t *testing.T) {
+	t.Run("TOOL-214 SPECS-033 a run with a step, a wait and a second call is a run of the model", func(t *testing.T) {
 		t.Parallel()
 		r := wftrace.New(wftrace.Vars{})
 		require.NoError(t, start(r.See))
@@ -58,7 +58,7 @@ func TestConform_WorkflowRecorder(t *testing.T) {
 		tracelog.Conform(t, r.Log(), workflowCall)
 	})
 
-	t.Run("SPECS-033 a save after a cancel is not a run of the model", func(t *testing.T) {
+	t.Run("TOOL-214 SPECS-033 a save after a cancel is not a run of the model", func(t *testing.T) {
 		t.Parallel()
 		r := wftrace.New(wftrace.Vars{})
 		require.NoError(t, start(r.See))

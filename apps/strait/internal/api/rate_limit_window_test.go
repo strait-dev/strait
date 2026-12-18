@@ -14,7 +14,7 @@ import (
 // RATE_LIMIT_REQUESTS is a number of requests in one RATE_LIMIT_WINDOW. The limit
 // by address that answers for a request with no project or key limit counts over
 // the same window, not over a minute of its own.
-func TestResolveRateLimit_AddressLimitUsesTheConfiguredWindow(t *testing.T) {
+func TestResolveRateLimit_AddressLimitUsesTheConfiguredWindow_REST528(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
