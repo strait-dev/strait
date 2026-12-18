@@ -582,7 +582,8 @@ one run holding them in one transaction.
 
 `internal/pipelines` maps the end of a job run onto its step: `completed` completes the step and
 keeps the result, `canceled` cancels it, and `failed`, `dead_letter`, `timed_out`, and
-`expired` fail it with the run's error.
+`expired` fail it with the run's error. A canceled step takes the `on_failure` policy of a failed one, so by
+default its pipeline run ends `failed`.
 
 ## Changing it
 

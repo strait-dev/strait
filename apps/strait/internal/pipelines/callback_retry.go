@@ -17,12 +17,16 @@ import (
 // pipeline asks for, and propagates to parent. A step takes the deadline of its pipeline run, so a step
 // that failed past that deadline ended because the pipeline run timed out, whichever timer came first.
 func (s *StepCallback) failPipelineAndCancel(ctx context.Context, wfRun *domain.PipelineRun, stepRun *domain.PipelineStepRun) error {
+	cause := stepRun.Error
+	if cause == "" && stepRun.Status == domain.StepCanceled {
+		cause = fmt.Sprintf("step %s was canceled", stepRun.StepRef)
+	}
 	// A paused run fails with the step: its open steps are canceled below, so it would have
 	// nothing to resume.
 	if wfRun.Status == domain.WfStatusRunning || wfRun.Status == domain.WfStatusPaused {
 		now := time.Now()
 		to := domain.WfStatusFailed
-		fields := map[string]any{fieldError: stepRun.Error, fieldFinishedAt: now, fieldFailureReason: string(domain.FailureReasonJobError)}
+		fields := map[string]any{fieldError: cause, fieldFinishedAt: now, fieldFailureReason: string(domain.FailureReasonJobError)}
 		if wfRun.ExpiresAt != nil && !now.Before(*wfRun.ExpiresAt) {
 			to = domain.WfStatusTimedOut
 			fields = map[string]any{fieldError: pipelineTimedOut, fieldFinishedAt: now}

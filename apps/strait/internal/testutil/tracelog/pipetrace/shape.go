@@ -141,6 +141,8 @@ type features struct {
 	// operated: a step that had not started completed at once, which only an
 	// operator does.
 	operated bool
+	// cancels: a step was canceled with its own job run, see canceledAlone.
+	cancels bool
 	// repairs: a step can wait with a start time, which the reaper repairs.
 	repairs bool
 }
@@ -153,11 +155,17 @@ func featuresOf(sh shape, moves []move) features {
 			f.repairs = true
 		}
 	}
-	failing := map[string]bool{}
+	byTx := map[string][]move{}
 	for _, m := range moves {
-		if m.step != nil && deref(m.state) == "failed" {
-			failing[m.tx] = true
-		}
+		byTx[m.tx] = append(byTx[m.tx], m)
+	}
+	failing := map[string]bool{}
+	for tx, writes := range byTx {
+		canceled := canceledAlone(writes) > 0
+		failing[tx] = canceled || stepFails(writes)
+		// A step can fail beside one that is canceled, when their job runs end together.
+		f.cancels = f.cancels || canceled || stepFails(writes) && !endsRun(writes) &&
+			slices.ContainsFunc(writes, func(w move) bool { return w.step != nil && deref(w.state) == "canceled" })
 	}
 	status := map[string]string{}
 	for _, m := range moves {
@@ -197,11 +205,13 @@ func config(base string, pauses int, f features) (string, error) {
 		"Conditions = TRUE\n", "Conditions = "+flag(f.skips)+"\n",
 		"OperatorMoves = TRUE\n", "OperatorMoves = "+flag(f.skips || f.operated)+"\n",
 		"Repairs = 1\n", "Repairs = "+strconv.Itoa(repairs)+"\n",
+		"CancelsJobs = FALSE\n", "CancelsJobs = "+flag(f.cancels)+"\n",
 	).Replace(base)
 	for _, want := range []string{
 		"Steps <- StepsShape", "Pauses = " + strconv.Itoa(pauses) + "\n", "WaitTimeouts = TRUE\n",
 		"Holds = " + flag(f.holds) + "\n", "Conditions = " + flag(f.skips) + "\n",
 		"OperatorMoves = " + flag(f.skips || f.operated) + "\n", "Repairs = " + strconv.Itoa(repairs) + "\n",
+		"CancelsJobs = " + flag(f.cancels) + "\n",
 	} {
 		if !strings.Contains(replaced, want) {
 			return "", fmt.Errorf("specs/pipelinerun/PipelineRun.cfg changed its shape: no %q", want)
@@ -311,22 +321,59 @@ func linesFrom(from line, moves []move, split bool) (out []line, pauses int) {
 	return out, pauses
 }
 
+// stepFails reports whether a transaction fails a step.
+func stepFails(writes []move) bool {
+	return slices.ContainsFunc(writes, func(w move) bool { return w.step != nil && deref(w.state) == "failed" })
+}
+
+// endsRun reports whether a transaction ends the run.
+func endsRun(writes []move) bool {
+	return slices.ContainsFunc(writes, func(w move) bool {
+		return w.step == nil && deref(w.state) != "running" && deref(w.state) != "paused"
+	})
+}
+
+// canceledAlone is how many steps of the model a transaction needs for steps that were
+// canceled with their own job run, and not because their run ended. When a run fails and no
+// step of it did, one canceled step failed it and the others went with it.
+func canceledAlone(writes []move) int {
+	canceled, ended := 0, ""
+	for _, w := range writes {
+		switch state := deref(w.state); {
+		case w.step != nil && state == "canceled":
+			canceled++
+		case w.step == nil && state != "running" && state != "paused":
+			ended = state
+		}
+	}
+	switch {
+	case ended == "canceled" || ended == "timed_out" || stepFails(writes):
+		return 0
+	case ended == "failed":
+		return min(canceled, 1)
+	default:
+		return canceled
+	}
+}
+
 // applyAll is the state after the writes.
 func applyAll(from line, writes []move) line {
 	next := line{run: from.run, undo: from.undo, sr: maps.Clone(from.sr), kept: from.kept}
 	if next.sr == nil {
 		next.sr = map[string]string{}
 	}
-	// A step that fails under skip_dependents skips the steps after it in its
-	// own step of the model. Any other skip is a step of its own: a condition
-	// that is false, or an operator.
-	failing := slices.ContainsFunc(writes, func(w move) bool { return w.step != nil && deref(w.state) == "failed" })
+	// A step that fails or is canceled under skip_dependents skips the steps after
+	// it in its own step of the model. Any other skip is a step of its own: a
+	// condition that is false, or an operator.
+	canceled := canceledAlone(writes)
+	failing := canceled > 0 || stepFails(writes)
+	next.moves += canceled
 	for _, w := range writes {
 		next.writes++
 		switch {
 		case w.step != nil:
-			// A cancel of a step is part of the step of the model that ends the
-			// run or fails another step.
+			// A cancel of a step with its run is part of the step of the model that
+			// ends the run. canceledAlone counts the others.
 			if st := deref(w.state); st != "canceled" && (st != "skipped" || !failing) {
 				next.moves++
 			}

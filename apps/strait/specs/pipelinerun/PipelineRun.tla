@@ -33,6 +33,7 @@ CONSTANTS
     Carries,        \* TRUE: the run is a retry that takes over steps that completed
     OperatorMoves,  \* TRUE: an operator can skip or complete a step that has not ended
     Repairs,        \* how many times the reaper repairs a step that lost its wait
+    CancelsJobs,    \* TRUE: somebody can cancel the job run of a step by itself
     \* The rules. Each Broken configuration turns one off.
     FailsPausedRuns, \* a step that fails while the run is paused fails the run
     CancelsSteps,    \* ending a run cancels the steps still open
@@ -48,6 +49,7 @@ CONSTANTS
     ChecksAtStart,   \* a run with no open step left at its start is checked at once
     GateReleases,    \* an approved cost lets the step start
     RepairKeepsStatus, \* the reaper repairs a waiting step without moving its status
+    CancelIsFailure, \* a canceled step takes the failure policy of a failed one
     FailCancelsJobs, \* a step failure that fails the run cancels the job runs of the steps still open
     \* Outputs in object storage (PIPE-051).
     Large,          \* the steps whose output is over the inline limit; {} leaves object storage out
@@ -97,12 +99,16 @@ Dependents(s) == IF SkipsAllDependents THEN Desc(s) ELSE {t \in Steps : s \in De
 AllFinal == \A s \in Steps : sr[s] \in FinalSRStates
 Open == run \in {"running", "paused"}
 
-\* countedBy: a step counts for its dependents when it completed or was skipped, or failed under
-\* continue. A canceled step never counts.
+\* endedBadly: how a step ends that did not do its work. In a run that goes on, a step is canceled
+\* only with its own job run.
+BadEnds == {"failed"} \cup (IF CancelIsFailure THEN {"canceled"} ELSE {})
+
+\* countedBy: a step counts for its dependents when it completed or was skipped, or failed or was
+\* canceled under continue.
 Counts(d) ==
     \/ sr[d] = "completed"
     \/ SkipCounts /\ sr[d] = "skipped"
-    \/ sr[d] = "failed" /\ PolicyOf(d) = "continue"
+    \/ sr[d] \in BadEnds /\ PolicyOf(d) = "continue"
 DepsMet(s) == \A d \in Deps(s) : Counts(d)
 
 \* A step that has not started and may: every dependency counts (deps_completed = deps_required).
@@ -116,9 +122,9 @@ JobsKept(new) == {s \in jobs : new[s] # "canceled"}
 \* CancelNonTerminalStepRuns: every step not final becomes canceled.
 CancelOpen(f) == [s \in Steps |-> IF f[s] \in OpenSRStates /\ CancelsSteps THEN "canceled" ELSE f[s]]
 
-\* hasBlockingFailedStep: a failed step whose policy is not continue. A run where a step failed under
-\* skip_dependents goes on with the other branches and ends failed.
-Blocking == \E s \in Steps : sr[s] = "failed" /\ PolicyOf(s) # "continue"
+\* hasBlockingFailedStep: a failed or canceled step whose policy is not continue. A run where a step
+\* failed under skip_dependents goes on with the other branches and ends failed.
+Blocking == \E s \in Steps : sr[s] \in BadEnds /\ PolicyOf(s) # "continue"
 
 \* The steps a retry may take over: each one completed in the run it retries, so each dependency of
 \* it completed there too or failed under continue (retryRun, internal/pipelines/engine_retry.go).
@@ -225,9 +231,9 @@ StepOk(s) ==
     /\ UNCHANGED <<run, undo, begun, approved, kept, paused, retried, repaired>>
     /\ val' \in Finished(s)
 
-\* handleFailedStep, by the step's on_failure policy.
-FailEnd(s) ==
-    LET failed == [sr EXCEPT ![s] = "failed"] IN
+\* applyFailurePolicy: a step ends failed or canceled, and its on_failure policy says what follows.
+FailEnd(s, end) ==
+    LET failed == [sr EXCEPT ![s] = end] IN
     \/ /\ PolicyOf(s) = "fail_pipeline"
        \* failPipelineAndCancel moves a running or paused run to failed, cancels the open steps,
        \* and does not call checkPipelineCompletion.
@@ -247,17 +253,25 @@ FailEnd(s) ==
     \/ /\ PolicyOf(s) = "continue"
        /\ sr' = failed /\ due' = TRUE /\ jobs' = jobs \ {s} /\ UNCHANGED run
 
-\* The job run of a running step ends failed, timed out or canceled.
+\* The job run of a running step ends failed, timed out, expired or in the dead letter.
 JobFails(s) ==
     /\ Kind(s) = "job" /\ sr[s] = "running"
-    /\ FailEnd(s)
+    /\ FailEnd(s, "failed")
+    /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired, val>>
+
+\* CancelJobRuns, or the cancel route of a run: the job run of a running step is canceled by itself.
+JobCanceled(s) ==
+    /\ CancelsJobs /\ Kind(s) = "job" /\ sr[s] = "running"
+    /\ IF CancelIsFailure
+          THEN FailEnd(s, "canceled")
+          ELSE sr' = [sr EXCEPT ![s] = "canceled"] /\ due' = TRUE /\ jobs' = jobs \ {s} /\ UNCHANGED run
     /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired, val>>
 
 \* The timer driver's approval and event timeouts (TimerDriver.apply), a rejected approval or cost,
 \* and the canceled event trigger fail the step run of a step that waits with a start time.
 WaitFails(s) ==
     /\ WaitTimeouts /\ sr[s] = "waiting" /\ begun[s]
-    /\ FailEnd(s)
+    /\ FailEnd(s, "failed")
     /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired, val>>
 
 \* repairWaitingStepsWithoutWait (internal/scheduler/reaper.go) and ReopenWaitingStepRun(s): a step
@@ -409,7 +423,7 @@ Next ==
     \/ BeginUndo \/ EndUndo \/ Delete \/ JobLoop
     \/ \E s \in Steps :
          \/ Begin(s) \/ Gate(s) \/ Release(s) \/ Hold(s) \/ Skip(s) \/ Operate(s)
-         \/ StepOk(s) \/ JobFails(s) \/ WaitFails(s) \/ Repair(s) \/ Retry(s)
+         \/ StepOk(s) \/ JobFails(s) \/ JobCanceled(s) \/ WaitFails(s) \/ Repair(s) \/ Retry(s)
     \/ ValueStep
 
 Fairness ==
@@ -455,15 +469,19 @@ NoOpenStepInEndedRun == run \in FinalPipelineStates => AllFinal
 PausedRunHasWork == run = "paused" => (~AllFinal \/ due)
 
 \* A step starts only once each step it depends on ended in a way that lets it go on: completed,
-\* skipped, or failed under continue.
+\* skipped, or failed or canceled under continue.
 Starts(s) == begun'[s] /\ ~begun[s]
 StartsAfterDeps ==
     [][\A s \in Steps : Starts(s) => \A d \in Deps(s) :
-         sr[d] \in {"completed", "skipped"} \/ (sr[d] = "failed" /\ PolicyOf(d) = "continue")]_vars
+         sr[d] \in {"completed", "skipped"} \/ (sr[d] \in {"failed", "canceled"} /\ PolicyOf(d) = "continue")]_vars
 
-\* No step after a step that failed under skip_dependents starts.
+\* A run completes only when no step failed or was canceled against its policy.
+CompletedDidItsWork ==
+    run = "completed" => \A s \in Steps : sr[s] \in {"failed", "canceled"} => PolicyOf(s) = "continue"
+
+\* No step after a step that failed or was canceled under skip_dependents starts.
 NothingAfterSkippedFailure ==
-    [][\A f \in Steps : sr[f] = "failed" /\ PolicyOf(f) = "skip_dependents" =>
+    [][\A f \in Steps : sr[f] \in {"failed", "canceled"} /\ PolicyOf(f) = "skip_dependents" =>
          \A s \in Desc(f) : ~Starts(s)]_vars
 
 \* A running run ends, under fair steps, fair completion checks and the stalled-run pass, and so

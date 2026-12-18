@@ -172,7 +172,7 @@ func (wc *wfCtx) endsCompleted() bool {
 }
 
 // applyFinished records the steps this transition counted and applies the
-// failure policy of the failed ones. It reports whether the run still has an
+// failure policy of the failed and the canceled ones. It reports whether the run still has an
 // open step and whether a failure ended it.
 func (s *StepCallback) applyFinished(
 	ctx context.Context,
@@ -190,7 +190,7 @@ func (s *StepCallback) applyFinished(
 		if err := s.emitEvent(ctx, wc, f); err != nil {
 			return false, false, err
 		}
-		if f.step.Status != domain.StepFailed {
+		if !endedBadly(f.step.Status) {
 			continue
 		}
 		policy, err := s.applyFailurePolicy(ctx, wc, f)
@@ -203,7 +203,13 @@ func (s *StepCallback) applyFinished(
 	return open, failed, nil
 }
 
-// applyFailurePolicy does to the run what the failed step f asks for, and returns the policy.
+// endedBadly reports whether a step that ended with status did not do its work, so that its failure
+// policy says how the run goes on. A step of a run that goes on is canceled only with its own job run.
+func endedBadly(status domain.StepRunStatus) bool {
+	return status == domain.StepFailed || status == domain.StepCanceled
+}
+
+// applyFailurePolicy does to the run what the failed or canceled step f asks for, and returns the policy.
 func (s *StepCallback) applyFailurePolicy(ctx context.Context, wc *wfCtx, f *finishedStep) (domain.FailurePolicy, error) {
 	step, ok := wc.stepByRef[f.step.StepRef]
 	if !ok {
@@ -242,12 +248,12 @@ func (f *finishedStep) resolution() storepkg.StepResolution {
 }
 
 // countedBy returns the step refs whose dependency count includes a step that
-// ended with status. A failed step counts only under the continue policy, and a
-// canceled one never does.
+// ended with status. A failed or canceled step counts only under the continue
+// policy.
 func (wc *wfCtx) countedBy(stepRef string, status domain.StepRunStatus) []string {
 	switch status {
 	case domain.StepCompleted, domain.StepSkipped:
-	case domain.StepFailed:
+	case domain.StepFailed, domain.StepCanceled:
 		if wc.stepByRef[stepRef].OnFailure != domain.Continue {
 			return nil
 		}

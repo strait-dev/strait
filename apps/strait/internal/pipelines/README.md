@@ -118,7 +118,8 @@ A step transition is one transaction (`transition.go`, `advance.go`):
 1. Lock the pipeline run row.
 2. One statement records the step's end, raises the counts of its dependents and returns which are ready
    (`store.ResolveStepRuns`). It also deletes the step's `step_advance` timer.
-3. Apply the step's `on_failure` policy.
+3. Apply the `on_failure` policy of a step that failed, or that was canceled with its job run: such a step keeps the
+   status `canceled`, and its run goes on or fails as for a failed one.
 4. Start the ready steps the run's limits and conditions allow. Plain job steps are enqueued together; a
    single step starts in the statement that creates its job run (`store.StepStartWrite`). The runs spend a
    project rate limit lease (`queue.WithTxEnd`), credited at commit and returned on rollback, so the
