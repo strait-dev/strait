@@ -77,7 +77,7 @@ which function or statement each action stands for.
 | [leader-failover](leader-failover/README.md) | a singleton loop on three engines, through a silent lock session and a rolling replace: the holder stops within a bound, a standby takes over within another, and two leaders make one run for each fire time |
 | [tickerleader](tickerleader/README.md) | the queue ticker on the one engine that leads: a gap between two leaders hides no committed event from a claim, and two leaders never rotate the event tables twice in a period |
 | [depwait](depwait/README.md) | runs held on job dependencies: the gate read, the release pass after a dependency ends, a crash between them, the window of the list, and the sweep that repairs all three |
-| [pipelinerun](pipelinerun/README.md) | a pipeline run as a row of `runs`, with its step runs and its undo, against the tables of `internal/domain`: pause, failure policies, timeouts, retry, retention and the stalled-run pass |
+| [pipelinerun](pipelinerun/README.md) | a pipeline run as a row of `runs`, with its step runs and its undo, against the tables of `internal/domain`: pause, failure policies, timeouts, retry, retention, the stalled-run pass, and who owns a large step output |
 | [workflowcall](workflowcall/README.md) | the calls of a code-first workflow run: saved steps, the claim check, pause, cancel, crash loops, a pause request across a lost lease, and the cleanup run; checked against the engine and lifecycle branches |
 | [workflowselect](workflowselect/README.md) | the winner of `step.select` and `step.race`, and the keys of the steps in their branches |
 | [workflowwait](workflowwait/README.md) | the waits of a workflow run: sleeps, events, child runs, several at once and a select, against early events, timers of an old leader and crashes |
@@ -87,12 +87,13 @@ which function or statement each action stands for.
 | [workflowkeys](workflowkeys/README.md) | the keys of steps in branches inside branches: counters for each branch, the counter of a group in the path, and labels that do not depend on the order |
 | [workflowversion](workflowversion/README.md) | code that changes under a workflow run: the mismatch check, `step.patched`, a version that is gone or not registered, `hold`, and the replay of a dead letter; checked against the versions branch |
 | [workflowrelease](workflowrelease/README.md) | the release of the workflow runs that `hold` paused: batches of their own transactions until one comes back short, several registrations at once, and a kill between batches |
-| [workflowcleanup](workflowcleanup/README.md) | the cleanups of `step.defer`: the run that carries them out, its start after the last call, the order, kills, and a failed cleanup; checked against the lifecycle branch |
+| [workflowcleanup](workflowcleanup/README.md) | the cleanups of `step.defer`: the run that carries them out, its start after the last call, the order, kills, a failed cleanup and who hears of it; checked against the lifecycle branch |
 | [workflowall-tools](workflowall-tools/README.md) | every step tool in one workflow run (defer, run with retries, event wait and its timeout, race, invoke, pause, cancel, deadline, code change, cleanup) under kills, lost replies, late saves, lost leases and repeated saves |
 | [deadline](deadline/README.md) | the ends of a workflow run beside its own outcome: a cancel, the deadline and the start window, the saves of a call after them, and the deadline of a child run |
 | [approval](approval/README.md) | one approval: people who decide at once, expiry, escalation, a cancel of its run, and the Record entry of its end |
 | [bigvalue](bigvalue/README.md) | one value in object storage: its upload, the transactions of the owners that refer to it, the delete of each owner and two sweeps, with a kill between any two steps |
 | [undo](undo/README.md) | the undo run of a pipeline run: its start, its order, steps that never answered, a cancel and a retry |
+| [bundle-apply](bundle-apply/README.md) | a bundle applied to a project next to another apply, the single create, update and delete routes, and the promote or rollback of a deployment: the lock, the checksum of the diff, one transaction |
 | [batch-create](batch-create/README.md) | concurrent batch and single job creates: the order of the inserts and limit locks, slug conflicts, deadlock victims, and jobs of one batch chained to each other |
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of pipeline runs and the run limit locks they hold until they commit |
