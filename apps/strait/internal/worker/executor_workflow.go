@@ -94,6 +94,7 @@ func (e *Executor) admitWorkflowCall(ctx context.Context, run *domain.JobRun) (f
 // admitAndCallWorkflow makes the call of a claimed workflow run once its admission let it through, and gives back
 // what the admission reserved after the call.
 func (e *Executor) admitAndCallWorkflow(ctx context.Context, run *domain.JobRun) {
+	ctx = store.ContextWithRunTrace(ctx, run.Metadata)
 	release, ok := e.admitWorkflowCall(ctx, run)
 	if !ok {
 		return

@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"strait/internal/config"
 	"strait/internal/domain"
@@ -23,6 +25,7 @@ import (
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
+	"strait/internal/testutil/telemetrytest"
 	"strait/internal/usage"
 )
 
@@ -32,7 +35,9 @@ import (
 // counts the request's round trips, stmt/op its statements and set_config/op those that name
 // a project or restore one; the audit drainer's are left out. errors/op counts the triggers
 // that failed. The test database does not sync its log; STRAIT_BENCH_FSYNC=on makes it, so
-// that locks held until commit cost what they do on a durable database.
+// that locks held until commit cost what they do on a durable database. STRAIT_BENCH_TRACED=1
+// gives every request a span, as the router does on a server that exports, and run-row-B is the
+// average size of a row of runs.
 func BenchmarkTrigger(b *testing.B) {
 	for _, bench := range []struct {
 		name  string
@@ -117,8 +122,13 @@ func benchmarkTriggerRequests(b *testing.B, quota bool) {
 		ctx = context.WithValue(ctx, ctxActorTypeKey, "api_key")
 		return context.WithValue(ctx, ctxActorIDKey, "apikey:trigger-bench")
 	}
+	if os.Getenv("STRAIT_BENCH_TRACED") == "1" {
+		telemetrytest.Install(b, sdktrace.WithSampler(sdktrace.NeverSample()))
+	}
 	var failed atomic.Int64
 	trigger := func(ctx context.Context) {
+		ctx, span := otel.Tracer("strait").Start(ctx, "request")
+		defer span.End()
 		req := httptest.NewRequestWithContext(b.Context(), http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", nil).WithContext(reqCtx(ctx))
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -151,4 +161,7 @@ func benchmarkTriggerRequests(b *testing.B, quota bool) {
 	counter.Report(b, b.N)
 	b.ReportMetric(float64(b.N)/b.Elapsed().Seconds(), "triggers/s")
 	b.ReportMetric(float64(failed.Load())/float64(b.N), "errors/op")
+	var rowBytes float64
+	require.NoError(b, db.Pool.QueryRow(ctx, `SELECT avg(pg_column_size(r.*)) FROM runs r`).Scan(&rowBytes))
+	b.ReportMetric(rowBytes, "run-row-B")
 }

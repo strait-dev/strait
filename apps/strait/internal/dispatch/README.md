@@ -96,7 +96,8 @@ exists: the caller takes it, and checks its bytes against the result schema.
 - An answer over the limit fails the attempt. It is never cut and stored.
 - A DNS failure is unreachable and retried; an address the guard refuses is blocked.
 - `HTTPTarget.Send` emits a `dispatch.http` span; failed sends record the error and error status.
-  The `Traceparent` and `Tracestate` headers on the request still come only from the run metadata.
+  The request carries that span in `Traceparent` and `Tracestate`, in the trace the run was stored with.
+  The Sentry headers come from the run metadata.
 - `GuardCache` keeps only "allowed", so a recovered endpoint is not held back by the cache.
 
 ## Testing

@@ -11,6 +11,7 @@ import (
 
 	"github.com/leonardomso/tick"
 	"github.com/leonardomso/tick/pool"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
@@ -299,6 +300,11 @@ func (w *Worker) claim(ctx context.Context, room store.NotificationRoom) ([]doma
 
 //nolint:gocognit,maintidx,nestif // one status change per delivery outcome
 func (w *Worker) dispatch(ctx context.Context, d *domain.NotificationDelivery) error {
+	// The send is in the trace of the event it announces, which is that of the run.
+	ctx = store.ContextWithTrace(ctx, d.Traceparent, "")
+	ctx, span := otel.Tracer("strait").Start(ctx, "notification.Send")
+	defer span.End()
+
 	ch, err := w.store.GetNotificationChannel(ctx, d.ChannelID, d.ProjectID)
 	if err != nil {
 		d.Attempts++

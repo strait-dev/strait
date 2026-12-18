@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -44,12 +45,12 @@ func callOf(ctx context.Context, run *domain.JobRun, job *domain.Job, key string
 		TokenExpiresAt: domain.RunTokenExpiry(run, job.TimeoutSecs, now),
 		IdempotencyKey: key,
 		EndsAt:         CallDeadlineFromContext(ctx),
-		Trace:          traceContext(run.Metadata),
+		Trace:          traceContext(ctx, run.Metadata),
 		PayloadRef:     run.PayloadRef,
 	}
 }
 
-// traceHeaders names the trace context of a run the way an HTTP call does, by the metadata key
+// traceHeaders names the trace context of a call the way an HTTP call does, by the metadata key
 // that holds it.
 var traceHeaders = map[string]string{
 	domain.RunMetadataTraceParent:   "traceparent",
@@ -58,12 +59,21 @@ var traceHeaders = map[string]string{
 	domain.RunMetadataSentryBaggage: sentry.SentryBaggageHeader,
 }
 
-// traceContext is the trace context in the metadata of a run. No other metadata leaves with a
-// call.
-func traceContext(metadata map[string]string) map[string]string {
+// traceContext is the trace context a call carries: the span of ctx, which is in the trace of the run, and the
+// Sentry trace stored with the run. With no span in ctx it is the trace the run was stored with. No other
+// metadata leaves with a call.
+func traceContext(ctx context.Context, metadata map[string]string) map[string]string {
+	if !oteltrace.SpanContextFromContext(ctx).IsValid() {
+		ctx = store.ContextWithRunTrace(ctx, metadata)
+	}
+	parent := store.WithRunTrace(ctx, nil)
 	var trace map[string]string
 	for key, header := range traceHeaders {
-		if value := metadata[key]; value != "" {
+		value := metadata[key]
+		if key == domain.RunMetadataTraceParent || key == domain.RunMetadataTraceState {
+			value = parent[key]
+		}
+		if value != "" {
 			if trace == nil {
 				trace = make(map[string]string, len(traceHeaders))
 			}

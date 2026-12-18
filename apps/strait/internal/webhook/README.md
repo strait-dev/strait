@@ -26,6 +26,8 @@ the outbox relay's sinks) and by the API; `cmd/strait` runs the worker in every 
   during a secret rotation grace, `X-Strait-Timestamp`, `X-Strait-Delivery-ID`, `X-Strait-Attempt`,
   `X-Strait-Idempotency-Key` (stable per delivery and attempt), `X-Strait-Replay-Key` (stable per
   delivery), `X-Strait-Dedupe-Key` (stable per fact announced), and `X-Strait-Batch` for URL batches.
+  `Traceparent` carries the span of the attempt, in the trace of the run the event is about. A URL batch has a trace
+  of its own that links to each delivery.
 
 ## Hides
 

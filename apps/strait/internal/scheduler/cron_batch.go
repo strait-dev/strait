@@ -210,6 +210,7 @@ func (cs *CronScheduler) runFireTx(
 			return err
 		}
 		batch = cs.planBatch(due)
+		traceJobFires(txCtx, batch.jobs)
 		if err := cs.store.MoveSchedules(txCtx, batch.moves); err != nil {
 			return err
 		}
@@ -224,6 +225,15 @@ func (cs *CronScheduler) runFireTx(
 		return nil
 	})
 	return batch, err
+}
+
+// traceJobFires starts a trace for each fire and stores it with the run. A fire is the start of its run, as a
+// request is, so the runs of one batch do not share the trace of the pass that fired them; they link to it.
+func traceJobFires(ctx context.Context, jobs []cronScheduledJob) {
+	for i := range jobs {
+		run := &jobs[i].fire.run
+		run.Metadata = withNewRunTrace(ctx, "cron.FireJob", run.Metadata)
+	}
 }
 
 // fireApart handles a batch whose transaction failed: it halves the batch until

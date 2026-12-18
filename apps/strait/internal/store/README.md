@@ -96,6 +96,10 @@ created by Strait v1 is refused.
 
 ## Invariants and gotchas
 
+- The trace of a run is stored with it as W3C headers: `_trace_parent` and `_trace_state` in the metadata of a job
+  or workflow run, `runs.trace_context` for a pipeline run. `trace_context.go` is the one writer and reader of that
+  form. The statements that write `event_outbox` fill `trace_context` from the row of the run in the same statement,
+  so no event costs a read, and the claims of webhook and notification deliveries return it.
 - `Cooldown` coalesces writes that repeat on every request into one per id, value and window, in
   one process: an API key's `last_used_at` here, and the known actor the API writes. `Claim` before
   the write and `Forget` when it fails.

@@ -485,6 +485,16 @@ func TestHTTPDispatchConcurrencyLimit(t *testing.T) {
 	}
 }
 
+// assertNoForeignTrace checks the call of a run with no valid stored trace: it carries the span of the call, or no
+// trace when the process records none. Parallel tests may have set a provider, so both are right here.
+func assertNoForeignTrace(t *testing.T, headers http.Header) {
+	t.Helper()
+	if traceparent := headers.Get("Traceparent"); traceparent != "" {
+		assert.NotEmpty(t, domain.TraceID(traceparent), "the header is a valid traceparent: %.60q", traceparent)
+	}
+	assert.Empty(t, headers.Get("Tracestate"))
+}
+
 func TestHTTPDispatch_InjectsTraceparentHeader_DISP077(t *testing.T) {
 	t.Parallel()
 
@@ -520,11 +530,7 @@ func TestHTTPDispatch_InjectsTraceparentHeader_DISP077(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 
-	got := capturedHeaders.Get("Traceparent")
-	assert.Equal(t,
-		"00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
-
-		got)
+	assert.Equal(t, "abcdef1234567890abcdef1234567890", domain.TraceID(capturedHeaders.Get("Traceparent")), "the call is in the trace of the run")
 }
 
 func TestHTTPDispatch_InjectsTracestateHeader(t *testing.T) {
@@ -562,11 +568,7 @@ func TestHTTPDispatch_InjectsTracestateHeader(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t,
-		"00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
-
-		capturedHeaders.
-			Get("Traceparent"))
+	assert.Equal(t, "abcdef1234567890abcdef1234567890", domain.TraceID(capturedHeaders.Get("Traceparent")), "the call is in the trace of the run")
 	assert.Equal(t,
 		"congo=t61rcWkgMzE",
 		capturedHeaders.
@@ -652,9 +654,7 @@ func TestHTTPDispatch_NoTraceMetadata(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Empty(t,
-		capturedHeaders.
-			Get("Traceparent"))
+	assertNoForeignTrace(t, capturedHeaders)
 	assert.Empty(t,
 		capturedHeaders.
 			Get("Tracestate"))
@@ -700,9 +700,7 @@ func TestHTTPDispatch_EmptyTraceParent(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Empty(t,
-		capturedHeaders.
-			Get("Traceparent"))
+	assertNoForeignTrace(t, capturedHeaders)
 }
 
 func TestHTTPDispatch_NilMetadata(t *testing.T) {
@@ -737,9 +735,7 @@ func TestHTTPDispatch_NilMetadata(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Empty(t,
-		capturedHeaders.
-			Get("Traceparent"))
+	assertNoForeignTrace(t, capturedHeaders)
 	assert.Empty(t,
 		capturedHeaders.
 			Get("Tracestate"))
@@ -783,11 +779,7 @@ func TestHTTPDispatch_TraceHeadersCoexistWithExtraHeaders(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	assert.Equal(t,
-		"00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
-
-		capturedHeaders.
-			Get("Traceparent"))
+	assert.Equal(t, "abcdef1234567890abcdef1234567890", domain.TraceID(capturedHeaders.Get("Traceparent")), "the call is in the trace of the run")
 	assert.Equal(t,
 		"custom-value", capturedHeaders.
 			Get(
@@ -839,11 +831,7 @@ func TestHTTPDispatch_NonTraceMetadataNotLeaked(t *testing.T) {
 
 			"non-trace metadata 'secret' should not appear as a request header")
 	}
-	assert.Equal(t,
-		"00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
-
-		capturedHeaders.
-			Get("Traceparent"))
+	assert.Equal(t, "abcdef1234567890abcdef1234567890", domain.TraceID(capturedHeaders.Get("Traceparent")), "the call is in the trace of the run")
 }
 
 func TestHTTPDispatch_RedactsEndpointURLFromClientErrors_DISP105(t *testing.T) {

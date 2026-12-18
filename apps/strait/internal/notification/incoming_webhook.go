@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 )
 
 // incomingWebhookConfig is the channel config of a chat vendor's incoming webhook.
@@ -50,6 +51,7 @@ func postIncomingWebhook(
 		return fmt.Errorf("create %s request: %w", vendor, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	store.SetTraceHeaders(ctx, req.Header)
 
 	resp, err := client.Do(req)
 	if err != nil {

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"strait/internal/store"
 )
 
 const (
@@ -109,6 +111,7 @@ func (c *ResendClient) Send(ctx context.Context, msg EmailMessage) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
 	req.Header.Set("Content-Type", "application/json")
+	store.SetTraceHeaders(ctx, req.Header)
 	if msg.IdempotencyKey != "" {
 		req.Header.Set("Idempotency-Key", msg.IdempotencyKey)
 	}

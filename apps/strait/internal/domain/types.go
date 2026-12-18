@@ -91,10 +91,12 @@ type NotificationDelivery struct {
 	NextRetryAt *time.Time      `json:"next_retry_at,omitempty"`
 	DeliveredAt *time.Time      `json:"delivered_at,omitempty"`
 	DedupeKey   string          `json:"-"`
-	ClaimToken  string          `json:"-"`
-	LeaseExpiry *time.Time      `json:"-"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	// Traceparent is the trace of the event the delivery announces, set by a claim.
+	Traceparent string     `json:"-"`
+	ClaimToken  string     `json:"-"`
+	LeaseExpiry *time.Time `json:"-"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 type EventType string
@@ -453,17 +455,19 @@ type JobRun struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	// PayloadRef and ResultRef take the place of Payload and Result when the value is kept in object
 	// storage.
-	PayloadRef    *ValueRef         `json:"payload_ref,omitempty"`
-	ResultRef     *ValueRef         `json:"result_ref,omitempty"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
-	Error         string            `json:"error,omitempty"`
-	FailureReason FailureReason     `json:"failure_reason,omitempty" enum:"job_error,system_error,crash,non_retryable,unreachable,code_changed"`
-	TriggeredBy   string            `json:"triggered_by"`
-	ScheduledAt   *time.Time        `json:"scheduled_at,omitempty"`
-	StartedAt     *time.Time        `json:"started_at,omitempty"`
-	FinishedAt    *time.Time        `json:"finished_at,omitempty"`
-	HeartbeatAt   *time.Time        `json:"heartbeat_at,omitempty"`
-	NextRetryAt   *time.Time        `json:"next_retry_at,omitempty"`
+	PayloadRef *ValueRef         `json:"payload_ref,omitempty"`
+	ResultRef  *ValueRef         `json:"result_ref,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	// TraceID is read from the trace context in Metadata; the API returns it and nothing stores it.
+	TraceID       string        `json:"trace_id,omitempty" doc:"W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace."`
+	Error         string        `json:"error,omitempty"`
+	FailureReason FailureReason `json:"failure_reason,omitempty" enum:"job_error,system_error,crash,non_retryable,unreachable,code_changed"`
+	TriggeredBy   string        `json:"triggered_by"`
+	ScheduledAt   *time.Time    `json:"scheduled_at,omitempty"`
+	StartedAt     *time.Time    `json:"started_at,omitempty"`
+	FinishedAt    *time.Time    `json:"finished_at,omitempty"`
+	HeartbeatAt   *time.Time    `json:"heartbeat_at,omitempty"`
+	NextRetryAt   *time.Time    `json:"next_retry_at,omitempty"`
 	// RetryingSince is when the first attempt that failed started. Nil until a retry.
 	RetryingSince *time.Time `json:"retrying_since,omitempty"`
 	// DeclaredError is the typed error the customer's code ended the last attempt with, if it
@@ -908,7 +912,9 @@ type WebhookDelivery struct {
 	DedupeKey      string          `json:"-"`
 	// EventID is the outbox event the delivery announces, empty when no event
 	// produced it.
-	EventID        string     `json:"-"`
+	EventID string `json:"-"`
+	// Traceparent is the trace of the event the delivery announces, or of its run, set by a claim.
+	Traceparent    string     `json:"-"`
 	RetryPolicy    string     `json:"webhook_retry_policy,omitempty"`
 	Status         string     `json:"status"`
 	Attempts       int        `json:"attempts"`
@@ -1582,8 +1588,10 @@ type PipelineRun struct {
 	CreatedBy            string            `json:"created_by,omitempty"`
 	ExpectedCompletionAt *time.Time        `json:"expected_completion_at,omitempty"`
 	TraceContext         map[string]string `json:"trace_context,omitempty"`
-	CreatedAt            time.Time         `json:"created_at"`
-	CacheVersion         int64             `json:"-"`
+	// TraceID is read from TraceContext; the API returns it and nothing stores it.
+	TraceID      string    `json:"trace_id,omitempty" doc:"W3C trace id of the run, the same for every job run of its steps. Absent when the run started with no trace."`
+	CreatedAt    time.Time `json:"created_at"`
+	CacheVersion int64     `json:"-"`
 }
 
 // Held reports whether the run is a retry that has not started because it waits for the undo of an older

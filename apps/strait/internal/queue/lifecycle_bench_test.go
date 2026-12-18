@@ -5,6 +5,8 @@ package queue_test
 import (
 	"context"
 	"fmt"
+	"maps"
+	"os"
 	"testing"
 	"time"
 
@@ -57,11 +59,17 @@ func newLifecycleBench(b *testing.B, ctx context.Context, name string, window in
 	return l
 }
 
-// claimed enqueues size runs and claims them all.
+// claimed enqueues size runs and claims them all. STRAIT_BENCH_TRACED=1 gives each a trace.
 func (l lifecycleBench) claimed(b *testing.B, ctx context.Context, size int) []domain.JobRun {
 	b.Helper()
+	var metadata map[string]string
+	if os.Getenv("STRAIT_BENCH_TRACED") == "1" {
+		metadata = map[string]string{domain.RunMetadataTraceParent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+	}
 	for range size {
-		require.NoError(b, l.producer.Enqueue(ctx, &domain.JobRun{ID: newID(), JobID: l.job.ID, ProjectID: l.job.ProjectID, Priority: 1}))
+		require.NoError(b, l.producer.Enqueue(ctx, &domain.JobRun{
+			ID: newID(), JobID: l.job.ID, ProjectID: l.job.ProjectID, Priority: 1, Metadata: maps.Clone(metadata),
+		}))
 	}
 	require.NoError(b, l.producer.ForceTick(ctx, "http"))
 	runs := make([]domain.JobRun, 0, size)

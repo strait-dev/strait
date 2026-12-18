@@ -2,19 +2,18 @@ package api
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"maps"
 
 	"github.com/getsentry/sentry-go"
-	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/baggage"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func sentryRunMetadata(ctx context.Context, route string, metadata map[string]string) map[string]string {
-	_, hasTraceparent := metadata[domain.RunMetadataTraceParent]
-	values := contextTriggerRunMetadata(ctx, route, hasTraceparent)
+	values := contextTriggerRunMetadata(ctx, route)
 	out := make(map[string]string, len(metadata)+values.count(""))
 	maps.Copy(out, metadata)
 	values.apply(out, "")
@@ -34,36 +33,57 @@ type triggerRunMetadata struct {
 	tracestate    string
 }
 
-func contextTriggerRunMetadata(ctx context.Context, route string, hasTraceparent bool) triggerRunMetadata {
-	sentryTrace, sentryBaggage, traceparent := contextSentryTrace(ctx, hasTraceparent)
+// contextTriggerRunMetadata reads the trace from the span of the request. The trace headers of the caller are
+// in that span already, checked at the edge (telemetry.EdgePropagator), so no header text is stored with a run.
+func contextTriggerRunMetadata(ctx context.Context, route string) triggerRunMetadata {
+	sentryTrace, sentryBaggage := contextSentryTrace(ctx)
 	return triggerRunMetadata{
 		actorType:     actorTypeFromContext(ctx),
 		requestID:     requestIDFromContext(ctx),
 		route:         route,
 		sentryTrace:   sentryTrace,
 		sentryBaggage: sentryBaggage,
-		traceparent:   traceparent,
+		traceparent:   store.Traceparent(ctx),
+		tracestate:    store.Tracestate(ctx),
 	}
 }
 
 func newTriggerRunMetadata(ctx context.Context, input *TriggerJobInput, route string) triggerRunMetadata {
-	metadata := contextTriggerRunMetadata(ctx, route, false)
+	metadata := contextTriggerRunMetadata(ctx, route)
 	if input == nil {
 		return metadata
 	}
-	if input.Traceparent != "" {
-		metadata.traceparent = truncateTraceHeader(input.Traceparent, maxTraceparentLen)
-		if input.Tracestate != "" {
-			metadata.tracestate = truncateTraceHeader(input.Tracestate, maxTraceHeaderLen)
-		}
-	}
-	if input.SentryTrace != "" {
-		metadata.sentryTrace = truncateTraceHeader(input.SentryTrace, maxTraceHeaderLen)
-		if input.Baggage != "" {
-			metadata.sentryBaggage = truncateTraceHeader(input.Baggage, maxTraceHeaderLen)
+	if validSentryTrace(input.SentryTrace) {
+		metadata.sentryTrace = input.SentryTrace
+		if validBaggage(input.Baggage) {
+			metadata.sentryBaggage = input.Baggage
 		}
 	}
 	return metadata
+}
+
+// validSentryTrace reports whether a Sentry-Trace header has the form Sentry writes: a trace id of 32 and a
+// span id of 16 lower case hex digits, and an optional sampled flag.
+func validSentryTrace(header string) bool {
+	flag := ""
+	if len(header) == sentryTraceLen+len("-1") {
+		header, flag = header[:sentryTraceLen], header[sentryTraceLen:]
+	}
+	if len(header) != sentryTraceLen || flag != "" && flag != "-0" && flag != "-1" {
+		return false
+	}
+	return domain.TraceID("00-"+header+"-00") != ""
+}
+
+// sentryTraceLen is the length of a Sentry-Trace header with no sampled flag.
+const sentryTraceLen = 32 + len("-") + 16
+
+func validBaggage(header string) bool {
+	if header == "" || len(header) > maxTraceHeaderLen {
+		return false
+	}
+	_, err := baggage.Parse(header)
+	return err == nil
 }
 
 func (m triggerRunMetadata) count(dependencyKey string) int {
@@ -134,43 +154,20 @@ func (m triggerRunMetadata) newMap(dependencyKey string) map[string]string {
 	return metadata
 }
 
-// contextSentryTrace reads the trace fields of the request's sentry and
-// OpenTelemetry scopes. A traceparent already in the metadata wins over the
-// span's, so hasTraceparent skips it.
-func contextSentryTrace(ctx context.Context, hasTraceparent bool) (sentryTrace, sentryBaggage, traceparent string) {
-	if hub := sentry.GetHubFromContext(ctx); hub != nil {
-		sentryTrace = hub.GetTraceparent()
-		sentryBaggage = hub.GetBaggage()
+// contextSentryTrace reads the trace of the request's sentry scope.
+func contextSentryTrace(ctx context.Context) (sentryTrace, sentryBaggage string) {
+	hub := sentry.GetHubFromContext(ctx)
+	if hub == nil {
+		return "", ""
 	}
-	if hasTraceparent {
-		return sentryTrace, sentryBaggage, ""
-	}
-	sc := trace.SpanContextFromContext(ctx)
-	if !validRunTraceSpanContext(sc) {
-		return sentryTrace, sentryBaggage, ""
-	}
-	flags := "00"
-	if sc.TraceFlags().IsSampled() {
-		flags = "01"
-	}
-	return sentryTrace, sentryBaggage, apiTraceparent(sc, flags)
+	return hub.GetTraceparent(), hub.GetBaggage()
 }
 
-// Caps for trace headers persisted in run metadata. validateTriggerTraceHeaders
-// rejects oversized headers up-front; truncateTraceHeader is defense-in-depth
-// for any non-trigger code path that still feeds these values to the metadata
-// helper.
+// Caps of the trace headers of a trigger. A longer one is refused; one that fits and is not valid is ignored.
 const (
 	maxTraceparentLen = 256
 	maxTraceHeaderLen = 8192
 )
-
-func truncateTraceHeader(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	return s[:limit]
-}
 
 func validateTriggerTraceHeaders(input *TriggerJobInput) error {
 	if len(input.Traceparent) > maxTraceparentLen {
@@ -186,88 +183,4 @@ func validateTriggerTraceHeaders(input *TriggerJobInput) error {
 		return fmt.Errorf("baggage header exceeds maximum length of %d bytes", maxTraceHeaderLen)
 	}
 	return nil
-}
-
-//nolint:cyclop,gocyclo // each trace field is applied in header precedence order
-func applyRunTraceHeaderMetadata(metadata map[string]string, traceparent, tracestate, sentryTrace, baggage string) map[string]string {
-	if traceparent == "" && tracestate == "" && sentryTrace == "" && baggage == "" {
-		return metadata
-	}
-	entries := 0
-	if traceparent != "" {
-		entries++
-		if tracestate != "" {
-			entries++
-		}
-	}
-	if sentryTrace != "" {
-		entries++
-		if baggage != "" {
-			entries++
-		}
-	}
-	metadata = copyStringMapWithCapacity(metadata, entries)
-	if traceparent != "" {
-		metadata[domain.RunMetadataTraceParent] = truncateTraceHeader(traceparent, maxTraceparentLen)
-		if tracestate != "" {
-			metadata[domain.RunMetadataTraceState] = truncateTraceHeader(tracestate, maxTraceHeaderLen)
-		}
-	}
-	if sentryTrace != "" {
-		metadata[domain.RunMetadataSentryTrace] = truncateTraceHeader(sentryTrace, maxTraceHeaderLen)
-		if baggage != "" {
-			metadata[domain.RunMetadataSentryBaggage] = truncateTraceHeader(baggage, maxTraceHeaderLen)
-		}
-	}
-	return metadata
-}
-
-func copyStringMapWithCapacity(in map[string]string, extra int) map[string]string {
-	out := make(map[string]string, len(in)+extra)
-	maps.Copy(out, in)
-	return out
-}
-
-func applyTraceContextMetadata(ctx context.Context, metadata map[string]string) {
-	if metadata == nil {
-		return
-	}
-	_, hasTraceparent := metadata[domain.RunMetadataTraceParent]
-	sentryTrace, sentryBaggage, traceparent := contextSentryTrace(ctx, hasTraceparent)
-	if sentryTrace != "" {
-		metadata[domain.RunMetadataSentryTrace] = sentryTrace
-	}
-	if sentryBaggage != "" {
-		metadata[domain.RunMetadataSentryBaggage] = sentryBaggage
-	}
-	if traceparent != "" {
-		metadata[domain.RunMetadataTraceParent] = traceparent
-	}
-}
-
-func apiTraceparent(sc trace.SpanContext, flags string) string {
-	traceID := sc.TraceID()
-	spanID := sc.SpanID()
-
-	var out [55]byte
-	out[0] = '0'
-	out[1] = '0'
-	out[2] = '-'
-	hex.Encode(out[3:35], traceID[:])
-	out[35] = '-'
-	hex.Encode(out[36:52], spanID[:])
-	out[52] = '-'
-	out[53] = flags[0]
-	out[54] = flags[1]
-	return string(out[:])
-}
-
-func validRunTraceSpanContext(sc trace.SpanContext) bool {
-	if !sc.IsValid() {
-		return false
-	}
-	if !sc.TraceID().IsValid() {
-		return false
-	}
-	return sc.SpanID().IsValid()
 }

@@ -25,7 +25,7 @@ const (
 
 // Init sets up OpenTelemetry tracing with an OTLP HTTP exporter.
 // Returns a shutdown function that should be deferred.
-// If endpoint is empty, tracing is disabled (noop).
+// If endpoint is empty, no span is recorded and the trace context of a caller is still passed on.
 func Init(ctx context.Context, serviceName, endpoint, environment string) (func(context.Context) error, error) {
 	return InitWithOptions(ctx, serviceName, endpoint, environment, TraceOptions{SampleRate: 1})
 }
@@ -41,6 +41,10 @@ type TraceOptions struct {
 
 // InitWithOptions is Init with a sampling rate and a queue bound.
 func InitWithOptions(ctx context.Context, serviceName, endpoint, environment string, opts TraceOptions) (func(context.Context) error, error) {
+	// Set without an exporter too: the trace of a caller goes through this server to the code it calls,
+	// whether or not this server reports spans of its own.
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+
 	if endpoint == "" {
 		slog.Info("otel tracing disabled (no endpoint configured)")
 		return func(context.Context) error { return nil }, nil
@@ -89,10 +93,6 @@ func InitWithOptions(ctx context.Context, serviceName, endpoint, environment str
 	)
 
 	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	))
 
 	slog.Info("otel tracing enabled", "endpoint", redactOTLPEndpoint(u))
 

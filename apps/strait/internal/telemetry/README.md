@@ -18,6 +18,7 @@ that records a span, a metric or a log uses it, and the dashboards and alert rul
 - `InitSentry(SentryConfig)`, `NewSentryHandler`, `AddSentryBreadcrumb`, `SentryTag` constants,
   `SetSentryTag`, `RequiredSentryTags`, `DisableSentry`, `MarkExpectedNotFound`,
   `MarkRetryableResolved`, `ScrubSecrets`, `SanitizeValue`.
+- `EdgePropagator()`: reads the trace headers of a request from outside. Only the router uses it.
 - `SetSpanTenant(ctx, projectID, environmentID)`: the only way tenant ids reach telemetry.
 - `RunRecovered(task, fn)`: runs one pass of background work, logs a panic in it with the stack and
   says whether there was one. Every background loop and pool task of the server goes through it.
@@ -57,16 +58,20 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
    trace is in or out as a whole, and `BoundedSpanProcessor` still exports error spans of unsampled
    traces. Queue claims and enqueues, worker failures and timeouts, outbox delivery, webhook claims,
    log drain delivery, and dispatch calls record their error and error status on the span.
-4. Sentry events pass `BeforeSend`: drop errors marked expected, fingerprint, drop what is over the limit
+4. `EdgePropagator` accepts one valid `traceparent` and starts a new trace for anything else, with no error. It
+   keeps a valid `tracestate` of at most 512 bytes and reads no baggage. The sampled flag of a caller is ignored:
+   the trace id is continued and the sampler decides by it. `Init` sets the W3C propagator also without an
+   endpoint, so the trace of a caller reaches the customer's code on a server that exports nothing.
+5. Sentry events pass `BeforeSend`: drop errors marked expected, fingerprint, drop what is over the limit
    of its group, fill the required tags that the capture site did not set (subsystem, mode, region,
    version, and the status class when the error has one), and scrub secrets. An error log also takes
    the project and environment of its span.
-5. The limit (`sentry_limit.go`) belongs to the client of `SentryClientOptions`: 60 events in any minute
+6. The limit (`sentry_limit.go`) belongs to the client of `SentryClientOptions`: 60 events in any minute
    for one group, which is the fingerprint, or else the error type and the line that reported it. It
    decides from memory under a short lock, so it never makes a request wait, and
    `strait_sentry_events_dropped_total` counts the drops. At most 256 groups are kept; the groups past
    them share one limit. Transactions and check-ins are not limited.
-6. `PoolSampler` reads each database pool when it is scraped. It is the only source of
+7. `PoolSampler` reads each database pool when it is scraped. It is the only source of
    `strait_db_pool_*`; `store.PoolTuner` only logs advice.
 
 ## Invariants and gotchas

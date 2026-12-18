@@ -35,4 +35,6 @@ type WorkflowRun struct {
 	// DeadlineAt is when the run times out, from the run timeout of its version.
 	DeadlineAt *time.Time
 	CreatedAt  time.Time
+	// TraceID is the trace the run was created in, or empty.
+	TraceID string
 }

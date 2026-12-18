@@ -29,7 +29,7 @@ func TestWorkflowAssignmentCarriesKeyDeadlineAndTrace_WRK096(t *testing.T) {
 		t.Helper()
 		run := &domain.JobRun{
 			ID: runID, ProjectID: "proj-a", QueueName: "default", Attempt: attempt, ClaimGeneration: 9, DeadlineAt: runDeadline,
-			Metadata: map[string]string{domain.RunMetadataTraceParent: "00-trace-01", "customer": "private"},
+			Metadata: map[string]string{domain.RunMetadataTraceParent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "customer": "private"},
 		}
 		wf, err := newWorkflowTask(&workertask.WorkflowCall{
 			Run: run, EnvironmentID: "env", Workflow: "checkout", CodeVersion: "v2", IdempotencyKey: "ik_run",
@@ -52,7 +52,7 @@ func TestWorkflowAssignmentCarriesKeyDeadlineAndTrace_WRK096(t *testing.T) {
 		t.Parallel()
 		a := assign(t, 1, nil)
 		assert.Equal(t, "ik_run", a.GetIdempotencyKey())
-		assert.Equal(t, map[string]string{"traceparent": "00-trace-01"}, a.GetMetadata())
+		assert.Equal(t, map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}, a.GetMetadata())
 		require.NotNil(t, a.GetDeadline())
 		assert.WithinDuration(t, time.Now().Add(time.Minute), a.GetDeadline().AsTime(), 5*time.Second)
 	})

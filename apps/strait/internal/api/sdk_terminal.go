@@ -266,7 +266,10 @@ func (s *Server) handleSDKSpawn(ctx context.Context, input *SDKSpawnInput) (*SDK
 		}
 	}
 	run := runs.NewRun(job, runs.Spec{
-		Run: domain.JobRun{Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID},
+		Run: domain.JobRun{
+			Payload: req.Payload, TriggeredBy: domain.TriggerSpawn, ParentRunID: parentRunID,
+			Metadata: childRunTrace(ctx, parentRun),
+		},
 	})
 	var wait *domain.EventTrigger
 	if req.AwaitCompletion {
@@ -374,6 +377,7 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 			TriggeredBy:    domain.TriggerManual,
 			ContinuationOf: parentRunID,
 			Priority:       parentRun.Priority,
+			Metadata:       childRunTrace(ctx, parentRun),
 		},
 	})
 	err = s.createChildRun(ctx, childRun{
@@ -388,6 +392,17 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 		return nil, err
 	}
 	return &SDKContinueOutput{Body: continuationRun}, nil
+}
+
+// childRunTrace is the metadata that puts a child run in the trace of its parent. A customer who sends the
+// trace header of the call back gets the span of this request, which is in that trace; for any other request
+// it is the span that created the parent.
+func childRunTrace(ctx context.Context, parent *domain.JobRun) map[string]string {
+	parentTrace := domain.RunTraceID(parent.Metadata)
+	if parentTrace != "" && domain.TraceID(store.Traceparent(ctx)) != parentTrace {
+		return store.CopyRunTrace(parent.Metadata, nil) //nolint:contextcheck // The trace of the parent, not that of the request.
+	}
+	return store.WithRunTrace(ctx, nil)
 }
 
 func canContinueSDKParentRun(status domain.RunStateName) bool {

@@ -22,9 +22,7 @@ type batchFlushRunRequest struct {
 
 func (s *Server) newBatchFlushRun(ctx context.Context, request batchFlushRunRequest) *domain.JobRun {
 	batchPayload, _ := batchFlushPayload(request.items)
-	input := request.input
-	metadata := applyRunTraceHeaderMetadata(sentryRunMetadata(ctx, triggerJobRoute, nil),
-		input.Traceparent, input.Tracestate, input.SentryTrace, input.Baggage)
+	metadata := newTriggerRunMetadata(ctx, request.input, triggerJobRoute).newMap("")
 
 	return runs.NewRun(request.job, runs.Spec{
 		Run: domain.JobRun{

@@ -20,6 +20,7 @@ import (
 	"strait/internal/config"
 	"strait/internal/debug"
 	"strait/internal/domain"
+	"strait/internal/telemetry"
 )
 
 // cachedOpenAPIOnce ensures Huma operation registration and OpenAPI spec
@@ -86,7 +87,7 @@ func (s *Server) routes() chi.Router {
 
 	r.Use(sanitizeRequestID)
 	r.Use(chimw.RequestID)
-	r.Use(otelchi.Middleware("strait", otelchi.WithChiRoutes(mux)))
+	r.Use(otelchi.Middleware("strait", otelchi.WithChiRoutes(mux), otelchi.WithPropagators(telemetry.EdgePropagator())))
 	r.Use(s.attachAuditContext)
 	r.Use(s.requestLogger)
 	r.Use(s.requestMetrics)

@@ -10,6 +10,7 @@ import (
 
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
@@ -36,6 +37,7 @@ func TestNewBatchFlushRun_BuildsQueuedRun(t *testing.T) {
 		Baggage:     "sentry-release=test-release,sentry-public_key=public",
 	}
 
+	ctx = store.ContextWithTrace(ctx, input.Traceparent, input.Tracestate)
 	run := (&Server{config: &config.Config{}}).newBatchFlushRun(ctx, batchFlushRunRequest{
 		input: input,
 		job:   job,

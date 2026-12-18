@@ -201,16 +201,19 @@ func TestTRIG103_BulkItemsPassTheDependencyGate(t *testing.T) {
 
 func TestTRIG104_BulkRunsCarryTheRequestsTraceMetadata(t *testing.T) {
 	t.Parallel()
-	const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	const (
+		traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+		sentryTrace = "0123456789abcdef0123456789abcdef-0123456789abcdef-1"
+	)
 	p := newBulkParityServer(t, true)
 
-	w := p.bulk(`{},{}`, map[string]string{"Traceparent": traceparent, "Sentry-Trace": "abc-def-1", "Baggage": "sentry-release=1"})
+	w := p.bulk(`{},{}`, map[string]string{"Traceparent": traceparent, "Sentry-Trace": sentryTrace, "Baggage": "sentry-release=1"})
 
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	require.Len(t, p.enqueued, 2)
 	for _, run := range p.enqueued {
 		assert.Equal(t, traceparent, run.Metadata[domain.RunMetadataTraceParent])
-		assert.Equal(t, "abc-def-1", run.Metadata[domain.RunMetadataSentryTrace])
+		assert.Equal(t, sentryTrace, run.Metadata[domain.RunMetadataSentryTrace])
 		assert.Equal(t, "sentry-release=1", run.Metadata[domain.RunMetadataSentryBaggage])
 		assert.Equal(t, "POST /v1/jobs/{jobID}/trigger/bulk", run.Metadata[domain.RunMetadataSentryRoute])
 	}

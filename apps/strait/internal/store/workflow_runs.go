@@ -349,10 +349,10 @@ var insertWorkflowRunSQL = `
 WITH moved AS (
 	INSERT INTO runs (id, project_id, environment_id, kind, definition_id, version_id, state, attempt, max_attempts,
 		queue_name, priority, concurrency_key, dispatch_mode, payload, triggered_by, created_by, idempotency_key,
-		queued_at, expires_at, deadline_at, replay_of_run_id, tags)
+		queued_at, expires_at, deadline_at, replay_of_run_id, tags, metadata)
 	VALUES ($1::uuid, $2::uuid, $3::uuid, 'workflow', $4::uuid, $5::uuid, 'queued', 1, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14,
 		now(), now() + NULLIF($15::bigint, 0) * interval '1 microsecond', now() + NULLIF($16::bigint, 0) * interval '1 microsecond',
-		$17::uuid, COALESCE($18::jsonb, '{}'::jsonb))
+		$17::uuid, COALESCE($18::jsonb, '{}'::jsonb), $19::jsonb)
 	RETURNING ` + runInsertMoved + `, expires_at
 ),` + runCreatedOutboxEffect + `,
 ` + runTimerEffect() + `
@@ -362,19 +362,23 @@ func insertWorkflowRun(ctx context.Context, db DBTX, run *domain.WorkflowRun, st
 	return insertWorkflowRunLinked(ctx, db, run, startWithin, runTimeout, "", nil)
 }
 
-// insertWorkflowRunLinked is insertWorkflowRun for a run that replays replayOf, with the tags of that run.
+// insertWorkflowRunLinked is insertWorkflowRun for a run that replays replayOf, with the tags of that run. The run
+// is stored with the trace of ctx, the request that creates it.
 func insertWorkflowRunLinked(ctx context.Context, db DBTX, run *domain.WorkflowRun, startWithin, runTimeout time.Duration,
 	replayOf string, tags json.RawMessage,
 ) error {
+	metadata := WithRunTrace(ctx, nil)
 	err := db.QueryRow(ctx, insertWorkflowRunSQL,
 		run.ID, run.ProjectID, nilIfEmptyString(run.EnvironmentID), run.WorkflowID, run.VersionID, run.MaxAttempts, run.QueueName,
 		run.Priority, nilIfEmptyString(run.ConcurrencyKey), string(run.DispatchMode), dbscan.NilIfEmptyRawMessage(run.Payload),
 		run.TriggeredBy, nilIfEmptyString(run.CreatedBy), nilIfEmptyString(run.IdempotencyKey),
 		startWithin.Microseconds(), runTimeout.Microseconds(), nilIfEmptyString(replayOf), dbscan.NilIfEmptyRawMessage(tags),
+		runTraceDocument(metadata),
 	).Scan(&run.CreatedAt, &run.ExpiresAt, &run.DeadlineAt)
 	if err != nil {
 		return fmt.Errorf("create workflow run: %w", err)
 	}
+	run.TraceID = domain.RunTraceID(metadata)
 	return nil
 }
 
@@ -397,11 +401,12 @@ func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, 
 	args := sqlArgs{runID, projectID}
 	var run domain.WorkflowRun
 	var payload, payloadRef []byte
+	var traceparent string
 	err := q.db.QueryRow(ctx, `
 		SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), r.definition_id::text, r.version_id::text,
 			v.code_version, r.state, r.attempt, r.max_attempts, r.dispatch_mode, r.queue_name, r.priority,
 			COALESCE(r.concurrency_key, ''), COALESCE(r.idempotency_key, ''), r.payload, r.triggered_by, COALESCE(r.created_by, ''),
-			r.expires_at, r.deadline_at, r.created_at, r.payload_ref
+			r.expires_at, r.deadline_at, r.created_at, r.payload_ref, COALESCE(r.metadata->>'`+domain.RunMetadataTraceParent+`', '')
 		FROM runs r
 		JOIN workflow_versions v ON v.id = r.version_id AND v.project_id = r.project_id
 		WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow' AND `+liveProject("$2")+
@@ -409,13 +414,14 @@ func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, 
 	).Scan(&run.ID, &run.ProjectID, &run.EnvironmentID, &run.WorkflowID, &run.VersionID, &run.CodeVersion, &run.State,
 		&run.Attempt, &run.MaxAttempts, &run.DispatchMode, &run.QueueName, &run.Priority, &run.ConcurrencyKey,
 		&run.IdempotencyKey, &payload, &run.TriggeredBy, &run.CreatedBy, &run.ExpiresAt, &run.DeadlineAt, &run.CreatedAt,
-		&payloadRef)
+		&payloadRef, &traceparent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrRunNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get workflow run: %w", err)
 	}
+	run.TraceID = domain.TraceID(traceparent)
 	if payload != nil {
 		run.Payload = payload
 	}

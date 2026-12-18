@@ -94,7 +94,7 @@ func TestAssignmentCarriesKeyDeadlineAndTrace(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	run := &domain.JobRun{ID: "r", ProjectID: "p", Attempt: 1, Metadata: map[string]string{
-		domain.RunMetadataTraceParent: "00-trace-01", "customer": "private",
+		domain.RunMetadataTraceParent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "customer": "private",
 	}}
 	signer := assignmentSigner{jwtSigningKey: "key"}
 	assign := func(ctx context.Context) *workerv1.TaskAssignment {
@@ -111,7 +111,7 @@ func TestAssignmentCarriesKeyDeadlineAndTrace(t *testing.T) {
 		a := assign(WithCall(context.Background(), "ik", ends))
 		assert.Equal(t, "ik", a.GetIdempotencyKey())
 		assert.True(t, ends.Equal(a.GetDeadline().AsTime()))
-		assert.Equal(t, map[string]string{"traceparent": "00-trace-01"}, a.GetMetadata())
+		assert.Equal(t, map[string]string{"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}, a.GetMetadata())
 	})
 
 	t.Run("WRK-096 a call without a deadline says so", func(t *testing.T) {

@@ -5118,6 +5118,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "trace_id": {
+            "description": "W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace.",
+            "type": "string"
+          },
           "triggered_by": {
             "type": "string"
           }
@@ -6371,6 +6375,10 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "trace_id": {
+            "description": "W3C trace id of the run, the same for every job run of its steps. Absent when the run started with no trace.",
+            "type": "string"
           },
           "triggered_by": {
             "type": "string"
@@ -8117,6 +8125,10 @@
                 "timeout_secs_override": {
                   "format": "int64",
                   "type": "integer"
+                },
+                "trace_id": {
+                  "description": "W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace.",
+                  "type": "string"
                 },
                 "triggered_by": {
                   "type": "string"
@@ -11524,6 +11536,10 @@
             "type": "string"
           },
           "state": {
+            "type": "string"
+          },
+          "trace_id": {
+            "description": "W3C trace id of the run. Every call Strait makes for the run carries it in traceparent. Absent when the run started with no trace.",
             "type": "string"
           },
           "version_id": {

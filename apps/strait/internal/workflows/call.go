@@ -19,7 +19,6 @@ import (
 	"github.com/leonardomso/tick"
 	"github.com/leonardomso/tick/guard"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 
 	"strait/internal/crashpoint"
 	straitcrypto "strait/internal/crypto"
@@ -261,6 +260,8 @@ func (e *Engine) RunCall(ctx context.Context, runID string, claim int64) (store.
 	if err != nil {
 		return store.WorkflowCallMove{}, fmt.Errorf("run workflow call: %w", err)
 	}
+	ctx, span := otel.Tracer("strait").Start(ctx, "workflow.call")
+	defer span.End()
 	var end CallEnd
 	if run.Mode == domain.ExecutionModeWorker {
 		end = e.workerCall(ctx, scope, open)
@@ -566,7 +567,7 @@ func NewCallRequest(ctx context.Context, secrets store.WorkflowSigningSecrets, b
 	if run.DeadlineAt != nil {
 		req.Header.Set(HeaderDeadline, run.DeadlineAt.UTC().Format(deadlineFormat))
 	}
-	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
+	store.SetTraceHeaders(ctx, req.Header)
 	return req, nil
 }
 

@@ -38,6 +38,7 @@ import (
 	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/store"
 	"strait/internal/telemetry"
 )
 
@@ -127,8 +128,8 @@ type DeliveryWorker struct {
 }
 
 // NewEventNotifier creates a new event notifier.
-func NewEventNotifier(store DeliveryStore, logger *slog.Logger, opts ...DeliveryWorkerOption) *DeliveryWorker {
-	return NewDeliveryWorker(store, logger, opts...)
+func NewEventNotifier(db DeliveryStore, logger *slog.Logger, opts ...DeliveryWorkerOption) *DeliveryWorker {
+	return NewDeliveryWorker(db, logger, opts...)
 }
 
 type EventNotifier = DeliveryWorker
@@ -239,12 +240,12 @@ func WithSecretDecryptor(dec SecretDecryptor) DeliveryWorkerOption {
 	}
 }
 
-func NewDeliveryWorker(store DeliveryStore, logger *slog.Logger, opts ...DeliveryWorkerOption) *DeliveryWorker {
+func NewDeliveryWorker(db DeliveryStore, logger *slog.Logger, opts ...DeliveryWorkerOption) *DeliveryWorker {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	w := &DeliveryWorker{
-		store:           store,
+		store:           db,
 		logger:          logger,
 		concurrency:     defaultDeliveryConcurrency,
 		maxPayloadBytes: defaultWebhookMaxPayloadBytes,
@@ -478,10 +479,11 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 	start := time.Now()
 	now := time.Now()
 
+	// One request for the events of many runs is in none of their traces: it links to each.
 	ctx, span := otel.Tracer("strait").Start(ctx, "webhook.AttemptBatchDelivery", trace.WithAttributes(
 		attribute.String("webhook.host", extractDomain(webhookURL)),
 		attribute.Int("batch.size", len(deliveries)),
-	))
+	), trace.WithLinks(deliveryLinks(deliveries)...)) //nolint:contextcheck // Each link is to the trace of a delivery.
 	defer span.End()
 
 	// Emit ClickHouse events for every delivery after the function returns,
@@ -574,6 +576,7 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Strait-Batch", "true")
 	req.Header.Set("X-Strait-Batch-Size", strconv.Itoa(len(deliveries)))
+	store.SetTraceHeaders(ctx, req.Header)
 
 	resp, err := n.client.Do(req)
 	if err != nil {
@@ -607,6 +610,18 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 
 	n.markBatchDelivered(ctx, webhookURL, deliveries, now, statusCode)
 	n.logger.Info("webhook batch delivered", "url_host", extractDomain(webhookURL), "batch_size", len(deliveries))
+}
+
+// deliveryLinks links a span to the trace of each delivery that has one.
+func deliveryLinks(deliveries []domain.WebhookDelivery) []trace.Link {
+	links := make([]trace.Link, 0, len(deliveries))
+	for i := range deliveries {
+		link := trace.LinkFromContext(store.ContextWithTrace(context.Background(), deliveries[i].Traceparent, ""))
+		if link.SpanContext.IsValid() {
+			links = append(links, link)
+		}
+	}
+	return links
 }
 
 // checkBatchCircuitBreaker checks the circuit breaker for webhookURL and records failures
@@ -1015,6 +1030,8 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	now := time.Now()
 	retryPolicy := retryPolicyForDelivery(d)
 
+	// The attempt is in the trace of the event it announces, which is that of the run.
+	ctx = store.ContextWithTrace(ctx, d.Traceparent, "")
 	ctx, span := otel.Tracer("strait").Start(ctx, "webhook.AttemptDelivery", trace.WithAttributes(
 		attribute.String("delivery.id", d.ID),
 		attribute.String("webhook.host", extractDomain(d.WebhookURL)),
@@ -1098,6 +1115,7 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	signatureTimestamp := strconv.FormatInt(now.UTC().Unix(), 10)
 	req.Header.Set("X-Strait-Timestamp", signatureTimestamp)
 	applyDeliveryMetadataHeaders(req, d)
+	store.SetTraceHeaders(ctx, req.Header)
 
 	secrets, err := n.deliverySigningSecrets(ctx, d)
 	if err != nil {
@@ -1464,8 +1482,8 @@ func aborted(ctx context.Context) bool {
 
 func (n *DeliveryWorker) updateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) (bool, error) {
 	if d.ClaimToken != "" {
-		if store, ok := n.store.(batchOutcomeStore); ok {
-			return n.outcomes.write(ctx, store, d)
+		if batch, ok := n.store.(batchOutcomeStore); ok {
+			return n.outcomes.write(ctx, batch, d)
 		}
 	}
 	if err := n.store.UpdateWebhookDelivery(ctx, d); err != nil {

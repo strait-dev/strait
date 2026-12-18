@@ -67,6 +67,7 @@ func (q *Queries) insertPipelineRun(ctx context.Context, run *domain.PipelineRun
 		}
 	}
 
+	run.TraceID = domain.TraceID(run.TraceContext[traceparentKey])
 	var traceContextJSON []byte
 	if len(run.TraceContext) > 0 {
 		var marshalErr error
@@ -685,6 +686,7 @@ func pipelineRunScan(includeCacheVersion bool) (dest []any, finish func() (*doma
 			if err := json.Unmarshal(traceContextJSON, &run.TraceContext); err != nil {
 				return nil, err
 			}
+			run.TraceID = domain.TraceID(run.TraceContext[traceparentKey])
 		}
 		if len(overridesJSON) > 0 {
 			if err := json.Unmarshal(overridesJSON, &run.StepOverrides); err != nil {

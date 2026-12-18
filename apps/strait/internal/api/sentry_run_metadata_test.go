@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/getsentry/sentry-go"
@@ -9,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/domain"
+	"strait/internal/store"
 )
 
 func TestSentryRunMetadataCarriesTraceContext(t *testing.T) {
@@ -32,7 +34,6 @@ func TestSentryRunMetadataCarriesTraceContext(t *testing.T) {
 
 	wantTraceparent := "00-" + traceID.String() + "-" + spanID.String() + "-01"
 	require.Equal(t, wantTraceparent, got[domain.RunMetadataTraceParent])
-	require.True(t, validRunTraceSpanContext(trace.SpanContextFromContext(ctx)))
 }
 
 func TestSentryRunMetadataCopiesInputAndAddsRequestScope(t *testing.T) {
@@ -89,13 +90,15 @@ func TestTriggerRunMetadataMatchesSentryRunMetadataWithoutHeaders(t *testing.T) 
 	}
 }
 
-func TestNewTriggerRunMetadataTraceHeadersOverrideContext(t *testing.T) {
+// A run stores the trace of the request's span, where the edge put the caller's headers, and never header
+// text. The Sentry headers are stored when they are valid.
+func TestOBS011_TriggerRunMetadataStoresTheSpanAndNotTheHeaders(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.WithValue(benchmarkTraceContext(t), ctxActorTypeKey, "api_key")
 	ctx = context.WithValue(ctx, ctxRequestIDKey, "req-1")
 	metadata := newTriggerRunMetadata(ctx, &TriggerJobInput{
-		Traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+		Traceparent: "00-11111111111111111111111111111111-2222222222222222-01",
 		Tracestate:  "vendor=value",
 		SentryTrace: "0123456789abcdef0123456789abcdef-0123456789abcdef-1",
 		Baggage:     "sentry-release=test-release",
@@ -107,23 +110,38 @@ func TestNewTriggerRunMetadataTraceHeadersOverrideContext(t *testing.T) {
 		domain.RunMetadataSentryRequestID: "req-1",
 		domain.RunMetadataSentryRoute:     "POST /v1/jobs/{jobID}/trigger",
 		domain.RunMetadataTraceParent:     "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
-		domain.RunMetadataTraceState:      "vendor=value",
 		domain.RunMetadataSentryTrace:     "0123456789abcdef0123456789abcdef-0123456789abcdef-1",
 		domain.RunMetadataSentryBaggage:   "sentry-release=test-release",
 	}, metadata)
+
+	withState := store.ContextWithTrace(context.Background(), "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "vendor=value")
+	require.Equal(t, "vendor=value", newTriggerRunMetadata(withState, nil, "r").newMap("")[domain.RunMetadataTraceState])
 }
 
-func TestNewTriggerRunMetadataIgnoresUnpairedTraceHeaders(t *testing.T) {
+func TestOBS011_InvalidTraceHeadersAreNotStored(t *testing.T) {
 	t.Parallel()
 
-	metadata := newTriggerRunMetadata(context.Background(), &TriggerJobInput{
-		Tracestate: "vendor=value",
-		Baggage:    "sentry-release=test-release",
-	}, "POST /v1/jobs/{jobID}/trigger").newMap("")
-
-	require.Equal(t, map[string]string{
-		domain.RunMetadataSentryRoute: "POST /v1/jobs/{jobID}/trigger",
-	}, metadata)
+	const sentryTrace = "0123456789abcdef0123456789abcdef-0123456789abcdef"
+	for name, tt := range map[string]struct {
+		input TriggerJobInput
+		want  map[string]string
+	}{
+		"no pair": {input: TriggerJobInput{Tracestate: "vendor=value", Baggage: "sentry-release=1"}},
+		"garbage": {input: TriggerJobInput{Traceparent: "x", Tracestate: "y", SentryTrace: "abc-def-1", Baggage: "sentry-release=1"}},
+		"garbage baggage": {
+			input: TriggerJobInput{SentryTrace: sentryTrace, Baggage: "not a list"},
+			want:  map[string]string{domain.RunMetadataSentryTrace: sentryTrace},
+		},
+		"wrong sampled flag": {input: TriggerJobInput{SentryTrace: sentryTrace + "-2"}},
+		"zero ids":           {input: TriggerJobInput{SentryTrace: "00000000000000000000000000000000-0000000000000000"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want := map[string]string{domain.RunMetadataSentryRoute: "route"}
+			maps.Copy(want, tt.want)
+			require.Equal(t, want, newTriggerRunMetadata(context.Background(), &tt.input, "route").newMap(""))
+		})
+	}
 }
 
 func TestSentryRunMetadataSkipsInvalidTraceContext(t *testing.T) {
@@ -131,35 +149,51 @@ func TestSentryRunMetadataSkipsInvalidTraceContext(t *testing.T) {
 
 	got := sentryRunMetadata(context.Background(), "POST /v1/jobs/{jobID}/trigger", nil)
 	require.NotContains(t, got, domain.RunMetadataTraceParent)
-	require.False(t, validRunTraceSpanContext(trace.SpanContextFromContext(context.Background())))
 }
 
-func TestApplyRunTraceHeaderMetadataOverridesContextTrace(t *testing.T) {
+// A child run joins the trace of its parent, whatever trace the request of the SDK was in.
+func TestOBS013_ChildRunJoinsTheTraceOfItsParent(t *testing.T) {
 	t.Parallel()
-
-	metadata := map[string]string{
-		domain.RunMetadataSentryTrace: "context-sentry-trace",
-		domain.RunMetadataTraceParent: "context-traceparent",
+	const parentTrace = "11111111111111111111111111111111"
+	parent := &domain.JobRun{Metadata: map[string]string{
+		domain.RunMetadataTraceParent: "00-" + parentTrace + "-2222222222222222-01",
+		domain.RunMetadataTraceState:  "vendor=value",
+		"note":                        "stays with the parent",
+	}}
+	inTrace := "00-" + parentTrace + "-3333333333333333-01"
+	for name, tt := range map[string]struct {
+		// header is the trace header of the request.
+		header string
+		parent *domain.JobRun
+		want   map[string]string
+	}{
+		"no trace in the request": {
+			parent: parent,
+			want: map[string]string{
+				domain.RunMetadataTraceParent: parent.Metadata[domain.RunMetadataTraceParent],
+				domain.RunMetadataTraceState:  "vendor=value",
+			},
+		},
+		"another trace": {
+			header: "00-44444444444444444444444444444444-5555555555555555-01", parent: parent,
+			want: map[string]string{
+				domain.RunMetadataTraceParent: parent.Metadata[domain.RunMetadataTraceParent],
+				domain.RunMetadataTraceState:  "vendor=value",
+			},
+		},
+		"the header of the call sent back": {
+			header: inTrace, parent: parent,
+			want: map[string]string{domain.RunMetadataTraceParent: inTrace},
+		},
+		"a parent with no trace": {
+			header: inTrace, parent: &domain.JobRun{},
+			want: map[string]string{domain.RunMetadataTraceParent: inTrace},
+		},
+		"no trace at all": {parent: &domain.JobRun{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, childRunTrace(store.ContextWithTrace(t.Context(), tt.header, ""), tt.parent))
+		})
 	}
-	got := applyRunTraceHeaderMetadata(
-		metadata,
-		"00-abcdef1234567890abcdef1234567890-fedcba0987654321-01",
-		"congo=t61rcWkgMzE",
-		"0123456789abcdef0123456789abcdef-0123456789abcdef-1",
-		"sentry-release=test-release,sentry-public_key=public",
-	)
-	require.Equal(t, "00-abcdef1234567890abcdef1234567890-fedcba0987654321-01", got[domain.RunMetadataTraceParent])
-	require.Equal(t, "congo=t61rcWkgMzE", got[domain.RunMetadataTraceState])
-	require.Equal(t, "0123456789abcdef0123456789abcdef-0123456789abcdef-1", got[domain.RunMetadataSentryTrace])
-	require.Equal(t, "sentry-release=test-release,sentry-public_key=public", got[domain.RunMetadataSentryBaggage])
-}
-
-func TestApplyRunTraceHeaderMetadataNoHeadersReturnsSameMap(t *testing.T) {
-	t.Parallel()
-
-	metadata := map[string]string{"route": "trigger"}
-	got := applyRunTraceHeaderMetadata(metadata, "", "", "", "")
-	got["added"] = "true"
-
-	require.Equal(t, "true", metadata["added"])
 }

@@ -150,6 +150,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		if err := json.Unmarshal(metadata, &run.Metadata); err != nil {
 			return nil, err
 		}
+		run.TraceID = domain.RunTraceID(run.Metadata)
 	}
 	if executionTrace != nil {
 		var trace domain.ExecutionTrace
