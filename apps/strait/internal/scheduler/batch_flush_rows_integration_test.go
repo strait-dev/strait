@@ -5,7 +5,7 @@ package scheduler_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"strconv"
 	"testing"
 	"time"
 
@@ -25,7 +25,7 @@ func bufferItems(t *testing.T, ctx context.Context, st *store.Queries, job *doma
 	ids := make([]string, n)
 	require.NoError(t, st.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
 		for i := range ids {
-			item := &domain.BatchBufferItem{JobID: job.ID, ProjectID: job.ProjectID, BatchKey: "customer", Payload: json.RawMessage(fmt.Sprint(i))}
+			item := &domain.BatchBufferItem{JobID: job.ID, ProjectID: job.ProjectID, BatchKey: "customer", Payload: json.RawMessage(strconv.Itoa(i))}
 			if err := store.New(tx).InsertBatchBufferItem(txCtx, item); err != nil {
 				return err
 			}

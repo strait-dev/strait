@@ -4,6 +4,7 @@ package scheduler_test
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
+	"strait/internal/testutil/tasks"
 )
 
 // fireOrderQueue records the project of each run in the order they are written.
@@ -107,4 +109,67 @@ func TestIntegration_DebouncePollerBacklog(t *testing.T) {
 		assert.Equal(t, 139, pendingDebounces(t, ctx, limited.ID), "the triggers behind the refused one stay due")
 		assert.Zero(t, pendingDebounces(t, ctx, other.ID), "the other job of the project is not held back")
 	})
+}
+
+// hookedFireQueue runs during inside the fire transaction, before the run is written.
+type hookedFireQueue struct {
+	queue.Queue
+
+	during func()
+}
+
+func (q hookedFireQueue) EnqueueInTx(ctx context.Context, tx store.DBTX, run *domain.JobRun) error {
+	q.during()
+	return q.Queue.EnqueueInTx(ctx, tx, run)
+}
+
+// A trigger that arrives while the pending one fires waits for the fire and then gets a row of its own, even
+// when both fire at the same time.
+func TestIntegration_DebounceTriggerDuringAFire(t *testing.T) {
+	for name, fireAt := range map[string]func(due time.Time) time.Time{
+		"TRIG-153 a newer trigger with the same time": func(due time.Time) time.Time { return due },
+		"TRIG-153 a newer trigger with a later time":  func(due time.Time) time.Time { return due.Add(time.Second) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			intTestClean(t, ctx)
+			st := intTestStore(t)
+			job := intCreateJob(t, ctx, st, testutil.ID("proj-debounce-during"))
+			due := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Minute)
+			pending := func(payload string, at time.Time) *domain.DebouncePending {
+				return &domain.DebouncePending{
+					JobID: job.ID, ProjectID: job.ProjectID, DebounceKey: "customer",
+					Payload: json.RawMessage(payload), TriggeredBy: "api", FireAt: at,
+				}
+			}
+			require.NoError(t, st.UpsertDebouncePending(ctx, pending(`{"n":1}`, due)))
+
+			group := tasks.New(t)
+			stored := make(chan error, 1)
+			q := hookedFireQueue{Queue: intTestQueue(t), during: sync.OnceFunc(func() {
+				group.Go(func() { stored <- st.UpsertDebouncePending(ctx, pending(`{"n":2}`, fireAt(due))) })
+				assert.Eventually(t, func() bool {
+					return intCount(t, ctx, `
+						SELECT count(*) FROM pg_stat_activity
+						WHERE datname = current_database() AND wait_event_type = 'Lock'
+						  AND wait_event IN ('transactionid', 'tuple') AND query LIKE '%debounce_pending%'`) > 0
+				}, 10*time.Second, 10*time.Millisecond, "the newer trigger waits for the fire")
+			})}
+			poller := scheduler.NewDebouncePoller(st, q, time.Second)
+			require.NoError(t, poller.Job().RunOnce(ctx))
+			group.Wait()
+			require.Len(t, stored, 1, "the fire never reached its run")
+			require.NoError(t, <-stored)
+
+			require.NoError(t, poller.Job().RunOnce(ctx))
+
+			assert.Zero(t, pendingDebounces(t, ctx, job.ID))
+			assert.Equal(t, 2, intCount(t, ctx, `SELECT count(*) FROM runs WHERE definition_id = $1`, job.ID))
+			for _, payload := range []string{`{"n":1}`, `{"n":2}`} {
+				assert.Equal(t, 1, intCount(t, ctx,
+					`SELECT count(*) FROM runs WHERE definition_id = $1 AND payload = $2::jsonb`, job.ID, payload), payload)
+			}
+		})
+	}
 }
