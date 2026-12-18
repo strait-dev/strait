@@ -40,7 +40,7 @@ curl -sS "$STRAIT_BASE_URL/v1/runs/dlq?project_id=$STRAIT_PROJECT_ID&limit=50" \
 
 ## Pause Deliveries
 
-An operator can stop the webhook deliveries of every project, for example during an incident. They stay `pending`, use none of their attempts, and are sent when the pause is lifted. A request that is already on its way still arrives. The calls need the internal secret and no `X-Project-Id` header, and the platform's Record keeps them.
+An operator can stop the webhook deliveries and the notifications of every project, for example during an incident. They stay `pending`, use none of their attempts, and are sent when the pause is lifted. A request that is already on its way still arrives. The calls need the internal secret and no `X-Project-Id` header, and the platform's Record keeps them.
 
 ```bash
 curl -sS -X PUT "$STRAIT_BASE_URL/v1/deliveries/pause" \

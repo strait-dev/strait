@@ -43,7 +43,8 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
 ## How it works
 
 1. On a wake, when a slot frees, every 5 s, and once at start, the worker claims as many due
-   deliveries as it has free slots, with a two-minute lease. A retry waits for the poll. The claim locks rows in key order and has a 30 s deadline, so a holder that never lets go
+   deliveries as it has free slots, with a two-minute lease. A retry waits for the poll. While an operator has paused deliveries
+   (`store.PauseDeliveries`) the claim takes nothing, and what waits uses no attempt. The claim locks rows in key order and has a 30 s deadline, so a holder that never lets go
    ends one pass, not the loop ([specs/rowclaim](../../specs/rowclaim/README.md)).
 2. Up to eight sends run at once on a node, and at most two of them go to one channel, so a receiver
    that hangs leaves six for the others. The claim is told what each channel is being sent
