@@ -63,6 +63,12 @@
     "seconds": 182
   },
   {
+    "name": "delivery-takeover",
+    "job": 6,
+    "run": "^TestDeliveryTakenOverByAnotherNode$",
+    "seconds": 30
+  },
+  {
     "name": "log-drain",
     "job": 5,
     "run": "^TestLogDrainKills$",

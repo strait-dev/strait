@@ -94,7 +94,7 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_job_stats_hourly_project", "idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
-		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_pipeline_dead_letters_project",
+		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_webhook_deliveries_waiting", "idx_pipeline_dead_letters_project",
 	},
 	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
 		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",

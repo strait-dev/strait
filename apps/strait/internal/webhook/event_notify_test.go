@@ -4309,3 +4309,85 @@ func TestBackoffForRetryPolicy_HugeAttemptsDoNotOverflow(t *testing.T) {
 	require.Positive(t,
 		linear)
 }
+
+// brokenBody gives part of an answer and then fails.
+type brokenBody struct{ part io.Reader }
+
+func (b brokenBody) Read(p []byte) (int, error) {
+	if n, err := b.part.Read(p); err == nil {
+		return n, nil
+	}
+	return 0, errors.New("connection reset")
+}
+
+func TestStoredResponseBody(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+		want string
+	}{
+		{"a short answer is kept whole", strings.NewReader("ok"), "ok"},
+		{"no answer body is empty", strings.NewReader(""), ""},
+		{"a long answer is cut at 2 KB", strings.NewReader(strings.Repeat("a", 5000)), strings.Repeat("a", 2048)},
+		{"a character cut in two is dropped", strings.NewReader(strings.Repeat("a", 2047) + "\u00e9"), strings.Repeat("a", 2047)},
+		{"bytes Postgres refuses are dropped", strings.NewReader("a\x00b\xffc"), "abc"},
+		{"a body that breaks off is kept as far as it came", brokenBody{strings.NewReader("part")}, "part"},
+	} {
+		t.Run("EVT-107 "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := storedResponseBody(tc.body)
+			assert.Equal(t, tc.want, got)
+			assert.LessOrEqual(t, len(got), domain.MaxStoredWebhookResponseBytes)
+		})
+	}
+}
+
+func TestDeliveryKeepsTheLastResponseBody(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, url string, opts ...DeliveryWorkerOption) *domain.WebhookDelivery {
+		t.Helper()
+		ms := &mockDeliveryStore{}
+		d := &domain.WebhookDelivery{
+			ID: "whd-answer", WebhookURL: url, Status: domain.WebhookStatusPending, MaxAttempts: 3,
+			NextRetryAt: new(time.Now().Add(-time.Second)), Payload: json.RawMessage(`{"a":1}`),
+		}
+		require.NoError(t, ms.CreateWebhookDelivery(context.Background(), d))
+		NewDeliveryWorker(ms, slog.Default(), opts...).processBatch(context.Background())
+		return ms.getDeliveries()[0]
+	}
+	server := func(t *testing.T, status int) string {
+		t.Helper()
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, strings.Repeat("b", 10_000))
+		}))
+		t.Cleanup(ts.Close)
+		return ts.URL
+	}
+
+	for name, status := range map[string]int{"a delivered one": http.StatusOK, "a failed one": http.StatusServiceUnavailable} {
+		t.Run("EVT-107 "+name+" keeps 2 KB of the answer", func(t *testing.T) {
+			t.Parallel()
+			d := run(t, server(t, status))
+			require.NotNil(t, d.LastResponseBody)
+			assert.Len(t, *d.LastResponseBody, 2048)
+		})
+	}
+
+	t.Run("EVT-107 a batch keeps 2 KB of the answer on each delivery", func(t *testing.T) {
+		t.Parallel()
+		d := run(t, server(t, http.StatusOK), WithBatchByURL(true))
+		require.NotNil(t, d.LastResponseBody)
+		assert.Len(t, *d.LastResponseBody, 2048)
+	})
+
+	t.Run("EVT-107 an attempt with no answer names none", func(t *testing.T) {
+		t.Parallel()
+		ts := httptest.NewServer(http.NotFoundHandler())
+		ts.Close()
+		assert.Nil(t, run(t, ts.URL).LastResponseBody)
+	})
+}

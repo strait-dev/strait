@@ -61,6 +61,9 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
 | Get delivery | `GET /v1/webhooks/deliveries/{id}` |
 | Retry delivery | `POST /v1/webhooks/deliveries/{id}/retry` |
 | Replay delivery | `POST /v1/webhooks/deliveries/{id}/replay` |
+| Get the URL review and what waits | `GET /v1/webhooks/url-review` |
+| Turn the URL review on or off | `PUT /v1/webhooks/url-review` |
+| Approve a waiting URL | `POST /v1/webhooks/url-review/approvals` |
 | List deliveries (legacy) | `GET /v1/webhook-deliveries` |
 | Retry delivery (legacy) | `POST /v1/webhook-deliveries/{deliveryID}/retry` |
 
@@ -70,9 +73,9 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
 |---|---|
 | `400` | URL, event type, or body is invalid. |
 | `401` | API key missing or invalid. |
-| `403` | API key lacks webhook permissions. |
-| `404` | Subscription not found in the key's project. |
-| `409` | Duplicate subscription or state conflict. |
+| `403` | API key lacks webhook permissions, or `projects:manage` to change the URL review. |
+| `404` | Subscription not found in the key's project, or no delivery waits for the URL. |
+| `409` | Duplicate subscription, 100 active subscriptions already, a retry of a delivery whose subscription is deleted, or another state conflict. |
 | `429` | Too many test sends; wait a minute and try again. |
 
 ## Next

@@ -123,6 +123,9 @@ func webhookSubscriptionWriteError(err error, failed string) error {
 	if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
 		return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
 	}
+	if errors.Is(err, store.ErrWebhookProjectLimitExceeded) {
+		return huma.Error409Conflict(fmt.Sprintf("a project can have at most %d active webhook subscriptions", domain.MaxWebhookSubscriptionsPerProject))
+	}
 	return internalError(failed, err)
 }
 

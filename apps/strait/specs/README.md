@@ -41,6 +41,7 @@ which function or statement each action stands for.
 | [webhooks](webhooks/README.md) | webhook delivery claims: leases, the per-host bulkhead and outcomes written together |
 | [webhookclaim](webhookclaim/README.md) | which hosts one node claims webhook deliveries from: the window, the bounded host walk and reserved slots |
 | [rowclaim](rowclaim/README.md) | how nodes lease rows without SKIP LOCKED: a lock-free read, key-ordered locks, a check after the lock |
+| [webhookreview](webhookreview/README.md) | the approval of a webhook URL against deliveries to it that are being written |
 | [webhookbreaker](webhookbreaker/README.md) | one endpoint's circuit breaker on several nodes, with half-open probes |
 | [debounce](debounce/README.md) | a debounce key's pending row: triggers, the poller and the sweep |
 | [batch-flush](batch-flush/README.md) | the buffered batches of a job: flushes beside a pause, the queued run quota, an API trigger and a failure |

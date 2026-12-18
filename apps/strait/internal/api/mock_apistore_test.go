@@ -914,6 +914,24 @@ var _ APIStore = &APIStoreMock{}
 //
 //	}
 type APIStoreMock struct {
+	// GetDeliveryPauseFunc mocks the GetDeliveryPause method.
+	GetDeliveryPauseFunc func(ctx context.Context) (*domain.DeliveryPause, error)
+
+	// PauseDeliveriesFunc mocks the PauseDeliveries method.
+	PauseDeliveriesFunc func(ctx context.Context, by string, reason string) (bool, error)
+
+	// ResumeDeliveriesFunc mocks the ResumeDeliveries method.
+	ResumeDeliveriesFunc func(ctx context.Context) (bool, error)
+
+	// GetWebhookURLReviewFunc mocks the GetWebhookURLReview method.
+	GetWebhookURLReviewFunc func(ctx context.Context, scope store.ProjectScope) (*domain.WebhookURLReview, error)
+
+	// SetWebhookURLReviewFunc mocks the SetWebhookURLReview method.
+	SetWebhookURLReviewFunc func(ctx context.Context, scope store.ProjectScope, enabled bool, by string) (bool, error)
+
+	// ApproveWebhookURLFunc mocks the ApproveWebhookURL method.
+	ApproveWebhookURLFunc func(ctx context.Context, scope store.ProjectScope, id string, by string) (*domain.ApprovedWebhookURL, error)
+
 	// AddOrgMemberFunc mocks the AddOrgMember method.
 	AddOrgMemberFunc func(ctx context.Context, org store.OrgScope, userID string, role domain.OrgRole) error
 

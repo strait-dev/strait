@@ -212,14 +212,15 @@ func (q *Queries) UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDe
 	query := `
 		UPDATE webhook_deliveries
 		SET webhook_retry_policy = $1, status = $2, attempts = $3, last_status_code = $4, last_error = $5,
-			next_retry_at = $6, delivered_at = $7, claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
-		WHERE id = $8
+			next_retry_at = $6, delivered_at = $7, last_response_body = COALESCE($8, last_response_body),
+			claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
+		WHERE id = $9
 		RETURNING updated_at`
 
 	return q.db.QueryRow(ctx, query,
 		dbscan.NilIfEmptyString(d.RetryPolicy),
 		d.Status, d.Attempts, d.LastStatusCode, dbscan.NilIfEmptyString(d.LastError),
-		d.NextRetryAt, d.DeliveredAt, d.ID,
+		d.NextRetryAt, d.DeliveredAt, d.LastResponseBody, d.ID,
 	).Scan(&d.UpdatedAt)
 }
 
@@ -327,6 +328,8 @@ func (q *Queries) ClaimDueWebhookDeliveries(ctx context.Context, claim domain.We
 // UpdateClaimedWebhookDeliveries writes the outcomes of claimed deliveries in
 // one statement. An outcome applies only while its claim still holds the row.
 // It returns the ids written.
+//
+//nolint:maintidx // one statement with one array for each column
 func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries []*domain.WebhookDelivery) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.UpdateClaimedWebhookDeliveries")
 	defer span.End()
@@ -338,6 +341,7 @@ func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries
 	var (
 		ids, tokens, statuses    = make([]string, n), make([]string, n), make([]string, n)
 		policies, lastErrors     = make([]*string, n), make([]*string, n)
+		responses                = make([]*string, n)
 		attempts                 = make([]int, n)
 		statusCodes              = make([]*int, n)
 		nextRetries, deliveredAt = make([]*time.Time, n), make([]*time.Time, n)
@@ -347,6 +351,7 @@ func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries
 		policies[i] = lo.EmptyableToPtr(d.RetryPolicy)
 		lastErrors[i] = lo.EmptyableToPtr(d.LastError)
 		statusCodes[i], nextRetries[i], deliveredAt[i] = d.LastStatusCode, d.NextRetryAt, d.DeliveredAt
+		responses[i] = d.LastResponseBody
 	}
 
 	// The rows are locked in key order, as the claim locks them. A claim that
@@ -355,11 +360,13 @@ func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries
 	// wait on a claim that waits on it.
 	rows, err := q.db.Query(ctx, `
 		WITH locked AS MATERIALIZED (
-			SELECT o.id, o.retry_policy, o.status, o.attempts, o.status_code, o.last_error, o.next_retry_at, o.delivered_at
+			SELECT o.id, o.retry_policy, o.status, o.attempts, o.status_code, o.last_error, o.next_retry_at, o.delivered_at,
+			       o.response_body
 			FROM (
 				SELECT * FROM unnest($1::uuid[], $2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::text[],
-				                     $8::timestamptz[], $9::timestamptz[])
-				     AS u(id, claim_token, retry_policy, status, attempts, status_code, last_error, next_retry_at, delivered_at)
+				                     $8::timestamptz[], $9::timestamptz[], $10::text[])
+				     AS u(id, claim_token, retry_policy, status, attempts, status_code, last_error, next_retry_at, delivered_at,
+				          response_body)
 				ORDER BY u.id
 			) o
 			CROSS JOIN LATERAL (
@@ -371,11 +378,12 @@ func (q *Queries) UpdateClaimedWebhookDeliveries(ctx context.Context, deliveries
 		UPDATE webhook_deliveries wd
 		SET webhook_retry_policy = locked.retry_policy, status = locked.status, attempts = locked.attempts,
 		    last_status_code = locked.status_code, last_error = locked.last_error, next_retry_at = locked.next_retry_at,
-		    delivered_at = locked.delivered_at, claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
+		    delivered_at = locked.delivered_at, last_response_body = COALESCE(locked.response_body, wd.last_response_body),
+		    claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
 		FROM locked
 		WHERE wd.id = locked.id
 		RETURNING wd.id`,
-		ids, tokens, policies, statuses, attempts, statusCodes, lastErrors, nextRetries, deliveredAt)
+		ids, tokens, policies, statuses, attempts, statusCodes, lastErrors, nextRetries, deliveredAt, responses)
 	if err != nil {
 		return nil, fmt.Errorf("update claimed webhook deliveries: %w", err)
 	}
@@ -402,7 +410,7 @@ func (q *Queries) GetWebhookDeliveryScoped(ctx context.Context, scope TenantScop
 	// (job_id -> jobs.project_id), so both ownership paths are checked.
 	query := `SELECT id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 					 last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-					 event_trigger_id, subscription_id, payload, webhook_secret, project_id
+					 event_trigger_id, subscription_id, payload, webhook_secret, project_id, waiting_for
 			  FROM webhook_deliveries
 			  WHERE id = $1
 			    AND (project_id = $2 OR job_id IN (SELECT id FROM jobs WHERE project_id = $2))
@@ -432,13 +440,13 @@ func (q *Queries) RetryWebhookDeliveryScoped(ctx context.Context, scope TenantSc
 	args := sqlArgs{time.Now().UTC(), id, projectID}
 	query := `
 		UPDATE webhook_deliveries
-		SET status = 'pending', attempts = 0, last_status_code = NULL, last_error = NULL,
+		SET status = 'pending', attempts = 0, last_status_code = NULL, last_error = NULL, last_response_body = NULL,
 			next_retry_at = $1, delivered_at = NULL, updated_at = NOW()
-		WHERE id = $2 AND project_id = $3 AND status IN ('failed', 'dead')
+		WHERE id = $2 AND project_id = $3 AND status IN ('failed', 'dead') AND ` + stillSubscribed("$3") + `
 		  AND ` + liveProject("$3") + inEnvironment(&args, "environment_id", environmentID) + `
 		RETURNING id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 			last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-			event_trigger_id, subscription_id, payload, webhook_secret, project_id`
+			event_trigger_id, subscription_id, payload, webhook_secret, project_id, waiting_for`
 
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
@@ -451,18 +459,28 @@ func (q *Queries) RetryWebhookDeliveryScoped(ctx context.Context, scope TenantSc
 	return d, nil
 }
 
+// stillSubscribed is the condition that the subscription of a delivery of project exists, or that the
+// delivery has none. Without its subscription a delivery has no secret and would go out unsigned.
+func stillSubscribed(project string) string {
+	return `(webhook_deliveries.subscription_id IS NULL OR EXISTS (
+			SELECT 1 FROM webhook_subscriptions s WHERE s.id = webhook_deliveries.subscription_id AND s.project_id = ` + project + `))`
+}
+
 // refusedDeliveryRetry names why a retry matched no row: the delivery is outside
-// the project, or it is in it and not retriable.
+// the project, or it is in it and not retriable, or its subscription is deleted.
 func (q *Queries) refusedDeliveryRetry(ctx context.Context, projectID, environmentID, id string) error {
-	var found int
+	var subscribed bool
 	args := sqlArgs{id, projectID}
-	err := q.db.QueryRow(ctx, `SELECT 1 FROM webhook_deliveries WHERE id = $1 AND project_id = $2
-		AND `+liveProject("$2")+inEnvironment(&args, "environment_id", environmentID), args...).Scan(&found)
+	err := q.db.QueryRow(ctx, `SELECT `+stillSubscribed("$2")+` FROM webhook_deliveries WHERE id = $1 AND project_id = $2
+		AND `+liveProject("$2")+inEnvironment(&args, "environment_id", environmentID), args...).Scan(&subscribed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrWebhookDeliveryNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("retry webhook delivery: %w", err)
+	}
+	if !subscribed {
+		return ErrWebhookDeliveryUnsubscribed
 	}
 	return ErrWebhookDeliveryNotRetriable
 }
@@ -479,7 +497,7 @@ func (q *Queries) ListWebhookDeliveriesScoped(ctx context.Context, scope TenantS
 
 	baseQuery := `SELECT wd.id, wd.run_id, wd.job_id, wd.webhook_url, wd.webhook_retry_policy, wd.status, wd.attempts, wd.max_attempts,
 					 wd.last_status_code, wd.last_error, wd.next_retry_at, wd.delivered_at, wd.created_at, wd.updated_at,
-					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id
+					 wd.event_trigger_id, wd.subscription_id, wd.payload, wd.webhook_secret, wd.project_id, wd.waiting_for
 				  FROM webhook_deliveries wd
 				  LEFT JOIN jobs j ON wd.job_id = j.id
 				  WHERE (j.project_id = $1 OR wd.project_id = $1) AND ` + liveProject("$1")
@@ -548,7 +566,7 @@ func (q *Queries) ListPendingRunWebhookDeliveries(ctx context.Context) ([]domain
 
 	query := `SELECT id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 					 last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-					 event_trigger_id, subscription_id, payload, webhook_secret, project_id
+					 event_trigger_id, subscription_id, payload, webhook_secret, project_id, waiting_for
 			  FROM webhook_deliveries
 			  WHERE status = 'pending'
 			    AND next_retry_at IS NOT NULL
@@ -576,7 +594,7 @@ func (q *Queries) ListPendingRunWebhookDeliveries(ctx context.Context) ([]domain
 	return deliveries, rows.Err()
 }
 
-// DeleteOldWebhookDeliveries removes delivered/dead deliveries older than the given time.
+// DeleteOldWebhookDeliveries removes delivered, dead and canceled deliveries older than the given time.
 func (q *Queries) DeleteOldWebhookDeliveries(ctx context.Context, before time.Time, limit int) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteOldWebhookDeliveries")
 	defer span.End()
@@ -591,7 +609,7 @@ func (q *Queries) DeleteOldWebhookDeliveries(ctx context.Context, before time.Ti
 	query := `
 		WITH picked AS MATERIALIZED (
 			SELECT id FROM webhook_deliveries
-			WHERE status IN ('delivered', 'dead') AND created_at < $1
+			WHERE status IN ('delivered', 'dead', 'canceled') AND created_at < $1
 			ORDER BY created_at ASC
 			LIMIT $2
 		), locked AS MATERIALIZED (
@@ -599,7 +617,7 @@ func (q *Queries) DeleteOldWebhookDeliveries(ctx context.Context, before time.Ti
 			FROM (SELECT id FROM picked ORDER BY id) p
 			CROSS JOIN LATERAL (
 				SELECT wd.id FROM webhook_deliveries wd
-				WHERE wd.id = p.id AND wd.status || '' IN ('delivered', 'dead') AND wd.created_at < $1
+				WHERE wd.id = p.id AND wd.status || '' IN ('delivered', 'dead', 'canceled') AND wd.created_at < $1
 				FOR UPDATE OF wd
 			) l
 		)
@@ -624,16 +642,18 @@ func scanWebhookDelivery(scanner scanTarget) (*domain.WebhookDelivery, error) {
 	var subscriptionID *string
 	var webhookSecret *string
 	var payload []byte
+	var waitingFor *string
 
 	err := scanner.Scan(
 		&d.ID, &runID, &jobID, &d.WebhookURL, &retryPolicy, &d.Status,
 		&d.Attempts, &d.MaxAttempts, &d.LastStatusCode, &lastError,
 		&d.NextRetryAt, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt,
-		&eventTriggerID, &subscriptionID, &payload, &webhookSecret, &d.ProjectID,
+		&eventTriggerID, &subscriptionID, &payload, &webhookSecret, &d.ProjectID, &waitingFor,
 	)
 	if err != nil {
 		return nil, err
 	}
+	d.WaitingFor = lo.FromPtr(waitingFor)
 	if lastError != nil {
 		d.LastError = *lastError
 	}
@@ -791,26 +811,38 @@ func (q *Queries) ReplayWebhookDeliveryScoped(ctx context.Context, scope TenantS
 		       NOW(), webhook_secret, payload, payload_size_bytes, event_type, event_trigger_id, subscription_id, project_id, event_id, environment_id
 		FROM webhook_deliveries
 		WHERE id = $2
-		  AND (project_id = $3 OR job_id IN (SELECT id FROM jobs WHERE project_id = $3))` + inEnvironment(&args, "environment_id", environmentID) + `
+		  AND (project_id = $3 OR job_id IN (SELECT id FROM jobs WHERE project_id = $3))
+		  AND ` + stillSubscribed("$3") + inEnvironment(&args, "environment_id", environmentID) + `
 		RETURNING id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
 		          last_status_code, last_error, next_retry_at, delivered_at, created_at, updated_at,
-		          event_trigger_id, subscription_id, payload, webhook_secret, project_id`
+		          event_trigger_id, subscription_id, payload, webhook_secret, project_id, waiting_for`
 
 	d, err := scanWebhookDelivery(q.db.QueryRow(ctx, query, args...))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrWebhookDeliveryNotFound
+			return nil, q.refusedDeliveryReplay(ctx, projectID, environmentID, id)
 		}
 		return nil, fmt.Errorf("replay webhook delivery: %w", err)
 	}
 	return d, nil
 }
 
-// CountPendingWebhookDeliveries returns the number of webhook deliveries with status 'pending'.
+// refusedDeliveryReplay names why a replay matched no row.
+func (q *Queries) refusedDeliveryReplay(ctx context.Context, projectID, environmentID, id string) error {
+	err := q.refusedDeliveryRetry(ctx, projectID, environmentID, id)
+	if errors.Is(err, ErrWebhookDeliveryNotRetriable) {
+		// It is in the project and has its subscription, so it went away in between.
+		return ErrWebhookDeliveryNotFound
+	}
+	return err
+}
+
+// CountPendingWebhookDeliveries returns the number of deliveries that wait to be sent. Those that wait for
+// a person are left out: they are the decision of a project and no backlog of the platform.
 func (q *Queries) CountPendingWebhookDeliveries(ctx context.Context) (int64, error) {
 	var count int64
 	err := q.db.QueryRow(ctx,
-		"SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending'",
+		"SELECT COUNT(*) FROM webhook_deliveries WHERE status = 'pending' AND waiting_for IS NULL",
 	).Scan(&count)
 	return count, err
 }
@@ -821,11 +853,12 @@ func (q *Queries) ResetStuckWebhookDeliveries(ctx context.Context) (int64, error
 
 	// The stuck rows are locked in id order before they are touched, as a claim
 	// locks them, so a claim holding some of them cannot wait on this statement
-	// while it waits on the claim (specs/rowclaim).
+	// while it waits on the claim (specs/rowclaim). A delivery that is overdue
+	// because deliveries are paused is not stuck, and keeps its place in the order.
 	query := `
 		WITH stuck AS MATERIALIZED (
 			SELECT id FROM webhook_deliveries
-			WHERE status = 'pending' AND next_retry_at < NOW() - interval '5 minutes'
+			WHERE status = 'pending' AND next_retry_at < NOW() - interval '5 minutes' AND NOT deliveries_paused()
 		), locked AS MATERIALIZED (
 			SELECT l.id
 			FROM (SELECT id FROM stuck ORDER BY id) s

@@ -1852,6 +1852,34 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/v1/deliveries/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the delivery pause
+         * @description Returns whether deliveries to customers are paused for every project. Requires the internal secret and no X-Project-Id.
+         */
+        get: operations["get-delivery-pause"];
+        /**
+         * Pause every delivery
+         * @description Stops deliveries to customers in every project. They wait without using attempts. A request that has left is not called back. Requires the internal secret and no X-Project-Id.
+         */
+        put: operations["pause-deliveries"];
+        post?: never;
+        /**
+         * Resume deliveries
+         * @description Lifts the pause. The deliveries that waited are sent, the oldest first. Requires the internal secret and no X-Project-Id.
+         */
+        delete: operations["resume-deliveries"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/deployments": {
         parameters: {
             query?: never;
@@ -5651,7 +5679,7 @@ export type paths = {
         put?: never;
         /**
          * Create a webhook subscription
-         * @description Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version.
+         * @description Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version. A project has at most 100 active subscriptions.
          */
         post: operations["create-webhook-subscription"];
         delete?: never;
@@ -5672,7 +5700,7 @@ export type paths = {
         post?: never;
         /**
          * Delete a webhook subscription
-         * @description Removes a webhook subscription, stopping further deliveries.
+         * @description Removes a webhook subscription and cancels its pending deliveries. A request that is already under way may still arrive, signed.
          */
         delete: operations["delete-webhook-subscription"];
         options?: never;
@@ -5734,6 +5762,50 @@ export type paths = {
          * @description Sends a test payload to a webhook URL to verify connectivity.
          */
         post: operations["test-webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/url-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the webhook URL review
+         * @description Returns whether the project reviews new webhook URLs, and the URLs whose deliveries wait for an approval. Requires the webhooks:read scope and a key that is not bound to an environment.
+         */
+        get: operations["get-webhook-url-review"];
+        /**
+         * Turn the webhook URL review on or off
+         * @description With the review on, a delivery to a new or changed webhook URL waits until a project admin approves the URL. It covers the URLs of subscriptions, jobs, waits and pipeline steps. Turning it on approves the URLs in use. Turning it off sends what waits and forgets the approvals. Requires the projects:manage scope and a key that is not bound to an environment.
+         */
+        put: operations["set-webhook-url-review"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhooks/url-review/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a webhook URL
+         * @description Approves a URL that deliveries wait for, and sends them. Requires the projects:manage scope and a key that is not bound to an environment.
+         */
+        post: operations["approve-webhook-url"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6279,6 +6351,29 @@ export type components = {
             readonly $schema?: string;
             approval: components["schemas"]["ApprovalResponse"];
             step_run: components["schemas"]["PipelineStepRun"];
+        };
+        ApproveWebhookURLInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/ApproveWebhookURLInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description The id of the waiting URL. */
+            id: string;
+        };
+        ApproveWebhookURLResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/ApproveWebhookURLResponse.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            approved_at: string;
+            id: string;
+            /** @description Scheme and host only. */
+            webhook_url: string;
         };
         Assertion: {
             duration_under?: string;
@@ -7323,6 +7418,19 @@ export type components = {
             retry_after_ms?: number;
             type: string;
         };
+        DeliveryPauseResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/DeliveryPauseResponse.json
+             */
+            readonly $schema?: string;
+            paused: boolean;
+            /** Format: date-time */
+            paused_at?: string;
+            paused_by?: string;
+            reason?: string;
+        };
         DeploymentVersion: {
             /**
              * Format: uri
@@ -8201,6 +8309,19 @@ export type components = {
             data: unknown;
             has_more: boolean;
             next_cursor?: string;
+        };
+        PauseDeliveriesInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/PauseDeliveriesInputBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description Why deliveries are paused. The Record keeps it.
+             * @example Endpoint incident
+             */
+            reason: string;
         };
         PauseJobRequest: {
             /**
@@ -9497,6 +9618,16 @@ export type components = {
             job: components["schemas"]["Job"];
             signing_secret?: string;
         };
+        SetWebhookURLReviewInputBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/SetWebhookURLReviewInputBody.json
+             */
+            readonly $schema?: string;
+            /** @description True holds the deliveries to a new URL until it is approved. False lets every waiting delivery go. */
+            enabled: boolean;
+        };
         SharePipelineSimulationInputBody: {
             /**
              * Format: uri
@@ -10319,6 +10450,17 @@ export type components = {
             status_code?: number;
             success: boolean;
         };
+        WaitingWebhookURLResponse: {
+            /** Format: int64 */
+            deliveries: number;
+            /** @description Names the URL in the approval. It is the SHA-256 of the whole URL, in hexadecimal. */
+            id: string;
+            /** Format: date-time */
+            oldest_at: string;
+            oldest_delivery_id: string;
+            /** @description Scheme and host only: the path of a webhook URL can hold a secret. */
+            webhook_url: string;
+        };
         WebhookDelivery: {
             /**
              * Format: uri
@@ -10349,6 +10491,7 @@ export type components = {
             subscription_id?: string;
             /** Format: date-time */
             updated_at: string;
+            waiting_for?: string;
             webhook_retry_policy?: string;
             webhook_url: string;
         };
@@ -10360,6 +10503,20 @@ export type components = {
             id: string;
             project_id: string;
             webhook_url: string;
+        };
+        WebhookURLReviewResponse: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example http://localhost:8080/schemas/WebhookURLReviewResponse.json
+             */
+            readonly $schema?: string;
+            enabled: boolean;
+            /** Format: date-time */
+            enabled_at?: string;
+            enabled_by?: string;
+            /** @description The URLs that nobody has approved and that have deliveries waiting, the longest wait first, 100 at most. */
+            waiting: components["schemas"]["WaitingWebhookURLResponse"][] | null;
         };
         Worker: {
             /**
@@ -18219,6 +18376,187 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "get-delivery-pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryPauseResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "pause-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseDeliveriesInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryPauseResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "resume-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryPauseResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -36188,6 +36526,218 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "get-webhook-url-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookURLReviewResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "set-webhook-url-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetWebhookURLReviewInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookURLReviewResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    "approve-webhook-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveWebhookURLInputBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApproveWebhookURLResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

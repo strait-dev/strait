@@ -102,7 +102,7 @@ const deliveryColumns = [
     accessorKey: "status",
     header: "Status",
     cell: ({ row }: { row: { original: WebhookDelivery } }) => {
-      let mapped: "completed" | "failed" | "pending" = "pending";
+      let mapped: "canceled" | "completed" | "failed" | "pending" = "pending";
       if (row.original.status === "delivered") {
         mapped = "completed";
       } else if (
@@ -110,6 +110,8 @@ const deliveryColumns = [
         row.original.status === "dead"
       ) {
         mapped = "failed";
+      } else if (row.original.status === "canceled") {
+        mapped = "canceled";
       }
       return <StatusBadge status={mapped} />;
     },

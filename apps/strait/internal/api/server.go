@@ -84,6 +84,7 @@ type APIStore interface {
 	// Webhooks, notifications and log drains.
 	WebhookDeliveryStore
 	WebhookSubscriptionStore
+	DeliveryControlStore
 	NotificationChannelStore
 	LogDrainStore
 

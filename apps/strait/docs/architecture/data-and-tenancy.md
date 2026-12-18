@@ -211,6 +211,8 @@ bound key.
 | `pipeline_policies` | project | none | Pipeline policy of the project. |
 | `pipeline_undo_waits` | project | none | The run whose undo a held pipeline run waits for; the run has the environment. |
 | `workflow_run_steps` | project | none | The saved steps of a workflow run; the run has the environment. |
+| `webhook_url_approvals` | project | none | A webhook URL a project admin approved, kept as its hash. |
+| `webhook_url_reviews` | project | none | A row for each project that reviews new webhook URLs. |
 | `workflow_run_pauses` | project | none | A paused workflow run; the run has the environment. |
 | `project_event_counts` | project | none | How many events the project keeps stored, for its stored-events limit. |
 

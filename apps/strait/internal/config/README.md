@@ -69,7 +69,6 @@ None.
   limit, is tagged `min:"0"` and its row in the docs table says what; `min:"none"` is for one with a
   check of its own, such as a port. A new number is refused at zero until it is tagged.
 - A setting that nothing outside this package reads fails `TestCFG123_EverySettingIsRead`.
-  `WEBHOOK_DISPATCH_TIMEOUT` is listed there: webhook deliveries have a fixed timeout today.
 - Error messages never repeat a database URL, an endpoint or a key: those hold passwords.
 - A deployment that requires KMS never falls back to the local key, and KMS settings next to the
   local provider are an error, not silently unused. It also needs a KMS key for object storage, when there is a bucket.

@@ -49,6 +49,13 @@ Expected result: the receiver returns `2xx`.
 | Signature failures | Wrong signing secret or verifier bug. |
 | Timeouts | Receiver is slow or overloaded. |
 
+Deliveries that are `pending` with no failed attempt may be held on purpose:
+
+| Evidence | Cause |
+|---|---|
+| `GET /v1/deliveries/pause` answers `"paused": true` | An operator [paused deliveries](/api-reference/admin-ops#pause-deliveries). They leave when the pause is lifted. |
+| `waiting_for` is `url_approval` | A project admin has to [approve the URL](/concepts/webhook-subscriptions#reviewing-new-urls). |
+
 ## 4. Fix Before Replay
 
 Fix receiver code, TLS, dependencies, or signature verification.

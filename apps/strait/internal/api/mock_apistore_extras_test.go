@@ -836,3 +836,51 @@ func (mock *APIStoreMock) UpdateWebhookSubscription(context.Context, store.Proje
 func (mock *APIStoreMock) SetEnvironmentVariables(context.Context, store.TenantScope, *domain.Environment, map[string]string) error {
 	return nil
 }
+
+// GetDeliveryPause calls GetDeliveryPauseFunc when a test sets it.
+func (mock *APIStoreMock) GetDeliveryPause(ctx context.Context) (*domain.DeliveryPause, error) {
+	if mock.GetDeliveryPauseFunc != nil {
+		return mock.GetDeliveryPauseFunc(ctx)
+	}
+	return nil, nil //nolint:nilnil // no pause
+}
+
+// PauseDeliveries calls PauseDeliveriesFunc when a test sets it.
+func (mock *APIStoreMock) PauseDeliveries(ctx context.Context, by, reason string) (bool, error) {
+	if mock.PauseDeliveriesFunc != nil {
+		return mock.PauseDeliveriesFunc(ctx, by, reason)
+	}
+	return false, nil
+}
+
+// ResumeDeliveries calls ResumeDeliveriesFunc when a test sets it.
+func (mock *APIStoreMock) ResumeDeliveries(ctx context.Context) (bool, error) {
+	if mock.ResumeDeliveriesFunc != nil {
+		return mock.ResumeDeliveriesFunc(ctx)
+	}
+	return false, nil
+}
+
+// GetWebhookURLReview calls GetWebhookURLReviewFunc when a test sets it.
+func (mock *APIStoreMock) GetWebhookURLReview(ctx context.Context, scope store.ProjectScope) (*domain.WebhookURLReview, error) {
+	if mock.GetWebhookURLReviewFunc != nil {
+		return mock.GetWebhookURLReviewFunc(ctx, scope)
+	}
+	return &domain.WebhookURLReview{}, nil
+}
+
+// SetWebhookURLReview calls SetWebhookURLReviewFunc when a test sets it.
+func (mock *APIStoreMock) SetWebhookURLReview(ctx context.Context, scope store.ProjectScope, enabled bool, by string) (bool, error) {
+	if mock.SetWebhookURLReviewFunc != nil {
+		return mock.SetWebhookURLReviewFunc(ctx, scope, enabled, by)
+	}
+	return false, nil
+}
+
+// ApproveWebhookURL calls ApproveWebhookURLFunc when a test sets it.
+func (mock *APIStoreMock) ApproveWebhookURL(ctx context.Context, scope store.ProjectScope, id, by string) (*domain.ApprovedWebhookURL, error) {
+	if mock.ApproveWebhookURLFunc != nil {
+		return mock.ApproveWebhookURLFunc(ctx, scope, id, by)
+	}
+	return nil, store.ErrWebhookURLNotWaiting
+}

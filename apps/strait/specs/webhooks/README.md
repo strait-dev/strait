@@ -22,7 +22,7 @@ everystate -workers auto -config specs/webhooks/Webhooks.cfg specs/webhooks/Webh
 
 ### Pause, approval and delete
 
-`WebhooksFixed.cfg` adds three controls that the code does not have yet. The operator can pause every
+`WebhooksFixed.cfg` adds the three controls. The operator can pause every
 delivery. A delivery to a URL that a project admin has not approved waits. The delete of a subscription
 cancels its pending deliveries in the same transaction. The slow rows belong to one subscription with a new URL.
 
@@ -36,11 +36,11 @@ cancels its pending deliveries in the same transaction. The slow rows belong to 
 **A delivery that was claimed just before the pause or the delete can still leave after it.** A check
 right before the send makes that time shorter and cannot end it. Two things follow for the code:
 
-- the claim reads the pause and the approval in its own statement, and the delete cancels claimed rows too and
-  takes their claim off. A row left to its node goes back to pending when the send fails, and is then sent again
+- the claim reads the pause in its own statement and cannot find a row that waits for an approval, and the delete
+  cancels claimed rows too and takes their claim off. A row left to its node goes back to pending when the send fails, and is then sent again
   (`WebhooksBrokenDeleteClaimed.cfg`);
-- a request in flight when the subscription goes must still be signed, so the node needs the secret
-  before the delete, or must not send when it cannot read it. The model does not show the signature.
+- a request in flight when the subscription goes must still be signed. The node signs with the secret it read
+  before the delete, and cancels the delivery when there is no secret to read. The model does not show the signature.
 
 ## Configurations
 
@@ -54,7 +54,7 @@ right before the send makes that time shorter and cannot end it. Two things foll
 | `WebhooksBrokenPauseAttempt.cfg` | a paused row is claimed and handed back as a failed attempt | the pause uses up attempts |
 | `WebhooksBrokenPauseIgnored.cfg` | the claim does not look at the pause | a paused row is sent |
 | `WebhooksBrokenApproval.cfg` | the claim does not look at the approval | a request goes to a URL nobody approved |
-| `WebhooksBrokenDeletePending.cfg` | a delete leaves the rows pending, as the code does | they are sent after the delete |
+| `WebhooksBrokenDeletePending.cfg` | a delete leaves the rows pending | they are sent after the delete |
 | `WebhooksBrokenDeleteClaimed.cfg` | a delete cancels only rows with no claim | one whose send fails is sent again after the delete |
 
 ## Bounds
@@ -71,13 +71,14 @@ right before the send makes that time shorter and cannot end it. Two things foll
 | `Attempt` | `DeliveryWorker.attemptDelivery`, `internal/webhook/event_notify.go` |
 | `Write` | `outcomeWriter.write`, `internal/webhook/outcomes.go`; `UpdateClaimedWebhookDeliveries` |
 | `Crash`, `Expire` | the process dies, or the claim passes `lease_expires_at` |
-| `Pause`, `Lift`, `Approve` | not in the code yet |
-| `Delete` | `DeleteWebhookSubscription`, `internal/store/webhook_subscriptions.go`, which today detaches the rows and leaves them pending |
+| `Pause`, `Lift` | `PauseDeliveries`, `ResumeDeliveries`, `internal/store/delivery_pause.go`; the claim asks `deliveries_paused()` |
+| `Approve` | `ApproveWebhookURL`, `internal/store/webhook_url_review.go` |
+| `Delete` | `DeleteWebhookSubscription`, `internal/store/webhook_subscriptions.go` |
 
 ## Left out
 
 Retry delays and the attempt limit (a failed row is due at once); dead deliveries; the circuit
 breaker, which [webhookbreaker](../webhookbreaker/README.md) models; batching several rows into
-one request. With the controls: a delivery that is created while its subscription is deleted; turning the
-review on, which has to approve the URLs in use in the same transaction; and a design that parks rows that
-wait instead of checking in the claim, where the insert of a row and the approval would need a common lock.
+one request. With the controls: a delivery that is created while its subscription is deleted, which the node
+cancels when it finds no secret; turning the review on, which approves the URLs in use in the same transaction;
+and how a row that waits is kept out of the claim, which [webhookreview](../webhookreview/README.md) models.

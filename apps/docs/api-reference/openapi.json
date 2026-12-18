@@ -896,6 +896,60 @@
         ],
         "type": "object"
       },
+      "ApproveWebhookURLInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/ApproveWebhookURLInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of the waiting URL.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "ApproveWebhookURLResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/ApproveWebhookURLResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "approved_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "webhook_url": {
+            "description": "Scheme and host only.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "webhook_url",
+          "approved_at"
+        ],
+        "type": "object"
+      },
       "Assertion": {
         "additionalProperties": false,
         "properties": {
@@ -3729,6 +3783,37 @@
         ],
         "type": "object"
       },
+      "DeliveryPauseResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/DeliveryPauseResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "paused_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "paused_by": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "paused"
+        ],
+        "type": "object"
+      },
       "DeploymentVersion": {
         "additionalProperties": false,
         "properties": {
@@ -6095,6 +6180,33 @@
         "required": [
           "data",
           "has_more"
+        ],
+        "type": "object"
+      },
+      "PauseDeliveriesInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/PauseDeliveriesInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why deliveries are paused. The Record keeps it.",
+            "examples": [
+              "Endpoint incident"
+            ],
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
         ],
         "type": "object"
       },
@@ -9382,6 +9494,28 @@
         ],
         "type": "object"
       },
+      "SetWebhookURLReviewInputBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/SetWebhookURLReviewInputBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "True holds the deliveries to a new URL until it is approved. False lets every waiting delivery go.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "type": "object"
+      },
       "SharePipelineSimulationInputBody": {
         "additionalProperties": false,
         "properties": {
@@ -11481,6 +11615,38 @@
         ],
         "type": "object"
       },
+      "WaitingWebhookURLResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "deliveries": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Names the URL in the approval. It is the SHA-256 of the whole URL, in hexadecimal.",
+            "type": "string"
+          },
+          "oldest_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "oldest_delivery_id": {
+            "type": "string"
+          },
+          "webhook_url": {
+            "description": "Scheme and host only: the path of a webhook URL can hold a secret.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "webhook_url",
+          "deliveries",
+          "oldest_at",
+          "oldest_delivery_id"
+        ],
+        "type": "object"
+      },
       "WebhookDelivery": {
         "additionalProperties": false,
         "properties": {
@@ -11548,6 +11714,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "waiting_for": {
+            "type": "string"
+          },
           "webhook_retry_policy": {
             "type": "string"
           },
@@ -11602,6 +11771,45 @@
           "event_types",
           "active",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "WebhookURLReviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/WebhookURLReviewResponse.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "enabled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled_by": {
+            "type": "string"
+          },
+          "waiting": {
+            "description": "The URLs that nobody has approved and that have deliveries waiting, the longest wait first, 100 at most.",
+            "items": {
+              "$ref": "#/components/schemas/WaitingWebhookURLResponse"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "waiting"
         ],
         "type": "object"
       },
@@ -22479,6 +22687,223 @@
         "summary": "Approve a held run",
         "tags": [
           "Usage"
+        ]
+      }
+    },
+    "/v1/deliveries/pause": {
+      "delete": {
+        "description": "Lifts the pause. The deliveries that waited are sent, the oldest first. Requires the internal secret and no X-Project-Id.",
+        "operationId": "resume-deliveries",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryPauseResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Resume deliveries",
+        "tags": [
+          "Webhooks"
+        ]
+      },
+      "get": {
+        "description": "Returns whether deliveries to customers are paused for every project. Requires the internal secret and no X-Project-Id.",
+        "operationId": "get-delivery-pause",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryPauseResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get the delivery pause",
+        "tags": [
+          "Webhooks"
+        ]
+      },
+      "put": {
+        "description": "Stops deliveries to customers in every project. They wait without using attempts. A request that has left is not called back. Requires the internal secret and no X-Project-Id.",
+        "operationId": "pause-deliveries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseDeliveriesInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryPauseResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Pause every delivery",
+        "tags": [
+          "Webhooks"
         ]
       }
     },
@@ -45855,7 +46280,7 @@
         ]
       },
       "post": {
-        "description": "Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version.",
+        "description": "Creates a new webhook subscription to receive event notifications. The body of a delivery that an event produced carries its public id in event_id (evt_), its number in seq, which orders the events of one object, and the shape of its payload in version, 1 today. New fields can be added without a new version. A project has at most 100 active subscriptions.",
         "operationId": "create-webhook-subscription",
         "requestBody": {
           "content": {
@@ -45952,7 +46377,7 @@
     },
     "/v1/webhooks/subscriptions/{id}": {
       "delete": {
-        "description": "Removes a webhook subscription, stopping further deliveries.",
+        "description": "Removes a webhook subscription and cancels its pending deliveries. A request that is already under way may still arrive, signed.",
         "operationId": "delete-webhook-subscription",
         "parameters": [
           {
@@ -46330,6 +46755,265 @@
           }
         ],
         "summary": "Test a webhook",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "/v1/webhooks/url-review": {
+      "get": {
+        "description": "Returns whether the project reviews new webhook URLs, and the URLs whose deliveries wait for an approval. Requires the webhooks:read scope and a key that is not bound to an environment.",
+        "operationId": "get-webhook-url-review",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookURLReviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get the webhook URL review",
+        "tags": [
+          "Webhooks"
+        ]
+      },
+      "put": {
+        "description": "With the review on, a delivery to a new or changed webhook URL waits until a project admin approves the URL. It covers the URLs of subscriptions, jobs, waits and pipeline steps. Turning it on approves the URLs in use. Turning it off sends what waits and forgets the approvals. Requires the projects:manage scope and a key that is not bound to an environment.",
+        "operationId": "set-webhook-url-review",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetWebhookURLReviewInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookURLReviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn the webhook URL review on or off",
+        "tags": [
+          "Webhooks"
+        ]
+      }
+    },
+    "/v1/webhooks/url-review/approvals": {
+      "post": {
+        "description": "Approves a URL that deliveries wait for, and sends them. Requires the projects:manage scope and a key that is not bound to an environment.",
+        "operationId": "approve-webhook-url",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveWebhookURLInputBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveWebhookURLResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Approve a webhook URL",
         "tags": [
           "Webhooks"
         ]

@@ -566,6 +566,22 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Forbidden:   []string{"secret", "new_secret"},
 		Description: "Webhook signing secret rotated.",
 	},
+	AuditActionWebhookURLReviewUpdated: {
+		Required:    []string{"enabled"},
+		Description: "Review of new webhook URLs turned on or off for the project. Turning it on approves the URLs in use.",
+	},
+	AuditActionWebhookURLApproved: {
+		Required:    []string{"url_host"},
+		Forbidden:   []string{"url"},
+		Description: "Webhook URL approved and its waiting deliveries released. Host only; the resource id is the SHA-256 of the URL.",
+	},
+	AuditActionDeliveriesPaused: {
+		Required:    []string{"reason"},
+		Description: "Every delivery to customers paused by an operator; written to the platform chain.",
+	},
+	AuditActionDeliveriesResumed: {
+		Description: "Delivery pause lifted by an operator; written to the platform chain.",
+	},
 
 	// Log drains.
 	AuditActionLogDrainCreated: {

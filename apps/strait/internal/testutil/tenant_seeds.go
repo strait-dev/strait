@@ -67,6 +67,8 @@ var TenantSeeds = []TenantSeed{
 	{"trigger_keys", `INSERT INTO trigger_keys (project_id, scope_kind, scope_id, key, run_id, expires_at) VALUES ('{p}', 'job', '{job}', 'k', uuidv7(), now() + interval '1 hour')`},
 	{"webhook_deliveries", `INSERT INTO webhook_deliveries (webhook_url, project_id) VALUES ('https://example.com', '{p}')`},
 	{"webhook_subscriptions", `INSERT INTO webhook_subscriptions (project_id, webhook_url, secret) VALUES ('{p}', 'https://example.com', 's')`},
+	{"webhook_url_reviews", `INSERT INTO webhook_url_reviews (project_id, enabled_by) VALUES ('{p}', 'u')`},
+	{"webhook_url_approvals", `INSERT INTO webhook_url_approvals (project_id, url_hash, approved_by) VALUES ('{p}', webhook_url_hash('https://example.com'), 'u')`},
 	{"pipeline_policies", `INSERT INTO pipeline_policies (project_id) VALUES ('{p}')`},
 	{"pipelines", `INSERT INTO pipelines (id, project_id, name, slug) VALUES ('{pipeline}', '{p}', 'w', 'w')`},
 	{"pipeline_versions", `INSERT INTO pipeline_versions (id, pipeline_id, version, project_id, version_id, definition) VALUES ('{pipeline}:v1', '{pipeline}', 1, '{p}', uuidv7(), jsonb_build_object('name', 'w', 'slug', 'w', 'steps', jsonb_build_array(jsonb_build_object('id', uuidv7(), 'step_ref', 'a', 'job_id', '{job}'))))`},

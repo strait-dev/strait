@@ -38,6 +38,20 @@ curl -sS "$STRAIT_BASE_URL/v1/runs/dlq?project_id=$STRAIT_PROJECT_ID&limit=50" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
+## Pause Deliveries
+
+An operator can stop the webhook deliveries of every project, for example during an incident. They stay `pending`, use none of their attempts, and are sent when the pause is lifted. A request that is already on its way still arrives. The calls need the internal secret and no `X-Project-Id` header, and the platform's Record keeps them.
+
+```bash
+curl -sS -X PUT "$STRAIT_BASE_URL/v1/deliveries/pause" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"reason": "Receiver incident"}' | jq
+
+curl -sS -X DELETE "$STRAIT_BASE_URL/v1/deliveries/pause" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
+```
+
 ## Common Operations
 
 | Operation | Method and path |
@@ -50,6 +64,9 @@ curl -sS "$STRAIT_BASE_URL/v1/runs/dlq?project_id=$STRAIT_PROJECT_ID&limit=50" \
 | List dead-letter runs | `GET /v1/runs/dlq` |
 | Replay dead-letter run | `POST /v1/runs/{runID}/dlq-replay` |
 | Bulk replay dead-letter runs | `POST /v1/runs/bulk-dlq-replay` |
+| Read the delivery pause | `GET /v1/deliveries/pause` |
+| Pause deliveries | `PUT /v1/deliveries/pause` |
+| Resume deliveries | `DELETE /v1/deliveries/pause` |
 | Generate debug bundle | `GET /v1/runs/{runID}/debug-bundle` |
 
 ## Failure Cases

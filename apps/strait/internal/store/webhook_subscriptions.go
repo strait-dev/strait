@@ -13,11 +13,57 @@ import (
 	"strait/internal/domain"
 )
 
+// CreateWebhookSubscription stores a subscription. An active one needs room for it in the project.
 func (q *Queries) CreateWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {
 	q = q.forRecord(ctx, sub.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreateWebhookSubscription")
 	defer span.End()
 
+	if !sub.Active {
+		return q.insertWebhookSubscription(ctx, sub)
+	}
+	return q.atomically(ctx, func(ctx context.Context, q *Queries) error {
+		if err := q.requireWebhookSubscriptionRoom(ctx, sub.ProjectID, domain.MaxWebhookSubscriptionsPerProject); err != nil {
+			return err
+		}
+		return q.insertWebhookSubscription(ctx, sub)
+	})
+}
+
+// requireWebhookSubscriptionRoom refuses with ErrWebhookProjectLimitExceeded when the project has limit
+// active subscriptions. Whatever makes a subscription active calls it first, in the transaction of
+// its write: the project's lock it takes is what keeps two writers from both taking the last place.
+func (q *Queries) requireWebhookSubscriptionRoom(ctx context.Context, projectID string, limit int) error {
+	if err := q.acquireWebhookProjectLimitLock(ctx, projectID); err != nil {
+		return fmt.Errorf("lock project webhook subscription limit: %w", err)
+	}
+	count, err := q.CountWebhookSubscriptionsByProject(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("count project webhook subscriptions: %w", err)
+	}
+	if count >= limit {
+		return ErrWebhookProjectLimitExceeded
+	}
+	return nil
+}
+
+// requireRoomToActivate is requireWebhookSubscriptionRoom for an inactive subscription that becomes
+// active. One that is active already takes no new place, so it stays editable over the limit.
+func (q *Queries) requireRoomToActivate(ctx context.Context, projectID, id string) error {
+	var inactive bool
+	err := q.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM webhook_subscriptions WHERE id = $1 AND project_id = $2 AND NOT active)`,
+		id, projectID).Scan(&inactive)
+	if err != nil {
+		return fmt.Errorf("read webhook subscription: %w", err)
+	}
+	if !inactive {
+		return nil
+	}
+	return q.requireWebhookSubscriptionRoom(ctx, projectID, domain.MaxWebhookSubscriptionsPerProject)
+}
+
+func (q *Queries) insertWebhookSubscription(ctx context.Context, sub *domain.WebhookSubscription) error {
 	if sub.ID == "" {
 		sub.ID = domain.NewIDString()
 	}
@@ -93,7 +139,6 @@ func (q *Queries) CreateWebhookSubscriptionWithLimits(ctx context.Context, sub *
 	})
 }
 
-//nolint:cyclop,gocognit,gocyclo // Take both limit locks, then check both counts, in this order.
 func (q *Queries) createWebhookSubscriptionWithLimitsLocked(ctx context.Context, sub *domain.WebhookSubscription, orgID string, maxEndpoints, maxProjectSubscriptions int) error {
 	if maxEndpoints < 0 && maxProjectSubscriptions < 0 {
 		return q.CreateWebhookSubscription(ctx, sub)
@@ -102,11 +147,6 @@ func (q *Queries) createWebhookSubscriptionWithLimitsLocked(ctx context.Context,
 	if orgID != "" && maxEndpoints >= 0 {
 		if err := q.acquireWebhookEndpointLimitLock(ctx, orgID); err != nil {
 			return fmt.Errorf("lock webhook endpoint limit: %w", err)
-		}
-	}
-	if maxProjectSubscriptions >= 0 {
-		if err := q.acquireWebhookProjectLimitLock(ctx, sub.ProjectID); err != nil {
-			return fmt.Errorf("lock project webhook subscription limit: %w", err)
 		}
 	}
 
@@ -121,12 +161,8 @@ func (q *Queries) createWebhookSubscriptionWithLimitsLocked(ctx context.Context,
 	}
 
 	if maxProjectSubscriptions >= 0 {
-		count, err := q.CountWebhookSubscriptionsByProject(ctx, sub.ProjectID)
-		if err != nil {
-			return fmt.Errorf("count project webhook subscriptions before create: %w", err)
-		}
-		if count >= maxProjectSubscriptions {
-			return ErrWebhookProjectLimitExceeded
+		if err := q.requireWebhookSubscriptionRoom(ctx, sub.ProjectID, maxProjectSubscriptions); err != nil {
+			return err
 		}
 	}
 
@@ -223,6 +259,8 @@ func (q *Queries) ListWebhookSubscriptions(ctx context.Context, projectID string
 	return subs, nil
 }
 
+// DeleteWebhookSubscription deletes a subscription and cancels its pending deliveries in one
+// transaction. A request that has left may still arrive, signed.
 func (q *Queries) DeleteWebhookSubscription(ctx context.Context, scope ProjectScope, id string) error {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteWebhookSubscription")
 	defer span.End()
@@ -250,27 +288,34 @@ func (q *Queries) DeleteWebhookSubscription(ctx context.Context, scope ProjectSc
 }
 
 func (q *Queries) deleteWebhookSubscriptionLocked(ctx context.Context, projectID, id string) error {
-	// The deliveries are locked in id order before they are detached, as a claim
+	// Nothing of a deleted subscription is sent any more, and its secret goes with it. A claimed
+	// delivery is canceled too and loses its claim: left to its node it would go back to pending when
+	// the send fails (specs/webhooks). The finished ones keep the id of the subscription, which is how
+	// a later retry knows that it has no secret.
+	//
+	// The deliveries are locked in id order before they are canceled, as a claim
 	// locks them, so a claim holding some of them cannot wait on this statement
 	// while it waits on the claim (specs/rowclaim).
 	if _, err := q.db.Exec(ctx, `
 		WITH attached AS MATERIALIZED (
 			SELECT id FROM webhook_deliveries
-			WHERE subscription_id = $1
+			WHERE subscription_id = $1 AND status = 'pending'
 			  AND EXISTS (SELECT 1 FROM webhook_subscriptions s WHERE s.id = $1 AND s.project_id = $2)
 		), locked AS MATERIALIZED (
 			SELECT l.id
 			FROM (SELECT id FROM attached ORDER BY id) a
 			CROSS JOIN LATERAL (
 				SELECT wd.id FROM webhook_deliveries wd
-				WHERE wd.id = a.id AND wd.subscription_id = $1
+				WHERE wd.id = a.id AND wd.subscription_id = $1 AND wd.status || '' = 'pending'
 				FOR UPDATE OF wd
 			) l
 		)
-		UPDATE webhook_deliveries SET subscription_id = NULL
+		UPDATE webhook_deliveries
+		SET status = 'canceled', next_retry_at = NULL, waiting_for = NULL,
+		    claim_token = NULL, lease_expires_at = NULL, updated_at = NOW()
 		FROM locked
 		WHERE webhook_deliveries.id = locked.id`, id, projectID); err != nil {
-		return fmt.Errorf("detach webhook deliveries from subscription: %w", err)
+		return fmt.Errorf("cancel the deliveries of the webhook subscription: %w", err)
 	}
 
 	query := `DELETE FROM webhook_subscriptions WHERE id = $1 AND project_id = $2 AND ` + liveProject("$2")

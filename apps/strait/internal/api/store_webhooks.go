@@ -32,6 +32,16 @@ type WebhookSubscriptionStore interface {
 	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
 }
 
+// DeliveryControlStore is what the delivery pause and the webhook URL review need.
+type DeliveryControlStore interface {
+	GetDeliveryPause(ctx context.Context) (*domain.DeliveryPause, error)
+	PauseDeliveries(ctx context.Context, by, reason string) (bool, error)
+	ResumeDeliveries(ctx context.Context) (bool, error)
+	GetWebhookURLReview(ctx context.Context, scope store.ProjectScope) (*domain.WebhookURLReview, error)
+	SetWebhookURLReview(ctx context.Context, scope store.ProjectScope, enabled bool, by string) (bool, error)
+	ApproveWebhookURL(ctx context.Context, scope store.ProjectScope, id, by string) (*domain.ApprovedWebhookURL, error)
+}
+
 // NotificationChannelStore is what the notification channel handlers need.
 type NotificationChannelStore interface {
 	CreateNotificationChannel(ctx context.Context, ch *domain.NotificationChannel) error
@@ -55,6 +65,7 @@ type LogDrainStore interface {
 var (
 	_ WebhookDeliveryStore     = (*store.Queries)(nil)
 	_ WebhookSubscriptionStore = (*store.Queries)(nil)
+	_ DeliveryControlStore     = (*store.Queries)(nil)
 	_ NotificationChannelStore = (*store.Queries)(nil)
 	_ LogDrainStore            = (*store.Queries)(nil)
 )
@@ -62,6 +73,8 @@ var (
 func (s *Server) webhookDeliveryStore() WebhookDeliveryStore { return s.store }
 
 func (s *Server) webhookSubscriptionStore() WebhookSubscriptionStore { return s.store }
+
+func (s *Server) deliveryControlStore() DeliveryControlStore { return s.store }
 
 func (s *Server) notificationChannelStore() NotificationChannelStore { return s.store }
 

@@ -135,6 +135,11 @@ func (q *Queries) UpdateWebhookSubscription(ctx context.Context, scope ProjectSc
 		return fmt.Errorf("update webhook subscription: %w", err)
 	}
 	return q.changeConfig(ctx, projectID, func(ctx context.Context, q *Queries) error {
+		if sub.Active {
+			if err := q.requireRoomToActivate(ctx, projectID, sub.ID); err != nil {
+				return fmt.Errorf("update webhook subscription: %w", err)
+			}
+		}
 		tag, err := q.db.Exec(ctx, `
 			UPDATE webhook_subscriptions SET event_types = $3, active = $4
 			WHERE id = $1 AND project_id = $2 AND `+liveProject("$2"),

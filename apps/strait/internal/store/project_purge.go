@@ -267,6 +267,8 @@ var purgeSteps = []purgeStep{
 	// follow.
 	purgeOrdered("webhook_deliveries", "id"),
 	purgeOwned("webhook_subscriptions"),
+	purgeOwned("webhook_url_approvals"),
+	purgeOwned("webhook_url_reviews"),
 	purgeOrdered("notification_deliveries", "id"),
 	purgeOwned("notification_channels"),
 	purgeOrdered("log_drain_cursors", keyProjectID, "drain_id"),

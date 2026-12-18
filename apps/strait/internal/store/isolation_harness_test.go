@@ -90,6 +90,9 @@ var isolationScoped = map[string]isolationCase{
 	"approval_routes":   isolationApprovalRoute,
 	"approval_settings": isolationApprovalSettings,
 	"approvals":         isolationApproval,
+
+	"webhook_url_approvals": isolationWebhookURLApproval,
+	"webhook_url_reviews":   isolationWebhookURLReview,
 }
 
 var isolationUnscoped = map[string]string{
