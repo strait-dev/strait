@@ -1351,7 +1351,7 @@ func TestRelayOrder(t *testing.T) {
 	})
 }
 
-func FuzzRelayOrderAcrossAggregates(f *testing.F) {
+func FuzzRelayOrderAcrossAggregates_EVT053(f *testing.F) {
 	f.Add([]byte{0, 1, 0, 1, 2}, uint8(2))
 	f.Add([]byte{3, 3, 3}, uint8(1))
 

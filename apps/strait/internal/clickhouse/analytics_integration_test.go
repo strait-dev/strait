@@ -68,7 +68,7 @@ func TestAnalyticsCountsOnClickHouse(t *testing.T) {
 		wait("expired", "timed_out"),
 	})
 
-	t.Run("EVT-220 approval statistics count each approval once, in its last state", func(t *testing.T) {
+	t.Run("PIPE-124 EVT-220 approval statistics count each approval once, in its last state", func(t *testing.T) {
 		stats, err := analytics.GetApprovalStats(ctx, project, at.Add(-time.Hour), at.Add(time.Hour))
 		require.NoError(t, err)
 		assert.Equal(t, 4, stats.TotalRequested)
