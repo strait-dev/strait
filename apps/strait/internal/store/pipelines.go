@@ -16,8 +16,7 @@ import (
 )
 
 // CreatePipeline writes a pipeline and its first version, with the given steps, in one statement. It
-// fills in the ids and defaults of steps. It returns ErrRowChanged when the pipeline was changed after w was
-// read.
+// fills in the ids and defaults of steps.
 //
 //nolint:maintidx // One insert with a parameter per column.
 func (q *Queries) CreatePipeline(ctx context.Context, w *domain.Pipeline, steps ...domain.PipelineStep) error {

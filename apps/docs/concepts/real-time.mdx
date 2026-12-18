@@ -39,7 +39,7 @@ source.onerror = () => {
 };
 ```
 
-A run that has ended answers `410` instead of a stream, also when it ends while the stream opens. When the server cannot reach Redis, the run, chunk, and log streams answer `500` or `503`. `EventSource` does not retry after such an answer, so open a new one yourself.
+A run that has ended answers `410` instead of a stream, also when it ends while the stream opens. `EventSource` does not connect again after a `410`. When the server cannot reach Redis, the stream sends an `error` event and ends, and `EventSource` connects again by itself.
 
 ## Event Types
 

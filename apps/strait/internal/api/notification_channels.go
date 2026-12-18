@@ -240,13 +240,15 @@ func (s *Server) handleUpdateNotificationChannel(ctx context.Context, input *Upd
 	req := input.Body
 	var ch *domain.NotificationChannel
 	// The write puts every setting back, so the channel is locked before it is read.
-	if err := s.inSavepoint(ctx, nil, func(ctx context.Context, _ store.DBTX) error {
+	err = s.inSavepoint(ctx, nil, func(ctx context.Context, _ store.DBTX) error {
 		if err := s.lockForEdit(ctx, projectID, store.EditedNotificationChannel, input.ChannelID); err != nil {
 			return err
 		}
+		var err error
 		ch, err = s.editNotificationChannel(ctx, scope, input.ChannelID, &req)
 		return err
-	}); err != nil {
+	})
+	if err != nil || ch == nil {
 		return nil, err
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionNotificationChannelUpdated, "notification_channel", ch.ID, map[string]any{

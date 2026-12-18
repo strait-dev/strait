@@ -382,8 +382,8 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 		// Leases go first: a flush or a reap of one writes the project's usage_daily.
 		`DELETE FROM usage_leases WHERE project_id = $1`,
 		`DELETE FROM usage_daily WHERE project_id = $1`,
-		`UPDATE jobs SET enabled = false WHERE project_id = $1`,
-		`UPDATE pipelines SET enabled = false WHERE project_id = $1`,
+		`UPDATE jobs SET enabled = false, updated_at = NOW() WHERE project_id = $1`,
+		`UPDATE pipelines SET enabled = false, updated_at = NOW() WHERE project_id = $1`,
 		`UPDATE projects SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1`,
 	}
 	for _, query := range cleanupQueries {

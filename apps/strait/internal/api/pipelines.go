@@ -315,29 +315,18 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 	if err := validateUpdatePipelineRequest(&req); err != nil {
 		return nil, err
 	}
-	var (
-		state     *updatePipelineState
-		unchanged bool
-	)
-	if err := s.editRow(ctx, store.EditedPipeline, input.PipelineID, func(ctx context.Context) (string, error) {
+	state, err := editRow(ctx, s, store.EditedPipeline, input.PipelineID, func(ctx context.Context) (*updatePipelineState, string, error) {
 		wf, err := s.ownedPipeline(ctx, input.PipelineID)
 		if err != nil {
-			return "", err
+			return nil, "", err
 		}
-		if err := s.requirePipelineEnvironment(ctx, wf.ID); err != nil {
-			return "", err
-		}
-		if state, err = s.preparePipelineUpdate(ctx, wf, req); err != nil {
-			return "", err
-		}
-		if unchanged, err = s.pipelineUpdateIsNoop(ctx, state, req); err != nil || unchanged {
-			return "", err
-		}
-		return wf.ProjectID, s.persistPipelineUpdate(ctx, state, req)
-	}); err != nil {
+		state, err := s.editPipeline(ctx, wf, req)
+		return state, wf.ProjectID, err
+	})
+	if err != nil {
 		return nil, err
 	}
-	if unchanged {
+	if state.unchanged {
 		return s.unchangedPipelineOutput(ctx, state)
 	}
 
@@ -346,6 +335,27 @@ func (s *Server) handleUpdatePipeline(ctx context.Context, input *UpdatePipeline
 		return nil, err
 	}
 	return &UpdatePipelineOutput{Body: resp}, nil
+}
+
+// editPipeline checks an edit of wf and writes it as the next version, unless it changes nothing.
+func (s *Server) editPipeline(ctx context.Context, wf *domain.Pipeline, req updatePipelineRequest) (*updatePipelineState, error) {
+	if err := s.requirePipelineEnvironment(ctx, wf.ID); err != nil {
+		return nil, err
+	}
+	state, err := s.preparePipelineUpdate(ctx, wf, req)
+	if err != nil {
+		return nil, err
+	}
+	if state.unchanged, err = s.pipelineUpdateIsNoop(ctx, state, req); err != nil {
+		return nil, err
+	}
+	if state.unchanged {
+		return state, nil
+	}
+	if err := s.persistPipelineUpdate(ctx, state, req); err != nil {
+		return nil, err
+	}
+	return state, nil
 }
 
 func (s *Server) unchangedPipelineOutput(ctx context.Context, state *updatePipelineState) (*UpdatePipelineOutput, error) {
@@ -381,6 +391,8 @@ type updatePipelineState struct {
 	previousVersionID string
 	previousVersion   int
 	previousCron      string
+	// unchanged means the request changes nothing, so no version was written.
+	unchanged bool
 }
 
 func newUpdatePipelineState(wf *domain.Pipeline) *updatePipelineState {

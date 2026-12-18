@@ -201,20 +201,20 @@ func (s *Server) handleUpdateEnvironment(ctx context.Context, input *UpdateEnvir
 		return nil, err
 	}
 	req := input.Body
-	var env *domain.Environment
-	if err := s.editRow(ctx, store.EditedEnvironment, input.EnvID, func(ctx context.Context) (string, error) {
-		var err error
-		if env, err = ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID); err != nil {
-			return "", err
+	env, err := editRow(ctx, s, store.EditedEnvironment, input.EnvID, func(ctx context.Context) (*domain.Environment, string, error) {
+		env, err := ownedEnvironment(ctx, s.environmentStore(), scope, input.EnvID)
+		if err != nil {
+			return nil, "", err
 		}
 		if err := s.applyEnvironmentUpdate(ctx, env, &req); err != nil {
-			return "", err
+			return nil, "", err
 		}
 		if err := s.projectService().UpdateEnvironment(ctx, scope, env); err != nil {
-			return env.ProjectID, environmentAPIError(err, "update")
+			return nil, env.ProjectID, environmentAPIError(err, "update")
 		}
-		return env.ProjectID, nil
-	}); err != nil {
+		return env, env.ProjectID, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 

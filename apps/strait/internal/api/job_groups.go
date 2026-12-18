@@ -110,24 +110,26 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 		return nil, err
 	}
 	req := input.Body
-	var group *domain.JobGroup
-	if err := s.editRow(ctx, store.EditedJobGroup, input.GroupID, func(ctx context.Context) (string, error) {
-		var err error
-		if group, err = ownedJobGroup(ctx, s.jobGroupStore(), scope, input.GroupID); err != nil {
-			return "", err
+	group, err := editRow(ctx, s, store.EditedJobGroup, input.GroupID, func(ctx context.Context) (*domain.JobGroup, string, error) {
+		group, err := ownedJobGroup(ctx, s.jobGroupStore(), scope, input.GroupID)
+		if err != nil {
+			return nil, "", err
 		}
 		setIfGiven(&group.Name, req.Name)
 		setIfGiven(&group.Slug, req.Slug)
 		setIfGiven(&group.Description, req.Description)
 		err = s.jobGroupStore().UpdateJobGroup(ctx, scope, group)
 		switch {
-		case err == nil, errors.Is(err, store.ErrRowChanged):
-			return scope.ProjectID(), err
+		case err == nil:
+			return group, scope.ProjectID(), nil
+		case errors.Is(err, store.ErrRowChanged):
+			return nil, scope.ProjectID(), err
 		case errors.Is(err, store.ErrJobGroupNotFound):
-			return "", huma.Error404NotFound("job group not found")
+			return nil, "", huma.Error404NotFound("job group not found")
 		}
-		return "", internalError("failed to update job group", err)
-	}); err != nil {
+		return nil, "", internalError("failed to update job group", err)
+	})
+	if err != nil {
 		return nil, err
 	}
 	s.emitAuditEvent(ctx, domain.AuditActionJobGroupUpdated, "job_group", group.ID, map[string]any{

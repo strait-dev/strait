@@ -189,18 +189,20 @@ func (s *Server) handleValidatePipelineDraft(ctx context.Context, input *Pipelin
 
 // handlePublishPipelineDraft makes the draft the next version of the pipeline.
 func (s *Server) handlePublishPipelineDraft(ctx context.Context, input *PipelineDraftInput) (*UpdatePipelineOutput, error) {
-	var (
-		state *updatePipelineState
-		req   updatePipelineRequest
-	)
-	if err := s.editRow(ctx, store.EditedPipeline, input.PipelineID, func(ctx context.Context) (string, error) {
-		var err error
-		state, req, err = s.publishPipelineDraft(ctx, input.PipelineID)
-		if state == nil {
-			return "", err
+	var req updatePipelineRequest
+	state, err := editRow(ctx, s, store.EditedPipeline, input.PipelineID, func(ctx context.Context) (*updatePipelineState, string, error) {
+		wf, draft, draftReq, err := s.loadPipelineDraft(ctx, input.PipelineID)
+		if err != nil {
+			return nil, "", err
 		}
-		return state.pipeline.ProjectID, err
-	}); err != nil {
+		req = draftReq
+		state, err := s.publishPipelineDraft(ctx, wf, draft, req)
+		if err != nil {
+			return nil, wf.ProjectID, err
+		}
+		return state, wf.ProjectID, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	resp, err := s.updatedPipelineResponse(ctx, state, req)
@@ -210,24 +212,22 @@ func (s *Server) handlePublishPipelineDraft(ctx context.Context, input *Pipeline
 	return &UpdatePipelineOutput{Body: resp}, nil
 }
 
-func (s *Server) publishPipelineDraft(ctx context.Context, pipelineID string) (*updatePipelineState, updatePipelineRequest, error) {
-	wf, draft, req, err := s.loadPipelineDraft(ctx, pipelineID)
-	if err != nil {
-		return nil, req, err
-	}
+func (s *Server) publishPipelineDraft(
+	ctx context.Context, wf *domain.Pipeline, draft *domain.PipelineDraft, req updatePipelineRequest,
+) (*updatePipelineState, error) {
 	if err := s.requirePipelineEnvironment(ctx, wf.ID); err != nil {
-		return nil, req, err
+		return nil, err
 	}
 	// Before the checks below, which compare the draft with the version that replaced its base.
 	if draft.BaseVersion != wf.Version {
-		return nil, req, pipelineWriteError(store.ErrPipelineDraftStale, wf.Slug, "")
+		return nil, pipelineWriteError(store.ErrPipelineDraftStale, wf.Slug, "")
 	}
 	state, err := s.preparePipelineUpdate(ctx, wf, req)
 	if err != nil {
-		return nil, req, err
+		return nil, err
 	}
 	if err := s.pipelineStore().PublishPipelineDraft(ctx, draft, wf, state.candidateSteps); err != nil {
-		return state, req, pipelineWriteError(err, wf.Slug, "failed to publish pipeline draft")
+		return nil, pipelineWriteError(err, wf.Slug, "failed to publish pipeline draft")
 	}
-	return state, req, nil
+	return state, nil
 }

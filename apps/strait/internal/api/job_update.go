@@ -74,14 +74,17 @@ func (s *Server) handleUpdateJob(ctx context.Context, input *UpdateJobInput) (*U
 		return nil, err
 	}
 
-	var job *domain.Job
-	if err := s.editRow(ctx, store.EditedJob, input.JobID, func(ctx context.Context) (string, error) {
-		var err error
-		if job, err = s.ownedJob(ctx, input.JobID); err != nil {
-			return "", err
+	job, err := editRow(ctx, s, store.EditedJob, input.JobID, func(ctx context.Context) (*domain.Job, string, error) {
+		job, err := s.ownedJob(ctx, input.JobID)
+		if err != nil {
+			return nil, "", err
 		}
-		return job.ProjectID, s.editJob(ctx, job, req)
-	}); err != nil {
+		if err := s.editJob(ctx, job, req); err != nil {
+			return nil, job.ProjectID, err
+		}
+		return job, job.ProjectID, nil
+	})
+	if err != nil {
 		return nil, err
 	}
 

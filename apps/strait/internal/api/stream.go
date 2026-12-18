@@ -193,7 +193,8 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 	}
 
 	if s.pubsub == nil {
-		respondError(w, r, http.StatusServiceUnavailable, "streaming not available")
+		slog.Error("pubsub not configured", fieldRunID, runID, "channel", opts.channel)
+		s.endUnopenedSSE(w, runID, "streaming not available")
 		return
 	}
 
@@ -203,7 +204,8 @@ func (s *Server) streamSSE(w http.ResponseWriter, r *http.Request, opts sseStrea
 	channel := fmt.Sprintf(opts.channel, runID)
 	sub, err := s.pubsub.Subscribe(ctx, channel)
 	if err != nil {
-		respondServerError(w, r, "failed to subscribe", err)
+		slog.Error("failed to subscribe", fieldRunID, runID, "channel", channel, fieldError, err)
+		s.endUnopenedSSE(w, runID, "failed to subscribe")
 		return
 	}
 	defer sub.Close()
@@ -241,6 +243,19 @@ func (s *Server) admitRunStream(w http.ResponseWriter, r *http.Request, runID st
 		return nil, false
 	}
 	return run, true
+}
+
+// endUnopenedSSE answers a stream that cannot subscribe: an event stream that says why and ends. It is not an
+// error status, after which a browser's EventSource would not connect again when the server has recovered.
+func (s *Server) endUnopenedSSE(w http.ResponseWriter, runID, message string) {
+	response := s.startSSE(w)
+	defer response.finish()
+	if err := response.send(func(w io.Writer) error {
+		_, err := fmt.Fprintf(w, "event: error\ndata: {\"error\":\"%s\"}\n\n", message)
+		return err
+	}); err != nil {
+		slog.Warn("failed to write SSE error", fieldRunID, runID, fieldError, err)
+	}
 }
 
 // runGoesOn reads the run again after the subscription: an end before it was sent to nobody and is not sent

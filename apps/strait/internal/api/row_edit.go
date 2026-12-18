@@ -23,24 +23,25 @@ func (s *Server) rowEditStore() RowEditStore { return s.store }
 // write refuses a copy that is no longer current with store.ErrRowChanged. The edit then runs once more from
 // the locked row, so two requests that change different fields both stand and neither caller sees the other.
 // The first run takes no lock, because an edit may look up a customer's host while it checks the request.
-// edit returns the project of the row, and must leave what follows the write, such as the audit event, to
-// its caller.
-func (s *Server) editRow(ctx context.Context, row store.EditedRow, id string, edit func(context.Context) (string, error)) error {
-	projectID, err := edit(ctx)
+// edit returns the row as written and its project, and must leave what follows the write, such as the audit
+// event, to its caller.
+func editRow[T any](ctx context.Context, s *Server, row store.EditedRow, id string, edit func(context.Context) (T, string, error)) (T, error) {
+	edited, projectID, err := edit(ctx)
 	if !errors.Is(err, store.ErrRowChanged) {
-		return err
+		return edited, err
 	}
 	err = s.inSavepoint(ctx, nil, func(ctx context.Context, _ store.DBTX) error {
 		if err := s.lockForEdit(ctx, projectID, row, id); err != nil {
 			return err
 		}
-		_, err := edit(ctx)
+		var err error
+		edited, _, err = edit(ctx)
 		return err
 	})
 	if errors.Is(err, store.ErrRowChanged) {
-		return huma.Error409Conflict(string(row) + " was modified concurrently -- retry with latest version")
+		err = huma.Error409Conflict(string(row) + " was modified concurrently -- retry with latest version")
 	}
-	return err
+	return edited, err
 }
 
 func (s *Server) lockForEdit(ctx context.Context, projectID string, row store.EditedRow, id string) error {
