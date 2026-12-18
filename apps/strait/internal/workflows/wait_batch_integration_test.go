@@ -32,6 +32,7 @@ func (s *selectDB) waitState(t *testing.T, run string, step uuid.UUID) (state st
 // no event, so the event is there for another wait of the run, which no later timer would bring it to.
 func TestWFL265_ALosingBranchOfASelectLeavesItsEventToTheOtherWaitsOfTheRun(t *testing.T) {
 	selectAndWait := func(t *testing.T, s *selectDB, second store.WorkflowWaitSpec) (run string, alone store.WorkflowWaitStep) {
+		t.Helper()
 		run = s.run(t)
 		require.Equal(t, store.StepStateWaiting, s.open(t, run, 0, selectStep(eventBranch("a"), second)).State)
 		alone = eventStep("alone", "b", 0, nil)
@@ -94,6 +95,25 @@ func TestWFL266_AnEventWakesTheRunCreatedBeforeItAndNotTheOneCreatedAfter(t *tes
 	s.fire(t)
 	assert.JSONEq(t, `{"n":1}`, string(s.decisionOf(t, before, "shipped").Result))
 	assert.JSONEq(t, `{"n":2}`, string(s.decisionOf(t, after, "shipped").Result))
+}
+
+// WFL-268: the timer of an event that was stored before the run was created fires after the run opened its wait. The
+// wait does not take the event, and the next one ends it.
+func TestWFL268_ALateTimerOfAnEventOlderThanTheRunDoesNotWakeIt(t *testing.T) {
+	s := newSelectDB(t, "workflows-wait-batch-late")
+	step := eventStep("shipped", "order.shipped", 0, nil)
+	old := s.sendEvent(t, "order.shipped", `{"n":1}`)
+	run := s.run(t)
+	require.Equal(t, store.StepStateWaiting, s.open(t, run, 0, step).State)
+	var timers int
+	require.NoError(t, s.pool.QueryRow(t.Context(), `SELECT count(*) FROM timers WHERE subject_id = $1 AND kind = $2`, old, string(store.TimerWorkflowEvent)).Scan(&timers))
+	require.Equal(t, 1, timers, "the event still asks for a delivery")
+
+	s.fire(t)
+	assert.Equal(t, store.WorkflowWaitOpen, s.waitState(t, run, step.Key))
+	s.sendEvent(t, "order.shipped", `{"n":2}`)
+	s.fire(t)
+	assert.JSONEq(t, `{"n":2}`, string(s.decisionOf(t, run, "shipped").Result))
 }
 
 // WFL-118: two branches of a select are ready in one batch. One wins and the other is closed: of two events the

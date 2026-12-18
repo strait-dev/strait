@@ -5,6 +5,7 @@ package store_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -77,4 +78,32 @@ func TestConform_WFL237_CleanupCallSavesNoNewStep(t *testing.T) {
 	assert.True(t, reply.Saved[0].Fresh)
 	rec.do("EndOne", []any{true}, wftrace.Set("over", []any{1}))
 	rec.conform()
+}
+
+// WFL-269: a run has several claims of one attempt, one for each call. When the run ended during its last call, the
+// end of a call of an older claim says nothing about the last one, so the cleanups keep waiting for that.
+func TestConform_WFL269_TheEndOfAnOldClaimDoesNotReleaseTheCleanups(t *testing.T) {
+	ctx := context.Background()
+	mustClean(t, ctx)
+	q := mustStore(t)
+	run := mustLifecycleRun(t, ctx, newID(), "")
+	mustClaimLifecycleRun(t, ctx, &run)
+	registerCleanups(t, ctx, q, run, cleanupTrace(t), 1)
+	old := run
+	mustClaimLifecycleRun(t, ctx, &run)
+	require.Greater(t, run.claim, old.claim)
+	_, err := q.CancelWorkflowRun(ctx, run.scope(t), run.id, "", time.Now())
+	require.NoError(t, err)
+
+	move := endLifecycleCall(t, ctx, q, old, store.WorkflowCallMove{To: domain.RunStateCompleted})
+	assert.Empty(t, move.To)
+	require.NoError(t, q.ReleaseWorkflowCleanup(ctx, old.id, 1, old.claim))
+	cleanup, ok := readCleanupOf(t, ctx, run.id)
+	require.True(t, ok)
+	assert.Equal(t, "scheduled", cleanup.state)
+	assert.True(t, cleanup.scheduledAt.After(time.Now().Add(50*time.Minute)), "the last call may still run")
+
+	endLifecycleCall(t, ctx, q, run, store.WorkflowCallMove{To: domain.RunStateCompleted})
+	cleanup, _ = readCleanupOf(t, ctx, run.id)
+	assert.False(t, cleanup.scheduledAt.After(time.Now()), "the end of the last call makes them due")
 }
