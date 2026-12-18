@@ -181,7 +181,8 @@ its due time and wake on the database clock. `ClockBinary(tb)`, `NewClock(tb)`, 
   `RelayFailoverBound`, 45 s), `TerminateBackend`, and `WaitBackendGone`.
 - `HoldRelayAt(ctx, point)` stops a pass inside the database at `RelayAfterDeliveryRows(runID)`
   or `RelayBeforeMark()`, with `RelayGate.WaitHeld`, `Release`, and `Remove`.
-  `FailRelayDelivery(ctx, runID)` makes one run's delivery fail until repaired.
+  `FailRelayDelivery(ctx, runID)` makes one run's notification fail until repaired, and `RelayOwed` reads what
+  the relay noted about it.
   `LockRelayFence` and `RelayStandIn.TakeOver` move the fence as a successor would, and
   `Process.LogsStaleFenceBesides` reads the log line of the relay that lost it.
 - `NewRelayProject` or `RelayProjectFor` give a project with a webhook subscription and a

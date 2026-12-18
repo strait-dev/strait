@@ -25,7 +25,7 @@ everystate -config specs/sinkowed/SinkOwed.cfg specs/sinkowed/SinkOwed.tla
 
 | Action | Code, in `internal/events` unless named |
 |---|---|
-| `Pass` | `Relay.publishBatch`: `share` decides what each sink is owed at once, `writeTogether` and `writeApart` write, and the note is `store.NoteOwedSinks` next to `MarkOutboxEvents` |
+| `Pass` | `Relay.deliver`: `share` decides what each sink is owed at once, all sinks are written together or else by `Relay.deliverApart`, and the note is `store.NoteOwedSinks` next to `MarkOutboxEvents` |
 | `Try` | `Relay.tryOut`: one statement for all, then one event at a time |
 | `Retry` | `Relay.retrySink`: `store.ListOwedSinkEvents` gives the first owed event of each object, the one that has waited longest since its last try first, and `store.SettleOwedSinkEvents` clears what was written |
 | `avoided`, `proof` | `sinkStates`, in the memory of the leader |
@@ -54,6 +54,6 @@ everystate -config specs/sinkowed/SinkOwed.cfg specs/sinkowed/SinkOwed.tla
 - A failed try counts when the sink took a row since the last one. With as many separate outages as
   there are tries, each ending and starting between two tries of the same event, the relay would give up
   on an event that is not at fault. The limit is 10.
-- A timeout, after which the rest of the batch is not tried in that transaction.
+- A timeout, after which the rest of the batch is not tried in that transaction and the next retry tries one event.
 - Two events of one object that are committed out of order ([outbox](../outbox/README.md), "Producers of
   one run are serialized").

@@ -363,5 +363,6 @@ var purgeSteps = []purgeStep{
 
 	// Last, so that the events captured for the deletes above go too.
 	purgeOwned("event_export_dead"),
+	purgeOwned("event_sink_owed"),
 	purgePartitioned("event_outbox", "id"),
 }

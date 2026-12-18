@@ -58,6 +58,7 @@ var schemaNaturalKeys = map[string]string{
 	"timers":                    "kind,subject_id",
 	"usage_daily":               "project_id,day,meter,shard",
 	"usage_lease_shards":        "lease_id,shard",
+	"event_sink_owed":           "event_id,sink",
 	"webhook_url_approvals":     "project_id,url_hash",
 	"webhook_url_reviews":       "project_id",
 	"workflow_run_steps":        "run_id,step_key",
@@ -89,6 +90,7 @@ var schemaOtherIDs = map[string]string{
 var schemaTextReferences = map[string]bool{
 	// An event trigger's id is text, so the column that names any aggregate is too.
 	"event_outbox.aggregate_id":           true,
+	"event_sink_owed.aggregate_id":        true,
 	"anomaly_settings.org_id":             true,
 	"api_keys.org_id":                     true,
 	"billing_cost_events.org_id":          true,

@@ -140,6 +140,32 @@ func TestOutboxRetention(t *testing.T) {
 		}
 	})
 
+	t.Run("EVT-067 EVT-239 a row a sink is owed keeps its day, and for 14 days when it is given up on", func(t *testing.T) {
+		for _, days := range []int{0, 1} {
+			setup(t, days)
+			id := addOutboxRow(t, ctx, outboxRow{at: day, published: true, exported: true})
+			note := store.OwedSinkEvent{
+				EventID: id, Sink: "webhook deliveries", ProjectID: testutil.ID("project-outbox-retention"),
+				AggregateType: "run", AggregateID: id, Seq: 1, NextAttemptAt: day,
+			}
+			require.NoError(t, q.NoteOwedSinks(ctx, system, []store.OwedSinkEvent{note}, day))
+
+			// The application role, outside any transaction, as the relay calls it.
+			prune(t, midnight.AddDate(0, 1, 0))
+			assert.True(t, outboxHas(t, ctx, id), "owed for a month")
+
+			failedAt := midnight.AddDate(0, 1, 0)
+			note.Failed = true
+			require.NoError(t, q.SettleOwedSinkEvents(ctx, system, note.Sink, nil, []store.OwedSinkEvent{note}, failedAt))
+			prune(t, failedAt.Add(outboxFailedFor-time.Minute))
+			assert.True(t, outboxHas(t, ctx, id), "given up on for less than 14 days")
+
+			prune(t, failedAt.Add(outboxFailedFor+time.Minute))
+			assert.False(t, outboxHas(t, ctx, id))
+			assert.Zero(t, sweepCount(t, ctx, `SELECT count(*) FROM event_sink_owed`))
+		}
+	})
+
 	t.Run("EVT-068 a failed row is kept for 14 days after it failed", func(t *testing.T) {
 		setup(t, 1)
 		failedAt := midnight.Add(-time.Hour)

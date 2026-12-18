@@ -154,11 +154,6 @@ func (e *batchEvent) mayDeliver() bool {
 	return known
 }
 
-// writes reports whether the event has rows.
-func (e *batchEvent) writes() bool {
-	return len(e.webhooks) > 0 || len(e.notifications) > 0 || e.entry != nil || e.sample != nil || e.drainRun != nil
-}
-
 // admit decodes the batch and sets aside for the next pass what would take the
 // log drain past its bound, with everything behind it in the same aggregate. One
 // event can announce a whole batch of entries, so what a pass hands the drain is

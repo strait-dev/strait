@@ -21,6 +21,7 @@ var schemaIndexesNotByProject = map[string][]string{
 		"idx_api_keys_grace_expires_at", "idx_batch_buffer_created", "idx_big_values_sweep_after", "idx_cli_device_codes_expires_at",
 		"idx_connections_revoked", "idx_debounce_pending_fire", "idx_enqueue_outbox_unconsumed",
 		"idx_event_outbox_failed", "idx_event_outbox_pending", "idx_event_outbox_unexported",
+		"idx_event_sink_owed_due", "idx_event_sink_owed_failed", "idx_event_sink_owed_oldest",
 		"idx_idempotency_keys_expires", "idx_job_memory_ttl", "idx_jobs_on_batch_window_secs_batch_max_size",
 		"idx_outbox_history_consumed_at", "idx_run_cost_owed_owed_at",
 		"idx_run_parked_gated", "idx_runs_due", "idx_runs_expires", "idx_runs_held", "idx_runs_live",

@@ -192,6 +192,7 @@ bound key.
 | `cost_budgets` | project | none | A limit on an organization, a project or a job. |
 | `cost_stats_hourly` | project | none | Cost totals of the project. |
 | `environments` | project | none | The environments themselves. |
+| `event_sink_owed` | project | none | What a sink of the event relay did not get, by the event's id; the event has the environment. |
 | `event_sources` | project | none | An inbound event source is shared by the project. |
 | `idempotency_keys` | project | none | A replayed API request is matched across the project. |
 | `job_groups` | project | none | A folder that may hold jobs of several environments. |
@@ -573,6 +574,9 @@ write the others. The relay in
   public id and `seq`.
 - The table is partitioned by day on the time inside the UUIDv7 id. Published partitions are
   dropped after a day; a partition with a failed event is kept for 14 days.
+- A sink that cannot take its rows does not hold back the others. The event is published, and
+  `event_sink_owed` notes in the same transaction what that sink missed. The event is kept until the
+  note is gone.
 - Its policy is in `000011_events_outbox`. Reads follow the rules above. An insert is also
   allowed from a session that never set a project, because capture triggers fire for every
   writer.

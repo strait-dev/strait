@@ -22,6 +22,13 @@ type Store interface {
 	HoldOutboxFence(ctx context.Context, system store.SystemScope, fence int64) (bool, error)
 	ListPendingOutboxEvents(ctx context.Context, system store.SystemScope, limit int) ([]store.OutboxEvent, error)
 	MarkOutboxEvents(ctx context.Context, system store.SystemScope, outcomes []store.OutboxOutcome, exportDone bool) error
+	// LimitSinkWrites shortens the time limits of the statements that follow in the
+	// transaction.
+	LimitSinkWrites(ctx context.Context) error
+	NoteOwedSinks(ctx context.Context, system store.SystemScope, owed []store.OwedSinkEvent, now time.Time) error
+	ListOwedSinkEvents(ctx context.Context, system store.SystemScope, sink string, now time.Time, limit int) ([]store.OwedSinkEvent, error)
+	SettleOwedSinkEvents(ctx context.Context, system store.SystemScope, sink string, done []string, failed []store.OwedSinkEvent, now time.Time) error
+	OldestOwedSinkEvents(ctx context.Context, system store.SystemScope, sinks []string) (map[string]time.Time, error)
 	ListUnexportedOutboxEvents(ctx context.Context, system store.SystemScope, maxVersion, limit int) ([]store.OutboxEvent, error)
 	ReadExportBatch(ctx context.Context, system store.SystemScope) (store.ExportBatch, error)
 	OpenExportBatch(ctx context.Context, system store.SystemScope, batch store.ExportBatch) (store.ExportBatch, error)

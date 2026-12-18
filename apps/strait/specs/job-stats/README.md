@@ -21,7 +21,7 @@ not safe to repeat: the transaction is what makes it happen once.
 | `Finish` | the statement that moves a run to a final state, or inserts it in one, and writes its event: `runMovedOutboxEffect` (`internal/store/run_sql.go`) and `runCreatedOutboxEffect` (`internal/store/run_intake.go`) |
 | `TakeFence` | `OutboxListener.TakeFence` |
 | `List` | `Relay.publishBatch`: `HoldOutboxFence`, then `ListPendingOutboxEvents` |
-| `Commit` | `writeRows` calling `FoldJobRunStats`, then `MarkOutboxEvents`, committed together |
+| `Commit` | `Relay.deliver`: `FoldJobRunStats`, then `MarkOutboxEvents`, committed together. When the fold fails, its note in `event_sink_owed` commits instead, and `Relay.retrySink` later commits the fold with the end of the note |
 | `Abort` | the pass's transaction rolling back: a crash, a lost session or a failed statement |
 | `FoldAlone` | not in the code: the fold as a write of its own, for `JobStatsBroken.cfg` |
 
@@ -37,7 +37,7 @@ Bounds: three runs, two relays, three fence changes, two rolled back passes.
 
 ## Left out
 
-- The fallback that writes a pass one event at a time. A savepoint that rolls back takes its fold
-  with it; [the outbox model](../outbox/README.md) covers which events are marked.
+- A fold that fails and is done later. A savepoint that rolls back takes its fold with it, and `WrittenOnce` in
+  [sinkowed](../sinkowed/README.md) covers the retry.
 - An event the relay gives up on after its last attempt. Its run is never counted.
 - Buckets, histogram bins and pruning of old rows, which unit and integration tests cover.

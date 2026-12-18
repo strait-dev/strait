@@ -188,9 +188,25 @@ groups:
           summary: Events could not be published
           runbook_url: https://docs.strait.dev/operations/live-updates-outage
           description: |
-            At least one outbox event reached its attempt limit and is no longer
-            retried. Read last_error on the event_outbox rows with failed_at set
-            before the retention window removes them.
+            At least one outbox event reached its attempt limit, for every sink
+            or for one, and is no longer retried. Read last_error on the rows of
+            event_outbox and event_sink_owed with failed_at set before the
+            retention window removes them.
+
+      - alert: StraitEventSinkBehind
+        expr: max by (sink) (strait_events_outbox_sink_oldest_owed_seconds) > 300
+        for: 5m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: A sink of the event relay does not take its rows
+          runbook_url: https://docs.strait.dev/operations/event-sink-behind
+          description: |
+            The relay could not write to the {{ $labels.sink }} sink for more
+            than 5 minutes. The other sinks are served. What this one misses is
+            kept in event_sink_owed and written once the sink takes its rows.
 
       - alert: StraitAnalyticsExportBehind
         expr: max(strait_events_outbox_oldest_unexported_seconds) > 900

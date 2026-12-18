@@ -77,6 +77,7 @@ var TenantSeeds = []TenantSeed{
 	{"timers", `INSERT INTO timers (kind, subject_id, project_id, fire_at) VALUES ('sleep', '{p}', '{p}', now() + interval '1 hour')`},
 	{"pipeline_dead_letters", `INSERT INTO pipeline_dead_letters (project_id, kind, subject_id, attempts, last_error) VALUES ('{p}', 'sleep', '{p}', 11, 'failed')`},
 	{"event_export_dead", `INSERT INTO event_export_dead (event_id, project_id, topic, payload, error) VALUES (uuidv7(), '{p}', 'run.created', '{}', 'refused')`},
+	{"event_sink_owed", `INSERT INTO event_sink_owed (event_id, sink, project_id, aggregate_type, aggregate_id, seq, next_attempt_at) VALUES (uuidv7(), 'webhook deliveries', '{p}', 'run', '{run}', 1, now())`},
 	{"project_roles", `INSERT INTO project_roles (id, project_id, name) VALUES ('{role}', '{p}', 'r')`},
 	{"project_member_roles", `INSERT INTO project_member_roles (project_id, user_id, role_id) VALUES ('{p}', 'u', '{role}')`},
 	{"oidc_claim_mappings", `INSERT INTO oidc_claim_mappings (project_id, claim_name, claim_value, role_id) VALUES ('{p}', 'c', 'v', '{role}')`},

@@ -772,6 +772,7 @@ var cleanedTables = []string{
 	"query_plan_baselines",
 	"event_outbox",
 	"event_export_dead",
+	"event_sink_owed",
 	"event_export_batch",
 	"log_drain_feed",
 	"schedules",

@@ -203,9 +203,9 @@ Abort(r) ==
                               ![r].batch = {}, ![r].poison = 0]
     /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags, batches>>
 
-\* writeRows for the whole pass under one savepoint. Everything goes in, or the
-\* savepoint is rolled back: because of one event that cannot be written, or for
-\* a reason that no single event carries (0).
+\* settle and deliver: the rows of the whole pass, or the notes of what a sink is
+\* owed. Everything goes in, or it does not: because of one event that fails, or
+\* for a reason that no single event carries (0).
 Bulk(r) ==
     /\ Running(r) /\ relay[r].pc = "listed" /\ relay[r].tx = "open"
     /\ \/ /\ relay' = [relay EXCEPT ![r].pc = "delivered"]
@@ -219,8 +219,8 @@ Bulk(r) ==
 \* The events that wait for the one that cannot be written, itself included.
 Behind(S, f) == IF f = 0 THEN {} ELSE {s \in Same(S, f) : s >= f}
 
-\* writeApart: one event at a time, each under its own savepoint. `batch` keeps
-\* the events that were written and `bad` the ones that count an attempt.
+\* An event that fails and the ones behind it stay out of the pass. `batch` keeps
+\* the events that were delivered and `bad` the ones that count an attempt.
 Fallback(r) ==
     /\ Running(r) /\ relay[r].pc = "apart" /\ relay[r].tx = "open"
     /\ LET b == relay[r].batch

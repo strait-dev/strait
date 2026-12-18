@@ -54,6 +54,7 @@ Check these metrics:
 | `strait_events_outbox_pending` | Events still to be published. |
 | `strait_events_outbox_failed` | Events the relay stopped retrying. Alert above 0. |
 | `strait_events_outbox_sink_errors_total` | Failed deliveries, by destination. |
+| `strait_events_outbox_sink_oldest_owed_seconds` | How long one destination has not taken its rows while the others went on. See [Event Sink Behind](/operations/event-sink-behind). |
 
 Then check:
 
@@ -70,6 +71,8 @@ During a handover the replaced process can still send live updates it had alread
 ## 4. If Events Failed
 
 An event is retried with a growing delay and is marked failed after 10 attempts. Failed events are kept for 14 days.
+
+An event can fail as a whole, which the query below shows, or for one destination only. For the second kind, go to [Event Sink Behind](/operations/event-sink-behind#4-if-the-relay-gave-up-on-an-event).
 
 ```sql
 SELECT id, project_id, topic, aggregate_id, attempts, last_error, failed_at
@@ -119,6 +122,7 @@ Expected result: readiness is healthy and live updates resume.
 
 ## Next
 
+- [Event Sink Behind](/operations/event-sink-behind)
 - [Real-time Updates](/concepts/real-time)
 - [Health and Readiness](/operations/health-readiness)
 - [Self-Host Health Check Failing](/guides/troubleshooting-self-host-health)

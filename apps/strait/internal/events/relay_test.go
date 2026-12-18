@@ -56,6 +56,11 @@ type relayMemory struct {
 	entries       []domain.AuditEvent
 	samples       []store.JobRunSample
 
+	// owed is event_sink_owed, and limited counts the transactions that shortened
+	// their time limits.
+	owed    []store.OwedSinkEvent
+	limited int
+
 	// fail names a call that returns its error: "audit", "webhook",
 	// "notification", "job stats", "log drain", "entries" or "mark".
 	fail map[string]error
@@ -122,6 +127,7 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 	drainRuns := len(m.drainRuns)
 	published, outcomes := maps.Clone(m.published), maps.Clone(m.outcomes)
 	exported, batch, dead := maps.Clone(m.exported), m.batch, len(m.dead)
+	owed := slices.Clone(m.owed)
 	outermost := m.depth == 0
 	if !outermost {
 		m.savepoints++
@@ -142,6 +148,7 @@ func (m *relayMemory) InTx(_ context.Context, fn func(Store) error) error {
 		m.published, m.outcomes = published, outcomes
 		m.exported, m.batch, m.dead = exported, batch, m.dead[:dead]
 		m.samples = m.samples[:samples]
+		m.owed = owed
 		return err
 	}
 	if outermost && m.afterCommit != nil {
@@ -179,6 +186,12 @@ func (m *relayMemory) ListPendingOutboxEvents(_ context.Context, _ store.SystemS
 			continue
 		}
 		event.Attempts = m.outcomes[event.ID].Attempts
+		for i := range m.owed {
+			o := &m.owed[i]
+			if !o.Failed && (aggregateKey{projectID: o.ProjectID, kind: o.AggregateType, id: o.AggregateID}) == key {
+				event.OwedSinks = append(event.OwedSinks, o.Sink)
+			}
+		}
 		out = append(out, event)
 	}
 	if len(out) > 0 {
@@ -203,6 +216,66 @@ func (m *relayMemory) MarkOutboxEvents(_ context.Context, _ store.SystemScope, o
 		}
 	}
 	return nil
+}
+
+func (m *relayMemory) LimitSinkWrites(context.Context) error {
+	m.limited++
+	return nil
+}
+
+func (m *relayMemory) NoteOwedSinks(_ context.Context, _ store.SystemScope, owed []store.OwedSinkEvent, _ time.Time) error {
+	m.owed = append(m.owed, owed...)
+	return nil
+}
+
+// ListOwedSinkEvents mirrors the query: due, and the first of its aggregate.
+func (m *relayMemory) ListOwedSinkEvents(_ context.Context, _ store.SystemScope, sink string, now time.Time, limit int) ([]store.OwedSinkEvent, error) {
+	same := func(a, b store.OwedSinkEvent) bool {
+		return a.ProjectID == b.ProjectID && a.AggregateType == b.AggregateType && a.AggregateID == b.AggregateID
+	}
+	live := lo.Filter(m.owed, func(o store.OwedSinkEvent, _ int) bool { return o.Sink == sink && !o.Failed })
+	due := lo.Filter(live, func(o store.OwedSinkEvent, _ int) bool {
+		return !o.NextAttemptAt.After(now) && !slices.ContainsFunc(live, func(e store.OwedSinkEvent) bool { return same(e, o) && e.Seq < o.Seq })
+	})
+	slices.SortFunc(due, func(a, b store.OwedSinkEvent) int {
+		return cmp.Or(a.NextAttemptAt.Compare(b.NextAttemptAt), cmp.Compare(a.Seq, b.Seq))
+	})
+	due = due[:min(len(due), limit)]
+	for i := range due {
+		if event, ok := lo.Find(m.events, func(e store.OutboxEvent) bool { return e.ID == due[i].EventID }); ok {
+			due[i].Event = &event
+		}
+	}
+	return due, nil
+}
+
+func (m *relayMemory) SettleOwedSinkEvents(
+	_ context.Context, _ store.SystemScope, sink string, done []string, failed []store.OwedSinkEvent, _ time.Time,
+) error {
+	if err := m.fail["settle owed"]; err != nil {
+		return err
+	}
+	m.owed = lo.FilterMap(m.owed, func(o store.OwedSinkEvent, _ int) (store.OwedSinkEvent, bool) {
+		if o.Sink != sink {
+			return o, true
+		}
+		if tried, ok := lo.Find(failed, func(f store.OwedSinkEvent) bool { return f.EventID == o.EventID }); ok {
+			return tried, true
+		}
+		return o, !slices.Contains(done, o.EventID)
+	})
+	return nil
+}
+
+func (m *relayMemory) OldestOwedSinkEvents(context.Context, store.SystemScope, []string) (map[string]time.Time, error) {
+	oldest := map[string]time.Time{}
+	for i := range m.owed {
+		o := &m.owed[i]
+		if !o.Failed {
+			oldest[o.Sink] = o.NextAttemptAt
+		}
+	}
+	return oldest, nil
 }
 
 func (m *relayMemory) ListUnexportedOutboxEvents(_ context.Context, _ store.SystemScope, maxVersion, limit int) ([]store.OutboxEvent, error) {
@@ -642,7 +715,7 @@ func TestRelayFeedsLogDrains(t *testing.T) {
 		}}, memory.drainRuns)
 	})
 
-	t.Run("EVT-034 a feed that cannot be written leaves the event unpublished", func(t *testing.T) {
+	t.Run("EVT-034 EVT-239 a feed that cannot be written is owed the run, and the others get it", func(t *testing.T) {
 		t.Parallel()
 		memory := newRelayMemory()
 		memory.drainProjects = []string{project}
@@ -653,10 +726,12 @@ func TestRelayFeedsLogDrains(t *testing.T) {
 
 		require.NoError(t, relay.Drain(t.Context()))
 
-		assert.Empty(t, memory.notifications)
-		assert.Empty(t, memory.audits)
-		assert.False(t, memory.published[memory.events[0].ID])
-		assert.Equal(t, "log drain feed: failed", memory.outcomes[memory.events[0].ID].Error)
+		assert.Len(t, memory.notifications, 1)
+		assert.Len(t, memory.audits, 1)
+		assert.True(t, memory.published[memory.events[0].ID])
+		require.Len(t, memory.owed, 1)
+		assert.Equal(t, sinkLogDrain, memory.owed[0].Sink)
+		assert.Equal(t, "log drain feed: failed", memory.owed[0].Error)
 	})
 }
 
@@ -743,18 +818,20 @@ func TestRelayKeepsProjectsApart(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest,tparallel // the subtests share one fixture and run in order
 func TestRelayRetries(t *testing.T) {
 	t.Parallel()
 	project := testutil.ID("relay-retry-project")
 
-	failing := func(t *testing.T, cause error) (*relayMemory, *Relay, *relayRecorder) {
+	// The payload of the event is of a version this relay cannot read, so it fails
+	// as a whole, for every sink.
+	failing := func(t *testing.T) (*relayMemory, *Relay, *relayRecorder) {
 		t.Helper()
 		memory := newRelayMemory()
 		memory.subscriptions = []domain.WebhookSubscription{relaySubscription(project, "https://example.com", "run.completed")}
 		memory.channels = []domain.NotificationChannel{relayChannel(project)}
-		memory.fail["notification"] = cause
-		memory.events = []store.OutboxEvent{relayRunEvent(t, 1, project, testutil.ID("relay-retry-run"), topicRunStateChanged, "completed")}
+		event := relayRunEvent(t, 1, project, testutil.ID("relay-retry-run"), topicRunStateChanged, "completed")
+		event.Version = maxEventVersion + 1
+		memory.events = []store.OutboxEvent{event}
 		relay, sinks := newTestRelay(t, memory, func(c *Config) { c.MaxAttempts = 3 })
 		return memory, relay, sinks
 	}
@@ -765,29 +842,33 @@ func TestRelayRetries(t *testing.T) {
 		memory.outcomes[id] = outcome
 	}
 
-	t.Run("EVT-034 a failed sink leaves no half fan-out", func(t *testing.T) {
-		memory, relay, sinks := failing(t, errors.New("insert failed"))
-		require.NoError(t, relay.Drain(context.Background()))
+	t.Run("EVT-034 an event that fails as a whole leaves no half fan-out", func(t *testing.T) {
+		t.Parallel()
+		memory, relay, sinks := failing(t)
+		require.NoError(t, relay.Drain(t.Context()))
 
 		id := memory.events[0].ID
 		assert.Empty(t, memory.webhooks)
+		assert.Empty(t, memory.notifications)
 		assert.Empty(t, memory.audits)
+		assert.Empty(t, memory.owed)
 		assert.Empty(t, sinks.messages)
 		assert.False(t, memory.published[id])
 		assert.Equal(t, 1, memory.outcomes[id].Attempts)
-		assert.Equal(t, "notification deliveries: failed", memory.outcomes[id].Error)
+		assert.Equal(t, "event version: failed", memory.outcomes[id].Error)
 		require.NotNil(t, memory.outcomes[id].NextAttemptAt)
 		assert.True(t, memory.outcomes[id].NextAttemptAt.After(time.Now()))
 	})
 
 	t.Run("EVT-059 it succeeds on a later attempt", func(t *testing.T) {
-		memory, relay, _ := failing(t, errors.New("insert failed"))
-		require.NoError(t, relay.Drain(context.Background()))
+		t.Parallel()
+		memory, relay, _ := failing(t)
+		require.NoError(t, relay.Drain(t.Context()))
 		id := memory.events[0].ID
 
-		delete(memory.fail, "notification")
+		memory.events[0].Version = maxEventVersion
 		due(memory, id)
-		require.NoError(t, relay.Drain(context.Background()))
+		require.NoError(t, relay.Drain(t.Context()))
 
 		assert.True(t, memory.published[id])
 		assert.Len(t, memory.webhooks, 1)
@@ -795,10 +876,11 @@ func TestRelayRetries(t *testing.T) {
 	})
 
 	t.Run("EVT-061 it is marked failed at the attempt limit and left alone", func(t *testing.T) {
-		memory, relay, _ := failing(t, errors.New("insert failed"))
+		t.Parallel()
+		memory, relay, _ := failing(t)
 		id := memory.events[0].ID
 		for range 3 {
-			require.NoError(t, relay.Drain(context.Background()))
+			require.NoError(t, relay.Drain(t.Context()))
 			if !memory.outcomes[id].Failed {
 				due(memory, id)
 			}
@@ -808,33 +890,37 @@ func TestRelayRetries(t *testing.T) {
 		assert.Nil(t, memory.outcomes[id].NextAttemptAt)
 
 		batches := len(memory.batches)
-		require.NoError(t, relay.Drain(context.Background()))
+		require.NoError(t, relay.Drain(t.Context()))
 		assert.Len(t, memory.batches, batches)
 	})
 
 	t.Run("EVT-060 other events keep flowing past a poison one", func(t *testing.T) {
-		memory, relay, _ := failing(t, errors.New("insert failed"))
+		t.Parallel()
+		memory, relay, _ := failing(t)
 		other := relayRunEvent(t, 2, project, testutil.ID("relay-retry-other"), topicRunStateChanged, "queued")
 		memory.events = append(memory.events, other)
 
-		require.NoError(t, relay.Drain(context.Background()))
+		require.NoError(t, relay.Drain(t.Context()))
 
 		assert.True(t, memory.published[other.ID])
 		assert.False(t, memory.published[memory.events[0].ID])
 	})
 
 	t.Run("EVT-062 last_error never repeats the cause", func(t *testing.T) {
-		secret := "postgres://admin:hunter2@db.internal/strait?payload=customer-data"
-		memory, relay, _ := failing(t, errors.New(secret))
+		t.Parallel()
+		memory, relay, _ := failing(t)
+		memory.events[0].Version = maxEventVersion
+		memory.fail["notification"] = errors.New("postgres://admin:hunter2@db.internal/strait?payload=customer-data")
 		var logs bytes.Buffer
 		relay.cfg.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 
-		require.NoError(t, relay.Drain(context.Background()))
+		require.NoError(t, relay.Drain(t.Context()))
 
-		stored := memory.outcomes[memory.events[0].ID].Error
-		assert.NotContains(t, stored, "hunter2")
-		assert.NotContains(t, stored, "customer-data")
+		require.Len(t, memory.owed, 1)
+		assert.Equal(t, "notification deliveries: failed", memory.owed[0].Error)
+		assert.Contains(t, logs.String(), "does not take its rows")
 		assert.NotContains(t, logs.String(), "hunter2")
+		assert.NotContains(t, logs.String(), "customer-data")
 		assert.Equal(t, "notification deliveries: timed out", describe(&sinkError{sink: sinkNotification, err: context.DeadlineExceeded}))
 	})
 }
@@ -883,7 +969,7 @@ func TestRelayAppendsAPassTogether(t *testing.T) {
 		assert.Equal(t, 3, marked, "so does the mark of the events")
 	})
 
-	t.Run("EVT-060 an entry the record refuses holds back its own event only", func(t *testing.T) {
+	t.Run("EVT-060 EVT-239 an entry the record refuses is owed alone", func(t *testing.T) {
 		t.Parallel()
 		memory := newMemory(t)
 		memory.refused = runs[1]
@@ -892,21 +978,18 @@ func TestRelayAppendsAPassTogether(t *testing.T) {
 		require.NoError(t, relay.Drain(t.Context()))
 
 		assert.Equal(t, []int{3, 1, 1, 1}, memory.appends, "one try together, then one per event")
-		good := []string{memory.events[0].ID, memory.events[2].ID}
 		require.Len(t, memory.audits, 2)
-		appended := []string{memory.audits[0].ID, memory.audits[1].ID}
-		assert.Equal(t, good, appended)
-		assert.Len(t, memory.webhooks, 2, "the refused event leaves no half fan-out")
-		assert.ElementsMatch(t, good, slices.Collect(maps.Keys(memory.published)))
-		// Announced before the append, so the try with all three announces all three in seq order and
-		// the retry announces the two that were delivered again.
-		assert.Equal(t, []string{memory.events[0].ID, memory.events[1].ID, memory.events[2].ID, good[0], good[1]},
-			envelopeIDs(t, sinks.messages))
-		assert.Equal(t, "audit: failed", memory.outcomes[memory.events[1].ID].Error)
-		assert.Equal(t, 1, memory.outcomes[memory.events[1].ID].Attempts, "one pass counts one attempt")
+		assert.Equal(t, []string{memory.events[0].ID, memory.events[2].ID}, []string{memory.audits[0].ID, memory.audits[1].ID})
+		assert.Len(t, memory.webhooks, 3, "the webhooks do not wait for the record")
+		assert.Len(t, memory.published, 3)
+		assert.Len(t, sinks.messages, 3, "the live updates go out once")
+		require.Len(t, memory.owed, 1)
+		assert.Equal(t, memory.events[1].ID, memory.owed[0].EventID)
+		assert.Equal(t, "audit: failed", memory.owed[0].Error)
+		assert.Equal(t, 1, memory.owed[0].Attempts, "the record took others, so the try counts")
 	})
 
-	t.Run("EVT-034 a delivery that fails takes its entry out of the batch", func(t *testing.T) {
+	t.Run("EVT-034 EVT-239 a delivery that fails does not take its entry out of the batch", func(t *testing.T) {
 		t.Parallel()
 		memory := newMemory(t)
 		memory.channels = []domain.NotificationChannel{relayChannel(project)}
@@ -916,10 +999,10 @@ func TestRelayAppendsAPassTogether(t *testing.T) {
 
 		require.NoError(t, relay.Drain(t.Context()))
 
-		assert.Equal(t, []int{1}, memory.appends)
-		require.Len(t, memory.audits, 1)
-		assert.Equal(t, memory.events[2].ID, memory.audits[0].ID)
-		assert.Empty(t, memory.webhooks)
+		assert.Equal(t, []int{3}, memory.appends)
+		assert.Len(t, memory.audits, 3)
+		assert.Len(t, memory.webhooks, 2)
+		assert.Len(t, memory.owed, 2)
 	})
 }
 
@@ -970,7 +1053,7 @@ func TestRelayWritesAPassAsSets(t *testing.T) {
 		assert.Len(t, memory.published, 3)
 	})
 
-	t.Run("EVT-060 EVT-055 a delivery that cannot be inserted holds back its aggregate only", func(t *testing.T) {
+	t.Run("EVT-060 EVT-055 a delivery that cannot be inserted holds back its aggregate in that sink only", func(t *testing.T) {
 		t.Parallel()
 		memory := newMemory(t)
 		memory.poisoned = runA
@@ -983,15 +1066,16 @@ func TestRelayWritesAPassAsSets(t *testing.T) {
 
 		require.NoError(t, relay.Drain(t.Context()))
 
-		assert.Equal(t, []string{before.ID, other.ID}, envelopeIDs(t, sinks.messages))
-		assert.ElementsMatch(t, []string{before.ID, other.ID}, slices.Collect(maps.Keys(memory.published)))
-		assert.Equal(t, "webhook deliveries: failed", memory.outcomes[poison.ID].Error)
-		assert.Equal(t, 1, memory.outcomes[poison.ID].Attempts)
-		assert.Zero(t, memory.outcomes[behind.ID].Attempts)
+		assert.Equal(t, []string{before.ID, poison.ID, behind.ID, other.ID}, envelopeIDs(t, sinks.messages))
+		assert.Len(t, memory.published, 4)
+		require.Len(t, memory.owed, 1)
+		assert.Equal(t, poison.ID, memory.owed[0].EventID)
+		assert.Equal(t, "webhook deliveries: failed", memory.owed[0].Error)
+		assert.Equal(t, 1, memory.owed[0].Attempts)
 		require.Len(t, memory.webhooks, 1)
 		assert.Equal(t, runB, memory.webhooks[0].RunID)
-		require.Len(t, memory.notifications, 1)
-		assert.Len(t, memory.audits, 2)
+		assert.Len(t, memory.notifications, 2)
+		assert.Len(t, memory.audits, 4)
 		assert.Equal(t, []int{2, 1, 1}, memory.webhookInserts, "together, then one event at a time")
 	})
 
@@ -1152,11 +1236,9 @@ func TestRelayLoopsAfterWork(t *testing.T) {
 
 	t.Run("EVT-055 an event that is backing off does not keep the relay looping", func(t *testing.T) {
 		memory := newRelayMemory()
-		memory.fail["audit"] = errors.New("audit unavailable")
-		memory.events = []store.OutboxEvent{
-			relayRunEvent(t, 1, project, testutil.ID("relay-loop-held"), topicRunCreated, "queued"),
-			event(2, "relay-loop-held"),
-		}
+		held := relayRunEvent(t, 1, project, testutil.ID("relay-loop-held"), topicRunCreated, "queued")
+		held.Version = maxEventVersion + 1
+		memory.events = []store.OutboxEvent{held, event(2, "relay-loop-held")}
 		relay, _ := newTestRelay(t, memory)
 
 		require.NoError(t, relay.Drain(context.Background()))
@@ -1224,8 +1306,8 @@ func TestRelayOrder(t *testing.T) {
 
 	t.Run("EVT-055 a backing-off event holds back its aggregate only", func(t *testing.T) {
 		memory := newRelayMemory()
-		memory.fail["audit"] = errors.New("audit unavailable")
 		first := relayRunEvent(t, 1, project, testutil.ID("relay-held"), topicRunCreated, "queued")
+		first.Version = maxEventVersion + 1
 		later := relayRunEvent(t, 2, project, testutil.ID("relay-held"), topicRunStateChanged, "running")
 		other := relayRunEvent(t, 3, project, testutil.ID("relay-free"), topicRunStateChanged, "running")
 		memory.events = []store.OutboxEvent{first, later, other}
@@ -1234,9 +1316,7 @@ func TestRelayOrder(t *testing.T) {
 		require.NoError(t, relay.Drain(context.Background()))
 		require.NoError(t, relay.Drain(context.Background()))
 
-		// The pass announces before it appends, so the try with every event announces all three in
-		// seq order; the retry that holds back the held aggregate announces the free event again.
-		assert.Equal(t, []string{first.ID, later.ID, other.ID, other.ID}, envelopeIDs(t, sinks.messages))
+		assert.Equal(t, []string{other.ID}, envelopeIDs(t, sinks.messages))
 		assert.False(t, memory.published[later.ID])
 		assert.Zero(t, memory.outcomes[later.ID].Attempts)
 	})

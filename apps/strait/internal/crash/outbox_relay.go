@@ -322,7 +322,7 @@ func (g *RelayGate) Remove(ctx context.Context) error {
 }
 
 // FailRelayDelivery makes every notification delivery of runID fail, so the
-// relay backs off its events. The returned function repairs it.
+// relay owes its events to that sink. The returned function repairs it.
 func (s *Stack) FailRelayDelivery(ctx context.Context, runID string) (func(context.Context) error, error) {
 	name := "crash_relay_refuse_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	for _, statement := range []string{
@@ -688,6 +688,27 @@ func (s *Stack) RelayRow(ctx context.Context, eventID string) (RelayRow, error) 
 			Scan(&row.Attempts, &row.NextAttemptAt, &row.PublishedAt)
 		return row, err
 	})
+}
+
+// RelayOwed is what the relay noted about an event the notifications did not get.
+type RelayOwed struct {
+	Attempts      int
+	NextAttemptAt time.Time
+}
+
+// RelayOwed reads the note of an event, and ok is false when there is none.
+func (s *Stack) RelayOwed(ctx context.Context, eventID string) (owed RelayOwed, ok bool, err error) {
+	owed, err = relayRead(ctx, func(ctx context.Context) (RelayOwed, error) {
+		var o RelayOwed
+		err := s.DB.QueryRow(ctx, `
+			SELECT attempts, next_attempt_at FROM event_sink_owed
+			WHERE event_id = $1 AND sink = 'notification deliveries'`, eventID).Scan(&o.Attempts, &o.NextAttemptAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return RelayOwed{Attempts: -1}, nil
+		}
+		return o, err
+	})
+	return owed, owed.Attempts >= 0, err
 }
 
 // RelayStream publishes one event at a time at a steady rate until Stop.

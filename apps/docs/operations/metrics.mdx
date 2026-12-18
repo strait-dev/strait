@@ -90,6 +90,7 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_events_outbox_pending` | gauge | Events still to be published |
 | `strait_events_outbox_published_total` | counter | Events the relay published |
 | `strait_events_outbox_sink_errors_total` | counter | Failed deliveries to a sink, by sink |
+| `strait_events_outbox_sink_oldest_owed_seconds` | gauge | How long a sink has been owed its oldest event, by sink, 0 when it is owed none |
 | `strait_events_outbox_timeline_rows_total` | counter | Run timeline rows the analytics export copied |
 | `strait_execution_trace_dispatch_duration_seconds` | histogram | HTTP dispatch roundtrip duration from execution trace |
 | `strait_execution_trace_queue_wait_duration_seconds` | histogram | Queue wait duration from execution trace |

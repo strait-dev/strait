@@ -39,6 +39,9 @@ type OutboxEvent struct {
 	Attempts      int
 	// Version is the shape of Payload. It is read only: an insert leaves it to the column's default.
 	Version int
+	// OwedSinks are the sinks that are owed an earlier event of the same aggregate.
+	// Only ListPendingOutboxEvents fills it.
+	OwedSinks []string
 }
 
 // OutboxOutcome is what one relay pass did with one event. An event with no
@@ -59,7 +62,8 @@ type OutboxOutcome struct {
 type OutboxBacklog struct {
 	Pending   int64
 	OldestAge time.Duration
-	Failed    int64
+	// Failed counts the events given up on, and the ones given up on for one sink.
+	Failed int64
 	// OldestUnexportedAge is the age of the oldest published event the analytics
 	// export is not done with, and zero when there is none.
 	OldestUnexportedAge time.Duration
@@ -222,8 +226,15 @@ func (q *Queries) ListPendingOutboxEvents(ctx context.Context, system SystemScop
 	if err := bindSystemScope(system); err != nil {
 		return nil, fmt.Errorf("list outbox events: %w", err)
 	}
+	// The subquery for the owed sinks runs only while a sink is owed something.
 	query := `
-		SELECT ` + outboxColumns + `
+		SELECT ` + outboxColumns + `,
+		       CASE WHEN EXISTS (SELECT 1 FROM event_sink_owed WHERE failed_at IS NULL) THEN ARRAY(
+		           SELECT DISTINCT w.sink FROM event_sink_owed w
+		           WHERE w.project_id = o.project_id
+		             AND w.aggregate_type = o.aggregate_type
+		             AND w.aggregate_id = o.aggregate_id
+		             AND w.failed_at IS NULL) END
 		FROM event_outbox o
 		WHERE o.published_at IS NULL
 		  AND o.failed_at IS NULL
@@ -239,7 +250,27 @@ func (q *Queries) ListPendingOutboxEvents(ctx context.Context, system SystemScop
 		        AND earlier.seq < o.seq)
 		ORDER BY o.seq
 		LIMIT $1`
-	return q.queryOutbox(ctx, query, limit)
+	rows, err := q.db.Query(ctx, query, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox events: %w", err)
+	}
+	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OutboxEvent, error) {
+		var e OutboxEvent
+		err := row.Scan(append(e.columns(), &e.OwedSinks)...)
+		return e, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list outbox events: %w", err)
+	}
+	return events, nil
+}
+
+// columns are where the values of outboxColumns go.
+func (e *OutboxEvent) columns() []any {
+	return []any{
+		&e.Seq, &e.ID, &e.ProjectID, &e.EnvironmentID, &e.Topic,
+		&e.AggregateType, &e.AggregateID, &e.Payload, &e.TraceContext, &e.CreatedAt, &e.Attempts, &e.Version,
+	}
 }
 
 // outboxAwaitsExport matches a published event the analytics export is not done
@@ -258,8 +289,7 @@ func (q *Queries) queryOutbox(ctx context.Context, query string, args ...any) ([
 	var events []OutboxEvent
 	for rows.Next() {
 		var e OutboxEvent
-		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.EnvironmentID, &e.Topic,
-			&e.AggregateType, &e.AggregateID, &e.Payload, &e.TraceContext, &e.CreatedAt, &e.Attempts, &e.Version); err != nil {
+		if err := rows.Scan(e.columns()...); err != nil {
 			return nil, fmt.Errorf("scan outbox event: %w", err)
 		}
 		events = append(events, e)
@@ -356,7 +386,8 @@ func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (Ou
 		return OutboxBacklog{}, fmt.Errorf("read outbox backlog: %w", err)
 	}
 	const query = `
-		SELECT pending.count, pending.age, failed.count,
+		SELECT pending.count, pending.age,
+		       failed.count + (SELECT count(*) FROM event_sink_owed WHERE failed_at IS NOT NULL),
 		       COALESCE(GREATEST(EXTRACT(EPOCH FROM now() - (
 		           SELECT created_at FROM event_outbox WHERE ` + outboxAwaitsExport + ` ORDER BY seq LIMIT 1)), 0), 0)::float8
 		FROM (
@@ -637,10 +668,12 @@ func (q *Queries) addDayPartition(ctx context.Context, t dayPartitions, day time
 const partitionCreateLockWait = "1s"
 
 // outboxKeeps matches a row that must not be removed yet: one still to publish or
-// export, or one given up on after the cutoff.
+// export, one a sink is owed, or one given up on after the cutoff. The caller has
+// removed the notes of the sinks given up on before it.
 const outboxKeeps = `(published_at IS NULL AND failed_at IS NULL)
 	OR (` + outboxAwaitsExport + `)
-	OR failed_at >= $1`
+	OR failed_at >= $1
+	OR id IN (SELECT event_id FROM event_sink_owed)`
 
 // outboxPruneBatch bounds one delete from the default partition, which holds every
 // event of a day whose partition could not be made.
@@ -651,13 +684,19 @@ const outboxPruneBatch = 5000
 // partition. Events given up on are kept until failedBefore passes them. It
 // returns the number of partitions dropped.
 //
-//nolint:cyclop,gocognit,gocyclo // One partition at a time under its lock: check, then drop.
+//nolint:cyclop,gocognit,gocyclo,maintidx // One partition at a time under its lock: check, then drop.
 func (q *Queries) PruneOutbox(ctx context.Context, system SystemScope, doneBefore, failedBefore time.Time) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.PruneOutbox")
 	defer span.End()
 
 	if err := bindSystemScope(system); err != nil {
 		return 0, fmt.Errorf("prune outbox: %w", err)
+	}
+	if err := q.asPlatform(ctx, func(tx *Queries) error {
+		_, err := tx.db.Exec(ctx, `DELETE FROM event_sink_owed WHERE failed_at < $1`, failedBefore)
+		return err
+	}); err != nil {
+		return 0, fmt.Errorf("prune given up sinks: %w", err)
 	}
 	names, err := q.listOutboxPartitions(ctx)
 	if err != nil {
@@ -670,7 +709,7 @@ func (q *Queries) PruneOutbox(ctx context.Context, system SystemScope, doneBefor
 			continue
 		}
 		table := pgx.Identifier{name}.Sanitize()
-		err = q.withTx(ctx, func(tx *Queries) error {
+		err = q.asPlatform(ctx, func(tx *Queries) error {
 			if _, err := tx.db.Exec(ctx, "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE"); err != nil {
 				return fmt.Errorf("lock outbox partition: %w", err)
 			}
@@ -706,18 +745,34 @@ func (q *Queries) PruneOutbox(ctx context.Context, system SystemScope, doneBefor
 func (q *Queries) pruneDefaultOutbox(ctx context.Context, doneBefore, failedBefore time.Time, batch int) error {
 	const done = `created_at < $2 AND NOT COALESCE(` + outboxKeeps + `, FALSE)`
 	for {
-		tag, err := q.db.Exec(ctx, `
-			DELETE FROM event_outbox_default
-			WHERE `+done+` AND id = ANY(ARRAY(
-				SELECT id FROM event_outbox_default WHERE `+done+` LIMIT $3))`,
-			failedBefore, doneBefore, batch)
-		if err != nil {
+		var deleted int64
+		if err := q.asPlatform(ctx, func(tx *Queries) error {
+			tag, err := tx.db.Exec(ctx, `
+				DELETE FROM event_outbox_default
+				WHERE `+done+` AND id = ANY(ARRAY(
+					SELECT id FROM event_outbox_default WHERE `+done+` LIMIT $3))`,
+				failedBefore, doneBefore, batch)
+			deleted = tag.RowsAffected()
+			return err
+		}); err != nil {
 			return fmt.Errorf("prune default outbox partition: %w", err)
 		}
-		if tag.RowsAffected() < int64(batch) {
+		if deleted < int64(batch) {
 			return nil
 		}
 	}
+}
+
+// asPlatform runs fn in a transaction that sees every project's rows. The prune
+// must not depend on the scope of its session: row level security would hide the
+// notes of what sinks are owed, and their events would be deleted.
+func (q *Queries) asPlatform(ctx context.Context, fn func(tx *Queries) error) error {
+	return q.withTx(ctx, func(tx *Queries) error {
+		if err := tx.EnterPlatformScope(ctx); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
 }
 
 func (q *Queries) listOutboxPartitions(ctx context.Context) ([]string, error) {
