@@ -216,6 +216,8 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		withSendFinish(cw.ending.finished()),
 		withSendConfirm(cw.confirm),
 	)
+	guard := newWorkerStreamGuardForWorker(cw)
+	guard.answer = func(refusal *workerv1.ErrorDetail) { s.sendError(cfg.projectID, reg.GetWorkerId(), refusal) }
 	s.startWorkerRecvLoop(
 		cfg.ctx,
 		cfg.handlerGate,
@@ -224,7 +226,7 @@ func (s *workerService) runWorkerStreamLoops(cfg workerStreamLoopConfig) error {
 		cfg.stream,
 		reg.GetWorkerId(),
 		cfg.projectID,
-		newWorkerStreamGuardForWorker(cw),
+		guard,
 	)
 	firstErr := streamEnd(streamErr, cw.ending.finished(), disconnects)
 	if errors.Is(firstErr, errForceDisconnected) {
