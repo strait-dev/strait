@@ -511,7 +511,7 @@ func TestIdempotency_HitBypassesRateLimitCheck(t *testing.T) {
 				RateLimitMax: 1, RateLimitWindowSecs: 60,
 			}, nil
 		},
-		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Time) (int, error) {
+		CountRunsForJobSinceFunc: func(_ context.Context, _ string, _ time.Duration) (int, error) {
 			rateLimitCalled = true
 			return 1, nil // at limit
 		},
@@ -551,7 +551,7 @@ func TestIdempotency_HitBeforeDedupCheck(t *testing.T) {
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: "run-idem", Status: domain.RunStateQueued}, nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Duration) (*domain.JobRun, error) {
 			dedupCalled = true
 			return nil, nil
 		},
@@ -972,7 +972,7 @@ func TestIdempotency_ReplayDoesNotCopyIdempotencyKey(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
+			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1528,7 +1528,7 @@ func TestIdempotency_ReplayGeneratesNewRunID_RUNS033(t *testing.T) {
 			}, nil
 		},
 		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
-			return &domain.Job{ID: "job-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
+			return &domain.Job{ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, Version: 1}, nil
 		},
 	}
 	ms.AreJobDependenciesSatisfiedFunc = func(_ context.Context, _ *domain.JobRun) (bool, error) { return true, nil }
@@ -1709,7 +1709,7 @@ func TestIdempotency_HitSkipsAllDownstreamWork(t *testing.T) {
 		GetRunByIdempotencyKeyFunc: func(_ context.Context, _, _ string) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: "run-fast", Status: domain.RunStateQueued}, nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Duration) (*domain.JobRun, error) {
 			dedupCalled = true
 			return nil, nil
 		},
@@ -2209,7 +2209,7 @@ func TestIdempotency_DedupResponseIncludesIdempotencyHitFalse(t *testing.T) {
 				TimeoutSecs: 60, DedupWindowSecs: 300,
 			}, nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, _ json.RawMessage, _ time.Duration) (*domain.JobRun, error) {
 			return &domain.JobRun{ID: "run-deduped", Status: domain.RunStateQueued}, nil
 		},
 	}

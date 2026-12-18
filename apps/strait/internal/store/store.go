@@ -167,8 +167,8 @@ type RunStore interface {
 	ListDueRuns(ctx context.Context) ([]domain.JobRun, error)
 	ListExpiredRuns(ctx context.Context) ([]domain.JobRun, error)
 	ListChildRunsScoped(ctx context.Context, scope TenantScope, parentRunID string, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error)
-	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, since time.Time) (*domain.JobRun, error)
-	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	FindRecentRunByPayload(ctx context.Context, jobID string, payload json.RawMessage, window time.Duration) (*domain.JobRun, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)
 	CreateRunCheckpoint(ctx context.Context, checkpoint *domain.RunCheckpoint) error
 	ListRunCheckpoints(ctx context.Context, runID string, limit int, cursor *domain.PageCursor) ([]domain.RunCheckpoint, error)
 	UpsertRunOutput(ctx context.Context, output *domain.RunOutput) error

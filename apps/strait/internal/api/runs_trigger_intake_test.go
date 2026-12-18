@@ -31,7 +31,7 @@ type runsTriggerHarness struct {
 type runsTriggerOptions struct {
 	job          domain.Job
 	existingKey  func(key string) *domain.JobRun
-	recentByHash func(since time.Time, payload json.RawMessage) *domain.JobRun
+	recentByHash func(window time.Duration, payload json.RawMessage) *domain.JobRun
 	maxBodyBytes int64
 }
 
@@ -59,11 +59,11 @@ func newRunsTriggerHarness(t *testing.T, opts runsTriggerOptions) *runsTriggerHa
 			}
 			return opts.existingKey(key), nil
 		},
-		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, payload json.RawMessage, since time.Time) (*domain.JobRun, error) {
+		FindRecentRunByPayloadFunc: func(_ context.Context, _ string, payload json.RawMessage, window time.Duration) (*domain.JobRun, error) {
 			if opts.recentByHash == nil {
 				return nil, nil
 			}
-			return opts.recentByHash(since, payload), nil
+			return opts.recentByHash(window, payload), nil
 		},
 		GetProjectQuotaFunc: func(context.Context, store.ProjectScope) (*store.ProjectQuota, error) { return nil, nil },
 		AreJobDependenciesSatisfiedFunc: func(context.Context, *domain.JobRun) (bool, error) {
@@ -224,7 +224,7 @@ func TestRunsTriggerIdempotencyAndDedupOrder(t *testing.T) {
 		h := newRunsTriggerHarness(t, runsTriggerOptions{
 			job:         domain.Job{DedupWindowSecs: 300},
 			existingKey: func(string) *domain.JobRun { return nil },
-			recentByHash: func(time.Time, json.RawMessage) *domain.JobRun {
+			recentByHash: func(time.Duration, json.RawMessage) *domain.JobRun {
 				return &domain.JobRun{ID: "run-earlier", Status: domain.RunStateQueued}
 			},
 		})
@@ -240,7 +240,7 @@ func TestRunsTriggerIdempotencyAndDedupOrder(t *testing.T) {
 		h := newRunsTriggerHarness(t, runsTriggerOptions{
 			job:         domain.Job{DedupWindowSecs: 300, DebounceWindowSecs: 30},
 			existingKey: func(string) *domain.JobRun { return first },
-			recentByHash: func(time.Time, json.RawMessage) *domain.JobRun {
+			recentByHash: func(time.Duration, json.RawMessage) *domain.JobRun {
 				require.Fail(t, "dedup must not run after a key hit")
 				return nil
 			},
@@ -257,7 +257,7 @@ func TestRunsTriggerIdempotencyAndDedupOrder(t *testing.T) {
 		h := newRunsTriggerHarness(t, runsTriggerOptions{
 			job:         domain.Job{DedupWindowSecs: 300, DebounceWindowSecs: 30},
 			existingKey: func(string) *domain.JobRun { return nil },
-			recentByHash: func(time.Time, json.RawMessage) *domain.JobRun {
+			recentByHash: func(time.Duration, json.RawMessage) *domain.JobRun {
 				return &domain.JobRun{ID: "run-earlier", Status: domain.RunStateQueued}
 			},
 		})
@@ -304,8 +304,8 @@ func TestRunsTriggerDedupWindowEdge(t *testing.T) {
 			earlier := &domain.JobRun{ID: "run-earlier", Status: domain.RunStateQueued, CreatedAt: time.Now().Add(-tc.age)}
 			h := newRunsTriggerHarness(t, runsTriggerOptions{
 				job: domain.Job{DedupWindowSecs: window},
-				recentByHash: func(since time.Time, _ json.RawMessage) *domain.JobRun {
-					if earlier.CreatedAt.Before(since) {
+				recentByHash: func(window time.Duration, _ json.RawMessage) *domain.JobRun {
+					if time.Since(earlier.CreatedAt) > window {
 						return nil
 					}
 					return earlier

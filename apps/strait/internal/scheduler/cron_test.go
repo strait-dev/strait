@@ -664,12 +664,10 @@ func TestCronScheduler_TriggerJob_JobRateLimitSkipsEnqueue(t *testing.T) {
 
 	enqueued := false
 	s := &mockCronStore{
-		countRunsForJobSinceFn: func(_ context.Context, jobID string, since time.Time) (int, error) {
+		countRunsForJobSinceFn: func(_ context.Context, jobID string, window time.Duration) (int, error) {
 			require.Equal(t, "job-rate",
 				jobID)
-			require.LessOrEqual(t, time.Since(since), 2*
-				time.Minute,
-			)
+			require.Equal(t, time.Minute, window)
 
 			return 1, nil
 		},

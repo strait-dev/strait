@@ -183,6 +183,8 @@ A run in any finished state can be replayed. The new run is in the environment t
 
 When the job has secrets and the version calls another endpoint than the job does now, the replay needs `secrets:write` and answers `403` without it. Name the current version to replay the run on the current endpoint. A bulk replay skips such a run and replays the others.
 
+A replay passes the same limits as a trigger: the project quotas for queued and running runs, the rate limit of the job and the daily cost budget. Over one of them it answers `429` with `Retry-After`, and a dead letter stays in the queue. A bulk replay reports the runs it could not start and starts the others.
+
 A `dead_letter` run replayed with `/dlq-replay` leaves the dead letter queue. A second dead-letter replay of it answers `409`.
 
 ### Hidden dead letters

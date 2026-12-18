@@ -4,20 +4,28 @@
 (*                                                                           *)
 (* "deadletter": a replay locks the row of its run and then a lock of the    *)
 (* whole project (a usage limit or a rate limit bucket of the run it makes). *)
+(* One under a run quota or a rate limit of its job takes the admission lock *)
+(* of the project first, as a trigger does. Triggers and single replays run  *)
+(* beside the bulk requests.                                                 *)
 (*                                                                           *)
 (* "assign": every role assignment takes the project's admin lock; one that  *)
 (* adds a member takes the member limit lock first.                          *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Requests,  \* bulk requests
+          Singles,   \* requests that create one run: a trigger or a single replay
           Rows,      \* numbers: dead letter runs, in the order of their ids
           Items,     \* items of one request
           Shape,     \* "deadletter" or "assign"
-          LockFirst  \* FALSE: no lock is taken before the first item
+          LockFirst, \* FALSE: no lock is taken before the first item
+          AdmitFirst \* FALSE: a bulk replay takes the admission lock at its first limited item
 
 Project == 100  \* the project-wide lock of a replay
 Members == 101  \* the member limit lock
 Admins  == 102  \* the project admin lock
+Admission == 103  \* the admission lock of the project
+
+Actors == Requests \cup Singles
 
 Lists(S, n) == [1..n -> S]
 Distinct(f) == \A i, j \in DOMAIN f : i # j => f[i] # f[j]
@@ -30,12 +38,19 @@ Range(f) == { f[i] : i \in DOMAIN f }
 RECURSIVE Flatten(_)
 Flatten(ss) == IF ss = <<>> THEN <<>> ELSE Head(ss) \o Flatten(Tail(ss))
 
+(* The locks of one replay, which takes the admission lock when it is limited. *)
+One(id, limited) == (IF limited THEN <<Admission>> ELSE <<>>) \o <<id, Project>>
+
 (* The locks a replay takes: its items go in the order of the run ids, and   *)
-(* before the first it locks every run row in that order.                    *)
-Replay(sent) ==
+(* before the first it takes the admission lock, whether or not an item is   *)
+(* limited, and then every run row in that order.                            *)
+Replay(sent, limited) ==
   LET ids == Ascending(Range(sent))
-      items == Flatten([i \in DOMAIN ids |-> <<ids[i], Project>>])
-  IN IF LockFirst THEN ids \o items ELSE items
+      items == Flatten([i \in DOMAIN ids |-> One(ids[i], limited[i])])
+  IN (IF AdmitFirst THEN <<Admission>> ELSE <<>>) \o (IF LockFirst THEN ids ELSE <<>>) \o items
+
+(* What a request for one run takes: a trigger under a limit, or a replay.   *)
+SinglePrograms == {<<Admission, Project>>} \cup { One(id, limited) : id \in Rows, limited \in BOOLEAN }
 
 (* The locks a bulk assign takes: the member lock before the first item.     *)
 Assign(sent) ==
@@ -51,17 +66,19 @@ vars == <<program, next, held, finished>>
 
 Init ==
   /\ IF Shape = "deadletter"
-     THEN \E sent \in [Requests -> { f \in Lists(Rows, Items) : Distinct(f) }] :
-            program = [r \in Requests |-> Replay(sent[r])]
-     ELSE \E sent \in [Requests -> Lists(BOOLEAN, Items)] :
-            program = [r \in Requests |-> Assign(sent[r])]
-  /\ next = [r \in Requests |-> 1]
-  /\ held = [r \in Requests |-> {}]
+     THEN \E sent \in [Requests -> { f \in Lists(Rows, Items) : Distinct(f) }],
+             limited \in [Requests -> Lists(BOOLEAN, Items)],
+             single \in [Singles -> SinglePrograms] :
+            program = [r \in Actors |-> IF r \in Singles THEN single[r] ELSE Replay(sent[r], limited[r])]
+     ELSE \E sent \in [Actors -> Lists(BOOLEAN, Items)] :
+            program = [r \in Actors |-> Assign(sent[r])]
+  /\ next = [r \in Actors |-> 1]
+  /\ held = [r \in Actors |-> {}]
   /\ finished = {}
 
 Pending(r) == r \notin finished /\ next[r] <= Len(program[r])
 Want(r) == program[r][next[r]]
-Holder(l) == { r \in Requests : l \in held[r] }
+Holder(l) == { r \in Actors : l \in held[r] }
 
 (* A row lock or an advisory lock: taken when free, kept when already held.  *)
 Take(r) ==
@@ -76,9 +93,9 @@ Commit(r) ==
   /\ finished' = finished \cup {r}
   /\ UNCHANGED <<program, next>>
 
-Done == finished = Requests /\ UNCHANGED vars
+Done == finished = Actors /\ UNCHANGED vars
 
-Next == (\E r \in Requests : Take(r) \/ Commit(r)) \/ Done
+Next == (\E r \in Actors : Take(r) \/ Commit(r)) \/ Done
 
 Spec == Init /\ [][Next]_vars
 
@@ -90,8 +107,8 @@ Reaches(from, to, seen) ==
   /\ \E h \in Holder(Want(from)) \ {from} :
        h = to \/ (h \notin seen /\ Reaches(h, to, seen \cup {h}))
 
-TypeOK == finished \subseteq Requests
+TypeOK == finished \subseteq Actors
 
 (* No request waits in a cycle, which Postgres would break by failing one.   *)
-NoDeadlock == \A r \in Requests : ~Reaches(r, r, {r})
+NoDeadlock == \A r \in Actors : ~Reaches(r, r, {r})
 =============================================================================

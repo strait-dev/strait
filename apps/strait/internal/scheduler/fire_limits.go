@@ -113,8 +113,8 @@ func checkProjectDailyCostQuota(ctx context.Context, limits CronAdmissionStore, 
 
 func checkJobFireRateLimit(ctx context.Context, limits CronAdmissionStore, job *domain.Job) error {
 	if job.RateLimitMax > 0 && job.RateLimitWindowSecs > 0 {
-		since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
-		count, countErr := limits.CountRunsForJobSince(ctx, job.ID, since)
+		window := time.Duration(job.RateLimitWindowSecs) * time.Second
+		count, countErr := limits.CountRunsForJobSince(ctx, job.ID, window)
 		if countErr != nil {
 			return countErr
 		}

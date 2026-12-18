@@ -259,7 +259,7 @@ type DebounceStore interface {
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
-	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error)
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) error
@@ -290,7 +290,7 @@ type BatchStore interface {
 	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
-	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error)
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) error

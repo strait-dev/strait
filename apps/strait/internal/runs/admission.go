@@ -28,7 +28,7 @@ var (
 type AdmissionStore interface {
 	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
 	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
-	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, window time.Duration) (int, error)
 	SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error)
 }
 
@@ -164,13 +164,13 @@ func (a Admission) CountExecuting(ctx context.Context, tx store.DBTX, projectID 
 	return store.New(tx).CountProjectActiveRuns(ctx, projectID)
 }
 
-// CountRunsSince returns the runs the job got since a time, counted in tx when
+// CountRunsSince returns the runs the job got in the last window, counted in tx when
 // there is one.
-func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID string, since time.Time) (int, error) {
+func (a Admission) CountRunsSince(ctx context.Context, tx store.DBTX, jobID string, window time.Duration) (int, error) {
 	if tx == nil {
-		return a.Store.CountRunsForJobSince(ctx, jobID, since)
+		return a.Store.CountRunsForJobSince(ctx, jobID, window)
 	}
-	return store.New(tx).CountRunsForJobSince(ctx, jobID, since)
+	return store.New(tx).CountRunsForJobSince(ctx, jobID, window)
 }
 
 // ProjectQuotaReader reads the quotas of a project, in tx.
@@ -253,8 +253,7 @@ func (a Admission) checkCounts(ctx context.Context, tx store.DBTX, job *domain.J
 	if !hasRateLimit(job) {
 		return nil
 	}
-	since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
-	recent, err := a.CountRunsSince(ctx, tx, job.ID, since)
+	recent, err := a.CountRunsSince(ctx, tx, job.ID, time.Duration(job.RateLimitWindowSecs)*time.Second)
 	if err != nil {
 		return fmt.Errorf("evaluate job rate limit: %w", err)
 	}

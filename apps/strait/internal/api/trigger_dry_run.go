@@ -178,8 +178,8 @@ func (s *Server) validateDryRunJobRateLimit(ctx context.Context, job *domain.Job
 	if !jobHasRateLimit(job) {
 		return nil
 	}
-	since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
-	runCount, err := s.runIntakeStore().CountRunsForJobSince(ctx, job.ID, since)
+	window := time.Duration(job.RateLimitWindowSecs) * time.Second
+	runCount, err := s.runIntakeStore().CountRunsForJobSince(ctx, job.ID, window)
 	if err != nil {
 		return fmt.Errorf("evaluate job rate limit: %w", err)
 	}

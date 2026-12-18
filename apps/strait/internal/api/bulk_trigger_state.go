@@ -124,8 +124,8 @@ func (b *bulkTriggerState) loadAdmissionCounters() error {
 		}
 	}
 	if jobHasRateLimit(b.job) {
-		since := time.Now().Add(-time.Duration(b.job.RateLimitWindowSecs) * time.Second)
-		if b.recentRuns, err = admission.CountRunsSince(b.ctx, b.tx, b.job.ID, since); err != nil {
+		window := time.Duration(b.job.RateLimitWindowSecs) * time.Second
+		if b.recentRuns, err = admission.CountRunsSince(b.ctx, b.tx, b.job.ID, window); err != nil {
 			return internalError("failed to evaluate job rate limit", err)
 		}
 	}
@@ -150,8 +150,8 @@ func (b *bulkTriggerState) loadExistingRuns() error {
 		return nil
 	}
 	payloads := lo.Map(b.items, func(item bulkItem, _ int) json.RawMessage { return item.payload })
-	since := time.Now().Add(-time.Duration(b.job.DedupWindowSecs) * time.Second)
-	if b.payloadMatches, err = b.server.recentRunsByPayloads(b.ctx, scope, b.job.ID, payloads, since); err != nil {
+	window := time.Duration(b.job.DedupWindowSecs) * time.Second
+	if b.payloadMatches, err = b.server.recentRunsByPayloads(b.ctx, scope, b.job.ID, payloads, window); err != nil {
 		return internalError("failed to evaluate payload deduplication", err)
 	}
 	for i := range b.items {
@@ -159,7 +159,7 @@ func (b *bulkTriggerState) loadExistingRuns() error {
 		if large == nil {
 			continue
 		}
-		run, err := b.server.findRecentRunByPayloadHash(b.ctx, b.job, large.hash, since)
+		run, err := b.server.findRecentRunByPayloadHash(b.ctx, b.job, large.hash, window)
 		if err != nil {
 			return internalError("failed to evaluate payload deduplication", err)
 		}
@@ -353,14 +353,14 @@ func (b *bulkTriggerState) intakeTx() store.DBTX {
 
 // payloadLookupStore finds the recent runs with many payloads in one statement.
 type payloadLookupStore interface {
-	ListRecentRunsByPayloads(ctx context.Context, scope store.ProjectScope, jobID string, payloads []json.RawMessage, since time.Time) ([]store.PayloadMatch, error)
+	ListRecentRunsByPayloads(ctx context.Context, scope store.ProjectScope, jobID string, payloads []json.RawMessage, window time.Duration) ([]store.PayloadMatch, error)
 }
 
 var _ payloadLookupStore = (*store.Queries)(nil)
 
-func (s *Server) recentRunsByPayloads(ctx context.Context, scope store.ProjectScope, jobID string, payloads []json.RawMessage, since time.Time) ([]store.PayloadMatch, error) {
+func (s *Server) recentRunsByPayloads(ctx context.Context, scope store.ProjectScope, jobID string, payloads []json.RawMessage, window time.Duration) ([]store.PayloadMatch, error) {
 	if lookup, ok := s.store.(payloadLookupStore); ok {
-		return lookup.ListRecentRunsByPayloads(ctx, scope, jobID, payloads, since)
+		return lookup.ListRecentRunsByPayloads(ctx, scope, jobID, payloads, window)
 	}
 	matches := make([]store.PayloadMatch, len(payloads))
 	first := make(map[string]int, len(payloads))
@@ -369,7 +369,7 @@ func (s *Server) recentRunsByPayloads(ctx context.Context, scope store.ProjectSc
 			first[string(payload)] = i
 		}
 		matches[i].First = first[string(payload)]
-		run, err := s.runIntakeStore().FindRecentRunByPayload(ctx, jobID, payload, since)
+		run, err := s.runIntakeStore().FindRecentRunByPayload(ctx, jobID, payload, window)
 		if err != nil {
 			return nil, err
 		}

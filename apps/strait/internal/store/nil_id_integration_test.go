@@ -114,7 +114,7 @@ func TestNilIDIsNeverFound(t *testing.T) {
 		get  func() (any, error)
 	}{
 		{"FindRecentRunByPayload", func() (any, error) {
-			return q.FindRecentRunByPayload(ctx, nilID, []byte(`{}`), time.Now().Add(-time.Hour))
+			return q.FindRecentRunByPayload(ctx, nilID, []byte(`{}`), time.Hour)
 		}},
 		{"GetEventTriggerByJobRunID", func() (any, error) { return q.GetEventTriggerByJobRunID(ctx, nilID) }},
 		{"GetEventTriggerByStepRunID", func() (any, error) { return q.GetEventTriggerByStepRunID(ctx, nilID) }},

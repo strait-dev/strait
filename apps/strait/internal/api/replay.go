@@ -46,10 +46,16 @@ func parseReplayVersion(raw string) (int, error) {
 	return version, nil
 }
 
+// newReplay is a run that replays another, with the job whose limits it has to pass.
+type newReplay struct {
+	run *domain.JobRun
+	job *domain.Job
+}
+
 // newReplayRun builds the run that replays original. Priority, tags and the
 // concurrency key carry over, so a replay counts against the same limit. The
 // idempotency key does not: a replay is a request of its own.
-func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, request replayRequest) (*domain.JobRun, error) {
+func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, request replayRequest) (*newReplay, error) {
 	if err := s.requireRunJobReach(ctx, original.JobID); err != nil {
 		return nil, err
 	}
@@ -79,13 +85,7 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		return nil, err
 	}
 
-	// The replay is created inside a transaction, which must not wait for the
-	// connection a route setup needs.
-	if err := s.prepareQueueRoute(ctx, job); err != nil {
-		return nil, err
-	}
-
-	return runs.NewRun(job, runs.Spec{
+	return &newReplay{job: job, run: runs.NewRun(job, runs.Spec{
 		Run: domain.JobRun{
 			ReplayOfRunID:  original.ID,
 			Payload:        original.Payload,
@@ -100,34 +100,76 @@ func (s *Server) newReplayRun(ctx context.Context, original *domain.JobRun, requ
 		},
 		JobDefaults: true,
 		DefaultTTL:  s.defaultRunTTL(),
-	}), nil
+	})}, nil
 }
 
-// queueRoutePreparer is a queue that sets up the route of a job before its first run.
-type queueRoutePreparer interface {
-	PrepareRouteForJob(ctx context.Context, job *domain.Job) error
+// admitReplay calls create under the limits a trigger of the job passes: the daily cost budget and, counted in the
+// transaction create runs in, the run quotas of the project and the rate limit of the job. The priority is the
+// original's, which its own trigger admitted. The admission lock comes before every lock of the replay
+// (specs/bulk-item-locks, AdmitFirst).
+func (s *Server) admitReplay(ctx context.Context, job *domain.Job, create func(context.Context, store.DBTX) error) error {
+	var quota *store.ProjectQuota
+	if s.quotaCache != nil {
+		var err error
+		if quota, err = s.quotaCache.Get(ctx, job.ProjectID); err != nil {
+			return internalError("failed to load project quota", err)
+		}
+		if err := s.checkTriggerDailyCostBudget(ctx, job.ProjectID, quota); err != nil {
+			return err
+		}
+	}
+	return s.withTriggerLimitGuard(ctx, job, quota, create)
 }
 
-// prepareQueueRoute sets up the queue route of job's runs. Call it before the
-// transaction that enqueues one: that transaction's connection is the one a
-// route setup could be waiting for.
-func (s *Server) prepareQueueRoute(ctx context.Context, job *domain.Job) error {
-	preparer, ok := s.queue.(queueRoutePreparer)
-	if !ok {
+// enqueueReplay creates a replay of a run that is no dead letter.
+func (s *Server) enqueueReplay(ctx context.Context, replay *newReplay) error {
+	return s.admitReplay(ctx, replay.job, func(ctx context.Context, tx store.DBTX) error {
+		if tx != nil {
+			return s.queue.EnqueueInTx(ctx, tx, replay.run)
+		}
+		return s.queue.Enqueue(ctx, replay.run)
+	})
+}
+
+// lockBulkReplayAdmission takes the admission lock of the project before the first item of a bulk replay, when a limit
+// counts any of its runs. Each item keeps its locks until the request commits, so an item that takes the admission
+// lock after another one enqueued would hold what a trigger waits for while it waits for that trigger. Without a
+// request transaction each replay commits on its own and nothing is locked here.
+func (s *Server) lockBulkReplayAdmission(ctx context.Context, runIDs []string) error {
+	tx, held := store.TxFromContext(ctx)
+	if !held {
 		return nil
 	}
-	if err := preparer.PrepareRouteForJob(ctx, job); err != nil {
-		if apiErr := enqueueAPIError(err); apiErr != nil {
-			return apiErr
+	scope, err := requestProjectScope(projectIDFromContext(ctx))
+	if err != nil {
+		return err
+	}
+	var quota *store.ProjectQuota
+	if s.quotaCache != nil {
+		if quota, err = s.quotaCache.Get(ctx, scope.ProjectID()); err != nil {
+			return fmt.Errorf("load project quota: %w", err)
 		}
-		return internalError("failed to prepare queue route", err)
+	}
+	limited := runs.NeedsTransaction(nil, quota)
+	if !limited {
+		if limited, err = s.deadLetterStore().HasRateLimitedJob(ctx, scope, runIDs); err != nil {
+			return err
+		}
+	}
+	if !limited {
+		return nil
+	}
+	// It waits as long as the request may, not only as long as a trigger does: another bulk replay holds the lock
+	// for all of its items.
+	if err := store.LockProjectAdmission(ctx, tx, scope.ProjectID()); err != nil {
+		return fmt.Errorf("lock project admission: %w", err)
 	}
 	return nil
 }
 
 // replayDeadLetter takes original out of the dead letter queue by creating
 // replay. audit, when given, is written in the same transaction.
-func (s *Server) replayDeadLetter(ctx context.Context, original, replay *domain.JobRun, audit *domain.AuditEvent) error {
+func (s *Server) replayDeadLetter(ctx context.Context, original *domain.JobRun, replay *newReplay, audit *domain.AuditEvent) error {
 	scope, err := requestScopeIn(ctx, original.ProjectID)
 	if err != nil {
 		return err
@@ -136,7 +178,7 @@ func (s *Server) replayDeadLetter(ctx context.Context, original, replay *domain.
 		details, err := json.Marshal(map[string]any{
 			fieldRunID:  original.ID,
 			fieldBefore: map[string]any{fieldStatus: original.Status},
-			fieldAfter:  map[string]any{"replay_run_id": replay.ID},
+			fieldAfter:  map[string]any{"replay_run_id": replay.run.ID},
 		})
 		if err != nil {
 			return fmt.Errorf("marshal audit details: %w", err)
@@ -144,13 +186,15 @@ func (s *Server) replayDeadLetter(ctx context.Context, original, replay *domain.
 		audit.Details = details
 		audit.ProjectID = original.ProjectID
 	}
-	return s.deadLetterStore().ReplayDeadLetter(ctx, scope, original.ID, audit, func(txCtx context.Context, tx store.DBTX) error {
-		return s.queue.EnqueueInTx(txCtx, tx, replay)
+	return s.admitReplay(ctx, replay.job, func(ctx context.Context, _ store.DBTX) error {
+		return s.deadLetterStore().ReplayDeadLetter(ctx, scope, original.ID, audit, func(txCtx context.Context, tx store.DBTX) error {
+			return s.queue.EnqueueInTx(txCtx, tx, replay.run)
+		})
 	})
 }
 
 // replayError maps the failure of a replay to its response.
-func replayError(err error) error {
+func (s *Server) replayError(err error) error {
 	var status huma.StatusError
 	switch {
 	case errors.As(err, &status):
@@ -165,5 +209,5 @@ func replayError(err error) error {
 	if apiErr := enqueueAPIError(err); apiErr != nil {
 		return apiErr
 	}
-	return internalError("failed to replay run", err)
+	return s.triggerLimitAPIError(err, "failed to replay run")
 }

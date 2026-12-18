@@ -110,7 +110,7 @@ func TestTriggers_SameIdempotencyKey(t *testing.T) {
 		assertAdmittedSuccessRate(t, m, 0.99)
 	})
 
-	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, time.Time{})
+	runs, err := testStore.CountRunsForJobSince(context.Background(), jobID, 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, runs, "every request carried the same key")
 }

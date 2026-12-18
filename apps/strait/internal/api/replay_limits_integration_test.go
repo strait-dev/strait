@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,7 +30,7 @@ func TestLimits_ReplayHoldsTheLimitsOfATrigger(t *testing.T) {
 		projectID string
 		job       *domain.Job
 	}
-	setup := func(t *testing.T, edit func(*testutil.JobOpts)) fixture {
+	setup := func(t *testing.T) fixture {
 		t.Helper()
 		require.NoError(t, db.CleanTables(ctx))
 		st := store.NewWithContextRouting(appRoleScopedPool(t, db))
@@ -42,11 +43,8 @@ func TestLimits_ReplayHoldsTheLimitsOfATrigger(t *testing.T) {
 		projectID := testutil.ID("project-" + uuid.Must(uuid.NewV7()).String())
 		_, err := db.Pool.Exec(ctx, `INSERT INTO projects (id, name) VALUES ($1, 'replay limit project')`, projectID)
 		require.NoError(t, err)
-		opts := &testutil.JobOpts{ProjectID: &projectID}
-		if edit != nil {
-			edit(opts)
-		}
-		return fixture{srv: srv, st: st, projectID: projectID, job: testutil.MustCreateJob(t, ctx, st, opts)}
+		job := testutil.MustCreateJob(t, ctx, st, &testutil.JobOpts{ProjectID: &projectID})
+		return fixture{srv: srv, st: st, projectID: projectID, job: job}
 	}
 	ended := func(t *testing.T, f fixture, state string) string {
 		t.Helper()
@@ -75,7 +73,7 @@ func TestLimits_ReplayHoldsTheLimitsOfATrigger(t *testing.T) {
 	}
 
 	t.Run("RUNS-182 a replay at the queued quota is refused as a trigger is", func(t *testing.T) {
-		f := setup(t, nil)
+		f := setup(t)
 		quota(t, f, 1)
 		original := ended(t, f, "failed")
 		require.Equal(t, http.StatusCreated, send(f, "/v1/jobs/"+f.job.ID+"/trigger", `{"payload":{}}`).Code)
@@ -88,7 +86,7 @@ func TestLimits_ReplayHoldsTheLimitsOfATrigger(t *testing.T) {
 	})
 
 	t.Run("RUNS-182 a bulk replay stops at the queued quota", func(t *testing.T) {
-		f := setup(t, nil)
+		f := setup(t)
 		quota(t, f, 1)
 		first, second, third := ended(t, f, "failed"), ended(t, f, "failed"), ended(t, f, "failed")
 
@@ -98,7 +96,7 @@ func TestLimits_ReplayHoldsTheLimitsOfATrigger(t *testing.T) {
 	})
 
 	t.Run("RUNS-182 a dead letter replay at the queued quota is refused", func(t *testing.T) {
-		f := setup(t, nil)
+		f := setup(t)
 		quota(t, f, 1)
 		original := ended(t, f, "dead_letter")
 		require.Equal(t, http.StatusCreated, send(f, "/v1/jobs/"+f.job.ID+"/trigger", `{"payload":{}}`).Code)
@@ -107,5 +105,41 @@ func TestLimits_ReplayHoldsTheLimitsOfATrigger(t *testing.T) {
 
 		assert.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
 		assert.Equal(t, 1, queued(t, f))
+	})
+
+	t.Run("RUNS-182 a replay counts against the rate limit of the job", func(t *testing.T) {
+		f := setup(t)
+		_, err := db.Pool.Exec(ctx, `UPDATE jobs SET rate_limit_max = 2, rate_limit_window_secs = 3600 WHERE id = $1`, f.job.ID)
+		require.NoError(t, err)
+		original := ended(t, f, "failed")
+
+		require.Equal(t, http.StatusCreated, send(f, "/v1/runs/"+original+"/replay", `{}`).Code)
+		w := send(f, "/v1/runs/"+original+"/replay", `{}`)
+
+		assert.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "job rate limit exceeded")
+		assert.NotEmpty(t, w.Header().Get("Retry-After"))
+		assert.Equal(t, 1, queued(t, f))
+	})
+
+	t.Run("RUNS-182 a bulk dead letter replay starts what fits and leaves the rest in the queue", func(t *testing.T) {
+		f := setup(t)
+		quota(t, f, 1)
+		first, second := ended(t, f, "dead_letter"), ended(t, f, "dead_letter")
+
+		w := send(f, "/v1/runs/bulk-dlq-replay", `{"run_ids":["`+first+`","`+second+`"]}`)
+
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var got struct {
+			Count   int      `json:"count"`
+			Skipped []string `json:"skipped"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+		assert.Equal(t, 1, got.Count)
+		assert.Len(t, got.Skipped, 1)
+		assert.Equal(t, 1, queued(t, f))
+
+		w = send(f, "/v1/runs/bulk-dlq-replay", `{"run_ids":["`+got.Skipped[0]+`"]}`)
+		assert.Equal(t, http.StatusTooManyRequests, w.Code, w.Body.String())
 	})
 }

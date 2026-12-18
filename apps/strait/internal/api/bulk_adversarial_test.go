@@ -32,7 +32,7 @@ func TestBulkTrigger_RateLimitCountsPendingBatchItems_RUNS203(t *testing.T) {
 			projectID := scope.ProjectID()
 			return &store.ProjectQuota{ProjectID: projectID}, nil
 		},
-		CountRunsForJobSinceFunc: func(_ context.Context, jobID string, _ time.Time) (int, error) {
+		CountRunsForJobSinceFunc: func(_ context.Context, jobID string, _ time.Duration) (int, error) {
 			require.Equal(t, job.ID, jobID)
 
 			return 1, nil

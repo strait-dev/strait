@@ -4693,7 +4693,8 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 
 	matchingPayload := json.RawMessage(`{"kind":"sync","count":2}`)
 	nonMatchingPayload := json.RawMessage(`{"kind":"sync","count":3}`)
-	since := time.Now().UTC().Add(-30 * time.Minute)
+	const window = 30 * time.Minute
+	since := time.Now().UTC().Add(-window)
 
 	oldMatch := baseRun(job, newID())
 	oldMatch.Payload = matchingPayload
@@ -4737,14 +4738,14 @@ func TestAnalytics_FindRecentRunByPayload(t *testing.T) {
 		nonMatch,
 	))
 
-	got, err := q.FindRecentRunByPayload(ctx, job.ID, matchingPayload, since)
+	got, err := q.FindRecentRunByPayload(ctx, job.ID, matchingPayload, window)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Equal(t, newestMatch.
 		ID,
 		got.ID)
 
-	missing, err := q.FindRecentRunByPayload(ctx, job.ID, json.RawMessage(`{"kind":"other"}`), since)
+	missing, err := q.FindRecentRunByPayload(ctx, job.ID, json.RawMessage(`{"kind":"other"}`), window)
 	require.NoError(t, err)
 	require.Nil(t, missing)
 }
@@ -4756,7 +4757,8 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-count-runs-since"))
 	otherJob := mustCreateJob(t, ctx, q, testutil.ID("project-count-runs-since-other"))
-	since := time.Now().UTC().Add(-15 * time.Minute)
+	const window = 15 * time.Minute
+	since := time.Now().UTC().Add(-window)
 
 	oldRun := baseRun(job, newID())
 	require.NoError(t, q.CreateRun(ctx,
@@ -4796,7 +4798,7 @@ func TestAnalytics_CountRunsForJobSince(t *testing.T) {
 		otherJobRun,
 	))
 
-	count, err := q.CountRunsForJobSince(ctx, job.ID, since)
+	count, err := q.CountRunsForJobSince(ctx, job.ID, window)
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
 }

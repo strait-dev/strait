@@ -181,7 +181,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 	if !original.Status.IsDeadLetter() {
 		return nil, invalidRunState(original.Status, runOperationReplay) //nolint:nilaway // the store answers a missing run with an error, never nil without one
 	}
-	run, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/admin/dlq/{runID}/replay"})
+	replay, err := s.newReplayRun(ctx, original, replayRequest{route: "POST /v1/admin/dlq/{runID}/replay"})
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +199,7 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 		ResourceType: "job_run",
 		ResourceID:   input.RunID,
 	}
-	if err := s.replayDeadLetter(ctx, original, run, audit); err != nil {
+	if err := s.replayDeadLetter(ctx, original, replay, audit); err != nil {
 		if !errors.Is(err, store.ErrRunConflict) {
 			slog.Error("dlq replay failed",
 				"action", "dlq.replay",
@@ -208,17 +208,17 @@ func (s *Server) handleAdminReplayDLQ(ctx context.Context, input *AdminDLQRunInp
 				"err", err,
 			)
 		}
-		return nil, replayError(err)
+		return nil, s.replayError(err)
 	}
 
 	slog.Info("dlq replay",
 		"action", "dlq.replay",
 		fieldRunID, input.RunID,
-		fieldProjectID, run.ProjectID,
+		fieldProjectID, replay.run.ProjectID,
 		"actor_id", actorID,
 	)
 
-	return &AdminReplayDLQOutput{Body: run}, nil
+	return &AdminReplayDLQOutput{Body: replay.run}, nil
 }
 
 // POST /v1/admin/dlq/{run_id}/unmask.
