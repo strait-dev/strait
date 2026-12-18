@@ -298,17 +298,20 @@ func TestAll_WFL129_ConcurrencyOneRunsItemsOneAfterAnotherInOrder(t *testing.T) 
 func TestAll_WFL132_ResultsComeBackInItemOrderWhateverTheFinishOrder(t *testing.T) {
 	t.Parallel()
 	const items = 5
-	var mu sync.Mutex
+	// Each item waits for the one after it, so the items finish in reverse order.
+	done := make([]chan struct{}, items+1)
+	for i := range done {
+		done[i] = make(chan struct{})
+	}
+	close(done[items])
 	var finished []int
 	fns := make([]func(*Context) (any, error), items)
 	for i := range fns {
 		fns[i] = func(c *Context) (any, error) {
 			return c.Run("work", func(context.Context, StepInfo) (any, error) {
-				// The first item is the slowest: the items finish in reverse order.
-				time.Sleep(time.Duration(items-i) * 20 * time.Millisecond)
-				mu.Lock()
+				<-done[i+1]
 				finished = append(finished, i)
-				mu.Unlock()
+				close(done[i])
 				return i, nil
 			})
 		}

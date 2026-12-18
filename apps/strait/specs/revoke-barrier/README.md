@@ -3,8 +3,8 @@
 ## Promise
 
 Once the revoke handler has answered success, no node authenticates the key from the old shared
-cache entry. A request that could not clear the entry answers 503, and the node that handled it
-refuses the old entry from then on. A committed revocation or permission removal is refused by the
+cache entry. A request that could not clear the entry, or could not tell the worker streams, answers
+503 and leaves the key revoked; the node that handled it refuses the old entry from then on. A committed revocation or permission removal is refused by the
 shared cache as soon as Redis takes a write, whatever the handler managed: the outbox row the change
 committed makes the relay write the barrier until it is in L2.
 
@@ -17,6 +17,8 @@ committed makes the relay write the barrier until it is in L2.
 | `BarrierFailed` | `Tier.applyBarrier`: the compare-and-set fails, and is retried once |
 | `DeleteWorked` | `Tier.applyBarrier`: `L2.Delete` after two failed barrier writes |
 | `DeleteFailed` | `Tier.applyBarrier`: the delete fails; `floorSet.raise` and the error that the handler turns into 503 |
+| `BroadcastFailed` | `handleRevokeAPIKey`: the publish to the worker streams fails after the entry is cleared, and the handler answers 503 |
+| `KeepOrUndo` | `rollsBackRequestTx`: a 503 rolls the request back, unless the handler called `commitRequestTxOnServerError` |
 | `RelayWrites` | `Relay.writeBarrier` (`cache.BarrierWriter.WriteBarrier`), then `MarkOutboxEvents` in the same pass |
 | `RelayFails` | the barrier write fails: `failure` keeps the row pending with a short backoff and never gives up. Without `AckedWrite` the row is marked delivered, as the best-effort bus message did |
 | `RedisFails`, `RedisRecovers` | Redis refusing writes, and answering again |
@@ -30,6 +32,7 @@ cd apps/strait/specs/revoke-barrier
 everystate RevokeBarrier.tla                                                  # exit 0
 everystate -config RevokeBarrierBroken.cfg RevokeBarrier.tla                  # exit 12, NoServeAfterSuccess
 everystate -config RevokeBarrierBrokenNoFloor.cfg RevokeBarrier.tla           # exit 12, RevokerRefusesAfterFailure
+everystate -config RevokeBarrierBrokenRollback.cfg RevokeBarrier.tla          # exit 12, FailedRevokeStands
 everystate -config RevokeBarrierBrokenBestEffort.cfg RevokeBarrier.tla        # exit 12, DeliveredImpliesBarrier
 everystate -config RevokeBarrierBrokenNoRelay.cfg RevokeBarrier.tla           # exit 13, ClosedByRelay
 ```
@@ -38,6 +41,8 @@ The broken configurations remove one guard each:
 
 - `RevokeBarrierBroken.cfg` logs a failed barrier write and answers success, as the code did. A node
   then serves the revoked key from the old entry after success.
+- `RevokeBarrierBrokenRollback.cfg` rolls the request back when it answers 503, as the code did. The
+  key then stays valid although the operator revoked it.
 - `RevokeBarrierBrokenBestEffort.cfg` marks the outbox row delivered when the barrier write failed.
   The old entry is then never cleared, and nothing retries.
 - `RevokeBarrierBrokenNoRelay.cfg` has no outbox row. A handler that failed leaves the old entry
