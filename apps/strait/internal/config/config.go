@@ -306,7 +306,6 @@ type Config struct {
 	PartitionReclaimSafety   int           `env:"PARTITION_RECLAIM_SAFETY_MONTHS" default:"2"`
 	StalledPipelineThreshold time.Duration `env:"WF_STALL_THRESHOLD" default:"15m"`
 	StalledPipelineAction    string        `env:"WF_STALL_ACTION" default:"reconcile"`
-	DependencyStatusCacheTTL time.Duration `env:"DEPENDENCY_STATUS_CACHE_TTL" default:"5s"`
 
 	// Pipeline settings
 	MaxPipelineNestingDepth int `env:"MAX_PIPELINE_NESTING_DEPTH" default:"10"`
@@ -343,10 +342,6 @@ type Config struct {
 	EndpointHealthSuccessSampleInterval  time.Duration `env:"ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
 	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s"`
 
-	// JobHealthStatsCacheTTL is kept as a compatibility alias for the job
-	// health stats cache added before the generalized worker cache tiers. The
-	// executor uses JobHealthCacheTTL.
-	JobHealthStatsCacheTTL time.Duration `env:"JOB_HEALTH_STATS_CACHE_TTL" default:"5m"`
 	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m"`
 	StatusReadModelTTL     time.Duration `env:"CACHE_STATUS_READMODEL_TTL" default:"5m"`
 	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0"`

@@ -7,8 +7,9 @@ import (
 
 // removedEnvVars lists variables that earlier releases read and that no
 // longer have any effect: the billing, plan, edition, and dashboard email settings
-// removed when Strait became a single edition, and the change data capture
-// settings removed with the event outbox. A deployment that still sets one
+// removed when Strait became a single edition, the change data capture
+// settings removed with the event outbox, and the lifetimes of two caches that no
+// longer exist. A deployment that still sets one
 // keeps starting; Load logs one warning that names the variable so the
 // operator can delete it.
 var removedEnvVars = []string{
@@ -18,6 +19,8 @@ var removedEnvVars = []string{
 	"CACHE_SHARED_DEDUPE_TTL",
 	"CDC_BATCH_SIZE",
 	"CDC_WAIT_TIME_MS",
+	"DEPENDENCY_STATUS_CACHE_TTL",
+	"JOB_HEALTH_STATS_CACHE_TTL",
 	"POSTHOG_API_KEY",
 	"POSTHOG_HOST",
 	"PROMETHEUS_QUERY_URL",
