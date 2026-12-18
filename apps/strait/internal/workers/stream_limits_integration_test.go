@@ -161,8 +161,16 @@ func TestIntegration_MessageLimitChangesOnAnOpenStream(t *testing.T) {
 	for range maxMalformedMessagesPerWindow {
 		_ = stream.Send(&workerv1.WorkerMessage{})
 	}
-	_, err = stream.Recv()
+	// Each one before the fifth is answered on the open stream.
+	answers := 0
+	msg, err := stream.Recv()
+	for ; err == nil; msg, err = stream.Recv() {
+		answers++
+		assert.Equal(t, workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE, msg.GetError().GetCode())
+		assert.Equal(t, "payload", msg.GetError().GetField())
+	}
 
+	assert.Less(t, answers, maxMalformedMessagesPerWindow)
 	assert.Equal(t, workerv1.ErrorCode_ERROR_CODE_INVALID_MESSAGE, refusalOf(t, err).GetCode())
 	assert.InDelta(t, time.Second, time.Since(started), float64(500*time.Millisecond), "fifty lines over a burst of a hundred")
 }
