@@ -421,6 +421,16 @@ The project and environment an envelope belongs to. Only that scope opens it.
 _Avoid_: Context
 _In code today_: `crypto.KeyScope`, `projects.Scope`. API key scopes are a different thing.
 
+**Debug bundle**:
+Everything Strait stored about one run, in one answer, for finding out what went wrong. All of it
+goes through redaction.
+_Avoid_: Bundle (alone, which is a project's configuration), dump
+
+**Hidden field**:
+A field whose value leaves Strait only as a keyed hash, named by a path of object keys such as
+`customer.email`. A project lists its own in the setting `hidden_fields`, for debug bundles.
+_Avoid_: Masked field, redacted field
+
 ## Testing
 
 **Crash harness**:

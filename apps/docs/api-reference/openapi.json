@@ -7526,6 +7526,13 @@
             "readOnly": true,
             "type": "string"
           },
+          "hidden_fields": {
+            "description": "Fields whose values a debug bundle shows only as a hash",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "max_child_runs": {
             "description": "Most runs one run may spawn or continue into",
             "format": "int64",
@@ -7591,6 +7598,7 @@
           "min_schedule_interval_secs",
           "max_child_runs",
           "max_lineage_depth",
+          "hidden_fields",
           "preferences",
           "max_reported_cost_per_run_microusd"
         ],
@@ -11300,6 +11308,13 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "hidden_fields": {
+            "description": "Fields whose values a debug bundle shows only as a hash, each a path of object keys such as customer.email. At most 64, none by default. Replaces the list",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "max_child_runs": {
             "description": "1 to 10000. Defaults to 1000",
@@ -41971,7 +41986,7 @@
     },
     "/v1/runs/{runID}/debug-bundle": {
       "get": {
-        "description": "Returns a comprehensive debug bundle with all run data for troubleshooting.",
+        "description": "Returns a comprehensive debug bundle with all run data for troubleshooting. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.",
         "operationId": "get-debug-bundle",
         "parameters": [
           {

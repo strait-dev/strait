@@ -4897,7 +4897,7 @@ export type paths = {
         };
         /**
          * Get debug bundle
-         * @description Returns a comprehensive debug bundle with all run data for troubleshooting.
+         * @description Returns a comprehensive debug bundle with all run data for troubleshooting. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.
          */
         get: operations["get-debug-bundle"];
         put?: never;
@@ -8814,6 +8814,8 @@ export type components = {
              * @example http://localhost:8080/schemas/ProjectSettingsResponse.json
              */
             readonly $schema?: string;
+            /** @description Fields whose values a debug bundle shows only as a hash */
+            hidden_fields: string[];
             /**
              * Format: int64
              * @description Most runs one run may spawn or continue into
@@ -10342,6 +10344,8 @@ export type components = {
              * @example http://localhost:8080/schemas/UpdateProjectSettingsRequest.json
              */
             readonly $schema?: string;
+            /** @description Fields whose values a debug bundle shows only as a hash, each a path of object keys such as customer.email. At most 64, none by default. Replaces the list */
+            hidden_fields?: string[];
             /**
              * Format: int64
              * @description 1 to 10000. Defaults to 1000

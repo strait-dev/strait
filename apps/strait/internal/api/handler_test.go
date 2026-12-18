@@ -2140,7 +2140,7 @@ func TestHandleGetDebugBundle_Success_DBG010(t *testing.T) {
 			require.Equal(t, "run-1", runID)
 
 			return &domain.DebugBundle{
-				Run:         &domain.JobRun{ID: "run-1", Status: domain.RunStateCompleted},
+				Run:         &domain.JobRun{ID: "run-1", ProjectID: "proj-1", Status: domain.RunStateCompleted},
 				Events:      []domain.RunEvent{{ID: "evt-1", RunID: "run-1", Message: "started"}},
 				Checkpoints: []domain.RunCheckpoint{{ID: "cp-1", RunID: "run-1", Sequence: 1}},
 				Outputs:     []domain.RunOutput{},

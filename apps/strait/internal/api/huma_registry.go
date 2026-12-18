@@ -577,7 +577,7 @@ func registerAllTypedOps(api huma.API, s *Server) {
 
 	RegisterTypedOp(api, OpMeta{
 		ID: "get-debug-bundle", Method: http.MethodGet, Path: "/v1/runs/{runID}/debug-bundle",
-		Summary: "Get debug bundle", Description: "Returns a comprehensive debug bundle with all run data for troubleshooting.",
+		Summary: "Get debug bundle", Description: "Returns a comprehensive debug bundle with all run data for troubleshooting. Secrets, query values of URLs, header values, error texts and the hidden fields of the project settings are replaced by hashes. No parameter turns this off.",
 		Tags: []string{tagRuns}, Security: bearerSecurity, Errors: []int{400, 401, 404, 500},
 	}, s.handleGetDebugBundle)
 

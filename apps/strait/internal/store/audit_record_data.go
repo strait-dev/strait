@@ -308,6 +308,13 @@ func hideRecordFields(value any, hidden []string, hash func([]byte) string) (boo
 	return changed, nil
 }
 
+// HideFields replaces, in a decoded JSON value, the value at each dot-separated path of object keys
+// with a keyed hash from hash, as PrepareRecordData does for an entry. It changes value.
+func HideFields(value any, paths []string, hash func([]byte) string) error {
+	_, err := hideRecordFields(value, paths, hash)
+	return err
+}
+
 // cannotHoldSecretShape is true when raw JSON text has no escape sequence and
 // holds none of the literals a secret shape needs. An escape could spell a
 // literal that the text does not show, so any backslash sends the data down the

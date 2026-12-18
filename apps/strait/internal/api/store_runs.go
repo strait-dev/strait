@@ -28,6 +28,7 @@ type RunStore interface {
 	KeepRunPaused(ctx context.Context, scope store.TenantScope, runID string) (bool, error)
 	UpdateRunDebugMode(ctx context.Context, scope store.TenantScope, runID string, debugMode bool) error
 	GetDebugBundle(ctx context.Context, runID string) (*domain.DebugBundle, error)
+	GetProjectRedaction(ctx context.Context, scope store.ProjectScope) (store.ProjectRedaction, error)
 	RescheduleRun(ctx context.Context, scope store.TenantScope, runID string, scheduledAt time.Time, payload json.RawMessage) error
 	ResetRunIdempotencyKey(ctx context.Context, scope store.TenantScope, runID string) error
 	GetRunsByIDs(ctx context.Context, ids []string) (map[string]*domain.JobRun, error)
