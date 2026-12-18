@@ -1,6 +1,6 @@
 ---
 title: "Notifications"
-description: "Get alerted on Slack, Discord, email, or webhooks when runs complete, approvals are needed, or budgets are hit."
+description: "Get alerted on Slack, Discord, email, PagerDuty, or webhooks when runs complete, approvals are needed, or budgets are hit."
 icon: "bell"
 ---
 
@@ -26,6 +26,7 @@ Each channel type has its own configuration:
 | `discord` | `webhook_url` | Posts formatted messages to a Discord channel via webhook. |
 | `webhook` | `url`, `secret` | Sends JSON payloads to any HTTP endpoint. Signs requests with HMAC-SHA256 using the `secret`. |
 | `email` | `to` | Sends plain-text email through Resend. `to` is one plain address. Requires `RESEND_API_KEY` and `RESEND_FROM_EMAIL` on the server. Each delivery carries an idempotency key, so a retried delivery sends once. |
+| `pagerduty` | `routing_key` | Opens an alert through the PagerDuty Events API v2. `routing_key` is the 32-character integration key of a service. Strait encrypts it and never returns it. |
 
 ## Event Types
 
@@ -102,6 +103,34 @@ body. `X-Strait-Timestamp` is Unix seconds, the same format used by all Strait w
 
 Every request, signed or not, includes `X-Strait-Delivery-ID`, the id of the delivery.
 
+## Setting Up PagerDuty Notifications
+
+In PagerDuty, add an **Events API v2** integration to a service and copy its integration key:
+
+```bash
+curl -X POST https://your-strait-instance/v1/notification-channels \
+  -H "Authorization: Bearer $API_KEY" \
+  -d '{
+    "name": "on-call",
+    "channel_type": "pagerduty",
+    "config": {
+      "routing_key": "your_32_character_integration_key"
+    }
+  }'
+```
+
+Every notification the channel receives opens an alert, also one about a run that completed. Strait does not resolve
+alerts. Use the severity in your PagerDuty event rules to decide what pages a person:
+
+| Severity | Events |
+| :--- | :--- |
+| `critical` | A cost anomaly of critical severity. |
+| `error` | A run that failed, and a cost anomaly of high severity. |
+| `warning` | Other cost anomalies, a budget threshold, and an approval that expired. |
+| `info` | Other approval events, and a run that completed or was canceled. |
+
+Strait sends to `events.pagerduty.com`. PagerDuty accounts in the EU service region, which use another address, are not supported.
+
 ## Environments
 
 A channel created by an [environment-scoped API key](/concepts/environments#what-a-key-reads) is pinned to that environment and receives only its events. A channel created by a project-wide key receives the events of every environment, and only such channels receive alerts about the whole project, such as budget and anomaly alerts.
@@ -145,6 +174,7 @@ Strait can send one notification more than once, for example when a server stops
 | :--- | :--- |
 | `webhook` | The `X-Strait-Delivery-ID` header, the same on every retry of one delivery. |
 | `email` | Strait passes a key to Resend, which drops the repeat. |
+| `pagerduty` | The id of the delivery is the `dedup_key`, so PagerDuty adds a repeat to the open alert. |
 | `slack`, `discord` | Neither service takes a key, so a message can appear twice. |
 
 ## Configuration

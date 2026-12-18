@@ -79,13 +79,15 @@ func (s *Server) validateNotificationChannelConfig(ctx context.Context, channelT
 			return errors.New("url is required in config")
 		}
 		return s.validateWebhookURL(ctx, parsed.URL)
+	case domain.ChannelTypePagerDuty:
+		return notification.ValidatePagerDutyConfig(config)
 	default:
 		return fmt.Errorf("unsupported channel type: %s", channelType)
 	}
 }
 
 type CreateNotificationChannelRequest struct {
-	ChannelType string          `json:"channel_type" validate:"required,oneof=slack discord webhook email"`
+	ChannelType string          `json:"channel_type" validate:"required,oneof=slack discord webhook email pagerduty"`
 	Name        string          `json:"name" validate:"required,max=255"`
 	Config      json.RawMessage `json:"config" validate:"required"`
 	Enabled     *bool           `json:"enabled,omitempty"`

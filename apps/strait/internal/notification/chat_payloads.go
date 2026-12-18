@@ -17,14 +17,19 @@ const notificationTruncatedMarker = "...(truncated)"
 // boundedPayloadText returns payload as text, cut at maxNotificationPayloadBytes
 // on a character boundary.
 func boundedPayloadText(payload []byte) string {
-	if len(payload) <= maxNotificationPayloadBytes {
-		return string(payload)
+	return cutText(payload, maxNotificationPayloadBytes)
+}
+
+// cutText cuts text longer than limit bytes on a character boundary and marks the cut.
+func cutText[T string | []byte](text T, limit int) string {
+	if len(text) <= limit {
+		return string(text)
 	}
-	cut := maxNotificationPayloadBytes
-	for cut > 0 && !utf8.RuneStart(payload[cut]) {
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}
-	return string(payload[:cut]) + notificationTruncatedMarker
+	return string(text[:cut]) + notificationTruncatedMarker
 }
 
 // slackTextEscaper escapes the three characters Slack reads as control

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
@@ -442,4 +443,62 @@ func TestHandleNotificationChannel_ConfigRedactedOnList(t *testing.T) {
 	require.Equal(t, http.StatusOK,
 		w.Code)
 	require.NotContains(t, w.Body.String(), "LIST-LEAK-SECRET")
+}
+
+// The routing key of a PagerDuty channel is in no answer and no audit entry, and a wrong one is refused
+// without being repeated.
+func TestHandleNotificationChannel_PagerDuty_EVT167(t *testing.T) {
+	t.Parallel()
+	const key = "R0UT1NGKEYCANARY0123456789ABCDEF"
+	valid := `{"routing_key":"` + key + `"}`
+
+	var audited []byte
+	stored := domain.NotificationChannel{ID: "ch-1", ProjectID: "proj-1", Name: "on-call", ChannelType: domain.ChannelTypeSlack, Config: json.RawMessage(`{"webhook_url":"https://hooks.slack.com/old"}`), Enabled: true}
+	ms := &APIStoreMock{
+		CreateNotificationChannelFunc: func(_ context.Context, ch *domain.NotificationChannel) error {
+			ch.ID = "ch-1"
+			assert.JSONEq(t, valid, string(ch.Config))
+			return nil
+		},
+		GetNotificationChannelFunc: func(context.Context, string, string) (*domain.NotificationChannel, error) {
+			ch := stored
+			return &ch, nil
+		},
+		UpdateNotificationChannelFunc: func(_ context.Context, ch *domain.NotificationChannel) error {
+			stored = *ch
+			return nil
+		},
+		ListNotificationChannelsFunc: func(context.Context, string) ([]domain.NotificationChannel, error) {
+			return []domain.NotificationChannel{stored}, nil
+		},
+		AppendAuditEventsFunc: func(_ context.Context, events ...*domain.AuditEvent) error {
+			for _, ev := range events {
+				audited = append(audited, ev.Details...)
+			}
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, authedProjectRequest(method, path, body, "proj-1"))
+		assert.NotContains(t, w.Body.String(), key, "%s %s", method, path)
+		return w
+	}
+
+	const channels = "/v1/notification-channels"
+	for _, config := range []string{`{}`, `{"routing_key":7}`, `{"routing_key":"` + key + `0"}`} {
+		require.Equal(t, http.StatusBadRequest, do(http.MethodPost, channels, `{"channel_type":"pagerduty","name":"on-call","config":`+config+`}`).Code, config)
+	}
+	require.Equal(t, http.StatusCreated, do(http.MethodPost, channels, `{"channel_type":"pagerduty","name":"on-call","config":`+valid+`}`).Code)
+	require.Equal(t, http.StatusBadRequest, do(http.MethodPatch, channels+"/ch-1", `{"channel_type":"pagerduty"}`).Code, "the config of the old type does not fit")
+	require.Equal(t, http.StatusOK, do(http.MethodPatch, channels+"/ch-1", `{"channel_type":"pagerduty","config":`+valid+`}`).Code)
+	require.JSONEq(t, valid, string(stored.Config))
+	for _, path := range []string{channels + "/ch-1", channels} {
+		w := do(http.MethodGet, path, "")
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), `"routing_key":"***"`)
+	}
+	require.NotEmpty(t, audited)
+	require.NotContains(t, string(audited), key)
 }

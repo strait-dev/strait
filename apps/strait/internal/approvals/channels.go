@@ -54,8 +54,8 @@ func (Dashboard) Notify(context.Context, *store.Queries, store.ProjectScope, []N
 	return nil
 }
 
-// Notifications tells the project's notification channels (Slack, email, Discord
-// and webhook) through their delivery queue, which sends and retries each channel
+// Notifications tells the project's notification channels (Slack, email, Discord,
+// PagerDuty and webhook) through their delivery queue, which sends and retries each channel
 // on its own. It is notice only: nobody can answer through it.
 type Notifications struct{}
 

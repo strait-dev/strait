@@ -43,10 +43,11 @@ const (
 )
 
 const (
-	ChannelTypeSlack   = "slack"
-	ChannelTypeDiscord = "discord"
-	ChannelTypeWebhook = "webhook"
-	ChannelTypeEmail   = "email"
+	ChannelTypeSlack     = "slack"
+	ChannelTypeDiscord   = "discord"
+	ChannelTypeWebhook   = "webhook"
+	ChannelTypeEmail     = "email"
+	ChannelTypePagerDuty = "pagerduty"
 )
 
 const (

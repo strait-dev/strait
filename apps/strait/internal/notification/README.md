@@ -1,8 +1,7 @@
 # notification
 
-Delivery of notifications to a project's channels: Slack, Discord, email (Resend), and a signed
-webhook. A notification is a row in `notification_deliveries` written by the store in the
-transaction of the event it announces (the outbox relay's notification sink); the `Worker` leases
+Delivery of notifications to a project's channels: Slack, Discord, email (Resend), PagerDuty, and a
+signed webhook. A notification is a row in `notification_deliveries` written by the store in the transaction of the event it announces (the outbox relay's notification sink); the `Worker` leases
 due rows, sends each through the `ChannelSender` of its channel type, and records the outcome.
 `cmd/strait` starts one worker per `engine` or `all` process.
 
@@ -13,9 +12,10 @@ due rows, sends each through the `ChannelSender` of its channel type, and record
   runs the loop; `Wake()` makes it look for due rows now, and `cmd/strait` calls it on
   `wake.NotificationQueue`; `Stop()` ends the loop and waits for sends in flight.
 - `ChannelSender.Send(ctx, channel, delivery) error`: one method, one adapter per channel type
-  (`SlackSender`, `DiscordSender`, `EmailSender`, `WebhookSender`). `EmailClient` is the seam under
+  (`SlackSender`, `DiscordSender`, `EmailSender`, `PagerDutySender`, `WebhookSender`). `EmailClient` is the seam under
   the email sender; `ResendClient` is its adapter.
-- `WithWebhookRetryPolicy` takes a `guard.RetryPolicy` of tick, and its zero value sends once.
+- `ValidatePagerDutyConfig` is the check of a PagerDuty config for `internal/api` and for the sender.
+- `WithWebhookRetryPolicy` takes a `guard.RetryPolicy` of tick, which PagerDuty follows too, and its zero value sends once.
   `WithAllowPrivateEndpoints` tunes a `WebhookSender` built on its own; a `Worker` takes its guard from
   the constructor.
 - A `Send` error is a failed attempt; the worker decides retry or dead letter.
@@ -26,14 +26,14 @@ How rows are leased, the backoff schedule, payload shaping per channel, and the 
 
 ## Seams
 
-- `ChannelSender`: real, four adapters plus fakes in tests.
+- `ChannelSender`: real, five adapters plus fakes in tests.
 - `EmailClient`: real seam with one production adapter (`ResendClient`) and test fakes.
 - `store.NotificationStore`: Postgres in production.
 
 ## Edges
 
 Imports `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported
-by `cmd/strait` only.
+by `cmd/strait`, and by `internal/api` for the checks of a channel.
 
 ## Data
 
@@ -64,20 +64,23 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
   `channel_unsupported`; the text is in `last_error` of the delivery.
 - Delivery is at least once. A kill between the send and the outcome write sends again when the
   lease ends (`NotificationAfterSend`), so receivers must drop repeats by the delivery id: every webhook
-  channel sends it as `X-Strait-Delivery-ID`, signed or not, and email passes it to Resend as the
-  idempotency key. Slack and Discord take no key.
+  channel sends it as `X-Strait-Delivery-ID`, signed or not, email passes it to Resend as the
+  idempotency key, and PagerDuty gets it as the `dedup_key`. Slack and Discord take no key.
 - A shutdown lets a send in flight finish and record its result for ten seconds, because a result
   lost to a canceled context sends twice.
 - The share is per node: with three nodes one channel is sent at most six deliveries at a time.
 - A claim ranks every delivery that is due, by channel. It takes about 10 ms with 10,000 due and 85 ms
   with 100,000.
 - A panic in one pass is recovered and logged; the loop continues.
-- One attempt of a webhook channel sends up to three times, after one and two seconds, for a transport
+- One attempt of a webhook or PagerDuty channel sends up to three times, after one and two seconds, for a transport
   error, a 429 or a 5xx. `Retry-After` lengthens such a wait to four seconds at most, because the
   delivery keeps its slot and its lease meanwhile.
-- Outbound requests use the SSRF-guarded client from `httputil`, and the Slack, Discord and webhook
-  senders refuse redirects. Do not build a client of your own.
-- Never put a token or webhook URL in a log line.
+- Outbound requests use the SSRF-guarded client from `httputil`, and the Slack, Discord, PagerDuty and
+  webhook senders refuse redirects. Do not build a client of your own.
+- A PagerDuty channel names no address: every event goes to `events.pagerduty.com`. Its routing key is in the
+  request body, so the sender refuses redirects whatever client it is given, and its errors hold the status only.
+- A PagerDuty alert is always a `trigger`; nothing resolves it. `pagerDutySeverity` maps the event to a severity.
+- Never put a token, routing key or webhook URL in a log line.
 
 ## Testing
 
@@ -90,5 +93,6 @@ modelled in [specs/rowclaim](../../specs/rowclaim/README.md) and the relay that 
 ## Changing it
 
 A new channel type: a constant in `internal/domain`, a sender here, its registration in
-`NewWorker`, the channel validation in `internal/api`, the OpenAPI schema, and the user docs. A new
+`NewWorker`, the channel validation in `internal/api`, the check on `notification_channels.channel_type`
+(a migration), and the user docs. A new
 retry rule changes the table in this README and the crash comparison.

@@ -78,15 +78,17 @@ const (
 
 // NewWorker creates a notification delivery worker. guard is the destination
 // policy of the deployment: the webhook, Slack, and Discord channels are all
-// judged by it, whatever the webhook options say.
+// judged by it, whatever the webhook options say. PagerDuty has one fixed address.
 func NewWorker(ns store.NotificationStore, client *http.Client, guard httputil.Guard, webhookOptions ...WebhookSenderOption) *Worker {
 	webhookOptions = append(slices.Clone(webhookOptions), func(w *WebhookSender) { w.destinations = guard })
+	webhook := NewWebhookSender(client, webhookOptions...)
 	return &Worker{
 		store: ns,
 		senders: map[string]ChannelSender{
-			domain.ChannelTypeSlack:   NewSlackSender(client, guard),
-			domain.ChannelTypeDiscord: NewDiscordSender(client, guard),
-			domain.ChannelTypeWebhook: NewWebhookSender(client, webhookOptions...),
+			domain.ChannelTypeSlack:     NewSlackSender(client, guard),
+			domain.ChannelTypeDiscord:   NewDiscordSender(client, guard),
+			domain.ChannelTypeWebhook:   webhook,
+			domain.ChannelTypePagerDuty: NewPagerDutySender(client, guard, webhook.retryPolicy),
 		},
 		wake: make(chan struct{}, 1),
 	}

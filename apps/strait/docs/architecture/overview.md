@@ -154,7 +154,7 @@ itself; check there first.
 | `pubsub/` | Redis (production) and in-memory (tests) pub/sub for SSE |
 | `logdrain/` | Forwarding of the events of finished runs, and of the Record, to a customer's HTTP endpoint |
 | `eventfilter/` | Event-trigger matching rules |
-| `notification/` | Delivery to a project's Slack, Discord, email, and signed webhook channels, from rows written with the event |
+| `notification/` | Delivery to a project's Slack, Discord, email, PagerDuty, and signed webhook channels, from rows written with the event |
 | `health/` | Health checks and scoring |
 | `cache/` | Multi-layer caching primitives |
 | `dbscan/` | Row scanning helpers shared by the store and the queue claim statement |

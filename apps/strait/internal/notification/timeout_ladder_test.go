@@ -58,6 +58,7 @@ func TestEVT242_TimeoutIsRetriedOnTheThirtyOneTwentyFourEightyLadder(t *testing.
 		{domain.ChannelTypeSlack, `{"webhook_url":"https://hooks.slack.com/services/T00/B00/secret-token"}`},
 		{domain.ChannelTypeDiscord, `{"webhook_url":"https://discord.com/api/webhooks/1/secret-token"}`},
 		{domain.ChannelTypeWebhook, `{"url":"https://example.com/hook","secret":"signing-secret-xyz"}`},
+		{domain.ChannelTypePagerDuty, `{"routing_key":"R0UT1NGKEYCANARY0123456789ABCDEF"}`},
 	} {
 		t.Run("EVT-242 "+tc.channelType+" timeouts climb the ladder and then fail", func(t *testing.T) {
 			t.Parallel()

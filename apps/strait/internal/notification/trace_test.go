@@ -41,20 +41,29 @@ func TestOBS012_EveryNotificationIsInTheTraceOfItsRun(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer receiver.Close()
+	// PagerDuty has one fixed address, so its request is sent to the receiver here.
+	toReceiver := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == pagerDutyEventsURL {
+			r = r.Clone(r.Context())
+			r.URL.Scheme, r.URL.Host = "http", receiver.Listener.Addr().String()
+		}
+		return receiver.Client().Transport.RoundTrip(r)
+	})}
 	email, err := NewResendClient("key", WithResendBaseURL(receiver.URL), WithResendHTTPClient(receiver.Client()))
 	require.NoError(t, err)
 
 	for channelType, config := range map[string]string{
-		domain.ChannelTypeWebhook: `{"url":"` + receiver.URL + `"}`,
-		domain.ChannelTypeSlack:   `{"webhook_url":"` + receiver.URL + `"}`,
-		domain.ChannelTypeDiscord: `{"webhook_url":"` + receiver.URL + `"}`,
-		domain.ChannelTypeEmail:   `{"to":"a@example.com"}`,
+		domain.ChannelTypeWebhook:   `{"url":"` + receiver.URL + `"}`,
+		domain.ChannelTypeSlack:     `{"webhook_url":"` + receiver.URL + `"}`,
+		domain.ChannelTypeDiscord:   `{"webhook_url":"` + receiver.URL + `"}`,
+		domain.ChannelTypeEmail:     `{"to":"a@example.com"}`,
+		domain.ChannelTypePagerDuty: `{"routing_key":"R0UT1NGKEYCANARY0123456789ABCDEF"}`,
 	} {
 		t.Run(channelType, func(t *testing.T) {
 			rec := telemetrytest.Install(t)
 			parent = ""
 			channel := domain.NotificationChannel{ID: "c", ProjectID: "p", ChannelType: channelType, Enabled: true, Config: json.RawMessage(config)}
-			w := NewWorkerWithEmail(&channelStore{channel: channel}, receiver.Client(), httputil.AllowPrivate(true), email, "strait@example.com")
+			w := NewWorkerWithEmail(&channelStore{channel: channel}, toReceiver, httputil.AllowPrivate(true), email, "strait@example.com")
 			delivery := &domain.NotificationDelivery{
 				ID: "d", ChannelID: "c", ProjectID: "p", EventType: "run.failed", Payload: json.RawMessage(`{"run_id":"r"}`),
 				MaxAttempts: 1, Traceparent: "00-" + trace + "-00f067aa0ba902b7-01",
