@@ -43,9 +43,9 @@ Response:
 ```json
 {
   "subscription": {
-    "id": "wsub_123",
+    "id": "019b2f6e-7b09-7c2d-8d3e-4f5a6b7c8d9e",
     "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-    "webhook_url": "https://your-service.com/webhooks/strait",
+    "webhook_url": "https://your-service.com",
     "event_types": ["run.completed", "run.failed", "pipeline.completed"],
     "active": true,
     "created_at": "2026-03-15T10:00:00Z"
@@ -53,6 +53,8 @@ Response:
   "signing_secret": "whsec_abc123..."
 }
 ```
+
+An answer shows `webhook_url` as scheme and host only, because a path can hold a secret. Strait sends to the whole URL.
 
 A `secret` field in the request body is ignored. Server-side generation guarantees a sufficiently strong, randomly distributed signing key. Existing subscriptions are unaffected; rotate them with `POST /v1/webhooks/subscriptions/{id}/rotate-secret` if you want to migrate to a freshly generated secret.
 
@@ -268,9 +270,11 @@ An approval covers the whole URL, with its path and query. To drop the deliverie
 
 ## Security
 
-All deliveries are signed with HMAC-SHA256 using the subscription's secret, so your service can verify that the request came from Strait.
+Deliveries of a subscription are signed with HMAC-SHA256 using the subscription's secret, so your service can verify that the request came from Strait.
 
 The signature is included in the `X-Strait-Signature` header. Receivers should also validate the `X-Strait-Timestamp` to protect against replay attacks. See [Webhooks](/concepts/webhooks) for signature verification steps and code examples.
+
+The signature covers the timestamp and the body, and no other header. `X-Run-Id`, `X-Job-Id` and the other `X-Strait-` headers are not signed, so read an id you act on from the body.
 
 ## Related Concepts
 

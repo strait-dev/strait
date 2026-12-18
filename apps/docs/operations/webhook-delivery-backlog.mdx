@@ -10,7 +10,7 @@ Fix the receiver before replaying. Replay against a broken receiver only grows t
 
 ## Prerequisites
 
-- Project ID
+- An API key of the project with `runs:read`
 - Receiver URL or subscription ID
 - Receiver logs
 - Webhook signing secret
@@ -37,7 +37,7 @@ When events do not become deliveries at all, the alert is `StraitEventSinkBehind
 List recent deliveries from the Webhooks API or dashboard.
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/webhooks/deliveries?project_id=$STRAIT_PROJECT_ID&limit=50" \
+curl -sS "$STRAIT_BASE_URL/v1/webhooks/deliveries?limit=50" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 

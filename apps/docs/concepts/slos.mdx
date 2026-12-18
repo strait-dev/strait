@@ -122,6 +122,7 @@ Both thresholds are required on every update. Leave `min_amount_microusd` out to
 ```bash
 curl -X PUT "http://localhost:8080/v1/anomaly-config?org_id=$ORG_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
   -d '{
     "warning_threshold": 1.5,
     "critical_threshold": 3.0,

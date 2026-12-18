@@ -46,8 +46,10 @@ they start with `apps/` or `docs/`.
 - Changing a code-first workflow: its calls, step saves, waits, versions, cleanups, or the messages between Strait
   and a customer's code: `docs/architecture/workflows.md`, then `protocol/workflow/v1/README.md` for the messages.
 - Reading or writing a tenant table, adding a table, or building a scope (`ProjectScope`,
-  `SystemScope`, row level security, pools, the outbox, the Record):
+  `SystemScope`, row level security, pools, the Record):
   `docs/architecture/data-and-tenancy.md`.
+- Announcing a change, or touching the outbox, the relay, webhooks, notifications, log drains, the analytics
+  export, the delivery pause or the webhook URL review: `docs/architecture/events-and-sinks.md`.
 - Authentication, RBAC, request signing, secrets, or an outbound call to a customer address:
   `docs/architecture/security.md`.
 - Usage meters, per-project limits, budgets, or admission: `docs/architecture/usage-and-limits.md`.
