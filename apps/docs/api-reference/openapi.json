@@ -269,6 +269,58 @@
         ],
         "type": "object"
       },
+      "AppliedResource": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "slug": {
+            "description": "For a webhook subscription, its URL without secrets.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "id",
+          "slug",
+          "action"
+        ],
+        "type": "object"
+      },
+      "ApplyBundleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/ApplyBundleRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "bundle": {
+            "description": "The bundle document, as YAML or JSON text. At most 1 MiB and 1000 resources. The whole request body is held to the body limit of the server too.",
+            "type": "string"
+          },
+          "checksum": {
+            "description": "The checksum of the check you read. The apply is refused when it would do anything else.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle",
+          "checksum"
+        ],
+        "type": "object"
+      },
       "ApprovalDecisionResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1747,6 +1799,76 @@
         ],
         "type": "object"
       },
+      "BundleResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/BundleResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "applied": {
+            "description": "What an apply wrote, in order. Absent from a check.",
+            "items": {
+              "$ref": "#/components/schemas/AppliedResource"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "checksum": {
+            "description": "Names this diff. Send it with the apply.",
+            "type": "string"
+          },
+          "created": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/components/schemas/DiffEntry"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "failed": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "updated": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checksum",
+          "created",
+          "updated",
+          "skipped",
+          "failed"
+        ],
+        "type": "object"
+      },
       "CanaryDeployment": {
         "additionalProperties": false,
         "properties": {
@@ -1830,6 +1952,28 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "CheckBundleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "http://localhost:8080/schemas/CheckBundleRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "bundle": {
+            "description": "The bundle document, as YAML or JSON text. At most 1 MiB and 1000 resources. The whole request body is held to the body limit of the server too.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bundle"
+        ],
         "type": "object"
       },
       "CloneJobRequest": {
@@ -3742,6 +3886,58 @@
         "required": [
           "device_code",
           "grant_type"
+        ],
+        "type": "object"
+      },
+      "DiffEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "current_digest": {
+            "type": "string"
+          },
+          "desired_digest": {
+            "type": "string"
+          },
+          "details": {
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "needs_value": {
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "resource_type": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "path",
+          "slug",
+          "action",
+          "desired_digest"
         ],
         "type": "object"
       },
@@ -20949,6 +21145,250 @@
         "summary": "Get a batch operation",
         "tags": [
           "Batch Operations"
+        ]
+      }
+    },
+    "/v1/bundles/apply": {
+      "post": {
+        "description": "Writes every change of a bundle, or none when one is refused. Takes the checksum of a check, and answers 409 when the project or the bundle changed since. Nothing is deleted. Needs jobs:write, the read and write permission of every kind of resource in the bundle, and secrets:write to set a variable or to change the endpoint of a job that has secrets. A key bound to one environment is refused. A repeated request with the same Idempotency-Key returns the first answer.",
+        "operationId": "apply-bundle",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Apply a bundle",
+        "tags": [
+          "Bundles"
+        ]
+      }
+    },
+    "/v1/bundles/check": {
+      "post": {
+        "description": "Compares a bundle with the project and returns what an apply would create, update and leave alone, with a checksum that names the result. Writes nothing. Needs jobs:read, and the read permission of every kind of resource in the bundle. A key bound to one environment is refused.",
+        "operationId": "check-bundle",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BundleResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request Entity Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Check a bundle",
+        "tags": [
+          "Bundles"
         ]
       }
     },

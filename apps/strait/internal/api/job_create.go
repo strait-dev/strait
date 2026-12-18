@@ -75,7 +75,13 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		return nil, err
 	}
 
-	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, fieldJob, job.ID, map[string]any{
+	s.emitAuditEvent(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobCreated, fieldJob, job.ID, jobCreatedDetails(job))
+
+	return &CreateJobOutput{Body: redactedJob(job)}, nil
+}
+
+func jobCreatedDetails(job *domain.Job) map[string]any {
+	return map[string]any{
 		fieldName:          job.Name,
 		fieldSlug:          job.Slug,
 		"cron":             job.Cron,
@@ -83,9 +89,7 @@ func (s *Server) handleCreateJob(ctx context.Context, input *CreateJobInput) (*C
 		"group_id":         job.GroupID,
 		fieldEnvironmentID: job.EnvironmentID,
 		fieldEnabled:       job.Enabled,
-	})
-
-	return &CreateJobOutput{Body: redactedJob(job)}, nil
+	}
 }
 
 // createJob validates, admits and stores one job. It is the one way a create

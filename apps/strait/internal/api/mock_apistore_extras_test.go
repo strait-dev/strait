@@ -818,3 +818,17 @@ func (mock *APIStoreMock) LockForEdit(context.Context, store.ProjectScope, store
 func (mock *APIStoreMock) LockProjectConfig(context.Context, store.ProjectScope) error { return nil }
 
 func (mock *APIStoreMock) ShareProjectConfig(context.Context, store.ProjectScope) error { return nil }
+
+// ReadProjectConfig finds an empty project, and the two writes of a bundle's own succeed: the apply of a
+// bundle is tested over PostgreSQL.
+func (mock *APIStoreMock) ReadProjectConfig(context.Context, store.ProjectScope) (*store.ProjectConfig, error) {
+	return &store.ProjectConfig{}, nil
+}
+
+func (mock *APIStoreMock) UpdateWebhookSubscription(context.Context, store.ProjectScope, *domain.WebhookSubscription) error {
+	return nil
+}
+
+func (mock *APIStoreMock) SetEnvironmentVariables(context.Context, store.TenantScope, *domain.Environment, map[string]string) error {
+	return nil
+}

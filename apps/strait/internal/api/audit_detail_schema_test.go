@@ -156,6 +156,7 @@ var handlerActionPayloads = map[string]map[string]any{
 	domain.AuditActionWebhookDeliveryReplayed:         {"original_delivery_id": "d-1"},
 	domain.AuditActionWebhookDeliveryRetried:          {"subscription_id": "sub-1"},
 	domain.AuditActionWebhookSubscriptionCreated:      {"url_host": "example.com", "event_types": []string{"run.completed"}},
+	domain.AuditActionWebhookSubscriptionUpdated:      {"url_host": "example.com", "event_types": []string{"run.completed"}},
 	domain.AuditActionWebhookSubscriptionDeleted:      {"url_host": "example.com"},
 	domain.AuditActionWebhookSubscriptionRotateSecret: {"grace_expires_at": "2026-04-12", "grace_period_minutes": 60},
 	domain.AuditActionLogDrainCreated:                 {"name": "datadog", "drain_type": "datadog", "endpoint_host": "logs.datadoghq.com"},

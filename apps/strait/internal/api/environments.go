@@ -64,14 +64,18 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 		return nil, err
 	}
 
-	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, fieldEnvironment, env.ID, map[string]any{
+	s.emitAuditEvent(ctx, domain.AuditActionEnvironmentCreated, fieldEnvironment, env.ID, environmentCreatedDetails(env))
+
+	return &CreateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+}
+
+func environmentCreatedDetails(env *domain.Environment) map[string]any {
+	return map[string]any{
 		fieldName:       env.Name,
 		fieldSlug:       env.Slug,
 		"parent_id":     env.ParentID,
 		"variable_keys": env.VariableKeys,
-	})
-
-	return &CreateEnvironmentOutput{Body: environmentResponse(env, nil)}, nil
+	}
 }
 
 // createEnvironment validates, admits and stores one environment.
@@ -284,6 +288,20 @@ func (s *Server) applyEnvironmentVariables(ctx context.Context, env *domain.Envi
 	env.Variables = variables
 	if env.Variables == nil {
 		env.Variables = map[string]string{}
+	}
+	return nil
+}
+
+// mergeEnvironmentVariables writes the given variables of env and keeps its other ones.
+func (s *Server) mergeEnvironmentVariables(ctx context.Context, scope store.TenantScope, env *domain.Environment, variables map[string]string) error {
+	if err := s.requireEnvironmentVariableWrite(ctx); err != nil {
+		return err
+	}
+	if err := s.validateEnvironmentEndpointOverride(ctx, variables); err != nil {
+		return err
+	}
+	if err := s.projectConfigStore().SetEnvironmentVariables(ctx, scope, env, variables); err != nil {
+		return environmentAPIError(err, "update")
 	}
 	return nil
 }

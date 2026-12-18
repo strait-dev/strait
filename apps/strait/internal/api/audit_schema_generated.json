@@ -4494,6 +4494,41 @@
         "bearer"
       ]
     },
+    "webhook_subscription.updated": {
+      "type": "object",
+      "description": "Event types or state of a webhook subscription changed by the apply of a bundle.",
+      "properties": {
+        "event_types": {
+          "type": "string",
+          "description": "required"
+        },
+        "url_host": {
+          "type": "string",
+          "description": "required"
+        }
+      },
+      "required": [
+        "url_host",
+        "event_types"
+      ],
+      "x-forbidden-keys": [
+        "url",
+        "secret",
+        "webhook_secret",
+        "secret",
+        "value",
+        "password",
+        "private_key",
+        "auth_header",
+        "webhook_secret",
+        "endpoint_signing_secret",
+        "signing_secret",
+        "api_key_plaintext",
+        "raw_key",
+        "token",
+        "bearer"
+      ]
+    },
     "worker.connected": {
       "type": "object",
       "description": "Worker connected via gRPC streaming.",

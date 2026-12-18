@@ -547,6 +547,11 @@ var AuditActionSchemas = map[string]AuditActionSchema{
 		Forbidden:   []string{"url", "secret", "webhook_secret"},
 		Description: "Webhook subscription created.",
 	},
+	AuditActionWebhookSubscriptionUpdated: {
+		Required:    []string{"url_host", "event_types"},
+		Forbidden:   []string{"url", "secret", "webhook_secret"},
+		Description: "Event types or state of a webhook subscription changed by the apply of a bundle.",
+	},
 	AuditActionWebhookSubscriptionDeleted: {
 		Required:    []string{"url_host"},
 		Forbidden:   []string{"url", "secret"},

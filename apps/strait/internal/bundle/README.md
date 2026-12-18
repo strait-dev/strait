@@ -4,7 +4,7 @@ The portable form of a project's configuration: environments, job groups, jobs, 
 subscriptions and a record of its workflows, as one versioned YAML or JSON document. It carries every
 setting a request can set, under the name it has there, with slugs in place of ids. It reads a document strictly,
 names the path of each problem, compares it with what a project has, and gives the comparison a
-checksum. It is a library: no route or loop calls it in the server today.
+checksum. It is a library: `internal/api` reads the project, writes what a diff says and answers the routes.
 
 ## Interface
 
@@ -27,7 +27,7 @@ checksum. It is a library: no route or loop calls it in the server today.
   (`CREATE`, `UPDATE` or `SKIP`), the fields that change and the fields that need a value. A field of a step is
   `steps.<step_ref>.<field>`. `DependencyOrder()` is the order of the kinds; a parent environment and a
   sub-pipeline come before what uses them.
-- `Desired[T](entry)`: the resource an apply has to leave in the project, with the stored secrets in place.
+- `Desired` returns, for one entry, the resource an apply has to leave in the project, with the stored secrets in place.
 - `Checksum(key, projectID, entries)`: names a diff, so that an apply can prove it does what a person saw.
   `Stale(key, projectID, checksum, entries)` names the entries that changed since.
 - `NewImportResult(diff, failures)`: tallies an apply, marking failed entries by index.
@@ -44,8 +44,8 @@ None. It takes plain slugs and rows, not a store.
 
 ## Edges
 
-Imports `domain`, whose checks `api` uses on the same fields, and `crypto` for the secret formats. Imported by nothing in the server yet
-(only the depguard model lists it).
+Imports `domain`, whose checks `api` uses on the same fields, and `crypto` for the secret formats. Imported by `api`
+(`bundle_routes.go`, `bundle_apply.go`).
 
 ## Data
 
@@ -79,7 +79,7 @@ None. It reads rows its caller passes and writes nothing.
   with no value to keep.
 - A diff never removes. A resource or a variable the bundle does not name is left alone, so an apply
   must merge variables rather than replace them. The steps of a pipeline are one list: a step the bundle
-  leaves out is removed, and the diff names it.
+  leaves out is named in the diff, and the API refuses it, as its own route does.
 - Subscriptions match by URL: the exact one, or else the one whose URL exports to it. A redacted URL
   that fits none or more than one is refused, because two can differ only in a token. An export writes one
   for each URL: the active one, or else the first the caller passed.
@@ -103,5 +103,6 @@ second read. Scenario prefix: `BUN`.
 
 ## Changing it
 
-When routes start to use it, they go through `internal/api` with a permission and an OpenAPI entry, the
-user docs describe the format, and the depguard model lists the new edge.
+A change of the format changes `apps/docs/concepts/bundles.mdx` too. A new setting needs no code in the apply when a
+request of `internal/api` has it under the same name (`bundle_settings.go`), and an apply over a database is tested in
+`internal/api/bundle_apply_integration_test.go`.

@@ -142,7 +142,8 @@
                   "concepts/job-chaining",
                   "concepts/large-values",
                   "concepts/versioning",
-                  "concepts/environments"
+                  "concepts/environments",
+                  "concepts/bundles"
                 ]
               },
               {

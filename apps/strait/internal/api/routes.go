@@ -54,6 +54,7 @@ const defaultRequestTimeout = 30 * time.Second
 const (
 	secretWriteRateLimit  = 20
 	jobCreateRateLimit    = 30
+	bundleRateLimit       = 30
 	bulkTriggerRateLimit  = 5
 	webhookTestRateLimit  = 5
 	rbacWriteRateLimit    = 20
@@ -383,6 +384,11 @@ func (s *Server) routes() chi.Router {
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Patch("/canary", TypedHandler(s, http.StatusOK, s.handleUpdateJobCanary))
 				r.With(s.requirePermission(domain.ScopeJobsWrite)).Post("/canary/rollback", TypedHandler(s, http.StatusOK, s.handleRollbackJobCanary))
 			})
+		})
+
+		r.Route("/bundles", func(r chi.Router) {
+			r.With(s.requirePermission(domain.ScopeJobsRead), rateLimit(bundleRateLimit, time.Minute)).Post("/check", TypedHandler(s, http.StatusOK, s.handleCheckBundle))
+			r.With(s.requirePermission(domain.ScopeJobsWrite), s.idempotencyMiddleware, rateLimit(bundleRateLimit, time.Minute)).Post("/apply", TypedHandler(s, http.StatusOK, s.handleApplyBundle))
 		})
 
 		r.Route("/job-groups", func(r chi.Router) {

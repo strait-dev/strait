@@ -25,6 +25,9 @@ builds one `Server` per `api` or `all` process, and an `OpsHandler` per `engine`
   (the project transaction), `refuseUnwritableProject`.
 - `store_scope.go`: `requestProjectScope`, `requestTenantScope`, `requestScopeIn`. Handlers pass these
   to the store; a request never holds a `store.SystemScope`.
+- `applyBundle(ctx, scope, bundle, checksum)` (`bundle_apply.go`): makes the project what a bundle says, all or
+  nothing, in the caller's transaction or its own. It writes through the same functions as the route of one
+  resource, so a new check belongs in those, not in a handler.
 - Response contracts a client relies on: `Idempotency-Key` replay, `Retry-After` on 429 (including a request the database admission gate sheds),
   the `X-Strait-Usage-Meter`, `X-Strait-Usage-Limit`, `X-Strait-Usage-Remaining` and `X-Strait-Usage-Reset` headers for the
   tightest run limit, and typed errors mapped in `huma_error.go`.
@@ -50,7 +53,7 @@ OpenAPI document is generated and cached.
 
 ## Edges
 
-Imports `access`, `projects`, `store`, `runs`, `queue`, `pipelines`, `domain`, `crypto`, `usage`,
+Imports `access`, `bundle`, `projects`, `store`, `runs`, `queue`, `pipelines`, `domain`, `crypto`, `usage`,
 `record`, `events`, `cache`, `ratelimit`, `telemetry`, `config`, `debug`, `webhook`, `eventfilter`
 and others; some of these edges are on the depguard allowlist and only shrink (see
 [architecture overview](../../docs/architecture/overview.md#imports-between-packages)). Imported by

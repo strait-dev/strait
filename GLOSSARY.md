@@ -55,6 +55,12 @@ A separate copy of a project's setup, such as development, staging, or productio
 _Avoid_: Stage, deployment
 _In code today_: `domain.Environment`, table `environments`.
 
+**Bundle**:
+One document with the configuration of a project: environments, job groups, jobs, pipelines and webhook
+subscriptions. It is checked against a project, and then applied all or nothing.
+_Avoid_: Manifest, template, config file, debug bundle (that is the record of one run)
+_In code today_: `bundle.Bundle` (`internal/bundle`), routes `/v1/bundles/check` and `/v1/bundles/apply`.
+
 ## Work
 
 **Worker**:

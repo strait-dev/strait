@@ -4,8 +4,8 @@ A bundle is one file with the environments, jobs, pipelines and webhook subscrip
 it, while other callers write the same project: a second apply, the single create, update and delete routes, and the
 promote or rollback of a deployment, which applies the bundle in its manifest.
 
-**The apply is not built yet.** The model comes first (BUN-049 to 061, BUN-076). The single routes and the promote exist,
-and the rules below say what changes in them.
+The apply is `applyBundle` in `internal/api/bundle_apply.go` (BUN-049 to 061). **A promote does not apply a bundle yet**
+(BUN-076): today it only takes the lock alone. `applyBundle` can run inside the transaction of its caller.
 
 ## Promises
 
@@ -28,9 +28,9 @@ and the rules below say what changes in them.
    pipeline graph and the deployment rows.
 3. **The diff is computed again in a statement after the one that takes the lock.** A statement that waits for the lock reads
    the project as it was before the wait.
-4. **The checksum covers what stands now**: for each change the resource, the old value and the new one. A diff entry has only
-   the resource and its action today, and with that an update of another definition has the same checksum. A value the diff
-   hides, such as a redacted URL, has to count in the checksum too, for example by its hash.
+4. **The checksum covers what stands now**: for each change the resource, the old value and the new one. With only the resource and
+   its action, an update of another definition would have the same checksum. A value the diff hides, such as a redacted URL,
+   counts too, by a keyed hash. The value of a stored variable does not count, because no read has it.
 5. **Everything in one transaction**: the resources, the deployment rows, the event and the audit entries. Cache and worker
    updates run after the commit.
 6. **A single update checks that the row is still the one it read**, or reads it again after it has the lock. A lock alone is not
@@ -43,9 +43,9 @@ and the rules below say what changes in them.
 
 | Action | Code |
 |---|---|
-| `See` | the dry run of a bundle: not built. It calls `bundle.Diff` and `bundle.Checksum` in `internal/bundle/diff.go` |
-| `LockWhole`, `Compare`, `CompareEarly` | the lock and the second diff of an apply: not built. `CompareEarly` is only in a Broken configuration |
-| `Write`, `Commit`, `Fails` | the writes of an apply in the order of `DependencyOrder`, its commit, and a check, a limit, an outage or a kill that ends it: not built. The promote part of `Commit` is `promoteDeploymentVersion`, `internal/store/deployment_versions.go`, for `PromoteDeploymentVersionScoped` and `RollbackDeploymentVersionScoped` |
+| `See` | `handleCheckBundle` in `internal/api/bundle_routes.go`, through `diffBundle`, `bundle.Diff` and `bundle.Checksum` |
+| `LockWhole`, `Compare`, `CompareEarly` | `LockProjectConfig`, then `diffBundle` and `requireBundleAsSeen`, in `applyBundle`. `CompareEarly` is only in a Broken configuration |
+| `Write`, `Commit`, `Fails` | `writeAll` in the order of `DependencyOrder`, `finish` with the event and the audit entries, the commit, and a check, a limit, an outage or a kill that ends it. The promote part of `Commit` is `promoteDeploymentVersion`, `internal/store/deployment_versions.go`, for `PromoteDeploymentVersionScoped` and `RollbackDeploymentVersionScoped` |
 | `SayLater` | the event after the commit; only in a Broken configuration |
 | `Ask` | `handleCreateJob`, `handleUpdateJob`, `handleDeleteJob`, `handleCreatePipeline`, `handleUpdatePipeline`, `handleDeletePipeline` and the routes of environments and webhook subscriptions: they read the row and change a copy before any transaction |
 | `LockSingle` | `shareProjectConfig` in `internal/store/project_config_lock.go`, which every write of the configuration calls first, and `shareProjectConfig` in `internal/api/project_config.go` for a route that takes the lock of a limit before it writes and for webhook subscriptions |

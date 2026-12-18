@@ -178,6 +178,7 @@ const (
 	AuditActionWebhookDeliveryReplayed         = "webhook.delivery_replayed"
 	AuditActionWebhookDeliveryRetried          = "webhook_delivery.retried"
 	AuditActionWebhookSubscriptionCreated      = "webhook_subscription.created"
+	AuditActionWebhookSubscriptionUpdated      = "webhook_subscription.updated"
 	AuditActionWebhookSubscriptionDeleted      = "webhook_subscription.deleted"
 	AuditActionWebhookSubscriptionRotateSecret = "webhook_subscription.rotate_secret"
 
@@ -372,6 +373,7 @@ var allAuditActions = map[string]struct{}{
 	AuditActionWebhookDeliveryReplayed:         {},
 	AuditActionWebhookDeliveryRetried:          {},
 	AuditActionWebhookSubscriptionCreated:      {},
+	AuditActionWebhookSubscriptionUpdated:      {},
 	AuditActionWebhookSubscriptionDeleted:      {},
 	AuditActionWebhookSubscriptionRotateSecret: {},
 	AuditActionLogDrainCreated:                 {},

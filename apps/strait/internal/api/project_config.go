@@ -3,14 +3,19 @@ package api
 import (
 	"context"
 
+	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/usage"
 )
 
-// ProjectConfigStore is the lock on the configuration of one project (specs/bundle-apply).
+// ProjectConfigStore is the lock on the configuration of one project (specs/bundle-apply), and what only the
+// apply of a bundle reads and writes of it.
 type ProjectConfigStore interface {
 	LockProjectConfig(ctx context.Context, scope store.ProjectScope) error
 	ShareProjectConfig(ctx context.Context, scope store.ProjectScope) error
+	ReadProjectConfig(ctx context.Context, scope store.ProjectScope) (*store.ProjectConfig, error)
+	UpdateWebhookSubscription(ctx context.Context, scope store.ProjectScope, sub *domain.WebhookSubscription) error
+	SetEnvironmentVariables(ctx context.Context, scope store.TenantScope, env *domain.Environment, variables map[string]string) error
 }
 
 var _ ProjectConfigStore = (*store.Queries)(nil)

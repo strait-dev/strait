@@ -18,6 +18,7 @@ const (
 	tagApprovals         = "Approvals"
 	tagCanaryDeployments = "Canary Deployments"
 	tagDeployments       = "Deployments"
+	tagBundles           = "Bundles"
 	tagEnvironments      = "Environments"
 	tagEventSources      = "Event Sources"
 	tagJobGroups         = "Job Groups"
@@ -401,6 +402,19 @@ func registerAllTypedOps(api huma.API, s *Server) {
 		Summary: "Get job group statistics", Description: "Returns aggregate statistics for all jobs in a group.",
 		Tags: []string{tagJobGroups}, Security: bearerSecurity, Errors: []int{401, 404, 500},
 	}, s.handleGetJobGroupStats)
+
+	// -- Bundles --
+	RegisterTypedOp(api, OpMeta{
+		ID: "check-bundle", Method: http.MethodPost, Path: "/v1/bundles/check",
+		Summary: "Check a bundle", Description: "Compares a bundle with the project and returns what an apply would create, update and leave alone, with a checksum that names the result. Writes nothing. Needs jobs:read, and the read permission of every kind of resource in the bundle. A key bound to one environment is refused.",
+		Tags: []string{tagBundles}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 413, 422, 429, 500},
+	}, s.handleCheckBundle)
+
+	RegisterTypedOp(api, OpMeta{
+		ID: "apply-bundle", Method: http.MethodPost, Path: "/v1/bundles/apply",
+		Summary: "Apply a bundle", Description: "Writes every change of a bundle, or none when one is refused. Takes the checksum of a check, and answers 409 when the project or the bundle changed since. Nothing is deleted. Needs jobs:write, the read and write permission of every kind of resource in the bundle, and secrets:write to set a variable or to change the endpoint of a job that has secrets. A key bound to one environment is refused. A repeated request with the same Idempotency-Key returns the first answer.",
+		Tags: []string{tagBundles}, Security: bearerSecurity, Errors: []int{400, 401, 403, 409, 413, 422, 429, 500, 503},
+	}, s.handleApplyBundle)
 
 	// -- Environments --
 	RegisterTypedOp(api, OpMeta{

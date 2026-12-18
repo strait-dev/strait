@@ -59,15 +59,19 @@ func (s *Server) handleCreateWebhookSubscription(ctx context.Context, input *Cre
 	if err != nil {
 		return nil, err
 	}
-	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, map[string]any{
-		fieldURLHost:  urlHost(req.WebhookURL),
-		"event_types": req.EventTypes,
-		"active":      sub.Active,
-	})
+	s.emitAuditEvent(ctx, domain.AuditActionWebhookSubscriptionCreated, "webhook_subscription", sub.ID, subscriptionDetails(sub))
 	return &CreateWebhookSubscriptionOutput{Body: &CreateWebhookSubscriptionResponse{
 		Subscription:  redactedWebhookSubscription(sub),
 		SigningSecret: plaintextSecret,
 	}}, nil
+}
+
+func subscriptionDetails(sub *domain.WebhookSubscription) map[string]any {
+	return map[string]any{
+		fieldURLHost:  urlHost(sub.WebhookURL),
+		"event_types": sub.EventTypes,
+		"active":      sub.Active,
+	}
 }
 
 // newWebhookSubscription validates and stores one subscription with a signing secret of its own. The
@@ -110,12 +114,16 @@ func (s *Server) createWebhookSubscription(ctx context.Context, sub *domain.Webh
 		return s.webhookSubscriptionStore().CreateWebhookSubscription(ctx, sub)
 	})
 	if err != nil {
-		if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
-			return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
-		}
-		return internalError("failed to create webhook subscription", err)
+		return webhookSubscriptionWriteError(err, "failed to create webhook subscription")
 	}
 	return nil
+}
+
+func webhookSubscriptionWriteError(err error, failed string) error {
+	if errors.Is(err, store.ErrWebhookSubscriptionDuplicate) {
+		return huma.Error409Conflict("a webhook subscription for this URL already exists in this project")
+	}
+	return internalError(failed, err)
 }
 
 type ListWebhookSubscriptionsInput struct{}

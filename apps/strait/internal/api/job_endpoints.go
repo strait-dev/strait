@@ -241,6 +241,17 @@ func (s *Server) requireSecretsWriteOfJob(ctx context.Context, job *domain.Job, 
 	return nil
 }
 
+// setJobWebhookURL points the completion webhook of job at rawURL, or at nothing.
+func (s *Server) setJobWebhookURL(ctx context.Context, job *domain.Job, rawURL string) error {
+	if rawURL != "" {
+		if err := s.validateWebhookURL(ctx, rawURL); err != nil {
+			return huma.Error400BadRequest("invalid webhook_url: " + err.Error())
+		}
+	}
+	job.WebhookURL = rawURL
+	return nil
+}
+
 // What a test call to a caller's URL follows and reads.
 const (
 	maxTestCallRedirects = 3

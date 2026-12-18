@@ -159,7 +159,7 @@ itself; check there first.
 | `cache/` | Multi-layer caching primitives |
 | `dbscan/` | Row scanning helpers shared by the store and the queue claim statement |
 | `insights/` | Cost-spike anomaly detection and per-organization anomaly thresholds |
-| `bundle/` | The portable YAML form of a project's configuration and its diff; a library, not yet wired to a route |
+| `bundle/` | The portable YAML form of a project's configuration and its diff; `api` checks and applies it |
 | `debug/` | The statsviz and pprof routes of a running server, behind the internal secret |
 | `migrationlint/` | Safety linter for SQL migrations |
 | `depguardcheck/` | The import rules between packages and their allow-list |
@@ -284,7 +284,7 @@ and [architecture.mdx](../../../docs/architecture.mdx); self-hosting is in
 | Pipelines | `concepts/pipelines.mdx`, `concepts/compensating-transactions.mdx`, `concepts/durable-pipelines.mdx`, `concepts/pipeline-simulator.mdx`, `concepts/pipeline-test-suites.mdx`, `concepts/pipeline-debugger.mdx` |
 | Workflows | `concepts/durable-workflows.mdx`, `concepts/workflow-waits.mdx`, `concepts/workflow-versions.mdx`, `concepts/workflow-lifecycle.mdx`, `concepts/large-values.mdx`, `reference/workflow-protocol.mdx`, `reference/workflow-limits.mdx` |
 | Approvals | `concepts/approvals.mdx`, `guides/pipeline-approvals.mdx` |
-| Resilience and operations | `concepts/retry-strategies.mdx`, `concepts/adaptive-concurrency.mdx`, `concepts/canary-deployments.mdx`, `concepts/cost-budgets.mdx`, `concepts/environments.mdx` |
+| Resilience and operations | `concepts/retry-strategies.mdx`, `concepts/adaptive-concurrency.mdx`, `concepts/canary-deployments.mdx`, `concepts/cost-budgets.mdx`, `concepts/environments.mdx`, `concepts/bundles.mdx` |
 | Triggers and events | `concepts/scheduling.mdx`, `concepts/event-triggers.mdx`, `concepts/event-sources.mdx`, `concepts/webhooks.mdx`, `concepts/webhook-subscriptions.mdx`, `guides/event-triggers.mdx` |
 | Monitoring | `concepts/clickhouse-analytics.mdx`, `concepts/audit-logging.mdx`, `concepts/log-drains.mdx`, `concepts/notifications.mdx`, `concepts/debug-bundles.mdx`, `concepts/slos.mdx`, `guides/audit-events.mdx` |
 | Security | `guides/authentication.mdx`, `guides/rbac.mdx`, `guides/security.mdx`, `guides/idempotency.mdx` |

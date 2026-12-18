@@ -139,15 +139,19 @@ func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipeline
 		return nil, err
 	}
 
-	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionPipelineCreated, fieldPipeline, wf.ID, map[string]any{
-		fieldName:      wf.Name,
-		fieldSlug:      wf.Slug,
-		fieldStepCount: len(steps),
-		fieldEnabled:   wf.Enabled,
-		"cron":         wf.Cron,
-	})
+	s.emitAuditEvent(auditContextWithProject(ctx, wf.ProjectID), domain.AuditActionPipelineCreated, fieldPipeline, wf.ID, pipelineCreatedDetails(wf, len(steps)))
 
 	return &CreatePipelineOutput{Body: pipelineResponse{Pipeline: wf, Steps: redactedPipelineSteps(steps)}}, nil
+}
+
+func pipelineCreatedDetails(wf *domain.Pipeline, steps int) map[string]any {
+	return map[string]any{
+		fieldName:      wf.Name,
+		fieldSlug:      wf.Slug,
+		fieldStepCount: steps,
+		fieldEnabled:   wf.Enabled,
+		"cron":         wf.Cron,
+	}
 }
 
 // createPipeline validates, admits and stores one pipeline with its steps.
@@ -168,7 +172,7 @@ func (s *Server) createPipeline(ctx context.Context, req createPipelineRequest) 
 // preparePipeline validates a create request and returns the pipeline and the steps it asks for. It
 // stores nothing.
 //
-//nolint:gocognit,gocyclo,maintidx,cyclop // Tenant checks of the new pipeline stay together.
+//nolint:gocyclo,maintidx,cyclop // Tenant checks of the new pipeline stay together.
 func (s *Server) preparePipeline(ctx context.Context, req createPipelineRequest) (*domain.Pipeline, []domain.PipelineStep, error) {
 	if err := validateCreatePipelineRequest(&req); err != nil {
 		return nil, nil, err
@@ -647,16 +651,16 @@ func (s *Server) emitPipelineUpdatedAudit(
 		}
 		if req.BreakingChange != nil && *req.BreakingChange && countErr == nil && count > 0 {
 			s.emitAuditEvent(ctx, domain.AuditActionPipelineUpdatedBreaking, fieldPipeline, wf.ID, map[string]any{
-				"previous_version_id":             state.previousVersionID,
+				fieldPreviousVersionID:            state.previousVersionID,
 				"active_runs_on_previous_version": count,
 				fieldNewVersion:                   wf.Version,
 			})
 		} else {
 			s.emitAuditEvent(ctx, domain.AuditActionPipelineUpdated, fieldPipeline, wf.ID, map[string]any{
-				fieldChanges:          req,
-				fieldName:             wf.Name,
-				"previous_version_id": state.previousVersionID,
-				fieldNewVersion:       wf.Version,
+				fieldChanges:           req,
+				fieldName:              wf.Name,
+				fieldPreviousVersionID: state.previousVersionID,
+				fieldNewVersion:        wf.Version,
 			})
 		}
 		return

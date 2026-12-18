@@ -37,6 +37,7 @@ const (
 	fieldMethod                        = "method"
 	fieldName                          = "name"
 	fieldNewVersion                    = "new_version"
+	fieldPreviousVersionID             = "previous_version_id"
 	fieldOrgID                         = "org_id"
 	fieldOriginalRunID                 = "original_run_id"
 	fieldPath                          = "path"
