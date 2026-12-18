@@ -24,6 +24,8 @@ curl http://localhost:8080/metrics \
 
 When Strait runs as [separate processes](/guides/deployment#process-modes), scrape every one of them. An `engine` and a `gateway` serve `/metrics` on `OPS_PORT` (`8081`), with the same secret. The queue, scheduler, webhook, and database watchdog series come from the engines, and the `strait_grpc_worker_*` series from the gateways.
 
+The [Metric Reference](/operations/metrics) lists every metric with its type and meaning.
+
 Pre-built scrape rules and Grafana dashboards live in [`apps/strait/monitoring/`](https://github.com/strait-dev/strait/tree/master/apps/strait/monitoring). The dashboards cover queue health, worker execution, scheduler and pipeline throughput, API ingress, triggers and webhooks, code-first workflows, and audit events.
 
 Set `WORKER_CONCURRENCY`, `ADAPTIVE_CONCURRENCY_MIN`, and `ADAPTIVE_CONCURRENCY_MAX` based on what the dashboards show under your real load. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
@@ -50,6 +52,7 @@ The two execution trace histograms lost the `_milliseconds` suffix and now recor
 Other changes to account for:
 
 - `strait_webhook_circuit_breaker_state_ratio` is removed. `strait_webhook_circuit_breaker_endpoints{state}` counts the endpoints on a node whose breaker is `open` or `half_open`. The endpoint host is in the delivery logs, not on a label.
+- `strait_db_pool_acquired`, `strait_db_pool_idle`, `strait_db_pool_total`, and `strait_db_pool_wait_count` are removed. They repeated `strait_db_pool_acquired_conns`, `strait_db_pool_idle_conns`, `strait_db_pool_total_conns`, and `strait_db_pool_acquire_waits_total`, with values up to five minutes old. The series that stay are read from the pool at each scrape.
 - `strait_queue_backpressure_tokens_available` is the lowest balance across all projects.
 - `strait_dispatch_duration_seconds`, `strait_queue_visibility_timeout_expirations_total`, `strait_queue_concurrency_utilization`, and `strait_endpoint_health_score` are removed. None of them was ever recorded. Use `strait_worker_dispatch_duration_seconds` for dispatch latency and `strait_queue_heartbeat_reclaims_total` for runs taken from a worker that went quiet.
 - `strait_queue_dequeue_scan_rows`, `strait_queue_masked_rows_pending`, `strait_analytics_query_duration_seconds`, `strait_bulk_operations_total`, and `strait_bulk_items_processed_total` are removed. None of them was ever recorded. Request traces, which are named by route, show each analytics and bulk call.
@@ -152,9 +155,15 @@ sum(rate(strait_pprof_requests_total{status=~"2.."}[5m])) > 0
 
 Set `SENTRY_DSN` to send unhandled errors and panics to Sentry. The full list of Sentry-related variables (sample rate, breadcrumb limits, scheduler check-ins, release identifier) is in [Environment Variables](/configuration/environment-variables).
 
+### Event limit
+
+Each process sends at most 60 error events of one group in any minute, so a burst of one failure does not flood your Sentry project or your on-call phone. The group is the fingerprint of the event. An event without one is grouped by the type of its error and the line of code that reported it. While more than 256 groups are active, new groups share one limit.
+
+`strait_sentry_events_dropped_total` counts the events that were not sent. Every error log is still written to the process log. The limit does not cover transactions, which `SENTRY_TRACES_SAMPLE_RATE` controls, or scheduler check-ins.
+
 ### Tag taxonomy
 
-Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and routed consistently. Tags are intentionally low-cardinality except for documented resource identifiers such as `project_id`, `run_id`, and `job_id`.
+Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and routed consistently. Every error event carries `subsystem`, `mode`, `region`, and `version`, with `unknown` for a value that is not known. Tags are intentionally low-cardinality except for documented resource identifiers such as `project_id`, `run_id`, and `job_id`.
 
 | Tag | Source | Cardinality | Notes |
 | --- | --- | --- | --- |
@@ -164,7 +173,7 @@ Strait uses a fixed Sentry tag taxonomy so issues can be searched, grouped, and 
 | `version` | Build metadata | Low | Binary or release version. Defaults to `unknown` when unset. |
 | `route` | HTTP API | Low | Chi route pattern or request path fallback. |
 | `method` | HTTP API | Low | HTTP method. |
-| `status_class` | HTTP API | Low | Normalized status family such as `4xx` or `5xx`. |
+| `status_class` | HTTP API | Low | Normalized status family such as `4xx` or `5xx`. Also set from the status of the error when it has one. |
 | `service` | gRPC API | Low | Fully-qualified gRPC service name. |
 | `rpc` | gRPC API | Low | gRPC method name. |
 | `grpc_code` | gRPC API | Low | gRPC status code for captured server-side errors. |

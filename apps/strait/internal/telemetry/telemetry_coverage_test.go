@@ -235,6 +235,9 @@ func TestObservePool_NegativeRunningWorkers(t *testing.T) {
 		reader.Collect(context.
 			Background(), &rm),
 	)
+	values := collectMetricValues(t, rm)
+	require.Contains(t, values, "strait_worker_pool_running")
+	assert.Zero(t, values["strait_worker_pool_running"], "OBS-023 a negative number of workers is reported as zero")
 }
 
 func TestObservePool_CallbackReflectsLiveState(t *testing.T) {

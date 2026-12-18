@@ -85,6 +85,10 @@ func TestExportedMetricNames(t *testing.T) {
 		}
 	})
 
+	t.Run("OBS-024 the metric reference lists every metric and its type", func(t *testing.T) {
+		checkMetricReference(t, declared)
+	})
+
 	t.Run("OBS-057 every label a rule or dashboard uses is on the metric", func(t *testing.T) {
 		for _, use := range monitoringLabelUses(t) {
 			assert.True(t, hasLabel(emitted, use.metric, use.label),

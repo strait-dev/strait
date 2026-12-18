@@ -71,6 +71,7 @@
                   "guides/inspect-runs",
                   "guides/handle-failed-runs",
                   "operations/observability",
+                  "operations/metrics",
                   "operations/health-readiness",
                   "operations/incident-response",
                   "operations/crash-data-loss",

@@ -3,7 +3,7 @@
 Traces, metrics, logs, profiles and error reports: OpenTelemetry tracing with a bounded exporter,
 the Prometheus metric set (`Metrics`), structured JSON logging with a log bridge, Pyroscope
 profiling, Sentry with scrubbing and fixed tags, and two probes (`DBWatchdog` for long
-transactions, `PoolSampler` for pool saturation). `cmd/strait` initializes it first; every module
+transactions, `PoolSampler` for the gauges of a connection pool). `cmd/strait` initializes it first; every module
 that records a span, a metric or a log uses it, and the dashboards and alert rules in
 `apps/strait/monitoring/` read what it exports.
 
@@ -57,8 +57,17 @@ None. The watchdog reads `pg_stat_activity` and exports gauges.
    trace is in or out as a whole, and `BoundedSpanProcessor` still exports error spans of unsampled
    traces. Queue claims and enqueues, worker failures and timeouts, outbox delivery, webhook claims,
    log drain delivery, and dispatch calls record their error and error status on the span.
-4. Sentry events pass `BeforeSend`: scrub secrets, apply the required tags (mode, region, version,
-   subsystem), fingerprint, and drop errors marked expected.
+4. Sentry events pass `BeforeSend`: drop errors marked expected, fingerprint, drop what is over the limit
+   of its group, fill the required tags that the capture site did not set (subsystem, mode, region,
+   version, and the status class when the error has one), and scrub secrets. An error log also takes
+   the project and environment of its span.
+5. The limit (`sentry_limit.go`) belongs to the client of `SentryClientOptions`: 60 events in any minute
+   for one group, which is the fingerprint, or else the error type and the line that reported it. It
+   decides from memory under a short lock, so it never makes a request wait, and
+   `strait_sentry_events_dropped_total` counts the drops. At most 256 groups are kept; the groups past
+   them share one limit. Transactions and check-ins are not limited.
+6. `PoolSampler` reads each database pool when it is scraped. It is the only source of
+   `strait_db_pool_*`; `store.PoolTuner` only logs advice.
 
 ## Invariants and gotchas
 
@@ -96,6 +105,7 @@ the alert (`alert_runbooks_test.go`), and audit dashboards do not drift. Integra
 
 ## Changing it
 
-A new metric goes on `Metrics` with its name and help, plus a panel or rule when on-call needs it, and
-the metric reference in `apps/docs`. A new Sentry tag goes in `sentry_tags.go` with its normalizer.
+A new metric goes on `Metrics` with its name and help, plus a panel or rule when on-call needs it. The
+metric reference, `apps/docs/operations/metrics.mdx`, is written from the code: run
+`go test ./internal/telemetry -run TestExportedMetricNames -update-metric-reference`. A new Sentry tag goes in `sentry_tags.go` with its normalizer.
 A new setting goes in `internal/config`, `.env.example` and the environment variable page.

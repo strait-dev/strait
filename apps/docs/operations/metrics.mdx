@@ -1,0 +1,281 @@
+---
+title: "Metric Reference"
+description: "Every Prometheus metric that Strait exports, with its type and meaning."
+icon: "table"
+---
+
+This page lists every metric of the `/metrics` endpoint. [Observability](/operations/observability) explains how to scrape it and what to watch.
+
+No label holds a project, environment, job, run, or customer host. A histogram is stored as three series: the name with `_bucket`, `_count`, and `_sum`. A metric appears only in the processes that do its work, and a counter appears after its first event.
+
+| Metric | Type | Meaning |
+| --- | --- | --- |
+| `strait_api_enqueue_admissions_total` | counter | Requests for room in the queue of a project, by outcome |
+| `strait_api_ignored_read_failures_total` | counter | Reads refused because a statement failed and the handler still reported success |
+| `strait_audit_chain_verify_failed_total` | counter | Total audit chain verification attempts that did not pass, labeled by reason |
+| `strait_audit_chain_verify_total` | counter | Total audit chain verification attempts (pass or fail) |
+| `strait_audit_deadletter_aged_total` | counter | Total audit deadletter rows dropped by the DLQ retention reaper after exceeding AUDIT_DLQ_MAX_AGE_DAYS |
+| `strait_audit_details_redacted_total` | counter | Total audit events whose details had secret-shaped substrings redacted at emit time, labeled by shape |
+| `strait_audit_dml_restriction_status_total` | counter | Whether the database role can change record_entries, counted at startup, labeled by status (enforced\|degraded) |
+| `strait_audit_drainer_queue_capacity` | gauge | Buffer capacity of the async audit-emit drain channel |
+| `strait_audit_drainer_queue_depth` | gauge | Current depth of the async audit-emit drain channel |
+| `strait_audit_events_backpressure_total` | counter | Total audit events whose request waited on the saturated group committer |
+| `strait_audit_events_deadlettered_total` | counter | Total audit events spilled to the deadletter table after retry exhaustion |
+| `strait_audit_events_dropped_total` | counter | Total audit events stored nowhere (rejected or unwritable), labeled by reason |
+| `strait_audit_events_emitted_total` | counter | Total audit events successfully written to the audit log |
+| `strait_audit_events_export_capped_total` | counter | Total audit exports that terminated because they hit the configured row cap |
+| `strait_audit_events_truncated_total` | counter | Total audit events whose details were truncated for exceeding the size cap |
+| `strait_audit_reclaimer_abandoned_total` | counter | Total audit deadletter rows whose reclaim attempts hit the configured max-attempts cap and were skipped this tick |
+| `strait_audit_reclaimer_failed_total` | counter | Total audit deadletter reclaim attempts that failed, labeled by reason |
+| `strait_audit_reclaimer_success_total` | counter | Total audit deadletter events successfully reclaimed into the primary chain |
+| `strait_audit_retention_deleted_total` | counter | Total audit events deleted by the retention reaper |
+| `strait_audit_retry_attempts_total` | counter | Total audit event write retry attempts, labeled by attempt number (1-3) and outcome (success\|exhausted) |
+| `strait_audit_siem_batch_size_items` | histogram | Audit SIEM forwarded batch size in events |
+| `strait_audit_siem_breaker_state` | gauge | Current audit SIEM circuit-breaker state (0=closed, 1=half_open, 2=open) |
+| `strait_audit_siem_circuit_open_total` | counter | Total transitions of the audit SIEM circuit breaker into the open state |
+| `strait_audit_siem_dropped_total` | counter | Total audit events dropped from the SIEM forwarding queue, labeled by reason |
+| `strait_audit_siem_failed_total` | counter | Total audit SIEM forward failures, labeled by reason |
+| `strait_audit_siem_forwarded_total` | counter | Total audit events successfully forwarded to the SIEM endpoint |
+| `strait_auth_decisions_total` | counter | Total authentication decisions by credential kind and outcome |
+| `strait_auth_key_hint_total` | counter | Guesses of the project of an API key made to read its quota with the key, by result |
+| `strait_auth_lockout_fallback_total` | counter | Lockout steps answered from process-local state because Redis could not be reached |
+| `strait_auth_lockout_merge_total` | counter | Merges of the process-local lockouts into Redis after an outage |
+| `strait_auth_lockout_reset_total` | counter | Successful authentications that cleared a failure counter (sent) or found none to clear (skipped) |
+| `strait_auth_rate_limit_throttled_total` | counter | Total authentication attempts rejected by brute-force throttling |
+| `strait_auth_token_age_seconds` | histogram | Age of accepted authentication credentials at verification time |
+| `strait_background_task_failures_total` | counter | Background tasks that panicked, lost an error or ignored their cancel |
+| `strait_bulk_child_cancellations_total` | counter | Total cascading child run cancellations |
+| `strait_cache_cas_rejects_total` | counter | Cache writes refused because a newer value was there |
+| `strait_cache_fail_open_total` | counter | Cache operations that failed and were passed over, by namespace and operation |
+| `strait_cache_operations_total` | counter | Cache lookups and writes, by namespace and result |
+| `strait_cachebus_events_total` | counter | Cache invalidation messages, by action, namespace and direction |
+| `strait_cachebus_flushes_total` | counter | Local cache flushes after bus messages may have been lost |
+| `strait_cachebus_lag_seconds` | histogram | Time from the send of a cache invalidation message to its receipt |
+| `strait_clickhouse_dropped_records_total` | counter | Total records dropped by the ClickHouse exporter, by reason |
+| `strait_clickhouse_exporter_pending` | gauge | Number of records buffered in ClickHouse exporter |
+| `strait_clickhouse_flush_failures_total` | counter | Total ClickHouse exporter flush failures |
+| `strait_cron_batch_fallbacks_total` | counter | Schedule batches that failed and were split into smaller ones |
+| `strait_cron_batch_items` | histogram | Due schedules taken in one batch |
+| `strait_cron_deferred_total` | counter | Schedules put off because their fire could not be decided |
+| `strait_cron_leader` | gauge | 1 while this process fires schedules, 0 otherwise |
+| `strait_cron_route_retries_total` | counter | Fire transactions run again after setting up a queue route |
+| `strait_db_admission_queue_items` | histogram | Requests in line ahead of one that had to wait for a database admission slot, labeled by class |
+| `strait_db_admission_wait_seconds` | histogram | Time a request waited for a database admission slot, labeled by class and outcome |
+| `strait_db_backpressure_shed_total` | counter | Total requests shed by DB admission control, labeled by reason |
+| `strait_db_idle_in_txn_count` | gauge | Number of connections idle in transaction |
+| `strait_db_longest_txn_seconds` | gauge | Age of the longest-running transaction in seconds |
+| `strait_db_oldest_slot_lag_bytes` | gauge | WAL byte lag of the oldest replication slot |
+| `strait_db_oldest_xmin_age_txids` | gauge | Age of the oldest backend xmin in transaction ids |
+| `strait_db_pool_acquire_wait_seconds_total` | counter | Time those acquires waited for their connection |
+| `strait_db_pool_acquire_waits_total` | counter | Acquires that found no idle connection, the opening of one included |
+| `strait_db_pool_acquired_conns` | gauge | Connections currently acquired from the pool |
+| `strait_db_pool_idle_conns` | gauge | Connections currently idle in the pool |
+| `strait_db_pool_max_conns` | gauge | Maximum pool size |
+| `strait_db_pool_total_conns` | gauge | Total connections in the pool (acquired, idle and being opened) |
+| `strait_db_stale_replication_slots` | gauge | Number of inactive replication slots that may pin the xmin horizon |
+| `strait_dispatch_attempts_total` | counter | Dispatch attempts by execution mode and outcome |
+| `strait_dispatch_canceled_before_send_total` | counter | Calls not made because the run was canceled after its claim, by mode and call |
+| `strait_dispatch_errors_total` | counter | Total dispatch errors |
+| `strait_dispatch_payload_bytes` | histogram | Dispatch payload size by execution mode |
+| `strait_dispatch_response_status_total` | counter | HTTP dispatch responses by status class |
+| `strait_dlq_depth` | gauge | Dead letters held by jobs at or past their DLQ alert threshold |
+| `strait_event_triggers_created_total` | counter | Total event triggers created |
+| `strait_event_triggers_received_total` | counter | Total events received (triggers completed) |
+| `strait_event_triggers_timed_out_total` | counter | Total event triggers that expired |
+| `strait_event_triggers_wait_duration_seconds` | histogram | Duration between trigger creation and event receipt |
+| `strait_events_job_stats_runs_total` | counter | Finished runs the relay added to the job health rollup |
+| `strait_events_outbox_failed` | gauge | Events the relay gave up on |
+| `strait_events_outbox_oldest_unpublished_seconds` | gauge | Age of the oldest event still to be published |
+| `strait_events_outbox_pending` | gauge | Events still to be published |
+| `strait_events_outbox_published_total` | counter | Events the relay published |
+| `strait_events_outbox_sink_errors_total` | counter | Failed deliveries to a sink, by sink |
+| `strait_events_outbox_timeline_rows_total` | counter | Run timeline rows the analytics export copied |
+| `strait_execution_trace_dispatch_duration_seconds` | histogram | HTTP dispatch roundtrip duration from execution trace |
+| `strait_execution_trace_queue_wait_duration_seconds` | histogram | Queue wait duration from execution trace |
+| `strait_grpc_run_dispatch_e2e_seconds` | histogram | End-to-end gRPC worker dispatch latency from assignment to result |
+| `strait_grpc_worker_api_key_rechecks_total` | counter | API key re-reads of open streams, after a control channel gap or for a token refresh, by outcome |
+| `strait_grpc_worker_audit_group_batch_items` | histogram | Worker lifecycle audit events in one group commit |
+| `strait_grpc_worker_audit_group_commit_seconds` | histogram | Duration of one group commit of worker lifecycle audit events |
+| `strait_grpc_worker_audit_group_commits_total` | counter | Group commits of worker lifecycle audit events by result |
+| `strait_grpc_worker_audit_group_wait_seconds` | histogram | How long a worker lifecycle audit event waits from submit to commit |
+| `strait_grpc_worker_connection_renewal_failures_total` | counter | Failed worker connection reservation renewals: tolerated, or the lease ended |
+| `strait_grpc_worker_gateway_errors_total` | counter | Failed statements of a gateway's delivery loop by step |
+| `strait_grpc_worker_gateway_tasks_total` | counter | Tasks a gateway claimed, by result: queued, unreachable, no_slot, queue_full or not_built |
+| `strait_grpc_worker_liveness_flushes_total` | counter | Writes of worker stream liveness by result |
+| `strait_grpc_worker_liveness_rows_total` | counter | Worker rows sent in liveness writes |
+| `strait_grpc_worker_log_lines_total` | counter | Worker log lines by result: published, dropped (queue full), or failed |
+| `strait_grpc_worker_messages_delayed_total` | counter | Log lines and tool messages that waited because their stream was over its message limit |
+| `strait_grpc_worker_stream_disconnects_total` | counter | gRPC worker stream disconnects by reason |
+| `strait_grpc_worker_streams_open` | gauge | Open gRPC worker streams, each counted once, by the kind of its queues: default, custom or mixed |
+| `strait_grpc_worker_token_refreshes_total` | counter | Connection token refreshes by outcome: refreshed, refused, key_ended or unavailable |
+| `strait_health_sample_age_seconds` | gauge | Age of the health verdict that probes read |
+| `strait_http_inflight_requests` | gauge | Number of HTTP requests currently being handled |
+| `strait_http_request_duration_seconds` | histogram | HTTP request duration by method, route pattern, and status |
+| `strait_job_duration_seconds` | histogram | Job execution duration by execution-mode tier and terminal status |
+| `strait_log_drain_batches_total` | counter | Log drain batches, by outcome |
+| `strait_log_drain_behind` | gauge | Drains with fed runs they have not received, at the last sweep |
+| `strait_log_drain_events_total` | counter | Total log drain events by status |
+| `strait_log_drain_feed_expired_total` | counter | Fed runs removed by retention before every drain received them |
+| `strait_log_drain_in_flight` | gauge | Drains this node is sending a batch for |
+| `strait_log_drain_lag_seconds` | histogram | Age of the oldest run of a delivered batch since it was fed |
+| `strait_log_drain_runs_given_up_total` | counter | Runs a log drain gave up on and passed without sending, by reason |
+| `strait_notification_deliveries_total` | counter | Total notification deliveries by status |
+| `strait_notification_delivery_failures_total` | counter | Total notification delivery creation failures |
+| `strait_permission_cache_entries` | gauge | Entries in the permission cache |
+| `strait_permission_cache_evictions_total` | counter | Entries removed from the permission cache |
+| `strait_permission_cache_hits_total` | counter | Permission lookups that the cache answered |
+| `strait_permission_cache_misses_total` | counter | Permission lookups that the cache did not answer |
+| `strait_pipeline_active_runs` | gauge | Active pipeline runs |
+| `strait_pipeline_compensation_runs_total` | counter | Pipeline compensation runs by outcome |
+| `strait_pipeline_dead_letters_total` | counter | Pipeline events that used up their retries, by kind |
+| `strait_pipeline_dependency_waits_total` | counter | Total runs created in waiting state due to unsatisfied dependencies |
+| `strait_pipeline_durable_wait_duration_seconds` | histogram | Durable pipeline wait duration |
+| `strait_pipeline_stalled_runs_total` | counter | Total stalled pipeline runs detected by reaper |
+| `strait_pipeline_step_duration_seconds` | histogram | Pipeline step duration by kind and outcome |
+| `strait_pipeline_step_queue_seconds` | histogram | Time between step run creation and scheduling |
+| `strait_pipeline_step_transitions_total` | counter | Pipeline step status transitions |
+| `strait_pipeline_step_wait_duration_seconds` | histogram | Time a pipeline step spent waiting before running |
+| `strait_pipeline_timer_batch_items` | histogram | Timers fired by one batch transaction |
+| `strait_pipeline_timer_lag_seconds` | histogram | How long after its due time a timer fired |
+| `strait_pipeline_timers_fired_total` | counter | Timers fired by kind and outcome |
+| `strait_pipeline_triggers_total` | counter | Total pipeline trigger attempts by status |
+| `strait_pipeline_unhandled_timers` | gauge | Due timers of a kind the timer leader does not know, which stay until it does |
+| `strait_pprof_requests_total` | counter | Total pprof requests by endpoint and HTTP status |
+| `strait_project_state_cache_hits_total` | counter | Project state lookups that the cache answered |
+| `strait_project_state_cache_invalidations_total` | counter | Invalidations of the project state cache |
+| `strait_project_state_cache_misses_total` | counter | Project state lookups that the cache did not answer |
+| `strait_pubsub_resubscribes_total` | counter | Attempts to replace a lost Redis subscription |
+| `strait_pubsub_ring_dropped_total` | counter | Messages dropped because a subscriber was not reading |
+| `strait_pubsub_subscription_up` | gauge | 1 while Redis has confirmed the node's subscription |
+| `strait_queue_backpressure_tokens_available` | gauge | Available backpressure tokens per project (sampled) |
+| `strait_queue_circuit_state_transitions_total` | counter | DB circuit breaker state transitions, labelled by from/to |
+| `strait_queue_claim_duration_seconds` | histogram | Duration of one claim from a route, by result |
+| `strait_queue_claim_to_start_seconds` | histogram | Time between a run being claimed by the executor and the start of user work |
+| `strait_queue_dead_tuple_ratio` | gauge | Ratio of dead tuples to live tuples per run table |
+| `strait_queue_depth` | gauge | Current queue depth by status |
+| `strait_queue_depth_by_status` | gauge | Queue depth grouped by run status |
+| `strait_queue_depth_per_job` | gauge | Queued runs held by jobs at or past their queue depth alert threshold |
+| `strait_queue_dlq_oldest_unmasked_age_seconds` | gauge | Age in seconds of the oldest visible dead-letter row |
+| `strait_queue_gate_released_total` | counter | Runs that left an endpoint gate, as the probe or because the gate opened |
+| `strait_queue_health_sample_failures_total` | counter | Queue health sampler failures by sample and stage; a non-zero rate means gauges may be stale |
+| `strait_queue_heartbeat_reclaims_total` | counter | Number of stuck runs reclaimed after a heartbeat went stale |
+| `strait_queue_hot_update_ratio` | gauge | HOT updates / total updates per run table |
+| `strait_queue_index_dead_items` | gauge | Dead index entries in the dequeue covering index (from pgstatindex) |
+| `strait_queue_lag_seconds` | histogram | Time each claimed run was ready before its claim |
+| `strait_queue_live_tuples` | gauge | Live tuple count per run table |
+| `strait_queue_notify_catchup_wakes_total` | counter | Number of wakes sent to the readers after a LISTEN began, to cover notifications missed while no connection listened |
+| `strait_queue_notify_degraded_duration_seconds` | histogram | Duration of notify degraded mode episodes |
+| `strait_queue_notify_dropped_total` | counter | Number of queue wake notifications dropped because the wake channel was full |
+| `strait_queue_notify_ping_failures_total` | counter | Number of times the LISTEN connection failed its liveness ping and was dropped |
+| `strait_queue_notify_reconnects_total` | counter | Number of times the LISTEN connection had to reconnect |
+| `strait_queue_notify_wake_delivered_total` | counter | Number of queue wake notifications successfully delivered to the wake channel |
+| `strait_queue_oldest_queued_age_seconds` | histogram | Time the longest waiting run has been ready for a claim, sampled; runs held by a retry delay or a job limit are left out |
+| `strait_queue_parked_runs` | gauge | Queued runs parked now, grouped by what they wait for: a job limit or an endpoint gate |
+| `strait_queue_parked_swept_total` | counter | Parked runs the reconciler released; the transaction that made room releases the others |
+| `strait_queue_partition_dequeue_lag_seconds` | histogram | Wall-clock duration of a per-project dequeue call |
+| `strait_queue_pgque_background_errors_total` | counter | PgQue background operation failures grouped by bounded operation name |
+| `strait_queue_pgque_consumer_lag_ticks` | gauge | PgQue tick lag between the latest queue tick and this consumer's last acknowledged tick |
+| `strait_queue_pgque_returned_events_total` | counter | Ready events a claim returned for redelivery, grouped by bounded reason |
+| `strait_queue_pgque_tick_lag_seconds` | gauge | Time since the last tick of the queue that waits longest for one; the ticker leader ticks an idle queue once a minute |
+| `strait_queue_retry_schedule_lag_seconds` | histogram | Delta between intended next_retry_at and observed dequeue time |
+| `strait_queue_runs_parked_total` | counter | Runs parked, grouped by what they wait for: a job limit or an endpoint gate |
+| `strait_quota_cache_entries` | gauge | Entries in the project limit cache |
+| `strait_quota_cache_evictions_total` | counter | Entries removed from the project limit cache |
+| `strait_quota_cache_hits_total` | counter | Project limit lookups that the cache answered |
+| `strait_quota_cache_misses_total` | counter | Project limit lookups that the cache did not answer |
+| `strait_ratelimit_lease_items` | histogram | Requests granted by one slice |
+| `strait_ratelimit_leases_total` | counter | Calls to Redis for a slice of a rate limit window, or to confirm one |
+| `strait_reaper_operations_total` | counter | Total reaper operations by operation and status |
+| `strait_reaper_records_deleted_total` | counter | Total records deleted by reaper retention operations |
+| `strait_redis_breaker_state` | gauge | Redis breaker state: 0 closed, 1 half open, 2 open |
+| `strait_redis_breaker_transitions_total` | counter | State changes of the Redis circuit breaker |
+| `strait_redis_command_duration_seconds` | histogram | Redis command duration by command and outcome |
+| `strait_redis_pool_active` | gauge | Redis active connections in the client pool |
+| `strait_redis_pool_timeouts_total` | counter | Times a Redis command gave up waiting for a pooled connection |
+| `strait_redis_pool_wait_seconds_total` | counter | Total time Redis commands waited for a free pooled connection |
+| `strait_redis_pool_waits_total` | counter | Times a Redis command waited for a free pooled connection |
+| `strait_redis_unavailable_total` | counter | Redis calls that got no answer, so the use's failure policy applied |
+| `strait_run_duration_seconds` | histogram | Total run execution duration from start to finish |
+| `strait_run_end_to_end_seconds` | histogram | End-to-end run latency from created_at to finished_at |
+| `strait_run_latency_anomalies_total` | counter | Total runs with duration exceeding 2x P95 |
+| `strait_run_snooze_total` | counter | Total runs snoozed (requeued without incrementing attempt) |
+| `strait_run_transitions_total` | counter | Total run status transitions |
+| `strait_scheduler_big_values_due` | gauge | Large payloads and results that wait for the sweep |
+| `strait_scheduler_big_values_oldest_due_seconds` | gauge | How long the oldest of them has waited |
+| `strait_scheduler_big_values_swept_total` | counter | Large payloads and results the sweep took, by outcome: deleted or failed |
+| `strait_scheduler_component_panics_total` | counter | Scheduler component panics by what the supervisor did: restarted, or crash_loop_exit when the panic budget was spent |
+| `strait_scheduler_cron_drift_seconds` | histogram | Delta between expected cron fire time and actual fire time |
+| `strait_scheduler_cron_triggers_total` | counter | Total cron trigger attempts by status |
+| `strait_scheduler_loop_duration_seconds` | histogram | Scheduler loop execution duration by loop |
+| `strait_scheduler_overrun_total` | counter | Scheduler ticks that took longer than their interval |
+| `strait_scheduler_poller_runs_queued_total` | counter | Total delayed runs queued by poller |
+| `strait_scheduler_shutdown_timeouts_total` | counter | Scheduler background components that exceeded the configured shutdown deadline |
+| `strait_scheduler_singleton_bound_seconds` | gauge | Longest time the singleton goes without a holder when its holder's process dies |
+| `strait_scheduler_singleton_gap_seconds` | gauge | Time since this process last saw a holder of the singleton's lock, itself or another process |
+| `strait_scheduler_singleton_holder_changes_total` | counter | Times this process took the singleton's lock and was not its last known holder |
+| `strait_scheduler_skew_seconds` | gauge | Scheduler tick skew at loop start |
+| `strait_scheduler_swept_total` | counter | Items swept by scheduler loops |
+| `strait_seal_key_version_unavailable_total` | counter | Sealed values that could not be opened because their key version is gone |
+| `strait_seal_open_batch_items` | histogram | Sealed values opened by one batch |
+| `strait_sentry_events_dropped_total` | counter | Error events not sent to Sentry because their group reached its limit for the minute |
+| `strait_shutdown_total` | counter | Total worker shutdown attempts by reason |
+| `strait_sse_activity_flush_items` | histogram | Updates written to an activity stream by one flush |
+| `strait_sse_activity_resyncs_total` | counter | Activity streams told to end because updates were lost: the node reconnected to Redis, or the stream did not read in time |
+| `strait_trace_export_errors_total` | counter | Failed trace export attempts |
+| `strait_trace_spans_dropped_total` | counter | Spans dropped because the export queue was full or the export failed |
+| `strait_trigger_admission_guard_total` | counter | Total trigger admission guard decisions, labeled by path |
+| `strait_trigger_dependency_gate_total` | counter | Total trigger dependency gate decisions, labeled by result |
+| `strait_usage_lease_admissions_total` | counter | Admissions on a leasing node, by whether a lease or the database decided |
+| `strait_usage_lease_refills_total` | counter | Slices a node asked for, by outcome |
+| `strait_usage_lease_returns_total` | counter | Leases given or taken back, by reason |
+| `strait_wake_commits_total` | counter | Committed transactions that asked for a wake, by channel |
+| `strait_wake_notifications_total` | counter | Notifications sent, by channel |
+| `strait_wake_notify_failures_total` | counter | Notifications that failed, leaving the listeners to their poll |
+| `strait_webhook_backlog_depth` | gauge | Number of pending webhook deliveries |
+| `strait_webhook_breaker_store_errors_total` | counter | Failed calls to the shared circuit breaker state, by operation |
+| `strait_webhook_breaker_transitions_total` | counter | Circuit breaker state changes on this node, by new state |
+| `strait_webhook_circuit_breaker_endpoints` | gauge | Webhook endpoints whose breaker on this node is not closed, by state |
+| `strait_webhook_claim_items` | histogram | Deliveries taken by one claim that found work |
+| `strait_webhook_claimed_by_host_walk_total` | counter | Deliveries a claim found only by walking the hosts, behind older rows it could not take |
+| `strait_webhook_deliveries_in_flight` | gauge | Delivery requests this node is sending |
+| `strait_webhook_deliveries_total` | counter | Total webhook deliveries by delivery status and retry policy |
+| `strait_webhook_delivery_attempts_total` | counter | Total webhook delivery attempts |
+| `strait_webhook_delivery_duration_seconds` | histogram | Webhook delivery HTTP request duration in seconds |
+| `strait_webhook_host_saturated_total` | counter | Times an endpoint host reached this node's concurrency limit for one host |
+| `strait_webhook_outcome_batch_items` | histogram | Delivery outcomes written by one statement |
+| `strait_webhook_payload_bytes` | histogram | Webhook payload size in bytes |
+| `strait_webhook_retry_attempts_total` | counter | Total webhook delivery retry attempts |
+| `strait_worker_completion_batch_items` | histogram | Run completions written by one statement |
+| `strait_worker_completion_batch_splits_total` | counter | Completion batches written one run at a time after the batch statement failed |
+| `strait_worker_completion_flush_seconds` | histogram | Time to write one batch of run completions |
+| `strait_worker_dequeue_duration_seconds` | histogram | Duration of dequeue operations |
+| `strait_worker_dispatch_duration_seconds` | histogram | Worker dispatch duration by execution mode and outcome |
+| `strait_worker_drain_wake_coalesced_total` | counter | Number of internal executor drain wakes coalesced because one was already pending |
+| `strait_worker_drain_wake_delivered_total` | counter | Number of internal executor drain wakes delivered to the run loop |
+| `strait_worker_drain_wake_requested_total` | counter | Number of internal executor drain wakes requested after a full dequeue batch |
+| `strait_worker_event_channel_dropped_total` | counter | Executor lifecycle events dropped because the event channel was full or closed |
+| `strait_worker_event_channel_saturation_ratio` | gauge | Fraction of the executor event channel buffer in use (0.0-1.0) |
+| `strait_worker_heartbeat_flush_duration_seconds` | histogram | Duration of heartbeat batch flush to database |
+| `strait_worker_heartbeat_flush_errors_total` | counter | Heartbeat batch flush failures |
+| `strait_worker_heartbeat_lag_seconds` | histogram | Age of the oldest active heartbeat at flush time |
+| `strait_worker_late_results_total` | counter | Worker results that arrived after their run had ended, by run state |
+| `strait_worker_polls_total` | counter | Executor poll loop invocations grouped by bounded trigger |
+| `strait_worker_pool_active` | gauge | Active worker pool slots by execution mode |
+| `strait_worker_pool_completed_total` | counter | Total tasks that finished (success or failure) |
+| `strait_worker_pool_dropped_total` | counter | Total tasks dropped because pool was stopped |
+| `strait_worker_pool_failed_total` | counter | Total tasks that panicked or returned error |
+| `strait_worker_pool_idle` | gauge | Idle worker pool slots by execution mode |
+| `strait_worker_pool_running` | gauge | Number of goroutines currently executing tasks |
+| `strait_worker_pool_submitted_total` | counter | Total tasks submitted to the pool |
+| `strait_worker_pool_successful_total` | counter | Total tasks that completed without error |
+| `strait_worker_pool_waiting` | gauge | Number of tasks waiting in the pool queue |
+| `strait_worker_retry_attempt_number` | histogram | Attempt number observed when a run was re-enqueued for retry |
+| `strait_worker_retry_total` | counter | Worker retry decisions by execution mode and reason |
+| `strait_worker_snooze_skipped_total` | counter | Snooze attempts that no-op'd because the run row was already locked by another transaction or had moved past the expected status. Labeled by from-status and reason. |
+| `strait_workflow_journal_bytes` | gauge | Size on disk of the journal of workflow runs, with its indexes |
+| `strait_workflow_journal_rows` | gauge | Rows of the journal of workflow runs, as the planner counts them |
+| `strait_workflow_runs_code_changed_total` | counter | Workflow runs ended in the dead letter queue because their code no longer matches their saved steps |
+| `strait_workflow_runs_held` | gauge | Workflow runs the hold policy paused until their code version answers again |
+| `strait_workflow_runs_held_oldest_seconds` | gauge | How long the workflow run held the longest has been paused by the hold policy |
+| `strait_workflow_runs_stuck` | gauge | Live workflow runs that have not moved for 15 minutes past the time they should have, by reason: queued, lease, no_wait, overdue_wait |
+| `strait_workflow_step_saves_total` | counter | Step saves of workflow calls, by outcome: saved, error, or the code of the refusal |

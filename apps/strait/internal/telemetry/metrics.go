@@ -929,6 +929,8 @@ type PoolStatsProvider interface {
 
 // ObservePool registers an asynchronous callback that reports pool stats on
 // every Prometheus scrape. Call this after both Metrics and Pool are created.
+// A count too large for the exporter is clamped to its maximum, and a negative
+// number of workers to zero.
 func (m *Metrics) ObservePool(meter metric.Meter, pool PoolStatsProvider) error {
 	saturateInt64 := func(v uint64) int64 {
 		if v > math.MaxInt64 {
@@ -939,7 +941,7 @@ func (m *Metrics) ObservePool(meter metric.Meter, pool PoolStatsProvider) error 
 
 	_, err := meter.RegisterCallback(
 		func(_ context.Context, o metric.Observer) error {
-			o.ObserveInt64(m.PoolRunningWorkers, pool.RunningWorkers())
+			o.ObserveInt64(m.PoolRunningWorkers, max(pool.RunningWorkers(), 0))
 			o.ObserveInt64(m.PoolWaitingTasks, saturateInt64(pool.WaitingTasks()))
 			o.ObserveInt64(m.PoolSubmittedTasks, saturateInt64(pool.SubmittedTasks()))
 			o.ObserveInt64(m.PoolCompletedTasks, saturateInt64(pool.CompletedTasks()))
