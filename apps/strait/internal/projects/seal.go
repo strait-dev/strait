@@ -432,7 +432,8 @@ type sealInstruments struct {
 
 var sealMetrics = sync.OnceValue(func() sealInstruments {
 	meter := otel.Meter(instrumentationName)
-	versionUnavailable, _ := meter.Int64Counter("strait_seal_key_version_unavailable_total")
+	versionUnavailable, _ := meter.Int64Counter("strait_seal_key_version_unavailable_total",
+		metric.WithDescription("Sealed values that could not be opened because their key version is gone"))
 	openBatchValues, _ := meter.Int64Histogram("strait_seal_open_batch_items",
 		metric.WithDescription("Sealed values opened by one batch"),
 		metric.WithExplicitBucketBoundaries(1, 2, 5, 10, 20, 50, 100))

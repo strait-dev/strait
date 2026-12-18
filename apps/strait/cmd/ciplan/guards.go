@@ -38,7 +38,7 @@ var sourceGuards = []guard{
 		"TestSecurityPentestMapping", "TestWorkflowProtocol_WFL231_TheOpenAPIDocumentNamesTheFieldsOfTheSchemas",
 		"TestWorkflowProtocol_WFL231_TheWorkerProtoCarriesTheFieldsOfTheCall",
 	}},
-	{dir: "internal/worker", tests: []string{"TestDUR095_DueTimesDoNotComeFromTheProcessClock"}},
+	{dir: "internal/worker", tests: []string{"TestDUR095_DueTimesDoNotComeFromTheProcessClock", "TestHTTPDispatchMovesTheMetricOfItsAlert"}},
 	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent_PROTO043", "TestProtocolMessages"}},
 	{dir: "internal/workflows", tests: []string{
 		"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163", "TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas",

@@ -40,7 +40,7 @@ func newWorkerMetrics() workerRuntimeMetrics {
 	meter := otel.Meter("strait/worker_runtime")
 	dispatchDuration, _ := meter.Float64Histogram(
 		"strait_worker_dispatch_duration_seconds",
-		metric.WithDescription("Worker dispatch duration by execution mode and outcome"),
+		metric.WithDescription("Time to dispatch one attempt of a job run and settle it, over HTTP or on a worker, by mode and outcome"),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
 	)

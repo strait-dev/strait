@@ -23,11 +23,16 @@ var (
 func initCacheMetrics() {
 	cacheMetricsOnce.Do(func() {
 		meter := otel.Meter("strait/cache")
-		cacheOpsTotal, _ = meter.Int64Counter("strait_cache_operations_total")
-		cacheFailOpen, _ = meter.Int64Counter("strait_cache_fail_open_total")
-		cacheCASRejects, _ = meter.Int64Counter("strait_cache_cas_rejects_total")
-		cacheBusEvents, _ = meter.Int64Counter("strait_cachebus_events_total")
-		cacheBusLag, _ = meter.Float64Histogram("strait_cachebus_lag_seconds")
+		cacheOpsTotal, _ = meter.Int64Counter("strait_cache_operations_total",
+			metric.WithDescription("Cache lookups and writes, by namespace and result"))
+		cacheFailOpen, _ = meter.Int64Counter("strait_cache_fail_open_total",
+			metric.WithDescription("Cache operations that failed and were passed over, by namespace and operation"))
+		cacheCASRejects, _ = meter.Int64Counter("strait_cache_cas_rejects_total",
+			metric.WithDescription("Cache writes refused because a newer value was there"))
+		cacheBusEvents, _ = meter.Int64Counter("strait_cachebus_events_total",
+			metric.WithDescription("Cache invalidation messages, by action, namespace and direction"))
+		cacheBusLag, _ = meter.Float64Histogram("strait_cachebus_lag_seconds",
+			metric.WithDescription("Time from the send of a cache invalidation message to its receipt"))
 		cacheBusFlushes, _ = meter.Int64Counter("strait_cachebus_flushes_total",
 			metric.WithDescription("Local cache flushes after bus messages may have been lost"))
 	})

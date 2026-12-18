@@ -652,7 +652,7 @@ func TestExporter_InsertBatch_OnlyRunEvents_NoOtherTableErrors(t *testing.T) {
 		"run_analytics", "compute_usage",
 		"pipeline_approval_events", "job_metadata", "webhook_delivery_events",
 		"pipeline_run_analytics", "pipeline_step_analytics", "event_trigger_events",
-		"billing_events",
+		"usage_events",
 	}
 	for _, table := range absentTables {
 		assert.False(t, contains(
@@ -687,7 +687,7 @@ func TestExporter_InsertBatch_OnlyAnalytics_NoOtherTableErrors(t *testing.T) {
 	))
 }
 
-func TestExporter_InsertBatch_OnlyBillingEvents_NoOtherTableErrors(t *testing.T) {
+func TestExporter_InsertBatch_OnlyUsageEvents_NoOtherTableErrors(t *testing.T) {
 	t.Parallel()
 	client := newFailingClient(t)
 	e := &Exporter{
@@ -698,7 +698,7 @@ func TestExporter_InsertBatch_OnlyBillingEvents_NoOtherTableErrors(t *testing.T)
 	}
 
 	batch := []any{
-		BillingEventRecord{Timestamp: time.Now(), OrgID: "org-1", EventType: "charge"},
+		UsageEventRecord{Timestamp: time.Now(), OrgID: "org-1", EventType: "charge"},
 	}
 	err := e.insertBatch(context.Background(), batch)
 	require.Error(t, err)
@@ -706,7 +706,7 @@ func TestExporter_InsertBatch_OnlyBillingEvents_NoOtherTableErrors(t *testing.T)
 	errMsg := err.Error()
 	assert.True(t, contains(
 		errMsg,
-		"billing_events",
+		"usage_events",
 	))
 	assert.False(t, contains(
 		errMsg, "run_events",

@@ -92,6 +92,12 @@ func (e *Executor) dispatchRunning(ctx context.Context, ec *ExecutionContext, po
 	if e.endPastDeadline(ctx, run, job) {
 		return
 	}
+	dispatchStarted := time.Now()
+	// A panic on the way leaves the error in place.
+	outcome := workerDispatchOutcomeError
+	defer func() {
+		recordWorkerDispatch(context.WithoutCancel(ctx), workerDispatchModeHTTP, outcome, dispatchStarted)
+	}()
 	if overrideErr, ok := errors.AsType[*dispatch.SetupError](readiness.setupErr); ok {
 		e.handleDispatchSetupFailure(ctx, run, job, overrideErr)
 		return
@@ -114,17 +120,18 @@ func (e *Executor) dispatchRunning(ctx context.Context, ec *ExecutionContext, po
 	populateExecutionTraceRunTimings(execTrace, run, executeStart, time.Now())
 	if errors.Is(err, domain.ErrRunCanceled) {
 		e.leaveCanceledRun(ctx, run, string(dispatchModeHTTP), sendCallPrimary)
+		outcome = workerDispatchOutcomeNone
 		return
 	}
 	if err != nil {
-		e.settleFailedDispatch(ctx, failedDispatch{
+		outcome = e.settleFailedDispatch(ctx, failedDispatch{
 			run: run, job: job, policy: policy, trace: execTrace, stats: readiness.prefetch.adaptiveStats,
 			err: err, attemptTimeout: attemptTimeout, timedOut: execCtx.Err() == context.DeadlineExceeded,
 		})
 		return
 	}
 
-	e.settleAnswer(ctx, answeredDispatch{
+	outcome = e.settleAnswer(ctx, answeredDispatch{
 		run: run, job: job, policy: policy, trace: execTrace, stats: readiness.prefetch.adaptiveStats,
 	}, result.Output, result.OutputRef)
 }
@@ -140,10 +147,10 @@ type answeredDispatch struct {
 
 // settleAnswer ends a run with what its endpoint returned. A reference the run may not end with fails
 // the attempt, and so does one that could not be taken in time, or a value that cannot be stored.
-func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output json.RawMessage, ref *domain.ValueRef) {
+func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output json.RawMessage, ref *domain.ValueRef) workerDispatchOutcome {
 	if err := e.takeResult(ctx, d.run, d.job, ref); err != nil {
 		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
-		return
+		return workerDispatchOutcomeError
 	}
 	if ref == nil && e.storeResult(ctx, d.run, output) {
 		output = nil
@@ -154,7 +161,9 @@ func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output 
 	}
 	if err != nil && errors.Is(err, dispatch.ErrUnstorableResult) {
 		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
+		return workerDispatchOutcomeError
 	}
+	return workerDispatchOutcomeSuccess
 }
 
 // failedDispatch is an HTTP attempt whose primary call returned an error.
@@ -170,25 +179,24 @@ type failedDispatch struct {
 }
 
 // settleFailedDispatch tries the fallback endpoint and ends the attempt by what came back.
-func (e *Executor) settleFailedDispatch(ctx context.Context, d failedDispatch) {
+func (e *Executor) settleFailedDispatch(ctx context.Context, d failedDispatch) workerDispatchOutcome {
 	run, job, err, timedOut := d.run, d.job, d.err, d.timedOut
 	if setupErr, ok := errors.AsType[*dispatch.SetupError](err); ok {
 		if e.endPastDeadline(ctx, run, job) {
-			return
+			return workerDispatchOutcomeTimeout
 		}
 		e.handleDispatchSetupFailure(ctx, run, job, setupErr)
-		return
+		return workerDispatchOutcomeError
 	}
 	fallback := e.tryFallbackDispatch(ctx, job, run, err, d.attemptTimeout)
 	if fallback.succeeded {
-		e.settleAnswer(ctx, answeredDispatch{
+		return e.settleAnswer(ctx, answeredDispatch{
 			run: run, job: job, policy: d.policy, trace: d.trace, stats: d.stats,
 		}, fallback.result, fallback.resultRef)
-		return
 	}
 	if errors.Is(fallback.err, domain.ErrRunCanceled) {
 		e.leaveCanceledRun(ctx, run, string(dispatchModeHTTP), sendCallFallback)
-		return
+		return workerDispatchOutcomeNone
 	}
 	if fallback.err != nil {
 		err = fallback.err
@@ -197,9 +205,10 @@ func (e *Executor) settleFailedDispatch(ctx context.Context, d failedDispatch) {
 
 	if timedOut {
 		e.handleTimeout(ctx, run, job, d.policy, d.trace)
-	} else {
-		e.handleFailure(ctx, run, job, d.policy, err, d.trace)
+		return workerDispatchOutcomeTimeout
 	}
+	e.handleFailure(ctx, run, job, d.policy, err, d.trace)
+	return workerDispatchOutcomeError
 }
 
 // handleDispatchSetupFailure ends an attempt whose call was never built. No

@@ -227,19 +227,19 @@ func TestMetricsSubscriber_NonSnooze_NoSnoozeTotal(t *testing.T) {
 func TestMetricsSubscriber_ExecTrace_RecordsHistograms(t *testing.T) {
 	t.Parallel()
 
-	t.Run("OBS-054 records the execution trace histograms in seconds", func(t *testing.T) {
+	t.Run("OBS-054 records the dispatch trace histograms in seconds", func(t *testing.T) {
 		t.Parallel()
 		reader := sdkmetric.NewManualReader()
 		meter := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test")
 		transitions, err := meter.Int64Counter("strait_run_transitions_total")
 		require.NoError(t, err)
-		dispatch, err := meter.Float64Histogram("strait_execution_trace_dispatch_duration_seconds")
+		dispatch, err := meter.Float64Histogram("strait_dispatch_trace_dispatch_duration_seconds")
 		require.NoError(t, err)
-		queueWait, err := meter.Float64Histogram("strait_execution_trace_queue_wait_duration_seconds")
+		queueWait, err := meter.Float64Histogram("strait_dispatch_trace_queue_wait_duration_seconds")
 		require.NoError(t, err)
 
 		sub := MetricsSubscriber(&telemetry.Metrics{
-			RunTransitions: transitions, ExecutionTraceDispatch: dispatch, ExecutionTraceQueueWait: queueWait,
+			RunTransitions: transitions, DispatchTraceDispatch: dispatch, DispatchTraceQueueWait: queueWait,
 		})
 		sub(context.Background(), RunLifecycleEvent{
 			Type:       EventCompleted,
@@ -261,8 +261,8 @@ func TestMetricsSubscriber_ExecTrace_RecordsHistograms(t *testing.T) {
 				}
 			}
 		}
-		assert.InDelta(t, 0.042, sums["strait_execution_trace_dispatch_duration_seconds"], 1e-9)
-		assert.InDelta(t, 1.5, sums["strait_execution_trace_queue_wait_duration_seconds"], 1e-9)
+		assert.InDelta(t, 0.042, sums["strait_dispatch_trace_dispatch_duration_seconds"], 1e-9)
+		assert.InDelta(t, 1.5, sums["strait_dispatch_trace_queue_wait_duration_seconds"], 1e-9)
 	})
 }
 

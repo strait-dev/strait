@@ -19,9 +19,12 @@ type (
 
 const (
 	workerDispatchModeGRPC       workerDispatchMode    = "grpc"
+	workerDispatchModeHTTP       workerDispatchMode    = "http"
 	workerDispatchOutcomeSuccess workerDispatchOutcome = "success"
 	workerDispatchOutcomeError   workerDispatchOutcome = "error"
 	workerDispatchOutcomeTimeout workerDispatchOutcome = "timeout"
+	// workerDispatchOutcomeNone is a dispatch that is not counted: its run was canceled, so it neither worked nor failed.
+	workerDispatchOutcomeNone workerDispatchOutcome = ""
 
 	workerRetryReasonDispatcherUnconfigured workerRetryReason = "dispatcher_unconfigured"
 	workerRetryReasonTimeout                workerRetryReason = "timeout"
@@ -48,8 +51,10 @@ func recordSnoozeSkipped(ctx context.Context, from string, reason snoozeSkippedR
 	workerMetrics.Load().snoozeSkipped.Add(ctx, 1, workerOptions.snoozeFor(from, string(reason)).add...)
 }
 
+// recordWorkerDispatch records one attempt of a job run, from its dispatch until its outcome is settled. The fallback
+// call belongs to the attempt. StraitWorkerDispatchErrorRateHigh reads it.
 func recordWorkerDispatch(ctx context.Context, mode workerDispatchMode, outcome workerDispatchOutcome, started time.Time) {
-	if started.IsZero() {
+	if started.IsZero() || outcome == workerDispatchOutcomeNone {
 		return
 	}
 	workerMetrics.Load().dispatchDuration.Record(ctx, time.Since(started).Seconds(),

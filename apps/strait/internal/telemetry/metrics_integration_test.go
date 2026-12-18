@@ -113,9 +113,8 @@ func TestOBS024_OneRunRecordsTheStandardMetrics(t *testing.T) {
 			"strait_run_transitions_total",
 			"strait_run_duration_seconds",
 			"strait_run_end_to_end_seconds",
-			// The latency of an HTTP call; a run sent to a worker records
-			// strait_worker_dispatch_duration_seconds.
-			"strait_execution_trace_dispatch_duration_seconds",
+			"strait_dispatch_trace_dispatch_duration_seconds",
+			"strait_worker_dispatch_duration_seconds",
 			"strait_dispatch_attempts_total",
 			"strait_events_outbox_published_total",
 		} {

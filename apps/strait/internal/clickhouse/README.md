@@ -11,8 +11,8 @@ cost (`store.GetJobCostEstimate`), which is bounded and goes on without it. `int
 
 - `New(Config, logger) (*Client, error)`: nil client when disabled (a valid state). `Healthy`, `Close`,
   `DB`, `Exec`, `Query`, `QueryRow`.
-- `CreateSchema(ctx, client)`: creates the tables below if they are missing, adds later columns, and sets the
-  token windows.
+- `CreateSchema(ctx, client)`: renames what an earlier release named otherwise, creates the tables below if they are
+  missing, adds later columns, and sets the token windows. Processes may run it at the same time.
 - `Client.EnsureSchema(ctx)`: `CreateSchema`, once in the life of a client made by `New`. `Ping(ctx)` says why the server
   does not answer. `New` does not connect, so a server that is down gives a client all the same.
 - `NewExporter(client, ExporterConfig, logger)`, `Start(ctx)`, `Stop()`, `Enqueue(record) bool`,
@@ -96,8 +96,17 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
 - The exporter buffer is bounded by bytes. A stalled ClickHouse costs `Enqueue` no more than a healthy
   one.
 - A flush that panics is logged and loses its batch; the loop goes on with the next one.
-- `BillingEventRecord` and its insert remain in the exporter, but no caller writes them; billing was
+- `UsageEventRecord` and its insert remain in the exporter, but no caller writes them; billing was
   removed from the server.
+- **A process of an earlier release cannot export after the rename of `run_analytics.execution_mode` to `dispatch_mode`.**
+  ClickHouse answers its insert with an unknown column, which is no `ErrRefused`: the batch stays open, and a current
+  process sends it. A column or table that gets a new name is renamed in `CreateSchema`, never copied, so it
+  keeps its rows and its insert tokens.
+- **Every statement of `CreateSchema` goes through `changeSchema`.** Two processes that change one table can each hold
+  what the other waits for, two minutes by default. `changeSchema` waits a second and tries again, so a statement has
+  to be one that can run twice. An `ALTER TABLE` first looks if its change is there (`changeSchemaUnless`).
+- A view that never had `MODIFY QUERY` forgets its tokens at the first one. `CreateSchema` runs it right after it makes
+  the view, before any insert.
 
 ## Testing
 
