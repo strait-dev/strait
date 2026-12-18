@@ -114,10 +114,11 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    snoozes whose time came, and `PriorityPromoter` raises the priority of old queued runs so they
    are not starved. `BigValueSweep` deletes the objects of large values that nothing refers to any more, with
    the metrics and the alerts of a backlog; it runs only with object storage.
-6. **Retention** (`retention.go`). Nine jobs, each under its own lock and in short transactions
-   that take one project at a time, and a tenth that trims the Record when `internal/record` gives
+6. **Retention** (`retention.go`). Ten jobs, each under its own lock and in short transactions
+   that take one project at a time, and an eleventh that trims the Record when `internal/record` gives
    one: finished runs past each project's retention, capped by the
-   deployment's limit (waiting for the analytics export when it lags), idempotency keys, ready-event rows, engine tables, project
+   deployment's limit, and inbound events (both waiting for the analytics export when it lags), webhook and
+   notification deliveries that ended, 30 days after they were made, idempotency keys, ready-event rows, engine tables, project
    purges, deployments that no environment uses and no rollback goes to, revoked connections, stale buffers and the
    project delete alert.
 7. **Upkeep and alerts.** `SLOEvaluator` and `AnomalyMonitor` raise alerts, `StatsAggregator` writes the
@@ -185,8 +186,9 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
   taken at.
 - Retention calls that touch a project take a `store.ProjectScope`; the cross-project listing takes
   a `store.SystemScope` with a name. Do not widen a delete beyond one project's scope.
-- Retention of runs waits while the ClickHouse export lags more than six hours, because the export
-  reads parts of a run from its row.
+- Retention of runs and of inbound events waits while the ClickHouse export lags more than six hours
+  (`waitsForExport`), because the export reads parts of a run from its row. A new delete of something the
+  export reads needs the same gate, and the time the gate read as its cutoff (`specs/retention`).
 - Telemetry and Sentry check-ins on each component are load-bearing for on-call: keep them when
   you add a loop.
 

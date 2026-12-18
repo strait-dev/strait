@@ -115,7 +115,7 @@ curl https://your-strait-instance/v1/notification-deliveries \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-Each delivery record includes the channel, event type, HTTP status code, and number of attempts.
+Each delivery record includes the channel, event type, HTTP status code, and number of attempts. A delivery that was sent or has failed is deleted 30 days after it was made.
 
 The list returns the newest deliveries first and takes `limit` and `cursor`. It answers with a plain array, so build the cursor of the next page from the last item as `<created_at>~<id>`.
 

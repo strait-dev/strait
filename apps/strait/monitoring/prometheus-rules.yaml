@@ -192,6 +192,37 @@ groups:
             retried. Read last_error on the event_outbox rows with failed_at set
             before the retention window removes them.
 
+      - alert: StraitAnalyticsExportBehind
+        expr: max(strait_events_outbox_oldest_unexported_seconds) > 900
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: warning
+        annotations:
+          summary: The analytics export is behind
+          runbook_url: https://docs.strait.dev/operations/analytics-export-lag
+          description: |
+            The oldest event still to be exported to ClickHouse is more than 15
+            minutes old. Runs are not affected. Reports miss recent work, and
+            the events stay in PostgreSQL until they are exported. After 6
+            hours the retention of runs and events stops.
+
+      - alert: StraitRetentionWaitsForExport
+        expr: max(strait_events_outbox_oldest_unexported_seconds) > 21600
+        for: 10m
+        labels:
+          app: strait
+          owner: platform
+          severity: page
+        annotations:
+          summary: Retention is stopped until the analytics export catches up
+          runbook_url: https://docs.strait.dev/operations/analytics-export-lag
+          description: |
+            The analytics export is more than 6 hours behind, so finished runs
+            and inbound events are no longer deleted. PostgreSQL grows until
+            the export catches up or is switched off.
+
   - name: strait.big_values
     interval: 30s
     rules:

@@ -75,7 +75,7 @@ held it is killed while another one runs, which is how often each process asks f
 | 5 s | `reaper`, `dependency_release` |
 | 10 s | `late_worker_results` |
 | 30 s | `pipeline_repair`, `reaper_housekeeping`, `api_key_rotation`, `retention_records` |
-| 1 to 15 min | `priority_promoter`, `big_value_sweep`, `announce_project_deletes`, `retention_runs`, `sweep_keys`, `slo_evaluator`, `retention_events`, `sweep_engine`, `sweep_buffers`, `anomaly_monitor` |
+| 1 to 15 min | `priority_promoter`, `big_value_sweep`, `announce_project_deletes`, `retention_runs`, `sweep_keys`, `slo_evaluator`, `retention_events`, `retention_deliveries`, `sweep_engine`, `sweep_buffers`, `anomaly_monitor` |
 | 1 h | `purge_project`, `retention_deployments`, `purge_connections`, `stats_aggregator` |
 | 24 h | `index_maintainer`, `partition_ensurer`, `partition_reclaimer`, `plan_drift_monitor`, `dlq_age_out` |
 

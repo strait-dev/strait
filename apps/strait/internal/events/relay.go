@@ -45,7 +45,12 @@ const (
 
 	// lagAlertAfter is the age of the oldest unpublished event that means the
 	// relay is behind or gone.
-	lagAlertAfter   = 60 * time.Second
+	lagAlertAfter = 60 * time.Second
+	// exportLagAlertAfter is the age of the oldest unexported event that means the
+	// analytics store is down or too slow. Retention stops at 6 hours, and the outbox
+	// keeps every event until it is exported, so an operator has to hear of it first.
+	exportLagAlertAfter = 15 * time.Minute
+
 	monitorInterval = 15 * time.Second
 
 	maintainInterval  = time.Hour
@@ -81,7 +86,12 @@ type Config struct {
 	BarrierPassBudget time.Duration
 	SLO               SLOWaker
 	Analytics         Analytics
-	Drain             LogDrain
+	// ExportConfigured says the installation exports to analytics, also when this
+	// process could not reach the store as it started and has no Analytics. Its events
+	// then wait for a process that can export them. Without it, and with no Analytics,
+	// a published event counts as exported and may be deleted.
+	ExportConfigured bool
+	Drain            LogDrain
 
 	// WebhookMaxAttempts is the attempt limit written on webhook deliveries.
 	WebhookMaxAttempts int
@@ -427,7 +437,7 @@ func (r *Relay) publishBatch(ctx context.Context, tx Store, fence int64, out *pu
 	}
 	outcomes := r.outcomes(ctx, out.done)
 	r.broadcast(ctx, out.done.delivered)
-	return tx.MarkOutboxEvents(ctx, relayScope, outcomes, r.cfg.Analytics == nil)
+	return tx.MarkOutboxEvents(ctx, relayScope, outcomes, !r.awaitsExport())
 }
 
 // afterCommit counts what a committed pass delivered and forwards its Record entries.
@@ -453,6 +463,11 @@ func (r *Relay) afterCommit(ctx context.Context, batch publishedBatch) {
 	}
 }
 
+// awaitsExport says if a published event is still to be exported, by this process or another.
+func (r *Relay) awaitsExport() bool {
+	return r.cfg.Analytics != nil || r.cfg.ExportConfigured
+}
+
 // outcomes is what the pass records for each event it handled.
 func (r *Relay) outcomes(ctx context.Context, done handled) []store.OutboxOutcome {
 	outcomes := make([]store.OutboxOutcome, 0, len(done.delivered)+len(done.failed))
@@ -461,7 +476,7 @@ func (r *Relay) outcomes(ctx context.Context, done handled) []store.OutboxOutcom
 			ID: e.event.ID, Attempts: e.event.Attempts,
 			// The export would only mark it, and a second write of the row costs
 			// more than the first.
-			ExportDone: r.cfg.Analytics != nil && e.exportsNothing(),
+			ExportDone: r.awaitsExport() && e.exportsNothing(),
 		})
 	}
 	for i := range done.failed {
@@ -492,7 +507,7 @@ func (r *Relay) passAppendingLast(ctx context.Context, tx Store, events []*batch
 			return settleErr
 		}
 		r.broadcast(ctx, done.delivered)
-		if err := savepoint.MarkOutboxEvents(ctx, relayScope, r.outcomes(ctx, done), r.cfg.Analytics == nil); err != nil {
+		if err := savepoint.MarkOutboxEvents(ctx, relayScope, r.outcomes(ctx, done), !r.awaitsExport()); err != nil {
 			return err
 		}
 		return appendEntries(ctx, savepoint, events)
@@ -864,6 +879,11 @@ func (r *Relay) checkBacklog(ctx context.Context) {
 	if backlog.OldestAge > lagAlertAfter {
 		r.cfg.Logger.Error("outbox relay is behind", "pending", backlog.Pending,
 			"oldest_unpublished_seconds", int(backlog.OldestAge.Seconds()))
+	}
+	if backlog.OldestUnexportedAge > exportLagAlertAfter {
+		r.cfg.Logger.Error("analytics export is behind, outbox events are kept until it catches up",
+			"oldest_unexported_seconds", int(backlog.OldestUnexportedAge.Seconds()), "export_configured", r.awaitsExport(),
+			"exporter_running", r.cfg.Analytics != nil)
 	}
 }
 

@@ -362,8 +362,9 @@ var sweepRunSideTables = []string{
 var workflowRunSideTables = []string{"workflow_run_steps", "workflow_run_pauses"}
 
 // AnalyticsExportLagging reports whether an event written before the given time
-// is still waiting to be exported. The export reads parts of a run from its row,
-// so runs are not deleted while it is behind.
+// is still waiting to be published or exported. The export reads parts of a run
+// from its row, so runs and inbound events are not deleted while it is behind. An
+// event the relay gave up on does not count: it is never exported.
 func (q *Queries) AnalyticsExportLagging(ctx context.Context, system SystemScope, before time.Time) (bool, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.AnalyticsExportLagging")
 	defer span.End()
@@ -383,7 +384,7 @@ func (q *Queries) AnalyticsExportLagging(ctx context.Context, system SystemScope
 			) OR EXISTS (
 				SELECT 1 FROM (
 					SELECT created_at FROM event_outbox
-					WHERE published_at IS NOT NULL AND exported_at IS NULL
+					WHERE `+outboxAwaitsExport+`
 					ORDER BY seq LIMIT 1
 				) unexported WHERE unexported.created_at < $1
 			)`, before).Scan(&lagging)
@@ -480,11 +481,14 @@ func (q *Queries) SweepDeadLetterEvents(ctx context.Context, system SystemScope,
 	return deleted, nil
 }
 
-// SweepRetainedEvents deletes up to limit inbound events older than their
-// project's event retention, each project's oldest first. An event with a key stays
+// SweepRetainedEvents deletes up to limit inbound events that were older than their
+// project's event retention at asOf, each project's oldest first. asOf is the time
+// the caller read before it asked AnalyticsExportLagging: counted on the clock of
+// this statement, a pass that stalls in between would delete an event that was too
+// young when it asked (specs/retention). An event with a key stays
 // while a run of the project that is older than it has not ended, because that run
 // may still wait for it. A soft-deleted project keeps its events until the purge.
-func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, limit int) (int64, error) {
+func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, asOf time.Time, limit int) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepRetainedEvents")
 	defer span.End()
 
@@ -514,7 +518,7 @@ func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, l
 				CROSS JOIN LATERAL (
 					SELECT e.id FROM events e
 					WHERE e.project_id = h.project_id
-					  AND e.received_at < now() - make_interval(days => COALESCE(s.retention_events_days, $1))
+					  AND e.received_at < $3::timestamptz - make_interval(days => COALESCE(s.retention_events_days, $1))
 					  AND (e.event_key IS NULL OR NOT EXISTS (
 						SELECT 1 FROM runs r
 						WHERE r.project_id = h.project_id AND r.created_at <= e.received_at
@@ -522,12 +526,75 @@ func (q *Queries) SweepRetainedEvents(ctx context.Context, system SystemScope, l
 					ORDER BY e.received_at
 					LIMIT $2) due
 				WHERE h.project_id IS NOT NULL AND `+liveProject("h.project_id")+`
-				LIMIT $2)`, domain.DefaultEventRetentionDays, limit)
+				LIMIT $2)`, domain.DefaultEventRetentionDays, limit, asOf)
 		deleted = tag.RowsAffected()
 		return err
 	})
 	if err != nil {
 		return 0, fmt.Errorf("sweep inbound events: %w", err)
+	}
+	return deleted, nil
+}
+
+// SweepWebhookDeliveries deletes up to limit webhook deliveries of any project that
+// were made before the given time and are delivered or dead. One that may still be
+// sent stays, however old.
+func (q *Queries) SweepWebhookDeliveries(ctx context.Context, system SystemScope, before time.Time, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepWebhookDeliveries")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep webhook deliveries: %w", err)
+	}
+	var deleted int
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		var err error
+		deleted, err = tq.DeleteOldWebhookDeliveries(ctx, before, limit)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep webhook deliveries: %w", err)
+	}
+	return int64(deleted), nil
+}
+
+// SweepNotificationDeliveries is SweepWebhookDeliveries for the deliveries of
+// notification channels, whose final states are delivered and failed.
+func (q *Queries) SweepNotificationDeliveries(ctx context.Context, system SystemScope, before time.Time, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepNotificationDeliveries")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep notification deliveries: %w", err)
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// The oldest rows are read without a lock and locked in id order, the order
+		// a claim takes its rows in (specs/rowclaim). The condition on status is
+		// written so that the second read goes by the primary key.
+		tag, err := tq.db.Exec(ctx, `
+			WITH picked AS MATERIALIZED (
+				SELECT id FROM notification_deliveries
+				WHERE status IN ('delivered', 'failed') AND created_at < $1
+				ORDER BY created_at
+				LIMIT $2
+			), locked AS MATERIALIZED (
+				SELECT l.id
+				FROM (SELECT id FROM picked ORDER BY id) p
+				CROSS JOIN LATERAL (
+					SELECT n.id FROM notification_deliveries n
+					WHERE n.id = p.id AND n.status || '' IN ('delivered', 'failed') AND n.created_at < $1
+					FOR UPDATE OF n
+				) l
+			)
+			DELETE FROM notification_deliveries
+			USING locked
+			WHERE notification_deliveries.id = locked.id`, before, limit)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep notification deliveries: %w", err)
 	}
 	return deleted, nil
 }

@@ -21,7 +21,7 @@ import (
 const statusError = "error"
 
 // The background deletes: finished runs and inbound events past their project's
-// retention, expired
+// retention, webhook and notification deliveries that ended, expired
 // keys, deployments no longer in use, old ready-event rows, buffered triggers long past their fire time,
 // deleted projects, revoked connections and Record entries. Each job
 // holds an advisory lock, so one scheduler does it at a time, and works in short
@@ -37,11 +37,17 @@ const (
 	retentionEventsBatch   = 2000
 	// retentionDeploymentBatch is small, because each deployment has a manifest of up to a megabyte.
 	retentionDeploymentBatch = 200
+	retentionDeliveryBatch   = 2000
+	// retentionDeliveriesFor is how long a webhook or notification delivery that
+	// ended is kept, counted from when it was made.
+	retentionDeliveriesFor = 30 * 24 * time.Hour
 	// retentionPassBudget is how long one pass keeps starting transactions. The
 	// next pass takes up what is left.
 	retentionPassBudget = time.Minute
-	// retentionExportLag is how far the analytics export may be behind before run
-	// retention waits for it, because the export reads parts of a run from its row.
+	// retentionExportLag is how far the analytics export may be behind before the
+	// retention of runs and events waits for it, because the export reads parts of a
+	// run from its row. It must stay below the shortest retention a project can set,
+	// or a pass could delete what the export has not read (specs/retention).
 	retentionExportLag = 6 * time.Hour
 )
 
@@ -57,7 +63,9 @@ type RetentionStore interface {
 	SweepParkedRuns(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepDeadLetterEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
 	SweepStaleBuffers(ctx context.Context, system store.SystemScope, limit int) (int64, error)
-	SweepRetainedEvents(ctx context.Context, system store.SystemScope, limit int) (int64, error)
+	SweepRetainedEvents(ctx context.Context, system store.SystemScope, asOf time.Time, limit int) (int64, error)
+	SweepWebhookDeliveries(ctx context.Context, system store.SystemScope, before time.Time, limit int) (int64, error)
+	SweepNotificationDeliveries(ctx context.Context, system store.SystemScope, before time.Time, limit int) (int64, error)
 	ListDeploymentRetentionProjects(ctx context.Context, system store.SystemScope) ([]string, error)
 	DeleteRetainedDeployments(ctx context.Context, scope store.ProjectScope, limit int) (int64, error)
 	ListUnannouncedProjectDeletes(ctx context.Context, system store.SystemScope, limit int) ([]domain.ProjectDelete, error)
@@ -173,6 +181,7 @@ func (r *Retention) jobs() []retentionJob {
 	return []retentionJob{
 		{name: "retention_runs", lockID: retentionRunsLockID, interval: 5 * time.Minute, pass: r.deleteRuns},
 		{name: "retention_events", lockID: retentionEventsLockID, interval: 10 * time.Minute, pass: r.deleteEvents},
+		{name: "retention_deliveries", lockID: retentionDeliveriesLockID, interval: 10 * time.Minute, pass: r.deleteDeliveries},
 		{name: "sweep_keys", lockID: retentionKeysLockID, interval: 5 * time.Minute, pass: r.sweepKeys},
 		{name: "sweep_engine", lockID: retentionEngineLockID, interval: 15 * time.Minute, pass: r.sweepEngine},
 		{name: "sweep_buffers", lockID: retentionBuffersLockID, interval: 15 * time.Minute, pass: r.sweepBuffers},
@@ -248,17 +257,49 @@ func (r *Retention) deadline(ctx context.Context) func() bool {
 	return func() bool { return ctx.Err() == nil && r.now().Before(end) }
 }
 
+// waitsForExport reports whether the analytics export is so far behind at now that
+// nothing it may still read can be deleted. A pass asks once, before its first
+// delete, and counts every age from the same now.
+func (r *Retention) waitsForExport(ctx context.Context, system store.SystemScope, job string, now time.Time) (bool, error) {
+	lagging, err := r.cfg.Store.AnalyticsExportLagging(ctx, system, now.Add(-retentionExportLag))
+	if err != nil {
+		return false, err
+	}
+	if lagging {
+		r.logger.Warn("retention is waiting for the analytics export", "job", job, "older_than", retentionExportLag)
+	}
+	return lagging, nil
+}
+
+// sweepBatches repeats each sweep until it comes up short or the pass is out of
+// time. One that fails does not stop the others.
+func (r *Retention) sweepBatches(ctx context.Context, limit int, sweeps ...func(context.Context, int) (int64, error)) (int64, error) {
+	var (
+		deleted int64
+		errs    []error
+	)
+	for _, sweep := range sweeps {
+		for within := r.deadline(ctx); within(); {
+			n, err := sweep(ctx, limit)
+			deleted += n
+			if err != nil {
+				errs = append(errs, err)
+				break
+			}
+			if n < int64(limit) {
+				break
+			}
+		}
+	}
+	return deleted, errors.Join(errs...)
+}
+
 // deleteRuns takes one batch from each project in turn until none has runs past
 // its retention, so a project with a long backlog does not hold up the others.
 func (r *Retention) deleteRuns(ctx context.Context, now time.Time) (int64, error) {
 	system := store.NewSystemScope("run_retention")
-	lagging, err := r.cfg.Store.AnalyticsExportLagging(ctx, system, now.Add(-retentionExportLag))
-	if err != nil {
+	if waits, err := r.waitsForExport(ctx, system, "retention_runs", now); err != nil || waits {
 		return 0, err
-	}
-	if lagging {
-		r.logger.Warn("run retention is waiting for the analytics export", "older_than", retentionExportLag)
-		return 0, nil
 	}
 	pending, err := r.cfg.Store.ListRetentionProjects(ctx, system)
 	if err != nil {
@@ -335,20 +376,30 @@ func laterOf(a, b time.Time) time.Time {
 	return b
 }
 
-func (r *Retention) deleteEvents(ctx context.Context, _ time.Time) (int64, error) {
+// deleteEvents deletes the inbound events past their project's retention, unless
+// the analytics export is behind.
+func (r *Retention) deleteEvents(ctx context.Context, now time.Time) (int64, error) {
 	system := store.NewSystemScope("event_retention")
-	var deleted int64
-	for within := r.deadline(ctx); within(); {
-		n, err := r.cfg.Store.SweepRetainedEvents(ctx, system, retentionEventsBatch)
-		deleted += n
-		if err != nil {
-			return deleted, err
-		}
-		if n < retentionEventsBatch {
-			break
-		}
+	if waits, err := r.waitsForExport(ctx, system, "retention_events", now); err != nil || waits {
+		return 0, err
 	}
-	return deleted, nil
+	return r.sweepBatches(ctx, retentionEventsBatch, func(ctx context.Context, limit int) (int64, error) {
+		return r.cfg.Store.SweepRetainedEvents(ctx, system, now, limit)
+	})
+}
+
+// deleteDeliveries deletes old deliveries that ended. The analytics export reads
+// none, so it does not wait for it.
+func (r *Retention) deleteDeliveries(ctx context.Context, now time.Time) (int64, error) {
+	system := store.NewSystemScope("delivery_retention")
+	before := now.Add(-retentionDeliveriesFor)
+	return r.sweepBatches(ctx, retentionDeliveryBatch,
+		func(ctx context.Context, limit int) (int64, error) {
+			return r.cfg.Store.SweepWebhookDeliveries(ctx, system, before, limit)
+		},
+		func(ctx context.Context, limit int) (int64, error) {
+			return r.cfg.Store.SweepNotificationDeliveries(ctx, system, before, limit)
+		})
 }
 
 func (r *Retention) sweepKeys(ctx context.Context, _ time.Time) (int64, error) {
@@ -357,47 +408,24 @@ func (r *Retention) sweepKeys(ctx context.Context, _ time.Time) (int64, error) {
 
 func (r *Retention) sweepEngine(ctx context.Context, _ time.Time) (int64, error) {
 	system := store.NewSystemScope("engine_sweep")
-	var deleted int64
-	var errs []error
-	for _, sweep := range []func(context.Context, store.SystemScope, int) (int64, error){
-		r.cfg.Store.SweepReadyEvents,
-		r.cfg.Store.SweepParkedRuns,
-		r.cfg.Store.SweepDeadLetterEvents,
-	} {
-		for within := r.deadline(ctx); within(); {
-			n, err := sweep(ctx, system, retentionEngineBatch)
-			deleted += n
-			if err != nil {
-				errs = append(errs, err)
-				break
-			}
-			if n < retentionEngineBatch {
-				break
-			}
-		}
+	in := func(sweep func(context.Context, store.SystemScope, int) (int64, error)) func(context.Context, int) (int64, error) {
+		return func(ctx context.Context, limit int) (int64, error) { return sweep(ctx, system, limit) }
 	}
-	return deleted, errors.Join(errs...)
+	return r.sweepBatches(ctx, retentionEngineBatch,
+		in(r.cfg.Store.SweepReadyEvents), in(r.cfg.Store.SweepParkedRuns), in(r.cfg.Store.SweepDeadLetterEvents))
 }
 
 // sweepBuffers drops buffered triggers their poller never fired. Each is a
 // trigger the caller was told would run, so a pass that drops any says so.
 func (r *Retention) sweepBuffers(ctx context.Context, _ time.Time) (int64, error) {
 	system := store.NewSystemScope("buffer_sweep")
-	var deleted int64
-	for within := r.deadline(ctx); within(); {
-		n, err := r.cfg.Store.SweepStaleBuffers(ctx, system, retentionEngineBatch)
-		deleted += n
-		if err != nil {
-			return deleted, err
-		}
-		if n < retentionEngineBatch {
-			break
-		}
-	}
+	deleted, err := r.sweepBatches(ctx, retentionEngineBatch, func(ctx context.Context, limit int) (int64, error) {
+		return r.cfg.Store.SweepStaleBuffers(ctx, system, limit)
+	})
 	if deleted > 0 {
 		r.logger.Warn("dropped buffered triggers long past their fire time", "dropped", deleted)
 	}
-	return deleted, nil
+	return deleted, err
 }
 
 // purgeProjects purges the due projects and then the Records of purged ones. A

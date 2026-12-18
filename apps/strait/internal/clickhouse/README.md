@@ -57,7 +57,7 @@ analytics, webhook and event trigger events, and the summing rollups). Retention
 ## Invariants and gotchas
 
 - ClickHouse is best effort for analytics, never for correctness. A drop is a metric and a log, not an
-  error to the caller. Run retention waits when the export lags more than six hours.
+  error to the caller. The retention of runs and inbound events waits when the export lags more than six hours.
 - ClickHouse has no row level security. Every analytics query must filter by `project_id`; use the
   `...Scoped` form so the scope, not a string, names the project.
 - Record fields carry no payload bodies: `message_class` and `metadata_redacted` exist so a log line

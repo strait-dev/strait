@@ -35,6 +35,15 @@ type fakeRetentionStore struct {
 	order           []string
 	dueDeployments  map[string]int64
 
+	lagErr           error
+	lagBefore        time.Time
+	dueEvents        int64
+	eventsAsOf       []time.Time
+	dueWebhooks      int64
+	dueNotifications int64
+	webhookErr       error
+	deliveriesBefore []time.Time
+
 	deletes     []domain.ProjectDelete
 	announced   map[string]bool
 	announceErr map[string]error
@@ -81,8 +90,9 @@ func (f *fakeRetentionStore) DeleteRetainedDeployments(_ context.Context, scope 
 	return n, nil
 }
 
-func (f *fakeRetentionStore) AnalyticsExportLagging(context.Context, store.SystemScope, time.Time) (bool, error) {
-	return f.lagging, nil
+func (f *fakeRetentionStore) AnalyticsExportLagging(_ context.Context, _ store.SystemScope, before time.Time) (bool, error) {
+	f.lagBefore = before
+	return f.lagging, f.lagErr
 }
 
 func (f *fakeRetentionStore) SweepExpiredKeys(context.Context, store.SystemScope) (int64, error) {
@@ -93,8 +103,28 @@ func (f *fakeRetentionStore) SweepStaleBuffers(context.Context, store.SystemScop
 	return 0, nil
 }
 
-func (f *fakeRetentionStore) SweepRetainedEvents(context.Context, store.SystemScope, int) (int64, error) {
-	return 0, nil
+func (f *fakeRetentionStore) SweepRetainedEvents(_ context.Context, _ store.SystemScope, asOf time.Time, limit int) (int64, error) {
+	f.eventsAsOf = append(f.eventsAsOf, asOf)
+	n := min(f.dueEvents, int64(limit))
+	f.dueEvents -= n
+	return n, nil
+}
+
+func (f *fakeRetentionStore) SweepWebhookDeliveries(_ context.Context, _ store.SystemScope, before time.Time, limit int) (int64, error) {
+	f.deliveriesBefore = append(f.deliveriesBefore, before)
+	if f.webhookErr != nil {
+		return 0, f.webhookErr
+	}
+	n := min(f.dueWebhooks, int64(limit))
+	f.dueWebhooks -= n
+	return n, nil
+}
+
+func (f *fakeRetentionStore) SweepNotificationDeliveries(_ context.Context, _ store.SystemScope, before time.Time, limit int) (int64, error) {
+	f.deliveriesBefore = append(f.deliveriesBefore, before)
+	n := min(f.dueNotifications, int64(limit))
+	f.dueNotifications -= n
+	return n, nil
 }
 
 func (f *fakeRetentionStore) SweepReadyEvents(context.Context, store.SystemScope, int) (int64, error) {
@@ -267,6 +297,75 @@ func TestRetention_DeleteRuns(t *testing.T) {
 	})
 }
 
+func TestRetention_DeleteEvents(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+
+	t.Run("EVT-069 every batch counts ages from the time the export lag was asked at", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore()
+		s.dueEvents = 2*retentionEventsBatch + 1
+
+		deleted, err := quietRetention(RetentionConfig{Store: s}).deleteEvents(context.Background(), now)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 2*retentionEventsBatch+1, deleted)
+		assert.Equal(t, now.Add(-6*time.Hour), s.lagBefore)
+		assert.Equal(t, []time.Time{now, now, now}, s.eventsAsOf)
+	})
+
+	t.Run("EVT-069 RUNS-260 no event is deleted while the export is behind, or when its lag is not known", func(t *testing.T) {
+		t.Parallel()
+		for _, lagErr := range []error{nil, errors.New("no answer")} {
+			s := newFakeRetentionStore()
+			s.lagging, s.lagErr, s.dueEvents = lagErr == nil, lagErr, 5
+
+			deleted, err := quietRetention(RetentionConfig{Store: s}).deleteEvents(context.Background(), now)
+
+			require.ErrorIs(t, err, lagErr)
+			assert.Zero(t, deleted)
+			assert.Empty(t, s.eventsAsOf)
+		}
+	})
+
+	// specs/retention/RetentionBrokenShortEvents.cfg is the counterexample.
+	t.Run("EVT-069 the shortest event retention is longer than the lag the export may have", func(t *testing.T) {
+		t.Parallel()
+		short := domain.ProjectSettingsPatch{RetentionEventsDays: new(1 + int(retentionExportLag/(24*time.Hour)))}
+		require.Error(t, short.Validate(), "a project cannot keep events for only %d days", *short.RetentionEventsDays)
+		assert.Greater(t, store.SweepKeyWindow, retentionExportLag, "no run goes before its key window ends")
+	})
+}
+
+func TestRetention_DeleteDeliveries(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-30 * 24 * time.Hour)
+
+	t.Run("EVT-148 takes batches of 2,000 until neither table has an old one", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore()
+		s.lagging, s.dueWebhooks, s.dueNotifications = true, 4100, 3
+
+		deleted, err := quietRetention(RetentionConfig{Store: s}).deleteDeliveries(context.Background(), now)
+
+		require.NoError(t, err)
+		assert.EqualValues(t, 4103, deleted)
+		assert.Equal(t, []time.Time{cutoff, cutoff, cutoff, cutoff}, s.deliveriesBefore)
+	})
+
+	t.Run("EVT-148 a failed sweep of webhooks does not stop that of notifications", func(t *testing.T) {
+		t.Parallel()
+		s := newFakeRetentionStore()
+		s.webhookErr, s.dueNotifications = errors.New("refused"), 3
+
+		deleted, err := quietRetention(RetentionConfig{Store: s}).deleteDeliveries(context.Background(), now)
+
+		require.ErrorIs(t, err, s.webhookErr)
+		assert.EqualValues(t, 3, deleted)
+	})
+}
+
 func TestRetention_AnnounceProjectDeletes(t *testing.T) {
 	t.Parallel()
 	deletedAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -420,7 +519,7 @@ func TestRetention_Components(t *testing.T) {
 		names = append(names, job.name)
 		locks[job.lockID] = true
 	}
-	assert.Equal(t, []string{"retention_runs", "retention_events", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "retention_deployments", "purge_connections"}, names)
+	assert.Equal(t, []string{"retention_runs", "retention_events", "retention_deliveries", "sweep_keys", "sweep_engine", "sweep_buffers", "announce_project_deletes", "purge_project", "retention_deployments", "purge_connections"}, names)
 	assert.Len(t, locks, len(names), "every job has a lock of its own")
 	assert.Len(t, r.Jobs(), len(names))
 }

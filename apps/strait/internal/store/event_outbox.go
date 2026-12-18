@@ -60,6 +60,9 @@ type OutboxBacklog struct {
 	Pending   int64
 	OldestAge time.Duration
 	Failed    int64
+	// OldestUnexportedAge is the age of the oldest published event the analytics
+	// export is not done with, and zero when there is none.
+	OldestUnexportedAge time.Duration
 }
 
 // OutboxRunDetail holds the parts of a run that its events do not carry.
@@ -239,6 +242,12 @@ func (q *Queries) ListPendingOutboxEvents(ctx context.Context, system SystemScop
 	return q.queryOutbox(ctx, query, limit)
 }
 
+// outboxAwaitsExport matches a published event the analytics export is not done
+// with. The export's list, its lag, the stop of retention and the prune of the
+// outbox all read this one test, so none of them can call an event exported that
+// another still waits for. idx_event_outbox_unexported has the same condition.
+const outboxAwaitsExport = `published_at IS NOT NULL AND exported_at IS NULL`
+
 // ListUnexportedOutboxEvents returns published events that the analytics export
 // has not taken, oldest first.
 func (q *Queries) ListUnexportedOutboxEvents(ctx context.Context, system SystemScope, limit int) ([]OutboxEvent, error) {
@@ -248,7 +257,7 @@ func (q *Queries) ListUnexportedOutboxEvents(ctx context.Context, system SystemS
 	query := `
 		SELECT ` + outboxColumns + `
 		FROM event_outbox
-		WHERE published_at IS NOT NULL AND exported_at IS NULL
+		WHERE ` + outboxAwaitsExport + `
 		ORDER BY seq
 		LIMIT $1`
 	return q.queryOutbox(ctx, query, limit)
@@ -353,14 +362,18 @@ func (q *Queries) RecordDeadExport(ctx context.Context, scope ProjectScope, e Ou
 	return nil
 }
 
-// ReadOutboxBacklog reports the events waiting to be published and the ones the
-// relay gave up on.
+// ReadOutboxBacklog reports the events waiting to be published, the ones the
+// relay gave up on, and how far the analytics export is behind. The export can be
+// behind by millions of events, so its backlog is not counted: only its oldest
+// event is read, from the index.
 func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (OutboxBacklog, error) {
 	if err := bindSystemScope(system); err != nil {
 		return OutboxBacklog{}, fmt.Errorf("read outbox backlog: %w", err)
 	}
 	const query = `
-		SELECT pending.count, pending.age, failed.count
+		SELECT pending.count, pending.age, failed.count,
+		       COALESCE(GREATEST(EXTRACT(EPOCH FROM now() - (
+		           SELECT created_at FROM event_outbox WHERE ` + outboxAwaitsExport + ` ORDER BY seq LIMIT 1)), 0), 0)::float8
 		FROM (
 			SELECT count(*) AS count, COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0)::float8 AS age
 			FROM event_outbox
@@ -368,13 +381,14 @@ func (q *Queries) ReadOutboxBacklog(ctx context.Context, system SystemScope) (Ou
 		) pending,
 		(SELECT count(*) AS count FROM event_outbox WHERE failed_at IS NOT NULL) failed`
 	var (
-		backlog OutboxBacklog
-		seconds float64
+		backlog             OutboxBacklog
+		seconds, unexported float64
 	)
-	if err := q.db.QueryRow(ctx, query).Scan(&backlog.Pending, &seconds, &backlog.Failed); err != nil {
+	if err := q.db.QueryRow(ctx, query).Scan(&backlog.Pending, &seconds, &backlog.Failed, &unexported); err != nil {
 		return OutboxBacklog{}, fmt.Errorf("read outbox backlog: %w", err)
 	}
 	backlog.OldestAge = time.Duration(seconds * float64(time.Second))
+	backlog.OldestUnexportedAge = time.Duration(unexported * float64(time.Second))
 	return backlog, nil
 }
 
@@ -639,8 +653,12 @@ const partitionCreateLockWait = "1s"
 // outboxKeeps matches a row that must not be removed yet: one still to publish or
 // export, or one given up on after the cutoff.
 const outboxKeeps = `(published_at IS NULL AND failed_at IS NULL)
-	OR (published_at IS NOT NULL AND exported_at IS NULL)
+	OR (` + outboxAwaitsExport + `)
 	OR failed_at >= $1`
+
+// outboxPruneBatch bounds one delete from the default partition, which holds every
+// event of a day whose partition could not be made.
+const outboxPruneBatch = 5000
 
 // PruneOutbox removes the day partitions that ended before doneBefore and hold
 // no row that must be kept, and clears the same rows out of the default
@@ -690,13 +708,30 @@ func (q *Queries) PruneOutbox(ctx context.Context, system SystemScope, doneBefor
 		}
 	}
 
-	if _, err := q.db.Exec(ctx,
-		"DELETE FROM event_outbox_default WHERE created_at < $2 AND NOT COALESCE("+outboxKeeps+", FALSE)",
-		failedBefore, doneBefore,
-	); err != nil {
-		return dropped, fmt.Errorf("prune default outbox partition: %w", err)
+	if err := q.pruneDefaultOutbox(ctx, doneBefore, failedBefore, outboxPruneBatch); err != nil {
+		return dropped, err
 	}
 	return dropped, nil
+}
+
+// pruneDefaultOutbox deletes the rows of the default partition that may go, at most
+// batch in a transaction. The delete tests the row itself again, so one that an
+// operator sends again while the statement waits for it stays.
+func (q *Queries) pruneDefaultOutbox(ctx context.Context, doneBefore, failedBefore time.Time, batch int) error {
+	const done = `created_at < $2 AND NOT COALESCE(` + outboxKeeps + `, FALSE)`
+	for {
+		tag, err := q.db.Exec(ctx, `
+			DELETE FROM event_outbox_default
+			WHERE `+done+` AND id = ANY(ARRAY(
+				SELECT id FROM event_outbox_default WHERE `+done+` LIMIT $3))`,
+			failedBefore, doneBefore, batch)
+		if err != nil {
+			return fmt.Errorf("prune default outbox partition: %w", err)
+		}
+		if tag.RowsAffected() < int64(batch) {
+			return nil
+		}
+	}
 }
 
 func (q *Queries) listOutboxPartitions(ctx context.Context) ([]string, error) {

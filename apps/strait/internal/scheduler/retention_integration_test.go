@@ -280,3 +280,93 @@ func TestRetentionPurgesConnections(t *testing.T) {
 		assert.Equal(t, 1, f.count(`SELECT count(*) FROM connections WHERE external_account_id = 'recent'`))
 	})
 }
+
+func TestRetentionWaitsForTheExport(t *testing.T) {
+	t.Run("EVT-069 RUNS-260 runs and events are kept while an event over 6 hours old is not exported", func(t *testing.T) {
+		for name, column := range map[string]string{"not exported": "now()", "not published": "NULL"} {
+			f := newRetentionFixture(t)
+			run := f.run(f.job, domain.RunStateCompleted, 31*retentionDay)
+			event := intNewID()
+			f.exec(`INSERT INTO events (id, project_id, source_id, received_at) VALUES ($1, $2, $3, now() - interval '31 days')`,
+				event, f.job.ProjectID, intNewID())
+			kept := func() (runs, events int) {
+				return f.count(`SELECT count(*) FROM runs WHERE id = $1`, run), f.count(`SELECT count(*) FROM events WHERE id = $1`, event)
+			}
+			f.exec(`DELETE FROM event_outbox`)
+			f.exec(`INSERT INTO event_outbox (project_id, topic, aggregate_type, aggregate_id, payload, created_at, published_at)
+				VALUES ($1, 'run.completed', 'run', 'r', '{}', now() - interval '6 hours 1 minute', `+column+`)`, f.job.ProjectID)
+
+			require.NoError(t, f.pass.RunOnce(f.ctx))
+			runs, events := kept()
+			assert.Equal(t, 1, runs, "%s for 6 h 01 min", name)
+			assert.Equal(t, 1, events, "%s for 6 h 01 min", name)
+
+			f.exec(`UPDATE event_outbox SET created_at = now() - interval '5 hours 59 minutes'`)
+			require.NoError(t, f.pass.RunOnce(f.ctx))
+			runs, events = kept()
+			assert.Zero(t, runs, "%s for 5 h 59 min", name)
+			assert.Zero(t, events, "%s for 5 h 59 min", name)
+		}
+	})
+}
+
+func TestRetentionDeliveries(t *testing.T) {
+	const month = 30 * retentionDay
+	// add stores a delivery in each table, made the given time ago.
+	add := func(f retentionFixture, channel, webhookStatus, notificationStatus string, ago time.Duration) (webhook, notification string) {
+		webhook, notification = intNewID(), intNewID()
+		at := time.Now().Add(-ago)
+		f.exec(`INSERT INTO webhook_deliveries (id, webhook_url, project_id, status, created_at) VALUES ($1, 'https://example.com', $2, $3, $4)`,
+			webhook, f.job.ProjectID, webhookStatus, at)
+		f.exec(`INSERT INTO notification_deliveries (id, channel_id, project_id, event_type, status, created_at) VALUES ($1, $2, $3, 'run.completed', $4, $5)`,
+			notification, channel, f.job.ProjectID, notificationStatus, at)
+		return webhook, notification
+	}
+	channel := func(f retentionFixture) string {
+		id := intNewID()
+		f.exec(`INSERT INTO notification_channels (id, project_id, channel_type, name, config) VALUES ($1, $2, 'webhook', 'c', '\x00')`,
+			id, f.job.ProjectID)
+		return id
+	}
+
+	t.Run("EVT-148 final deliveries past 30 days are deleted and unfinished ones stay", func(t *testing.T) {
+		f := newRetentionFixture(t)
+		c := channel(f)
+		exists := func(table, id string) bool {
+			return f.count(`SELECT count(*) FROM `+table+` WHERE id = $1`, id) == 1
+		}
+		for _, tc := range []struct {
+			webhook, notification string
+			ago                   time.Duration
+			kept                  bool
+		}{
+			{"delivered", "delivered", month + time.Minute, false},
+			{"dead", "failed", month + time.Minute, false},
+			{"delivered", "delivered", month - time.Minute, true},
+			{"dead", "failed", month - time.Minute, true},
+			{"pending", "pending", 12 * month, true},
+			{"pending", "processing", 12 * month, true},
+		} {
+			webhook, notification := add(f, c, tc.webhook, tc.notification, tc.ago)
+
+			require.NoError(t, f.pass.RunOnce(f.ctx))
+
+			assert.Equal(t, tc.kept, exists("webhook_deliveries", webhook), "webhook %s, %s old", tc.webhook, tc.ago)
+			assert.Equal(t, tc.kept, exists("notification_deliveries", notification), "notification %s, %s old", tc.notification, tc.ago)
+		}
+	})
+
+	t.Run("EVT-148 a pass takes as many batches of 2,000 as there is work", func(t *testing.T) {
+		f := newRetentionFixture(t)
+		c := channel(f)
+		f.exec(`INSERT INTO webhook_deliveries (webhook_url, project_id, status, created_at)
+			SELECT 'https://example.com', $1, 'delivered', now() - interval '31 days' FROM generate_series(1, 4001)`, f.job.ProjectID)
+		f.exec(`INSERT INTO notification_deliveries (channel_id, project_id, event_type, status, created_at)
+			SELECT $1, $2, 'run.completed', 'failed', now() - interval '31 days' FROM generate_series(1, 4001)`, c, f.job.ProjectID)
+
+		require.NoError(t, f.pass.RunOnce(f.ctx))
+
+		assert.Zero(t, f.count(`SELECT count(*) FROM webhook_deliveries`))
+		assert.Zero(t, f.count(`SELECT count(*) FROM notification_deliveries`))
+	})
+}

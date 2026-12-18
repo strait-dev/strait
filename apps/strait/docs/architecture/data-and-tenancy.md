@@ -577,7 +577,7 @@ write the others. The relay in
 
 ## Retention and purge
 
-The scheduler runs seven background deletes and the project delete alert
+The scheduler runs eight background deletes and the project delete alert
 (`internal/scheduler/retention.go`). Each holds an advisory lock, works in short transactions, and
 lists what is due before it takes one project at a time.
 
@@ -585,6 +585,7 @@ lists what is due before it takes one project at a time.
 |---|---|---|
 | `retention_runs` | 5 minutes | Deletes finished runs past their project's retention, with their child rows, 500 runs in a transaction, then finished pipeline runs with their steps, 100 in a transaction |
 | `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
+| `retention_deliveries` | 10 minutes | Deletes webhook deliveries (`delivered`, `dead`) and notification deliveries (`delivered`, `failed`) made more than 30 days ago, 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
 | `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, and PgQue dead letter events older than 7 days |
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
@@ -617,8 +618,11 @@ arriving. One still buffered a day after that was never going to start (its job 
 project is over a limit, or its poller keeps failing); the sweep drops it and logs a warning.
 `specs/debounce` models the sweep against new triggers and the poller.
 
-Run retention waits when an event older than 6 hours is still to be exported to analytics, because
-the export reads parts of a run from its row. The runs of a deleted project are kept until the
+The retention of runs and of inbound events waits when an event older than 6 hours is still to be
+exported to analytics, because the export reads parts of a run from its row. Age is counted from the
+moment the pass asked (`specs/retention`). An outbox event is never dropped before its export. A
+process that could not reach ClickHouse as it started has no exporter: with the export configured
+(`events.Config.ExportConfigured`) it leaves the events it publishes to be exported. The runs of a deleted project are kept until the
 purge, so a revived project has them all.
 
 A delete is announced from `project_tombstones`, so one made with SQL is heard of too. In one

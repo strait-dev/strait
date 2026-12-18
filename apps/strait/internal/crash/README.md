@@ -381,6 +381,9 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
 - `outbox_relay_test.go`: relay and producer kills, a stalled relay, database and Redis outages,
   per run order, and write to dashboard latency (DUR-063 to DUR-067, EVT-039 to EVT-044,
   EVT-047 to EVT-049, EVT-051, EVT-056).
+- `outbox_export_outage_test.go`: ClickHouse cut off for hours and the leading relay killed: the lag shows,
+  nothing is deleted before it was exported, the catch-up goes in batches, and a relay that starts during the
+  outage marks nothing exported (DUR-071, EVT-069).
 - `pipeline_status_test.go`: what follows a pipeline run's status change when every process dies
   with the commit (PIPE-191).
 - `parked_test.go`: a worker killed between freeing a concurrency slot and sending the next parked

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"strait/internal/domain"
 )
@@ -56,4 +57,9 @@ func DeleteRunSideRowsForTest(ctx context.Context, q *Queries, ids []string) err
 // that a test pages through a few keys. Test-only.
 func SendPrefixEventsLimitedForTest(ctx context.Context, q *Queries, scope ProjectScope, prefix, after string, event *domain.KeyEvent, limit int) (PrefixSend, error) {
 	return q.sendPrefixEvents(ctx, scope, prefix, after, event, limit)
+}
+
+// PruneDefaultOutboxForTest clears the default partition of the outbox with its own bound on one delete. Test-only.
+func PruneDefaultOutboxForTest(ctx context.Context, q *Queries, doneBefore, failedBefore time.Time, batch int) error {
+	return q.pruneDefaultOutbox(ctx, doneBefore, failedBefore, batch)
 }

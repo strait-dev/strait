@@ -84,6 +84,7 @@
                   "operations/gateway-deploy",
                   "operations/live-updates-outage",
                   "operations/large-value-cleanup",
+                  "operations/analytics-export-lag",
                   "operations/webhook-delivery-backlog",
                   "operations/worker-fleet-scaling",
                   "operations/workflow-stuck-runs",

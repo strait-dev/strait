@@ -30,6 +30,8 @@ When enabled, Strait sends run and pipeline events to ClickHouse for reporting. 
 
 Finished job runs are copied by the event relay, which runs in `engine` and `all` mode processes: one row per run with its queue wait, duration and costs, followed by the run's event timeline. Timeline messages are reduced to labels before they are stored, and event data is not copied. While ClickHouse is down the runs wait in PostgreSQL and are sent when it returns. A row can be sent more than once after a failure.
 
+Runs and inbound events are kept in PostgreSQL while the export still needs them. When the export is more than 6 hours behind, the retention of runs and inbound events stops until it catches up. A process that starts while ClickHouse is unreachable does not export until it is restarted, and the events it publishes wait too. See [Analytics Export Lag](/operations/analytics-export-lag) for the alerts and what to do.
+
 ## Reported Data
 
 ClickHouse reporting includes:

@@ -73,7 +73,7 @@ var schemaIndexesNotByProject = map[string][]string{
 	},
 	"sinks, notifications, SLOs and log drains, reshaped in phase 6": {
 		"idx_log_drain_cursors_behind", "idx_log_drain_feed_created", "idx_log_drains_enabled_created",
-		"idx_notification_deliveries_dedupe_key", "idx_notification_deliveries_pending",
+		"idx_notification_deliveries_dedupe_key", "idx_notification_deliveries_final", "idx_notification_deliveries_pending",
 		"idx_notification_deliveries_processing_lease", "idx_webhook_deliveries_claim_lease",
 		"idx_webhook_deliveries_claim_walk", "idx_webhook_deliveries_dedupe_key", "idx_webhook_deliveries_job_id",
 		"idx_webhook_deliveries_pending", "idx_webhook_deliveries_pending_claim",

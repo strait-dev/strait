@@ -114,3 +114,23 @@ func TestRelayWithoutAnalyticsMarksEveryEventExported(t *testing.T) {
 		assert.Len(t, memory.exported, len(memory.events))
 	})
 }
+
+// EVT-069: a process that starts while the analytics store is down has no exporter. The
+// events it publishes must wait for one that has, or the prune would drop them unexported.
+func TestRelayWithoutItsExporterLeavesEventsToExport(t *testing.T) {
+	t.Parallel()
+	project := testutil.ID("export-mark-outage-project")
+	memory := newRelayMemory()
+	samples := exportSamples(t, project)
+	for _, sample := range samples {
+		memory.events = append(memory.events, sample.event)
+	}
+	relay, _ := newTestRelay(t, memory, func(c *Config) { c.ExportConfigured = true })
+
+	require.NoError(t, relay.Drain(context.Background()))
+
+	for _, sample := range samples {
+		assert.True(t, memory.published[sample.event.ID], sample.name)
+		assert.Equal(t, !sample.rows, memory.exported[sample.event.ID], "EVT-069 %s", sample.name)
+	}
+}

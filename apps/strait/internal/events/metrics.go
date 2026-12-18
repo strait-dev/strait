@@ -16,6 +16,7 @@ type outboxInstruments struct {
 	counted    metric.Int64Counter
 	sinkErrors metric.Int64Counter
 	oldestAge  metric.Float64Gauge
+	unexported metric.Float64Gauge
 	pending    metric.Int64Gauge
 	failed     metric.Int64Gauge
 	timeline   metric.Int64Counter
@@ -37,6 +38,8 @@ func outboxMetrics() *outboxInstruments {
 			metric.WithDescription("Failed deliveries to a sink, by sink"))
 		instruments.oldestAge, _ = meter.Float64Gauge("strait_events_outbox_oldest_unpublished_seconds",
 			metric.WithDescription("Age of the oldest event still to be published"))
+		instruments.unexported, _ = meter.Float64Gauge("strait_events_outbox_oldest_unexported_seconds",
+			metric.WithDescription("Age of the oldest published event still to be exported to ClickHouse"))
 		instruments.pending, _ = meter.Int64Gauge("strait_events_outbox_pending",
 			metric.WithDescription("Events still to be published"))
 		instruments.failed, _ = meter.Int64Gauge("strait_events_outbox_failed",
@@ -72,6 +75,7 @@ func recordTimelineRows(ctx context.Context, rows int) {
 func recordBacklog(ctx context.Context, backlog store.OutboxBacklog) {
 	m := outboxMetrics()
 	m.oldestAge.Record(ctx, backlog.OldestAge.Seconds())
+	m.unexported.Record(ctx, backlog.OldestUnexportedAge.Seconds())
 	m.pending.Record(ctx, backlog.Pending)
 	m.failed.Record(ctx, backlog.Failed)
 }

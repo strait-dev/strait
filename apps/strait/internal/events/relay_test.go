@@ -49,6 +49,8 @@ type relayMemory struct {
 	subscriptions []domain.WebhookSubscription
 	channels      []domain.NotificationChannel
 	backlog       store.OutboxBacklog
+	doneBefore    time.Time
+	failedBefore  time.Time
 	details       map[string]store.OutboxRunDetail
 	entries       []domain.AuditEvent
 	samples       []store.JobRunSample
@@ -210,7 +212,8 @@ func (m *relayMemory) EnsureOutboxPartitions(context.Context, store.SystemScope,
 	return nil
 }
 
-func (m *relayMemory) PruneOutbox(context.Context, store.SystemScope, time.Time, time.Time) (int, error) {
+func (m *relayMemory) PruneOutbox(_ context.Context, _ store.SystemScope, doneBefore, failedBefore time.Time) (int, error) {
+	m.doneBefore, m.failedBefore = doneBefore, failedBefore
 	return 0, nil
 }
 
@@ -1299,6 +1302,42 @@ func TestRelayBacklogAlert(t *testing.T) {
 			assert.Equal(t, tc.alert, bytes.Contains(logs.Bytes(), []byte("outbox relay is behind")))
 		})
 	}
+}
+
+func TestRelayExportLagAlert(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		age   time.Duration
+		alert bool
+	}{
+		"DUR-071 under the alert age": {age: exportLagAlertAfter, alert: false},
+		"DUR-071 over the alert age":  {age: exportLagAlertAfter + time.Second, alert: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			memory := newRelayMemory()
+			memory.backlog = store.OutboxBacklog{OldestUnexportedAge: tc.age}
+			var logs bytes.Buffer
+			relay, _ := newTestRelay(t, memory, func(c *Config) { c.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+
+			relay.checkBacklog(context.Background())
+
+			assert.Equal(t, tc.alert, bytes.Contains(logs.Bytes(), []byte("analytics export is behind")))
+			assert.NotContains(t, logs.String(), "outbox relay is behind")
+		})
+	}
+}
+
+// The rows on each side of these windows are tested in store.TestOutboxRetention.
+func TestRelayPruneWindows(t *testing.T) {
+	t.Parallel()
+	memory := newRelayMemory()
+	relay, _ := newTestRelay(t, memory)
+
+	relay.maintain(context.Background())
+
+	assert.WithinDuration(t, time.Now().Add(-24*time.Hour), memory.doneBefore, time.Minute, "EVT-066 finished rows")
+	assert.WithinDuration(t, time.Now().Add(-14*24*time.Hour), memory.failedBefore, time.Minute, "EVT-068 failed rows")
 }
 
 // relayAnalytics refuses the run ids in refuse.

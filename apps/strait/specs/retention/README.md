@@ -8,8 +8,7 @@ event. A deleted run leaves no journal row behind, and dropping a day partition 
 takes a step of a run that still exists.
 
 No event is deleted before the analytics export read it (`NoEventLostToTheExport`).
-`RetentionFixedEvents.cfg` checks this for a sweep of events that waits for the export, which the code
-does not have yet.
+`RetentionFixedEvents.cfg` checks this for the sweep of events, which waits for the export.
 
 ## What each action stands for
 
@@ -25,8 +24,8 @@ does not have yet.
 | `DropDay` | `store.DropEmptyWorkflowJournalPartitions`, from the daily `scheduler.PartitionEnsurer` |
 | `Receive` | an inbound event is stored |
 | `Export` | `store.MarkOutboxExported`; an outage is this step not happening |
-| `StartSweep` | the start of `deleteEvents`, `internal/scheduler/retention.go`, which will read `store.AnalyticsExportLagging` as `deleteRuns` does |
-| `DeleteEvent` | `store.SweepRetainedEvents`, one batch |
+| `StartSweep` | the start of `deleteEvents`, `internal/scheduler/retention.go`, which reads `store.AnalyticsExportLagging` (`waitsForExport`) as `deleteRuns` does, and the time of the pass |
+| `DeleteEvent` | `store.SweepRetainedEvents`, one batch, with the age counted at the time of the pass |
 | `EndSweep` | the end of the pass |
 
 ## Run
@@ -61,10 +60,10 @@ The broken configurations remove one guard each:
 - `RetentionBrokenDropFullDay.cfg` drops a day partition without checking that it is empty, and takes
   the saved steps of a run that is still open.
 - `RetentionBrokenNoEventGate.cfg` deletes events without asking how far the export is behind, as the
-  code does. An outage longer than the retention loses events.
+  code once did. An outage longer than the retention loses events.
 - `RetentionBrokenEventCutoff.cfg` asks, and then counts the age on the clock of the delete. A pass that stops
-  between the two deletes an event that was young when it asked. `SweepRetainedEvents` uses `now()` in its
-  statement, so it needs the cutoff of the pass as an argument, as `DeleteRetainedRuns` has.
+  between the two deletes an event that was young when it asked. So `SweepRetainedEvents` takes the time of the
+  pass as an argument, and does not use `now()`.
 - `RetentionBrokenShortEvents.cfg` keeps events for less time than the export may be behind. The code
   allows 7 to 30 days and 6 hours, so it is safe as long as the lowest setting stays above the lag.
 

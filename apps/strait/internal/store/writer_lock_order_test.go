@@ -58,6 +58,7 @@ var claimedTableWriters = map[writerKey]string{
 
 	{"ClaimPendingNotificationDeliveries", "notification_deliveries"}: lockOrdered,
 	{"UpdateClaimedNotificationDelivery", "notification_deliveries"}:  lockSingle,
+	{"SweepNotificationDeliveries", "notification_deliveries"}:        lockOrdered,
 	{"CreateOutboxNotificationDeliveries", "notification_deliveries"}: lockInsert,
 	{"CreateNotificationDelivery", "notification_deliveries"}:         lockInsert,
 	{"CreateNotificationDeliveries", "notification_deliveries"}:       lockInsert,

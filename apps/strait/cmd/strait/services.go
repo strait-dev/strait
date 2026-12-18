@@ -373,6 +373,7 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	if deps.sloEvaluator != nil {
 		relayCfg.SLO = deps.sloEvaluator
 	}
+	relayCfg.ExportConfigured = cfg.ClickHouseEnabled && cfg.ClickHouseExportEnabled
 	if deps.clickHouseExporter != nil {
 		relayCfg.Analytics = deps.clickHouseExporter
 	}

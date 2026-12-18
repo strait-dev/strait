@@ -362,7 +362,11 @@ default), with an optional `retention_dead_letter_days` for dead-letter runs. A 
 deleted after the job runs of its steps and after its child pipeline runs. The `run_retention_days` limit caps
 both. A run is never deleted while it still answers its idempotency key (24 hours) or while its
 job's dedup or rate limit window counts it, and a replay is kept as long as the run it replays. Inbound events are kept for `retention_events_days`, 7 to
-30 and 30 by default. A deleted project is purged 30 days after the delete.
+30 and 30 by default. Webhook and notification deliveries that ended are deleted 30 days after they
+were made; one that is still pending is kept. A deleted project is purged 30 days after the delete.
+
+With the ClickHouse export on, runs and inbound events are not deleted while the export is more than 6
+hours behind. See [Analytics Export Lag](/operations/analytics-export-lag).
 
 | Variable | Default | Description |
 |---|---|---|

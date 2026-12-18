@@ -85,6 +85,7 @@ No label holds a project, environment, job, run, or customer host. A histogram i
 | `strait_event_triggers_wait_duration_seconds` | histogram | Duration between trigger creation and event receipt |
 | `strait_events_job_stats_runs_total` | counter | Finished runs the relay added to the job health rollup |
 | `strait_events_outbox_failed` | gauge | Events the relay gave up on |
+| `strait_events_outbox_oldest_unexported_seconds` | gauge | Age of the oldest published event still to be exported to ClickHouse |
 | `strait_events_outbox_oldest_unpublished_seconds` | gauge | Age of the oldest event still to be published |
 | `strait_events_outbox_pending` | gauge | Events still to be published |
 | `strait_events_outbox_published_total` | counter | Events the relay published |

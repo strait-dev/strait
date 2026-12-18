@@ -109,7 +109,8 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    invalidations and the live updates, one Redis round trip each; marks the events; and appends the Record entries last (`passAppendingLast`), so
    a chain's head is locked only for that append and the commit. Round trips do not grow with the
    batch. With an analytics store, the same mark also sets exported on an event that would write no
-   row.
+   row; with none configured, on every event. `Config.ExportConfigured` without `Analytics` is a process that
+   started while the store was down: it marks nothing that has a row, so the events wait for one that can export.
 4. After the commit, jobs with a finished run are woken for an SLO evaluation, and the Record entries
    the pass appended or announced are queued on the log drain.
 5. A loop on the leader exports finished runs, pipeline runs, steps, event waits and approvals to
@@ -196,7 +197,8 @@ The models are [outbox](../../specs/outbox/README.md), [job-stats](../../specs/j
   again.
 - **The log drain buffers in memory**, so a process that dies can lose what it queued.
 - **Alerts:** `strait_events_outbox_oldest_unpublished_seconds` over 60 and `strait_events_outbox_failed`
-  over 0, reported by every node. Also `strait_events_outbox_sink_errors_total{sink}` and
+  over 0, reported by every node, and `strait_events_outbox_oldest_unexported_seconds` over 900 (the export is
+  behind) and over 21600 (retention has stopped). Also `strait_events_outbox_sink_errors_total{sink}` and
   `strait_events_job_stats_runs_total`.
 
 ### Tuning
