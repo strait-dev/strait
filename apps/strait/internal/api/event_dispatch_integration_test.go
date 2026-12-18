@@ -59,6 +59,10 @@ func eventDispatchRequestTx(t *testing.T, srv *Server, body DispatchEventRequest
 	if handlerErr != nil {
 		return DispatchEventResponse{}, handlerErr
 	}
+	if out == nil {
+		// The request got no transaction in time, so the handler never ran.
+		return DispatchEventResponse{}, huma.NewError(rec.Code, rec.Body.String())
+	}
 	return out.Body, nil
 }
 
@@ -109,14 +113,15 @@ func TestEventDispatchStored(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		// A delivery that arrives while another holds the key is told to retry.
+		// A delivery that arrives while another holds the key is told to retry, and so is one that
+		// waits too long for a connection.
 		for _, err := range errs {
 			if err == nil {
 				continue
 			}
 			var statusErr huma.StatusError
 			require.ErrorAs(t, err, &statusErr)
-			require.Equal(t, http.StatusConflict, statusErr.GetStatus())
+			require.Contains(t, []int{http.StatusConflict, http.StatusTooManyRequests}, statusErr.GetStatus(), err)
 		}
 		body, err := eventDispatchRequestTx(t, srv, request("concurrent"))
 		require.NoError(t, err)
