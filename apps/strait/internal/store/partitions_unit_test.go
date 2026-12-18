@@ -306,7 +306,8 @@ func TestPartitionDropIfEmptyWithTimeout(t *testing.T) {
 		require.True(t, dropped)
 		require.True(t, tx.committed)
 		require.Contains(t, execs[1], "LOCK TABLE")
-		require.Contains(t, execs[2], "outbox_drop_partition")
+		require.Contains(t, execs[2], "app.platform_scope", "the count sees every row")
+		require.Contains(t, execs[3], "outbox_drop_partition")
 	})
 
 	t.Run("keeps non-empty managed partition", func(t *testing.T) {
@@ -389,7 +390,7 @@ func TestPartitionDropIfEmptyWithTimeout(t *testing.T) {
 				var execCalls int
 				tx.execFn = func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 					execCalls++
-					if execCalls == 3 && tc.dropErr != nil {
+					if execCalls == 4 && tc.dropErr != nil {
 						return pgconn.CommandTag{}, tc.dropErr
 					}
 					return pgconn.NewCommandTag("OK"), nil

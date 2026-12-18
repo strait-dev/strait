@@ -184,6 +184,42 @@ func TestGrantedAppRole(t *testing.T) {
 		assert.False(t, exists(t, journalDay(d.AddDate(0, 0, 1))), "the day goes once its last row is deleted")
 	})
 
+	t.Run("ACC-241 a new partition carries the policy of its table", func(t *testing.T) {
+		d := time.Date(2003, 1, 1, 0, 0, 0, 0, time.UTC)
+		require.NoError(t, q.EnsureWorkflowJournalPartitions(ctx, system, d, 0))
+		require.NoError(t, q.EnsureOutboxPartitions(ctx, system, d, 0))
+		run := journalRunOn(d)
+		saveStep(t, run)
+
+		count := func(db *pgxpool.Pool) (n int) {
+			require.NoError(t, db.QueryRow(ctx, "SELECT count(*) FROM "+journalDay(d)).Scan(&n))
+			return n
+		}
+		assert.Equal(t, 1, count(platformPool), "the platform scope sees the row")
+		assert.Zero(t, count(pool), "a session with no scope sees no row of the partition")
+		tag, err := pool.Exec(ctx, "DELETE FROM "+journalDay(d))
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "a session with no scope deletes no row of the partition")
+
+		// A session with no scope must not take the day for empty and drop it with its row.
+		_, err = store.New(pool).DropEmptyWorkflowJournalPartitions(ctx, system, d.AddDate(0, 0, 1))
+		require.NoError(t, err)
+		require.True(t, exists(t, journalDay(d)))
+		assert.Equal(t, 1, count(platformPool), "the row is still there")
+
+		month := fmt.Sprintf("enqueue_outbox_history_p%04d_%02d", d.Year(), d.Month())
+		_, err = pool.Exec(ctx, `SELECT enqueue_outbox_history_add_partition($1::date)`, d.Format(time.DateOnly))
+		require.NoError(t, err)
+		for _, name := range []string{journalDay(d), "event_outbox_p" + d.Format("20060102"), month} {
+			var fenced bool
+			require.NoError(t, ownerPool.QueryRow(ctx, `
+				SELECT relrowsecurity AND relforcerowsecurity
+				       AND EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = c.oid)
+				FROM pg_class c WHERE oid = to_regclass($1)`, name).Scan(&fenced))
+			assert.True(t, fenced, name)
+		}
+	})
+
 	// A day is made under an ACCESS EXCLUSIVE lock of the parent, and every save queues behind a lock that is waited
 	// for: the make must give up in time when a long transaction holds the parent, or the saves wait as long as it.
 	holdParent := func(t *testing.T, table string) func() {

@@ -402,6 +402,12 @@ own functions resolve names in. It cannot remove a PgQue dead letter event less 
 also delete them, are the administrator's. Runtime DDL added later needs a function of this kind;
 `TestGrantedAppRole` exercises what the server does as such a role.
 
+A partition does not inherit the row level security of its table, and the role has the rights of every table on it.
+The functions that add a partition therefore give it the policy of its table (`fence_partition`, migration `000143`),
+and a new function of this kind must do the same: `TestACC241_PartitionsCarryTheFenceOfTheirTable` fails on a
+partition the role reaches without a policy. A session that cannot see the rows of a partition would take it for
+empty, so a drop looks for rows in the platform scope.
+
 ### The dashboard's role
 
 `strait_setup_dashboard_role` (migration `000011`) creates the schema `strait_dashboard`, makes the
