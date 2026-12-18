@@ -409,7 +409,10 @@ func exportEnvironments(environments []domain.Environment, slugs slugIndex) ([]E
 // one, of which a project has at most one, or else the first of the list. The signing secret is never
 // copied.
 func exportSubscriptions(subs []domain.WebhookSubscription) []WebhookSubscriptionSpec {
-	var specs []WebhookSubscriptionSpec
+	if len(subs) == 0 {
+		return nil
+	}
+	specs := make([]WebhookSubscriptionSpec, 0, len(subs))
 	kept := make(map[string]int, len(subs))
 	for i := range subs {
 		sub := &subs[i]
