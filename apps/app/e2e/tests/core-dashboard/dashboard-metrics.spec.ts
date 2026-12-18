@@ -29,11 +29,14 @@ test.describe("Dashboard metrics and activity", () => {
     expect(stats.running).toBeGreaterThanOrEqual(0);
     expect(stats.scheduled).toBeGreaterThanOrEqual(0);
 
-    const analytics = await api.getAnalytics(24);
-    expect(analytics.health_summary.total_jobs).toBeGreaterThanOrEqual(1);
-    expect(
-      analytics.throughput.completed + analytics.throughput.failed
-    ).toBeGreaterThanOrEqual(1);
+    // A finished run reaches ClickHouse with the next batch of the export.
+    await expect(async () => {
+      const analytics = await api.getAnalytics(24);
+      expect(analytics.health_summary.total_jobs).toBeGreaterThanOrEqual(1);
+      expect(
+        analytics.throughput.completed + analytics.throughput.failed
+      ).toBeGreaterThanOrEqual(1);
+    }).toPass({ timeout: 30_000 });
   });
 
   test("renders dashboard cards, charts, and recent backend runs", async ({
