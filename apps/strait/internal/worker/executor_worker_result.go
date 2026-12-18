@@ -166,7 +166,7 @@ func (e *Executor) applyWorkerRunResult(
 	}
 
 	err := e.handleSuccess(ctx, run, job, inlineOutput(result))
-	if errors.Is(err, dispatch.ErrUnstorableResult) {
+	if err != nil && errors.Is(err, dispatch.ErrUnstorableResult) {
 		return domain.WorkerTaskStatusFailed, e.handleFailure(ctx, run, job, policy, err, nil)
 	}
 	return domain.WorkerTaskStatusCompleted, err == nil

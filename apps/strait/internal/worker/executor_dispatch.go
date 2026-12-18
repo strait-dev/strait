@@ -152,7 +152,7 @@ func (e *Executor) settleAnswer(ctx context.Context, d answeredDispatch, output 
 	if err == nil {
 		err = e.handleSuccessWithStats(ctx, d.run, d.job, output, d.trace, d.stats)
 	}
-	if errors.Is(err, dispatch.ErrUnstorableResult) {
+	if err != nil && errors.Is(err, dispatch.ErrUnstorableResult) {
 		e.handleFailure(ctx, d.run, d.job, d.policy, err, d.trace)
 	}
 }

@@ -47,7 +47,6 @@ internal/usage github.com/jackc/pgx/v5 P3 usage
 internal/usage github.com/jackc/pgx/v5/pgconn P3 usage
 internal/usage github.com/jackc/pgx/v5/pgxpool P3 usage
 internal/webhook strait/internal/clickhouse P6 events
-internal/worker github.com/jackc/pgx/v5/pgconn P3 runs
 internal/worker strait/internal/cache P3 runs
 internal/worker strait/internal/httputil P3 dispatch
 internal/worker strait/internal/queue P3 runs

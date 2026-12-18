@@ -159,7 +159,7 @@ func (e *Executor) checkedAnswer(ctx context.Context, run *domain.JobRun, job *d
 			err = checkRowResult(r.Output)
 		}
 	}
-	if isBadAnswer(err) {
+	if err != nil && isBadAnswer(err) {
 		return workertask.Result{AssignmentID: r.AssignmentID, Status: string(domain.RunStateFailed), Error: err.Error()}, nil
 	}
 	return r, err

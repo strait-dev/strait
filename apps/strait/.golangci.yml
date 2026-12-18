@@ -1608,7 +1608,6 @@ linters:
             - "**/internal/worker/**"
             - "!$test"
           allow:
-            - "github.com/jackc/pgx/v5/pgconn$"
             - "strait/internal/cache$"
             - "strait/internal/config$"
             - "strait/internal/crashpoint$"
