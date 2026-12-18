@@ -14,7 +14,12 @@ CONSTANTS
     FencedWrites,   \* a node writes the cursor only while it holds the lease
     PinnedBatch,    \* the batch's upper bound is stored before the first send
     GiveUpAfter,    \* consecutive failed sends after which a lone run is given up on; 0 never
-    Audited         \* a give-up is written to the project's audit record before the cursor passes
+    Audited,        \* a give-up is written to the project's audit record before the cursor passes
+    Controls,       \* drains can be paused, stop after failing for long, and the feed has an age
+    MaxTime,        \* ticks of the clock, with Controls
+    Retain,         \* ticks a feed row is kept
+    StopAfter,      \* ticks a drain may keep failing before it stops
+    Mutation        \* what is broken with Controls, or "none"
 
 None == "none"
 Seqs == 1..Runs
@@ -33,10 +38,25 @@ VARIABLES
     audit,      \* seqs a log_drain.runs_dropped entry names
     outlasted,  \* seqs given up on because failed sends outlasted the retries
     faults,     \* faults used so far
-    regressed   \* the cursor has moved backwards
+    regressed,  \* the cursor has moved backwards
+    pause,      \* the global pause: "off", "on", or "lifted" after its one use
+    enabled,    \* log_drains.enabled
+    told,       \* the stop of the drain is in the project's audit record
+    restarted,  \* an admin turned the drain on again, once
+    clock,
+    fedAt,      \* when each row was fed
+    failing,    \* the last send failed
+    failedFor,  \* ticks the drain has been failing while it was allowed to send
+    counted,    \* the same as the rule of the stop counts them
+    wrong       \* what must not happen and did
 
 vars == <<assigned, open, feed, cursor, pinned, lease, work, accepted, dead, faults,
-          regressed, strikes, audit, outlasted>>
+          regressed, strikes, audit, outlasted, pause, enabled, told, restarted, clock, fedAt,
+          failing, failedFor, counted, wrong>>
+\* What the actions without Controls leave alone.
+cvars == <<pause, enabled, told, restarted, clock, fedAt, failing, failedFor, counted, wrong>>
+dvars == <<assigned, open, feed, cursor, pinned, lease, work, accepted, dead, faults,
+           regressed, strikes, audit, outlasted>>
 
 Idle == [from |-> 0, upto |-> 0, rows |-> {}, result |-> None]
 
@@ -55,6 +75,9 @@ Init ==
     /\ strikes = 0
     /\ audit = {}
     /\ outlasted = {}
+    /\ pause = "off" /\ enabled = TRUE /\ told = FALSE /\ restarted = FALSE
+    /\ clock = 0 /\ fedAt = [s \in Seqs |-> 0] /\ failing = FALSE
+    /\ failedFor = 0 /\ counted = 0 /\ wrong = {}
 
 Max(s) == CHOOSE x \in s : \A y \in s : y <= x
 
@@ -193,17 +216,112 @@ Expire ==
     /\ lease' = None
     /\ UNCHANGED <<assigned, open, feed, cursor, pinned, work, accepted, dead, regressed, strikes, audit, outlasted>>
 
+---------------------------------------------------------------------------
+(* A global pause, a drain that stops after failing for long, and the age of *)
+(* the feed. A drain that stopped has sent its project an audit entry, and   *)
+(* only its unsent rows are removed by age.                                  *)
+
+Feeding ==
+    /\ Insert
+    /\ fedAt' = IF Controls THEN [fedAt EXCEPT ![assigned + 1] = clock] ELSE fedAt
+    /\ UNCHANGED <<pause, enabled, told, restarted, clock, failing, failedFor, counted, wrong>>
+
+\* The claim reads the pause and `enabled` in its own statement.
+Claiming(n) ==
+    /\ enabled
+    /\ pause = "on" => Mutation = "claim ignores the pause"
+    /\ Claim(n)
+    /\ wrong' = IF pause = "on" THEN wrong \cup {"claimed while paused"} ELSE wrong
+    /\ UNCHANGED <<pause, enabled, told, restarted, clock, fedAt, failing, failedFor, counted>>
+
+\* The send failed, and the drain has been failing for long enough.
+MustStop(n) == Controls /\ work[n].result = "failed" /\ Holds(n) /\ counted >= StopAfter
+
+Recording(n) ==
+    /\ ~MustStop(n)
+    /\ Record(n)
+    /\ IF Controls /\ Holds(n)
+       THEN /\ failing' = (work[n].result = "failed")
+            /\ failedFor' = IF work[n].result = "failed" THEN failedFor ELSE 0
+            /\ counted' = IF work[n].result = "failed" THEN counted ELSE 0
+       ELSE UNCHANGED <<failing, failedFor, counted>>
+    /\ UNCHANGED <<pause, enabled, told, restarted, clock, fedAt, wrong>>
+
+\* One transaction that checks the lease: the audit entry and the stop.
+StopDrain(n) ==
+    /\ work[n] # Idle /\ MustStop(n)
+    /\ enabled' = FALSE
+    /\ told' = (Mutation # "stop before the record")
+    /\ lease' = None
+    /\ work' = [work EXCEPT ![n] = Idle]
+    /\ UNCHANGED <<assigned, open, feed, cursor, pinned, accepted, dead, faults, regressed, strikes,
+                   audit, outlasted, pause, restarted, clock, fedAt, failing, failedFor, counted, wrong>>
+
+\* Mutation: the entry in a transaction after the stop. A crash is this step not
+\* happening.
+TellLater ==
+    /\ ~enabled /\ ~told /\ told' = TRUE
+    /\ UNCHANGED <<dvars, pause, enabled, restarted, clock, fedAt, failing, failedFor, counted, wrong>>
+
+\* An admin turns the drain on again. It goes on from its cursor.
+TurnOn ==
+    /\ ~enabled /\ ~restarted
+    /\ enabled' = TRUE /\ restarted' = TRUE /\ told' = FALSE
+    /\ failing' = FALSE /\ failedFor' = 0 /\ counted' = 0
+    /\ UNCHANGED <<dvars, pause, clock, fedAt, wrong>>
+
+Pause ==
+    /\ Controls /\ pause = "off" /\ pause' = "on"
+    /\ UNCHANGED <<dvars, enabled, told, restarted, clock, fedAt, failing, failedFor, counted, wrong>>
+
+Lift ==
+    /\ pause = "on" /\ pause' = "lifted"
+    /\ UNCHANGED <<dvars, enabled, told, restarted, clock, fedAt, failing, failedFor, counted, wrong>>
+
+\* Time spent paused is not time spent failing.
+Tick ==
+    /\ Controls /\ clock < MaxTime /\ clock' = clock + 1
+    /\ LET fails == failing /\ enabled
+       IN /\ failedFor' = IF fails /\ pause # "on" THEN failedFor + 1 ELSE failedFor
+          /\ counted' = IF fails /\ (pause # "on" \/ Mutation = "the pause counts as failing")
+                        THEN counted + 1 ELSE counted
+    /\ UNCHANGED <<dvars, pause, enabled, told, restarted, fedAt, failing, wrong>>
+
+\* store.SweepLogDrainFeed, the rows older than the retention that the drain has not
+\* passed. A batch whose end is fixed may have reached the endpoint already, so it goes
+\* as a whole: what is left of it would be sent with another token.
+Sweep(s) ==
+    /\ Controls /\ s \in feed /\ s > cursor
+    /\ ~enabled \/ Mutation = "the sweep looks at age alone"
+    /\ LET together == IF s <= pinned /\ Mutation # "the sweep cuts a batch"
+                       THEN {x \in feed : x > cursor /\ x <= pinned} ELSE {s}
+       IN /\ \A x \in together : clock >= fedAt[x] + Retain
+          /\ feed' = feed \ together
+    /\ wrong' = IF enabled THEN wrong \cup {"removed unsent"} ELSE wrong
+    /\ UNCHANGED <<assigned, open, cursor, pinned, lease, work, accepted, dead, faults, regressed,
+                   strikes, audit, outlasted>>
+    /\ UNCHANGED <<pause, enabled, told, restarted, clock, fedAt, failing, failedFor, counted>>
+
+---------------------------------------------------------------------------
+
+Plain(A) == A /\ UNCHANGED cvars
+
 Next ==
-    \/ Insert
-    \/ \E s \in Seqs : Commit(s)
-    \/ \E n \in Nodes : Claim(n) \/ Send(n) \/ Audit(n) \/ Record(n) \/ Crash(n)
-    \/ Expire
+    \/ Feeding
+    \/ \E s \in Seqs : Plain(Commit(s)) \/ Sweep(s)
+    \/ \E n \in Nodes :
+          Claiming(n) \/ Plain(Send(n)) \/ Plain(Audit(n)) \/ Recording(n) \/ StopDrain(n)
+            \/ Plain(Crash(n))
+    \/ Plain(Expire)
+    \/ TellLater \/ TurnOn \/ Pause \/ Lift \/ Tick
 
 Fairness ==
-    /\ WF_vars(Insert)
-    /\ \A s \in Seqs : WF_vars(Commit(s))
-    /\ \A n \in Nodes : SF_vars(Claim(n)) /\ WF_vars(Send(n)) /\ WF_vars(Audit(n)) /\ WF_vars(Record(n))
-    /\ WF_vars(Expire)
+    /\ WF_vars(Feeding)
+    /\ \A s \in Seqs : WF_vars(Plain(Commit(s)))
+    /\ \A n \in Nodes : SF_vars(Claiming(n)) /\ WF_vars(Plain(Send(n))) /\ WF_vars(Plain(Audit(n)))
+                        /\ WF_vars(Recording(n)) /\ WF_vars(StopDrain(n))
+    /\ WF_vars(Plain(Expire))
+    /\ WF_vars(Lift)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -217,6 +335,8 @@ TypeOK ==
     /\ dead \subseteq Seqs
     /\ strikes \in 0..GiveUpAfter
     /\ audit \subseteq Seqs /\ outlasted \subseteq Seqs
+    /\ pause \in {"off", "on", "lifted"} /\ enabled \in BOOLEAN /\ told \in BOOLEAN
+    /\ clock \in 0..MaxTime /\ failedFor \in 0..MaxTime /\ counted \in 0..MaxTime
 
 Delivered == UNION accepted
 
@@ -252,4 +372,23 @@ GivenUpAreRecorded == dead \subseteq audit
 
 EveryRunReachesTheDrain ==
     <>(\A s \in Seqs : s \in Delivered \cup dead)
+
+\* With Controls.
+
+\* Nothing is claimed while the pause is on. A batch claimed just before can still leave.
+NothingClaimedWhilePaused == "claimed while paused" \notin wrong
+
+\* A row the drain has not passed is removed only once the drain has stopped, so a pause
+\* of any length loses none.
+UnsentRowsAreKept == "removed unsent" \notin wrong
+
+\* A drain that is stopped has told its project.
+StopIsTold == ~enabled => told
+
+\* The pause does not bring the stop nearer.
+StopsOnlyAfterFailing == ~enabled => failedFor >= StopAfter
+
+\* Every run is accepted or given up on, unless the drain stopped at some time.
+EveryRunReachesTheDrainOrItStops ==
+    <>[](~enabled \/ restarted \/ \A s \in Seqs : s \in Delivered \cup dead)
 =============================================================================

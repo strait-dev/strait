@@ -29,6 +29,22 @@ any point, in or between passes, does not stop delivery: the database ends its s
 its transaction (`DB_IDLE_IN_TRANSACTION_TIMEOUT`, 30 s by default, must be above 0). A successor
 waits in `TakeFence` while a lost pass still holds the fence row, and goes on once it ends.
 
+## An export that writes its batches down
+
+The code inserts a batch again after a fault, so ClickHouse can hold a row twice. `OutboxFixedExport.cfg`
+models the design that ends this, which the code does not have yet: the export writes a batch down under
+the fence before it sends it, sends it with its id as the dedupe token, and closes it in the transaction that
+marks its events. `ExportedOnce` then holds next to `ExportedHasRow` and `EveryEventDelivered`, for a relay
+that is killed at any step, one that stops running and wakes up later, and an insert whose answer is lost.
+ClickHouse never forgets a token in this model. How many it must remember, the pages of the timelines, the
+refused rows and the day partitions are in [timeline-export](../timeline-export/README.md).
+
+| Action | What it stands for |
+|---|---|
+| `BatchRead` | one transaction with the fence: read the open batch, or write a new one down |
+| `BatchInsert` | the insert with the token, outside any transaction; it can fail, or land with its answer lost |
+| `BatchMark` | one transaction with the fence: mark the events and close the batch |
+
 ## Producers of one run are serialized
 
 `seq` is assigned at insert, before commit. Order per aggregate therefore needs the producers of
@@ -59,6 +75,7 @@ comment of `events.Publish` states the requirement. Only the crash test harness 
 | `OutboxRealtime.cfg` | the code, no sink or Redis failure | the same safety, `FirstSentInOrder`, `EveryEventSent` | holds, 54,517 states |
 | `OutboxClient.cfg` | the code, one failed Redis publish | `ClientNeverGoesBack` | holds, 7,152 states |
 | `OutboxBulk.cfg` | the code with two aggregates in a batch and a failed write | the delivery row promises, `FailureIsolated`, `ClientNeverGoesBack`, `EveryEventDelivered` | holds, 25,928 states |
+| `OutboxFixedExport.cfg` | the export with batches that are written down, two events with rows | the same as `OutboxAnalytics.cfg`, `ExportedOnce` | holds, 61,519 states |
 | `OutboxBroken*.cfg` | mutated | see below | must fail |
 | `OutboxFinding*.cfg` | the code | a promise the code does not make | fail, by design |
 
@@ -82,6 +99,9 @@ The mutations, each removing one guard of the code:
   an analytics row too. Its row is never written.
 - `OutboxBrokenBulkOrder.cfg`: a fallback that writes the events behind the one that failed. The
   failed one is later written after a newer one of its aggregate.
+- `OutboxBrokenExportNoToken.cfg`, `OutboxBrokenExportNewBatch.cfg`, `OutboxBrokenExportMarkFirst.cfg`: the
+  design above with no token, with a new batch on a retry, or with the mark before the insert. The first two
+  put a row in ClickHouse twice. The last one marks an event whose row is not there.
 
 The failures that are by design:
 
@@ -105,7 +125,7 @@ stops running (1 fault in the analytics configurations); 1 failed write; 3 attem
 event is given up on (10 in the code). `OutboxBulk.cfg` and the bulk mutations have 2 aggregates
 and 3 events, with 1 fault and no relay that stops. Safety was also run once and held for the bulk
 model with 4 events and 2 failed writes (330,718 states) and with 3 events, 2 faults and 1 stopped
-relay (2,804,144 states). Liveness at that last size does not fit in 8 GB. Safety with 3 relays was
+relay (2,804,144 states), and for `OutboxFixedExport.cfg` with 2 faults (272,639 states). Liveness at that last size does not fit in 8 GB. Safety with 3 relays was
 run once before the bulk write was added.
 
 ## What each action stands for
@@ -144,6 +164,6 @@ pruning (`maintain` is not fenced; its statements are safe to repeat); `Event.ID
 `Relay.Drain` and `Relay.ExportPending`, which take the fence without the lock (no caller in
 `cmd/strait` reaches it); what the sinks put in their rows, so ClickHouse can hold a row twice
 (`run_analytics` is a `MergeTree`) after a relay is replaced or fails between its insert and its
-mark; the delivery workers that send the rows to customers; the activity stream forgetting
+mark, except in `OutboxFixedExport.cfg`; the delivery workers that send the rows to customers; the activity stream forgetting
 aggregates it has not seen for a long time. Timeouts are not timed: a session or transaction can end
 at any moment, which allows more than PostgreSQL does.

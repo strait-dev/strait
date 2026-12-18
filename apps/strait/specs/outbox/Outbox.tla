@@ -19,6 +19,9 @@ CONSTANTS
     Serialized,      \* producers of one aggregate hold a common row lock
     Analytics,       \* the export loop runs
     NoRow,           \* events that have no analytics row: the export only marks them
+    ExportBatches,   \* "none": the export sends what it read. "written": it writes the
+                     \* batch down first, and the id is the token of the insert. The
+                     \* mutations "no token", "new batch" and "mark first" break that
     ExportAtPublish, \* which events the publishing pass marks exported itself:
                      \* "rowless" the ones in NoRow; the mutation "all" every one
     IdleTimeout,     \* idle_session_timeout on the leader's session
@@ -40,10 +43,12 @@ VARIABLES
     lock,            \* holder of the leader advisory lock
     relay,           \* each relay process
     sent,            \* events Redis has carried at least once
+    batches,         \* the export batch written down and not marked, the next id, the
+                     \* tokens ClickHouse knows, and whether a row landed twice
     budget,          \* what is left of the failure bounds
     flags            \* history of what went wrong
 
-vars == <<ev, row, sinkRows, fence, lock, relay, sent, budget, flags>>
+vars == <<ev, row, sinkRows, fence, lock, relay, sent, batches, budget, flags>>
 
 Seqs == 1..MaxEvents
 Agg(s) == IF TwoAggregates /\ s % 2 = 0 THEN 2 ELSE 1
@@ -57,7 +62,9 @@ Flags == {"rowOrder", "sentOrder", "firstSentOrder", "staleMark",
 
 Fresh == [pc |-> "follow", fence |-> 0, session |-> FALSE, leads |-> FALSE,
           tx |-> "none", batch |-> {}, bad |-> {}, poison |-> 0, export |-> {},
-          exportFence |-> 0, frozen |-> FALSE]
+          exportFence |-> 0, exportId |-> 0, exportPc |-> "none", frozen |-> FALSE]
+
+NoBatch == [id |-> 0, evs |-> {}]
 
 TypeOK ==
     /\ ev \in [Seqs -> {"none", "open", "committed", "rolledback"}]
@@ -76,6 +83,8 @@ TypeOK ==
           /\ relay[r].poison \in Seqs \cup {0}
           /\ relay[r].export \subseteq Seqs
           /\ relay[r].exportFence \in 0..MaxFence
+          /\ relay[r].exportPc \in {"none", "insert", "mark"}
+    /\ batches.open.evs \subseteq Seqs /\ batches.twice \in BOOLEAN
     /\ sent \subseteq Seqs
     /\ flags \subseteq Flags
 
@@ -89,6 +98,7 @@ Init ==
     /\ lock = NoOne
     /\ relay = [r \in Relays |-> Fresh]
     /\ sent = {}
+    /\ batches = [open |-> NoBatch, next |-> 1, landed |-> {}, twice |-> FALSE]
     /\ budget = [fails |-> MaxFails, redis |-> MaxRedisFails,
                  faults |-> MaxFaults, freezes |-> MaxFreezes]
     /\ flags = {}
@@ -103,12 +113,12 @@ Insert(s) ==
     /\ \A u \in Seqs : u < s => ev[u] # "none"
     /\ Serialized => \A u \in Same(Seqs, s) : ev[u] # "open"
     /\ ev' = [ev EXCEPT ![s] = "open"]
-    /\ UNCHANGED <<row, sinkRows, fence, lock, relay, sent, budget, flags>>
+    /\ UNCHANGED <<row, sinkRows, fence, lock, relay, sent, budget, flags, batches>>
 
 End(s, how) ==
     /\ ev[s] = "open"
     /\ ev' = [ev EXCEPT ![s] = how]
-    /\ UNCHANGED <<row, sinkRows, fence, lock, relay, sent, budget, flags>>
+    /\ UNCHANGED <<row, sinkRows, fence, lock, relay, sent, budget, flags, batches>>
 
 ---------------------------------------------------------------------------
 (* Election. *)
@@ -120,7 +130,7 @@ TryLead(r) ==
     /\ Running(r) /\ relay[r].pc = "follow" /\ lock = NoOne
     /\ lock' = r
     /\ relay' = [relay EXCEPT ![r].pc = "fencing", ![r].session = TRUE]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, budget, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, budget, flags, batches>>
 
 \* Passes that hold the fence row FOR SHARE.
 Holders ==
@@ -136,14 +146,16 @@ TakeFence(r) ==
     /\ fence' = fence + 1
     /\ relay' = [relay EXCEPT ![r].pc = "idle", ![r].fence = fence + 1,
                               ![r].leads = TRUE]
-    /\ UNCHANGED <<ev, row, sinkRows, lock, sent, budget>>
+    /\ UNCHANGED <<ev, row, sinkRows, lock, sent, budget, batches>>
 
 \* The session ends: Relay.session returns and starts over.
 Leave(r) ==
     \* The export goroutine goes on with the batch it already read.
     /\ relay' = [relay EXCEPT ![r] =
                     [Fresh EXCEPT !.export = relay[r].export,
-                                  !.exportFence = relay[r].exportFence]]
+                                  !.exportFence = relay[r].exportFence,
+                                  !.exportId = relay[r].exportId,
+                                  !.exportPc = relay[r].exportPc]]
     /\ lock' = IF lock = r THEN NoOne ELSE lock
 
 \* TakeFence, Wait or Keepalive finds the session gone.
@@ -152,7 +164,7 @@ Notice(r) ==
     /\ \/ relay[r].pc = "idle"
        \/ relay[r].pc = "fencing" /\ FenceOnSession
     /\ Leave(r)
-    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, budget, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, budget, flags, batches>>
 
 ---------------------------------------------------------------------------
 (* One pass. *)
@@ -176,12 +188,12 @@ Hold(r) ==
        THEN /\ relay' = [relay EXCEPT ![r].pc = "held", ![r].tx = "open"]
             /\ UNCHANGED lock
        ELSE Leave(r)
-    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, budget, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, budget, flags, batches>>
 
 List(r) ==
     /\ Running(r) /\ relay[r].pc = "held" /\ relay[r].tx = "open"
     /\ relay' = [relay EXCEPT ![r].pc = "listed", ![r].batch = Pending]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags, batches>>
 
 \* The database ended the transaction: the next statement fails.
 Abort(r) ==
@@ -189,7 +201,7 @@ Abort(r) ==
     /\ relay[r].tx = "dead"
     /\ relay' = [relay EXCEPT ![r].pc = "idle", ![r].tx = "none",
                               ![r].batch = {}, ![r].poison = 0]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags, batches>>
 
 \* writeRows for the whole pass under one savepoint. Everything goes in, or the
 \* savepoint is rolled back: because of one event that cannot be written, or for
@@ -202,7 +214,7 @@ Bulk(r) ==
           /\ budget' = [budget EXCEPT !.fails = @ - 1]
           /\ \E f \in relay[r].batch \cup {0} :
                 relay' = [relay EXCEPT ![r].pc = "apart", ![r].poison = f]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags, batches>>
 
 \* The events that wait for the one that cannot be written, itself included.
 Behind(S, f) == IF f = 0 THEN {} ELSE {s \in Same(S, f) : s >= f}
@@ -223,7 +235,7 @@ Fallback(r) ==
                                  ![r].bad = bad, ![r].poison = 0]
        /\ flags' = IF bad \ poisoned # {} \/ (b \ ok) \ Behind(b, f) # {}
                    THEN flags \cup {"collateral"} ELSE flags
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, batches>>
 
 \* A client connected all along has seen what Redis carried. By seq it applies an
 \* event that is not older than any of those; by id alone, any it has not seen.
@@ -248,7 +260,7 @@ Broadcast(r) ==
           /\ budget' = [budget EXCEPT !.redis = @ - 1]
           /\ UNCHANGED <<sent, flags>>
     /\ relay' = [relay EXCEPT ![r].pc = "sent"]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, batches>>
 
 \* MarkOutboxEvents sets exported_at in the same statement for an event whose
 \* export would write nothing (events.exportsNothing). An event with a row is left
@@ -287,12 +299,12 @@ Commit(r) ==
        ELSE UNCHANGED <<row, sinkRows, flags>>
     /\ relay' = [relay EXCEPT ![r].pc = "idle", ![r].tx = "none",
                               ![r].batch = {}, ![r].bad = {}]
-    /\ UNCHANGED <<ev, fence, lock, sent, budget>>
+    /\ UNCHANGED <<ev, fence, lock, sent, budget, batches>>
 
 BackoffElapses(s) ==
     /\ row[s].backoff
     /\ row' = [row EXCEPT ![s].backoff = FALSE]
-    /\ UNCHANGED <<ev, sinkRows, fence, lock, relay, sent, budget, flags>>
+    /\ UNCHANGED <<ev, sinkRows, fence, lock, relay, sent, budget, flags, batches>>
 
 ---------------------------------------------------------------------------
 (* The analytics export loop: its own goroutine, which works while the      *)
@@ -303,16 +315,18 @@ Unexported == {s \in Seqs : row[s].published /\ ~row[s].exported}
 \* The reading transaction of exportPass. HoldOutboxFence refuses a replaced
 \* relay before it inserts.
 ExportRead(r) ==
+    /\ ExportBatches = "none"
     /\ Analytics /\ Running(r) /\ relay[r].leads
     /\ FencedExport => relay[r].fence = fence
     /\ relay[r].export = {} /\ Unexported # {}
     /\ relay' = [relay EXCEPT ![r].export = Unexported,
                               ![r].exportFence = relay[r].fence]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags, batches>>
 
 \* ClickHouse insert, then MarkOutboxExported in a second transaction that holds
 \* the fence: a relay replaced since the read marks nothing.
 ExportMark(r) ==
+    /\ ExportBatches = "none"
     /\ Running(r) /\ relay[r].export # {}
     /\ LET stale == relay[r].exportFence # fence
            refused == stale /\ FencedExport
@@ -326,7 +340,66 @@ ExportMark(r) ==
        /\ flags' = IF stale /\ ~refused
                    THEN flags \cup {"staleExport"} ELSE flags
     /\ relay' = [relay EXCEPT ![r].export = {}, ![r].exportFence = 0]
-    /\ UNCHANGED <<ev, sinkRows, fence, lock, sent, budget>>
+    /\ UNCHANGED <<ev, sinkRows, fence, lock, sent, budget, batches>>
+
+---------------------------------------------------------------------------
+(* The same loop when it writes a batch down before it sends it. One batch  *)
+(* is open at a time. How many tokens ClickHouse must remember, and the     *)
+(* pages of the timelines, are in specs/timeline-export.                    *)
+
+\* One transaction that holds the fence: the batch that is open, or a new one.
+BatchRead(r) ==
+    /\ ExportBatches # "none"
+    /\ Analytics /\ Running(r) /\ relay[r].leads /\ relay[r].fence = fence
+    /\ relay[r].exportPc = "none"
+    /\ LET open == batches.open
+           fresh == [id |-> batches.next, evs |-> Unexported]
+           b == IF open.id = 0 \/ ExportBatches = "new batch" THEN fresh ELSE open
+       IN /\ b.evs # {}
+          /\ batches' = [batches EXCEPT !.open = b,
+                                        !.next = IF b.id = @ THEN @ + 1 ELSE @]
+          /\ relay' = [relay EXCEPT ![r].export = b.evs, ![r].exportId = b.id,
+                                    ![r].exportFence = relay[r].fence,
+                                    ![r].exportPc = IF ExportBatches = "mark first"
+                                                    THEN "mark" ELSE "insert"]
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags>>
+
+Dropped(r) == [relay EXCEPT ![r].export = {}, ![r].exportId = 0, ![r].exportFence = 0,
+                            ![r].exportPc = "none"]
+
+\* The insert, outside any transaction: a replaced relay can still do it. A known
+\* token changes nothing. An answer that is an error or is lost gives up the pass,
+\* whether the rows landed or not.
+BatchInsert(r) ==
+    /\ Running(r) /\ relay[r].exportPc = "insert"
+    /\ LET id == relay[r].exportId
+           known == ExportBatches # "no token" /\ id \in batches.landed
+           rows == relay[r].export \ NoRow
+           Lands == /\ row' = [s \in Seqs |-> IF s \in rows /\ ~known
+                                              THEN [row[s] EXCEPT !.chRow = TRUE] ELSE row[s]]
+                    /\ batches' = [batches EXCEPT !.landed = @ \cup {id},
+                          !.twice = @ \/ (~known /\ \E s \in rows : row[s].chRow)]
+       IN \/ /\ Lands
+             /\ relay' = IF ExportBatches = "mark first" THEN Dropped(r)
+                         ELSE [relay EXCEPT ![r].exportPc = "mark"]
+             /\ UNCHANGED budget
+          \/ /\ budget.faults > 0
+             /\ budget' = [budget EXCEPT !.faults = @ - 1]
+             /\ relay' = Dropped(r)
+             /\ Lands \/ UNCHANGED <<row, batches>>
+    /\ UNCHANGED <<ev, sinkRows, fence, lock, sent, flags>>
+
+\* The marks and the end of the batch, in one transaction that holds the fence.
+BatchMark(r) ==
+    /\ Running(r) /\ relay[r].exportPc = "mark"
+    /\ IF relay[r].exportFence # fence
+       THEN relay' = Dropped(r) /\ UNCHANGED <<row, batches>>
+       ELSE /\ row' = [s \in Seqs |-> IF s \in relay[r].export
+                                      THEN [row[s] EXCEPT !.exported = TRUE] ELSE row[s]]
+            /\ batches' = [batches EXCEPT !.open = NoBatch]
+            /\ relay' = IF ExportBatches = "mark first"
+                        THEN [relay EXCEPT ![r].exportPc = "insert"] ELSE Dropped(r)
+    /\ UNCHANGED <<ev, sinkRows, fence, lock, sent, budget, flags>>
 
 ---------------------------------------------------------------------------
 (* Failures. A frozen relay takes no step until it thaws, if it ever does; *)
@@ -344,32 +417,32 @@ SessionEnds(r) ==
     /\ Spend(r)
     /\ lock' = IF lock = r THEN NoOne ELSE lock
     /\ relay' = [relay EXCEPT ![r].session = FALSE]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, flags, batches>>
 
 \* idle_in_transaction_session_timeout, or a lost pool connection.
 TxEnds(r) ==
     /\ relay[r].tx = "open"
     /\ Spend(r)
     /\ relay' = [relay EXCEPT ![r].tx = "dead"]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags, batches>>
 
 Crash(r) ==
     /\ budget.faults > 0
     /\ budget' = [budget EXCEPT !.faults = @ - 1]
     /\ relay' = [relay EXCEPT ![r] = Fresh]
     /\ lock' = IF lock = r THEN NoOne ELSE lock
-    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, sent, flags, batches>>
 
 Freeze(r) ==
     /\ Running(r) /\ budget.freezes > 0
     /\ budget' = [budget EXCEPT !.freezes = @ - 1]
     /\ relay' = [relay EXCEPT ![r].frozen = TRUE]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, flags, batches>>
 
 Thaw(r) ==
     /\ relay[r].frozen
     /\ relay' = [relay EXCEPT ![r].frozen = FALSE]
-    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags>>
+    /\ UNCHANGED <<ev, row, sinkRows, fence, lock, sent, budget, flags, batches>>
 
 ---------------------------------------------------------------------------
 
@@ -384,6 +457,7 @@ Next ==
     \/ \E r \in Relays :
           \/ TryLead(r) \/ TakeFence(r) \/ Notice(r) \/ PassStep(r)
           \/ ExportRead(r) \/ ExportMark(r)
+          \/ BatchRead(r) \/ BatchInsert(r) \/ BatchMark(r)
           \/ SessionEnds(r) \/ TxEnds(r) \/ Crash(r) \/ Freeze(r) \/ Thaw(r)
 
 Fairness ==
@@ -397,6 +471,7 @@ Fairness ==
           /\ SF_vars(PassStep(r))
           /\ WF_vars(ExportRead(r))
           /\ WF_vars(ExportMark(r))
+          /\ WF_vars(BatchRead(r)) /\ WF_vars(BatchInsert(r)) /\ WF_vars(BatchMark(r))
           \* The database times out what a frozen relay left behind.
           /\ WF_vars(relay[r].frozen /\ SessionEnds(r))
           /\ WF_vars(relay[r].frozen /\ TxEnds(r))
@@ -444,6 +519,9 @@ ClientNeverGoesBack == "clientRegressed" \notin flags
 \* An event marked exported has its analytics row, or has none to write.
 ExportedHasRow ==
     \A s \in Seqs : row[s].exported => s \in NoRow \/ row[s].chRow
+
+\* With batches that are written down, no analytics row is in ClickHouse twice.
+ExportedOnce == ~batches.twice
 
 \* Every committed event reaches the delivery rows, and analytics.
 EveryEventDelivered ==

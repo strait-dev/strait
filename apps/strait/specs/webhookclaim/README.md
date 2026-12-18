@@ -15,6 +15,10 @@ everystate -workers auto -config specs/webhookclaim/WebhookClaim.cfg specs/webho
 | `HealthyHostIsServed` | a host behind an older backlog of hanging hosts is still claimed |
 | `SlowHostsCannotFill` | fewer hanging hosts than reserved slots never hold every slot |
 | `NeverOverTheSlots`, `NeverOverTheBulkhead` | the node and each host stay within their limits |
+| `WaitingRowsAreNotClaimed` | a claim takes nothing while deliveries are paused, and no row whose URL waits for an approval (`WebhookClaimFixed.cfg`) |
+
+The pause and the approval are not in the code yet. In the design the rows that wait for an approval
+are left out before the window is cut, so a long backlog of them does not push the other hosts out of it.
 
 ## Configurations
 
@@ -23,6 +27,9 @@ everystate -workers auto -config specs/webhookclaim/WebhookClaim.cfg specs/webho
 | `WebhookClaim.cfg` | the design | holds, 24 distinct states |
 | `WebhookClaimBroken.cfg` | the claim reads only the window of oldest due rows | one host's backlog fills the window and the others are never read |
 | `WebhookClaimBrokenFixedStart.cfg` | every walk starts at the same host | hosts past the walk's length are never visited |
+| `WebhookClaimFixed.cfg` | the design with a pause and a host that waits for an approval | holds, 36 states |
+| `WebhookClaimBrokenApproval.cfg` | the claim does not look at the approval | a row whose URL waits is claimed |
+| `WebhookClaimBrokenPause.cfg` | the claim does not look at the pause | a row is claimed while paused |
 | `WebhookClaimBrokenNoReserve.cfg` | no slot is kept for a host holding none | two hanging hosts take every slot |
 
 ## Bounds
@@ -40,3 +47,4 @@ skipping locked ones is [rowclaim](../rowclaim/README.md)), and a window that sp
 |---|---|
 | `Claim(s)` | `webhook_claim_candidates` and `store.ClaimDueWebhookDeliveries`; `s` is the `Start` the dispatcher draws |
 | `Finish(h)` | `dispatcher.release` freeing a slot |
+| `Pause`, `Lift` | not in the code yet |
