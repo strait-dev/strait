@@ -88,7 +88,8 @@ range.
    statement, in project order. Each entry takes the next `seq` after the one before it.
 2. `entry_hash` is SHA-256 over every field of the entry, each length-delimited, including the
    previous entry's hash. `signature` is an HMAC of `entry_hash` under the chain's current key,
-   which is read once per chain and cached.
+   which is the one `audit_signing_keys` holds. The statement that locks the head reads the stored
+   key with it, and a process remembers only what a stored key opens to.
 3. One statement inserts the entries, one moves the heads, and one writes the outbox events. They
    commit with the change they record. A batch on existing chains costs the same statements
    whatever its size.
@@ -115,9 +116,12 @@ range.
   with no anchor, with an entry younger than 364 days, or under a legal hold, and a transaction
   scoped to another project.
 - An append waits at most 20 seconds for the head when the session sets no `lock_timeout`.
-- `created_at` is stamped under the head lock, so time order follows chain order. Trimming relies
-  on that to remove only a prefix. Entries of one batch are at least a microsecond apart, because
-  readers page by `created_at`.
+- `seq` is the order of the chain. `created_at` is the clock of the node that appends, read under
+  the head lock, so it follows `seq` only as far as the clocks of the nodes agree: an entry of a
+  node whose clock is behind can carry an earlier time than the entry before it. Readers that page
+  by `created_at` can then show two entries in the other order, and verification does not compare
+  times. A trim still removes only a prefix: it stops before the first entry, in `seq` order, that
+  is not older than the cutoff. Entries of one batch are at least a microsecond apart.
 - Two batches that share chains lock them in the same order. A chain created while a batch is
   locking can be taken out of order, and PostgreSQL then aborts one of the two. The writers of
   multi-project batches, the API's audit drainer and the event relay, then append one entry at a
@@ -144,7 +148,8 @@ range.
 - Changing `INTERNAL_SECRET` changes the hidden-value hashes of new entries, so they no longer
   match older ones for the same value.
 - The chain model in `specs/record` covers concurrent batch appends, the ranges they announce,
-  crashes, trims, and verification.
+  crashes, trims, and verification. `specs/record-keys` covers which key signs an entry while
+  transactions roll back and processes run with different `INTERNAL_SECRET` values.
 
 ## Testing
 

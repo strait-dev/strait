@@ -82,8 +82,7 @@ func (db *auditKeyRotationFakeDB) Query(_ context.Context, sql string, args ...a
 	if db.lockErr != nil {
 		return nil, db.lockErr
 	}
-	_, stored := db.keys[db.headEpoch]
-	return recordHeadRows(args, int64(len(db.entries)), db.headEpoch, stored), nil
+	return recordHeadRows(args, int64(len(db.entries)), db.headEpoch, db.keys[db.headEpoch]), nil
 }
 
 func (db *auditKeyRotationFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {

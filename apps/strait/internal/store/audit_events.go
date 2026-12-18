@@ -86,7 +86,7 @@ func (q *Queries) AppendAuditEventsUnannounced(ctx context.Context, events ...*d
 
 // resolveSigningKeyForEpoch returns the per-epoch HMAC signing key used for
 // both signing and verification. When secretEncryptionKey is configured, the
-// key is looked up in audit_signing_keys and, on first write for an epoch,
+// key is read from audit_signing_keys on every call and, on first write for an epoch,
 // bootstrapped from q.auditSigningKey so signer and verifier converge on a
 // stable per-epoch key independent of in-memory mutations. When no encryption
 // key is configured (unit-test / pre-rotation installs), the in-memory
@@ -96,23 +96,17 @@ func (q *Queries) AppendAuditEventsUnannounced(ctx context.Context, events ...*d
 // withTxInheritKeys in appendRecordEntries) so the bootstrap INSERT and
 // subsequent re-read are atomic with the chain insert. q.db is the tx
 // handle in that context.
-//
-//nolint:maintidx // The cached, stored and bootstrap cases of one key lookup.
 func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID string, epoch int) ([]byte, error) {
 	q = q.boundTo(projectID)
 	if q.secretEncryptionKey == "" {
 		return q.auditSigningKey, nil
 	}
-	if key, ok := q.auditSigningKeyCache.Get(projectID, epoch); ok {
-		return key, nil
-	}
-	stored, err := q.GetAuditSigningKey(ctx, projectID, epoch)
+	stored, err := q.signingKeyMaterial(ctx, projectID, epoch)
 	if err != nil {
 		return nil, fmt.Errorf("resolve signing key: %w", err)
 	}
 	if stored != nil {
-		q.auditSigningKeyCache.Set(projectID, epoch, stored)
-		return stored, nil
+		return q.openCachedSigningKey(stored, projectID, epoch)
 	}
 	if epoch != 0 {
 		return nil, fmt.Errorf("resolve signing key: no stored key for project %s epoch %d", projectID, epoch)
@@ -146,7 +140,7 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 	}
 	// Re-read: on conflict, the winning row's ciphertext is what both future
 	// signers and verifiers must use.
-	stored, err = q.GetAuditSigningKey(ctx, projectID, epoch)
+	stored, err = q.signingKeyMaterial(ctx, projectID, epoch)
 	if err != nil {
 		return nil, fmt.Errorf("resolve signing key: re-read: %w", err)
 	}
@@ -161,8 +155,7 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 		// every row we sign here. Refuse instead.
 		return nil, fmt.Errorf("resolve signing key: bootstrap inserted for project %s epoch %d but subsequent read returned nothing; refusing to sign under global key to avoid signer/verifier key divergence", projectID, epoch)
 	}
-	q.auditSigningKeyCache.Set(projectID, epoch, stored)
-	return stored, nil
+	return q.openCachedSigningKey(stored, projectID, epoch)
 }
 
 // ListAuditEventsScoped returns the entries of the project that match the filters, newest first

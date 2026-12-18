@@ -86,12 +86,12 @@ func recordAppendQuery(sql string, args []any) (pgx.Rows, bool) {
 	if !strings.Contains(sql, "FOR UPDATE OF h") {
 		return nil, false
 	}
-	return recordHeadRows(args, 0, 0, false), true
+	return recordHeadRows(args, 0, 0, nil), true
 }
 
 // recordHeadRows is what the head lock returns: one row per chain asked for, with
 // the data of its entries.
-func recordHeadRows(args []any, lastSeq int64, epoch int, keyStored bool) *mockRows {
+func recordHeadRows(args []any, lastSeq int64, epoch int, keyMaterial []byte) *mockRows {
 	projects, ok := args[0].([]string)
 	if !ok {
 		projects = []string{mustBe[string](args[0])}
@@ -111,7 +111,7 @@ func recordHeadRows(args []any, lastSeq int64, epoch int, keyStored bool) *mockR
 			*mustBe[*int64](dest[1]) = lastSeq
 			*mustBe[*string](dest[2]) = ZeroHash
 			*mustBe[*int](dest[3]) = epoch
-			*mustBe[*bool](dest[4]) = keyStored
+			*mustBe[*[]byte](dest[4]) = keyMaterial
 			*mustBe[*[]string](dest[5]) = own
 			return nil
 		})
