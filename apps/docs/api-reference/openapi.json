@@ -2343,6 +2343,7 @@
             "type": "string"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters.",
             "type": "string"
           },
           "variables": {
@@ -2481,6 +2482,7 @@
             "type": "string"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters.",
             "type": "string"
           }
         },
@@ -2625,6 +2627,7 @@
             "type": "integer"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 128 characters.",
             "type": "string"
           },
           "tags": {
@@ -2825,6 +2828,7 @@
             "type": "string"
           },
           "slug": {
+            "description": "Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters.",
             "type": "string"
           },
           "steps": {

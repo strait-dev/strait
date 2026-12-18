@@ -59,7 +59,7 @@ type pipelineStepRequest struct {
 type createPipelineRequest struct {
 	ProjectID         string                `json:"project_id" validate:"required"`
 	Name              string                `json:"name" validate:"required,max=255"`
-	Slug              string                `json:"slug" validate:"required,max=255"`
+	Slug              string                `json:"slug" validate:"required,max=255" doc:"Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters."`
 	Description       string                `json:"description,omitempty" validate:"max=2000"`
 	Tags              map[string]string     `json:"tags,omitempty"`
 	Enabled           *bool                 `json:"enabled,omitempty"`
@@ -136,6 +136,9 @@ func pipelineSlugConflict(slug string) error {
 func (s *Server) handleCreatePipeline(ctx context.Context, input *CreatePipelineInput) (*CreatePipelineOutput, error) {
 	req := input.Body
 	if err := validateCreatePipelineRequest(&req); err != nil {
+		return nil, err
+	}
+	if err := requireSlug(req.Slug); err != nil {
 		return nil, err
 	}
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
@@ -492,7 +495,10 @@ func (s *Server) applyPipelineUpdate(ctx context.Context, state *updatePipelineS
 	if req.Name != nil {
 		wf.Name = *req.Name
 	}
-	if req.Slug != nil {
+	if req.Slug != nil && *req.Slug != wf.Slug {
+		if err := requireSlug(*req.Slug); err != nil {
+			return err
+		}
 		wf.Slug = *req.Slug
 	}
 	if req.Description != nil {
@@ -1015,6 +1021,9 @@ func (s *Server) handleClonePipeline(ctx context.Context, input *ClonePipelineIn
 	newSlug := sourceWf.Slug + "-copy"
 	if req.Slug != "" {
 		newSlug = req.Slug
+	}
+	if err := requireSlug(newSlug); err != nil {
+		return nil, err
 	}
 	projectID := sourceWf.ProjectID
 	if req.ProjectID != "" && req.ProjectID != sourceWf.ProjectID {

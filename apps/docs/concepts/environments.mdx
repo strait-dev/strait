@@ -25,7 +25,7 @@ A job that has secrets keeps its own `endpoint_url`: Strait ignores `ENDPOINT_UR
 
 Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets` without a `job_id`, because `ENDPOINT_URL` moves where the environment's jobs are dispatched. A secret that belongs to one job needs `secrets:write` only.
 
-Slugs are unique within a project. Creating an environment, or renaming one, onto a slug that is already taken returns `409`.
+Slugs are unique within a project and follow the [slug rule](/concepts/jobs#slugs). Creating an environment, or renaming one, onto a slug that is already taken returns `409`.
 
 ## Example: Staging vs Production
 

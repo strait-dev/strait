@@ -380,7 +380,13 @@ func validatePipelineConfig(cronExpr, cronTimezone string, maxParallelSteps int)
 		return nil
 	}
 	if err := domain.CheckCron(cronExpr, cronTimezone); err != nil {
-		return err
+		if errors.Is(err, domain.ErrCronTimezone) {
+			return fmt.Errorf("cron_timezone: %w", err)
+		}
+		return fmt.Errorf("cron: %w", err)
 	}
-	return checkScheduleInterval(cronExpr)
+	if err := checkScheduleInterval(cronExpr); err != nil {
+		return fmt.Errorf("cron: %w", err)
+	}
+	return nil
 }

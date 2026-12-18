@@ -36,6 +36,8 @@ Strait uses standard five-field cron expressions:
 
 If no timezone is set, schedules run in UTC.
 
+A job's `timezone` is an IANA name such as `Europe/Paris`, or `UTC`. An unknown name is refused with `400` when you save the job.
+
 Pipeline schedules also accept descriptors such as `@daily` and `@every 15m`. An `@every` schedule counts from a fixed point on the clock, not from when you saved it, so `@every 15m` fires at :00, :15, :30, and :45.
 
 A schedule cannot fire more often than once a minute. The API refuses a shorter interval such as `@every 30s`.

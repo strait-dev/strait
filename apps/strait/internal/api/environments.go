@@ -18,7 +18,7 @@ import (
 type CreateEnvironmentRequest struct {
 	ProjectID string            `json:"project_id" validate:"required"`
 	Name      string            `json:"name" validate:"required,max=255"`
-	Slug      string            `json:"slug" validate:"required,max=255"`
+	Slug      string            `json:"slug" validate:"required,max=255" doc:"Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters."`
 	ParentID  string            `json:"parent_id,omitempty"`
 	Variables map[string]string `json:"variables,omitempty"`
 }
@@ -66,6 +66,9 @@ func (s *Server) handleCreateEnvironment(ctx context.Context, input *CreateEnvir
 	}
 	if environmentIDFromContext(ctx) != "" {
 		return nil, huma.Error403Forbidden("environment-scoped credentials cannot create environments")
+	}
+	if err := requireSlug(req.Slug); err != nil {
+		return nil, err
 	}
 
 	if err := s.validateEnvironmentParent(ctx, req.ProjectID, "", req.ParentID); err != nil {
@@ -233,7 +236,10 @@ func (s *Server) applyEnvironmentUpdate(ctx context.Context, env *domain.Environ
 	if req.Name != nil {
 		env.Name = *req.Name
 	}
-	if req.Slug != nil {
+	if req.Slug != nil && *req.Slug != env.Slug {
+		if err := requireSlug(*req.Slug); err != nil {
+			return err
+		}
 		env.Slug = *req.Slug
 	}
 	if req.ParentID != nil {

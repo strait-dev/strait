@@ -74,9 +74,9 @@ func TestTRIG004_APIRefusesSchedulesUnderTheMinimumInterval(t *testing.T) {
 	t.Run("TRIG-004 a job schedule takes five fields only", func(t *testing.T) {
 		t.Parallel()
 		for _, expr := range []string{"@every 1s", "* * * * * *"} {
-			require.Error(t, validateCreateJobCronFields(&CreateJobRequest{Cron: expr}), expr)
+			require.Error(t, checkJobSchedule(expr, "", ""), expr)
 		}
-		require.NoError(t, validateCreateJobCronFields(&CreateJobRequest{Cron: "* * * * *"}))
+		require.NoError(t, checkJobSchedule("* * * * *", "", ""))
 	})
 }
 

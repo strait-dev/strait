@@ -13,7 +13,7 @@ import (
 type CreateJobGroupRequest struct {
 	ProjectID   string `json:"project_id" validate:"required"`
 	Name        string `json:"name" validate:"required,max=255"`
-	Slug        string `json:"slug" validate:"required,max=255"`
+	Slug        string `json:"slug" validate:"required,max=255" doc:"Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 255 characters."`
 	Description string `json:"description,omitempty" validate:"max=2000"`
 }
 type UpdateJobGroupRequest struct {
@@ -34,6 +34,9 @@ func (s *Server) handleCreateJobGroup(ctx context.Context, input *CreateJobGroup
 	req := input.Body
 	if err := requireProjectMatch(ctx, req.ProjectID); err != nil {
 		return nil, huma.Error404NotFound("job group not found")
+	}
+	if err := requireSlug(req.Slug); err != nil {
+		return nil, err
 	}
 	scope, err := requestProjectScope(req.ProjectID)
 	if err != nil {
@@ -116,7 +119,12 @@ func (s *Server) handleUpdateJobGroup(ctx context.Context, input *UpdateJobGroup
 			return nil, "", err
 		}
 		setIfGiven(&group.Name, req.Name)
-		setIfGiven(&group.Slug, req.Slug)
+		if req.Slug != nil && *req.Slug != group.Slug {
+			if err := requireSlug(*req.Slug); err != nil {
+				return nil, "", err
+			}
+			group.Slug = *req.Slug
+		}
 		setIfGiven(&group.Description, req.Description)
 		err = s.jobGroupStore().UpdateJobGroup(ctx, scope, group)
 		switch {

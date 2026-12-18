@@ -41,6 +41,14 @@ curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
 
 The response includes a run ID. Use that ID to check status, stream live updates, or inspect failures.
 
+## Slugs
+
+The slug of a job starts with a letter or a digit and holds only letters, digits, `.`, `_` and `-`. It has at most 128 characters. Pipelines, environments, and job groups follow the same rule with at most 255 characters. Any other slug is refused with `400`.
+
+## Payload Schema
+
+Set `payload_schema` to a JSON Schema object to check the payload of every trigger. The schema is checked when you create, update, or clone the job: one that is not valid, or that refers to another document, is refused with `400`.
+
 ## What Your Endpoint Receives
 
 Strait calls your endpoint with an HTTP POST. The body is the run payload, byte for byte.

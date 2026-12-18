@@ -33,6 +33,7 @@ runs become rows of `runs` next.
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
 | Secrets | `SealedValue` (an envelope or a value that never prints), `SecretValue` |
 | Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |
+| Checks of a saved definition (used by `api` and `bundle`) | `CheckSlug`, `MaxJobSlugLength`, `MaxSlugLength`, `ErrSlugCharacters`, `CheckTimezone`, `ErrTimezone`, `CheckJobCron`, `CheckPayloadSchema`, `ErrPayloadSchema`. The messages leave out the field: the caller names it. |
 | Schedules (used by `api` and `scheduler`) | `CheckCron`, `ParseCron`, `StandardCronParser`, `ErrCronExpression`, `ErrCronTimezone`, `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
 
 Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that

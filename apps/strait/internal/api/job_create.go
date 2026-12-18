@@ -16,7 +16,7 @@ type CreateJobRequest struct {
 	ProjectID             string              `json:"project_id" validate:"required"`
 	GroupID               string              `json:"group_id,omitempty"`
 	Name                  string              `json:"name" validate:"required,max=255"`
-	Slug                  string              `json:"slug" validate:"required,max=255"`
+	Slug                  string              `json:"slug" validate:"required,max=255" doc:"Starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens. At most 128 characters."`
 	Description           string              `json:"description,omitempty" validate:"max=2000"`
 	Cron                  string              `json:"cron,omitempty"`
 	PayloadSchema         json.RawMessage     `json:"payload_schema,omitempty"`
@@ -248,7 +248,10 @@ func (s *Server) validateCreateJobFields(ctx context.Context, req *CreateJobRequ
 	if req.TimeoutSecs > maxAttemptTimeoutSecs {
 		return huma.Error400BadRequest("timeout_secs must not exceed 86400 (24 hours)")
 	}
-	if err := validateCreateJobCronFields(req); err != nil {
+	if err := checkJobSchedule(req.Cron, req.ExecutionWindowCron, req.Timezone); err != nil {
+		return err
+	}
+	if err := checkJobPayloadSchema(req.PayloadSchema); err != nil {
 		return err
 	}
 	if err := s.checkProjectScheduleInterval(ctx, req.ProjectID, req.Cron); err != nil {
@@ -266,7 +269,7 @@ func (s *Server) checkCreateJobTarget(ctx context.Context, req *CreateJobRequest
 		return huma.Error400BadRequest(err.Error())
 	}
 	if err := validateJobSlug(req.Slug); err != nil {
-		return huma.Error400BadRequest(err.Error())
+		return fieldRefused(fieldSlug, err)
 	}
 	if req.EndpointURL != "" {
 		if err := s.validateEndpointURL(ctx, req.EndpointURL); err != nil {
