@@ -201,7 +201,7 @@ safety net. A run its endpoint's gate refused is parked with `run_parked.gate` s
 transaction, freed slots do not release it, and `ReleaseGatedRuns` releases one probe or clears the gate.
 A release reads the first 1,000 parked runs of the job and the next ones of the freed keys. When those 1,000 do
 not fill the room, the same statement steps through every key that waits, one index read for each, and takes the
-next runs of those with room (migration `900400_release_parked_per_key`). It does so under the job's park lock, so
+next runs of those with room (migration `000126_release_parked_per_key`). It does so under the job's park lock, so
 its cost grows with the number of waiting keys and not with the backlog.
 Models: `specs/returnbatch`, `specs/parked-keys`, `specs/gatepark`, and the rules in `docs/architecture/run-lifecycle.md`.
 

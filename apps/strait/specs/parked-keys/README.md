@@ -13,7 +13,7 @@ limit is passed.
 | `Park` | a claim that finds no room parks the run (`run_parked`) |
 | `Finish` | the end of a run, whose trigger on `run_slots` calls `queue_release_parked` with the freed key |
 | `Sweep` | `PgQueQueue.ReleaseParkedRuns`, and the trigger on `jobs` after a limit is raised: no key is named |
-| `Chosen` | the choice in `queue_release_parked` (migration `900400_release_parked_per_key`) |
+| `Chosen` | the choice in `queue_release_parked` (migration `000126_release_parked_per_key`) |
 
 `View` is the 1,000 runs the function reads first. `PerKeyLook` is the step over every waiting key, which it takes
 only when that view was cut short and does not fill the room.
