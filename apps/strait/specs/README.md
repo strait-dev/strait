@@ -40,6 +40,7 @@ which function or statement each action stands for.
 | [rowclaim](rowclaim/README.md) | how nodes lease rows without SKIP LOCKED: a lock-free read, key-ordered locks, a check after the lock |
 | [webhookbreaker](webhookbreaker/README.md) | one endpoint's circuit breaker on several nodes, with half-open probes |
 | [debounce](debounce/README.md) | a debounce key's pending row: triggers, the poller and the sweep |
+| [batch-flush](batch-flush/README.md) | the buffered batches of a job: flushes beside a pause, the queued run quota, an API trigger and a failure |
 | [purge](purge/README.md) | the purge of a deleted project against a revive, a run insert and a crash, and the delete of its Record |
 | [delete-alert](delete-alert/README.md) | the sweep that tells the operator about a project delete, against revives, a second scheduler and a crash |
 | [triggers](triggers/README.md) | idempotency keys under concurrent triggers, debounce bursts, event fan-out under redelivery |

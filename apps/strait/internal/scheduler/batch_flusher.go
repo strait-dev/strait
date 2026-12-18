@@ -11,6 +11,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/queue"
+	"strait/internal/runs"
 	"strait/internal/store"
 	"strait/internal/usage"
 )
@@ -53,7 +54,6 @@ func (f *BatchFlusher) poll(ctx context.Context) {
 // flush, or the pass has read its most pages. A batch that did not flush is put
 // off until the next pass, so it cannot fill the next page.
 func (f *BatchFlusher) pollLocked(ctx context.Context) error {
-	jobCache := make(map[string]*domain.Job)
 	var held store.HeldBatches
 	for page := 0; page < batchFlushMaxPages && ctx.Err() == nil; page++ {
 		batches, err := f.store.ListFlushableBatches(ctx, held)
@@ -61,7 +61,7 @@ func (f *BatchFlusher) pollLocked(ctx context.Context) error {
 			slog.Error("batch flusher: list flushable", "error", err)
 			return nil
 		}
-		flushed := f.flushPage(ctx, batches, jobCache, &held)
+		flushed := f.flushPage(ctx, batches, &held)
 		// A batch can hold more than one run's items, so a page that flushed is
 		// read again even when it was not full.
 		if flushed == 0 && len(batches) < store.FlushableBatchPage {
@@ -74,17 +74,20 @@ func (f *BatchFlusher) pollLocked(ctx context.Context) error {
 // flushPage flushes the batches in turn and returns how many it flushed. It adds
 // the ones that stay buffered to held.
 func (f *BatchFlusher) flushPage(
-	ctx context.Context, batches []store.FlushableBatch, jobCache map[string]*domain.Job, held *store.HeldBatches,
+	ctx context.Context, batches []store.FlushableBatch, held *store.HeldBatches,
 ) int {
 	flushed := 0
 	for _, batch := range batches {
-		if slices.Contains(held.ProjectIDs, batch.ProjectID) {
+		if slices.Contains(held.ProjectIDs, batch.ProjectID) || slices.Contains(held.WholeJobIDs, batch.JobID) {
 			continue
 		}
-		done, err := f.flush(ctx, batch, jobCache)
+		done, err := f.flush(ctx, batch)
 		switch {
 		case done:
 			flushed++
+		case errors.Is(err, errJobRateLimited):
+			slog.Info("batch flusher: job deferred by its rate limit", "project_id", batch.ProjectID, "job_id", batch.JobID)
+			held.HoldJob(batch.JobID)
 		case errors.Is(err, usage.ErrOverLimit), errors.Is(err, usage.ErrServiceDegraded), errors.Is(err, queue.ErrEnqueueThrottled):
 			// The limit is the project's, so its other batches would be refused
 			// too. The buffered items stay in place and flush when it allows.
@@ -100,63 +103,67 @@ func (f *BatchFlusher) flushPage(
 	return flushed
 }
 
-// flush writes one run with the batch's oldest items. It reports false when the
-// items stay buffered or there were none.
-func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch, jobCache map[string]*domain.Job) (bool, error) {
-	job, err := f.batchJob(ctx, batch, jobCache)
-	if err != nil {
-		return false, err
-	}
-	if !job.Enabled {
-		return false, nil
-	}
-
-	limit := job.BatchMaxSize
-	if limit <= 0 {
-		limit = batch.ItemCount
-	}
-
+// flush writes one run with the batch's oldest items, under the limits a run of
+// the job is held to. It reports false when the items stay buffered or there were
+// none: a job that takes no runs and a limit without room both keep them.
+func (f *BatchFlusher) flush(ctx context.Context, batch store.FlushableBatch) (bool, error) {
 	// A refused enqueue rolls the drain back, so the items stay buffered.
 	drained := false
-	err = f.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-		items, err := f.store.DrainBatchBufferInTx(txCtx, tx, batch.JobID, batch.BatchKey, limit)
-		if err != nil {
+	err := inFireTx(ctx, f.store, batch.ProjectID, func(txCtx context.Context, tx store.DBTX) error {
+		job, err := f.admit(txCtx, batch)
+		if job == nil || err != nil {
 			return err
 		}
-		drained = len(items) > 0
-		if !drained {
-			return nil
-		}
-		run, err := buildBatchRun(batch, job, items)
-		if err != nil {
-			return err
-		}
-		traceparent, links := store.BatchTrace(txCtx, items)
-		run.Metadata = withTriggerTrace(txCtx, "batch.FlushRun", traceparent, links, run.Metadata)
-		err = triggerAcceptedRun(txCtx, f.queue, tx, run)
-		if errors.Is(err, domain.ErrIdempotencyConflict) {
-			return nil
-		}
+		drained, err = f.drainIntoRun(txCtx, tx, batch, job)
 		return err
 	})
 	return drained && err == nil, err
 }
 
-// batchJob reads the job of a batch once per pass.
-func (f *BatchFlusher) batchJob(ctx context.Context, batch store.FlushableBatch, jobCache map[string]*domain.Job) (*domain.Job, error) {
-	if job, ok := jobCache[batch.JobID]; ok {
-		return job, nil
-	}
+// admit returns the batch's job when it may start a run now, and nil when the
+// job takes none.
+func (f *BatchFlusher) admit(ctx context.Context, batch store.FlushableBatch) (*domain.Job, error) {
 	scope, err := store.NewProjectScope(batch.ProjectID)
-	if err != nil {
-		return nil, fmt.Errorf("batch flusher: read job %s: %w", batch.JobID, err)
-	}
-	job, err := f.store.GetJobScoped(ctx, scope, batch.JobID)
 	if err != nil {
 		return nil, err
 	}
-	jobCache[batch.JobID] = job
-	return job, nil
+	job, err := f.store.GetJobScoped(ctx, scope, batch.JobID)
+	if err != nil {
+		return nil, fmt.Errorf("read job: %w", err)
+	}
+	if err := runs.CheckJob(job); err != nil {
+		if _, refused := runs.RejectionReason(err); refused {
+			return nil, nil //nolint:nilnil // no job to start a run of, and no failure
+		}
+		return nil, err
+	}
+	return job, checkFireLimits(ctx, f.store, job)
+}
+
+// drainIntoRun moves the oldest items of the batch into one run. It reports
+// whether there were any.
+func (f *BatchFlusher) drainIntoRun(
+	ctx context.Context, tx store.DBTX, batch store.FlushableBatch, job *domain.Job,
+) (bool, error) {
+	limit := job.BatchMaxSize
+	if limit <= 0 {
+		limit = batch.ItemCount
+	}
+	items, err := f.store.DrainBatchBufferInTx(ctx, tx, batch.JobID, batch.BatchKey, limit)
+	if err != nil || len(items) == 0 {
+		return false, err
+	}
+	run, err := buildBatchRun(batch, job, items)
+	if err != nil {
+		return false, err
+	}
+	traceparent, links := store.BatchTrace(ctx, items)
+	run.Metadata = withTriggerTrace(ctx, "batch.FlushRun", traceparent, links, run.Metadata)
+	err = triggerAcceptedRun(ctx, f.queue, tx, run)
+	if errors.Is(err, domain.ErrIdempotencyConflict) {
+		return true, nil
+	}
+	return err == nil, err
 }
 
 func buildBatchRun(batch store.FlushableBatch, job *domain.Job, items []domain.BatchBufferItem) (*domain.JobRun, error) {

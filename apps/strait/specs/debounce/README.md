@@ -36,6 +36,6 @@ The broken configurations remove one guard each:
 
 ## Bounds and limits
 
-One key and three triggers. Time is three ages, not a clock. The batch buffer is not modelled: its
-rows are inserted once and only ever deleted, so the flusher and the sweep cannot both take one and
-neither can lose an update.
+One key and three triggers. Time is three ages, not a clock. The batch buffer has a model of
+its own ([batch-flush](../batch-flush/README.md)). Its sweep is not modelled: its rows are inserted
+once and only ever deleted, so the flusher and the sweep cannot both take one.

@@ -15,7 +15,28 @@ import (
 	"strait/internal/store"
 )
 
+// noFireLimits is a project without limits, for batch stores that test something else.
+type noFireLimits struct{}
+
+func (noFireLimits) GetProjectQuota(context.Context, store.ProjectScope) (*store.ProjectQuota, error) {
+	return nil, nil
+}
+
+func (noFireLimits) CountProjectQueuedRuns(context.Context, string) (int, error) { return 0, nil }
+
+func (noFireLimits) CountProjectActiveRuns(context.Context, string) (int, error) { return 0, nil }
+
+func (noFireLimits) CountRunsForJobSince(context.Context, string, time.Time) (int, error) {
+	return 0, nil
+}
+
+func (noFireLimits) SumProjectDailyCostMicrousd(context.Context, string, string) (int64, error) {
+	return 0, nil
+}
+
 type mockBatchStore struct {
+	noFireLimits
+
 	flushable         []store.FlushableBatch
 	drainedItems      []domain.BatchBufferItem
 	deletedItems      []string
@@ -60,7 +81,7 @@ func (m *mockBatchStore) ReleaseAdvisoryLock(_ context.Context, _ int64) error {
 func (m *mockBatchStore) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
 	m.withTxCalled = true
 	m.drained = nil
-	if err := fn(ctx, nil); err != nil {
+	if err := fn(ctx, &mockDebounceTx{store: &mockDebounceStore{}}); err != nil {
 		m.rolledBack = true
 		return err
 	}
@@ -346,7 +367,7 @@ func TestBatchFlusher_DUR372_ARefusedEnqueueRollsTheDrainBack(t *testing.T) {
 			{ID: "item-1", JobID: "job-1", ProjectID: "proj-1", BatchKey: "key", Payload: json.RawMessage(`{"a":1}`)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
 		},
 	}
 	q := &mockQueue{
@@ -372,7 +393,7 @@ func TestBatchFlusher_IdempotencyConflictDeletesPreviouslyFlushedItems(t *testin
 			{ID: "item-1", JobID: "job-1", ProjectID: "proj-1", BatchKey: "key", Payload: json.RawMessage(`{"a":1}`)},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
 		},
 	}
 	q := &mockQueue{
@@ -395,7 +416,7 @@ func TestBatchFlusher_SkipsDisabledJob(t *testing.T) {
 			{JobID: "job-1", ProjectID: "proj-1", BatchKey: "", ItemCount: 2},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: false},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: false},
 		},
 	}
 
@@ -444,7 +465,7 @@ func TestBatchFlusher_EmptyDrain(t *testing.T) {
 		},
 		drainedItems: nil,
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, BatchMaxSize: 10},
 		},
 	}
 
@@ -460,7 +481,8 @@ func TestBatchFlusher_EmptyDrain(t *testing.T) {
 	require.Empty(t, enqueued)
 }
 
-func TestBatchFlusher_CachesJobLookupWithinPoll(t *testing.T) {
+// A pause between two batches of one pass holds the second one.
+func TestBatchFlusher_ReadsTheJobForEachBatch(t *testing.T) {
 	t.Parallel()
 
 	bs := &mockBatchStore{
@@ -480,6 +502,5 @@ func TestBatchFlusher_CachesJobLookupWithinPoll(t *testing.T) {
 	flusher := NewBatchFlusher(bs, q, time.Second)
 
 	flusher.poll(context.Background())
-	require.EqualValues(t, 1,
-		bs.getJobCalls.Load())
+	require.EqualValues(t, 3, bs.getJobCalls.Load())
 }

@@ -28,7 +28,7 @@ func TestBatchFlusher_DisabledJobSkip(t *testing.T) {
 			{ID: "i1", JobID: "job-disabled", ProjectID: "proj-1", Payload: json.RawMessage(`{"a":1}`), CreatedBy: "u1"},
 		},
 		jobs: map[string]*domain.Job{
-			"job-disabled": {ID: "job-disabled", Enabled: false, TimeoutSecs: 30},
+			"job-disabled": {ID: "job-disabled", ProjectID: "proj-1", Enabled: false, TimeoutSecs: 30},
 		},
 	}
 	q := &mockQueue{
@@ -60,7 +60,7 @@ func TestBatchFlusher_ZeroBatchSize(t *testing.T) {
 			{ID: "i3", Payload: json.RawMessage(`{"x":3}`), CreatedBy: "u1"},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, BatchMaxSize: 0, TimeoutSecs: 30},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, BatchMaxSize: 0, TimeoutSecs: 30},
 		},
 	}
 	q := &mockQueue{
@@ -99,7 +99,7 @@ func TestBatchFlusher_NegativeBatchSize(t *testing.T) {
 			{ID: "i1", Payload: json.RawMessage(`{}`), CreatedBy: "u1"},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, BatchMaxSize: -5, TimeoutSecs: 30},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, BatchMaxSize: -5, TimeoutSecs: 30},
 		},
 	}
 	q := &mockQueue{
@@ -128,7 +128,7 @@ func TestBatchFlusher_PayloadMarshalError(t *testing.T) {
 		},
 		drainedItems: nil, // Empty drain.
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 30},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 30},
 		},
 	}
 
@@ -160,7 +160,7 @@ func TestBatchFlusher_TTLZeroSeconds(t *testing.T) {
 			{ID: "i1", Payload: json.RawMessage(`{"v":1}`), CreatedBy: "u1"},
 		},
 		jobs: map[string]*domain.Job{
-			"job-1": {ID: "job-1", Enabled: true, TimeoutSecs: 60, RunTTLSecs: 0},
+			"job-1": {ID: "job-1", ProjectID: "proj-1", Enabled: true, TimeoutSecs: 60, RunTTLSecs: 0},
 		},
 	}
 	q := &mockQueue{

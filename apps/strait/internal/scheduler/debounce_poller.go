@@ -28,9 +28,6 @@ const (
 	debounceParallelProjects = 2
 )
 
-// errJobRateLimited is a throttle that holds back one job, not its project.
-var errJobRateLimited = fmt.Errorf("job rate limit: %w", queue.ErrEnqueueThrottled)
-
 // DebouncePoller polls for due debounce_pending entries and creates runs.
 type DebouncePoller struct {
 	store    store.DebounceStore
@@ -116,7 +113,7 @@ func (p *DebouncePoller) fireProject(ctx context.Context, items []domain.Debounc
 // fired nor was dropped.
 func (p *DebouncePoller) fireDue(ctx context.Context, item domain.DebouncePending) error {
 	var claimed *domain.DebouncePending
-	err := p.inFireTx(ctx, item.ProjectID, func(txCtx context.Context, tx store.DBTX) error {
+	err := inFireTx(ctx, p.store, item.ProjectID, func(txCtx context.Context, tx store.DBTX) error {
 		pending, ok, err := p.store.ClaimDueDebouncePendingInTx(txCtx, tx, item.ID)
 		if err != nil || !ok {
 			return err
@@ -239,109 +236,10 @@ func (p *DebouncePoller) fireDebounce(ctx context.Context, tx store.DBTX, d doma
 		}
 		return "", err
 	}
-	if err := p.checkFireLimits(ctx, job); err != nil {
+	if err := checkFireLimits(ctx, p.store, job); err != nil {
 		return "", err
 	}
 	run := newDebounceRun(d, job, time.Now())
 	run.Metadata = withTriggerTrace(ctx, "debounce.FireRun", d.Traceparent, nil, run.Metadata)
 	return "", triggerAcceptedRun(ctx, p.queue, tx, run)
-}
-
-// inFireTx runs fn in a transaction that holds the project's admission lock, so
-// the limit checks and the run insert cannot interleave with another admission.
-func (p *DebouncePoller) inFireTx(ctx context.Context, projectID string, fn func(context.Context, store.DBTX) error) error {
-	return p.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
-		if err := store.LockProjectAdmission(txCtx, tx, projectID); err != nil {
-			return fmt.Errorf("acquire debounce admission lock: %w", err)
-		}
-		return fn(txCtx, tx)
-	})
-}
-
-func (p *DebouncePoller) checkFireLimits(ctx context.Context, job *domain.Job) error {
-	scope, err := store.NewProjectScope(job.ProjectID)
-	if err != nil {
-		return err
-	}
-	quota, err := p.store.GetProjectQuota(ctx, scope)
-	if err != nil {
-		return err
-	}
-	if err := p.checkProjectFireQuota(ctx, job, quota); err != nil {
-		return err
-	}
-	return p.checkJobFireRateLimit(ctx, job)
-}
-
-func (p *DebouncePoller) checkProjectFireQuota(ctx context.Context, job *domain.Job, quota *store.ProjectQuota) error {
-	if quota == nil {
-		return nil
-	}
-	if err := p.checkProjectQueuedQuota(ctx, job.ProjectID, quota.MaxQueuedRuns); err != nil {
-		return err
-	}
-	if err := p.checkProjectExecutingQuota(ctx, job.ProjectID, quota.MaxExecutingRuns); err != nil {
-		return err
-	}
-	return p.checkProjectDailyCostQuota(ctx, job.ProjectID, quota)
-}
-
-func (p *DebouncePoller) checkProjectQueuedQuota(ctx context.Context, projectID string, limit int) error {
-	if limit <= 0 {
-		return nil
-	}
-	queued, err := p.store.CountProjectQueuedRuns(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	if queued >= limit {
-		return queue.ErrEnqueueThrottled
-	}
-	return nil
-}
-
-func (p *DebouncePoller) checkProjectExecutingQuota(ctx context.Context, projectID string, limit int) error {
-	if limit <= 0 {
-		return nil
-	}
-	active, err := p.store.CountProjectActiveRuns(ctx, projectID)
-	if err != nil {
-		return err
-	}
-	if active >= limit {
-		return queue.ErrEnqueueThrottled
-	}
-	return nil
-}
-
-func (p *DebouncePoller) checkProjectDailyCostQuota(ctx context.Context, projectID string, quota *store.ProjectQuota) error {
-	if quota.MaxDailyCostMicrousd <= 0 {
-		return nil
-	}
-	tz := quota.Timezone
-	if tz == "" {
-		tz = "UTC"
-	}
-	cost, err := p.store.SumProjectDailyCostMicrousd(ctx, projectID, tz)
-	if err != nil {
-		return err
-	}
-	if cost >= quota.MaxDailyCostMicrousd {
-		return queue.ErrEnqueueThrottled
-	}
-	return nil
-}
-
-func (p *DebouncePoller) checkJobFireRateLimit(ctx context.Context, job *domain.Job) error {
-	if job.RateLimitMax > 0 && job.RateLimitWindowSecs > 0 {
-		since := time.Now().Add(-time.Duration(job.RateLimitWindowSecs) * time.Second)
-		count, countErr := p.store.CountRunsForJobSince(ctx, job.ID, since)
-		if countErr != nil {
-			return countErr
-		}
-		if count >= job.RateLimitMax {
-			return errJobRateLimited
-		}
-	}
-	return nil
 }

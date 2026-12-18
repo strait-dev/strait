@@ -283,6 +283,11 @@ type BatchStore interface {
 	WithTx(ctx context.Context, fn func(context.Context, DBTX) error) error
 	DrainBatchBufferInTx(ctx context.Context, tx DBTX, jobID, batchKey string, limit int) ([]domain.BatchBufferItem, error)
 	GetJobScoped(ctx context.Context, scope TenantScope, id string) (*domain.Job, error)
+	GetProjectQuota(ctx context.Context, scope ProjectScope) (*ProjectQuota, error)
+	CountProjectQueuedRuns(ctx context.Context, projectID string) (int, error)
+	CountProjectActiveRuns(ctx context.Context, projectID string) (int, error)
+	CountRunsForJobSince(ctx context.Context, jobID string, since time.Time) (int, error)
+	SumProjectDailyCostMicrousd(ctx context.Context, projectID, timezone string) (int64, error)
 	TryAdvisoryLock(ctx context.Context, lockID int64) (bool, error)
 	ReleaseAdvisoryLock(ctx context.Context, lockID int64) error
 }
@@ -297,17 +302,23 @@ type FlushableBatch struct {
 }
 
 // HeldBatches names the due batches a flush pass has put off until the next
-// pass: all of a project's, or single ones by job and key. JobIDs and BatchKeys
-// are pairs.
+// pass: all of a project's, all of a job's, or single ones by job and key. JobIDs
+// and BatchKeys are pairs.
 type HeldBatches struct {
-	ProjectIDs []string
-	JobIDs     []string
-	BatchKeys  []string
+	ProjectIDs  []string
+	WholeJobIDs []string
+	JobIDs      []string
+	BatchKeys   []string
 }
 
 // HoldProject puts off every batch of the project.
 func (h *HeldBatches) HoldProject(projectID string) {
 	h.ProjectIDs = append(h.ProjectIDs, projectID)
+}
+
+// HoldJob puts off every batch of the job.
+func (h *HeldBatches) HoldJob(jobID string) {
+	h.WholeJobIDs = append(h.WholeJobIDs, jobID)
 }
 
 // HoldBatch puts off one batch.

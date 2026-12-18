@@ -163,9 +163,12 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
   the advisory lock. A refusal puts the refused trigger off by 5 minutes and leaves the ones behind it
   (the project's, or the job's when its own rate limit refused) due for the next pass.
 - `BatchFlusher` reads due batches a page at a time, projects in turn and oldest first, up to 16
-  pages a pass. A batch that cannot flush (its project is over a limit, or its write failed) is
+  pages a pass. A batch that cannot flush (its project or job is over a limit, or its write failed) is
   put off until the next pass, so it never takes another batch's place in a page. The batches of a
-  disabled job are not listed; they wait for the job or the 24 hour sweep.
+  disabled or paused job are not listed; they wait for the job or the 24 hour sweep.
+- A debounced or batched trigger is admitted when it fires, in `fire_limits.go`: one transaction takes
+  the project's admission lock, reads the job, and counts the queued, executing and daily cost quotas
+  and the job's rate limit before it writes the run ([specs/batch-flush](../../specs/batch-flush/README.md)).
 - A stale run is retried by the job's `RetryPolicy`, as an executor would. A policy with a window or a time limit is judged
   on the database clock, and its runs wait for the next pass when that cannot be read.
 - A job that cannot be read leaves its stale runs for the next pass: ending them could end a run
