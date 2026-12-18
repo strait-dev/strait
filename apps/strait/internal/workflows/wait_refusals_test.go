@@ -29,9 +29,10 @@ func TestWaitRefusesServerEventKeys(t *testing.T) {
 
 	t.Run("EVT-355 a select branch waiting on a key of the server is refused", func(t *testing.T) {
 		t.Parallel()
-		_, err := ParseSelectBranches(json.RawMessage(`{"a":{"event":"`+key+`"},"b":{"ms":5}}`), 0)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), domain.SpawnAwaitEventKeyPrefix)
+		err := checkWaitSave(selectSave(`{"a":{"event":"` + key + `"},"b":{"ms":5}}`))
+		require.NotNil(t, err)
+		assert.Equal(t, "steps[0].branches.a.event", err.Field)
+		assert.Contains(t, err.Message, domain.SpawnAwaitEventKeyPrefix)
 	})
 
 	t.Run("EVT-355 a key that only holds the prefix later is the customer's", func(t *testing.T) {
@@ -97,9 +98,11 @@ func TestWaitRefusesValuesJSONBCannotHold(t *testing.T) {
 
 	t.Run("PROTO-035 a select branch with a filter or an input jsonb refuses is refused", func(t *testing.T) {
 		t.Parallel()
-		_, err := ParseSelectBranches(json.RawMessage(`{"a":{"event":"e","filter":{"x":"\u0000"}}}`), 0)
-		require.Error(t, err)
-		_, err = ParseSelectBranches(json.RawMessage(`{"a":{"invoke":{"kind":"job","slug":"s"},"input":"\udc00"}}`), 0)
-		require.Error(t, err)
+		err := checkWaitSave(selectSave(`{"a":{"event":"e","filter":{"x":"\u0000"}}}`))
+		require.NotNil(t, err)
+		assert.Equal(t, "steps[0].branches.a.filter", err.Field)
+		err = checkWaitSave(selectSave(`{"a":{"invoke":{"kind":"job","slug":"s"},"input":"\udc00"}}`))
+		require.NotNil(t, err)
+		assert.Equal(t, "steps[0].branches.a.input", err.Field)
 	})
 }

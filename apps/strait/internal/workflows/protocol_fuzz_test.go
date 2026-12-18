@@ -475,8 +475,8 @@ func FuzzCheckProtocolHeader(f *testing.F) {
 	})
 }
 
-// FuzzParseSelectBranches reads any branches of a select step.
-func FuzzParseSelectBranches(f *testing.F) {
+// FuzzSelectBranches checks any branches of a select step, and reads those it accepts as the opening of it does.
+func FuzzSelectBranches(f *testing.F) {
 	const row = "PROTO-035"
 	for _, seed := range []string{
 		`{"a":{"ms":1},"b":{"event":"e","timeout_ms":5}}`,
@@ -487,18 +487,25 @@ func FuzzParseSelectBranches(f *testing.F) {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		branches, err := ParseSelectBranches(raw, 0)
-		if err != nil {
+		if checkWaitSave(selectSave(string(raw))) != nil {
 			return
+		}
+		branches, err := selectBranches(raw, "branches")
+		if err != nil {
+			t.Fatalf("%s: accepted branches cannot be read: %v", row, err)
 		}
 		labels := map[string]bool{}
 		for _, b := range branches {
-			if labels[b.Label] {
-				t.Fatalf("%s: two branches labelled %q are accepted", row, b.Label)
+			if labels[b.label] {
+				t.Fatalf("%s: two branches labelled %q are accepted", row, b.label)
 			}
-			labels[b.Label] = true
-			if !textStorable(b.Label) || (b.Wait.Event != nil && !textStorable(*b.Wait.Event)) {
-				t.Fatalf("%s: a branch label %q or its event cannot be stored", row, b.Label)
+			labels[b.label] = true
+			spec, err := parseWait("", b.raw, "wait")
+			if err != nil {
+				t.Fatalf("%s: the accepted wait of %q cannot be read: %v", row, b.label, err)
+			}
+			if !textStorable(b.label) || !textStorable(spec.EventKey) {
+				t.Fatalf("%s: a branch label %q or its event cannot be stored", row, b.label)
 			}
 		}
 	})
