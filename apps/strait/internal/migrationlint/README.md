@@ -27,7 +27,7 @@ None.
 
 ## Edges
 
-Imports the standard library. Imported by `cmd/migrationlint`.
+Imports the standard library and `samber/lo`. Imported by `cmd/migrationlint`.
 
 ## Data
 
@@ -38,7 +38,9 @@ Reads `apps/strait/migrations/*.sql`. No tables.
 1. `Run` lists the `.up.sql` files above the cutoff and splits each into statements.
 2. Each rule matches a statement pattern. Migrations written on the v2 baseline also follow the extra
    rules in `rules_v2.go`: hot tables (updated on every run) keep their storage settings, and big tables
-   carry no foreign keys because retention deletes children first.
+   carry no foreign keys because retention deletes children first. A rule reads the tables and the
+   constraints of the whole file: a table the file creates is empty, and a constraint the file adds
+   cannot be validated in it. Comments are removed and `public.` and quotes are dropped first.
 3. A migration may opt out of the safety rules with a comment `-- safety-ok: <reason>`. The reason is
    required: an empty `-- safety-ok:` does not bypass.
 
@@ -50,6 +52,8 @@ Reads `apps/strait/migrations/*.sql`. No tables.
 - A finding means the statement is dangerous on a live database, not that it is wrong. Fix it with the
   safe form (`CREATE INDEX CONCURRENTLY`, add the column nullable and backfill, `NOT VALID` then
   `VALIDATE`), or opt out with a `safety-ok` reason a reviewer accepts.
+- `shippedFindings` in `rules_v2.go` names the applied migrations that broke a rule before the rule
+  existed, with the reason each may stay. A new migration never joins it: it uses `safety-ok`.
 - `CREATE INDEX CONCURRENTLY` cannot run inside a transaction, so it goes alone in its own file
   ([migrations](../../docs/contributing/migrations.md)).
 
