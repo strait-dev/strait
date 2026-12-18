@@ -321,16 +321,18 @@ func TestJobGracefulDrain(t *testing.T) {
 	accepted := make(map[string]string)
 
 	t.Run("DUR-022 in-flight jobs finish inside the drain grace and nothing is lost", func(t *testing.T) {
-		jobID, err := s.CreateJob(ctx, JobSpec{Name: "drain-short"})
+		// The gate holds no call: it counts them.
+		gate := s.NewGate()
+		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "drain-short"}, JobOptions{EndpointURL: gate.URL()})
 		require.NoError(t, err)
 		load := s.StartLoad(ctx, LoadConfig{JobID: jobID, Rate: 20, KeyPrefix: "drain"})
 		time.Sleep(3 * time.Second)
 		runs, err := s.Runs(ctx)
 		require.NoError(t, err)
-		inFlight := 0
+		inFlight := make(map[string]int)
 		for _, r := range runs {
 			if r.Status == domain.RunStateRunning {
-				inFlight++
+				inFlight[r.ID] = 1
 			}
 		}
 		start := time.Now()
@@ -344,10 +346,17 @@ func TestJobGracefulDrain(t *testing.T) {
 		maps.Copy(accepted, got)
 		rep, err := s.WaitFinished(ctx, accepted, recoveryBound)
 		require.NoError(t, err)
-		t.Logf("%d runs executing at SIGTERM; worker exited %s after SIGTERM; runs: %s", inFlight, drained.Round(time.Millisecond), rep)
+		t.Logf("%d runs executing at SIGTERM; worker exited %s after SIGTERM; runs: %s", len(inFlight), drained.Round(time.Millisecond), rep)
 
-		require.Positive(t, inFlight, "no run was in flight at SIGTERM")
+		require.NotEmpty(t, inFlight, "no run was in flight at SIGTERM")
 		require.NoError(t, termErr, "the worker did not exit inside the drain grace")
+		called := make(map[string]int)
+		for _, runID := range keysOf(gate.Calls()) {
+			if inFlight[runID] > 0 {
+				called[runID]++
+			}
+		}
+		assert.Equal(t, inFlight, called, "a call in flight at SIGTERM was not made exactly once")
 		assert.Empty(t, failed)
 		assert.Empty(t, rep.Problems(), rep.String())
 	})

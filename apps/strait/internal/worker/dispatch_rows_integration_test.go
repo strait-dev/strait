@@ -384,3 +384,42 @@ func TestRUNS211_QueuedRunOverQuotaStillDispatches(t *testing.T) {
 	}, 30*time.Second, 50*time.Millisecond, "every queued run is dispatched and completes")
 	assert.EqualValues(t, len(ids), calls.Load())
 }
+
+// A cancel takes effect at once and does not interrupt an HTTP call: its answer is kept beside the attempt and
+// changes nothing.
+func TestDISP088_TheAnswerOfACanceledRunIsALateResult(t *testing.T) {
+	ctx := context.Background()
+	env := mustEnv(t)
+	mustCleanEnv(t, ctx)
+	st := store.New(env.DB.Pool)
+	var runID string
+	interrupted := make(chan bool, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err := st.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateCanceled,
+			map[string]any{"finished_at": time.Now()})
+		assert.NoError(t, err)
+		interrupted <- r.Context().Err() != nil
+		_, _ = w.Write([]byte(`{"charged":true}`))
+	}))
+	t.Cleanup(server.Close)
+	job := mustCreateJob(t, ctx, st, testutil.ID("project-late"), server.URL)
+	run, err := st.GetRun(ctx, dequeuedRun(t, env, job).ID)
+	require.NoError(t, err)
+	runID, run.ClaimGeneration = run.ID, 1
+
+	newDispatchNode(t, env, loopbackHTTPClient()).ExecuteForTest(ctx, run)
+
+	require.Len(t, interrupted, 1, "the call went out once")
+	assert.False(t, <-interrupted)
+	got, err := st.GetRun(ctx, runID)
+	require.NoError(t, err)
+	assert.Equal(t, domain.RunStateCanceled, got.Status)
+	assert.Empty(t, got.Result)
+	var late string
+	var notes int
+	require.NoError(t, env.DB.Pool.QueryRow(ctx, `
+		SELECT (SELECT late_result::text FROM run_attempts WHERE run_id = $1 AND attempt_number = 1),
+			(SELECT count(*) FROM run_events WHERE run_id = $1 AND type = 'late_result')`, runID).Scan(&late, &notes))
+	assert.JSONEq(t, `{"status":"completed","result":{"charged":true}}`, late)
+	assert.Equal(t, 1, notes)
+}
