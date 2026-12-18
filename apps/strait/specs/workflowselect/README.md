@@ -1,7 +1,7 @@
 # The winner of a select or race
 
 `step.select` and `step.race`: branches end in any order while calls crash and replay. Each branch holds one step with the
-same name. The model came before the code (P5-18). Ticket P5-23 fills in the Go names.
+same name.
 
 ## Promises
 
@@ -14,17 +14,17 @@ same name. The model came before the code (P5-18). Ticket P5-23 fills in the Go 
 1. **The winner is a step of its own**, saved before the select returns. The client goes on with the winner the server
    answers, also when it sent another one.
 2. **A step's key holds its branch path**, and the counter counts inside one branch. The unique key of the journal is
-   `(run_id, branch path, name, counter)`. The table in `schema.md` has no branch path yet.
+   `(run_id, step_key)`, and the step key is the hash of branch path, name and counter.
 3. **Saving the winner closes the waits of the losers** in the same transaction, or a loser can take an event that a later
    wait needs. [workflowwait](../workflowwait/README.md) proves this one.
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
 | `Call`, `Crash` | a call starts, or dies at any point |
-| `Branch` | a branch reaches its step: the saved row answers, or the step runs and is saved |
-| `Choose` | the select returns: the save of the winner, or the read of the saved one |
+| `Branch` | a branch reaches its step: the saved row answers, or the step runs and is saved: `workflowclient.groupRun.runBranch` |
+| `Choose` | a race saves its winner before it returns, or reads the saved one (`workflowclient.Context.Race`, `groupRun.saveDecision`). A select is one row that the server decides when its first wait resolves (`store.Queries.ResolveWorkflowWaits`), so the client only reads the winner (`Context.Select`) |
 
 ## Configurations
 

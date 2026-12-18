@@ -14,7 +14,7 @@ return step.invoke("i", child)                     // a child run, after the rac
 ```
 
 Around it: pause and resume, cancel, the deadline, a deploy that changes the code, the cleanup run and the
-sweep of old events. Every action follows the code of `v2-p5-part3` (checked again by agent I2 on the join):
+sweep of old events. Every action follows the code:
 the waits, the race, the invoke and the cleanup run are the joined code of agents E, F, G and H.
 
 ## Promises

@@ -9,8 +9,9 @@ When instructions conflict, this order wins: (1) the direct user request, (2) th
 ## 1. What Strait is
 
 Strait is a job orchestration and workflow platform shipped as one Go binary (`apps/strait`,
-module `strait`, Go version in `go.mod`) in a Bun and Turbo monorepo. PostgreSQL is the source
-of truth for run state, ownership, retries, pipelines and workers; a vendored and modified PgQue
+module `strait`, Go version in `go.mod`) in a Bun and Turbo monorepo. It runs three kinds of work: jobs,
+pipelines (a fixed graph of steps), and workflows (durable functions in the customer's own code). PostgreSQL is
+the source of truth for run state, ownership, retries, saved steps and workers; a vendored and modified PgQue
 snapshot is the ready-event log, claimed without row locks; Redis carries pub/sub, SSE and
 caches. Strait never runs customer code: it POSTs to a customer HTTP endpoint or streams runs to
 a customer worker over gRPC. The binary runs in `api`, `engine`, `gateway`, or `all` mode. The dashboard is
@@ -42,6 +43,8 @@ they start with `apps/` or `docs/`.
 - Moving a run between states, or touching retries, timeouts, or dead letters:
   `docs/architecture/run-lifecycle.md`. The move table lives in `internal/domain` and the
   models in `specs/` are checked against it.
+- Changing a code-first workflow: its calls, step saves, waits, versions, cleanups, or the messages between Strait
+  and a customer's code: `docs/architecture/workflows.md`, then `protocol/workflow/v1/README.md` for the messages.
 - Reading or writing a tenant table, adding a table, or building a scope (`ProjectScope`,
   `SystemScope`, row level security, pools, the outbox, the Record):
   `docs/architecture/data-and-tenancy.md`.
@@ -92,7 +95,7 @@ go test -race ./...
 golangci-lint run --timeout=10m ./...
 ```
 
-- Touching the database, queue, pipeline, scheduler, or pub/sub: also `go test -tags integration ./...`.
+- Touching the database, queue, pipeline, workflow, scheduler, or pub/sub: also `go test -tags integration ./...`.
 - Touching the run path, a kill point, or process lifecycle: also `go test -tags crash ./internal/crash/...`.
 - Touching code a `specs/` model describes: also `make specs`.
 - Touching `apps/docs`, `apps/strait/docs`, a `README.md`, `ARCHITECTURE.md`, `GLOSSARY.md`, or
@@ -158,7 +161,7 @@ OpenAPI, and `.env.example` change in the same phase as the behavior they cover.
     tradeoffs. No plan or phase history, no AI or tool attribution, no restating the next line.
     Test comments name the regression contract.
 13. **Monitoring is load-bearing.** Keep traces, metrics, and logs in critical paths (worker,
-    queue, pipeline, scheduler), and never put a tenant or run id on a metric label.
+    queue, pipeline, workflow, scheduler), and never put a tenant or run id on a metric label.
 14. **Auth boundaries.** Never weaken auth, RBAC, SSRF guards (`internal/httputil`), the
     internal management secret flow, or the SDK JWT run-token flow.
 15. **Graceful shutdown.** Don't change shutdown in ways that risk losing in-flight runs.

@@ -3,8 +3,7 @@
 `step.defer` registers cleanups while the run works. When the run ends, a cleanup run of its own carries them out, after the
 last call of the run is over.
 
-The model came before the code (P5-18). Checked against the code of P5-25 (branch `v2-p5-wf-lifecycle`, 4cc4c4f37) on
-2026-12-15: the trigger `workflow_run_cleanup` of migration `000109_workflow_lifecycle` creates the cleanup run in the move
+The trigger `workflow_run_cleanup` of migration `000109_workflow_lifecycle` creates the cleanup run in the move
 that ends the parent, due when the lease of its closed attempt ends, and `workflows.cleanupFailed` ends a cleanup run
 `failed` when one of its cleanups used up its tries (WFL-Q21).
 
@@ -56,12 +55,12 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 | Action | Code |
 |---|---|
 | `Register`, `Beat` | the save of `step.defer`; a save or a heartbeat that renews the lease |
-| `Complete`, `Cancel`, `CodeChanged` | the moves that end the run, each firing the trigger workflow_run_cleanup: store.Queries.EndWorkflowCall, store.Queries.CancelWorkflowRun, the deadline (branches of P5-20 and P5-25) |
+| `Complete`, `Cancel`, `CodeChanged` | the moves that end the run, each firing the trigger `workflow_run_cleanup`: `store.Queries.EndWorkflowCall`, `store.Queries.CancelWorkflowRun`, the deadline |
 | `Suspend`, `Wake` | the call ends `waiting`; a wait resolves and a new call claims the run |
 | `CreateLater`, `CreateLost` | a cleanup run created after the commit; only in a Broken configuration |
 | `Report`, `Dies`, `LeaseOut` | the last call reports its end, dies, or loses its lease |
-| `Release`, `Claim`, `Finish`, `CrashClean` | the cleanup run becomes due, is claimed, ends (workflows.cleanupFailed when one failed), or loses its call |
-| `Begin`, `EndOne`, `NewStep` | one cleanup starts and is saved; a replay that runs on past the journal, which workflows.Saver.Save refuses for a call with the cleanup flag: the flag of the call token, or of the run for a save on a worker stream (workflows.Saver.saveStream) |
+| `Release`, `Claim`, `Finish`, `CrashClean` | the cleanup run becomes due, is claimed, ends (`workflows.cleanupFailed` when one failed), or loses its call |
+| `Begin`, `EndOne`, `NewStep` | one cleanup starts and is saved; a replay that runs on past the journal, which `workflows.Saver.Save` refuses for a call with the cleanup flag: the flag of the call token, or of the run for a save on a worker stream (`workflows.Saver.saveStream`) |
 
 ## Configurations
 

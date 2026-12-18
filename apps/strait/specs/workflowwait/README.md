@@ -3,11 +3,9 @@
 `step.sleep`, `step.waitForEvent`, `step.invoke`, several of them at once, and a `step.select` over them, in one run.
 Events arrive, timers fire and child runs end in other processes, while calls open waits, end and die.
 
-The model came before the code (P5-18). Agent I2 checked it again against the joined code of `v2-p5-part3` (waits of E,
-branches of F) and changed it where the code takes another way that keeps the promises: the insert of an event takes no
-lock (the match waits for openings instead), the child of an invoke starts in a later transaction, and the sweep of
-events and the branches of a race are in the model. The order of the locks has a
-model of its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
+The insert of an event takes no lock (the match waits for openings instead), the child of an invoke starts in a later
+transaction, and the sweep of events and the branches of a race are in the model. The order of the locks has a model of
+its own, [workflowwaitlocks](../workflowwaitlocks/README.md).
 
 ## Promises
 
@@ -92,7 +90,7 @@ running. The save that decides a race closes the waits of the lost branches and 
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
 | `Create` | the insert of the run, which sets `created_at` |
 | `Claim`, `Hear`, `Suspend`, `Complete`, `Crash` | the call of a run, see [workflowcall](../workflowcall/README.md); a crash also rolls back an open transaction |

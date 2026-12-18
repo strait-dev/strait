@@ -3,8 +3,6 @@
 `step.all` runs a function over items, each in a branch of its own, with a limit on the branches under way and with or
 without `failFast`. Calls die and replay at any point.
 
-The model came before the code (P5-18). Ticket P5-23 fills in the Go names.
-
 ## Promises
 
 1. The result of a branch is saved once (`SavedOnce`).
@@ -33,13 +31,13 @@ Rule 6 of design.md saves the winner of a select or race only. `failFast` has th
 
 ## What each action stands for
 
-| Action | Code to write |
+| Action | Code |
 |---|---|
 | `Call`, `Suspend`, `Crash`, `Finish` | the call of the run |
-| `Reach`, `Hear` | the client comes to the next item; a live call hears that a wait is over |
-| `Save`, `ReplyLost` | the save of a branch's step, and one whose reply is lost |
-| `Wake` | the wait of a branch is over |
-| `Return` | `step.all` returns or throws, with its outcome saved |
+| `Reach`, `Hear` | the client comes to the next item (`workflowclient.Context.runGroup`, `Context.takeSlots`); a live call hears that a wait is over (`callState.applyReply`) |
+| `Save`, `ReplyLost` | the save of a branch's step (`workflows.Saver.Save`), and one whose reply is lost |
+| `Wake` | the wait of a branch is over: `store.Queries.ResolveWorkflowWaits` |
+| `Return` | `step.all` returns or throws, with its outcome saved: `workflowclient.Context.All`, `groupRun.saveDecision` |
 
 ## Configurations
 
