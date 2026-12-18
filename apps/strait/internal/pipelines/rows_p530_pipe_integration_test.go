@@ -49,6 +49,33 @@ func TestConform_FailWorkflowEndsTheRun_PIPE083(t *testing.T) {
 		assert.Equal(t, domain.RunStateCanceled, s.runState(t, busy))
 	})
 
+	t.Run("PIPE-083 a queued job run is canceled and never claimed, and one that ended does not change", func(t *testing.T) {
+		s := newTimerStack(t)
+		run := s.run(t, jobStep("first"), jobStep("done"), jobStep("waiting"))
+		waiting := s.step(t, run.ID, "waiting").JobRunID
+		done := s.step(t, run.ID, "done").JobRunID
+		s.finish(t, run.ID, "done", domain.RunStateCompleted, `{"ok":true}`)
+		before, err := s.queries.GetRun(context.Background(), done)
+		require.NoError(t, err)
+		require.Equal(t, domain.RunStateQueued, s.runState(t, waiting))
+
+		s.finish(t, run.ID, "first", domain.RunStateFailed, "")
+
+		assert.Equal(t, domain.RunStateCanceled, s.runState(t, waiting))
+		err = s.queries.UpdateRunStatus(context.Background(), waiting, domain.RunStateQueued, domain.RunStateRunning,
+			map[string]any{"started_at": time.Now()})
+		require.Error(t, err, "a canceled job run is not claimed")
+		assert.Equal(t, domain.RunStateCanceled, s.runState(t, waiting))
+
+		after, err := s.queries.GetRun(context.Background(), done)
+		require.NoError(t, err)
+		assert.Equal(t, domain.RunStateCompleted, after.Status)
+		assert.Equal(t, before.FinishedAt, after.FinishedAt)
+		assert.JSONEq(t, string(before.Result), string(after.Result))
+		assert.Equal(t, domain.StepCompleted, s.stepStatuses(t, run.ID)["done"])
+		assert.Equal(t, domain.StepCanceled, s.stepStatuses(t, run.ID)["waiting"])
+	})
+
 	t.Run("PIPE-083 the run above is told: its step fails and its own policy applies", func(t *testing.T) {
 		s := newTimerStack(t)
 		inner := s.run(t, jobStep("work"), jobStep("busy"))
