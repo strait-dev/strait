@@ -361,8 +361,9 @@ func budgetWindow(period domain.CostBudgetPeriod, timezone string, now time.Time
 // startOfDay returns the first instant of a calendar day. Where the clocks skip midnight, time.Date may
 // answer with an instant of the day before; the day then starts when the clocks change.
 func startOfDay(year int, month time.Month, day int, location *time.Location) time.Time {
+	const noon = 12
 	start := time.Date(year, month, day, 0, 0, 0, 0, location)
-	if start.Hour() > 12 {
+	if start.Hour() > noon {
 		_, start = start.ZoneBounds()
 	}
 	return start

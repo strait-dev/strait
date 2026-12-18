@@ -161,7 +161,7 @@ func (r *meterRig) create(t *testing.T, path string) string {
 // spawn starts a child run of the running run parent, as the customer's code does with its run token.
 func (r *meterRig) spawn(t *testing.T, parent string) string {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/sdk/v1/runs/"+parent+"/spawn",
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/"+parent+"/spawn",
 		strings.NewReader(fmt.Sprintf(`{"job_slug":%q,"project_id":%q,"payload":{}}`, r.jobSlug, r.project)))
 	req.Header.Set("Authorization", "Bearer "+makeE2ERunToken(t, parent))
 	req.Header.Set("Content-Type", "application/json")

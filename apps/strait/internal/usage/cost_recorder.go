@@ -148,15 +148,10 @@ func (r *RunCostRecorder) SweepOwed(ctx context.Context) (int, error) {
 			errs = append(errs, err)
 			break
 		}
-		for _, debt := range debts {
-			if err := once.recordRunCost(ctx, debt.ProjectID, debt.RunID, debt.WorkerMode, false); err != nil {
-				if failed++; failed <= owedCostErrors {
-					errs = append(errs, err)
-				}
-				continue
-			}
-			swept++
-		}
+		failures := once.recordDebts(ctx, debts)
+		swept += len(debts) - len(failures)
+		errs = append(errs, failures[:min(len(failures), max(owedCostErrors-failed, 0))]...)
+		failed += len(failures)
 		if len(debts) < owedCostBatch {
 			break
 		}
@@ -168,6 +163,17 @@ func (r *RunCostRecorder) SweepOwed(ctx context.Context) (int, error) {
 		return swept, fmt.Errorf("sweeping owed run costs, %d not recorded: %w", failed, err)
 	}
 	return swept, nil
+}
+
+// recordDebts records each debt and returns the errors of those it could not write.
+func (r *RunCostRecorder) recordDebts(ctx context.Context, debts []store.OwedRunCost) []error {
+	var failures []error
+	for _, debt := range debts {
+		if err := r.recordRunCost(ctx, debt.ProjectID, debt.RunID, debt.WorkerMode, false); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return failures
 }
 
 // owedCostStore lists the finished runs whose cost no process has recorded.
