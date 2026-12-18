@@ -519,7 +519,7 @@ func (q *Queries) signingKeyForHead(ctx context.Context, projectID string, head 
 		return nil, nil
 	}
 	if q.secretEncryptionKey != "" && head.keyMaterial != nil {
-		return q.openCachedSigningKey(head.keyMaterial, projectID, head.keyEpoch)
+		return q.openAuditSigningKeyCached(head.keyMaterial, projectID, head.keyEpoch)
 	}
 	return q.resolveSigningKeyForEpoch(ctx, projectID, head.keyEpoch)
 }

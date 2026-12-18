@@ -101,12 +101,12 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 	if q.secretEncryptionKey == "" {
 		return q.auditSigningKey, nil
 	}
-	stored, err := q.signingKeyMaterial(ctx, projectID, epoch)
+	stored, err := q.getSigningKeyMaterial(ctx, projectID, epoch)
 	if err != nil {
 		return nil, fmt.Errorf("resolve signing key: %w", err)
 	}
 	if stored != nil {
-		return q.openCachedSigningKey(stored, projectID, epoch)
+		return q.openAuditSigningKeyCached(stored, projectID, epoch)
 	}
 	if epoch != 0 {
 		return nil, fmt.Errorf("resolve signing key: no stored key for project %s epoch %d", projectID, epoch)
@@ -140,7 +140,7 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 	}
 	// Re-read: on conflict, the winning row's ciphertext is what both future
 	// signers and verifiers must use.
-	stored, err = q.signingKeyMaterial(ctx, projectID, epoch)
+	stored, err = q.getSigningKeyMaterial(ctx, projectID, epoch)
 	if err != nil {
 		return nil, fmt.Errorf("resolve signing key: re-read: %w", err)
 	}
@@ -155,7 +155,7 @@ func (q *Queries) resolveSigningKeyForEpoch(ctx context.Context, projectID strin
 		// every row we sign here. Refuse instead.
 		return nil, fmt.Errorf("resolve signing key: bootstrap inserted for project %s epoch %d but subsequent read returned nothing; refusing to sign under global key to avoid signer/verifier key divergence", projectID, epoch)
 	}
-	return q.openCachedSigningKey(stored, projectID, epoch)
+	return q.openAuditSigningKeyCached(stored, projectID, epoch)
 }
 
 // ListAuditEventsScoped returns the entries of the project that match the filters, newest first
