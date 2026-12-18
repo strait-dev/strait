@@ -326,9 +326,8 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `WEBHOOK_REQUIRE_TLS` | `false` | Require HTTPS for webhook destinations: webhook test and subscription URLs, notification webhook channels, workflow step `event_notify_url`, and SDK wait `notify_url`. API key rotation webhooks always require HTTPS. |
 | `ENDPOINT_REQUIRE_TLS` | `false` | Require HTTPS for job endpoint and fallback endpoint URLs, and for the URL of a workflow registration. Job dispatch injects decrypted secrets and the run-token JWT, and a workflow call carries its call token, so enable this to reject plaintext HTTP endpoints. A run whose stored endpoint is HTTP fails without a call. |
 | `ALLOW_PRIVATE_ENDPOINTS` | `false` | Allow private endpoint URLs. Not recommended unless the network is trusted. Cloud metadata and link-local addresses (`169.254.0.0/16`, `fe80::/10`) are never reachable, with this on or off; see [Cloud metadata and link-local addresses](/guides/security#cloud-metadata-and-link-local-addresses). With it on, a host name that does not resolve yet is accepted when a URL is saved, and checked on every connection. IPv4 addresses written in any form other than four decimal numbers (for example `2130706433` or `127.1`) are refused either way. |
-| `WEBHOOK_TIMEOUT` | `10s` | HTTP client timeout for webhook setup checks. `0` sets no client timeout. |
+| `WEBHOOK_TIMEOUT` | `10s` | Max time for one webhook request, with the answer. Whatever the value, a first attempt stops after 5 seconds and a later one after 15. `0` leaves only those two limits. |
 | `WEBHOOK_IDLE_CONN_TIMEOUT` | `1m` | Idle connection timeout for webhook transports. |
-| `WEBHOOK_DISPATCH_TIMEOUT` | `15s` | Max time for one webhook delivery attempt. |
 | `WEBHOOK_MAX_PAYLOAD_BYTES` | `1048576` | Max webhook payload size. |
 | `WEBHOOK_MAX_ATTEMPTS` | `3` | Max attempts for webhook delivery. |
 | `WEBHOOK_CONCURRENCY` | `50` | Max concurrent webhook deliveries per process. A fifth of these slots, and at least one, are kept for endpoint hosts with no delivery in progress, so a few slow hosts cannot take them all. |
