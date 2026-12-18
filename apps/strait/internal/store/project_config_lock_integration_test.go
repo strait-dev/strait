@@ -60,10 +60,20 @@ func TestProjectConfigLockHoldsEveryWriter_BUN053(t *testing.T) {
 	secret := &domain.JobSecret{ProjectID: projectID, Environment: changedEnvironment.Slug, SecretKey: "KEPT", Value: domain.NewSecretValue([]byte("value"))}
 	require.NoError(t, q.CreateJobSecret(ctx, scope, secret))
 
+	lockForEdit := func(row store.EditedRow, id string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			return q.RunInTx(ctx, func(ctx context.Context, tx *store.Queries) error { return tx.LockForEdit(ctx, scope, row, id) })
+		}
+	}
+
 	writers := []struct {
 		name  string
 		write func(ctx context.Context) error
 	}{
+		{"try an edit of a job again", lockForEdit(store.EditedJob, newID())},
+		{"try an edit of a pipeline again", lockForEdit(store.EditedPipeline, newID())},
+		{"try an edit of an environment again", lockForEdit(store.EditedEnvironment, newID())},
+		{"try an edit of a job group again", lockForEdit(store.EditedJobGroup, newID())},
 		{"create a job", func(ctx context.Context) error { return q.CreateJob(ctx, newJob()) }},
 		{"create a job within the limit", func(ctx context.Context) error { return q.CreateJobWithinLimit(ctx, newJob()) }},
 		{"update a job", func(ctx context.Context) error { return q.UpdateJob(ctx, scope, updated) }},

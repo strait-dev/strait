@@ -34,8 +34,9 @@ The apply is `applyBundle` in `internal/api/bundle_apply.go` (BUN-049 to 061). *
 5. **Everything in one transaction**: the resources, the deployment rows, the event and the audit entries. Cache and worker
    updates run after the commit.
 6. **A single update checks that the row is still the one it read**, or reads it again after it has the lock. A lock alone is not
-   enough, because the handlers read the row before any transaction. The job update has this check, by its version. The updates of
-   an environment and of a pipeline write every column from the old copy and do not.
+   enough, because the handlers read the row before any transaction. Each update compares `updated_at`, or the version, and
+   answers `store.ErrRowChanged`; `api.editRow` then runs the edit again under `store.LockForEdit`, which takes the shared lock
+   of the project before the row ([row-edit](../row-edit/README.md)).
 7. **Every writer of a field that a bundle holds takes the lock**, not only the three single routes: the batch create, the clone,
    the batch enable, the endpoint update, the publish of a pipeline draft, and the jobs that lower a project to its limits.
 
@@ -48,7 +49,7 @@ The apply is `applyBundle` in `internal/api/bundle_apply.go` (BUN-049 to 061). *
 | `Write`, `Commit`, `Fails` | `writeAll` in the order of `DependencyOrder`, `finish` with the event and the audit entries, the commit, and a check, a limit, an outage or a kill that ends it. The promote part of `Commit` is `promoteDeploymentVersion`, `internal/store/deployment_versions.go`, for `PromoteDeploymentVersionScoped` and `RollbackDeploymentVersionScoped` |
 | `SayLater` | the event after the commit; only in a Broken configuration |
 | `Ask` | `handleCreateJob`, `handleUpdateJob`, `handleDeleteJob`, `handleCreatePipeline`, `handleUpdatePipeline`, `handleDeletePipeline` and the routes of environments and webhook subscriptions: they read the row and change a copy before any transaction |
-| `LockSingle` | `shareProjectConfig` in `internal/store/project_config_lock.go`, which every write of the configuration calls first, and `shareProjectConfig` in `internal/api/project_config.go` for a route that takes the lock of a limit before it writes and for webhook subscriptions |
+| `LockSingle` | `shareProjectConfig` in `internal/store/project_config_lock.go`, which every write of the configuration calls first, `LockForEdit` for the second try of an edit, and `shareProjectConfig` in `internal/api/project_config.go` for a route that takes the lock of a limit before it writes and for webhook subscriptions |
 | `WriteSingle`, `CommitSingle` | `CreateJob`, `UpdateJob`, `DeleteJob`, `CreatePipeline`, `PublishPipeline`, `DeletePipeline`. The locks of the rows are `pipelineStepJobs` for the jobs of a pipeline, and `FOR UPDATE` on the row. The checks are the unique slug, the version of a job, and `checkJobUnused` |
 | `RowsEarly` | a route that locks its row first; only in a Broken configuration |
 
