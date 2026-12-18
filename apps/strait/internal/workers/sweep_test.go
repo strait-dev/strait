@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/dispatch/workertask"
@@ -60,6 +61,46 @@ func TestConnectedWorkerRefs_IncludesAllConnectedWorkers_WRK073(t *testing.T) {
 			ProjectID: "project-1",
 		}] ||
 			!got[store.ActiveWorkerRef{WorkerID: "worker-draining", ProjectID: "project-1"}])
+}
+
+// connectedOnlyQueries answers as the store does: it leaves the workers it is told are connected alone.
+type connectedOnlyQueries struct {
+	*fakeSweepQueries
+
+	stale     []store.ActiveWorkerRef
+	recovered []store.ActiveWorkerRef
+	evicted   []store.ActiveWorkerRef
+}
+
+func (q *connectedOnlyQueries) RecoverStaleWorkerTasksExceptRefs(_ context.Context, _ time.Duration, _ string, connected []store.ActiveWorkerRef) (store.LostWorkerTasks, error) {
+	q.recovered = q.lost(connected)
+	return store.LostWorkerTasks{}, nil
+}
+
+func (q *connectedOnlyQueries) EvictStaleWorkersExceptRefs(_ context.Context, _ time.Duration, connected []store.ActiveWorkerRef) (int64, error) {
+	q.evicted = q.lost(connected)
+	return int64(len(q.evicted)), nil
+}
+
+func (q *connectedOnlyQueries) lost(connected []store.ActiveWorkerRef) []store.ActiveWorkerRef {
+	return lo.Without(q.stale, connected...)
+}
+
+func TestSweepOnce_WRK073_LeavesTheWorkersOfItsOwnStreamsAlone(t *testing.T) {
+	t.Parallel()
+
+	registry := NewConnectionRegistry()
+	require.NoError(t, registry.Register(makeWorker("connected", "project-1", "key-1", []string{"q"}, 1)))
+	connected := store.ActiveWorkerRef{WorkerID: "connected", ProjectID: "project-1"}
+	// The same id in another project is another worker.
+	lost := []store.ActiveWorkerRef{{WorkerID: "lost", ProjectID: "project-1"}, {WorkerID: "connected", ProjectID: "project-2"}}
+	queries := &connectedOnlyQueries{fakeSweepQueries: &fakeSweepQueries{}, stale: append(lost[:2:2], connected)}
+
+	sweepOnce(t.Context(), registry, queries, 5*time.Minute, &fakeReadyRunQueue{})
+
+	require.Equal(t, lost, queries.recovered)
+	require.Equal(t, lost, queries.evicted)
+	require.Len(t, registry.Snapshot(), 1)
 }
 
 func TestSweepOnce_RecoversRequeuesEvictsAndDeletes_WRK072(t *testing.T) {
