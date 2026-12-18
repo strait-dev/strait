@@ -43,7 +43,7 @@ and the rules below say what changes in them.
 
 | Action | Code |
 |---|---|
-| `See` | the dry run of a bundle: not built. `ComputeDiffWithSubscriptions` in `internal/bundle/diff.go` compares names only |
+| `See` | the dry run of a bundle: not built. It calls `bundle.Diff` and `bundle.Checksum` in `internal/bundle/diff.go` |
 | `LockWhole`, `Compare`, `CompareEarly` | the lock and the second diff of an apply: not built. `CompareEarly` is only in a Broken configuration |
 | `Write`, `Commit`, `Fails` | the writes of an apply in the order of `DependencyOrder`, its commit, and a check, a limit, an outage or a kill that ends it: not built. The promote part of `Commit` is `promoteDeploymentVersion`, `internal/store/deployment_versions.go`, for `PromoteDeploymentVersionScoped` and `RollbackDeploymentVersionScoped` |
 | `SayLater` | the event after the commit; only in a Broken configuration |
