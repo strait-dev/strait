@@ -7,7 +7,6 @@ strait/internal/clickhouse.NewTestExporter
 strait/internal/clickhouse.NewTestExporterStopping
 strait/internal/crypto/kmsfake.Server.Enable
 strait/internal/crypto/kmsfake.Server.URL
-strait/internal/notification.WithResendHTTPClient
 strait/internal/scheduler.DLQAgeOut.RunOnceForTest
 strait/internal/scheduler.PlanDriftMonitor.RunOnceForTest
 strait/internal/testutil.AssertEventExists

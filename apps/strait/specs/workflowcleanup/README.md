@@ -68,7 +68,7 @@ parent that may wait between calls and end `completed`, `failed`, `canceled`, `t
 | `Report`, `Dies`, `LeaseOut` | the last call reports its end, dies, or loses its lease |
 | `Release`, `Claim`, `Finish`, `CrashClean` | the cleanup run becomes due, is claimed, ends (`workflows.cleanupFailed` when one failed), or loses its call |
 | `TellAtEnd` | not built: the event and the Record entry in `store.Queries.EndWorkflowCall`, whose decision comes from `workflows.cleanupFailed` |
-| `ParentFails` | a run that is no cleanup run ends failed |
+| `Complete("failed")` | a run that is no cleanup run ends failed |
 | `TellLater`, `TellFirst` | the event or the entry in a transaction of its own; only in a Broken configuration |
 | `Begin`, `EndOne`, `NewStep` | one cleanup starts and is saved; a replay that runs on past the journal, which `workflows.Saver.Save` refuses for a call with the cleanup flag: the flag of the call token, or of the run for a save on a worker stream (`workflows.Saver.saveStream`) |
 

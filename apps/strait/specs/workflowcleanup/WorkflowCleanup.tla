@@ -49,21 +49,24 @@ Init ==
 \* step.defer returns after its row is saved, under the claim check of every save.
 Register(k) ==
   /\ live /\ open /\ run = "running" /\ k \notin Listed /\ reg' = Append(reg, k)
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, clean, due, todo, cur, over, done, failedOne, faults, bad, told>>
 
 \* A save or a heartbeat renews the lease.
 Beat ==
   /\ live /\ open /\ leaseEnd < now + Lease
   /\ FencedBeat => run = "running"
   /\ leaseEnd' = now + Lease
-  /\ UNCHANGED <<now, run, live, open, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, run, live, open, reg, clean, due, todo, cur, over, done, failedOne, faults, bad, told>>
 
 Create(at) == IF reg = <<>> THEN UNCHANGED <<clean, due>> ELSE clean' = "scheduled" /\ due' = at
 
-\* The last call ends the run: its function returned, or threw.
+\* The last call ends the run: its function returned, or threw. The function of a customer may throw the error type
+\* strait.cleanup_failed in a run that is no cleanup run.
 Complete(to) ==
   /\ live /\ open /\ run = "running" /\ run' = to /\ live' = FALSE /\ open' = FALSE
   /\ IF OneCommit THEN Create(now) /\ UNCHANGED todo ELSE todo' = TRUE /\ UNCHANGED <<clean, due>>
+  /\ \/ UNCHANGED told
+     \/ to = "failed" /\ ~OnlyCleanupRuns /\ events' = events + 1 /\ records' = records + 1
   /\ UNCHANGED <<now, leaseEnd, reg, cur, over, done, failedOne, faults, bad>>
 
 \* A cancel, the deadline or the sweep ends it from outside, also while it waits between calls. The
@@ -72,47 +75,47 @@ Cancel(to) ==
   /\ run \in {"running", "waiting"} /\ run' = to
   /\ IF OneCommit THEN Create(IF open /\ DueAtLease THEN leaseEnd ELSE now) /\ UNCHANGED todo
                   ELSE todo' = TRUE /\ UNCHANGED <<clean, due>>
-  /\ UNCHANGED <<now, live, open, leaseEnd, reg, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, live, open, leaseEnd, reg, cur, over, done, failedOne, faults, bad, told>>
 
 CreateLater == todo /\ todo' = FALSE /\ Create(IF open THEN leaseEnd ELSE now)
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, cur, over, done, failedOne, faults, bad, told>>
 CreateLost == todo /\ faults < MaxFaults /\ faults' = faults + 1 /\ todo' = FALSE
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, clean, due, cur, over, done, failedOne, bad>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, clean, due, cur, over, done, failedOne, bad, told>>
 
 \* The call ends with every branch blocked: the run waits between calls, with no call and no lease.
 Suspend ==
   /\ live /\ open /\ run = "running" /\ run' = "waiting" /\ live' = FALSE /\ open' = FALSE
-  /\ UNCHANGED <<now, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad, told>>
 \* A wait resolves and a new call claims the run, with a lease of its own.
 Wake ==
   /\ run = "waiting" /\ run' = "running" /\ live' = TRUE /\ open' = TRUE /\ leaseEnd' = now + Lease
-  /\ UNCHANGED <<now, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, reg, clean, due, todo, cur, over, done, failedOne, faults, bad, told>>
 
 \* The code no longer fits the journal: nothing can rebuild the cleanups, so none run.
 CodeChanged ==
   /\ live /\ open /\ run = "running" /\ run' = "dead_letter" /\ live' = FALSE /\ open' = FALSE
-  /\ UNCHANGED <<now, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad, told>>
 
 \* The last call hears of the end and reports that it is over: the cleanup run is due at once.
 Report ==
   /\ live /\ open /\ run \in {"canceled", "timed_out"} /\ live' = FALSE /\ open' = FALSE
   /\ due' = IF clean = "scheduled" THEN now ELSE due
-  /\ UNCHANGED <<now, run, leaseEnd, reg, clean, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, run, leaseEnd, reg, clean, todo, cur, over, done, failedOne, faults, bad, told>>
 
 \* The call dies without a word, or its lease ends. A process that lives on is cut off.
 Dies == live /\ faults < MaxFaults /\ faults' = faults + 1 /\ live' = FALSE
-  /\ UNCHANGED <<now, run, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, bad>>
+  /\ UNCHANGED <<now, run, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, bad, told>>
 LeaseOut == open /\ now >= leaseEnd /\ run # "running" /\ open' = FALSE
-  /\ UNCHANGED <<now, run, live, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, run, live, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad, told>>
 
 Tick == now < MaxTime /\ now' = now + 1 /\ run \in Final /\ clean = "scheduled" /\ now < due
-  /\ UNCHANGED <<run, live, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<run, live, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, bad, told>>
 
 \* ------------------------------------------------------- the cleanup run
 Release == clean = "scheduled" /\ now >= due /\ clean' = "queued"
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, cur, over, done, failedOne, faults, bad, told>>
 Claim == clean = "queued" /\ clean' = "running"
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, cur, over, done, failedOne, faults, bad>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, cur, over, done, failedOne, faults, bad, told>>
 
 Left == {i \in 1..Len(reg) : reg[i] \notin over}
 Last == CHOOSE i \in Left : \A j \in Left : j <= i
@@ -121,7 +124,12 @@ Begin(i) ==
   /\ clean = "running" /\ cur = 0 /\ i \in Left /\ (BySequence => i = Last)
   /\ cur' = reg[i]
   /\ bad' = bad \cup (IF i # Last THEN {"Order"} ELSE {}) \cup (IF reg[i] \in done /\ ~(reg[i] \in over) /\ ~SaveEach THEN {"Repeat"} ELSE {})
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, clean, due, todo, over, done, failedOne, faults>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, clean, due, todo, over, done, failedOne, faults, told>>
+\* The move that ends the cleanup run failed. With "end" it writes the event and the Record entry itself.
+TellAtEnd ==
+  /\ (EventWith = "before" /\ clean = "running" /\ cur = 0 /\ failedOne) => events > 0
+  /\ events' = events + (IF EventWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
+  /\ records' = records + (IF RecordWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
 \* Its result is saved. ok: FALSE means that its tries are used up.
 EndOne(ok) ==
   /\ clean = "running" /\ cur # 0 /\ cur' = 0
@@ -129,24 +137,21 @@ EndOne(ok) ==
   /\ over' = IF SaveEach THEN over \cup {cur} ELSE IF done' = Listed THEN Listed ELSE over
   /\ clean' = IF ok \/ GoOn THEN clean ELSE "failed"
   /\ failedOne' = (failedOne \/ ~ok)
+  /\ TellAtEnd
   /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, faults, bad>>
 \* The replay meets the end of the journal and would start the next step of the run.
 NewStep ==
   /\ clean = "running" /\ ~OldJournalOnly /\ bad' = bad \cup {"NewStep"}
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, clean, due, todo, cur, over, done, failedOne, faults, told>>
 CrashClean == clean = "running" /\ faults < MaxFaults /\ faults' = faults + 1 /\ clean' = "queued" /\ cur' = 0
-  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, over, done, failedOne, bad>>
+  /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, over, done, failedOne, bad, told>>
 \* The call ends failed, strait.cleanup_failed, when a cleanup used up its tries (cleanupFailed).
 Finish == clean = "running" /\ cur = 0 /\ Left = {}
   /\ clean' = (IF failedOne /\ ReportFailure THEN "failed" ELSE "completed")
+  /\ TellAtEnd
   /\ UNCHANGED <<now, run, live, open, leaseEnd, reg, due, todo, cur, over, done, failedOne, faults, bad>>
 
 \* ------------------------------------------------------- who hears of a cleanup that failed (WFL-149)
-\* The move that ends the cleanup run failed. With "end" it writes the event and the Record entry itself.
-TellAtEnd ==
-  /\ (EventWith = "before" /\ clean = "running" /\ cur = 0 /\ failedOne) => events > 0
-  /\ events' = events + (IF EventWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
-  /\ records' = records + (IF RecordWith = "end" /\ clean' = "failed" THEN 1 ELSE 0)
 \* The transaction after the end. A kill between the two leaves nothing that would do it later.
 TellLater ==
   /\ clean = "failed"
@@ -158,20 +163,11 @@ TellLater ==
 TellFirst ==
   /\ EventWith = "before" /\ clean = "running" /\ cur = 0 /\ Left = {} /\ failedOne /\ events < 2
   /\ events' = events + 1 /\ UNCHANGED <<work, records>>
-\* The function of a customer threw the error type strait.cleanup_failed in a run that is no cleanup run.
-ParentFails ==
-  /\ Complete("failed")
-  /\ \/ UNCHANGED told
-     \/ ~OnlyCleanupRuns /\ events' = events + 1 /\ records' = records + 1
-
-CleanStep == ((Release \/ Claim \/ (\E i \in 1..Len(reg) : Begin(i)) \/ EndOne(TRUE)) /\ UNCHANGED told)
-             \/ (Finish /\ TellAtEnd)
-Quiet == (\E k \in Cleanups : Register(k)) \/ Beat \/ Complete("completed")
+CleanStep == Release \/ Claim \/ Finish \/ (\E i \in 1..Len(reg) : Begin(i)) \/ EndOne(TRUE)
+Next == (\E k \in Cleanups : Register(k)) \/ Beat \/ Complete("completed") \/ Complete("failed")
         \/ Cancel("canceled") \/ Cancel("timed_out") \/ Suspend \/ Wake \/ CreateLater \/ CreateLost \/ CodeChanged
-        \/ Report \/ Dies \/ LeaseOut \/ Tick \/ NewStep \/ CrashClean
-Next == (Quiet /\ UNCHANGED told) \/ ParentFails \/ CleanStep \/ (EndOne(FALSE) /\ TellAtEnd) \/ TellLater \/ TellFirst
-Spec == Init /\ [][Next]_vars /\ WF_vars(Cancel("canceled") /\ UNCHANGED told) /\ WF_vars(CreateLater /\ UNCHANGED told)
-        /\ WF_vars(LeaseOut /\ UNCHANGED told) /\ WF_vars(Tick /\ UNCHANGED told) /\ WF_vars(CleanStep)
+        \/ Report \/ Dies \/ LeaseOut \/ Tick \/ CleanStep \/ EndOne(FALSE) \/ NewStep \/ CrashClean \/ TellLater \/ TellFirst
+Spec == Init /\ [][Next]_vars /\ WF_vars(Cancel("canceled")) /\ WF_vars(CreateLater) /\ WF_vars(LeaseOut) /\ WF_vars(Tick) /\ WF_vars(CleanStep)
 
 -----------------------------------------------------------------------------
 CleanFinal == {"completed", "failed"}
