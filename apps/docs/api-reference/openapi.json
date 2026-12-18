@@ -29456,7 +29456,7 @@
     },
     "/v1/members/{userID}": {
       "delete": {
-        "description": "Removes a user's role assignment from the current project.",
+        "description": "Removes a user's role assignment from the current project, with the resource and tag policies they hold in it.",
         "operationId": "remove-member",
         "parameters": [
           {

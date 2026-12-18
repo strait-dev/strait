@@ -78,7 +78,7 @@ The management secret names the project it acts in with `X-Project-Id`. Reading,
 
 `DELETE /v1/projects/{projectID}` returns `409` while the project has runs that have not finished. Cancel or wait for them first. A key bound to one environment cannot delete the project and gets `403`.
 
-A deleted project is hidden, its API keys are removed, and its jobs and pipelines are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings.
+A deleted project is hidden, its API keys are removed, and its jobs and pipelines are disabled. Creating a project with the same slug in the same organization within 30 days brings the deleted project back under its original `id`, with its environments, secrets, and settings. Its members, custom roles, policies, and API keys do not come back.
 
 After 30 days the project is deleted for good, with everything in it, including its [audit log](/concepts/audit-logging#retention). If you need to keep the audit log, export it before you delete the project.
 

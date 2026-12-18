@@ -378,6 +378,8 @@ func (q *Queries) deleteProjectRows(ctx context.Context, id string) error {
 	cleanupQueries := []string{
 		`DELETE FROM project_member_roles WHERE project_id = $1`,
 		`DELETE FROM project_roles WHERE project_id = $1`,
+		`DELETE FROM resource_policies WHERE project_id = $1`,
+		`DELETE FROM tag_policies WHERE project_id = $1`,
 		`DELETE FROM api_keys WHERE project_id = $1`,
 		// Leases go first: a flush or a reap of one writes the project's usage_daily.
 		`DELETE FROM usage_leases WHERE project_id = $1`,

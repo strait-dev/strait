@@ -270,8 +270,9 @@ func (q *Queries) GetMemberRoleScoped(ctx context.Context, scope ProjectScope, u
 	return &m, nil
 }
 
-// RemoveMemberRole ends a member's role in a project. It is ErrLastAdmin for
-// the project's only admin.
+// RemoveMemberRole ends a member's role in a project and deletes the resource and
+// tag policies they hold there, so a later role starts without them. It is
+// ErrLastAdmin for the project's only admin.
 func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string) error {
 	q = q.boundTo(projectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RemoveMemberRole")
@@ -285,6 +286,14 @@ func (q *Queries) RemoveMemberRole(ctx context.Context, projectID, userID string
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrMemberNotFound
+		}
+		for _, query := range []string{
+			`DELETE FROM resource_policies WHERE project_id = $1 AND user_id = $2`,
+			`DELETE FROM tag_policies WHERE project_id = $1 AND user_id = $2`,
+		} {
+			if _, err := q.db.Exec(ctx, query, projectID, userID); err != nil {
+				return fmt.Errorf("remove member policies: %w", err)
+			}
 		}
 		return nil
 	})

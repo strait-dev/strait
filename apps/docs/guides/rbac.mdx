@@ -48,6 +48,8 @@ curl -X POST https://your-strait-instance/v1/members \
 
 A project always keeps one admin. Removing or demoting the only member whose role grants `*`, or editing or deleting that role so nobody holds `*`, answers `409`. Give another member an admin role first.
 
+Removing a member also deletes the resource and tag policies they hold in the project. If you add them again later, grant the policies they still need again.
+
 ## Organization owners
 
 An organization owner has no access to a project until they hold a role in it. To get one, the owner calls the self-grant endpoint with the role they want. The grant is written to the audit log in the same transaction.

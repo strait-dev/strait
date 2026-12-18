@@ -3028,7 +3028,7 @@ export type paths = {
         post?: never;
         /**
          * Remove a member
-         * @description Removes a user's role assignment from the current project.
+         * @description Removes a user's role assignment from the current project, with the resource and tag policies they hold in it.
          */
         delete: operations["remove-member"];
         options?: never;
