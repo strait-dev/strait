@@ -46,8 +46,8 @@ export STRAIT_ENV="production"
 | `PORT` | `8080` | HTTP API port, in `api` and `all` mode. |
 | `OPS_PORT` | `8081` | Port of the [ops listener](/operations/health-readiness#engine-and-gateway-processes): `/livez`, `/readyz`, and `/metrics` of an `engine` or `gateway` process. Must differ from `GRPC_PORT` in a gateway. |
 | `OPS_BIND_ADDR` | `0.0.0.0` | Address the ops listener binds. |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
-| `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. In lower case; any other value is refused. |
+| `LOG_FORMAT` | `json` | Log output format. Use `json` in production and `text` for local development. Any other value is refused. |
 | `REQUEST_TIMEOUT` | `30s` | Max time for incoming HTTP requests. |
 | `MAX_REQUEST_BODY_SIZE` | `1MB` | Max request body size. With [object storage](#object-storage), the trigger of one job takes a payload of up to 10 MB on top of it. |
 | `MIGRATION_MODE` | `auto` | Startup migration behavior. `auto` applies pending migrations. `validate` applies nothing and refuses to start when the database is behind the binary, naming the first missing migration. `manual` leaves the schema alone and still refuses to start when the recorded version is behind. A database ahead of the binary keeps serving in every mode. Migrations connect to `DATABASE_DIRECT_URL`, or to `DATABASE_URL` when it is not set, and refuse a connection pooler port (`6432` or `6543`). Every mode refuses a database created by Strait v1. Migrations need PostgreSQL 19 or newer. |
@@ -382,7 +382,7 @@ job's dedup or rate limit window counts it. Inbound events are kept for `retenti
 | Variable | Default | Description |
 |---|---|---|
 | `WF_STALL_THRESHOLD` | `15m` | How long a running pipeline can make no progress before the reaper treats it as stalled. |
-| `WF_STALL_ACTION` | `reconcile` | Action for stalled pipelines. `reconcile` resumes persisted pipeline state, `log_only` only logs, and `fail_pipeline` marks the pipeline failed and cancels its open steps, job runs, and event waits. |
+| `WF_STALL_ACTION` | `reconcile` | Action for stalled pipelines. `reconcile` resumes persisted pipeline state, `log_only` only logs, and `fail_pipeline` marks the pipeline failed and cancels its open steps, job runs, and event waits. Any other value is refused. |
 | `MAX_PIPELINE_NESTING_DEPTH` | `10` | Max sub-pipeline nesting depth. |
 
 ## Worker Mode

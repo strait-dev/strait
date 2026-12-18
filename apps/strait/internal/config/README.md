@@ -55,7 +55,8 @@ None.
    `STRAIT_CONFIG_STRICT` is true. Names only; values can be secrets.
 6. `validateLoaded` runs independent validators (required fields, ports, auth and sign-in, Redis,
    database shape and pools, ClickHouse, encryption and key provider, CORS, audit, usage, blob),
-   then `Validate` checks cross-field rules, for example `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`.
+   then `Validate` checks the settings that take one of a list (`LOG_LEVEL`, `LOG_FORMAT`,
+   `WF_STALL_ACTION`) and the cross-field rules, for example `STALE_THRESHOLD >= 3 x HEARTBEAT_INTERVAL`.
 
 ## Invariants and gotchas
 

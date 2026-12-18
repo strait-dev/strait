@@ -5,47 +5,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cristalhq/aconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+// validConfig is what an environment with nothing but the two URLs loads, in development.
 func validConfig() *Config {
-	return &Config{
-		WorkerConcurrency:                    25,
-		HeartbeatInterval:                    10 * time.Second,
-		ReaperInterval:                       30 * time.Second,
-		StaleThreshold:                       60 * time.Second,
-		PollerInterval:                       5 * time.Second,
-		RequestTimeout:                       30 * time.Second,
-		WorkerDrainTimeout:                   30 * time.Second,
-		DBStatementTimeout:                   30 * time.Second,
-		DBMaxConnLifetime:                    30 * time.Minute,
-		DBMaxConnIdleTime:                    5 * time.Minute,
-		DBHealthCheckPeriod:                  30 * time.Second,
-		DBIdleInTransactionTimeout:           30 * time.Second,
-		DBLockTimeout:                        5 * time.Second,
-		DBLongTxnAlertThreshold:              60 * time.Second,
-		DBWatchdogInterval:                   15 * time.Second,
-		DBBackpressureSampleInterval:         100 * time.Millisecond,
-		DBBackpressureOccupancyThreshold:     0.90,
-		DBBackpressureReadOccupancyThreshold: 0.85,
-		WorkerDBSyncInterval:                 15 * time.Second,
-		WorkerHeartbeatTimeout:               30 * time.Second,
-		WorkerDisconnectSweepInterval:        30 * time.Second,
-		WorkerDisconnectAckTimeout:           5 * time.Second,
-		GRPCPubsubStartupTimeout:             30 * time.Second,
-		DatabaseURL:                          "postgres://localhost/test?sslmode=require",
-		RedisURL:                             "redis://localhost:6379",
-		DBMaxConns:                           50,
-		DBMinConns:                           10,
-		SentryEnvironment:                    "development",
-		DeploymentEnvironment:                "development",
-		ExecutionTraceMode:                   "off",
-		DLQMaxPerJob:                         1000,
-		DLQMaxPerProject:                     10000,
-		DLQOverflowPolicy:                    "drop_oldest",
-		BackpressureLocalLeaseSize:           32,
+	var cfg Config
+	loader := aconfig.LoaderFor(&cfg, aconfig.Config{SkipEnv: true, SkipFiles: true, SkipFlags: true})
+	if err := loader.Load(); err != nil {
+		panic(err)
 	}
+	cfg.DatabaseURL = "postgres://localhost/test?sslmode=require"
+	cfg.RedisURL = "redis://localhost:6379"
+	cfg.DeploymentEnvironment = "development"
+	// The checks of one mode have tests that name it.
+	cfg.Mode = ""
+	return &cfg
 }
 
 func TestValidate_Happy(t *testing.T) {

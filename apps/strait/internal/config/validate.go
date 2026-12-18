@@ -57,6 +57,7 @@ func (c Config) Validate() error {
 		capacityErrors(&c),
 		databaseBackpressureErrors(&c),
 		enqueueBackpressureErrors(&c),
+		choiceErrors(&c),
 		policyErrors(&c),
 	)...)
 }
@@ -316,6 +317,28 @@ func enqueueBackpressureErrors(c *Config) []error {
 		errs = append(errs, errors.New("BACKPRESSURE_DEFAULT_MAX_TOKENS must be > 0 when BACKPRESSURE_ENABLED=true"))
 	}
 
+	return errs
+}
+
+// choice is a setting that takes one of a list of values, spelled as the docs spell them.
+type choice struct {
+	name, value string
+	allowed     []string
+}
+
+// choiceErrors refuses a value that is not on the list of its setting. What reads these settings
+// falls back to the default on a value it does not know.
+func choiceErrors(c *Config) []error {
+	var errs []error
+	for _, setting := range []choice{
+		{name: "LOG_LEVEL", value: c.LogLevel, allowed: []string{"debug", "info", "warn", "error"}},
+		{name: "LOG_FORMAT", value: c.LogFormat, allowed: []string{"json", "text"}},
+		{name: "WF_STALL_ACTION", value: c.StalledPipelineAction, allowed: []string{"reconcile", "log_only", "fail_pipeline"}},
+	} {
+		if !slices.Contains(setting.allowed, setting.value) {
+			errs = append(errs, fmt.Errorf("%s must be one of %s, got %q", setting.name, strings.Join(setting.allowed, ", "), setting.value))
+		}
+	}
 	return errs
 }
 
