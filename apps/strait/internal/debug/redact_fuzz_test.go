@@ -15,7 +15,6 @@ import (
 	"strait/internal/crypto"
 	"strait/internal/debug"
 	"strait/internal/domain"
-	"strait/internal/store"
 )
 
 // generator builds runs whose every customer-set string can hold a secret, and remembers the
