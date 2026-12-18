@@ -1,6 +1,7 @@
 package pipelines
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -463,6 +464,27 @@ func (e *PipelineEngine) checkStart(ctx context.Context, projectID, pipelineID s
 	return nil
 }
 
+// oneValuePerKey returns payload with the last value of each key that it gives twice, which is what the
+// database keeps. The first steps of a run read the payload of the trigger and the later ones the stored
+// one, so without this an event key could differ between them. Any other payload stays as it is.
+func oneValuePerKey(payload json.RawMessage) json.RawMessage {
+	if len(payload) == 0 || payload.IsValid() {
+		return payload
+	}
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	// A number keeps its digits.
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return payload
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		return payload
+	}
+	return canonical
+}
+
 func newPipelineRun(
 	ctx context.Context,
 	wf *domain.Pipeline,
@@ -486,7 +508,7 @@ func newPipelineRun(
 		PipelineVersionID:   wf.VersionID,
 		StepOverrides:       stepOverrides,
 		MaxParallelSteps:    wf.MaxParallelSteps,
-		Payload:             payload,
+		Payload:             oneValuePerKey(payload),
 		ParentPipelineRunID: parentPipelineRunID,
 		ParentStepRunID:     parentStepRunID,
 		TraceContext:        pipelineTraceContext(ctx),
