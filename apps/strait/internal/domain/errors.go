@@ -13,8 +13,8 @@ var (
 	// of the step does not allow. Its message says why.
 	ErrRetryRefused = errors.New("retry refused")
 
-	// ErrStepOverrideRefused is wrapped by the error of a trigger, retry or plan whose step overrides turn off
-	// a step that a condition reads. Its message names the step.
+	// ErrStepOverrideRefused is wrapped by the error of a trigger, retry or plan whose step overrides name an
+	// unknown step, turn off every step, or turn off a step that a condition reads. Its message says which.
 	ErrStepOverrideRefused = errors.New("step override refused")
 
 	// ErrUndoRefused is wrapped by the error of a request to undo a pipeline run that cannot be undone.

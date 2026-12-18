@@ -316,11 +316,15 @@ func (e *PipelineEngine) retryRun(
 // ApplyNewRunOverrides is ApplyStepOverrides for a run that is about to start, or a plan of one. It refuses
 // overrides that turn off a step the condition of a remaining step reads: that condition could never be
 // evaluated, and its step would hold the run open. A run that exists already is read with
-// ApplyStepOverrides, so that it can still be moved and canceled.
+// ApplyStepOverrides, so that it can still be moved and canceled. Each refusal is the caller's to correct and
+// wraps ErrStepOverrideRefused.
 func ApplyNewRunOverrides(steps []domain.PipelineStep, overrides []domain.StepOverride) ([]domain.PipelineStep, error) {
 	kept, err := ApplyStepOverrides(steps, overrides)
-	if err != nil || len(kept) == len(steps) {
-		return kept, err
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", domain.ErrStepOverrideRefused, err)
+	}
+	if len(kept) == len(steps) {
+		return kept, nil
 	}
 	for i := range kept {
 		for _, ref := range conditionStepRefs(kept[i].Condition) {

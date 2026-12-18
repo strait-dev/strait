@@ -129,7 +129,7 @@ Use conditions when a step should run only in some cases.
 
 A condition compares values and the status of steps. It is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind, or a `{{...}}` template is refused with a `400`.
 
-A trigger can turn steps off for one run with `step_overrides`. It cannot turn off a step that the condition of another step reads, because that condition would have no answer: the trigger is refused with a `400` that names the step. A plan with the same overrides and a retry of a run that was triggered with them are refused in the same way. Turn off the step that has the condition too, or leave both on.
+A trigger can turn steps off for one run with `step_overrides`. It cannot turn off a step that the condition of another step reads, because that condition would have no answer: the trigger is refused with a `400` that names the step. An override of a step that does not exist, and overrides that turn off every step, get a `400` too. A plan with the same overrides and a retry of a run that was triggered with them are refused in the same way. Turn off the step that has the condition too, or leave both on.
 
 If the condition is false, the step is skipped. This applies to every step, the first ones included, so a pipeline whose steps are all skipped completes as soon as it is triggered.
 

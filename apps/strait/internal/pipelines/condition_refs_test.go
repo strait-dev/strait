@@ -45,3 +45,21 @@ func TestPIPE267_OverridesAreRefusedForEveryWayAConditionReadsAStep(t *testing.T
 		})
 	}
 }
+
+// PIPE-063: overrides that name no step of the pipeline, or leave none, are the caller's to correct, for a new run.
+func TestPIPE063_InvalidOverridesOfANewRunAreRefused(t *testing.T) {
+	t.Parallel()
+	steps := []domain.PipelineStep{{StepRef: "lint"}, {StepRef: "build"}}
+	for name, overrides := range map[string][]domain.StepOverride{
+		"an unknown step turned off":  {{StepRef: "deploy"}},
+		"an unknown step turned on":   {{StepRef: "deploy", Enabled: true}},
+		"an unknown step among known": {{StepRef: "lint"}, {StepRef: "deploy"}},
+		"every step":                  {{StepRef: "lint"}, {StepRef: "build"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ApplyNewRunOverrides(steps, overrides)
+			require.ErrorIs(t, err, domain.ErrStepOverrideRefused)
+		})
+	}
+}
