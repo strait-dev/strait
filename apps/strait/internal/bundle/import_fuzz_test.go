@@ -15,9 +15,12 @@ func FuzzTOOL112ImportBundle(f *testing.F) {
 		"version: \"1\"\nresources:\n  jobs:\n    - slug: a\n      name: A\n",
 		"version: \"1\"\nresources:\n  environments:\n    - slug: prod\n      is_standard: true\n",
 		"version: \"1\"\nresources:\n  pipelines:\n    - slug: w\n      steps:\n        - step_ref: a\n          depends_on: [a]\n",
-		"version: \"1\"\nresources:\n  webhook_subscriptions:\n    - webhook_url: https://example.com/h?token=x\n      event_types: [run.completed, run.completed]\n",
+		"version: \"1\"\nresources:\n  webhook_subscriptions:\n    - url: https://example.com/h?token=<REDACTED>\n      events: [run.completed, run.completed]\n",
+		"version: \"1\"\nresources:\n  jobs:\n    - slug: a\n      payload_schema: {type: [string, 1e5, '1e5', .5, 0x1F, 2026-01-01, ~, yes], <: {}}\n",
+		"version: \"1\"\nresources:\n  environments:\n    - {slug: a, parent_slug: b, variables: {A: <REDACTED>, B: x}}\n    - {slug: b, parent_slug: a}\n  workflows:\n    - {slug: w, code_version: v2}\n",
 		"version: \"1\"\nresources:\n  jobs: &j\n    - *j\n",
 		"version: \"1\"\nexported_at: 10000-01-01T00:00:00Z\n",
+		"version: \"1\"\nresources:\n webhook_subscriptions:\n - url:",
 		"a: &a [x, x]\nb: &b [*a, *a]\nversion: \"1\"\n",
 	} {
 		f.Add([]byte(seed))
@@ -28,7 +31,14 @@ func FuzzTOOL112ImportBundle(f *testing.F) {
 			assert.Nil(t, b)
 			return
 		}
-		plan := ComputeDiff(b, map[string]bool{"a": true}, nil, nil)
+		// Neither may panic on a document nobody checked.
+		_ = Check(b)
+		current := &Resources{
+			Jobs:                 []JobSpec{{Slug: "a", Name: "Old"}},
+			WebhookSubscriptions: []WebhookSubscriptionSpec{{URL: "https://example.com/h?token=x"}},
+			Workflows:            []WorkflowSpec{{Slug: "w", CodeVersion: "v1"}},
+		}
+		plan, errPlan := Diff(b, current)
 
 		written, err := MarshalYAML(b)
 		require.NoError(t, err)
@@ -37,6 +47,13 @@ func FuzzTOOL112ImportBundle(f *testing.F) {
 		}
 		again, err := UnmarshalYAML(written)
 		require.NoError(t, err, "wrote a bundle it cannot read:\n%s", written)
-		assert.Equal(t, plan, ComputeDiff(again, map[string]bool{"a": true}, nil, nil))
+		planAgain, errAgain := Diff(again, current)
+		assert.Equal(t, errPlan, errAgain)
+		assert.Equal(t, plan, planAgain)
+		first, err := Checksum(plan)
+		require.NoError(t, err)
+		second, err := Checksum(planAgain)
+		require.NoError(t, err)
+		assert.Equal(t, first, second)
 	})
 }

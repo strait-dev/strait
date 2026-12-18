@@ -99,7 +99,7 @@ func TestMarshalUnmarshalYAML_RoundTrip_BUN024(t *testing.T) {
 		SourceProjectID: "proj-1",
 		Resources: Resources{
 			Jobs: []JobSpec{
-				{Slug: "job-1", Name: "Job One", EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 60, Enabled: true},
+				{Slug: "job-1", Name: "Job One", EndpointURL: "https://example.com", MaxAttempts: 3, TimeoutSecs: 60, Enabled: new(true)},
 			},
 			Pipelines: []PipelineSpec{
 				{Slug: "wf-1", Name: "Pipeline One", Steps: []PipelineStepSpec{
@@ -152,7 +152,7 @@ func TestUnmarshalYAML_InvalidYAML_BUN027(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestComputeDiff_AllNew_BUN038(t *testing.T) {
+func TestDiff_AllNew_BUN038(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -164,7 +164,7 @@ func TestComputeDiff_AllNew_BUN038(t *testing.T) {
 		},
 	}
 
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 
 	creates := 0
 	for _, d := range diff {
@@ -175,7 +175,7 @@ func TestComputeDiff_AllNew_BUN038(t *testing.T) {
 	assert.Equal(t, 3, creates)
 }
 
-func TestComputeDiff_AllExisting_BUN039(t *testing.T) {
+func TestDiff_AllExisting_BUN039(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -185,11 +185,11 @@ func TestComputeDiff_AllExisting_BUN039(t *testing.T) {
 		},
 	}
 
-	diff := ComputeDiff(b,
-		map[string]bool{"existing-job": true},
-		map[string]bool{"existing-wf": true},
-		map[string]bool{"existing-env": true},
-	)
+	diff := mustDiff(t, b, &Resources{
+		Jobs:         []JobSpec{{Slug: "existing-job", Name: "Old"}},
+		Pipelines:    []PipelineSpec{{Slug: "existing-wf", Name: "Old"}},
+		Environments: []EnvironmentSpec{{Slug: "existing-env", Name: "Old"}},
+	})
 
 	updates := 0
 	for _, d := range diff {
@@ -200,7 +200,7 @@ func TestComputeDiff_AllExisting_BUN039(t *testing.T) {
 	assert.Equal(t, 3, updates)
 }
 
-func TestComputeDiff_StandardEnvsSkipped_BUN042(t *testing.T) {
+func TestDiff_StandardEnvsSkipped_BUN042(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -211,7 +211,7 @@ func TestComputeDiff_StandardEnvsSkipped_BUN042(t *testing.T) {
 		},
 	}
 
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 
 	var skips, creates int
 	for _, d := range diff {
@@ -228,7 +228,7 @@ func TestComputeDiff_StandardEnvsSkipped_BUN042(t *testing.T) {
 	assert.Equal(t, 1, creates)
 }
 
-func TestComputeDiff_DependencyOrder_BUN043(t *testing.T) {
+func TestDiff_DependencyOrder_BUN043(t *testing.T) {
 	t.Parallel()
 	b := &Bundle{
 		Resources: Resources{
@@ -241,7 +241,7 @@ func TestComputeDiff_DependencyOrder_BUN043(t *testing.T) {
 		},
 	}
 
-	diff := ComputeDiff(b, map[string]bool{}, map[string]bool{}, map[string]bool{})
+	diff := mustDiff(t, b, &Resources{})
 
 	// Verify order: environments, jobs, pipelines, webhooks.
 	require.Len(t, diff, 4)
@@ -251,7 +251,7 @@ func TestComputeDiff_DependencyOrder_BUN043(t *testing.T) {
 	assert.Equal(t, "webhook_subscription", diff[3].ResourceType)
 }
 
-func BenchmarkComputeDiffLargeBundle_BUN048(b *testing.B) {
+func BenchmarkDiffLargeBundle_BUN048(b *testing.B) {
 	bundle := &Bundle{}
 	bundle.Resources.Environments = make([]EnvironmentSpec, 100)
 	for i := range bundle.Resources.Environments {
@@ -276,17 +276,19 @@ func BenchmarkComputeDiffLargeBundle_BUN048(b *testing.B) {
 		}
 	}
 
-	existingJobs := map[string]bool{"job-1": true, "job-900": true}
-	existingPipelines := map[string]bool{"pipeline-2": true, "pipeline-400": true}
-	existingEnvironments := map[string]bool{"env-3": true, "env-50": true}
+	current := &Resources{
+		Jobs:         []JobSpec{{Slug: "job-1"}, {Slug: "job-900", Name: "Old"}},
+		Pipelines:    []PipelineSpec{{Slug: "pipeline-2"}, {Slug: "pipeline-400", Name: "Old"}},
+		Environments: []EnvironmentSpec{{Slug: "env-3"}, {Slug: "env-51", Name: "Old"}},
+	}
 
 	b.ReportAllocs()
 	b.ResetTimer()
 
 	for b.Loop() {
-		diff := ComputeDiff(bundle, existingJobs, existingPipelines, existingEnvironments)
-		if len(diff) != 1700 {
-			b.Fatalf("ComputeDiff() produced %d entries", len(diff))
+		diff, err := Diff(bundle, current)
+		if err != nil || len(diff) != 1700 {
+			b.Fatalf("Diff() = %d entries, %v", len(diff), err)
 		}
 	}
 }
@@ -294,9 +296,10 @@ func BenchmarkComputeDiffLargeBundle_BUN048(b *testing.B) {
 func TestDependencyOrder(t *testing.T) {
 	t.Parallel()
 	order := DependencyOrder()
-	require.Len(t, order, 4)
+	require.Len(t, order, 5)
 	assert.Equal(t, "environment", order[0])
 	assert.Equal(t, "webhook_subscription", order[3])
+	assert.Equal(t, "workflow", order[4])
 }
 
 func TestExportBundle_MultipleJobs_BUN002(t *testing.T) {
@@ -380,6 +383,13 @@ func TestExportBundle_VariablesRedactedNonNil(t *testing.T) {
 	for k, v := range vars {
 		assert.Equal(t, RedactedPlaceholder, v, "variable %q", k)
 	}
+}
+
+func mustDiff(t *testing.T, b *Bundle, current *Resources) []DiffEntry {
+	t.Helper()
+	diff, err := Diff(b, current)
+	require.NoError(t, err)
+	return diff
 }
 
 // mustExportBundle exports with the positional arguments and fails the test on
