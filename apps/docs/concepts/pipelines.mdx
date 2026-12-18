@@ -131,7 +131,7 @@ Use conditions when a step should run only in some cases.
 }
 ```
 
-A condition compares values and the status of steps. It is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind, or a `{{...}}` template is refused with a `400`.
+A condition compares values and the status of steps. It is checked when the pipeline is defined: an unknown `type`, a step the pipeline does not have, an operand of the wrong kind (the status of a step in `gt`, `gte`, `lt` or `lte`, or as the list of `in`), or a `{{...}}` template is refused with a `400`.
 
 A trigger can turn steps off for one run with `step_overrides`. It cannot turn off a step that the condition of another step reads, because that condition would have no answer: the trigger is refused with a `400` that names the step. An override of a step that does not exist, and overrides that turn off every step, get a `400` too. A plan with the same overrides and a retry of a run that was triggered with them are refused in the same way. Turn off the step that has the condition too, or leave both on.
 
@@ -144,6 +144,10 @@ The pipeline's parallel limit and a step's `concurrency_key` and `resource_class
 By default, a failed step fails the pipeline. You can change this per step with `on_failure`.
 
 Canceling the job run of one step counts as a failure of that step. The step shows `canceled`, its `on_failure` policy applies, and by default the pipeline run ends `failed`. To stop the whole pipeline, cancel the pipeline run instead.
+
+A step that cannot start fails too, and its `error` says why: for example, the `event_key` of an event wait is empty once its template is filled in, or the pipeline of a `sub_pipeline` step is disabled. This includes the first steps: the trigger answers with a run that is already `failed`.
+
+A `sub_pipeline` step whose pipeline is at `max_concurrent_runs` does not fail. It waits, and starts within about ten seconds of a place becoming free.
 
 | Policy | Behavior |
 |---|---|

@@ -13,7 +13,8 @@ A pipeline run is a row of `runs` with kind `pipeline`.
    whose undo still runs (`UndoKeepsRun`).
 5. A paused run has a step left to resume or a completion check that ends it (`PausedRunHasWork`).
 6. A running run ends (`PipelineEnds`), and so does an undo (`UndoEnds`), also when a limit held a
-   step back, a condition skipped one, a cost waited for an approval or a retry took every step over.
+   step back, a condition skipped one, a step could not start, a cost waited for an approval or a retry took
+   every step over.
 7. A step starts only once each step it depends on completed, was skipped, or failed or was canceled
    under `continue` (`StartsAfterDeps`), and no step after a failed or canceled one under
    `skip_dependents` starts (`NothingAfterSkippedFailure`). A run completes only when no step failed or
@@ -39,7 +40,7 @@ A pipeline run is a row of `runs` with kind `pipeline`. The status the API shows
 |---|---|
 | `Init` | `initialPipelineStepRuns` and `startPipelineRun` (`internal/pipelines/engine.go`, `CreatePipelineRunBootstrap`): the run is inserted running with its steps, `pending` with no dependency and `waiting` with one. A retry (`retryStepRuns`, `internal/pipelines/engine_retry.go`) stores the steps it takes over `completed` and a step whose dependencies are all taken over `pending`. `startFirstSteps` checks a run with no open step at once (PIPE-234) |
 | `Begin` | `startStep`, `startJobSteps`, `StartStepRuns` and `StepStartWrite` (`internal/store/pipeline_transition.go`, `status IN ('pending', 'waiting') AND started_at IS NULL`): a job step becomes running when its job run is enqueued, a wait step becomes waiting with a start time |
-| `Hold` | `startReady` with `holdAsWaiting`, `internal/pipelines/advance.go`: a first step that `max_parallel_steps`, its resource class or its concurrency key holds back goes from pending to waiting (PIPE-076). A later step is stored waiting, so its hold writes nothing |
+| `Hold` | `startReady` with `holdAsWaiting`, `internal/pipelines/advance.go`: a first step that `max_parallel_steps`, its resource class or its concurrency key holds back goes from pending to waiting (PIPE-076). A later step is stored waiting, so its hold writes nothing. A step whose child pipeline is at `max_concurrent_runs` is held the same way (`waitForChildRoom`, `internal/pipelines/unstartable.go`), and its `step_advance` timer is the fairness of `Begin` (PIPE-305) |
 | `Skip` | `startReady`: a ready step whose condition is false is skipped, and `finishSteps` counts it for its dependents and checks the run (PIPE-041, PIPE-221) |
 | `Gate`, `Release` | `holdAtCostGate`, `requestApproval` (`internal/pipelines/engine_steps.go`, `approvals.go`): a job step over its cost limit waits for an approval with a start time. `resolveApprovals` and `ReleaseApprovedStepRuns` clear the start time of an approved one, which then starts as a held step does |
 | `Operate` | `SkipStep` and `ForceCompleteStep`, `internal/pipelines/callback_progression.go`: an operator skips or completes a pending or waiting step, whatever its dependencies, and the step is counted |
@@ -48,6 +49,7 @@ A pipeline run is a row of `runs` with kind `pipeline`. The status the API shows
 | `FailEnd` | `applyFailurePolicy` (`internal/pipelines/advance.go`), `failPipelineAndCancel` and `skipDependentSteps` (`internal/pipelines/callback_retry.go`), `SkipStepRunsByRefs`: the step's `on_failure` policy decides between failing the run (a running or paused one), skipping every step after it that has not started or waits (PIPE-084), and continuing |
 | `JobFails` | `finishJobStep` and `jobStepEnd`, `internal/pipelines/callback.go`: the job run of a running step ends failed, timed out, expired or in the dead letter |
 | `JobCanceled` | `CancelJobRuns`, `internal/pipelines/job_cancel.go`, and `OnJobRunTerminal` for a canceled run: somebody cancels the job run of a step by itself. The step ends `canceled` and takes the failure policy of a failed one (`endedBadly`) |
+| `StartFailed` | `failUnstarted`, `internal/pipelines/unstartable.go`: the definition or the data of a ready step keeps it from starting, and it fails as any other step does. A pending one is held first, in the same transaction (PIPE-303) |
 | `WaitFails` | `TimerDriver.apply`, `internal/pipelines/timers.go` (`TimeOutEventWaits`), the end of an approval (`resolveApprovals`, `internal/pipelines/approvals.go`), and the event trigger cancel in `internal/api/event_triggers.go`: the step run of a waiting step fails, a move of the step table |
 | `Check` | `checkPipelineCompletion`: with no open step left the run completes, or fails when a failed step blocks (`hasBlockingFailedStep`: any failed or canceled step whose policy is not `continue`, so a failure under `skip_dependents` ends the run failed once the other branches end) |
 | `Reconcile_` | `ReconcilePipelineRun`, `ListStalledPipelineRuns`, `internal/pipelines/callback_progression.go`, `internal/store/pipeline_runs.go`: the stalled-run pass closes a running run whose steps are all final |
@@ -110,6 +112,8 @@ scripts/check-specs.sh pipelinerun
 | `PipelineRunJobCanceled.cfg`, `PipelineRunJobCanceledSkip.cfg`, `PipelineRunJobCanceledContinue.cfg` | somebody cancels the job run of a step by itself, with each policy on `a`; no holds, conditions, gates, retry or undo | hold |
 | `PipelineRunBrokenJobCanceledBlocks.cfg` | a canceled step counts for nobody | breaks `PipelineEnds` |
 | `PipelineRunBrokenJobCanceledCompletes.cfg` | the same, at the end of the run | breaks `CompletedDidItsWork` |
+| `PipelineRunUnstartable.cfg`, `PipelineRunUnstartableSkip.cfg`, `PipelineRunUnstartableContinue.cfg` | `a` and `b` cannot start, with each policy on `a` | hold |
+| `PipelineRunBrokenUnstartable.cfg` | a step that cannot start rolls back the transaction that readied it | breaks `PipelineEnds` |
 | `PipelineRunOutput.cfg` | large outputs of `a` and `b`, with the events they send, the undo, a late answer, a retry and retention | holds, 26,462 states |
 | `PipelineRunOutputWait.cfg` | the same where `a` is a wait that gets its output from an event | holds, 41,296 states |
 | `PipelineRunOutputChild.cfg` | the same where `a` is a child pipeline run | holds, 26,627 states |

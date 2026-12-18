@@ -242,6 +242,7 @@ func TestPipelineDefineRefusesABadCondition_PIPE032(t *testing.T) {
 		"an operand that is not a list":        `{"type":"in","left":1,"right":2}`,
 		"a pattern that is not a regular term": `{"type":"regex","left":"x","right":"("}`,
 		"a text where a condition goes":        `"a && b"`,
+		"a step status compared as a number":   `{"type":"gt","left":{"step_ref":"a"},"right":1}`,
 	} {
 		rec := define("bad-"+strings.ReplaceAll(name, " ", "-"), condition)
 		assert.Contains(t, []int{http.StatusBadRequest, http.StatusUnprocessableEntity}, rec.Code, "PIPE-032 "+name+": "+rec.Body.String())

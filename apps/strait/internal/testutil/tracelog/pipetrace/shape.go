@@ -29,6 +29,8 @@ type shape struct {
 	steps map[string]step
 	// carried is the steps the run was inserted with completed: the ones a retry took over.
 	carried []string
+	// unstartable is the steps that failed without a start, see neverStarted.
+	unstartable []string
 }
 
 // kind is the kind of a step in the model: a step that runs a job run or a
@@ -82,7 +84,27 @@ func shapeOf(moves []move) (shape, error) {
 		sh.refs = append(sh.refs, ref)
 	}
 	slices.Sort(sh.refs)
+	sh.unstartable = neverStarted(sh, moves)
 	return sh, nil
+}
+
+// neverStarted is the steps with no cost gate that run a job run or a child pipeline and that failed from
+// waiting: their definition or their data kept them from starting. A step that waits fails from waiting
+// when its wait does, and the model takes one that could not start for that.
+func neverStarted(sh shape, moves []move) []string {
+	var refs []string
+	status := map[string]string{}
+	for _, m := range moves {
+		if m.step == nil {
+			continue
+		}
+		if st := sh.steps[*m.step]; deref(m.state) == "failed" && status[*m.step] == "waiting" && st.kind() == "job" && st.CostGate <= 0 {
+			refs = append(refs, *m.step)
+		}
+		status[*m.step] = deref(m.state)
+	}
+	slices.Sort(refs)
+	return slices.Compact(refs)
 }
 
 // module is a module that extends PipelineRun with the steps of the run in place
@@ -116,6 +138,11 @@ func (sh shape) module() string {
 	}
 	slices.Sort(carried)
 	fmt.Fprintf(&b, "CarryShape == {{%s}}\n", strings.Join(carried, ", "))
+	unstartable := make([]string, len(sh.unstartable))
+	for i, ref := range sh.unstartable {
+		unstartable[i] = strconv.Quote(ref)
+	}
+	fmt.Fprintf(&b, "UnstartableShape == {%s}\n", strings.Join(unstartable, ", "))
 	cases("PolicyShape", func(s step) string { return strconv.Quote(s.policy()) })
 	cases("DepsShape", func(s step) string {
 		deps := make([]string, len(s.DependsOn))
@@ -199,6 +226,7 @@ func config(base string, pauses int, f features) (string, error) {
 	}
 	replaced := strings.NewReplacer(
 		"CONSTANTS\n", "CONSTANTS\n  Steps <- StepsShape\n  Kind <- KindShape\n  PolicyOf <- PolicyShape\n  Deps <- DepsShape\n  Gated <- GatedShape\n  CarryCandidates <- CarryShape\n",
+		"Unstartable = {}\n", "Unstartable <- UnstartableShape\n",
 		"Pauses = 1\n", "Pauses = "+strconv.Itoa(pauses)+"\n",
 		"WaitTimeouts = FALSE\n", "WaitTimeouts = TRUE\n",
 		"Holds = TRUE\n", "Holds = "+flag(f.holds)+"\n",
@@ -211,7 +239,7 @@ func config(base string, pauses int, f features) (string, error) {
 		"Steps <- StepsShape", "Pauses = " + strconv.Itoa(pauses) + "\n", "WaitTimeouts = TRUE\n",
 		"Holds = " + flag(f.holds) + "\n", "Conditions = " + flag(f.skips) + "\n",
 		"OperatorMoves = " + flag(f.skips || f.operated) + "\n", "Repairs = " + strconv.Itoa(repairs) + "\n",
-		"CancelsJobs = " + flag(f.cancels) + "\n",
+		"CancelsJobs = " + flag(f.cancels) + "\n", "Unstartable <- UnstartableShape\n",
 	} {
 		if !strings.Contains(replaced, want) {
 			return "", fmt.Errorf("specs/pipelinerun/PipelineRun.cfg changed its shape: no %q", want)

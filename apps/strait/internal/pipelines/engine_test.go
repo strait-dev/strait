@@ -724,6 +724,7 @@ func TestTriggerPipeline_AppliesActiveCanaryRouting(t *testing.T) {
 func TestTriggerPipeline_NestingDepthExceeded(t *testing.T) {
 	t.Parallel()
 
+	var cause string
 	ms := &mockEngineStore{
 		getPipelineFn: func(_ context.Context, id string) (*domain.Pipeline, error) {
 			switch id {
@@ -745,11 +746,8 @@ func TestTriggerPipeline_NestingDepthExceeded(t *testing.T) {
 			}
 			return []domain.PipelineStep{{ID: "child-root", StepRef: "child-root", JobID: "job-child"}}, nil
 		},
-		createPipelineRunFn: func(_ context.Context, run *domain.PipelineRun) error {
-			run.ID = "wr-" + run.PipelineID
-			return nil
-		},
-		updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
+		updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, fields map[string]any) error {
+			cause, _ = fields["error"].(string)
 			return nil
 		},
 		createPipelineStepRunFn: func(_ context.Context, sr *domain.PipelineStepRun) error {
@@ -765,11 +763,10 @@ func TestTriggerPipeline_NestingDepthExceeded(t *testing.T) {
 	}
 
 	engine := NewPipelineEngine(ms, &mockEngineQueue{}, slog.Default())
-	_, err := engine.TriggerSubPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, "parent-run", "")
-	require.Error(t,
-		err)
-	require.Contains(t,
-		err.Error(), "nesting depth")
+	run, err := engine.TriggerSubPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, "parent-run", "")
+	require.NoError(t, err)
+	assert.Equal(t, domain.WfStatusFailed, run.Status)
+	assert.Contains(t, cause, "nesting depth")
 }
 
 func TestTriggerPipeline_ConcurrencyLimitReached(t *testing.T) {
@@ -3780,6 +3777,7 @@ func TestStartSubPipelineStep_PIPE144(t *testing.T) {
 
 	t.Run("fails when nesting depth exceeded", func(t *testing.T) {
 		t.Parallel()
+		var cause string
 		ms := &mockEngineStore{
 			getPipelineFn: func(_ context.Context, id string) (*domain.Pipeline, error) {
 				return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true, Version: 1}, nil
@@ -3796,11 +3794,8 @@ func TestStartSubPipelineStep_PIPE144(t *testing.T) {
 				}
 				return []domain.PipelineStep{{ID: "step-child", JobID: "job-child", StepRef: "child-root"}}, nil
 			},
-			createPipelineRunFn: func(_ context.Context, run *domain.PipelineRun) error {
-				run.ID = "wr-" + run.PipelineID
-				return nil
-			},
-			updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
+			updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, fields map[string]any) error {
+				cause, _ = fields["error"].(string)
 				return nil
 			},
 			createPipelineStepRunFn: func(_ context.Context, sr *domain.PipelineStepRun) error {
@@ -3816,16 +3811,15 @@ func TestStartSubPipelineStep_PIPE144(t *testing.T) {
 		}
 
 		engine := NewPipelineEngine(ms, &mockEngineQueue{}, slog.Default())
-		_, err := engine.TriggerSubPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, "ancestor-run", "")
-		require.Error(t,
-			err)
-		assert.Contains(
-			t, err.Error(), "nesting depth",
-		)
+		run, err := engine.TriggerSubPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, "ancestor-run", "")
+		require.NoError(t, err)
+		assert.Equal(t, domain.WfStatusFailed, run.Status)
+		assert.Contains(t, cause, "nesting depth")
 	})
 
 	t.Run("fails when sub-pipeline is disabled", func(t *testing.T) {
 		t.Parallel()
+		var cause string
 		ms := &mockEngineStore{
 			getPipelineFn: func(_ context.Context, id string) (*domain.Pipeline, error) {
 				if id == "wf-parent" {
@@ -3847,11 +3841,8 @@ func TestStartSubPipelineStep_PIPE144(t *testing.T) {
 				}
 				return []domain.PipelineStep{{ID: "step-child", JobID: "job-child", StepRef: "child-root"}}, nil
 			},
-			createPipelineRunFn: func(_ context.Context, run *domain.PipelineRun) error {
-				run.ID = "wr-" + run.PipelineID
-				return nil
-			},
-			updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
+			updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, fields map[string]any) error {
+				cause, _ = fields["error"].(string)
 				return nil
 			},
 			createPipelineStepRunFn: func(_ context.Context, sr *domain.PipelineStepRun) error {
@@ -3864,11 +3855,10 @@ func TestStartSubPipelineStep_PIPE144(t *testing.T) {
 		}
 
 		engine := NewPipelineEngine(ms, &mockEngineQueue{}, slog.Default())
-		_, err := engine.TriggerPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, nil, nil)
-		require.Error(t,
-			err)
-		assert.Contains(
-			t, err.Error(), "disabled")
+		run, err := engine.TriggerPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, domain.WfStatusFailed, run.Status)
+		assert.Contains(t, cause, "disabled")
 	})
 }
 
@@ -4024,6 +4014,7 @@ func TestGetNestingDepth(t *testing.T) {
 
 	t.Run("circular reference detected", func(t *testing.T) {
 		t.Parallel()
+		var cause string
 		ms := &mockEngineStore{
 			getPipelineFn: func(_ context.Context, id string) (*domain.Pipeline, error) {
 				return &domain.Pipeline{ID: id, ProjectID: "proj-1", Enabled: true, Version: 1}, nil
@@ -4039,11 +4030,8 @@ func TestGetNestingDepth(t *testing.T) {
 				}
 				return []domain.PipelineStep{{ID: "step-child", JobID: "job-child", StepRef: "child-root"}}, nil
 			},
-			createPipelineRunFn: func(_ context.Context, run *domain.PipelineRun) error {
-				run.ID = "wr-" + run.PipelineID
-				return nil
-			},
-			updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, _ map[string]any) error {
+			updatePipelineRunStatusFn: func(_ context.Context, _ string, _, _ domain.PipelineRunStatus, fields map[string]any) error {
+				cause, _ = fields["error"].(string)
 				return nil
 			},
 			createPipelineStepRunFn: func(_ context.Context, sr *domain.PipelineStepRun) error {
@@ -4063,11 +4051,10 @@ func TestGetNestingDepth(t *testing.T) {
 		}
 
 		engine := NewPipelineEngine(ms, &mockEngineQueue{}, slog.Default())
-		_, err := engine.TriggerSubPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, "B", "")
-		require.Error(t,
-			err)
-		assert.Contains(
-			t, err.Error(), "circular")
+		run, err := engine.TriggerSubPipeline(context.Background(), "wf-parent", "proj-1", nil, domain.TriggerPipeline, "B", "")
+		require.NoError(t, err)
+		assert.Equal(t, domain.WfStatusFailed, run.Status)
+		assert.Contains(t, cause, "circular")
 	})
 
 	t.Run("parent not found returns depth so far", func(t *testing.T) {

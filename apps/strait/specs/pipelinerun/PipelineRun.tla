@@ -34,6 +34,7 @@ CONSTANTS
     OperatorMoves,  \* TRUE: an operator can skip or complete a step that has not ended
     Repairs,        \* how many times the reaper repairs a step that lost its wait
     CancelsJobs,    \* TRUE: somebody can cancel the job run of a step by itself
+    Unstartable,    \* the steps that their definition or their data keeps from starting
     \* The rules. Each Broken configuration turns one off.
     FailsPausedRuns, \* a step that fails while the run is paused fails the run
     CancelsSteps,    \* ending a run cancels the steps still open
@@ -49,6 +50,7 @@ CONSTANTS
     ChecksAtStart,   \* a run with no open step left at its start is checked at once
     GateReleases,    \* an approved cost lets the step start
     RepairKeepsStatus, \* the reaper repairs a waiting step without moving its status
+    StartFails,      \* a step that cannot start fails, and the transaction that readied it stays
     CancelIsFailure, \* a canceled step takes the failure policy of a failed one
     FailCancelsJobs, \* a step failure that fails the run cancels the job runs of the steps still open
     \* Outputs in object storage (PIPE-051).
@@ -173,7 +175,7 @@ Inputs(s) == {d \in Deps(s) \cap Large : sr[d] = "completed"}
 \* startStep, for a step that is ready in a run that is running: a job step becomes running once
 \* its job run is enqueued, a wait step becomes waiting with a start time.
 Begin(s) ==
-    /\ run = "running" /\ Startable(s)
+    /\ run = "running" /\ Startable(s) /\ s \notin Unstartable
     /\ sr' = [sr EXCEPT ![s] = IF Kind(s) = "job" THEN "running" ELSE "waiting"]
     /\ begun' = [begun EXCEPT ![s] = TRUE]
     /\ jobs' = IF Kind(s) = "job" THEN jobs \cup {s} ELSE jobs
@@ -256,6 +258,15 @@ FailEnd(s, end) ==
 \* The job run of a running step ends failed, timed out, expired or in the dead letter.
 JobFails(s) ==
     /\ Kind(s) = "job" /\ sr[s] = "running"
+    /\ FailEnd(s, "failed")
+    /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired, val>>
+
+\* failUnstarted: an event key that renders empty, a child pipeline that is disabled or nested too deep, a
+\* condition that has no answer. The step never starts, and fails as any other step does. A pending one
+\* is held first (Hold), since the table has no move from pending to failed. Without the rule the
+\* transaction rolls back each time, and the step stays as it was.
+StartFailed(s) ==
+    /\ StartFails /\ s \in Unstartable /\ run = "running" /\ Startable(s) /\ sr[s] = "waiting"
     /\ FailEnd(s, "failed")
     /\ UNCHANGED <<undo, begun, approved, kept, paused, retried, repaired, val>>
 
@@ -423,13 +434,16 @@ Next ==
     \/ BeginUndo \/ EndUndo \/ Delete \/ JobLoop
     \/ \E s \in Steps :
          \/ Begin(s) \/ Gate(s) \/ Release(s) \/ Hold(s) \/ Skip(s) \/ Operate(s)
-         \/ StepOk(s) \/ JobFails(s) \/ JobCanceled(s) \/ WaitFails(s) \/ Repair(s) \/ Retry(s)
+         \/ StepOk(s) \/ JobFails(s) \/ JobCanceled(s) \/ StartFailed(s) \/ WaitFails(s) \/ Repair(s) \/ Retry(s)
     \/ ValueStep
 
 Fairness ==
     /\ WF_vars(Check) /\ WF_vars(Reconcile_) /\ WF_vars(Resume) /\ WF_vars(EndUndo)
     /\ \A s \in Steps : WF_vars(Begin(s)) /\ WF_vars(StepOk(s)) /\ WF_vars(JobFails(s))
+                        /\ WF_vars(StartFailed(s))
                         /\ WF_vars(Release(s)) /\ WF_vars(Sweep(s))
+    \* A pending step that cannot start is held and fails in one transaction.
+    /\ \A s \in Unstartable : WF_vars(Hold(s))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 

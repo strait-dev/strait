@@ -219,6 +219,21 @@ func TestPipelineRecordingsAreChecked(t *testing.T) {
 		assert.ErrorIs(t, check(t, l), tracelog.ErrNotAllowed)
 	})
 
+	t.Run("PIPE-303 a step that cannot start is held, and fails by its policy", func(t *testing.T) {
+		t.Parallel()
+		l := (&log{}).create("1", twoJobs).insert("1", "a", "pending").insert("1", "b", "waiting").
+			step("1", "a", "waiting").step("1", "a", "failed").run("1", "failed", "none").step("1", "b", "canceled")
+		require.NoError(t, check(t, l))
+		l = started().step("2", "a", "completed").step("2", "b", "failed").run("2", "completed", "none")
+		assert.NoError(t, check(t, l))
+	})
+
+	t.Run("PIPE-303 a step that fails while its dependency still runs is refused", func(t *testing.T) {
+		t.Parallel()
+		assert.ErrorIs(t, check(t, started().step("2", "b", "failed").run("2", "failed", "none").step("2", "a", "canceled")),
+			tracelog.ErrNotAllowed)
+	})
+
 	t.Run("SPECS-031 a step stored ready while its dependency has not ended is refused", func(t *testing.T) {
 		t.Parallel()
 		l := (&log{}).create("1", twoJobs).insert("1", "a", "pending").insert("1", "b", "pending")
