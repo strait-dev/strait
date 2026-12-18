@@ -532,17 +532,19 @@ func TestCronScheduler_TriggerJob_OverlapPolicyDefault(t *testing.T) {
 	)
 }
 
+// TRIG-025: a time that another leader has claimed starts no second run.
 func TestCronScheduler_TriggerJob_DuplicateFireIsSkipped(t *testing.T) {
 	t.Parallel()
 
-	q := &mockQueue{
-		enqueueFn: func(_ context.Context, _ *domain.JobRun) error {
-			return domain.ErrIdempotencyConflict
-		},
+	st, sink := &mockCronStore{}, &trigRunSink{}
+	at := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
+	for range 2 {
+		leader := NewCronScheduler(st, sink.queue(), nil)
+		leader.now = fixedClock(at)
+		leader.triggerJob(context.Background(), domain.Job{ID: "job-1", ProjectID: "proj-1"})
 	}
 
-	cs := NewCronScheduler(&mockCronStore{}, q, nil)
-	cs.triggerJob(context.Background(), domain.Job{ID: "job-1", ProjectID: "proj-1"})
+	require.Equal(t, 1, sink.count())
 }
 
 func TestCronScheduler_TriggerJob_ProjectQueuedQuotaSkipsEnqueue(t *testing.T) {

@@ -232,7 +232,7 @@ func (m *mockSchedulerStore) DrainBatchBufferInTx(context.Context, store.DBTX, s
 	return nil, nil
 }
 
-func (m *mockSchedulerStore) RescheduleDebouncePending(_ context.Context, _ string, _, _ time.Time) (bool, error) {
+func (m *mockSchedulerStore) RescheduleDebouncePending(context.Context, string, time.Time, time.Duration) (bool, error) {
 	return false, nil
 }
 
@@ -641,7 +641,7 @@ func (*mockSchedulerStore) ListQueueDepthByJob(context.Context) ([]store.QueueJo
 	return nil, nil
 }
 
-func (*mockSchedulerStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+func (*mockSchedulerStore) ClaimAPIKeysDueRotation(context.Context, store.SystemScope, int64, int) ([]domain.APIKey, error) {
 	return nil, nil
 }
 

@@ -62,7 +62,7 @@ A paused job does not fire. Resuming schedules the next matching time; times tha
 
 If Strait was not running when a schedule was due, it starts **one** run for the most recent missed time when it comes back, then goes on normally. Earlier missed times are not run.
 
-This catch-up run is treated like any other scheduled run: the overlap policy, the execution window, and your project limits apply to it. If one of them skips it, Strait does not try that time again. Times missed before you last changed the job or pipeline, including pausing or resuming it, are not run.
+This catch-up run is treated like any other scheduled run: the overlap policy, the execution window, and your project limits apply to it. If one of them skips it, Strait does not try that time again. Times missed before you last changed the schedule are not run: its cron expression or its time zone, or whether it is paused or enabled. Other edits to the job or pipeline, such as a new timeout, keep the catch-up run.
 
 Each scheduled time creates at most one run, even when several Strait processes run the scheduler or one of them restarts in the middle of a fire. One process fires schedules at a time. When it stops, another takes over within a few seconds; if its database connection is lost without closing, the takeover waits for the database to notice.
 

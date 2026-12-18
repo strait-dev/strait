@@ -138,6 +138,8 @@ type workerOptions struct {
 	// workflows are the slugs of the workflows the worker registers in codeVersion.
 	workflows   []string
 	codeVersion string
+	// rawKey is the API key the worker connects with instead of deliveryRawKey.
+	rawKey string
 }
 
 const neverAnswers = -1
@@ -152,6 +154,9 @@ func (g *liveGateway) connect(workerID string, o workerOptions) *fakeWorker {
 	t := g.r.t
 	t.Helper()
 	ctx, cancel := context.WithCancel(g.authenticated(t))
+	if o.rawKey != "" {
+		ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+o.rawKey))
+	}
 	stream, err := g.client.StreamTasks(ctx)
 	require.NoError(t, err)
 	w := &fakeWorker{t: t, id: workerID, stream: stream, leave: cancel, ended: make(chan error, 1)}

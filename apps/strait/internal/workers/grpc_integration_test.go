@@ -58,7 +58,7 @@ func TestLivenessFlushWithANULInAWorkerID(t *testing.T) {
 			require.NoError(t, q.RegisterWorker(ctx, workerRow(registry.snapshotOf(w), "")))
 		}
 	}
-	newWorkerLiveness(registry, q, nil, time.Minute, time.Second).flush(ctx, time.Now().Add(time.Minute))
+	newWorkerLiveness(registry, q, nil, time.Minute, time.Second).flush(ctx, time.Now().Add(2*time.Second))
 	var renewed int
 	require.NoError(t, env.DB.Pool.QueryRow(ctx, `SELECT count(*) FROM workers WHERE stream_lease_expires_at > now()`).Scan(&renewed))
 	assert.Equal(t, 3, renewed, "WRK-253: the leases of the workers of other projects are renewed")
@@ -82,9 +82,8 @@ func TestIntegration_Sweep_EvictsStaleWorkers(t *testing.T) {
 
 		err)
 
-	// Cutoff: 5 minutes ago; the worker's last_seen_at is 1 hour ago so it's stale.
-	cutoff := time.Now().Add(-5 * time.Minute)
-	n, err := q.EvictStaleWorkers(ctx, cutoff)
+	// The worker was last seen an hour ago.
+	n, err := q.EvictStaleWorkers(ctx, 5*time.Minute)
 	require.NoError(t,
 
 		err)

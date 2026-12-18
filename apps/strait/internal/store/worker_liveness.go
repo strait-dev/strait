@@ -16,9 +16,11 @@ type WorkerLiveness struct {
 	WorkerID  string
 	ProjectID string
 	Status    string
-	// LeaseExpiresAt is when the stream lease ends, counted from the last
-	// heartbeat. The stored lease never moves back.
-	LeaseExpiresAt time.Time
+	// LeaseLeft is what is left of the stream lease, counted from the last
+	// heartbeat. The database turns it into a time with its own clock, which every
+	// reader of the lease judges it by, so the clock of the gateway does not
+	// matter. The stored lease never moves back.
+	LeaseLeft time.Duration
 	// Seen also refreshes last_seen_at.
 	Seen bool
 	// SlotsCarried is what domain.Worker says.
@@ -36,12 +38,12 @@ type WorkerLiveness struct {
 const flushWorkerLivenessSQL = `
 		WITH live AS MATERIALIZED (
 			SELECT u.*, string_to_array(NULLIF(u.registrations, ''), ',')::uuid[] AS names
-			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::timestamptz[], $5::boolean[], $7::int[], $8::text[], $9::text[])
-				AS u(id, project_id, status, lease_expires_at, seen, slots_carried, registrations, api_key_id)
+			FROM unnest($1::text[], $2::uuid[], $3::text[], $4::bigint[], $5::boolean[], $7::int[], $8::text[], $9::text[])
+				AS u(id, project_id, status, lease_left_ms, seen, slots_carried, registrations, api_key_id)
 		),
 		written AS (
 			UPDATE workers w SET
-				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, u.lease_expires_at),
+				stream_lease_expires_at = GREATEST(w.stream_lease_expires_at, now() + u.lease_left_ms * interval '1 millisecond'),
 				last_seen_at = CASE WHEN u.seen THEN now() ELSE w.last_seen_at END,
 				status = u.status,
 				slots_carried = u.slots_carried,
@@ -83,13 +85,13 @@ func (q *Queries) FlushWorkerLiveness(ctx context.Context, gatewayID string, wor
 	ids := make([]string, len(workers))
 	projectIDs := make([]string, len(workers))
 	statuses := make([]string, len(workers))
-	leases := make([]time.Time, len(workers))
+	leases := make([]int64, len(workers))
 	seen, carried := make([]bool, len(workers)), make([]int, len(workers))
 	registrations, apiKeyIDs := make([]string, len(workers)), make([]string, len(workers))
 	for i := range workers {
 		w := &workers[i]
 		ids[i], projectIDs[i], statuses[i] = w.WorkerID, w.ProjectID, w.Status
-		leases[i], seen[i], carried[i] = w.LeaseExpiresAt, w.Seen, w.SlotsCarried
+		leases[i], seen[i], carried[i] = w.LeaseLeft.Milliseconds(), w.Seen, w.SlotsCarried
 		registrations[i] = strings.Join(w.Registrations, ",")
 		apiKeyIDs[i] = w.APIKeyID
 	}

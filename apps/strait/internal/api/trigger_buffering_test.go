@@ -15,7 +15,6 @@ func TestNewDebouncePending_BuildsBufferedTrigger(t *testing.T) {
 	t.Parallel()
 
 	ttlSecs := 120
-	now := time.Date(2026, 6, 3, 12, 0, 0, 0, time.UTC)
 	ctx := context.WithValue(context.Background(), ctxActorIDKey, "user-1")
 	job := &domain.Job{
 		ID:                 "job-debounce",
@@ -34,7 +33,6 @@ func TestNewDebouncePending_BuildsBufferedTrigger(t *testing.T) {
 		job:     job,
 		req:     req,
 		payload: json.RawMessage(`{"customer_id":"customer-1"}`),
-		now:     now,
 	})
 	require.False(t, pending.JobID !=
 		job.ID ||
@@ -71,12 +69,8 @@ func TestNewDebouncePending_BuildsBufferedTrigger(t *testing.T) {
 	require.Equal(t, "user-1", pending.
 		CreatedBy,
 	)
-	require.True(
-		t, pending.FireAt.
-			Equal(now.
-				Add(45*
-
-					time.Second)))
+	require.Equal(t, 45*time.Second, pending.Window)
+	require.Zero(t, pending.FireAt, "the database sets the time")
 }
 
 func TestNewBatchBufferItem_BuildsBufferedTrigger(t *testing.T) {

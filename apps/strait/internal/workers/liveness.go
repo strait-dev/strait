@@ -77,7 +77,7 @@ func newStreamLiveness(reservationID, status string, now time.Time) *streamLiven
 //
 // The stored lease counts from the heartbeat it records, not from the flush, so
 // a lost node's workers are noticed no later than if each heartbeat had written
-// its own lease. See specs/workerliveness.
+// its own lease. The database counts it on its own clock. See specs/workerliveness.
 type workerLiveness struct {
 	registry *ConnectionRegistry
 	store    livenessStore
@@ -206,14 +206,14 @@ func (l *workerLiveness) writeRows(ctx context.Context, due []livenessWrite, now
 			names = d.worker.names()
 		}
 		rows[i] = store.WorkerLiveness{
-			WorkerID:       d.worker.WorkerID,
-			ProjectID:      d.worker.ProjectID,
-			Status:         d.worker.Status,
-			LeaseExpiresAt: time.Unix(0, d.heartbeat).Add(l.lease),
-			Seen:           d.seen,
-			SlotsCarried:   int(d.worker.carried),
-			APIKeyID:       d.worker.APIKeyID,
-			Registrations:  names,
+			WorkerID:      d.worker.WorkerID,
+			ProjectID:     d.worker.ProjectID,
+			Status:        d.worker.Status,
+			LeaseLeft:     l.lease - max(0, now.Sub(time.Unix(0, d.heartbeat))),
+			Seen:          d.seen,
+			SlotsCarried:  int(d.worker.carried),
+			APIKeyID:      d.worker.APIKeyID,
+			Registrations: names,
 		}
 	}
 

@@ -74,7 +74,7 @@ var unscopedReads = map[string][]string{
 	"reads across projects for a background loop and takes no SystemScope": {
 		"CountAuditEventsDeadletter", "CountEventTriggersFinishedBefore",
 		"CountPendingRetries", "CountPendingWebhookDeliveries",
-		"ListAPIKeysDueRotation", "ListAllJobSLOs",
+		"ListAllJobSLOs",
 		"ListAuditEventsDeadletter", "ListAuditEventsDeadletterWithAttempts", "ListCronPipelines",
 		"ListDLQDepthByJob", "ListDueDebouncePending", "ListDueRuns",
 		"ListExpiredRuns",

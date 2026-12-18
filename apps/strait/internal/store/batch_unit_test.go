@@ -280,7 +280,7 @@ func TestBatchBufferDeleteAndFlushable(t *testing.T) {
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "batch_max_size")
-				require.Equal(t, []any{[]string{"project-2"}, []string{"job-2"}, []string{"held-key"}, FlushableBatchPage}, args)
+				require.Equal(t, []any{[]string{"project-2"}, []string{"job-2"}, []string{"held-key"}, FlushableBatchPage, []string{"job-3"}}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						*mustBe[*string](dest[0]) = "job-1"
@@ -296,6 +296,7 @@ func TestBatchBufferDeleteAndFlushable(t *testing.T) {
 
 		var held HeldBatches
 		held.HoldProject("project-2")
+		held.HoldJob("job-3")
 		held.HoldBatch(FlushableBatch{JobID: "job-2", BatchKey: "held-key"})
 		got, err := New(db).ListFlushableBatches(context.Background(), held)
 		require.NoError(t, err)

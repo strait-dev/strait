@@ -101,7 +101,7 @@ func (f *answeredClaim) pauseAndResume() domain.JobRun {
 
 func (f *answeredClaim) sweep() {
 	f.t.Helper()
-	workers.RecoverLateResults(context.Background(), f.st, func() workers.WorkerRunResultFinalizer { return f.engine }, time.Now().Add(time.Minute))
+	workers.RecoverLateResults(context.Background(), f.st, func() workers.WorkerRunResultFinalizer { return f.engine }, -time.Minute)
 }
 
 func (f *answeredClaim) current() *domain.JobRun {

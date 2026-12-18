@@ -20,7 +20,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 	ctx := context.Background()
 
 	// handedOff seeds n tasks whose results reached the stream boundary and were
-	// never finalized, older than the recovery cutoff.
+	// never finalized, older than the recovery waits.
 	handedOff := func(t *testing.T, n int) (*store.Queries, []string) {
 		t.Helper()
 		env := mustEnv(t, ctx)
@@ -40,7 +40,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 		require.NoError(t, err)
 		return q, ids
 	}
-	cutoff := func() time.Time { return time.Now().Add(-5 * time.Minute) }
+	const waited = 5 * time.Minute
 
 	t.Run("EVT-132 nodes that claim at once finalize every task once", func(t *testing.T) {
 		q, all := handedOff(t, 60)
@@ -52,7 +52,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 			wg.Go(func() {
 				idle := 0
 				for idle < 3 {
-					got, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 7)
+					got, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 7)
 					if err != nil {
 						t.Errorf("unexpected error: %v", err)
 						return
@@ -79,36 +79,36 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 
 	t.Run("EVT-132 a node that dies holding tasks leaves them to the next sweep after a reset", func(t *testing.T) {
 		q, all := handedOff(t, 6)
-		dead, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 6)
+		dead, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 6)
 		require.NoError(t, err)
 		require.Len(t, dead, 6)
 
-		again, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 6)
+		again, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 6)
 		require.NoError(t, err)
 		assert.Empty(t, again, "tasks held by a live claim were claimed again")
 
 		for _, task := range dead {
 			require.NoError(t, q.ResetWorkerTaskFinalizingToResultReceived(ctx, task.ID))
 		}
-		next, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 6)
+		next, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 6)
 		require.NoError(t, err)
 		require.ElementsMatch(t, all, lo.Map(next, func(task domain.WorkerTask, _ int) string { return task.ID }))
 	})
 
 	t.Run("DUR-335 a claim whose client gave up leaves the task to a later claim after the lease", func(t *testing.T) {
 		q, all := handedOff(t, 3)
-		lost, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 3)
+		lost, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 3)
 		require.NoError(t, err)
 		require.Len(t, lost, 3, "the claim committed but its client never saw the rows")
 
-		fresh, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 3)
+		fresh, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 3)
 		require.NoError(t, err)
 		assert.Empty(t, fresh, "DUR-335 a claim inside its lease was taken again")
 
 		_, err = testDB.Pool.Exec(ctx,
 			`UPDATE worker_tasks SET finalizing_at = now() - interval '1 hour' WHERE id = $1`, all[0])
 		require.NoError(t, err)
-		again, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 3)
+		again, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 3)
 		require.NoError(t, err)
 		require.Len(t, again, 1, "DUR-335 a task finalizing past its lease stayed stranded")
 		assert.Equal(t, all[0], again[0].ID)
@@ -124,7 +124,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 		q, all := handedOff(t, 1)
 		_, err := testDB.Pool.Exec(ctx, `UPDATE worker_tasks SET status = 'finalizing', finalizing_at = NULL WHERE id = $1`, all[0])
 		require.NoError(t, err)
-		got, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 1)
+		got, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 1)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 	})
@@ -143,7 +143,7 @@ func TestClaimRecoverableWorkerTaskResults_CompetingNodes(t *testing.T) {
 		}
 		done := make(chan result, 1)
 		go func() {
-			got, err := q.ClaimRecoverableWorkerTaskResults(ctx, cutoff(), 3)
+			got, err := q.ClaimRecoverableWorkerTaskResults(ctx, waited, 3)
 			done <- result{ids: lo.Map(got, func(task domain.WorkerTask, _ int) string { return task.ID }), err: err}
 		}()
 		select {

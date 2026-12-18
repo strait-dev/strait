@@ -44,7 +44,8 @@ func TestSingletons(t *testing.T) {
 		inTarget := lo.FilterMap(registry, func(s Singleton, _ int) (string, bool) { return s.Name, s.FailsOverInTarget() })
 		assert.ElementsMatch(t, []string{
 			"outbox_relay", "timers", "due_runs", "cron_leader", "queue_ticker", "debounce_poller", "batch_flusher", "reaper",
-			"dependency_release", "late_worker_results", "pipeline_repair", "reaper_housekeeping", "retention_records",
+			"dependency_release", "late_worker_results", "pipeline_repair", "reaper_housekeeping", "api_key_rotation",
+			"retention_records",
 		}, inTarget)
 	})
 

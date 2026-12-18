@@ -81,12 +81,11 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 	t.Run("registers a worker at its gateway", func(t *testing.T) {
 		t.Parallel()
 
-		leaseUntil := time.Now().Add(time.Minute)
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "INSERT INTO workers")
 				require.Contains(t, sql, "ON CONFLICT (project_id, id)")
-				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1", &leaseUntil, 1, "registration-1", "", "", []string(nil)}, args)
+				require.Equal(t, []any{"worker-1", "project-1", "critical", "host-1", "v1", "active", "", "1.0", []string{"critical", "bulk"}, []string(nil), 4, "gateway-1", int64(60_000), 1, "registration-1", "", "", []string(nil)}, args)
 				return pgconn.NewCommandTag("INSERT 0 1"), nil
 			},
 		}
@@ -105,8 +104,7 @@ func TestWorkerRefsAndRegistrationUnit(t *testing.T) {
 			Status:          domain.WorkerStatusActive,
 			GatewayID:       "gateway-1",
 			RegistrationID:  "registration-1",
-
-			StreamLeaseExpiresAt: &leaseUntil,
+			StreamLease:     time.Minute,
 		}))
 	})
 
@@ -178,17 +176,16 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 	t.Run("evicts stale workers except exact active refs", func(t *testing.T) {
 		t.Parallel()
 
-		cutoff := time.Now().UTC()
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "unnest($2::text[], $3::uuid[])")
-				require.Equal(t, cutoff, args[0])
+				require.Equal(t, int64(30_000), args[0])
 				require.Equal(t, []string{"worker-1"}, args[1])
 				require.Equal(t, []string{"project-1"}, args[2])
 				return pgconn.NewCommandTag("UPDATE 3"), nil
 			},
 		}
-		got, err := New(db).EvictStaleWorkersExceptRefs(context.Background(), cutoff, []ActiveWorkerRef{{WorkerID: "worker-1", ProjectID: "project-1"}})
+		got, err := New(db).EvictStaleWorkersExceptRefs(context.Background(), 30*time.Second, []ActiveWorkerRef{{WorkerID: "worker-1", ProjectID: "project-1"}})
 		require.NoError(t, err)
 		require.Equal(t, int64(3), got)
 	})
@@ -215,7 +212,7 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 		}
 
 		want := LostWorkerTasks{Tasks: 2, RequeuedRunIDs: []string{"run-1"}}
-		got, err := New(db).RecoverStaleWorkerTasks(context.Background(), time.Now(), "stale")
+		got, err := New(db).RecoverStaleWorkerTasks(context.Background(), 0, "stale")
 		require.NoError(t, err)
 		require.Equal(t, want, got)
 		got, err = New(db).RequeueOpenWorkerTasks(context.Background(), "worker-1", "project-1", "disconnected")
@@ -232,16 +229,15 @@ func TestWorkerEvictionAndRecoverySelectorsUnit(t *testing.T) {
 	t.Run("deletes stale offline workers", func(t *testing.T) {
 		t.Parallel()
 
-		cutoff := time.Now().UTC()
 		db := &mockDBTX{
 			execFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 				require.Contains(t, sql, "DELETE FROM workers")
-				require.Equal(t, []any{cutoff}, args)
+				require.Equal(t, []any{int64(86_400_000)}, args)
 				return pgconn.NewCommandTag("DELETE 2"), nil
 			},
 		}
 		q := New(db)
-		deleted, err := q.DeleteStaleOfflineWorkers(context.Background(), cutoff)
+		deleted, err := q.DeleteStaleOfflineWorkers(context.Background(), 24*time.Hour)
 		require.NoError(t, err)
 		require.Equal(t, int64(2), deleted)
 	})
@@ -341,20 +337,15 @@ func TestWorkerTaskLookupAndRecoveryUnit(t *testing.T) {
 		t.Parallel()
 
 		now := time.Now().UTC()
-		cutoff := now.Add(-time.Minute)
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 				require.Contains(t, sql, "FOR UPDATE OF wt")
 				require.NotContains(t, sql, "SKIP LOCKED")
-				require.Len(t, args, 5)
-				require.Equal(t, []any{"result_received", cutoff, 100, "finalizing"}, args[:4])
-				leaseCutoff, ok := args[4].(time.Time)
-				require.True(t, ok, "the fifth argument is the time before which a finalizing claim has lapsed")
-				require.WithinDuration(t, time.Now().Add(-workerTaskFinalizingLease), leaseCutoff, time.Minute)
+				require.Equal(t, []any{"result_received", int64(60_000), 100, "finalizing", workerTaskFinalizingLease.Milliseconds()}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{workerTaskScanFn(now, true)}}, nil
 			},
 		}
-		got, err := New(db).ClaimRecoverableWorkerTaskResults(context.Background(), cutoff, 0)
+		got, err := New(db).ClaimRecoverableWorkerTaskResults(context.Background(), time.Minute, 0)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.Equal(t, domain.WorkerTaskStatusResultReceived, got[0].Status)

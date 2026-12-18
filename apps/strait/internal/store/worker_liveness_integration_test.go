@@ -20,7 +20,7 @@ func livenessOf(project string, ids ...string) []store.WorkerLiveness {
 	workers := make([]store.WorkerLiveness, len(ids))
 	for i, id := range ids {
 		workers[i] = store.WorkerLiveness{
-			WorkerID: id, ProjectID: project, Status: "active", LeaseExpiresAt: time.Now().Add(time.Minute), Seen: true,
+			WorkerID: id, ProjectID: project, Status: "active", LeaseLeft: time.Minute, Seen: true,
 		}
 	}
 	return workers

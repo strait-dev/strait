@@ -54,6 +54,7 @@ func TestDebouncePendingStore(t *testing.T) {
 				return &mockRow{scanFn: func(dest ...any) error {
 					*mustBe[*string](dest[0]) = mustBe[string](args[0])
 					*mustBe[*time.Time](dest[1]) = createdAt
+					*mustBe[*time.Time](dest[2]) = createdAt.Add(time.Minute)
 					return nil
 				}}
 			},
@@ -250,7 +251,6 @@ func TestDebouncePendingMutations(t *testing.T) {
 		t.Parallel()
 
 		fireAt := time.Now().UTC()
-		nextFireAt := fireAt.Add(time.Minute)
 		tests := []struct {
 			name string
 			call func(*Queries) (bool, error)
@@ -264,7 +264,7 @@ func TestDebouncePendingMutations(t *testing.T) {
 			{
 				name: "reschedule",
 				call: func(q *Queries) (bool, error) {
-					return q.RescheduleDebouncePending(context.Background(), "debounce-1", fireAt, nextFireAt)
+					return q.RescheduleDebouncePending(context.Background(), "debounce-1", fireAt, time.Minute)
 				},
 			},
 		}

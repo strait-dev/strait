@@ -4,6 +4,9 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,6 +101,8 @@ func TestAutoRotateAPIKeysInOneTransaction(t *testing.T) {
 			assert.Empty(t, got.ReplacedByKeyID, "the key is not marked without its event")
 			assert.Nil(t, got.GraceExpiresAt)
 
+			_, err = db.Pool.Exec(ctx, `UPDATE api_keys SET next_rotation_at = now() WHERE id = $1`, old.ID)
+			require.NoError(t, err)
 			r.autoRotateAPIKeys(ctx)
 
 			got, err = q.GetAPIKeyByID(ctx, scope, old.ID)
@@ -158,6 +163,94 @@ func TestAutoRotateAPIKeysInOneTransaction(t *testing.T) {
 		replacement, err := q.GetAPIKeyByID(ctx, scope, got.ReplacedByKeyID)
 		require.NoError(t, err)
 		assert.Nil(t, replacement.RevokedAt)
+	})
+
+	dueKey := func(t *testing.T) (*domain.APIKey, store.ProjectScope) {
+		t.Helper()
+		require.NoError(t, db.CleanTables(ctx))
+		project := testutil.ID("rotate")
+		require.NoError(t, q.CreateProject(ctx, &domain.Project{ID: project, OrgID: "org-1", Name: "rotate"}))
+		days, due, expires := 30, time.Now().Add(-time.Hour), time.Now().Add(20*24*time.Hour)
+		old := &domain.APIKey{
+			ProjectID: project, Name: "deploy", KeyHash: testutil.ID("hash"), KeyPrefix: "strait_old12", Scopes: []string{"jobs:read"},
+			ExpiresAt: &expires, RotationIntervalDays: &days, NextRotationAt: &due,
+			RotationWebhookURL: rotationWebhookURLForTest(t), RotationWebhookSecret: rotationWebhookSecretForTest(),
+		}
+		require.NoError(t, q.CreateAPIKey(ctx, old))
+		scope, err := store.NewProjectScope(project)
+		require.NoError(t, err)
+		return old, scope
+	}
+
+	t.Run("SEC-106 a key is rotated once while a process of an earlier release rotates under the recovery lock", func(t *testing.T) {
+		old, scope := dueKey(t)
+		var delivered atomic.Int64
+		ok := successfulRotationWebhookClient()
+		counting := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			delivered.Add(1)
+			return ok.Transport.RoundTrip(req)
+		})}
+		reaper := func() *Reaper {
+			r := newSignedAutoRotateReaper(q)
+			r.rotationWebhookClient = counting
+			return r
+		}
+		// The earlier release has read the key and holds the recovery lock until it is done with it.
+		conn, err := db.Pool.Acquire(ctx)
+		require.NoError(t, err)
+		defer conn.Release()
+		_, err = conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, reaperAdvisoryLockID)
+		require.NoError(t, err)
+
+		reaper().autoRotateAPIKeys(ctx)
+		assert.Zero(t, delivered.Load(), "the key may be in the hands of the earlier release")
+		read, err := q.GetAPIKeyByID(ctx, scope, old.ID)
+		require.NoError(t, err)
+		read.RotationWebhookURL, read.RotationWebhookSecret = old.RotationWebhookURL, old.RotationWebhookSecret
+		reaper().autoRotateAPIKey(ctx, *read)
+		_, err = conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, reaperAdvisoryLockID)
+		require.NoError(t, err)
+
+		reaper().autoRotateAPIKeys(ctx)
+
+		assert.EqualValues(t, 1, delivered.Load(), "the customer is sent one key")
+		got, err := q.GetAPIKeyByID(ctx, scope, old.ID)
+		require.NoError(t, err)
+		require.NotEmpty(t, got.ReplacedByKeyID)
+		replacement, err := q.GetAPIKeyByID(ctx, scope, got.ReplacedByKeyID)
+		require.NoError(t, err)
+		assert.Nil(t, replacement.RevokedAt, "and that key works")
+	})
+
+	t.Run("SEC-107 the old key goes on working when the webhook answers after the timeout", func(t *testing.T) {
+		old, scope := dueKey(t)
+		received := make(chan string, 1)
+		r := newSignedAutoRotateReaper(q)
+		r.rotationWebhookClient = &http.Client{
+			Timeout: 50 * time.Millisecond,
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				var body struct {
+					NewKeyID string `json:"new_key_id"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+					return nil, err
+				}
+				received <- body.NewKeyID
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}),
+		}
+
+		r.autoRotateAPIKeys(ctx)
+
+		delivered, err := q.GetAPIKeyByID(ctx, scope, <-received)
+		require.NoError(t, err)
+		assert.NotNil(t, delivered.RevokedAt, "a key whose delivery was not confirmed does not work")
+		got, err := q.GetAPIKeyByID(ctx, scope, old.ID)
+		require.NoError(t, err)
+		assert.Nil(t, got.RevokedAt)
+		assert.Nil(t, got.GraceExpiresAt, "the old key has no end")
+		assert.Empty(t, got.ReplacedByKeyID)
 	})
 
 	t.Run("SEC-101 a finished rotation keeps its replacement when it is abandoned or finished again", func(t *testing.T) {

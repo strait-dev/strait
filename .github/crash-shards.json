@@ -82,6 +82,12 @@
     "seconds": 75
   },
   {
+    "name": "gateway-clock",
+    "job": 6,
+    "run": "^TestGatewayKilledWithAFastClock$",
+    "seconds": 50
+  },
+  {
     "name": "gateway-partition",
     "job": 1,
     "run": "^(TestGatewayPartition|TestGatewayKilledNearTheWorkerLimit)$",

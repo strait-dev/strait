@@ -309,9 +309,10 @@ func reaperScanTicks(interval, staleThreshold time.Duration) (tick time.Duration
 	return interval / time.Duration(cycleEach), cycleEach
 }
 
-// Jobs returns the reaper's passes: run recovery, pipeline repair and
-// housekeeping. Each has its own lock, so a slow delete or pipeline repair does
-// not hold up the look for stale runs.
+// Jobs returns the reaper's passes: run recovery, pipeline repair, housekeeping
+// and the rotation of API keys. Each has its own lock, so a slow delete, a
+// pipeline repair or the endpoint of a customer does not hold up the look for
+// stale runs.
 func (r *Reaper) Jobs() []Job {
 	return []Job{
 		r.Job(),
@@ -331,6 +332,14 @@ func (r *Reaper) Jobs() []Job {
 				if r.retentionEnabled {
 					r.reapOutboxRetention(ctx)
 				}
+				return nil
+			},
+		},
+		{
+			Name: apiKeyRotationName, Long: true, Loop: apiKeyRotationName, Interval: r.interval, Logger: r.logger,
+			LockID: apiKeyRotationLockID, Locker: r.advisoryLocker,
+			Pass: func(ctx context.Context) error {
+				r.autoRotateAPIKeys(ctx)
 				return nil
 			},
 		},
@@ -390,15 +399,13 @@ func (r *Reaper) runMaintenanceCycle(ctx context.Context) {
 	r.recoverRuns(ctx)
 	r.repairPipelines(ctx)
 	r.keepHouse(ctx)
+	r.autoRotateAPIKeys(ctx)
 }
 
-// recoverRuns also rotates API keys: a rotation has no guard of its own, and
-// this lock is the one a node of an earlier release rotates under.
 func (r *Reaper) recoverRuns(ctx context.Context) {
 	r.reapStale(ctx)
 	r.reapExpired(ctx)
 	r.reapStuckWebhookDeliveries(ctx)
-	r.autoRotateAPIKeys(ctx)
 }
 
 func (r *Reaper) repairPipelines(ctx context.Context) {

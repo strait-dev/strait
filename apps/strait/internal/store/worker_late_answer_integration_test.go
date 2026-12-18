@@ -52,7 +52,7 @@ func TestRecordLateWorkerAnswer(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, again)
 
-			claimed, err := q.ClaimRecoverableWorkerTaskResults(ctx, time.Now().Add(time.Minute), 10)
+			claimed, err := q.ClaimRecoverableWorkerTaskResults(ctx, -time.Minute, 10)
 			require.NoError(t, err)
 			require.Len(t, claimed, 1)
 			assert.Equal(t, answer.TaskID, claimed[0].ID)

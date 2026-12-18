@@ -279,7 +279,7 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 	require.NoError(t, q.UpsertDebouncePending(ctx,
 		due))
 
-	staleUpdated, err := q.RescheduleDebouncePending(ctx, due.ID, originalFireAt.Add(time.Second), time.Now().UTC().Add(5*time.Minute))
+	staleUpdated, err := q.RescheduleDebouncePending(ctx, due.ID, originalFireAt.Add(time.Second), 5*time.Minute)
 	require.NoError(t, err)
 	require.False(t, staleUpdated)
 
@@ -289,8 +289,7 @@ func TestRescheduleDebouncePending_OnlyIfFireAtUnchanged(t *testing.T) {
 		1 || stillDue[0].ID != due.
 		ID)
 
-	nextFireAt := time.Now().UTC().Add(5 * time.Minute).Truncate(time.Microsecond)
-	rescheduled, err := q.RescheduleDebouncePending(ctx, due.ID, originalFireAt, nextFireAt)
+	rescheduled, err := q.RescheduleDebouncePending(ctx, due.ID, originalFireAt, 5*time.Minute)
 	require.NoError(t, err)
 	require.True(t, rescheduled)
 

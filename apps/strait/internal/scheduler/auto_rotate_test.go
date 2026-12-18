@@ -33,7 +33,7 @@ type mockAutoRotateStore struct {
 
 var _ AutoRotateAPIKeysStore = (*mockAutoRotateStore)(nil)
 
-func (m *mockAutoRotateStore) ListAPIKeysDueRotation(ctx context.Context) ([]domain.APIKey, error) {
+func (m *mockAutoRotateStore) ClaimAPIKeysDueRotation(ctx context.Context, _ store.SystemScope, _ int64, _ int) ([]domain.APIKey, error) {
 	if m.listDueRotationFn != nil {
 		return m.listDueRotationFn(ctx)
 	}

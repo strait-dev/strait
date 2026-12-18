@@ -141,7 +141,8 @@ func TestTRIG030_DowntimeBoundaries(t *testing.T) {
 		})
 	}
 
-	t.Run("TRIG-030 a schedule defined after its latest time waits for the next one", func(t *testing.T) {
+	// The fake arms a schedule at its UpdatedAt, as the triggers arm the row when the schedule itself changes.
+	t.Run("TRIG-030 a schedule armed after its latest time waits for the next one", func(t *testing.T) {
 		t.Parallel()
 		sink := &trigRunSink{}
 		st := missedJobStore(t, func(j *domain.Job) { j.UpdatedAt = missedNine.Add(31 * time.Minute) })
@@ -259,7 +260,7 @@ func TestTRIG033_CatchUpIsAnOrdinaryFire(t *testing.T) {
 	t.Run("TRIG-033 resuming replays nothing from the pause", func(t *testing.T) {
 		t.Parallel()
 		sink := &trigRunSink{}
-		// Resume stamps the definition, so every time before it is out of reach.
+		// Resuming arms the schedule again, so every time before it is out of reach.
 		st := missedJobStore(t, func(j *domain.Job) { j.UpdatedAt = back })
 		restartScheduler(t, st, sink, back.Add(time.Minute))
 		assert.Zero(t, sink.count())

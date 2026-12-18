@@ -665,7 +665,7 @@ func TestAPIKeyRotationAndExpiryListsUnit(t *testing.T) {
 		CacheVersion: 12,
 	}
 
-	t.Run("lists due rotation and expiring soon keys", func(t *testing.T) {
+	t.Run("lists expiring soon keys", func(t *testing.T) {
 		t.Parallel()
 
 		tests := []struct {
@@ -674,13 +674,6 @@ func TestAPIKeyRotationAndExpiryListsUnit(t *testing.T) {
 			wantSQL string
 			wantArg []any
 		}{
-			{
-				name: "due rotation",
-				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysDueRotation(context.Background())
-				},
-				wantSQL: "next_rotation_at <= NOW()",
-			},
 			{
 				name: "expiring soon",
 				call: func(q *Queries) ([]domain.APIKey, error) {
@@ -711,7 +704,7 @@ func TestAPIKeyRotationAndExpiryListsUnit(t *testing.T) {
 		}
 	})
 
-	t.Run("list rotation and expiry functions wrap query scan and row errors", func(t *testing.T) {
+	t.Run("the list of expiring keys wraps query scan and row errors", func(t *testing.T) {
 		t.Parallel()
 
 		tests := []struct {
@@ -721,30 +714,6 @@ func TestAPIKeyRotationAndExpiryListsUnit(t *testing.T) {
 			queryErr   error
 			wantSubstr string
 		}{
-			{
-				name: "rotation query",
-				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysDueRotation(context.Background())
-				},
-				queryErr:   errors.New("query failed"),
-				wantSubstr: "list api keys due rotation",
-			},
-			{
-				name: "rotation scan",
-				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysDueRotation(context.Background())
-				},
-				rows:       &mockRows{scanFns: []func(dest ...any) error{func(...any) error { return errors.New("scan failed") }}},
-				wantSubstr: "list api keys due rotation scan",
-			},
-			{
-				name: "rotation rows",
-				call: func(q *Queries) ([]domain.APIKey, error) {
-					return q.ListAPIKeysDueRotation(context.Background())
-				},
-				rows:       &mockRows{err: errors.New("rows failed")},
-				wantSubstr: "rows failed",
-			},
 			{
 				name: "expiry query",
 				call: func(q *Queries) ([]domain.APIKey, error) {

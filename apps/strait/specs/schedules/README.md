@@ -33,10 +33,12 @@ second run.
 |---|---|---|---|
 | `Schedules.cfg` | the code, 1 crash and 1 failed call | every property in the module | holds, 225,824 distinct states |
 | `SchedulesHandover.cfg` | the code, 1 leader session lost mid-pass | every property in the module | holds, 250,814 distinct states |
+| `SchedulesEdit.cfg` | the code, 1 edit that leaves the schedule alone and 1 failed call | every property in the module | holds, 98,139 distinct states |
 | `SchedulesCombined.cfg` | the code, all three at once | the invariants | holds, 10,061,155 distinct states |
 | `SchedulesBroken.cfg` | mutated: no `AdvanceInFireTx` | `NeverLost` | must fail |
 | `SchedulesBrokenPipelineAdvance.cfg` | mutated: no `AdvanceAfterRun` | `NeverLost` | must fail |
 | `SchedulesBrokenForgottenWatermark.cfg` | mutated: no `KeepWatermark` | `NeverLost` | must fail |
+| `SchedulesBrokenEditDropsMissed.cfg` | mutated: no `EditKeepsMissed` | `NeverLost` | must fail |
 | `SchedulesBrokenNoClaimKey.cfg` | mutated: no `ClaimKey` | `AtMostOneRunPerFire` | must fail |
 | `SchedulesBrokenNoUniqueFireKey.cfg` | mutated: no `UniqueFireKey` | `AtMostOneRunPerFire` | must fail |
 
@@ -50,6 +52,8 @@ Each mutation removes one guard of the code:
   engine wrote the run.
 - `KeepWatermark`: a failed fire is put off by moving `next_fire_at` only. The next pass plans from
   the new value and the failed time is older than it.
+- `EditKeepsMissed`: a late time is compared with `updated_at` of the job or pipeline. Any edit after it,
+  such as a new timeout, drops it without a run.
 - `ClaimKey`: the row alone does not know what an earlier version of Strait fired before the
   backfill, so a fire without its key repeats it.
 - `UniqueFireKey`: a leader loses its session, stalls past its lease after seeing no run, and the
@@ -58,7 +62,7 @@ Each mutation removes one guard of the code:
 ## Bounds
 
 One schedule; 2 processes; 2 due times one minute apart, then none for a while; a lease of 2
-minutes; up to 1 process death, 1 failed call and 1 lost leader session. Liveness is not checked in
+minutes; up to 1 process death, 1 failed call, 1 lost leader session and 1 edit. Liveness is not checked in
 `SchedulesCombined.cfg`: it does not fit in memory there.
 
 ## What each action stands for
@@ -74,6 +78,7 @@ minutes; up to 1 process death, 1 failed call and 1 lost leader session. Livenes
 | `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startCronPipelineRun` and `settleRefusedPipelineFire`, `internal/scheduler/cron.go` |
 | `WfTrigger` | `TriggerPipeline`; `CreatePipelineRunBootstrap`, `internal/store/pipeline_runs.go`; `idx_runs_pipeline_cron_fire` |
 | `WfAdvance` | `MoveSchedules` after the fire is decided |
+| `Edit` | `UpdateJob` or `UpdatePipeline` with the cron, time zone, pause and enabled state unchanged: the arm triggers do not run |
 | `Finish` | an active run reaches a final state |
 
 ## Observed, not a broken documented promise
@@ -88,8 +93,8 @@ minutes; up to 1 process death, 1 failed call and 1 lost leader session. Livenes
 
 ## Left out
 
-Cron expressions, time zones and daylight saving (`cronLastDue` is taken to be right); the rule that
-a time before the last definition change is not replayed; pause, disable or delete while a pass runs
+Cron expressions, time zones and daylight saving (`cronLastDue` is taken to be right); a change
+of the schedule itself, pause, disable or delete while a pass runs
 (the arm triggers rewrite or delete the row, and the compare-and-set then leaves it alone); quotas,
 rate limits and throttled enqueues (each is a decision that claims the time); execution windows; the
 expiry and cleanup of kept claims (25 hours or more); manual triggers beside a fire; root steps of a

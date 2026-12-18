@@ -398,7 +398,8 @@ pipelines, `EVT` for the outbox, and `TRIG` for schedules.
   answer (DUR-442). `gateway_engine_kills_test.go`: the engine killed with the gateway, in both start orders
   (DUR-049), and alone (DUR-443). `gateway_partition_test.go`: a gateway cut off from its worker and the
   database while the worker connects to another (WRK-117). `gateway_worker_limit_test.go`: a gateway killed
-  with more than half of the workers its API key may connect (WRK-115). `gateway_failover_test.go`: the primary killed
+  with more than half of the workers its API key may connect (WRK-115). `gateway_clock_test.go`: a gateway
+  killed while its clock is an hour ahead (WRK-284). `gateway_failover_test.go`: the primary killed
   under worker runs on two gateways (DUR-444). What they check of every run is `checkWorkerRuns` in
   `gateway_rounds_test.go`: the ledgers of the fake workers against the rows.
 - `partition_test.go`: the partition itself, and a gateway behind one (DUR-440).

@@ -34,6 +34,8 @@ while another has lost its session, and the third still leads. With two engines 
 |---|---|---|
 | `LeaderFailover.cfg` | one leader, one run for each time, a standby always exists, the loop leads again, no time is lost | passes, 6,178 states |
 | `LeaderFailoverTwoLeaders.cfg` | the leader notices too late, two lead, and each time still has one run | passes, 7,972 states |
+| `LeaderFailoverLostRun.cfg` | a run lost at any step is found within one scan interval of a leader that works | passes, 13,578 states |
+| `LeaderFailoverBrokenCallsInPass.cfg` | the pass that looks for lost runs also calls endpoints of customers | a lost run waits for the endpoints |
 | `LeaderFailoverBroken.cfg` | the leader notices after the server frees the lock | two leaders |
 | `LeaderFailoverBrokenNoFireKey.cfg` | the same, and a fire claims no key | two runs for one time |
 | `LeaderFailoverBrokenNoLease.cfg` | the server never ends the silent session | nobody leads again |
@@ -73,6 +75,10 @@ when their lease is over (DUR-006, `TestP0BarFailover`):
 | The retry delay of the requeued run | 1 s by default, with jitter |
 | The claim by a surviving process | the delayed poller releases the retry when it is due; when the kill also took its leader, within about two intervals (`POLLER_INTERVAL`, 1 s) |
 
+The third step holds because the pass that looks for stale runs waits for no endpoint of a customer:
+the rotation of API keys, which does, is the singleton `api_key_rotation` with a lock of its own.
+`TestReaperRecovery_DUR375_HangingRotationWebhooksDoNotDelayLostRuns` shows it.
+
 The sum is under 30 s, against the bar of 45 s: the three kills of the test came back after 21.1,
 26.0 and 27.0 s. Only the scan interval is new, and it changes how often an existing step runs,
 not the protocol: the model of the lock and of the run (`specs/runs`) are unchanged. When the
@@ -92,6 +98,9 @@ network goes silent as well, the lock waits for the 21 s above, and the two add 
 | `Read` | `TakeDueSchedules` returns the schedules that are due |
 | `Commit` | the fire transaction (`runFireTx`) claims the fire key, writes the run and moves the schedule |
 | `RollBack` | the canceled context ends the fire transaction |
+| `LoseRun` | an engine or a worker dies and the lease of its run ends |
+| `Wait`, `Look` | the scan ticks of the `reaper` job (`reaperScanTicks`), and `reapStale` |
+| `Call` | a step of the same pass that waits for endpoints of customers. Only the broken configuration has one |
 
 ## Assumptions
 

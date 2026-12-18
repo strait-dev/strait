@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func (s *passRecordingStore) ResetStuckWebhookDeliveries(context.Context) (int64
 	return 0, nil
 }
 
-func (s *passRecordingStore) ListAPIKeysDueRotation(context.Context) ([]domain.APIKey, error) {
+func (s *passRecordingStore) ClaimAPIKeysDueRotation(context.Context, store.SystemScope, int64, int) ([]domain.APIKey, error) {
 	s.note("key rotation")
 	return nil, nil
 }
@@ -79,9 +80,10 @@ func (s *passRecordingStore) note(pass string) { s.passes = append(s.passes, pas
 func TestReaperJobs(t *testing.T) {
 	t.Parallel()
 
-	recovery := []string{"stale runs", "expired runs", "stuck deliveries", "key rotation"}
+	recovery := []string{"stale runs", "expired runs", "stuck deliveries"}
 	repair := []string{"received events", "stalled pipelines", "orphaned steps"}
 	housekeeping := []string{"dead letter depth", "queue depth", "dead keys", "audit dead letter"}
+	rotation := []string{"key rotation"}
 	newReaper := func() (*Reaper, *passRecordingStore) {
 		st := &passRecordingStore{mockReaperStore: &mockReaperStore{}}
 		return NewReaper(st, time.Minute, 0, 0, 0, false, nil), st
@@ -97,6 +99,7 @@ func TestReaperJobs(t *testing.T) {
 			{name: "reaper", lock: reaperAdvisoryLockID, passes: recovery},
 			{name: "pipeline_repair", lock: pipelineRepairLockID, passes: repair},
 			{name: "reaper_housekeeping", lock: reaperHousekeepingLockID, passes: housekeeping},
+			{name: "api_key_rotation", lock: apiKeyRotationLockID, passes: rotation},
 		}
 		r, st := newReaper()
 		jobs := r.Jobs()
@@ -118,6 +121,6 @@ func TestReaperJobs(t *testing.T) {
 
 		r.ReapOnce(context.Background())
 
-		assert.Equal(t, append(append(append([]string{}, recovery...), repair...), housekeeping...), st.passes)
+		assert.Equal(t, slices.Concat(recovery, repair, housekeeping, rotation), st.passes)
 	})
 }

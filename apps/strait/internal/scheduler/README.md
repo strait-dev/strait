@@ -89,16 +89,22 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    batch commits; the starts and the fire transactions of all workers share `CRON_FIRE_WORKERS` slots, so
    cron never holds more background connections than that. A leader holds the lock for one 30 s term
    and asks again.
-3. **Reaper** (`reaper.go`). Three jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
+3. **Reaper** (`reaper.go`). Four jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
    recovers runs: stale runs (heartbeat lost) are requeued with backoff or ended with failure reason
    `crash` once their attempts are spent, using batched run moves; expired runs end; stuck webhook
-   deliveries are reset; API keys due are rotated (`api_key_rotation.go`): the mark and its audit event are one transaction, and a rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). Stale detection runs on shorter scan ticks than
+   deliveries are reset. No step of it waits for an endpoint of a customer. Stale detection runs on shorter scan ticks than
    the rest so a lost run is found within a quarter of the stale threshold. `pipeline_repair`
    handles stalled pipelines, orphaned step runs and received events a step
    missed; orphaned step job runs and waiting step reopens are read in one batch per
    pass, with single reads as the fallback when a batch read fails.
    `reaper_housekeeping` deletes what is past its window, replays the audit dead letter and
-   reports job queue depth.
+   reports job queue depth. `api_key_rotation` (`api_key_rotation.go`) rotates the API keys that are
+   due. `ClaimAPIKeysDueRotation` takes them in batches in which projects take turns, and puts the next
+   try of each key off, from 5 minutes to 6 hours, so keys that cannot rotate hold up no other. A pass
+   claims for one minute at most. The mark of the old key and its audit event are one transaction, and a
+   rotation that ended early is made again, which revokes the key it left (`specs/auditedchange`). The
+   claim takes nothing while a process holds the `reaper` lock, because the release before this one
+   rotates under it; it can go once no such release runs.
 4. **Ready-run reconciler** (`ready_run_reconciler.go`). Every 10 s it re-emits ready events for
    `queued` runs that lost theirs, releases parked runs that have room and runs behind endpoint
    gates that opened. It is the repair for a crash between a run's row and its event.
@@ -157,9 +163,12 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
   the advisory lock. A refusal puts the refused trigger off by 5 minutes and leaves the ones behind it
   (the project's, or the job's when its own rate limit refused) due for the next pass.
 - `BatchFlusher` reads due batches a page at a time, projects in turn and oldest first, up to 16
-  pages a pass. A batch that cannot flush (its project is over a limit, or its write failed) is
+  pages a pass. A batch that cannot flush (its project or job is over a limit, or its write failed) is
   put off until the next pass, so it never takes another batch's place in a page. The batches of a
-  disabled job are not listed; they wait for the job or the 24 hour sweep.
+  disabled or paused job are not listed; they wait for the job or the 24 hour sweep.
+- A debounced or batched trigger is admitted when it fires, in `fire_limits.go`: one transaction takes
+  the project's admission lock, reads the job, and counts the queued, executing and daily cost quotas
+  and the job's rate limit before it writes the run ([specs/batch-flush](../../specs/batch-flush/README.md)).
 - A stale run is retried by the job's `RetryPolicy`, as an executor would. A policy with a window or a time limit is judged
   on the database clock, and its runs wait for the next pass when that cannot be read.
 - A job that cannot be read leaves its stale runs for the next pass: ending them could end a run

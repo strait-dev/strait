@@ -108,21 +108,18 @@ func cronLastDueFrom(schedule cron.Schedule, first, now time.Time) (last, next t
 
 // planSchedule reads a due schedule at now. Every scheduled time from the
 // watermark on is undecided; only the latest due one is fired, and it stands for
-// the ones before it. definitionChanged is the last change to the job or
-// pipeline: a missed time before it belongs to an older definition and is not
-// fired.
-func planSchedule(schedule cron.Schedule, watermark, definitionChanged, now time.Time) cronPlan {
+// the ones before it. A change of the schedule itself arms the row again, which
+// sets the watermark to that moment, so a time of an older expression or of a
+// pause is before the watermark. Any other edit of the job or pipeline leaves the
+// watermark, and with it the missed time, alone.
+func planSchedule(schedule cron.Schedule, watermark, now time.Time) cronPlan {
 	next, slot := planCronTimes(schedule, watermark, now)
 	plan := cronPlan{next: next}
 	if slot.IsZero() || slot.Before(watermark) {
 		return plan
 	}
-	catchUp := now.Sub(slot) > cronOnTimeWindow
-	if catchUp && !slot.After(definitionChanged) {
-		return plan
-	}
 	plan.fires = true
-	plan.fire = cronFire{scheduledAt: slot, catchUp: catchUp}
+	plan.fire = cronFire{scheduledAt: slot, catchUp: now.Sub(slot) > cronOnTimeWindow}
 	return plan
 }
 

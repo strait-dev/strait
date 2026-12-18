@@ -39,6 +39,7 @@ What stops with each one:
 | `queue_ticker` | Ready events that came back to the queue, and the rotation of the event tables. Runs still start, because a claim ticks the queue itself. |
 | `outbox_relay` | Live updates, webhooks, notifications and log drains. See [Live Updates Outage](/operations/live-updates-outage). |
 | `reaper` | Recovery of runs whose engine or worker died |
+| `api_key_rotation` | Automatic rotation of API keys. The old keys go on working. |
 | `dependency_release` | Jobs that wait for another job |
 | `debounce_poller`, `batch_flusher` | Debounced and batched triggers |
 | `retention_*`, `sweep_*`, `purge_*`, `partition_*` and the other slow ones | Upkeep. Runs are not affected. |

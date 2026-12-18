@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"sync/atomic"
-	"time"
 
 	"strait/internal/config"
 	"strait/internal/domain"
@@ -78,8 +77,7 @@ func newLateResultsJob(deps workerRuntimeDeps) scheduler.Job {
 		Locker:   deps.queries,
 		Logger:   slog.Default(),
 		Pass: func(ctx context.Context) error {
-			cutoff := time.Now().Add(-deps.config.WorkerHeartbeatTimeout)
-			workers.RecoverLateResults(ctx, deps.queries, deps.lateResults.get, cutoff)
+			workers.RecoverLateResults(ctx, deps.queries, deps.lateResults.get, deps.config.WorkerHeartbeatTimeout)
 			return nil
 		},
 	}

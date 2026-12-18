@@ -36,7 +36,6 @@ var engineUnscopedReads = map[string]string{
 	"scheduler.GetPlanBaseline":                             "reads no tenant row",
 	"scheduler.GetRun":                                      "platform loop: the reaper reads the run of an outbox row it holds the id of",
 	"scheduler.GetRunsByIDs":                                "platform loop: the reaper reads terminal job runs of orphaned steps",
-	"scheduler.ListAPIKeysDueRotation":                      "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListAllJobSLOs":                              "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListAuditEventsDeadletterWithAttempts":       "platform loop: reads rows of every project and takes no request scope",
 	"scheduler.ListDLQDepthByJob":                           "platform loop: reads rows of every project and takes no request scope",

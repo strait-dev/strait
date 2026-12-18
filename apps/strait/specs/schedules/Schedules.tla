@@ -17,12 +17,14 @@ CONSTANTS
     MaxCrashes,      \* processes that die, and later start again
     MaxFaults,       \* fires that end in a transient error
     MaxDrops,        \* leader sessions lost while the process keeps working
+    MaxEdits,        \* edits of the job or pipeline that leave its schedule alone
     \* Guards of the code. A configuration that turns one off is a mutation.
     AdvanceInFireTx, \* a job's next_fire_at commits with its run
     AdvanceAfterRun, \* a pipeline's next_fire_at moves only once decided
     ClaimKey,        \* a fire claims its fire key
     KeepWatermark,   \* a put-off fire keeps pending_since
-    UniqueFireKey    \* one cron pipeline run per fire key
+    UniqueFireKey,   \* one cron pipeline run per fire key
+    EditKeepsMissed  \* a missed time is not compared with the last edit
 
 VARIABLES
     kind, policy,    \* chosen once
@@ -36,10 +38,14 @@ VARIABLES
     skipped,         \* fire times decided without a run (overlap skip)
     inst,            \* each process
     crashes, faults, drops,
+    edits,           \* edits so far
+    editedAt,        \* updated_at of the job or pipeline
     overlapped       \* history: skip created a run beside an active one
 
 vars == <<kind, policy, now, row, rowLock, leaderLock, claim, created, active,
-          skipped, inst, crashes, faults, drops, overlapped>>
+          skipped, inst, crashes, faults, drops, edits, editedAt, overlapped>>
+
+edit == <<edits, editedAt>>
 
 FireTimes == 1..LastFire
 MaxClock == LastFire + Lease + 1
@@ -90,6 +96,8 @@ TypeOK ==
     /\ crashes \in 0..MaxCrashes
     /\ faults \in 0..MaxFaults
     /\ drops \in 0..MaxDrops
+    /\ edits \in 0..MaxEdits
+    /\ editedAt \in 0..MaxClock
     /\ overlapped \in BOOLEAN
 
 \* Either the schedule was just armed (the trigger wrote next_fire_at = its
@@ -113,6 +121,8 @@ Init ==
     /\ crashes = 0
     /\ faults = 0
     /\ drops = 0
+    /\ edits = 0
+    /\ editedAt = 0
     /\ overlapped = FALSE
 
 AnyActive == \E t \in FireTimes : active[t] > 0
@@ -216,6 +226,15 @@ Finish(t) ==
     /\ UNCHANGED <<kind, policy, now, row, rowLock, leaderLock, claim, created,
                    skipped, inst, crashes, faults, drops, overlapped>>
 
+\* UpdateJob or UpdatePipeline with the cron, the time zone, the pause and the
+\* enabled state unchanged: updated_at moves and the arm trigger does nothing.
+Edit ==
+    /\ edits < MaxEdits
+    /\ edits' = edits + 1
+    /\ editedAt' = now
+    /\ UNCHANGED <<kind, policy, now, row, rowLock, leaderLock, claim, created,
+                   active, skipped, inst, crashes, faults, drops, overlapped>>
+
 ---------------------------------------------------------------------------
 (* Taking a due row: TakeDueSchedules and planSchedule. *)
 
@@ -228,7 +247,9 @@ Take(i) ==
            nxt  == NextAfter(now)
            pass == [pc |-> "idle", t |-> t, seenAt |-> row.at,
                     mark |-> mark, nxt |-> nxt]
-       IN IF t = 0 \/ t < mark
+           \* The mutation drops a time that is late and not after the last edit.
+           stale == ~EditKeepsMissed /\ t < now /\ t <= editedAt
+       IN IF t = 0 \/ t < mark \/ stale
           THEN \* nothing to fire: only the next time is written
                /\ row' = [at |-> nxt, since |-> None]
                /\ UNCHANGED <<inst, rowLock>>
@@ -400,22 +421,24 @@ WfStep(i) ==
     \/ WfTrigger(i) \/ WfKeep(i) \/ WfAdvance(i)
 
 Next ==
-    \/ Tick
-    \/ \E i \in Instances :
-          \/ Acquire(i) \/ Drop(i) \/ EndTerm(i) \/ Crash(i) \/ Restart(i)
-          \/ Fault(i) \/ Defer(i) \/ Take(i) \/ JobStep(i) \/ WfStep(i)
-    \/ \E t \in FireTimes : Finish(t)
+    \/ Edit
+    \/ /\ UNCHANGED edit
+       /\ \/ Tick
+          \/ \E i \in Instances :
+                \/ Acquire(i) \/ Drop(i) \/ EndTerm(i) \/ Crash(i) \/ Restart(i)
+                \/ Fault(i) \/ Defer(i) \/ Take(i) \/ JobStep(i) \/ WfStep(i)
+          \/ \E t \in FireTimes : Finish(t)
 
 Fairness ==
-    /\ WF_vars(Tick)
+    /\ WF_vars(Tick /\ UNCHANGED edit)
     /\ \A i \in Instances :
-          /\ WF_vars(Restart(i))
-          /\ SF_vars(Acquire(i))
-          /\ WF_vars(EndTerm(i))
-          /\ SF_vars(Take(i))
-          /\ WF_vars(Defer(i))
-          /\ WF_vars(JobStep(i))
-          /\ WF_vars(WfStep(i))
+          /\ WF_vars(Restart(i) /\ UNCHANGED edit)
+          /\ SF_vars(Acquire(i) /\ UNCHANGED edit)
+          /\ WF_vars(EndTerm(i) /\ UNCHANGED edit)
+          /\ SF_vars(Take(i) /\ UNCHANGED edit)
+          /\ WF_vars(Defer(i) /\ UNCHANGED edit)
+          /\ WF_vars(JobStep(i) /\ UNCHANGED edit)
+          /\ WF_vars(WfStep(i) /\ UNCHANGED edit)
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 

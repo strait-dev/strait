@@ -187,6 +187,8 @@ func TestBatchFlusher_GetJobReturnsError(t *testing.T) {
 
 // covMockBatchStoreWithJobError is a batch store that returns an error from GetJob.
 type covMockBatchStoreWithJobError struct {
+	noFireLimits
+
 	flushable []store.FlushableBatch
 }
 
@@ -195,7 +197,7 @@ func (m *covMockBatchStoreWithJobError) ListFlushableBatches(context.Context, st
 }
 
 func (m *covMockBatchStoreWithJobError) WithTx(ctx context.Context, fn func(context.Context, store.DBTX) error) error {
-	return fn(ctx, nil)
+	return fn(ctx, &mockDebounceTx{store: &mockDebounceStore{}})
 }
 
 func (m *covMockBatchStoreWithJobError) DrainBatchBufferInTx(

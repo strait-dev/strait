@@ -26,7 +26,6 @@ func (s *Server) handleDebounceTrigger(ctx context.Context, state *triggerReques
 		job:     job,
 		req:     req,
 		payload: state.payload,
-		now:     time.Now(),
 	})
 	//nolint:nilaway // prepareTriggerRequest returns a nil state only with an error
 	if err := s.withTriggerLimitGuard(ctx, job, state.projectQuota, func(guardCtx context.Context, _ store.DBTX) error {
@@ -141,7 +140,6 @@ type debouncePendingRequest struct {
 	job     *domain.Job
 	req     TriggerRequest
 	payload json.RawMessage
-	now     time.Time
 }
 
 func newDebouncePending(ctx context.Context, request debouncePendingRequest) *domain.DebouncePending {
@@ -157,7 +155,7 @@ func newDebouncePending(ctx context.Context, request debouncePendingRequest) *do
 		TTLSecs:        request.req.TTLSecs,
 		TriggeredBy:    domain.TriggerDebounce,
 		CreatedBy:      actorFromContext(ctx),
-		FireAt:         request.now.Add(time.Duration(request.job.DebounceWindowSecs) * time.Second),
+		Window:         time.Duration(request.job.DebounceWindowSecs) * time.Second,
 	}
 }
 

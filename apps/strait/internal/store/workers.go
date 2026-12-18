@@ -50,7 +50,13 @@ func activeWorkerRefArrays(activeWorkers []ActiveWorkerRef) (workerIDs, projectI
 // updating last_seen_at and status. Worker IDs are tenant-local identifiers:
 // two projects may use the same worker ID without colliding. The row names the gateway of
 // the newest registration, or none when the process does not deliver for other engines. A worker
-// with a StreamLeaseExpiresAt gets its stream lease in the same statement.
+// with a StreamLease gets its stream lease in the same statement, counted on the database clock, which
+// every reader of the lease judges it by.
+//
+// A worker that is connected, or in the grace of a stream that just ended, or that has open tasks,
+// keeps its ID from another API key and another environment: the registration is refused with
+// ErrWorkerIDInUse. A worker whose stream ended for good is offline, and its ID is free at once,
+// whatever is left of its lease.
 func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 	q = q.forRecord(ctx, w.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RegisterWorker")
@@ -61,7 +67,8 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		                          queues, job_slugs, slots_total, gateway_id, stream_lease_expires_at, slots_carried, registration_id, api_key_id,
 		                          code_version, workflow_slugs, code_version_since, last_seen_at, registered_at)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7::text, '')::uuid, $8,
-		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''), $13::timestamptz, $14, NULLIF($15::text, '')::uuid,
+		        COALESCE($9::text[], '{}'), COALESCE($10::text[], '{}'), $11, NULLIF($12::text, ''),
+		        CASE WHEN $13::bigint > 0 THEN now() + $13::bigint * interval '1 millisecond' END, $14, NULLIF($15::text, '')::uuid,
 		        NULLIF($16::text, '')::uuid, NULLIF($17::text, ''), COALESCE($18::text[], '{}'), transaction_timestamp(), NOW(), NOW())
 		ON CONFLICT (project_id, id) DO UPDATE
 		SET queue_name       = EXCLUDED.queue_name,
@@ -85,7 +92,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		    last_seen_at     = NOW()
 		WHERE (EXCLUDED.environment_id IS NULL
 		       OR w.environment_id IS NOT DISTINCT FROM EXCLUDED.environment_id
-		       OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
+		       OR ((w.status = 'offline' OR COALESCE(w.stream_lease_expires_at <= NOW(), true))
 		           AND NOT EXISTS (
 		               SELECT 1 FROM worker_tasks t
 		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
@@ -94,7 +101,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 		  AND (EXCLUDED.api_key_id IS NULL
 		       OR w.api_key_id IS NULL
 		       OR w.api_key_id = EXCLUDED.api_key_id
-		       OR (COALESCE(w.stream_lease_expires_at <= NOW(), true)
+		       OR ((w.status = 'offline' OR COALESCE(w.stream_lease_expires_at <= NOW(), true))
 		           AND NOT EXISTS (
 		               SELECT 1 FROM worker_tasks t
 		               WHERE t.worker_id = w.id AND t.project_id = w.project_id
@@ -102,7 +109,7 @@ func (q *Queries) RegisterWorker(ctx context.Context, w *domain.Worker) error {
 
 	tag, err := q.db.Exec(ctx, query,
 		w.ID, w.ProjectID, w.QueueName, w.Hostname, w.Version, string(w.Status), w.EnvironmentID, w.ProtocolVersion,
-		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLeaseExpiresAt, w.SlotsCarried, w.RegistrationID, w.APIKeyID,
+		w.Queues, w.JobSlugs, w.SlotsTotal, w.GatewayID, w.StreamLease.Milliseconds(), w.SlotsCarried, w.RegistrationID, w.APIKeyID,
 		w.CodeVersion, w.WorkflowSlugs,
 	)
 	if err != nil {
@@ -200,20 +207,20 @@ func (q *Queries) ListWorkersScoped(ctx context.Context, scope TenantScope, queu
 	return workers, rows.Err()
 }
 
-// EvictStaleWorkers marks workers offline if they have not sent a heartbeat since cutoff.
-func (q *Queries) EvictStaleWorkers(ctx context.Context, cutoff time.Time) (int64, error) {
-	return q.EvictStaleWorkersExceptRefs(ctx, cutoff, nil)
+// EvictStaleWorkers marks workers offline that have not been seen for silent.
+func (q *Queries) EvictStaleWorkers(ctx context.Context, silent time.Duration) (int64, error) {
+	return q.EvictStaleWorkersExceptRefs(ctx, silent, nil)
 }
 
 // EvictStaleWorkersExcept marks stale workers offline unless they are known to
 // still be connected on this replica.
-func (q *Queries) EvictStaleWorkersExcept(ctx context.Context, cutoff time.Time, activeWorkerIDs []string) (int64, error) {
-	return q.EvictStaleWorkersExceptRefs(ctx, cutoff, activeWorkerRefsFromIDs(activeWorkerIDs))
+func (q *Queries) EvictStaleWorkersExcept(ctx context.Context, silent time.Duration, activeWorkerIDs []string) (int64, error) {
+	return q.EvictStaleWorkersExceptRefs(ctx, silent, activeWorkerRefsFromIDs(activeWorkerIDs))
 }
 
 // EvictStaleWorkersExceptRefs marks stale workers offline unless the exact
 // (project_id, worker_id) pair is known to still be connected on this replica.
-func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.Time, activeWorkers []ActiveWorkerRef) (int64, error) {
+func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, silent time.Duration, activeWorkers []ActiveWorkerRef) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.EvictStaleWorkers")
 	defer span.End()
 	activeWorkerIDs, activeProjectIDs := activeWorkerRefArrays(activeWorkers)
@@ -221,7 +228,7 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 	tag, err := q.db.Exec(ctx,
 		`UPDATE workers
 		 SET status = 'offline'
-		 WHERE last_seen_at < $1
+		 WHERE last_seen_at < now() - $1::bigint * interval '1 millisecond'
 		   AND (stream_lease_expires_at IS NULL OR stream_lease_expires_at < NOW())
 		   AND status != 'offline'
 		   AND NOT EXISTS (
@@ -230,7 +237,7 @@ func (q *Queries) EvictStaleWorkersExceptRefs(ctx context.Context, cutoff time.T
 		     WHERE active.id = workers.id
 		       AND active.project_id = workers.project_id
 		   )`,
-		cutoff, activeWorkerIDs, activeProjectIDs,
+		silent.Milliseconds(), activeWorkerIDs, activeProjectIDs,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("evict stale workers: %w", err)
@@ -322,14 +329,14 @@ type LostWorkerTasks struct {
 
 // RecoverStaleWorkerTasks marks stale workers' open assignments failed and
 // requeues still-executing worker-mode runs before the worker row is evicted.
-func (q *Queries) RecoverStaleWorkerTasks(ctx context.Context, cutoff time.Time, reason string) (LostWorkerTasks, error) {
-	return q.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, nil)
+func (q *Queries) RecoverStaleWorkerTasks(ctx context.Context, silent time.Duration, reason string) (LostWorkerTasks, error) {
+	return q.RecoverStaleWorkerTasksExceptRefs(ctx, silent, reason, nil)
 }
 
 // RecoverStaleWorkerTasksExcept requeues open tasks owned by stale workers
 // unless the worker is still connected in the caller's local registry.
-func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, cutoff time.Time, reason string, activeWorkerIDs []string) (LostWorkerTasks, error) {
-	return q.RecoverStaleWorkerTasksExceptRefs(ctx, cutoff, reason, activeWorkerRefsFromIDs(activeWorkerIDs))
+func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, silent time.Duration, reason string, activeWorkerIDs []string) (LostWorkerTasks, error) {
+	return q.RecoverStaleWorkerTasksExceptRefs(ctx, silent, reason, activeWorkerRefsFromIDs(activeWorkerIDs))
 }
 
 // RecoverStaleWorkerTasksExceptRefs requeues the open tasks nobody will answer. Those are the
@@ -341,10 +348,10 @@ func (q *Queries) RecoverStaleWorkerTasksExcept(ctx context.Context, cutoff time
 // time to reconnect and report the result itself.
 //
 // A task an engine in another process waits for is never of the first kind: that engine sees the
-// worker's lease end and moves the run itself. It has a third one: the attempt ended before cutoff
-// and the task is still open. A live engine closes its task at once, so this one is dead, and the
+// worker's lease end and moves the run itself. It has a third one: the attempt ended longer than silent
+// ago and the task is still open. A live engine closes its task at once, so this one is dead, and the
 // task would hold a slot of its worker for ever.
-func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff time.Time, reason string, activeWorkers []ActiveWorkerRef) (LostWorkerTasks, error) {
+func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, silent time.Duration, reason string, activeWorkers []ActiveWorkerRef) (LostWorkerTasks, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.RecoverStaleWorkerTasks")
 	defer span.End()
 	activeWorkerIDs, activeProjectIDs := activeWorkerRefArrays(activeWorkers)
@@ -356,7 +363,7 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	WHERE wt.status IN ('assigned', 'accepted')
 	  AND ((
 	    wt.engine_id IS NULL
-	    AND w.last_seen_at < $1
+	    AND w.last_seen_at < now() - $1::bigint * interval '1 millisecond'
 	    AND (w.stream_lease_expires_at IS NULL OR w.stream_lease_expires_at < now())
 	    AND NOT EXISTS (
 	      SELECT 1 FROM unnest($3::text[], $4::uuid[]) AS active(id, project_id)
@@ -367,16 +374,16 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 	    WHERE a.run_id = wt.run_id AND a.attempt_number = wt.attempt AND a.outcome IS NULL
 	      AND a.heartbeat_at < now() - 1.5 * a.lease_duration
 	  ) OR (
-	    wt.engine_id IS NOT NULL AND wt.assigned_at < $1
+	    wt.engine_id IS NOT NULL AND wt.assigned_at < now() - $1::bigint * interval '1 millisecond'
 	    AND NOT EXISTS (
 	      SELECT 1 FROM run_attempts a
 	      WHERE a.run_id = wt.run_id AND a.attempt_number = wt.attempt
-	        AND (a.outcome IS NULL OR a.finished_at >= $1)
+	        AND (a.outcome IS NULL OR a.finished_at >= now() - $1::bigint * interval '1 millisecond')
 	    )
 	  ))`, "$2")
 
 	var lost LostWorkerTasks
-	if err := q.db.QueryRow(ctx, query, cutoff, reason, activeWorkerIDs, activeProjectIDs).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
+	if err := q.db.QueryRow(ctx, query, silent.Milliseconds(), reason, activeWorkerIDs, activeProjectIDs).Scan(&lost.Tasks, &lost.RequeuedRunIDs); err != nil {
 		return LostWorkerTasks{}, fmt.Errorf("recover stale worker tasks: %w", err)
 	}
 	return lost, nil
@@ -385,14 +392,14 @@ func (q *Queries) RecoverStaleWorkerTasksExceptRefs(ctx context.Context, cutoff 
 // DeleteStaleOfflineWorkers removes old offline worker rows once they have no
 // open task handoff state. This prevents stale rows from reserving a globally
 // keyed worker_id forever while preserving recent disconnect history.
-func (q *Queries) DeleteStaleOfflineWorkers(ctx context.Context, cutoff time.Time) (int64, error) {
+func (q *Queries) DeleteStaleOfflineWorkers(ctx context.Context, unseen time.Duration) (int64, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeleteStaleOfflineWorkers")
 	defer span.End()
 
 	tag, err := q.db.Exec(ctx,
 		`DELETE FROM workers w
 		 WHERE w.status = 'offline'
-		   AND w.last_seen_at < $1
+		   AND w.last_seen_at < now() - $1::bigint * interval '1 millisecond'
 		   AND NOT EXISTS (
 			SELECT 1
 			FROM worker_tasks wt
@@ -400,7 +407,7 @@ func (q *Queries) DeleteStaleOfflineWorkers(ctx context.Context, cutoff time.Tim
 			  AND wt.project_id = w.project_id
 			  AND wt.status IN ('assigned', 'accepted', 'result_received', 'finalizing')
 		   )`,
-		cutoff,
+		unseen.Milliseconds(),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("delete stale offline workers: %w", err)
@@ -689,7 +696,7 @@ var workerTaskFinalizingLease = 5 * time.Minute
 // push the planner off the primary key.
 //
 //nolint:maintidx // One claim statement and one destination per column.
-func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff time.Time, limit int) ([]domain.WorkerTask, error) {
+func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, waited time.Duration, limit int) ([]domain.WorkerTask, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ClaimRecoverableWorkerTaskResults")
 	defer span.End()
 
@@ -702,8 +709,8 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 			FROM worker_tasks wt
 			WHERE wt.result_status IS NOT NULL
 			  AND wt.result_received_at IS NOT NULL
-			  AND wt.result_received_at < $2
-			  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < $5))
+			  AND wt.result_received_at < now() - $2::bigint * interval '1 millisecond'
+			  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < now() - $5::bigint * interval '1 millisecond'))
 			ORDER BY wt.result_received_at ASC
 			LIMIT $3
 		),
@@ -716,8 +723,8 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 				WHERE wt.id = p.id
 				  AND wt.result_status IS NOT NULL
 				  AND wt.result_received_at IS NOT NULL
-				  AND wt.result_received_at < $2
-				  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < $5))
+				  AND wt.result_received_at < now() - $2::bigint * interval '1 millisecond'
+				  AND (wt.status = $1 OR (wt.status = $4 AND COALESCE(wt.finalizing_at, wt.result_received_at) < now() - $5::bigint * interval '1 millisecond'))
 				FOR UPDATE OF wt
 			) l
 		)
@@ -729,10 +736,10 @@ func (q *Queries) ClaimRecoverableWorkerTaskResults(ctx context.Context, cutoff 
 		          wt.assigned_at, wt.accepted_at, wt.finished_at, wt.call,
 		          wt.result_status, wt.result_output, wt.result_error, wt.result_duration_ms, wt.result_received_at`,
 		string(domain.WorkerTaskStatusResultReceived),
-		cutoff,
+		waited.Milliseconds(),
 		limit,
 		string(domain.WorkerTaskStatusFinalizing),
-		time.Now().Add(-workerTaskFinalizingLease),
+		workerTaskFinalizingLease.Milliseconds(),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("claim recoverable worker task results: %w", err)
