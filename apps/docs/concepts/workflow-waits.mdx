@@ -6,6 +6,8 @@ icon: "hourglass"
 
 A step that waits is saved when it opens, with the state `waiting`. Strait resolves it later: a timer fires, an event arrives, or a child run ends. While every branch of a run waits, the run is `waiting` and no call is open. When a wait resolves, Strait queues the run, and the next call gets the result in its journal.
 
+A wait that is open stops the function: the call to the step returns or throws, and the code has to pass that on. Code that ignores it and returns a value ends the run as `completed`. Its open waits then close and its child runs are canceled.
+
 When a wait opens and is already done, such as a sleep until a time that has passed or an event that arrived first, the answer to the save has the final row and the function goes on in the same call.
 
 ## Step Types That Wait
@@ -36,6 +38,7 @@ An event wait resolves with an event sent to its key, `POST /v1/events/{eventKey
 
 - A workflow does not invoke a pipeline in this release: the save is refused with `unsupported_step_type` and no child starts.
 - A target that does not exist, or that belongs to another project, fails the step with `strait.target_not_found`.
+- An older version of a job that calls another endpoint than the job does now fails the step with `strait.target_not_found` when the job has secrets. A run carries the secrets the job has now.
 - The input of a child workflow must match the input schema of the version the child runs, as the input of a trigger must. The save is refused with `bad_request` at the input and no child starts. An input sent by reference, as `input_ref`, is read and checked the same way; a reference to a value the run did not upload, that is gone, or whose bytes do not have its size and SHA-256 is refused with `value_missing` at `input_ref`.
 - An invoke deeper than 10 levels fails with `strait.depth_exceeded`.
 - A child counts against the run quotas of the project. At a quota the child waits, and Strait tries again after 1 second, doubling to 60 seconds. The step fails with `strait.quota_exceeded` only when its timeout or the run's deadline passes. The quota is never passed.

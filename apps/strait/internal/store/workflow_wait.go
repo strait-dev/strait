@@ -127,6 +127,8 @@ type WorkflowInvokeTarget struct {
 	// transaction, so the input schema of the child's version can be checked in it without object storage. Nil when
 	// the caller read nothing, and then a referenced input is not checked.
 	RefInput json.RawMessage `json:"-"`
+	// movesSecrets is set at the opening when the version of a job must not run: see jobVersionMovesSecrets.
+	movesSecrets bool
 	// inputSchema is the input schema of the workflow version the open found.
 	inputSchema json.RawMessage
 }

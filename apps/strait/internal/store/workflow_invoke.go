@@ -32,6 +32,10 @@ func (p *workflowOpenPlan) openInvoke(ctx context.Context, q *Queries, wait *wor
 	if err != nil {
 		return nil, nil, err
 	}
+	if target.movesSecrets {
+		return nil, failedWait(ErrorTypeTargetNotFound, "version "+target.Version+" of job "+strconv.Quote(target.Slug)+
+			" calls another endpoint than the job does now, and the job has secrets"), nil
+	}
 	if !found {
 		// The same answer for a target of another project, so a run learns nothing about other projects.
 		return nil, failedWait(ErrorTypeTargetNotFound, "this project has no "+target.Kind+" "+strconv.Quote(target.Slug)), nil
@@ -98,6 +102,14 @@ func failedWait(errorType, message string) *workflowWaitMet {
 	return &workflowWaitMet{state: StepStateFailed, errorJSON: encoded}
 }
 
+// jobVersionMovesSecrets says that the version v of the job j calls another address than j does now, and that j has
+// secrets. A run carries the secrets its job has now, so such a run needs the right to write secrets, which a
+// workflow does not have. A worker gets no secrets with a run.
+const jobVersionMovesSecrets = `(v.dispatch_mode <> '` + string(domain.ExecutionModeWorker) + `'
+	AND (j.dispatch_mode = '` + string(domain.ExecutionModeWorker) + `' OR v.endpoint_url <> j.endpoint_url
+		OR COALESCE(v.fallback_endpoint_url, '') <> COALESCE(j.fallback_endpoint_url, ''))
+	AND EXISTS (SELECT 1 FROM secrets s WHERE s.project_id = j.project_id AND s.job_id = j.id))`
+
 // getInvokeTarget looks up the job or workflow of an invoke in the project and environment of the run, with the
 // version it names, and fills in its ids. A disabled or archived target is not found.
 func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environmentID *string, target *WorkflowInvokeTarget) (bool, error) {
@@ -113,11 +125,11 @@ func (q *Queries) getInvokeTarget(ctx context.Context, projectID string, environ
 			return false, nil
 		}
 		err = q.db.QueryRow(ctx, `
-			SELECT j.id::text, v.version_id::text, NULL::text FROM jobs j
+			SELECT j.id::text, v.version_id::text, COALESCE(`+jobVersionMovesSecrets+`, FALSE) FROM jobs j
 			LEFT JOIN job_versions v ON v.job_id = j.id AND v.version = $4
 			WHERE j.project_id = $1::uuid AND j.slug = $2 AND j.environment_id IS NOT DISTINCT FROM $3::uuid AND j.enabled
 			  AND ($4 = 0 OR v.job_id IS NOT NULL)`,
-			projectID, target.Slug, environmentID, number).Scan(&definition, &version, &schema)
+			projectID, target.Slug, environmentID, number).Scan(&definition, &version, &target.movesSecrets)
 	case InvokeWorkflow:
 		err = q.db.QueryRow(ctx, `
 			SELECT w.id::text, v.id::text, v.input_schema::text FROM workflows w
@@ -410,9 +422,22 @@ func (q *Queries) insertJobChild(ctx context.Context, c workflowChild) error {
 		IdempotencyKey: "invoke:" + c.id, Metadata: c.metadata,
 	}
 	if c.target.Version != "" {
-		if version, err := strconv.Atoi(c.target.Version); err == nil {
-			run.JobVersion = version
+		version, err := strconv.Atoi(c.target.Version)
+		if err != nil {
+			return errInvokeTargetGone
 		}
+		// The job can have moved or got a secret since the invoke opened.
+		var moves bool
+		if err := q.db.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM jobs j JOIN job_versions v ON v.job_id = j.id AND v.version = $3
+				WHERE j.id = $1::uuid AND j.project_id = $2::uuid AND `+jobVersionMovesSecrets+`)`,
+			c.target.DefinitionID, c.projectID, version).Scan(&moves); err != nil {
+			return fmt.Errorf("check the address of the job version: %w", err)
+		}
+		if moves {
+			return errInvokeTargetGone
+		}
+		run.JobVersion = version
 	}
 	if c.target.TimeoutMs > 0 {
 		// A whole number of seconds, rounded up, so the child never gets less than the invoke asked for.
