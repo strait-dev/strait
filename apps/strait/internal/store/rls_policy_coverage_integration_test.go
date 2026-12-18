@@ -181,7 +181,7 @@ func TestRLSEveryPolicyBlocksCrossProjectWrites(t *testing.T) {
 
 	withProjectColumn := map[string]bool{}
 	rows, err := testDB.Pool.Query(ctx, `SELECT table_name FROM information_schema.columns
-		WHERE table_schema = 'public' AND column_name = 'project_id'`)
+		WHERE table_schema = 'public' AND column_name = 'project_id' AND is_generated = 'NEVER'`)
 	require.NoError(t, err)
 	for rows.Next() {
 		var table string

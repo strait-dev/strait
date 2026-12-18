@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -293,7 +294,7 @@ func TestConform_Health_GetEndpointHealthScore_HappyPath(t *testing.T) {
 	mustClean(t, ctx)
 
 	score := &domain.EndpointHealthScore{
-		EndpointURL:   "https://example.com/health-get",
+		EndpointURL:   dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/health-get"),
 		HealthScore:   85.0,
 		SuccessRate:   0.95,
 		TimeoutRate:   0.01,
@@ -303,7 +304,7 @@ func TestConform_Health_GetEndpointHealthScore_HappyPath(t *testing.T) {
 	}
 	require.NoError(t, q.UpsertEndpointHealthScore(ctx, score))
 
-	got, err := q.GetEndpointHealthScore(ctx, "https://example.com/health-get")
+	got, err := q.GetEndpointHealthScore(ctx, dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/health-get"))
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.InDelta(t, 85.0,
@@ -321,7 +322,7 @@ func TestConform_Health_GetEndpointHealthScore_NotFound(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	got, err := q.GetEndpointHealthScore(ctx, "https://nonexistent.example.com/health")
+	got, err := q.GetEndpointHealthScore(ctx, dispatch.EndpointKey(testutil.ID("health-project"), "", "https://nonexistent.example.com/health"))
 	require.NoError(t, err)
 	require.Nil(t, got)
 }
@@ -335,7 +336,7 @@ func TestConform_Health_UpsertEndpointHealthScore_Insert(t *testing.T) {
 	mustClean(t, ctx)
 
 	score := &domain.EndpointHealthScore{
-		EndpointURL:   "https://example.com/health-insert",
+		EndpointURL:   dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/health-insert"),
 		HealthScore:   90.0,
 		SuccessRate:   0.98,
 		TimeoutRate:   0.0,
@@ -360,7 +361,7 @@ func TestConform_Health_UpsertEndpointHealthScore_Update(t *testing.T) {
 	q := mustStore(t)
 	mustClean(t, ctx)
 
-	endpoint := "https://example.com/health-update"
+	endpoint := dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/health-update")
 	initial := &domain.EndpointHealthScore{
 		EndpointURL:   endpoint,
 		HealthScore:   50.0,
@@ -450,7 +451,7 @@ func TestConform_Health_UpsertEndpointHealthScore_ZeroValues(t *testing.T) {
 	mustClean(t, ctx)
 
 	score := &domain.EndpointHealthScore{
-		EndpointURL:   "https://example.com/health-zero",
+		EndpointURL:   dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/health-zero"),
 		HealthScore:   0.0,
 		SuccessRate:   0.0,
 		TimeoutRate:   0.0,

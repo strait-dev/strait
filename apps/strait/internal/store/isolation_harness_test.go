@@ -144,6 +144,7 @@ var isolationUnscoped = map[string]string{
 	"run_slots":              "run moves",
 	"run_cost_owed":          "run moves and the cost sweep",
 	"run_parked":             "claims and releases",
+	"endpoint_health_scores": "endpoint gate",
 	"enqueue_outbox_history": "outbox retention",
 
 	// Written for one project and read by the event relay, which works across

@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/store"
 	"strait/internal/testutil"
 )
 
@@ -22,6 +24,13 @@ func healthRowVersion(t *testing.T, ctx context.Context, endpoint string) (xmin 
 	return xmin, updatedAt
 }
 
+func mustProjectScope(t *testing.T, projectID string) store.ProjectScope {
+	t.Helper()
+	scope, err := store.NewProjectScope(projectID)
+	require.NoError(t, err)
+	return scope
+}
+
 func TestINS046_HealthScoreIsSavedOnlyWhenAValueChanged(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
@@ -29,7 +38,7 @@ func TestINS046_HealthScoreIsSavedOnlyWhenAValueChanged(t *testing.T) {
 
 	t.Run("INS-046 an upsert with the same values writes no new row version", func(t *testing.T) {
 		score := &domain.EndpointHealthScore{
-			EndpointURL: "https://example.com/ins-046-same", HealthScore: 90, SuccessRate: 0.98,
+			EndpointURL: dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-046-same"), HealthScore: 90, SuccessRate: 0.98,
 			TimeoutRate: 0.01, ErrorRate: 0.01, LatencyScore: 0.95, TotalRequests: 50, LastLatencyMs: 80,
 		}
 		require.NoError(t, q.UpsertEndpointHealthScore(ctx, score))
@@ -45,7 +54,7 @@ func TestINS046_HealthScoreIsSavedOnlyWhenAValueChanged(t *testing.T) {
 
 	t.Run("INS-046 a changed value writes the row", func(t *testing.T) {
 		score := &domain.EndpointHealthScore{
-			EndpointURL: "https://example.com/ins-046-changed", HealthScore: 90, SuccessRate: 0.98,
+			EndpointURL: dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-046-changed"), HealthScore: 90, SuccessRate: 0.98,
 			LatencyScore: 0.95, TotalRequests: 50, LastLatencyMs: 80,
 		}
 		require.NoError(t, q.UpsertEndpointHealthScore(ctx, score))
@@ -76,7 +85,7 @@ func TestINS041_FailureThatIsNotATimeoutLeavesTimeoutRateAlone(t *testing.T) {
 	}
 
 	t.Run("INS-041 an HTTP 500 raises error_rate and not timeout_rate", func(t *testing.T) {
-		endpoint := "https://example.com/ins-041-500"
+		endpoint := dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-041-500")
 		record(endpoint, 0, 0, 1)
 		got, err := q.GetEndpointHealthScore(ctx, endpoint)
 		require.NoError(t, err)
@@ -85,7 +94,7 @@ func TestINS041_FailureThatIsNotATimeoutLeavesTimeoutRateAlone(t *testing.T) {
 	})
 
 	t.Run("INS-041 a timeout raises timeout_rate and not error_rate", func(t *testing.T) {
-		endpoint := "https://example.com/ins-041-timeout"
+		endpoint := dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-041-timeout")
 		record(endpoint, 0, 1, 0)
 		got, err := q.GetEndpointHealthScore(ctx, endpoint)
 		require.NoError(t, err)
@@ -94,11 +103,11 @@ func TestINS041_FailureThatIsNotATimeoutLeavesTimeoutRateAlone(t *testing.T) {
 	})
 
 	t.Run("INS-041 both failure kinds lower the composite score the same way", func(t *testing.T) {
-		record("https://example.com/ins-041-a", 0, 0, 1)
-		record("https://example.com/ins-041-b", 0, 1, 0)
-		a, err := q.GetEndpointHealthScore(ctx, "https://example.com/ins-041-a")
+		record(dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-041-a"), 0, 0, 1)
+		record(dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-041-b"), 0, 1, 0)
+		a, err := q.GetEndpointHealthScore(ctx, dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-041-a"))
 		require.NoError(t, err)
-		b, err := q.GetEndpointHealthScore(ctx, "https://example.com/ins-041-b")
+		b, err := q.GetEndpointHealthScore(ctx, dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/ins-041-b"))
 		require.NoError(t, err)
 		assert.InDelta(t, b.HealthScore, a.HealthScore, 1e-9)
 		assert.Less(t, a.HealthScore, 100.0)

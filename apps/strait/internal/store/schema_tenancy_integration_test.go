@@ -30,7 +30,7 @@ var schemaEnvironment = map[string]string{
 	"workflow_endpoints": "caller's", "workflows": "caller's",
 
 	"batch_buffer": "job's", "batch_operations": "job's", "canary_deployments": "job's", "debounce_pending": "job's",
-	"enqueue_outbox": "job's", "enqueue_outbox_history": "job's", "job_memory": "job's", "job_slos": "job's",
+	"endpoint_health_scores": "job's", "enqueue_outbox": "job's", "enqueue_outbox_history": "job's", "job_memory": "job's", "job_slos": "job's",
 	"job_stats_hourly": "job's", "job_versions": "job's", "run_stats": "job's", "runs": "job's",
 	"schedules": "job's", "trigger_keys": "job's",
 

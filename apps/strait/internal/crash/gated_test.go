@@ -93,7 +93,7 @@ func TestJobKillAroundGatePark(t *testing.T) {
 			owner, survivor := s.Process("engine-1"), s.Process("engine-2")
 			require.NoError(t, survivor.Pause())
 
-			key := dispatch.EndpointKey(s.ProjectID(), endpoint.URL())
+			key := dispatch.EndpointKey(s.ProjectID(), "", endpoint.URL())
 			_, err = s.DB.Exec(ctx, `
 				INSERT INTO endpoint_circuit_state (endpoint_url, state, consecutive_failures, opened_at, half_open_until)
 				VALUES ($1, 'open', 5, now(), now() + interval '1 hour')`, key)

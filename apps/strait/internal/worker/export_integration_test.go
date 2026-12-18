@@ -12,7 +12,7 @@ import (
 	"strait/internal/store"
 )
 
-// EndpointStateKeyForTest exposes the project-scoped circuit and health key so
+// EndpointStateKeyForTest exposes the scoped circuit and health key so
 // integration tests in package worker_test can read the rows the executor wrote.
 var EndpointStateKeyForTest = dispatch.EndpointKey
 

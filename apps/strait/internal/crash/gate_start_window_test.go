@@ -40,7 +40,7 @@ func TestRunsHeldByAnOpenCircuitAndTheirStartWindow(t *testing.T) {
 	require.NoError(t, err)
 	defaultWindow, err := s.CreateJobWith(ctx, JobSpec{Name: "gate-default-window"}, JobOptions{EndpointURL: endpoint.URL()})
 	require.NoError(t, err)
-	key := dispatch.EndpointKey(s.ProjectID(), endpoint.URL())
+	key := dispatch.EndpointKey(s.ProjectID(), "", endpoint.URL())
 	accepted := map[string]string{}
 
 	// Failures in a row open the circuit the way an endpoint outage does.

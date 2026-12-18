@@ -38,6 +38,7 @@ var TenantSeeds = []TenantSeed{
 	{"approvals", `INSERT INTO approvals (project_id, run_id, pipeline_step_run_id, approvers) VALUES ('{p}', '{run}', uuidv7(), '{u}')`},
 	{"approval_decisions", `INSERT INTO approval_decisions (project_id, approval_id, decided_by, decided_by_type, decision, reason_code, channel) VALUES ('{p}', (SELECT id FROM approvals WHERE project_id = '{p}'), 'u', 'user', 'approve', 'ok', 'dashboard')`},
 	{"run_stats", `INSERT INTO run_stats (project_id, job_id, span_secs, bucket, outcome, latency_bin, runs, duration_secs_sum, duration_secs_min, duration_secs_max) VALUES ('{p}', '{job}', 3600, now(), 'completed', 0, 1, 1, 1, 1)`},
+	{"endpoint_health_scores", `INSERT INTO endpoint_health_scores (endpoint_url) VALUES ('project:{p}:endpoint:' || repeat('0', 64))`},
 	{"job_memory", `INSERT INTO job_memory (job_id, project_id, memory_key, value) VALUES ('{job}', '{p}', 'k', '1')`},
 	{"job_slos", `INSERT INTO job_slos (id, job_id, project_id, metric, target, window_hours) VALUES ('{slo}', '{job}', '{p}', 'success_rate', 0.9, 24)`},
 	{"job_slo_evaluations", `INSERT INTO job_slo_evaluations (slo_id, current_value, budget_remaining) VALUES ('{slo}', 1, 1)`},

@@ -113,7 +113,7 @@ func TestDISP172_BatchedEndpointGuardRead(t *testing.T) {
 
 		require.NotNil(t, got.healthScore)
 		assert.Equal(t, 100.0, got.healthScore.HealthScore)
-		assert.Equal(t, dispatch.EndpointKey(job.ProjectID, job.EndpointURL), got.healthScore.EndpointURL)
+		assert.Equal(t, dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL), got.healthScore.EndpointURL)
 		assert.True(t, got.healthAllowed)
 		assert.NoError(t, got.healthErr)
 	})

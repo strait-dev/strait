@@ -214,3 +214,37 @@ func (q *Queries) ClaimEndpointHealthProbe(ctx context.Context, endpointURL stri
 	}
 	return tag.RowsAffected() == 1, nil
 }
+
+// EndpointHealthKept is how long a score is kept with no call to its endpoint.
+const EndpointHealthKept = 30 * 24 * time.Hour
+
+// SweepIdleHealthScores deletes up to limit scores that no call has touched for
+// EndpointHealthKept. The endpoint then starts again as a healthy one, as a new
+// endpoint does.
+func (q *Queries) SweepIdleHealthScores(ctx context.Context, system SystemScope, limit int) (int64, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SweepIdleHealthScores")
+	defer span.End()
+
+	if err := bindSystemScope(system); err != nil {
+		return 0, fmt.Errorf("sweep idle health scores: %w", err)
+	}
+	var deleted int64
+	err := q.inEveryProject(ctx, func(ctx context.Context, tq *Queries) error {
+		// The age is tested on the row itself too, so a score that a call touches
+		// while the statement waits for it is kept.
+		tag, err := tq.db.Exec(ctx, `
+			DELETE FROM endpoint_health_scores
+			WHERE updated_at < now() - make_interval(secs => $1::float8)
+			  AND endpoint_url IN (
+				SELECT endpoint_url FROM endpoint_health_scores
+				WHERE updated_at < now() - make_interval(secs => $1::float8)
+				ORDER BY endpoint_url
+				LIMIT $2)`, EndpointHealthKept.Seconds(), limit)
+		deleted = tag.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("sweep idle health scores: %w", err)
+	}
+	return deleted, nil
+}

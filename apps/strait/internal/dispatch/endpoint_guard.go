@@ -17,22 +17,27 @@ const (
 	DefaultCircuitOpenDuration     = time.Minute
 )
 
-// EndpointKey is the key of an endpoint's circuit and health state. It is scoped
-// by project so one tenant's failures never open another's circuit, and it
-// hashes the URL so tokens in it are not stored.
-func EndpointKey(projectID, endpointURL string) string {
-	if projectID == "" {
-		return endpointURL
-	}
+// EndpointKey is the key of an endpoint's circuit and health state, and of the
+// gate that holds its runs. It is scoped by project, and by environment for a job
+// that has one, so the failures of one never close the endpoint of another. It
+// hashes the URL, always, so tokens in it are not stored. The database computes
+// the project and the environment of a health score from this form, and
+// store.ListBusyJobWindows builds it in SQL.
+func EndpointKey(projectID, environmentID, endpointURL string) string {
 	sum := straitcrypto.SHA256String(endpointURL)
 	const prefix = "project:"
+	const environment = ":environment:"
 	const separator = ":endpoint:"
 	var digest [sha256.Size * 2]byte
 	hex.Encode(digest[:], sum[:])
 	var out strings.Builder
-	out.Grow(len(prefix) + len(projectID) + len(separator) + len(digest))
+	out.Grow(len(prefix) + len(projectID) + len(environment) + len(environmentID) + len(separator) + len(digest))
 	out.WriteString(prefix)
 	out.WriteString(projectID)
+	if environmentID != "" {
+		out.WriteString(environment)
+		out.WriteString(environmentID)
+	}
 	out.WriteString(separator)
 	out.Write(digest[:])
 	return out.String()

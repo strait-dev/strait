@@ -23,7 +23,7 @@ var unscopedReads = map[string][]string{
 	// To convert. The statement filters on the id, and nothing makes the caller
 	// show where the id came from.
 	"takes the project or organization id as a string and binds it": {
-		"ReadEndpointDispatch",
+		"ReadEndpointDispatch", "GetEndpointHealthScore",
 		"CountActiveEventTriggersByProject", "CountCronJobsByOrg", "CountEnvironmentsByOrg",
 		"CountEnvironmentsByProject", "CountExecutingRunsByOrg", "CountLogDrainsByOrg",
 		"CountNotificationChannelsByProject", "CountProjectActiveRuns", "CountProjectAdmissionRuns", "CountProjectQueuedRuns",
@@ -89,7 +89,7 @@ var unscopedReads = map[string][]string{
 		"GetAPIKeyByHash", "GetDeviceCodeByDeviceCode", "GetDeviceCodeByUserCode",
 	},
 	"reads no tenant row": {
-		"GetCacheNamespaceVersion", "GetDeliveryPause", "GetEndpointCircuitState", "GetEndpointHealthScore",
+		"GetCacheNamespaceVersion", "GetDeliveryPause", "GetEndpointCircuitState",
 		"GetKnownActor", "GetPlanBaseline", "ListOutboxHistoryPartitions",
 	},
 	"reads nothing: Postgres serves no such analytics": {
@@ -127,6 +127,7 @@ var unscopedStatements = map[string][]string{
 		"ClaimJobKeys",
 		"ClaimTriggerKey", "CreateAPIKey", "CreateAuditEventDeadletter", "CreateBatchOperation",
 		"CreateCanaryDeployment", "CreateDeploymentVersion", "CreateEventSource", "CreateEventTrigger",
+		"AtomicRecordHealthResult", "UpsertEndpointHealthScore",
 		"CreateJob", "CreateJobWithinLimit", "CreateJobSLO", "CreateLogDrain", "CreateNotificationChannel",
 		"CreateNotificationChannelWithProjectLimit", "CreateNotificationDelivery", "CreateNotificationDeliveries", "CreateProjectRole",
 		"CreateResourcePolicy", "CreateRotatedAPIKey", "CreateRun", "CreateTagPolicy", "CreateWebhookDelivery",
@@ -195,13 +196,13 @@ var unscopedStatements = map[string][]string{
 		"ExchangeDeviceCode",
 	},
 	"writes no tenant row, or creates the tenant": {
-		"AdvisoryXactLock", "AtomicRecordHealthResult", "AuditEventsDMLRestricted", "BumpCacheNamespaceVersion",
+		"AdvisoryXactLock", "AuditEventsDMLRestricted", "BumpCacheNamespaceVersion",
 		"CanDispatchEndpoint", "CheckMigrationState", "ClaimEndpointHealthProbe", "CreateProject", "DatabaseTime", "DeliveriesPaused",
 		"DropPartitionIfEmptyWithTimeout", "DropPartitionWithTimeout", "EnsureCacheNamespaceVersion",
 		"EnsureOutboxHistoryPartitions", "Explain", "IsSessionRevoked", "LockAdmission",
 		"PartitionEstimatedRowCount", "PartitionExists", "PartitionRowCount", "PauseDeliveries", "Ping", "PostgresSettings",
 		"RecordEndpointCircuitFailure", "RecordEndpointCircuitSuccess", "ReindexIndexConcurrently",
-		"ReleaseAdvisoryLock", "ResumeDeliveries", "RevokeSessions", "TryAdvisoryLock", "UpsertEndpointHealthScore",
+		"ReleaseAdvisoryLock", "ResumeDeliveries", "RevokeSessions", "TryAdvisoryLock",
 		"UpsertKnownActor", "UpsertPlanBaseline",
 	},
 	"runs the caller's statements, or sets the session up for them": {

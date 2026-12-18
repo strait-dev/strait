@@ -148,6 +148,7 @@ bound key.
 | `batch_operations` | environment | job's | A bulk request on one job. |
 | `canary_deployments` | environment | job's | A traffic split of a job. A pipeline split takes the pipeline's, else the caller's. |
 | `debounce_pending` | environment | job's | A trigger waiting for one job. |
+| `endpoint_health_scores` | environment | job's | How the calls to an endpoint of one project go. The columns are computed from its key, which holds a hash of the URL. |
 | `enqueue_outbox` | environment | job's | Nothing writes it. An earlier release kept triggers not yet turned into runs here; retention still empties it. |
 | `enqueue_outbox_history` | environment | job's | The consumed rows of `enqueue_outbox`. |
 | `job_memory` | environment | job's | Memory of one job. |
@@ -599,7 +600,7 @@ lists what is due before it takes one project at a time.
 | `retention_events` | 10 minutes | Deletes inbound events past their project's `retention_events_days` (7 to 30, 30 by default), 2,000 in a transaction |
 | `retention_deliveries` | 10 minutes | Deletes webhook deliveries (`delivered`, `dead`) and notification deliveries (`delivered`, `failed`) made more than 30 days ago, 2,000 in a transaction |
 | `sweep_keys` | 5 minutes | Deletes expired idempotency keys, job memory, and CLI device codes |
-| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, and PgQue dead letter events older than 7 days |
+| `sweep_engine` | 15 minutes | Deletes ready-event rows of runs that ended more than 7 days ago, parked rows of runs that left the queue, PgQue dead letter events older than 7 days, and health scores of endpoints no call has touched for 30 days |
 | `sweep_buffers` | 15 minutes | Deletes debounce rows and batch items more than 24 hours past their fire time |
 | `announce_project_deletes` | 1 minute | Tells the operator of new project deletes |
 | `purge_project` | 1 hour | Deletes projects deleted more than 30 days ago, then their Records, 1000 rows in a transaction |

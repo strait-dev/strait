@@ -50,7 +50,7 @@ func TestExecutor_CircuitOpen_RequeuesBeforeExecuting(t *testing.T) {
 
 	require.Equal(t, []gatePark{{
 		runID:  run.ID,
-		gate:   dispatch.EndpointKey("proj-1", server.URL),
+		gate:   dispatch.EndpointKey("proj-1", "", server.URL),
 		reason: "endpoint circuit breaker open",
 	}}, q.gateParks(), "DISP-120 the run waits behind the endpoint's gate")
 	require.Empty(t, store.statusUpdates(), "DISP-120 parking is the queue's one move; no snooze is spent")
@@ -108,7 +108,7 @@ func TestExecutor_CircuitBreakerFailureUsesProjectScopedEndpointKey_DISP122(t *t
 	run := testRun(1)
 	exec.execute(context.Background(), run)
 
-	want := dispatch.EndpointKey("proj-1", server.URL)
+	want := dispatch.EndpointKey("proj-1", "", server.URL)
 	require.Equal(t,
 		want, precheckKey,
 	)
@@ -141,7 +141,7 @@ func TestExecutor_TimeoutFailureUsesProjectScopedEndpointKey_RUNS134(t *testing.
 
 	exec.handleTimeout(context.Background(), run, job, policy, nil)
 
-	want := dispatch.EndpointKey("proj-1", job.EndpointURL)
+	want := dispatch.EndpointKey("proj-1", "", job.EndpointURL)
 	require.Equal(t,
 		want, failureKey,
 	)

@@ -107,7 +107,7 @@ func TestDISP123_CircuitStateIsSharedAcrossEngineNodes(t *testing.T) {
 		nodeOne.ExecuteForTest(ctx, dequeuedRun(t, env, job))
 	}
 	require.EqualValues(t, 5, hits.Load())
-	key := worker.EndpointStateKeyForTest(job.ProjectID, job.EndpointURL)
+	key := worker.EndpointStateKeyForTest(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	allowed, _, err := st.CanDispatchEndpoint(ctx, key, time.Now().UTC())
 	require.NoError(t, err)
 	require.False(t, allowed, "the circuit must be open after five failures")
@@ -144,7 +144,7 @@ func TestStraitV2Plan14_UnhealthyEndpointRecovers(t *testing.T) {
 
 	st := store.New(env.DB.Pool)
 	job := newSingleAttemptJob(t, env, st, testutil.ID("project-recovery"), srv.URL)
-	key := worker.EndpointStateKeyForTest(job.ProjectID, job.EndpointURL)
+	key := worker.EndpointStateKeyForTest(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	node := newDispatchNode(t, env, srv.Client())
 	var held string
 
@@ -223,7 +223,7 @@ func TestClaimEndpointHealthProbe_OnePerCooldown(t *testing.T) {
 	mustCleanEnv(t, ctx)
 	st := store.New(env.DB.Pool)
 
-	const key = "project:p:endpoint:abc"
+	key := worker.EndpointStateKeyForTest(testutil.ID("project-probe"), "", "https://example.com/probe")
 	_, err := st.AtomicRecordHealthResult(ctx, key, 0, 1, 0, 0, 0.1, 0.5, 0.3, 0.2, 0)
 	require.NoError(t, err)
 
@@ -234,7 +234,7 @@ func TestClaimEndpointHealthProbe_OnePerCooldown(t *testing.T) {
 	})
 
 	t.Run("an unknown endpoint admits no probe", func(t *testing.T) {
-		ok, err := st.ClaimEndpointHealthProbe(ctx, "project:p:endpoint:none", time.Minute)
+		ok, err := st.ClaimEndpointHealthProbe(ctx, worker.EndpointStateKeyForTest(testutil.ID("project-probe"), "", "https://example.com/none"), time.Minute)
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})

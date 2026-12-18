@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/dispatch"
 	"strait/internal/domain"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -661,7 +662,7 @@ func TestAtomicRecordHealthResult(t *testing.T) {
 	q := covStore(t)
 	covClean(t, ctx)
 
-	endpoint := "https://example.com/health-" + covID()
+	endpoint := dispatch.EndpointKey(testutil.ID("health-project"), "", "https://example.com/health")
 
 	// First call inserts a new row.
 	result, err := q.AtomicRecordHealthResult(ctx,

@@ -18,7 +18,7 @@ type successfulDispatchSignals struct {
 }
 
 func newSuccessfulDispatchSignals(job *domain.Job, transition successfulRunTransition, recordCircuitSuccess bool) successfulDispatchSignals {
-	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	return successfulDispatchSignals{
 		endpointKey:          endpointKey,
 		endpointURL:          job.EndpointURL,
@@ -193,7 +193,7 @@ type failedDispatchSignalPayload struct {
 }
 
 func newFailedDispatchSignalPayload(job *domain.Job, kind failedDispatchSignalKind, circuitFailedAt time.Time) failedDispatchSignalPayload {
-	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EndpointURL)
+	endpointKey := dispatch.EndpointKey(job.ProjectID, job.EnvironmentID, job.EndpointURL)
 	return failedDispatchSignalPayload{
 		endpointKey:     endpointKey,
 		endpointURL:     job.EndpointURL,

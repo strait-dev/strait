@@ -328,6 +328,7 @@ var purgeSteps = []purgeStep{
 	purgeOwned("job_slos"),
 	purgeOwned("job_stats_hourly"),
 	purgeOwned("run_stats"),
+	purgeOwned("endpoint_health_scores"),
 	purgeOwned("job_memory"),
 	purgeRows("job_dependencies", purgeOfJob),
 	purgeOwned("job_versions"),
