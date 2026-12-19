@@ -247,7 +247,6 @@ const createAuth = () => {
       storeStateStrategy: "cookie",
       accountLinking: {
         enabled: true,
-        trustedProviders: ["google", "github"],
       },
     },
     socialProviders: {
