@@ -39,11 +39,11 @@ func TestACC265_AStreamTokenOpensTheStreamsOfARun(t *testing.T) {
 		token string
 		want  int
 	}{
-		{"a token of the project", signed(t, "proj-1", "", reads, time.Minute), http.StatusOK},
-		{"a token of the environment", signed(t, "proj-1", "env-1", reads, time.Minute), http.StatusOK},
-		{"a token of another project", signed(t, "proj-2", "", reads, time.Minute), http.StatusNotFound},
-		{"a token of another environment", signed(t, "proj-1", "env-2", reads, time.Minute), http.StatusNotFound},
-		{"a token without the scope", signed(t, "proj-1", "", []string{domain.ScopeJobsRead}, time.Minute), http.StatusForbidden},
+		{"a token of the project", signed(t, "proj-1", "", reads, time.Hour), http.StatusOK},
+		{"a token of the environment", signed(t, "proj-1", "env-1", reads, time.Hour), http.StatusOK},
+		{"a token of another project", signed(t, "proj-2", "", reads, time.Hour), http.StatusNotFound},
+		{"a token of another environment", signed(t, "proj-1", "env-2", reads, time.Hour), http.StatusNotFound},
+		{"a token without the scope", signed(t, "proj-1", "", []string{domain.ScopeJobsRead}, time.Hour), http.StatusForbidden},
 		{"an expired token", signed(t, "proj-1", "", reads, -time.Minute), http.StatusUnauthorized},
 		{"an api key", streamRawKey, http.StatusUnauthorized},
 	}
