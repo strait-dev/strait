@@ -17,7 +17,8 @@ import (
 // A pipeline run that is ended from outside its steps (a cancel, its timeout or
 // a recovery policy) is closed the same way every time: the run takes its status,
 // its open steps, job runs and waits are canceled, the child runs below it and the
-// runs its steps started by themselves are canceled with it, its undo starts if it has one, and the pipeline run waiting for it as a step hears of it.
+// runs its steps started by themselves are canceled with it, its undo starts if it
+// has one, and the pipeline run waiting for it as a step hears of it.
 
 // runCloser is what closing a pipeline run writes.
 type runCloser interface {
@@ -112,33 +113,7 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 		return nil, fmt.Errorf("lock pipeline runs to end: %w", err)
 	}
 	requested := lo.SliceToMap(ids, func(id string) (string, bool) { return canonicalID(id), true })
-	childEnd := domain.PipelineRunEnd{
-		Status: domain.WfStatusCanceled,
-		Error:  cmp.Or(end.Reason, end.Error),
-		From:   []domain.PipelineRunStatus{domain.WfStatusRunning, domain.WfStatusPaused},
-	}
-
-	var closing []pendingEnd
-	ending := make(map[string]bool, len(runs))
-	// A child is locked before its parent, so parents come first from the end.
-	for i := range slices.Backward(runs) {
-		run := &runs[i]
-		var apply domain.PipelineRunEnd
-		switch {
-		case requested[run.ID] && end.Applies(run.Status):
-			apply = end
-		case ending[run.ParentPipelineRunID]:
-			apply = childEnd
-		default:
-			continue
-		}
-		// A child run that has finished may still have a child that has not.
-		ending[run.ID] = true
-		if !apply.Applies(run.Status) {
-			continue
-		}
-		closing = append(closing, pendingEnd{run: *run, end: apply})
-	}
+	closing := pendingEnds(runs, requested, end)
 	if len(closing) == 0 {
 		return nil, nil
 	}
@@ -166,6 +141,39 @@ func closeRunTrees(ctx context.Context, w runCloser, scope storepkg.ProjectScope
 type pendingEnd struct {
 	run domain.PipelineRun
 	end domain.PipelineRunEnd
+}
+
+// pendingEnds returns the runs among the locked ones that end, parents first: those that were requested
+// and that end applies to, and the child runs below them.
+func pendingEnds(runs []domain.PipelineRun, requested map[string]bool, end domain.PipelineRunEnd) []pendingEnd {
+	childEnd := domain.PipelineRunEnd{
+		Status: domain.WfStatusCanceled,
+		Error:  cmp.Or(end.Reason, end.Error),
+		From:   []domain.PipelineRunStatus{domain.WfStatusRunning, domain.WfStatusPaused},
+	}
+
+	var closing []pendingEnd
+	ending := make(map[string]bool, len(runs))
+	// A child is locked before its parent, so parents come first from the end.
+	for i := range slices.Backward(runs) {
+		run := &runs[i]
+		var apply domain.PipelineRunEnd
+		switch {
+		case requested[run.ID] && end.Applies(run.Status):
+			apply = end
+		case ending[run.ParentPipelineRunID]:
+			apply = childEnd
+		default:
+			continue
+		}
+		// A child run that has finished may still have a child that has not.
+		ending[run.ID] = true
+		if !apply.Applies(run.Status) {
+			continue
+		}
+		closing = append(closing, pendingEnd{run: *run, end: apply})
+	}
+	return closing
 }
 
 // reportClosedRun tells the rest of the engine about a run closeRun closed, in
