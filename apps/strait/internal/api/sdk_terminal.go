@@ -367,9 +367,10 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 	if err := validateRunCreationJobID(job.ID); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
-	payload, payloadRef := req.Payload, req.PayloadRef
+	payload, payloadRef, inherited := req.Payload, req.PayloadRef, false
 	if len(payload) == 0 && payloadRef == nil {
 		payload, payloadRef = parentRun.Payload, parentRun.PayloadRef
+		inherited = true
 	}
 	continuationRun := runs.NewRun(job, runs.Spec{
 		Run: domain.JobRun{
@@ -386,7 +387,8 @@ func (s *Server) handleSDKContinue(ctx context.Context, input *SDKContinueInput)
 		run:     continuationRun,
 		failure: "failed to enqueue continuation run",
 
-		payloadRef: payloadRef,
+		payloadRef:       payloadRef,
+		payloadInherited: inherited,
 	})
 	if err != nil {
 		return nil, err

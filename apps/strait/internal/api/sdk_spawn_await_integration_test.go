@@ -83,7 +83,7 @@ func (f *spawnFixture) call(t *testing.T, runID, route, body string) *httptest.R
 func (f *spawnFixture) spawn(t *testing.T, parentID string) *httptest.ResponseRecorder {
 	t.Helper()
 	return f.call(t, parentID, "spawn",
-		`{"job_slug":"`+f.job.Slug+`","project_id":"`+f.job.ProjectID+`","await_completion":true,"await_timeout_secs":300}`)
+		`{"job_slug":"`+f.job.Slug+`","project_id":"`+f.job.ProjectID+`","payload":{},"await_completion":true,"await_timeout_secs":300}`)
 }
 
 // mustSpawn spawns an awaited child and returns its ID and the event key the parent waits on.
@@ -102,7 +102,7 @@ func (f *spawnFixture) mustSpawn(t *testing.T, parentID string) (childID, eventK
 // spawnDetached spawns a child the parent does not wait for and returns its ID.
 func (f *spawnFixture) spawnDetached(t *testing.T, parentID string) string {
 	t.Helper()
-	w := f.call(t, parentID, "spawn", `{"job_slug":"`+f.job.Slug+`","project_id":"`+f.job.ProjectID+`"}`)
+	w := f.call(t, parentID, "spawn", `{"job_slug":"`+f.job.Slug+`","project_id":"`+f.job.ProjectID+`","payload":{}}`)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	var body struct {
 		ID string `json:"id"`

@@ -15,6 +15,7 @@ const (
 	fieldCount                         = "count"
 	fieldCreatedAt                     = "created_at"
 	fieldDeleted                       = "deleted"
+	fieldHasMore                       = "has_more"
 	fieldEnabled                       = "enabled"
 	fieldEnvironment                   = "environment"
 	fieldEnvironmentID                 = "environment_id"

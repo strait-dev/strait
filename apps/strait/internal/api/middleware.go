@@ -42,6 +42,8 @@ const (
 	ctxOIDCScopeClaimPresentKey contextKey = "oidc_scope_claim_present"
 	ctxTxCompletionHooksKey     contextKey = "tx_completion_hooks"
 	ctxAuditRequestStateKey     contextKey = "audit_request_state"
+	// ctxStreamTokenKeyIDKey is the id of the API key that asked for the stream token of the request.
+	ctxStreamTokenKeyIDKey contextKey = "stream_token_key_id"
 )
 
 // ctxInternalCallerKey is set to true by internalSecretAuth after the
@@ -331,6 +333,9 @@ func (s *Server) sseTokenAuth(next http.Handler) http.Handler {
 				EnvironmentID: claims.EnvironmentID,
 				Scopes:        claims.Scopes,
 			})
+			if claims.APIKeyID != "" {
+				ctx = context.WithValue(ctx, ctxStreamTokenKeyIDKey, claims.APIKeyID)
+			}
 			s.serveAuthenticatedContext(next, w, r, ctx)
 			return
 		}

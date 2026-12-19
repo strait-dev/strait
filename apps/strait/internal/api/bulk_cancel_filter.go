@@ -64,7 +64,9 @@ func (s *Server) handleBulkCancelAll(ctx context.Context, input *BulkCancelAllIn
 		fieldStatus:      string(req.Status),
 	})
 
-	return &BulkCancelAllOutput{Body: map[string]any{wordCanceled: len(ids), fieldRunIDs: ids}}, nil
+	return &BulkCancelAllOutput{Body: map[string]any{
+		wordCanceled: len(ids), fieldRunIDs: ids, fieldHasMore: len(ids) >= store.BulkCancelLimit,
+	}}, nil
 }
 
 // requireJobOrItsRuns admits a bound key that names a job of its environment, or

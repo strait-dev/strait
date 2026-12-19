@@ -26795,7 +26795,7 @@
     },
     "/v1/events/purge": {
       "post": {
-        "description": "Purges completed or expired event triggers.",
+        "description": "Purges completed or expired event triggers, at most 10,000. has_more is true when the call stopped at that limit: send it again until it is false.",
         "operationId": "purge-event-triggers",
         "requestBody": {
           "content": {
@@ -42444,7 +42444,7 @@
     },
     "/v1/runs/bulk-cancel-all": {
       "post": {
-        "description": "Cancels all active runs in the current project. Workflow runs are left out: the workflow run route cancels each.",
+        "description": "Cancels the active runs in the current project that match the filter, at most 10,000. has_more is true when the call stopped at that limit: send it again until it is false. Workflow runs are left out: the workflow run route cancels each.",
         "operationId": "bulk-cancel-all-runs",
         "requestBody": {
           "content": {

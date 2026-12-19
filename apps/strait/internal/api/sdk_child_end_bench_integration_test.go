@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -60,7 +61,7 @@ func BenchmarkSDKComplete(b *testing.B) {
 	awaitedChild := func(parentID string) string {
 		attempt := context.WithValue(ctx, ctxRunAttemptKey, 1)
 		_, err := srv.handleSDKSpawn(attempt, &SDKSpawnInput{RunID: parentID, Body: SDKSpawnRequest{
-			JobSlug: job.Slug, ProjectID: projectID, AwaitCompletion: true,
+			JobSlug: job.Slug, ProjectID: projectID, AwaitCompletion: true, Payload: json.RawMessage(`{}`),
 		}})
 		require.NoError(b, err)
 		var childID string

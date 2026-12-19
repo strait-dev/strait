@@ -255,6 +255,7 @@ func (s *Server) routes() chi.Router {
 
 	// Run stream route without timeout middleware so SSE connections stay open.
 	r.Route("/v1/runs/{runID}/stream", func(r chi.Router) {
+		r.Use(s.sseTokenAuth)
 		r.Use(s.apiKeyOrSecretAuth)
 		r.Use(s.projectContextMiddleware)
 		r.Use(s.projectRateLimit)

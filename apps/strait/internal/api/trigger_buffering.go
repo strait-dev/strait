@@ -65,6 +65,7 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 	})
 	var batchOutput *TriggerJobOutput
 	var batchRunID string
+	var batchPriority int
 	flush := func(txCtx context.Context, tx store.DBTX) error {
 		if err := s.runIntakeStore().InsertBatchBufferItem(txCtx, item); err != nil {
 			return fmt.Errorf("insert batch buffer item: %w", err)
@@ -84,7 +85,6 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 		batchRun := s.newBatchFlushRun(ctx, batchFlushRunRequest{
 			input: input,
 			job:   job,
-			req:   req,
 			items: items,
 			now:   time.Now(),
 		})
@@ -92,7 +92,7 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 			slog.Error("batch immediate flush enqueue failed", fieldJobID, job.ID, fieldError, err)
 			return err
 		}
-		batchRunID = batchRun.ID
+		batchRunID, batchPriority = batchRun.ID, batchRun.Priority
 		batchOutput = &TriggerJobOutput{Body: map[string]any{
 			"id":        batchRun.ID,
 			fieldStatus: string(batchRun.Status),
@@ -113,7 +113,7 @@ func (s *Server) handleBatchTrigger(ctx context.Context, input *TriggerJobInput,
 		s.emitAuditEventAsync(auditContextWithProject(ctx, job.ProjectID), domain.AuditActionJobTriggered, fieldJob, job.ID, map[string]any{
 			fieldRunID:         batchRunID,
 			fieldBatch:         true,
-			fieldPriority:      req.Priority,
+			fieldPriority:      batchPriority,
 			"batch_key_hash":   hashIdempotencyKey(req.BatchKey),
 			fieldTagKeys:       tagKeys(req.Tags),
 			fieldTriggeredBy:   fieldBatch,

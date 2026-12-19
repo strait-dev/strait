@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -65,7 +66,7 @@ func TestRunTokenStaysInItsEnvironment(t *testing.T) {
 	}
 	spawn := func(parent *domain.JobRun, job *domain.Job, await bool) error {
 		_, err := srv.handleSDKSpawn(attempt(parent), &SDKSpawnInput{RunID: parent.ID, Body: SDKSpawnRequest{
-			JobSlug: job.Slug, ProjectID: projectID, AwaitCompletion: await,
+			JobSlug: job.Slug, ProjectID: projectID, AwaitCompletion: await, Payload: json.RawMessage(`{}`),
 		}})
 		return err
 	}

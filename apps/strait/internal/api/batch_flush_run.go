@@ -18,11 +18,12 @@ const triggerJobRoute = "POST /v1/jobs/{jobID}/trigger"
 type batchFlushRunRequest struct {
 	input *TriggerJobInput
 	job   *domain.Job
-	req   TriggerRequest
 	items []domain.BatchBufferItem
 	now   time.Time
 }
 
+// newBatchFlushRun is the run of a batch that is full. It takes the priority and the creator of the oldest
+// item, as the run of a batch whose window ended does (scheduler.BatchFlusher).
 func (s *Server) newBatchFlushRun(ctx context.Context, request batchFlushRunRequest) *domain.JobRun {
 	batchPayload, _ := batchFlushPayload(request.items)
 	// The run is in the trace of the request that filled the batch. The earlier triggers lead to it by a link.
@@ -36,8 +37,8 @@ func (s *Server) newBatchFlushRun(ctx context.Context, request batchFlushRunRequ
 		Run: domain.JobRun{
 			Payload:     batchPayload,
 			TriggeredBy: fieldBatch,
-			Priority:    request.req.Priority,
-			CreatedBy:   actorFromContext(ctx),
+			Priority:    request.items[0].Priority,
+			CreatedBy:   request.items[0].CreatedBy,
 			Metadata:    metadata,
 		},
 		JobDefaults: true,

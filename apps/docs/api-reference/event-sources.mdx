@@ -59,6 +59,8 @@ Expected result: `200` with the stored `event_id` and one entry in `results` per
 | Send event key | `POST /v1/events/{eventKey}/send` |
 | Stream event trigger updates | `GET /v1/events/{eventKey}/stream` |
 
+One call to `POST /v1/events/purge` deletes at most 10,000 event triggers. `has_more` is `true` when it stopped at that limit: call it again until it is `false`.
+
 ## Failure Cases
 
 | Status | Meaning |

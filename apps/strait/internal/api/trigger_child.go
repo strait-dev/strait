@@ -26,6 +26,9 @@ type childRun struct {
 	wait *domain.EventTrigger
 	// payloadRef, when set, is a value of the parent that the child gets a copy of as its payload.
 	payloadRef *domain.ValueRef
+	// payloadInherited is a payload the child takes over from its parent. It was held to the job's schema when
+	// the parent was created, and a schema that changed since does not stop a run from continuing.
+	payloadInherited bool
 	// failure is the message of an error that has no response of its own.
 	failure string
 }
@@ -49,6 +52,9 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 	if err := runs.CheckJob(child.job); err != nil {
 		return s.childRunAPIError(ctx, err, child.failure)
 	}
+	if err := s.checkChildPayload(ctx, child); err != nil {
+		return err
+	}
 	maxChildren, quota, err := s.admitChildLineage(ctx, child)
 	if err != nil {
 		return err
@@ -64,6 +70,27 @@ func (s *Server) createChildRun(ctx context.Context, child childRun) error {
 		})
 	})
 	return s.childRunAPIError(ctx, err, child.failure)
+}
+
+// checkChildPayload holds the payload a child is sent to the schema of its job, as a trigger is.
+func (s *Server) checkChildPayload(ctx context.Context, child childRun) error {
+	if child.payloadInherited || len(child.job.PayloadSchema) == 0 {
+		return nil
+	}
+	payload := child.run.Payload
+	if child.payloadRef != nil {
+		data, err := s.values.Load(ctx, store.RunValueOwner(child.parent.ProjectID, child.parent.ID), *child.payloadRef)
+		if err != nil {
+			return valueAPIError(err, "failed to read payload")
+		}
+		if payload, err = valueDocument(data); err != nil {
+			return err
+		}
+	}
+	if err := validatePayloadAgainstSchema(payload, child.job.PayloadSchema); err != nil {
+		return huma.Error400BadRequest("payload validation failed: " + err.Error())
+	}
+	return nil
 }
 
 // admitChildLineage holds the child to the parent project's depth limit and the

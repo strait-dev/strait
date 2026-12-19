@@ -52,6 +52,8 @@ Only an admin can remove an admin. A caller with `rbac:manage` and without `*` g
 
 Removing a member also deletes the resource and tag policies they hold in the project. If you add them again later, grant the policies they still need again.
 
+Deleting a custom role does not delete the resource and tag policies of the people who had it. They keep what those policies grant, because a policy belongs to the person and not to the role. Delete the policies, or remove the member, to take that access away.
+
 ## Organization owners
 
 An organization owner has no access to a project until they hold a role in it. To get one, the owner calls the self-grant endpoint with the role they want. The grant is written to the audit log in the same transaction.

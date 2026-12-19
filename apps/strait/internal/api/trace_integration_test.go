@@ -365,7 +365,7 @@ func TestOBS010_EveryWayToStartARunIsOneTrace(t *testing.T) {
 	for _, way := range []string{"spawn", "continue"} {
 		t.Run(way, func(t *testing.T) {
 			parent, child, from := r.job(t, nil), r.job(t, nil), newCaller()
-			body, definition, count := fmt.Sprintf(`{"job_slug":%q,"project_id":%q}`, child.Slug, r.project), child.ID, 1
+			body, definition, count := fmt.Sprintf(`{"job_slug":%q,"project_id":%q,"payload":{}}`, child.Slug, r.project), child.ID, 1
 			if way == "continue" {
 				body, definition, count = `{"payload":{"next":true}}`, parent.ID, 2
 			}

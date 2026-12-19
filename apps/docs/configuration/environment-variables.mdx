@@ -418,7 +418,7 @@ Use these when running connected workers.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. An `engine` or `all` process needs at least `3`. |
+| `DB_MAX_CONNS` | `50` | PostgreSQL connection budget of one Strait process, split into [one pool per path](#connection-pools). Multiply by replicas when sizing PostgreSQL. Each process also holds one connection outside this budget for the database health check. An `engine` or `all` process refuses to start with fewer than `6`, because its leader locks need connections of their own. |
 | `DB_MIN_CONNS` | `10` | Minimum warm PostgreSQL connections per Strait process, split in the same proportions. `0` keeps none. |
 | `DB_API_MAX_CONNS` | `0` | Size of the pool for HTTP requests other than triggers and analytics. `0` takes its share of `DB_MAX_CONNS`. |
 | `DB_TRIGGER_MAX_CONNS` | `0` | Size of the pool for the requests that create runs: single, bulk, pipeline, and workflow triggers, and event sends. `0` takes its share. |

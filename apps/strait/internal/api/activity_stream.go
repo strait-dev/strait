@@ -168,8 +168,11 @@ func (s *Server) handleProjectActivityStream(w http.ResponseWriter, r *http.Requ
 	ticker := time.NewTicker(s.sseKeepalive())
 	defer ticker.Stop()
 
+	key := s.streamKeyOf(ctx)
+	defer key.stop()
 	stream := &activityStream{
 		projectID: projectID,
+		key:       key,
 		feeds:     feeds,
 		response:  response,
 		batch:     make([]*activityFrame, 0, activityStreamFlushFrames),
@@ -236,6 +239,7 @@ func closeActivityFeeds(feeds [3]*pubsub.Subscription) {
 // batch is reused from one wakeup to the next.
 type activityStream struct {
 	projectID string
+	key       *streamKey
 	feeds     [3]*pubsub.Subscription
 	response  sseResponse
 	order     activityStreamOrder
@@ -268,6 +272,8 @@ func (a *activityStream) wait(ctx context.Context, done <-chan struct{}, keepali
 		return false
 	case <-done:
 		return false
+	case <-a.key.due():
+		return a.key.works(ctx)
 	case <-a.feeds[0].Reconnected():
 		a.gap(ctx, resyncReconnect)
 	case <-a.feeds[1].Reconnected():

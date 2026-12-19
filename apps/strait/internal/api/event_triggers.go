@@ -416,5 +416,7 @@ func (s *Server) handlePurgeEventTriggers(ctx context.Context, input *PurgeEvent
 		fieldDeleted:      deleted,
 		"older_than_days": req.OlderThanDays,
 	})
-	return &PurgeEventTriggersOutput{Body: map[string]any{fieldDeleted: deleted}}, nil
+	return &PurgeEventTriggersOutput{Body: map[string]any{
+		fieldDeleted: deleted, fieldHasMore: deleted >= eventTriggerPurgeBatch,
+	}}, nil
 }

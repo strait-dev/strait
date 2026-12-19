@@ -162,26 +162,26 @@ func (s *Server) readableEventTrigger(w http.ResponseWriter, r *http.Request, ev
 // client, the server or the subscription ends the stream.
 func (s *Server) forwardEventTrigger(ctx context.Context, sub *pubsub.Subscription, keepalive <-chan time.Time, response sseResponse, trigger *domain.EventTrigger) {
 	var gapEnd <-chan time.Time
-	for {
+	key := s.streamKeyOf(ctx)
+	defer key.stop()
+	for open := true; open; {
 		select {
 		case <-ctx.Done():
-			return
+			open = false
 		case <-s.streamsDone:
-			return
+			open = false
+		case <-key.due():
+			open = key.works(ctx)
 		case <-sub.Reconnected():
 			gapEnd = sseGapDelay()
 		case <-gapEnd:
 			// The terminal update may be among the lost ones; a reconnecting
 			// client gets the current state.
-			return
+			open = false
 		case msg, ok := <-sub.Ch:
-			if !ok || !forwardTriggerUpdate(ctx, response, trigger, msg) {
-				return
-			}
+			open = ok && forwardTriggerUpdate(ctx, response, trigger, msg)
 		case <-keepalive:
-			if err := response.send(writeEventTriggerKeepaliveFrame); err != nil {
-				return
-			}
+			open = response.send(writeEventTriggerKeepaliveFrame) == nil
 		}
 	}
 }

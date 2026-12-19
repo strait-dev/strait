@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -661,6 +662,9 @@ func (f BulkCancelFilter) where(args *sqlArgs, projectID, environmentID string) 
 	return strings.Join(where, " AND "), project
 }
 
+// BulkCancelLimit is the most runs one BulkCancelByFilterScoped cancels.
+const BulkCancelLimit = 10_000
+
 // BulkCancelByFilterScoped cancels the runs of the scope that have not started and match f, at most
 // 10000 per call. An environment scope cancels only runs of that environment, whatever the filter
 // names.
@@ -677,7 +681,7 @@ func (q *Queries) BulkCancelByFilterScoped(ctx context.Context, scope TenantScop
 
 	query := moveRunsSQL(
 		// run-kinds: job, agent, external. BulkCancelFilter.where leaves out pipeline and workflow runs.
-		`SELECT id FROM runs WHERE `+where+` ORDER BY id LIMIT 10000 FOR UPDATE`,
+		`SELECT id FROM runs WHERE `+where+` ORDER BY id LIMIT `+strconv.Itoa(BulkCancelLimit)+` FOR UPDATE`,
 		runCancelSet,
 		`SELECT id FROM moved ORDER BY id`,
 	)

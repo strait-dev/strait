@@ -198,7 +198,7 @@ func TestRUNS347_BatchFlushBuildsFromTheJob(t *testing.T) {
 		InsertBatchBufferItemFunc: func(context.Context, *domain.BatchBufferItem) error { return nil },
 		CountBatchBufferItemsFunc: func(context.Context, string, string) (int, error) { return 1, nil },
 		DrainBatchBufferFunc: func(context.Context, string, string, int) ([]domain.BatchBufferItem, error) {
-			return []domain.BatchBufferItem{{Payload: json.RawMessage(`{"n":1}`)}}, nil
+			return []domain.BatchBufferItem{{Payload: json.RawMessage(`{"n":1}`), Priority: 3}}, nil
 		},
 	}
 

@@ -67,6 +67,8 @@ type KeySet struct {
 	// ends.
 	tried   time.Time
 	running *keyFetch
+	// failed is why the last fetch that ended failed, nil after one that worked.
+	failed error
 }
 
 // keyFetch is one fetch of the key set.
@@ -100,7 +102,8 @@ func (k *KeySet) Close() {
 
 // Key returns the key with this id. An id the issuer does not publish is
 // ErrTokenInvalid. Keys that cannot be fetched, or not before ctx ends, are
-// ErrUnavailable.
+// ErrUnavailable. So is an id that is not held while the last fetch failed: the
+// issuer may have published it since.
 func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	if key, ok, age := k.cached(kid); ok && age < jwksMaxAge {
 		if age >= jwksRefreshFrom && age < jwksRefreshUntil {
@@ -109,20 +112,19 @@ func (k *KeySet) Key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 		return key, nil
 	}
 
-	var fetchErr error
 	if fetch := k.fetch(ctx); fetch != nil {
 		select {
 		case <-fetch.done:
-			fetchErr = fetch.err
 		case <-ctx.Done():
 			return nil, denyCause(ErrUnavailable, "signing keys are unavailable", ctx.Err())
 		}
 	}
 	// Read again in any case: a fetch may have ended since the first read.
 	key, ok, age := k.cached(kid)
+	failed := k.lastFailure()
 	switch {
-	case age >= jwksMaxStale:
-		return nil, denyCause(ErrUnavailable, "signing keys are unavailable", fetchErr)
+	case age >= jwksMaxStale, !ok && failed != nil:
+		return nil, denyCause(ErrUnavailable, "signing keys are unavailable", failed)
 	case !ok:
 		return nil, deny(ErrTokenInvalid, "token is signed with an unknown key")
 	default:
@@ -144,7 +146,7 @@ func (k *KeySet) fetch(ctx context.Context) *keyFetch {
 	}
 	fetch := &keyFetch{done: make(chan struct{})}
 	if k.closed {
-		fetch.err = errKeySetClosed
+		fetch.err, k.failed = errKeySetClosed, errKeySetClosed
 		close(fetch.done)
 		return fetch
 	}
@@ -170,9 +172,16 @@ func (k *KeySet) runFetch(ctx context.Context, fetch *keyFetch) {
 		slog.WarnContext(ctx, "signing keys not fetched", "error", fetch.err)
 	}
 	k.mu.Lock()
-	k.running = nil
+	k.running, k.failed = nil, fetch.err
 	k.mu.Unlock()
 	close(fetch.done)
+}
+
+// lastFailure is why the keys could not be fetched the last time, or nil.
+func (k *KeySet) lastFailure() error {
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	return k.failed
 }
 
 // cached returns a held key and how old the key set is. A set that was never
