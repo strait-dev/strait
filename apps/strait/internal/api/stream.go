@@ -294,16 +294,14 @@ func (s *Server) forwardRunStream(ctx context.Context, sub *pubsub.Subscription,
 	var gapEnd <-chan time.Time
 	key := s.streamKeyOf(ctx)
 	defer key.stop()
-	for {
+	for open := true; open; {
 		select {
 		case <-ctx.Done():
-			return
+			open = false
 		case <-s.streamsDone:
-			return
+			open = false
 		case <-key.due():
-			if !key.works(ctx) {
-				return
-			}
+			open = key.works(ctx)
 		case <-sub.Reconnected():
 			gapEnd = armSSEGap(gapEnd)
 		case <-sub.Overflowed():
@@ -311,15 +309,11 @@ func (s *Server) forwardRunStream(ctx context.Context, sub *pubsub.Subscription,
 		case <-gapEnd:
 			// Nothing replays what was lost; a reconnecting client reads the
 			// state again.
-			return
+			open = false
 		case msg, ok := <-sub.Ch:
-			if !ok || !feed.forward(msg) {
-				return
-			}
+			open = ok && feed.forward(msg)
 		case <-keepalive:
-			if !feed.keepAlive() {
-				return
-			}
+			open = feed.keepAlive()
 		}
 	}
 }

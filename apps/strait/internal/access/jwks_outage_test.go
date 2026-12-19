@@ -14,6 +14,8 @@ import (
 // ACC-242: while the issuer's keys cannot be fetched, a key id that is not held yet says nothing about the token. It
 // is the issuer's outage, which the caller is not counted for.
 func TestACC242_AKeyPublishedDuringAnOutageIsUnavailable(t *testing.T) {
+	t.Parallel()
+
 	issuer := newTestIssuer(t)
 	var mu sync.Mutex
 	now := time.Now()

@@ -164,30 +164,24 @@ func (s *Server) forwardEventTrigger(ctx context.Context, sub *pubsub.Subscripti
 	var gapEnd <-chan time.Time
 	key := s.streamKeyOf(ctx)
 	defer key.stop()
-	for {
+	for open := true; open; {
 		select {
 		case <-ctx.Done():
-			return
+			open = false
 		case <-s.streamsDone:
-			return
+			open = false
 		case <-key.due():
-			if !key.works(ctx) {
-				return
-			}
+			open = key.works(ctx)
 		case <-sub.Reconnected():
 			gapEnd = sseGapDelay()
 		case <-gapEnd:
 			// The terminal update may be among the lost ones; a reconnecting
 			// client gets the current state.
-			return
+			open = false
 		case msg, ok := <-sub.Ch:
-			if !ok || !forwardTriggerUpdate(ctx, response, trigger, msg) {
-				return
-			}
+			open = ok && forwardTriggerUpdate(ctx, response, trigger, msg)
 		case <-keepalive:
-			if err := response.send(writeEventTriggerKeepaliveFrame); err != nil {
-				return
-			}
+			open = response.send(writeEventTriggerKeepaliveFrame) == nil
 		}
 	}
 }

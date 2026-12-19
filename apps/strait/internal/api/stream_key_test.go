@@ -21,6 +21,7 @@ import (
 // keyStream is a server whose streams read their key again every few milliseconds.
 type keyStream struct {
 	*sseFixture
+
 	reads atomic.Int64
 	// answer is what the database says about the key now.
 	answer atomic.Pointer[keyAnswer]

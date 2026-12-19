@@ -79,6 +79,9 @@ func (k *streamKey) stop() {
 // database says ends a stream: while it cannot be asked, the stream stays open and
 // asks again.
 func (k *streamKey) works(ctx context.Context) bool {
+	if k == nil {
+		return true
+	}
 	ended, err := k.ended(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "stream could not read its api key again", "key_id", k.id, fieldError, err)
