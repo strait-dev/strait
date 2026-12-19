@@ -70,7 +70,7 @@ func scopedTenantCalls() []scopedCall {
 			return q.DeleteProject(ctx, p)
 		}},
 		{"CheckPipelineStart", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {
-			_, _, err := q.CheckPipelineStart(ctx, p, "pipeline", 1)
+			_, err := q.CheckPipelineStart(ctx, p, "pipeline", 1)
 			return err
 		}},
 		{"CreateEnvironment", func(ctx context.Context, q *Queries, p ProjectScope, _ TenantScope) error {

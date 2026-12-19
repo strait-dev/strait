@@ -9,8 +9,16 @@ import (
 	"strait/internal/domain"
 )
 
-// childRoomRetry is how long a step whose child pipeline is at its run limit waits before it asks again.
-const childRoomRetry = 10 * time.Second
+// childStartRetry is how long a step whose child pipeline cannot start yet waits before it asks again.
+const childStartRetry = 10 * time.Second
+
+// childWait is why the child pipeline of a step cannot start yet, as the decision of the step records it.
+type childWait struct{ kind, text string }
+
+var (
+	waitChildRoom     = childWait{kind: "concurrency", text: "child pipeline is at max_concurrent_runs"}
+	waitProjectActive = childWait{kind: "project", text: "project is suspended"}
+)
 
 // unstartableError says that the definition or the data of a step keeps it from starting, so trying again
 // changes nothing and the step fails. Any other error of a start rolls the transition back, and it is tried
@@ -48,19 +56,19 @@ func (s *StepCallback) failUnstarted(
 	return finishedStep{wc: wc, step: stepRun, from: domain.StepWaiting}, nil
 }
 
-// waitForChildRoom leaves a step waiting whose child pipeline is at its run limit, and sets the timer that
-// tries its start again.
-func (s *StepCallback) waitForChildRoom(
-	ctx context.Context, wc *wfCtx, stepRun *domain.PipelineStepRun, ready *readySteps, cause error,
+// waitForChild leaves a step waiting whose child pipeline cannot start yet, and sets the timer that tries its
+// start again. The wait uses no retry of the step, however long it takes.
+func (s *StepCallback) waitForChild(
+	ctx context.Context, wc *wfCtx, stepRun *domain.PipelineStepRun, ready *readySteps, why childWait, cause error,
 ) error {
 	if _, held := ready.held[stepRun.ID]; !held && !ready.again {
-		s.recordDecision(ctx, stepRun, "concurrency", "wait", "child pipeline is at max_concurrent_runs", nil)
+		s.recordDecision(ctx, stepRun, why.kind, "wait", why.text, nil)
 	}
 	if err := s.holdPending(ctx, wc, stepRun); err != nil {
 		return err
 	}
-	if err := s.store.RetryStepAdvances(ctx, []string{stepRun.ID}, 0, cause.Error(), childRoomRetry); err != nil {
-		return fmt.Errorf("wait for room for the child of step %s: %w", stepRun.StepRef, err)
+	if err := s.store.RetryStepAdvances(ctx, []string{stepRun.ID}, 0, cause.Error(), childStartRetry); err != nil {
+		return fmt.Errorf("wait to start the child of step %s: %w", stepRun.StepRef, err)
 	}
 	return nil
 }

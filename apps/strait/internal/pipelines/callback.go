@@ -82,6 +82,7 @@ type CallbackStore interface {
 	BulkCancelRunsScoped(ctx context.Context, scope storepkg.TenantScope, ids []string, finishedAt time.Time, reason string) ([]storepkg.BulkCancelResult, error)
 	BulkCancelByFilterScoped(ctx context.Context, scope storepkg.TenantScope, f storepkg.BulkCancelFilter, now time.Time, reason string) ([]string, error)
 	GetRunsByIDsScoped(ctx context.Context, scope storepkg.TenantScope, ids []string) (map[string]*domain.JobRun, error)
+	ListStepJobRunIDsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunIDs []string) ([]string, error)
 	ListCanceledStepJobIDsScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]string, error)
 	CancelJobRunsByPipelineRunScoped(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
 	SkipStepRunsByRefs(ctx context.Context, pipelineRunID string, refs []string, finishedAt time.Time) (storepkg.SkippedSteps, error)

@@ -65,20 +65,31 @@ func (q *Queries) ListPipelineEnvironmentIDs(ctx context.Context, scope ProjectS
 	return ids, nil
 }
 
+// PipelineStart is what may keep a new run of a pipeline from starting.
+type PipelineStart struct {
+	// ProjectExists is false for a project that does not exist or was deleted.
+	ProjectExists bool
+	// ProjectSuspended is a project that starts no new work until it is active again.
+	ProjectSuspended bool
+	// EnvironmentArchived is a job of the pipeline, or of one below it, in an archived environment.
+	EnvironmentArchived bool
+}
+
 // CheckPipelineStart reports what stands against a new run of one version of a pipeline: whether its
 // project is active, and whether a job the version runs, itself or in a sub-pipeline, sits in an
 // archived environment.
-func (q *Queries) CheckPipelineStart(ctx context.Context, scope ProjectScope, pipelineID string, version int) (projectRunnable, environmentArchived bool, err error) {
+func (q *Queries) CheckPipelineStart(ctx context.Context, scope ProjectScope, pipelineID string, version int) (start PipelineStart, err error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CheckPipelineStart")
 	defer span.End()
 
 	projectID, _, err := bindScope(scope)
 	if err != nil {
-		return false, false, fmt.Errorf("check pipeline start: %w", err)
+		return PipelineStart{}, fmt.Errorf("check pipeline start: %w", err)
 	}
 	// The archived environments are read first: a project mostly has none, and then no document is opened.
 	err = q.db.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NULL AND suspended_at IS NULL),
+		SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1 AND deleted_at IS NULL),
+			EXISTS (SELECT 1 FROM projects WHERE id = $1 AND suspended_at IS NOT NULL),
 			EXISTS (SELECT 1 FROM environments WHERE project_id = $1 AND archived_at IS NOT NULL) AND EXISTS (
 				WITH RECURSIVE reach(pipeline_id, version) AS (
 					SELECT $2::uuid, $3::int
@@ -95,9 +106,9 @@ func (q *Queries) CheckPipelineStart(ctx context.Context, scope ProjectScope, pi
 				CROSS JOIN LATERAL jsonb_path_query(v.definition, '$.steps[*].job_id') s(id)
 				JOIN jobs j ON j.id = NULLIF(s.id #>> '{}', '')::uuid AND j.project_id = $1
 				JOIN environments e ON e.id = j.environment_id AND e.archived_at IS NOT NULL
-			)`, projectID, pipelineID, version).Scan(&projectRunnable, &environmentArchived)
+			)`, projectID, pipelineID, version).Scan(&start.ProjectExists, &start.ProjectSuspended, &start.EnvironmentArchived)
 	if err != nil {
-		return false, false, fmt.Errorf("check pipeline start: %w", err)
+		return PipelineStart{}, fmt.Errorf("check pipeline start: %w", err)
 	}
-	return projectRunnable, environmentArchived, nil
+	return start, nil
 }
