@@ -1,0 +1,844 @@
+//nolint:nilnil // test doubles answer "nothing there" with nil, nil
+package rest
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"strait/internal/domain"
+	"strait/internal/store"
+)
+
+// TestCreateEnvironment_CrossProjectBlocked verifies that an API key for
+// project A cannot create an environment in project B.
+func TestCreateEnvironment_CrossProjectBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, _ *domain.Environment) error {
+			require.Fail(t,
+
+				"store.CreateEnvironment should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","name":"env","slug":"env"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/environments", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestCreateEnvironment_SameProjectAllowed verifies that creating an
+// environment with the matching project succeeds.
+func TestCreateEnvironment_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateEnvironmentFunc: func(_ context.Context, _ store.ProjectScope, env *domain.Environment) error {
+			env.ID = "env-1"
+			env.CreatedAt = time.Now()
+			env.UpdatedAt = time.Now()
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","name":"env","slug":"env"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/environments", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestCreateWebhookSubscription_CrossProjectBlocked_EVT079 verifies that an API key
+// for project A cannot create a webhook subscription in project B.
+func TestCreateWebhookSubscription_CrossProjectBlocked_EVT079(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateWebhookSubscriptionFunc: func(_ context.Context, _ *domain.WebhookSubscription) error {
+			require.Fail(t,
+
+				"store.CreateWebhookSubscription should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","webhook_url":"https://example.com/hook","event_types":["run.completed"]}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/webhook-subscriptions/", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestCreateDeploymentVersion_CrossProjectBlocked_RUNS220 verifies that an API key
+// for project A cannot create a deployment version in project B.
+func TestCreateDeploymentVersion_CrossProjectBlocked_RUNS220(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateDeploymentVersionFunc: func(_ context.Context, _ *domain.DeploymentVersion) error {
+			require.Fail(t,
+
+				"store.CreateDeploymentVersion should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","environment":"prod","runtime":"node","artifact_uri":"https://example.com/v1.tar.gz"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/deployments", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestFinalizeDeploymentVersion_CrossProjectBlocked_BUN073 verifies that finalize
+// rejects cross-project requests.
+func TestFinalizeDeploymentVersion_CrossProjectBlocked_BUN073(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		FinalizeDeploymentVersionFunc: func(_ context.Context, _, _, _ string) (*domain.DeploymentVersion, error) {
+			require.Fail(t,
+
+				"store.FinalizeDeploymentVersion should not be called for cross-project request")
+			return nil, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","environment":"prod"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/deployments/dep-1/finalize", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestPromoteDeploymentVersion_CrossProjectBlocked verifies that promote
+// rejects cross-project requests.
+func TestPromoteDeploymentVersion_CrossProjectBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		PromoteDeploymentVersionFunc: func(_ context.Context, _, _, _, _ string) (*domain.DeploymentVersion, error) {
+			require.Fail(t,
+
+				"store.PromoteDeploymentVersion should not be called for cross-project request")
+			return nil, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","environment":"prod"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/deployments/dep-1/promote", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestRollbackDeploymentVersion_CrossProjectBlocked verifies that rollback
+// rejects cross-project requests.
+func TestRollbackDeploymentVersion_CrossProjectBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		RollbackDeploymentVersionFunc: func(_ context.Context, _, _, _, _ string) (*domain.DeploymentVersion, error) {
+			require.Fail(t,
+
+				"store.RollbackDeploymentVersion should not be called for cross-project request")
+			return nil, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","environment":"prod"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/deployments/dep-1/rollback", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// The pipeline settings written are those of the caller's project, and a body cannot name another.
+func TestUpsertPipelinePolicy_OnlyTheProjectOfTheCaller(t *testing.T) {
+	t.Parallel()
+
+	var saved []string
+	ms := &APIStoreMock{
+		GetPipelinePolicyByProjectFunc: func(_ context.Context, projectID string) (*domain.PipelinePolicy, error) {
+			assert.Equal(t, "proj-A", projectID)
+			return nil, nil
+		},
+		UpsertPipelinePolicyFunc: func(_ context.Context, policy *domain.PipelinePolicy) error {
+			saved = append(saved, policy.ProjectID)
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v2/settings/pipelines", `{"project_id":"proj-B","max_fan_out":10}`, "proj-A"))
+	require.Equal(t, http.StatusUnprocessableEntity, w.Code, w.Body.String())
+	require.Empty(t, saved)
+
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v2/settings/pipelines", `{"max_fan_out":10}`, "proj-A"))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, []string{"proj-A"}, saved)
+}
+
+// The pipeline settings read are those of the caller's project.
+func TestGetPipelinePolicy_OnlyTheProjectOfTheCaller(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetPipelinePolicyByProjectFunc: func(_ context.Context, projectID string) (*domain.PipelinePolicy, error) {
+			return &domain.PipelinePolicy{ProjectID: projectID}, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v2/settings/pipelines", "", "proj-A"))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"project_id":"proj-A"`)
+}
+
+// TestDeleteEventSubscription_CorrectSourceAllowed verifies that deleting an
+// event subscription under the correct source succeeds.
+func TestDeleteEventSubscription_CorrectSourceAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
+			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
+		},
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, subID string) (*domain.EventSubscription, error) {
+			return &domain.EventSubscription{
+				ID:       subID,
+				SourceID: "source-1",
+			}, nil
+		},
+		DeleteEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v2/event-triggers/sub-1", "", "proj-A"))
+	require.Equal(t, http.StatusNoContent,
+		w.Code,
+	)
+}
+
+// TestDeleteEventSubscription_NotFoundReturns404 verifies that deleting a
+// nonexistent subscription returns 404.
+func TestDeleteEventSubscription_NotFoundReturns404(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
+			return &domain.EventSource{ID: sourceID, ProjectID: projectID}, nil
+		},
+		GetEventSubscriptionFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.EventSubscription, error) {
+			return nil, store.ErrEventSubscriptionNotFound
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodDelete, "/v2/event-triggers/sub-missing", "", "proj-A"))
+	require.Equal(t, http.StatusNotFound,
+		w.Code,
+	)
+}
+
+func TestSubscribeToEventSource_CrossProjectSourceBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
+			require.Equal(t, "source-a", sourceID)
+			require.Equal(t, projectB, projectID)
+
+			return nil, store.ErrEventSourceNotFound
+		},
+		GetJobFunc: func(_ context.Context, _ string) (*domain.Job, error) {
+			require.Fail(t,
+
+				"GetJob must not be called for cross-project source")
+			return nil, nil
+		},
+		CreateEventSubscriptionFunc: func(_ context.Context, _ *domain.EventSubscription) error {
+			require.Fail(t,
+
+				"CreateEventSubscription must not be called for cross-project source")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"event_source_id":"source-a","target":{"kind":"job","id":"job-b"}}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/event-triggers", body, projectB))
+	require.Equal(t, http.StatusNotFound,
+		w.Code,
+	)
+}
+
+func TestSubscribeToEventSource_CrossProjectJobTargetBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
+			return &domain.EventSource{ID: sourceID, ProjectID: projectID, Name: "Source A", Enabled: true}, nil
+		},
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			require.Equal(t, "job-b", id)
+
+			return &domain.Job{ID: "job-b", ProjectID: projectB, Enabled: true}, nil
+		},
+		CreateEventSubscriptionFunc: func(_ context.Context, _ *domain.EventSubscription) error {
+			require.Fail(t,
+
+				"CreateEventSubscription must not be called for cross-project job target")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"event_source_id":"src-1","target":{"kind":"job","id":"job-b"}}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/event-triggers", body, projectA))
+	require.Equal(t, http.StatusNotFound,
+		w.Code,
+	)
+}
+
+func TestSubscribeToEventSource_CrossProjectPipelineTargetBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
+			return &domain.EventSource{ID: sourceID, ProjectID: projectID, Name: "Source A", Enabled: true}, nil
+		},
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			require.Equal(t, "wf-b", id)
+
+			return &domain.Pipeline{ID: "wf-b", ProjectID: projectB, Enabled: true}, nil
+		},
+		CreateEventSubscriptionFunc: func(_ context.Context, _ *domain.EventSubscription) error {
+			require.Fail(t,
+
+				"CreateEventSubscription must not be called for cross-project pipeline target")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"event_source_id":"source-a","target":{"kind":"pipeline","id":"wf-b"}}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/event-triggers", body, projectA))
+	require.Equal(t, http.StatusNotFound,
+		w.Code,
+	)
+}
+
+func TestSubscribeToEventSource_OwnProjectPipelineTargetAllowed(t *testing.T) {
+	t.Parallel()
+
+	created := false
+	ms := &APIStoreMock{
+		GetEventSourceFunc: func(_ context.Context, sourceID, projectID string) (*domain.EventSource, error) {
+			return &domain.EventSource{ID: sourceID, ProjectID: projectID, Name: "Source A", Enabled: true}, nil
+		},
+		GetPipelineFunc: func(_ context.Context, id string) (*domain.Pipeline, error) {
+			return &domain.Pipeline{ID: id, ProjectID: projectA, Enabled: true}, nil
+		},
+		CreateEventSubscriptionFunc: func(_ context.Context, sub *domain.EventSubscription) error {
+			created = true
+			require.Equal(t, "source-a", sub.
+				SourceID)
+			require.Equal(t, "wf-a", sub.TargetID)
+
+			sub.ID = "sub-a"
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"event_source_id":"source-a","target":{"kind":"pipeline","id":"wf-a"}}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/event-triggers", body, projectA))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+	require.True(
+		t, created)
+}
+
+// TestDeleteJobDependency_WrongJobBlocked verifies that deleting a job
+// dependency under the wrong job ID returns 404.
+func TestDeleteJobDependency_WrongJobBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
+		},
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
+			return &domain.JobDependency{
+				ID:             id,
+				JobID:          "job-REAL",
+				DependsOnJobID: "job-dep",
+				Condition:      "completed",
+				CreatedAt:      time.Now(),
+			}, nil
+		},
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
+			require.Fail(t,
+
+				"store.DeleteJobDependency should not be called when job mismatch")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v2/jobs/job-WRONG/dependencies/dep-1", ""))
+	require.Equal(t, http.StatusNotFound,
+		w.Code,
+	)
+}
+
+// TestDeleteJobDependency_CorrectJobAllowed verifies that deleting a job
+// dependency under the correct job succeeds.
+func TestDeleteJobDependency_CorrectJobAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
+		},
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, id string) (*domain.JobDependency, error) {
+			return &domain.JobDependency{
+				ID:             id,
+				JobID:          "job-1",
+				DependsOnJobID: "job-dep",
+				Condition:      "completed",
+				CreatedAt:      time.Now(),
+			}, nil
+		},
+		DeleteJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) error {
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v2/jobs/job-1/dependencies/dep-1", ""))
+	require.Equal(t, http.StatusNoContent,
+		w.Code,
+	)
+}
+
+// TestCreateJob_CrossProjectBlocked_ACC135 verifies that an API key for project A
+// cannot create a job in project B.
+func TestCreateJob_CrossProjectBlocked_ACC135(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateJobFunc: func(_ context.Context, _ *domain.Job) error {
+			require.Fail(t,
+
+				"store.CreateJob should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","name":"test job","slug":"test-job","endpoint_url":"https://example.com/hook"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/jobs", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestCreateJob_SameProjectAllowed verifies that creating a job with the
+// matching project succeeds.
+func TestCreateJob_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateJobFunc: func(_ context.Context, job *domain.Job) error {
+			job.ID = "job-1"
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","name":"test job","slug":"test-job","endpoint_url":"https://example.com/hook"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/jobs", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestCreateJob_TimeoutSecsExceeds86400Rejected verifies that timeout_secs
+// above 86400 (24 hours) is rejected.
+func TestCreateJob_TimeoutSecsExceeds86400Rejected(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateJobFunc: func(_ context.Context, _ *domain.Job) error {
+			require.Fail(t,
+
+				"store.CreateJob should not be called for excessive timeout_secs")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","name":"test job","slug":"test-job","endpoint_url":"https://example.com/hook","timeout_secs":999999999}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/jobs", body, "proj-A"))
+	require.Equal(t, http.StatusBadRequest,
+		w.
+			Code)
+}
+
+// TestCreateJob_TimeoutSecs86400Allowed verifies that timeout_secs at exactly
+// 86400 is accepted.
+func TestCreateJob_TimeoutSecs86400Allowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateJobFunc: func(_ context.Context, job *domain.Job) error {
+			job.ID = "job-1"
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","name":"test job","slug":"test-job","endpoint_url":"https://example.com/hook","timeout_secs":86400}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/jobs", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestCreateAPIKey_CrossProjectBlocked verifies that an API key for project A
+// cannot create an API key in project B.
+func TestCreateAPIKey_CrossProjectBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateAPIKeyFunc: func(_ context.Context, _ *domain.APIKey) error {
+			require.Fail(t,
+
+				"store.CreateAPIKey should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","name":"my key"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/api-keys", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestCreateAPIKey_SameProjectAllowed verifies that creating an API key with
+// the matching project succeeds.
+func TestCreateAPIKey_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateAPIKeyFunc: func(_ context.Context, key *domain.APIKey) error {
+			key.ID = "key-1"
+			key.CreatedAt = time.Now()
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","name":"my key","scopes":["jobs:read"],"expires_in_days":30}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/api-keys", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestCreateEventSource_CrossProjectBlocked verifies that an API key for
+// project A cannot create an event source in project B.
+func TestCreateEventSource_CrossProjectBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateEventSourceFunc: func(_ context.Context, _ *domain.EventSource) error {
+			require.Fail(t,
+
+				"store.CreateEventSource should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","name":"src"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/event-sources", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestCreateEventSource_SameProjectAllowed verifies that creating an event
+// source with the matching project succeeds.
+func TestCreateEventSource_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateEventSourceFunc: func(_ context.Context, src *domain.EventSource) error {
+			src.ID = "src-1"
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","name":"src"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/event-sources", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestCreateLogDrain_CrossProjectBlocked verifies that an API key for project A
+// cannot create a log drain in project B.
+func TestCreateLogDrain_CrossProjectBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateLogDrainFunc: func(_ context.Context, _ *domain.LogDrain) error {
+			require.Fail(t,
+
+				"store.CreateLogDrain should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-OTHER","name":"drain","drain_type":"http","endpoint_url":"https://example.com/logs","auth_type":"header"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/log-drains", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestCreateLogDrain_SameProjectAllowed verifies that creating a log drain
+// with the matching project succeeds.
+func TestCreateLogDrain_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateLogDrainFunc: func(_ context.Context, _ *domain.LogDrain) error {
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","name":"drain","drain_type":"http","endpoint_url":"https://example.com/logs","auth_type":"header"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/log-drains", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestCreateSecret_CrossProjectBlocked verifies that an API key for project A
+// cannot create a secret in project B.
+func TestCreateSecret_CrossProjectBlocked(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, _ *domain.JobSecret) error {
+			require.Fail(t,
+
+				"store.CreateJobSecret should not be called for cross-project request")
+			return nil
+		},
+	}
+	srv := newTestServerWithEncryption(t, ms, &mockQueue{})
+
+	body := `{"project_id":"proj-OTHER","secret_key":"MY_SECRET","value":"supersecret"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/secrets", body, "proj-A"))
+	require.Equal(t, http.StatusForbidden,
+		w.Code,
+	)
+}
+
+// TestCreateSecret_SameProjectAllowed verifies that creating a secret with
+// the matching project succeeds.
+func TestCreateSecret_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateJobSecretFunc: func(_ context.Context, _ store.TenantScope, secret *domain.JobSecret) error {
+			secret.ID = "sec-1"
+			return nil
+		},
+	}
+	srv := newTestServerWithEncryption(t, ms, &mockQueue{})
+
+	body := `{"project_id":"proj-A","secret_key":"MY_SECRET","value":"supersecret"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/secrets", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestTestWebhook_ErrorSanitized verifies that the webhook test endpoint
+// does not leak internal network topology in error messages.
+func TestTestWebhook_ErrorSanitized(t *testing.T) {
+	t.Parallel()
+
+	srv := newTestServer(t, &APIStoreMock{}, &mockQueue{}, nil)
+	srv.config.AllowPrivateEndpoints = true
+
+	// Nothing listens on port 1, so the connection fails at once with an error
+	// that names the address, which the response must not carry.
+	body := `{"url":"https://127.0.0.1:1/hook"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/webhook-subscriptions/test", body, "proj-A"))
+	require.Equal(t, http.StatusOK,
+		w.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	errMsg, ok := resp["error"].(string)
+	require.True(
+		t, ok)
+	require.Equal(t, "connection to webhook URL failed",
+
+		errMsg)
+}
+
+// TestDeleteJobDependency_NotFoundReturns404 verifies that deleting a
+// nonexistent dependency returns 404.
+func TestDeleteJobDependency_NotFoundReturns404(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetJobFunc: func(_ context.Context, id string) (*domain.Job, error) {
+			return &domain.Job{ID: id, ProjectID: "proj-A", Enabled: true}, nil
+		},
+		GetJobDependencyFunc: func(_ context.Context, _ store.TenantScope, _ string) (*domain.JobDependency, error) {
+			return nil, store.ErrJobDependencyNotFound
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedRequest(http.MethodDelete, "/v2/jobs/job-1/dependencies/dep-missing", ""))
+	require.Equal(t, http.StatusNotFound,
+		w.Code,
+	)
+}
+
+// TestCreateDeploymentVersion_SameProjectAllowed verifies that creating a
+// deployment version with the matching project succeeds.
+func TestCreateDeploymentVersion_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		CreateDeploymentVersionFunc: func(_ context.Context, dv *domain.DeploymentVersion) error {
+			dv.ID = "dv-1"
+			dv.CreatedAt = time.Now()
+			dv.UpdatedAt = time.Now()
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"project_id":"proj-A","environment":"prod","runtime":"node","artifact_uri":"https://example.com/v1.tar.gz"}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPost, "/v2/deployments", body, "proj-A"))
+	require.Equal(t, http.StatusCreated,
+		w.Code,
+	)
+}
+
+// TestUpsertPipelinePolicy_SameProjectAllowed verifies that upserting a
+// pipeline policy with the matching project succeeds.
+func TestUpsertPipelinePolicy_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		UpsertPipelinePolicyFunc: func(_ context.Context, _ *domain.PipelinePolicy) error {
+			return nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	body := `{"max_fan_out":10,"max_depth":5}`
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodPatch, "/v2/settings/pipelines", body, "proj-A"))
+	require.Equal(t, http.StatusOK,
+		w.Code)
+}
+
+// TestGetPipelinePolicy_SameProjectAllowed verifies that reading a pipeline
+// policy with the matching project succeeds.
+func TestGetPipelinePolicy_SameProjectAllowed(t *testing.T) {
+	t.Parallel()
+
+	ms := &APIStoreMock{
+		GetPipelinePolicyByProjectFunc: func(_ context.Context, projectID string) (*domain.PipelinePolicy, error) {
+			return &domain.PipelinePolicy{
+				ID:        "pol-1",
+				ProjectID: projectID,
+				MaxFanOut: 10,
+				MaxDepth:  5,
+			}, nil
+		},
+	}
+	srv := newTestServer(t, ms, &mockQueue{}, nil)
+
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, authedProjectRequest(http.MethodGet, "/v2/settings/pipelines", "", "proj-A"))
+	require.Equal(t, http.StatusOK,
+		w.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Equal(t, "proj-A", resp["project_id"])
+}
