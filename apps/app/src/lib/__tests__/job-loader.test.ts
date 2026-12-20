@@ -1,6 +1,6 @@
 import { isNotFound } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vitest";
-import { Route } from "@/routes/app/schedules/$id";
+import { Route } from "@/routes/app/jobs/$id";
 
 const apiError = (path: string, status: number) =>
   new Error(`API GET ${path} failed (${status}): refused`);
@@ -25,7 +25,7 @@ const load = (job: Answer, runs: Answer) => {
     const answer = isRunList ? runs : job;
     return after(answer.in, () => {
       if (answer.status) {
-        throw apiError(isRunList ? "/v1/runs" : "/v1/jobs/x", answer.status);
+        throw apiError(isRunList ? "/v2/runs" : "/v2/jobs/x", answer.status);
       }
       return {};
     });
@@ -33,7 +33,7 @@ const load = (job: Answer, runs: Answer) => {
   const loader = Route.options.loader as (args: unknown) => Promise<unknown>;
   const done = loader({
     context: { session: {}, queryClient: { ensureQueryData } },
-    params: { id: "0190c7b2-0000-7000-8000-00000000dead" },
+    params: { id: "job_01j33v4000e008000000001fqf" },
   });
   return { done, ensureQueryData };
 };
@@ -44,7 +44,7 @@ const outcome = (done: Promise<unknown>) =>
     (error: unknown) => (isNotFound(error) ? "not found" : String(error))
   );
 
-describe("/app/schedules/$id loader", () => {
+describe("/app/jobs/$id loader", () => {
   it.each([
     ["first", 0, 10],
     ["last", 10, 0],
@@ -55,7 +55,7 @@ describe("/app/schedules/$id loader", () => {
     );
 
     expect(await outcome(done)).toBe("not found");
-    expect(ensureQueryData).toHaveBeenCalledTimes(2);
+    expect(ensureQueryData).toHaveBeenCalledTimes(3);
   });
 
   it("REST-233 a run list that fails for a job that is there is an error", async () => {

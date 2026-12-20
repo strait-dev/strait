@@ -25,7 +25,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
 import { Shell } from "@strait/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -41,6 +40,7 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
 import { createDlqColumns } from "@/components/tables/dlq-columns";
@@ -53,17 +53,20 @@ import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import {
   dlqQueryOptions,
-  useBulkDiscardDlq,
-  useBulkRetryDlq,
-  useDiscardDlqItem,
-  useRetryDlqItem,
+  useBulkPurgeDlq,
+  useBulkReplayDlq,
+  usePurgeDlqItem,
 } from "@/hooks/api/use-dlq";
+import { useReplayRun } from "@/hooks/api/use-runs";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
-import { AlertIcon, RefreshIcon, SearchIcon, TrashIcon } from "@/lib/icons";
-import { dlqResourcePermissions } from "@/lib/resource-permissions";
+import { AlertIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
+import {
+  canReplayRun,
+  dlqResourcePermissions,
+} from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
 import { DLQ_ERROR_TYPES } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
@@ -98,7 +101,7 @@ export const Route = createFileRoute("/app/dlq/")({
     }
     return { hasProject, session };
   },
-  head: () => ({ meta: seo({ title: "Dead letter queue" }) }),
+  head: () => ({ meta: seo({ title: "Dead letters" }) }),
   pendingComponent: TablePageSkeleton,
   errorComponent: ErrorComponent,
   component: DlqPage,
@@ -124,11 +127,12 @@ function DlqPage() {
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [selectedRun, setSelectedRun] = useState<RunSummary | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [purgeTarget, setPurgeTarget] = useState<string[] | null>(null);
 
-  const bulkRetry = useBulkRetryDlq();
-  const bulkDiscard = useBulkDiscardDlq();
-  const retryDlqItem = useRetryDlqItem();
-  const discardDlqItem = useDiscardDlqItem();
+  const bulkReplay = useBulkReplayDlq();
+  const bulkPurge = useBulkPurgeDlq();
+  const replayRun = useReplayRun();
+  const purgeDlqItem = usePurgeDlqItem();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
   const actionPermissions = dlqResourcePermissions(permissions);
 
@@ -143,7 +147,8 @@ function DlqPage() {
       runs = runs.filter((run) =>
         [
           run.id,
-          run.job_id,
+          run.kind,
+          run.target.id,
           run.error,
           run.failure_reason,
           run.status,
@@ -173,11 +178,10 @@ function DlqPage() {
         setSelectedRun(run);
         setSheetOpen(true);
       },
-      onRetry: actionPermissions.canRetry
-        ? (run) => retryDlqItem.mutate({ id: run.id })
-        : undefined,
-      onDiscard: actionPermissions.canDiscard
-        ? (run) => discardDlqItem.mutate({ id: run.id })
+      canReplay: (run) => canReplayRun(permissions, run),
+      onReplay: (run) => replayRun.mutate({ run_id: run.id }),
+      onPurge: actionPermissions.canPurge
+        ? (run) => setPurgeTarget([run.id])
         : undefined,
       disabled: !tableData.isHydrated,
     }),
@@ -197,26 +201,19 @@ function DlqPage() {
   );
   const hasSelection = selectedIds.length > 0;
 
-  const handleBulkRetry = () => {
+  const handleBulkReplay = () => {
     if (selectedIds.length === 0) {
       return;
     }
-    bulkRetry.mutate({ ids: selectedIds });
-  };
-
-  const handleBulkDiscard = () => {
-    if (selectedIds.length === 0) {
-      return;
-    }
-    bulkDiscard.mutate({ ids: selectedIds });
+    bulkReplay.mutate({ ids: selectedIds });
   };
 
   const allDlqIds = filteredData.map((r) => r.id);
-  const handleRetryAll = () => {
+  const handleReplayAll = () => {
     if (allDlqIds.length === 0) {
       return;
     }
-    bulkRetry.mutate({ ids: allDlqIds });
+    bulkReplay.mutate({ ids: allDlqIds });
   };
 
   function handleErrorTypeFiltersChange(errorTypes: string[]) {
@@ -237,10 +234,9 @@ function DlqPage() {
         <EmptyMedia media="icon" size="lg">
           <HugeiconsIcon className="size-6 text-foreground" icon={AlertIcon} />
         </EmptyMedia>
-        <EmptyTitle>No dead letter items</EmptyTitle>
+        <EmptyTitle>No dead letters</EmptyTitle>
         <EmptyDescription>
-          No dead letter items. Failed runs that exhaust retries will appear
-          here.
+          A run that failed for good shows up here, to replay or to purge.
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -250,40 +246,32 @@ function DlqPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Dead letter queue</h1>
+      <h1 className="sr-only">Dead letters</h1>
       {/* Alert banner */}
       {totalCount > 0 && (
         <Alert variant="destructive">
           <HugeiconsIcon className="shrink-0" icon={AlertIcon} size={16} />
           <AlertDescription className="font-medium">
-            {totalCount} failed run{totalCount === 1 ? "" : "s"} require
-            attention
+            {totalCount} run{totalCount === 1 ? "" : "s"} failed for good
           </AlertDescription>
         </Alert>
       )}
 
       {/* Toolbar */}
       <div className="flex items-center gap-2 pb-2.5">
-        <InputWithStartIcon
-          aria-label="Search"
-          containerClassName="w-full max-w-[500px]"
-          icon={<HugeiconsIcon icon={SearchIcon} size={16} />}
-          onChange={(e) =>
+        <SearchField
+          onQueryChange={(query) =>
             navigate({
-              search: (prev) => ({
-                ...prev,
-                query: e.target.value || undefined,
-                cursor: undefined,
-              }),
+              search: (prev) => ({ ...prev, query, cursor: undefined }),
             })
           }
           placeholder="Search dead letters"
-          value={search.query ?? ""}
+          query={search.query}
         />
 
         <FacetedStatusFilter
           field="errorType"
-          label="Error type"
+          label="Reason"
           onChange={handleErrorTypeFiltersChange}
           options={DLQ_ERROR_TYPES.map((errorType) => ({
             label: errorType,
@@ -292,61 +280,42 @@ function DlqPage() {
           values={selectedErrorTypes}
         />
 
-        {actionPermissions.canRetry && hasSelection ? (
+        {hasSelection ? (
           <>
-            <Button
-              disabled={bulkRetry.isPending}
-              onClick={handleBulkRetry}
-              variant="outline"
-            >
-              <HugeiconsIcon className="mr-1.5" icon={RefreshIcon} size={14} />
-              Retry selected ({selectedIds.length})
-            </Button>
-            <AlertDialog>
-              <AlertDialogTrigger
-                render={
-                  <Button
-                    disabled={bulkDiscard.isPending}
-                    variant="destructive"
-                  >
-                    <HugeiconsIcon
-                      className="mr-1.5"
-                      icon={TrashIcon}
-                      size={14}
-                    />
-                    Discard selected ({selectedIds.length})
-                  </Button>
-                }
-              />
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    Discard {selectedIds.length} run
-                    {selectedIds.length === 1 ? "" : "s"}?
-                  </AlertDialogTitle>
-                  <AlertDialogDescription>
-                    Discarded runs are permanently removed from the dead letter
-                    queue. This cannot be undone.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleBulkDiscard}>
-                    Discard
-                  </AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
+            {actionPermissions.canReplayMany ? (
+              <Button
+                disabled={bulkReplay.isPending}
+                onClick={handleBulkReplay}
+                variant="outline"
+              >
+                <HugeiconsIcon
+                  className="mr-1.5"
+                  icon={RefreshIcon}
+                  size={14}
+                />
+                Replay selected ({selectedIds.length})
+              </Button>
+            ) : null}
+            {actionPermissions.canPurge ? (
+              <Button
+                disabled={bulkPurge.isPending}
+                onClick={() => setPurgeTarget(selectedIds)}
+                variant="destructive"
+              >
+                <HugeiconsIcon className="mr-1.5" icon={TrashIcon} size={14} />
+                Purge selected ({selectedIds.length})
+              </Button>
+            ) : null}
           </>
         ) : (
-          actionPermissions.canRetry &&
+          actionPermissions.canReplayMany &&
           totalCount > 0 && (
             <AlertDialog>
               <AlertDialogTrigger
                 render={
                   <Button
                     className="ml-auto"
-                    disabled={bulkRetry.isPending}
+                    disabled={bulkReplay.isPending}
                     variant="outline"
                   >
                     <HugeiconsIcon
@@ -354,25 +323,25 @@ function DlqPage() {
                       icon={RefreshIcon}
                       size={14}
                     />
-                    Retry all ({totalCount})
+                    Replay all ({totalCount})
                   </Button>
                 }
               />
               <AlertDialogContent>
                 <AlertDialogHeader>
                   <AlertDialogTitle>
-                    Retry all {totalCount} dead letter run
+                    Replay {totalCount} dead letter
                     {totalCount === 1 ? "" : "s"}?
                   </AlertDialogTitle>
                   <AlertDialogDescription>
-                    Every run currently in the DLQ will be re-enqueued.
-                    Long-failing jobs may simply fail again.
+                    Starts a new run from the beginning for each run on this
+                    page. What made them fail may make them fail again.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={handleRetryAll}>
-                    Retry all
+                  <AlertDialogAction onClick={handleReplayAll}>
+                    Replay all
                   </AlertDialogAction>
                 </AlertDialogFooter>
               </AlertDialogContent>
@@ -382,7 +351,7 @@ function DlqPage() {
       </div>
 
       {/* Table */}
-      <section aria-label="Dead letter queue">
+      <section aria-label="Dead letters">
         <div className="pt-2">
           <DataGrid
             emptyMessage={emptyState}
@@ -421,9 +390,49 @@ function DlqPage() {
         </div>
       </section>
 
+      <AlertDialog
+        onOpenChange={(open) => {
+          if (!open) {
+            setPurgeTarget(null);
+          }
+        }}
+        open={!!purgeTarget}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              Purge {purgeTarget?.length} dead letter
+              {purgeTarget?.length === 1 ? "" : "s"}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This deletes the run for good. It can no longer be read or
+              replayed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (purgeTarget?.length === 1) {
+                  purgeDlqItem.mutate({ id: purgeTarget[0] });
+                } else if (purgeTarget) {
+                  bulkPurge.mutate({ ids: purgeTarget });
+                }
+                setPurgeTarget(null);
+                setRowSelection({});
+              }}
+              variant="destructive"
+            >
+              Purge
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <RunDetailSheet
         onOpenChange={setSheetOpen}
         open={sheetOpen}
+        permissions={permissions}
         run={selectedRun}
       />
     </Shell>

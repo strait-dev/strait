@@ -1,4 +1,5 @@
-import type { Approval, ApprovalState } from "@/hooks/api/types";
+import type { Approval, ApprovalStatus } from "@/hooks/api/types";
+import { publicId } from "@/lib/public-id";
 
 /** What the inbox can show. `waiting` is what waits for the signed-in person. */
 export const APPROVAL_VIEWS = [
@@ -25,30 +26,33 @@ export const APPROVAL_VIEW_LABELS: Record<ApprovalView, string> = {
 /** The query of the API that answers a view. */
 export const approvalViewFilter = (
   view: ApprovalView
-): { state?: ApprovalState; waiting?: boolean } => {
+): { status?: ApprovalStatus; waiting?: boolean } => {
   if (view === "waiting") {
     return { waiting: true };
   }
-  return view === "all" ? {} : { state: view };
+  return view === "all" ? {} : { status: view };
 };
 
 /** The keyword the shared status badge has a color for, and the words it shows. */
-const STATE_BADGES: Record<ApprovalState, { status: string; label: string }> = {
-  pending: { status: "pending", label: "Waiting" },
-  approved: { status: "completed", label: "Approved" },
-  rejected: { status: "failed", label: "Rejected" },
-  expired: { status: "expired", label: "Expired" },
-  canceled: { status: "canceled", label: "Canceled" },
-};
+const STATUS_BADGES: Record<ApprovalStatus, { status: string; label: string }> =
+  {
+    pending: { status: "pending", label: "Waiting" },
+    approved: { status: "completed", label: "Approved" },
+    rejected: { status: "failed", label: "Rejected" },
+    expired: { status: "expired", label: "Expired" },
+    canceled: { status: "canceled", label: "Canceled" },
+  };
 
-/** An approval nobody answered in time reads as expired before its state says so. */
-export const approvalBadge = (approval: Pick<Approval, "state" | "lapsed">) =>
-  STATE_BADGES[
-    approval.state === "pending" && approval.lapsed ? "expired" : approval.state
+/** An approval nobody answered in time reads as expired before its status says so. */
+export const approvalBadge = (approval: Pick<Approval, "status" | "lapsed">) =>
+  STATUS_BADGES[
+    approval.status === "pending" && approval.lapsed
+      ? "expired"
+      : approval.status
   ];
 
-export const isWaiting = (approval: Pick<Approval, "state" | "lapsed">) =>
-  approval.state === "pending" && !approval.lapsed;
+export const isWaiting = (approval: Pick<Approval, "status" | "lapsed">) =>
+  approval.status === "pending" && !approval.lapsed;
 
 /** `too_risky` as "Too risky". Projects add codes, so there is no list of words. */
 export const reasonLabel = (code: string) => {
@@ -76,7 +80,7 @@ export const approverLabel = (approver: string, names: ApprovalNames) => {
     return group;
   }
   if (approver.startsWith(ROLE_PREFIX)) {
-    const role = approver.slice(ROLE_PREFIX.length);
+    const role = publicId("role", approver.slice(ROLE_PREFIX.length));
     return `Everybody with the role ${names.roles.get(role) ?? role}`;
   }
   return names.people.get(approver) ?? approver;

@@ -39,7 +39,7 @@ import {
   TabsTrigger,
 } from "@strait/ui/components/tabs";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   type ColumnDef,
   getCoreRowModel,
@@ -51,8 +51,8 @@ import { useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
-import { RunIdCell } from "@/components/common/run-id-cell";
 import PipelineDAGFlow from "@/components/dashboard/pipeline-dag-flow";
+import { TargetSchedules } from "@/components/schedules/target-schedules";
 import {
   RESOURCE_TABLE_CLASS_NAMES,
   RESOURCE_TABLE_EMPTY_CLASS_NAME,
@@ -61,18 +61,17 @@ import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type {
   PaginatedResponse,
   Pipeline,
-  PipelineRun,
-  PipelineRunStatus,
   PipelineStep,
+  RunSummary,
 } from "@/hooks/api/types";
 import {
   pipelineQueryOptions,
-  pipelineRunsQueryOptions,
   pipelineStepsQueryOptions,
   usePausePipeline,
   useResumePipeline,
   useTriggerPipeline,
 } from "@/hooks/api/use-pipelines";
+import { runsQueryOptions } from "@/hooks/api/use-runs";
 import {
   type ProjectPermissionFlags,
   useProjectPermissions,
@@ -91,14 +90,18 @@ import {
   TagIcon,
 } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
+import { idParams } from "@/lib/public-id";
+import { scheduleResourcePermissions } from "@/lib/resource-permissions";
 import { shortRunId } from "@/lib/run-id";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/pipelines/$id")({
+  params: idParams("pipe"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
     await loadEntityOrNotFound(
+      "pipe",
       params.id,
       () =>
         context.queryClient.ensureQueryData(pipelineQueryOptions(params.id)),
@@ -107,7 +110,9 @@ export const Route = createFileRoute("/app/pipelines/$id")({
           pipelineStepsQueryOptions(params.id)
         ),
       () =>
-        context.queryClient.ensureQueryData(pipelineRunsQueryOptions(params.id))
+        context.queryClient.ensureQueryData(
+          runsQueryOptions({ target_id: params.id })
+        )
     );
     return { session };
   },
@@ -138,7 +143,7 @@ function formatDurationMs(ms: number) {
   return `${minutes}m ${seconds}s`;
 }
 
-function formatPipelineRunDuration(run: PipelineRun) {
+function formatPipelineRunDuration(run: RunSummary) {
   if (!(run.started_at && run.finished_at)) {
     return "--";
   }
@@ -148,7 +153,7 @@ function formatPipelineRunDuration(run: PipelineRun) {
   );
 }
 
-function averagePipelineRunDuration(runs: PipelineRun[]) {
+function averagePipelineRunDuration(runs: RunSummary[]) {
   const durations = runs
     .map((run) => {
       if (!(run.started_at && run.finished_at)) {
@@ -170,18 +175,25 @@ function averagePipelineRunDuration(runs: PipelineRun[]) {
   return formatDurationMs(avg);
 }
 
-const pipelineRunColumns: ColumnDef<PipelineRun>[] = [
+const pipelineRunColumns: ColumnDef<RunSummary>[] = [
   {
     accessorKey: "id",
     header: "Run ID",
-    cell: ({ row }) => <RunIdCell id={row.original.id} />,
+    cell: ({ row }) => (
+      <Link
+        className="font-mono text-xs hover:underline"
+        params={{ id: row.original.id }}
+        title={row.original.id}
+        to="/app/runs/$id"
+      >
+        {shortRunId(row.original.id)}
+      </Link>
+    ),
   },
   {
     accessorKey: "status",
     header: "Status",
-    cell: ({ row }) => (
-      <StatusBadge status={row.original.status as PipelineRunStatus} />
-    ),
+    cell: ({ row }) => <StatusBadge status={row.original.status} />,
   },
   {
     accessorKey: "triggered_by",
@@ -207,11 +219,11 @@ const pipelineRunColumns: ColumnDef<PipelineRun>[] = [
     ),
   },
   {
-    accessorKey: "pipeline_version",
+    id: "version",
     header: "Version",
     cell: ({ row }) => (
       <Badge mono size="xs" variant="secondary-light">
-        v{row.original.pipeline_version}
+        v{row.original.target.version}
       </Badge>
     ),
   },
@@ -358,8 +370,10 @@ function PipelineDetailPage() {
   const { data: apiSteps } = useSuspenseQuery(
     pipelineStepsQueryOptions(id)
   ) as { data: PipelineStep[] | undefined };
-  const { data: runsData } = useSuspenseQuery(pipelineRunsQueryOptions(id)) as {
-    data: PaginatedResponse<PipelineRun> | undefined;
+  const { data: runsData } = useSuspenseQuery(
+    runsQueryOptions({ target_id: id })
+  ) as {
+    data: PaginatedResponse<RunSummary> | undefined;
   };
   const runs = runsData?.data ?? [];
   const tableData = useHydratedTableData(runs);
@@ -481,11 +495,7 @@ function PipelineDetailPage() {
                 <ItemGroup>
                   {recentRuns.map((run) => (
                     <Item key={run.id} size="xs" variant="ghost">
-                      <StatusBadge
-                        showDot
-                        size="xs"
-                        status={run.status as PipelineRunStatus}
-                      />
+                      <StatusBadge showDot size="xs" status={run.status} />
                       <ItemContent>
                         <ItemTitle className="font-mono" title={run.id}>
                           {shortRunId(run.id)}
@@ -586,29 +596,19 @@ function PipelineDetailPage() {
                 value={String(pipeline.max_parallel_steps)}
               />
               <ConfigRow
-                icon={ClockIcon}
-                label="Schedule"
-                value={pipeline.cron || "Manual"}
-              />
-              {pipeline.cron_timezone && (
-                <ConfigRow
-                  icon={ClockIcon}
-                  label="Timezone"
-                  value={pipeline.cron_timezone}
-                />
-              )}
-              <ConfigRow
-                icon={RefreshIcon}
-                label="Schedule overlap"
-                value={pipeline.cron_overlap_policy || "allow"}
-              />
-              <ConfigRow
                 icon={RefreshIcon}
                 label="Version policy"
                 value={pipeline.version_policy}
               />
             </CardContent>
           </Card>
+
+          <TargetSchedules
+            canCreate={scheduleResourcePermissions(permissions).kinds.includes(
+              "pipeline"
+            )}
+            target={{ kind: "pipeline", id }}
+          />
 
           {/* Tags */}
           {pipeline.tags && Object.keys(pipeline.tags).length > 0 && (

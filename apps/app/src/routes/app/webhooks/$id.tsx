@@ -54,11 +54,13 @@ import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { WebhookRunsCard } from "@/components/webhooks/webhook-runs";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { WebhookDelivery } from "@/hooks/api/types";
 import {
   useDeleteWebhook,
   useTestWebhook,
+  useUpdateWebhook,
   webhookDeliveriesQueryOptions,
   webhookQueryOptions,
 } from "@/hooks/api/use-webhooks";
@@ -75,13 +77,15 @@ import {
   WebhookIcon,
 } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
+import { idParams } from "@/lib/public-id";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/webhooks/$id")({
+  params: idParams("whsub"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
-    await loadEntityOrNotFound(params.id, () =>
+    await loadEntityOrNotFound("whsub", params.id, () =>
       context.queryClient.ensureQueryData(webhookQueryOptions(params.id))
     );
     return { session };
@@ -174,11 +178,10 @@ function WebhookDetailPage() {
 
   const deleteWebhook = useDeleteWebhook();
   const testWebhook = useTestWebhook();
+  const updateWebhook = useUpdateWebhook();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
-  const deliveries = (deliveriesData?.data ?? []).filter(
-    (delivery) => delivery.subscription_id === id
-  );
+  const deliveries = deliveriesData?.data ?? [];
   const tableData = useHydratedTableData(deliveries);
 
   const table = useAppReactTable({
@@ -216,6 +219,15 @@ function WebhookDetailPage() {
         <div className="flex items-center gap-2">
           {permissions.canWriteWebhooks && (
             <>
+              <Button
+                disabled={!isHydrated || updateWebhook.isPending}
+                onClick={() =>
+                  updateWebhook.mutate({ id, enabled: !webhook.enabled })
+                }
+                variant="outline"
+              >
+                {webhook.enabled ? "Turn off" : "Turn on"}
+              </Button>
               <Button
                 disabled={!isHydrated || testWebhook.isPending}
                 onClick={() => testWebhook.mutate(webhook.id)}
@@ -360,7 +372,8 @@ function WebhookDetailPage() {
                 <ConfigRow
                   action={
                     <StatusBadge
-                      status={webhook.active ? "completed" : "pending"}
+                      label={webhook.enabled ? "Enabled" : "Disabled"}
+                      status={webhook.enabled ? "active" : "inactive"}
                     />
                   }
                   label="Status"
@@ -382,6 +395,11 @@ function WebhookDetailPage() {
                 </div>
               </CardContent>
             </Card>
+
+            <WebhookRunsCard
+              canWrite={permissions.canWriteWebhooks}
+              webhook={webhook}
+            />
           </div>
         </TabsContent>
       </Tabs>

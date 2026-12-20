@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiFailureMessage } from "@/lib/api-error-status";
 import {
   ApiError,
   apiEffect,
@@ -19,6 +20,9 @@ vi.mock("@/lib/sentry", () => ({
   captureException: (...args: unknown[]) => mockCaptureException(...args),
 }));
 
+const NO_RUNS = { queued: 0, running: 0, scheduled: 0 };
+const RUNS = { queued: 5, running: 1, scheduled: 0 };
+
 afterEach(() => {
   vi.clearAllMocks();
 });
@@ -27,10 +31,14 @@ describe("apiEffect", () => {
   it("returns data when apiRequest succeeds", async () => {
     mockApiRequestEffect.mockReturnValue(Effect.succeed({ id: "1" }));
 
-    const result = await Effect.runPromise(apiEffect("/v1/jobs"));
+    const result = await Effect.runPromise(apiEffect("GET", "/v2/jobs"));
 
     expect(result).toEqual({ id: "1" });
-    expect(mockApiRequestEffect).toHaveBeenCalledWith("/v1/jobs", {});
+    expect(mockApiRequestEffect).toHaveBeenCalledWith(
+      "GET",
+      "/v2/jobs",
+      undefined
+    );
   });
 
   it("produces ApiError with correct fields when apiRequest throws", async () => {
@@ -38,7 +46,9 @@ describe("apiEffect", () => {
     mockApiRequestEffect.mockReturnValue(Effect.fail(cause));
 
     const result = await Effect.runPromiseExit(
-      apiEffect("/v1/jobs", { method: "POST" })
+      apiEffect("POST", "/v2/jobs/{job_id}/resume", {
+        path: { job_id: "job-1" },
+      })
     );
 
     expect(result._tag).toBe("Failure");
@@ -47,58 +57,52 @@ describe("apiEffect", () => {
       // Extract the ApiError from the Cause
       const apiError = (error as { _tag: string; error: ApiError }).error;
       expect(apiError).toBeInstanceOf(ApiError);
-      expect(apiError.path).toBe("/v1/jobs");
+      expect(apiError.path).toBe("/v2/jobs/{job_id}/resume");
       expect(apiError.method).toBe("POST");
       expect(apiError.cause).toBe(cause);
-    }
-  });
-
-  it("defaults method to GET when not specified", async () => {
-    mockApiRequestEffect.mockReturnValue(Effect.fail(new Error("fail")));
-
-    const result = await Effect.runPromiseExit(apiEffect("/v1/test"));
-
-    expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") {
-      const apiError = (result.cause as { _tag: string; error: ApiError })
-        .error;
-      expect(apiError.method).toBe("GET");
     }
   });
 });
 
 describe("runWithFallback", () => {
   it("returns data on success", async () => {
-    mockApiRequestEffect.mockReturnValue(Effect.succeed({ count: 5 }));
+    mockApiRequestEffect.mockReturnValue(Effect.succeed(RUNS));
 
-    const result = await runWithFallback(apiEffect("/v1/stats"), {
-      count: 0,
-    });
+    const result = await runWithFallback(
+      apiEffect("GET", "/v2/stats"),
+      NO_RUNS
+    );
 
-    expect(result).toEqual({ count: 5 });
+    expect(result).toEqual(RUNS);
     expect(mockCaptureException).not.toHaveBeenCalled();
   });
 
   it("returns fallback on failure", async () => {
     mockApiRequestEffect.mockReturnValue(Effect.fail(new Error("fail")));
 
-    const result = await runWithFallback(apiEffect("/v1/stats"), {
-      count: 0,
-    });
+    const result = await runWithFallback(
+      apiEffect("GET", "/v2/stats"),
+      NO_RUNS
+    );
 
-    expect(result).toEqual({ count: 0 });
+    expect(result).toEqual(NO_RUNS);
   });
 
   it("calls captureException on failure with correct tags", async () => {
     const cause = new Error("server error");
     mockApiRequestEffect.mockReturnValue(Effect.fail(cause));
 
-    await runWithFallback(apiEffect("/v1/jobs", { method: "POST" }), undefined);
+    await runWithFallback(
+      apiEffect("POST", "/v2/jobs/{job_id}/resume", {
+        path: { job_id: "job-1" },
+      }),
+      null
+    );
 
     expect(mockCaptureException).toHaveBeenCalledWith(cause, {
       tags: {
         location: "server_function",
-        api_path: "/v1/jobs",
+        api_path: "/v2/jobs/{job_id}/resume",
         api_method: "POST",
       },
     });
@@ -109,7 +113,7 @@ describe("runWithSentryReport", () => {
   it("returns data on success", async () => {
     mockApiRequestEffect.mockReturnValue(Effect.succeed([{ id: "1" }]));
 
-    const result = await runWithSentryReport(apiEffect("/v1/jobs"));
+    const result = await runWithSentryReport(apiEffect("GET", "/v2/jobs"));
 
     expect(result).toEqual([{ id: "1" }]);
     expect(mockCaptureException).not.toHaveBeenCalled();
@@ -119,9 +123,9 @@ describe("runWithSentryReport", () => {
     const cause = new Error("not found");
     mockApiRequestEffect.mockReturnValue(Effect.fail(cause));
 
-    await expect(runWithSentryReport(apiEffect("/v1/jobs"))).rejects.toThrow(
-      "not found"
-    );
+    await expect(
+      runWithSentryReport(apiEffect("GET", "/v2/jobs"))
+    ).rejects.toThrow("not found");
   });
 
   it("calls captureException on failure with correct tags", async () => {
@@ -129,15 +133,29 @@ describe("runWithSentryReport", () => {
     mockApiRequestEffect.mockReturnValue(Effect.fail(cause));
 
     await runWithSentryReport(
-      apiEffect("/v1/keys", { method: "DELETE" })
+      apiEffect("DELETE", "/v2/api-keys/{api_key_id}", {
+        path: { api_key_id: "key-1" },
+      })
     ).catch(() => undefined);
 
     expect(mockCaptureException).toHaveBeenCalledWith(cause, {
       tags: {
         location: "server_function",
-        api_path: "/v1/keys",
+        api_path: "/v2/api-keys/{api_key_id}",
         api_method: "DELETE",
       },
     });
+  });
+
+  it("throws a refusal of the API without a report", async () => {
+    const cause = new Error(
+      apiFailureMessage("GET", "/v2/roles", 403, "insufficient permissions")
+    );
+    mockApiRequestEffect.mockReturnValue(Effect.fail(cause));
+
+    await expect(
+      runWithSentryReport(apiEffect("GET", "/v2/roles"))
+    ).rejects.toThrow("403");
+    expect(mockCaptureException).not.toHaveBeenCalled();
   });
 });

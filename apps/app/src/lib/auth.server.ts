@@ -11,11 +11,17 @@
  * @see https://www.better-auth.com/docs/introduction (Better Auth docs)
  * @see https://www.better-auth.com/docs/concepts/database (Database adapters)
  */
+import { publicId } from "@/lib/public-id";
 import "reflect-metadata";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
-import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import {
+  APIError,
+  createAuthMiddleware,
+  getSessionFromCtx,
+  isAPIError,
+} from "better-auth/api";
 import {
   jwt,
   magicLink,
@@ -27,22 +33,36 @@ import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { SignJWT } from "jose";
 import { Pool as PgPool, type Pool } from "pg";
 import {
+  newPasswordPage,
+  proveEmail,
+  proveMagicLinkEmail,
+  readSignUp,
+  rememberSignUp,
+} from "@/lib/email-proof.server";
+import {
   confirmAccountEmail,
   magicLinkEmail,
   organizationInviteEmail,
   resetPasswordEmail,
 } from "@/lib/emails";
 import {
+  createFirstProject,
+  hasInstanceAccess,
+} from "@/lib/instance-api.server";
+import {
+  oauthAppsEnabled,
+  requireConsent,
+  withoutRoutes,
+} from "@/lib/oauth-apps.server";
+import {
   ALL_OAUTH_SCOPES,
   DEFAULT_REGISTRATION_SCOPES,
   OAUTH_CONSENT_PAGE,
-  OAUTH_LOGIN_PAGE,
   OIDC_ALGORITHM,
   OIDC_KEY_ID,
   STRAIT_API_SCOPES,
 } from "@/lib/oauth-scopes";
 import { getOIDCPrivateKey } from "@/lib/oidc-key.server";
-import { ensureProjectAdminRole } from "@/lib/project-roles.server";
 import { sendEmail } from "@/lib/resend.server";
 import { captureException } from "@/lib/sentry";
 import {
@@ -74,15 +94,16 @@ export const getAuthPool = (): Pool => {
 };
 
 /**
- * Sends a membership addition on to Strait. A failure is reported and not
- * thrown: the person gets no access until the next sync, which is the safe side.
+ * Sends the members on to Strait after a change that is already done. A failure
+ * is reported and not thrown, and the sync is tried again later.
  */
 const reportMemberSync = async (
   pool: Pool,
-  organizationId: string
+  organizationId: string,
+  former?: string[]
 ): Promise<void> => {
   try {
-    await syncOrganizationMembers(pool, organizationId);
+    await syncOrganizationMembers(pool, organizationId, former);
   } catch (error) {
     console.error("Failed to sync organization members", organizationId, error);
     captureException(error, {
@@ -91,6 +112,43 @@ const reportMemberSync = async (
     });
   }
 };
+
+/** The OAuth provider, with its routes only when other apps are on. */
+const oauthApps = <Options extends Parameters<typeof oauthProvider>[0]>(
+  options: Options
+) => {
+  const provider = oauthProvider(options);
+  return oauthAppsEnabled() ? provider : withoutRoutes(provider);
+};
+
+/** The roles a person can be invited with, one at a time. */
+const INVITATION_ROLES = new Set(["owner", "admin", "member"]);
+
+/**
+ * Paths of Better Auth that answer 404. The server code of the dashboard can
+ * still call the same functions through `auth.api`.
+ */
+const CLOSED_PATHS = [
+  // A token for the API never goes to a browser.
+  "/token",
+  // Nor does a token of Google or GitHub, and no page needs one.
+  "/get-access-token",
+  "/refresh-token",
+  // The dashboard has its own list, without the tokens of the sessions.
+  "/list-sessions",
+  // The dashboard asks for the code of the email, and ends the projects first.
+  "/organization/delete",
+];
+
+/** While apps are on: it ends the consent and leaves the tokens, and the dashboard ends both. */
+const closedPaths = () =>
+  oauthAppsEnabled()
+    ? [...CLOSED_PATHS, "/oauth2/delete-consent"]
+    : CLOSED_PATHS;
+
+const MAGIC_LINK = "/magic-link/verify";
+/** The links in a mail that prove who owns an email. */
+const EMAIL_LINKS = new Set(["/verify-email", MAGIC_LINK]);
 
 const DEFAULT_PROJECT_NAME = "Default project";
 
@@ -121,49 +179,23 @@ const createDefaultProject = async (
       [id, orgId, DEFAULT_PROJECT_NAME, slug, user.id]
     );
 
-  const apiUrl = process.env.STRAIT_API_URL || "http://localhost:8080";
-  const secret = process.env.INTERNAL_SECRET;
-  if (!secret) {
+  if (!hasInstanceAccess()) {
     const localId = crypto.randomUUID();
     await insertProject(localId, `project-${localId.slice(0, 8)}`);
     return;
   }
 
   // The Go service owns the project id and slug, so it is created first.
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await fetch(`${apiUrl}/v1/projects`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Internal-Secret": secret,
-      },
-      body: JSON.stringify({
-        org_id: orgId,
-        name: DEFAULT_PROJECT_NAME,
-      }),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      throw new Error(
-        `default project sync failed with status ${response.status}`
-      );
-    }
-    const created = (await response.json()) as { id: string; slug: string };
-    await insertProject(created.id, created.slug);
-    await ensureProjectAdminRole({
-      projectId: created.id,
-      userId: user.id,
-      orgRole: "owner",
-    });
-    await pool.query(`UPDATE "user" SET "activeProjectId" = $1 WHERE id = $2`, [
-      created.id,
-      user.id,
-    ]);
-  } finally {
-    clearTimeout(timeout);
-  }
+  const created = await createFirstProject(
+    orgId,
+    DEFAULT_PROJECT_NAME,
+    user.id
+  );
+  await insertProject(created.id, created.slug);
+  await pool.query(`UPDATE "user" SET "activeProjectId" = $1 WHERE id = $2`, [
+    created.id,
+    user.id,
+  ]);
 };
 
 /**
@@ -190,12 +222,14 @@ const createAuth = () => {
   const githubClientSecret = process.env.GITHUB_CLIENT_SECRET;
   const hasGoogleOAuth = !!(googleClientId && googleClientSecret);
   const hasGithubOAuth = !!(githubClientId && githubClientSecret);
+  /** The members of an organization while it is being deleted. */
+  const formerMembers = new Map<string, string[]>();
 
   return betterAuth({
     database: pool,
     baseURL: process.env.BETTER_AUTH_URL,
     secret: process.env.BETTER_AUTH_SECRET,
-    disabledPaths: ["/token"],
+    disabledPaths: closedPaths(),
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: true,
@@ -212,6 +246,10 @@ const createAuth = () => {
     },
     emailVerification: {
       sendOnSignUp: true,
+      beforeEmailVerification: async (user, request) => {
+        const context = await (await getAuth()).$context;
+        await proveEmail(context, user.id, request);
+      },
       sendVerificationEmail: async ({ user, url }) => {
         const { html, text } = confirmAccountEmail({ name: user.name, url });
         await sendEmail({
@@ -245,7 +283,10 @@ const createAuth = () => {
       storeStateStrategy: "cookie",
       accountLinking: {
         enabled: true,
-        trustedProviders: ["google", "github"],
+        // No provider is trusted by its name. A sign-in joins the account with
+        // the same email only when the provider and the dashboard have both
+        // verified that email.
+        requireLocalEmailVerified: true,
       },
     },
     socialProviders: {
@@ -254,6 +295,7 @@ const createAuth = () => {
             google: {
               clientId: googleClientId,
               clientSecret: googleClientSecret,
+              requireEmailVerification: true,
             },
           }
         : {}),
@@ -262,6 +304,7 @@ const createAuth = () => {
             github: {
               clientId: githubClientId,
               clientSecret: githubClientSecret,
+              requireEmailVerification: true,
             },
           }
         : {}),
@@ -269,7 +312,16 @@ const createAuth = () => {
     plugins: [
       organization({
         allowUserToCreateOrganization: true,
+        requireEmailVerificationOnInvitation: true,
         organizationHooks: {
+          beforeCreateInvitation: ({ invitation }) => {
+            if (!INVITATION_ROLES.has(invitation.role)) {
+              throw new APIError("BAD_REQUEST", {
+                message: "An invitation has one role: owner, admin or member",
+              });
+            }
+            return Promise.resolve();
+          },
           afterCreateOrganization: async ({ organization: created }) => {
             await reportMemberSync(pool, created.id);
           },
@@ -286,10 +338,22 @@ const createAuth = () => {
           },
           // Strait is told first: a removal that cannot be sent does not happen.
           beforeRemoveMember: async ({ member, organization: left }) => {
-            await removeOrganizationMember(left.id, member.userId);
+            await removeOrganizationMember(pool, left.id, member.userId);
+          },
+          // A sync between the two may have read the list with the member.
+          afterRemoveMember: async ({ organization: left }) => {
+            await reportMemberSync(pool, left.id);
           },
           beforeDeleteOrganization: async ({ organization: deleted }) => {
-            await removeAllOrganizationMembers(pool, deleted.id);
+            formerMembers.set(
+              deleted.id,
+              await removeAllOrganizationMembers(pool, deleted.id)
+            );
+          },
+          afterDeleteOrganization: async ({ organization: deleted }) => {
+            const former = formerMembers.get(deleted.id);
+            formerMembers.delete(deleted.id);
+            await reportMemberSync(pool, deleted.id, former);
           },
         },
         sendInvitationEmail: async (data) => {
@@ -333,6 +397,8 @@ const createAuth = () => {
           // the public key dynamically if needed.
           remoteUrl: `${process.env.BETTER_AUTH_URL ?? "http://localhost:5173"}/api/auth/jwks`,
         },
+        // The session token of the API is signed on the server for each call.
+        disableSettingJwtHeader: true,
         jwt: {
           issuer: process.env.OIDC_ISSUER,
           audience: process.env.OIDC_AUDIENCE,
@@ -354,15 +420,14 @@ const createAuth = () => {
             : undefined,
         },
       }),
-      oauthProvider({
-        loginPage: OAUTH_LOGIN_PAGE,
+      oauthApps({
+        // A person who is not signed in goes to the consent page, which sends
+        // them through the sign-in with the signed query and back.
+        loginPage: OAUTH_CONSENT_PAGE,
         consentPage: OAUTH_CONSENT_PAGE,
-        // List of valid audiences for JWT access tokens. Without this, the
-        // plugin issues opaque tokens instead of JWTs. The Go OIDC verifier
-        // expects JWTs signed with RS256.
-        validAudiences: process.env.OIDC_AUDIENCE
-          ? [process.env.OIDC_AUDIENCE]
-          : undefined,
+        // An access token is opaque, and the API takes none of them: it is only
+        // for the userinfo of this dashboard. The provider would sign a JWT for
+        // an audience in its `resources` option, which is not set on purpose.
         scopes: [...ALL_OAUTH_SCOPES],
         allowDynamicClientRegistration: true,
         // allowUnauthenticatedClientRegistration is intentionally omitted (default: false).
@@ -462,9 +527,15 @@ const createAuth = () => {
           before: async (session) => {
             const result = await pool.query<{
               defaultOrganizationId: string | null;
-            }>(`SELECT "defaultOrganizationId" FROM "user" WHERE id = $1`, [
-              session.userId,
-            ]);
+              emailVerified: boolean;
+            }>(
+              `SELECT "defaultOrganizationId", "emailVerified" FROM "user" WHERE id = $1`,
+              [session.userId]
+            );
+            // Every way to sign in ends here.
+            if (result.rows[0]?.emailVerified === false) {
+              return false;
+            }
             const defaultOrgId = result.rows[0]?.defaultOrganizationId;
             if (typeof defaultOrgId === "string" && defaultOrgId) {
               return {
@@ -479,29 +550,69 @@ const createAuth = () => {
         },
       },
     },
-    // Leaving an organization has no organization hook.
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== "/organization/leave") {
-          return;
+        if (EMAIL_LINKS.has(ctx.path)) {
+          await readSignUp(ctx);
         }
-        const current = await getSessionFromCtx(ctx);
-        const organizationId = ctx.body?.organizationId;
-        if (current && typeof organizationId === "string") {
-          await removeLeavingMember(pool, organizationId, current.user.id);
+        if (ctx.path === MAGIC_LINK) {
+          await proveMagicLinkEmail(ctx, ctx.query?.token);
+        }
+        // Leaving an organization has no organization hook.
+        if (ctx.path === "/organization/leave") {
+          const current = await getSessionFromCtx(ctx);
+          const organizationId = ctx.body?.organizationId;
+          if (current && typeof organizationId === "string") {
+            await removeLeavingMember(pool, organizationId, current.user.id);
+          }
         }
       }),
       after: createAuthMiddleware(async (ctx) => {
+        const { returned } = ctx.context;
+        if (EMAIL_LINKS.has(ctx.path) && isAPIError(returned)) {
+          const page = await newPasswordPage(
+            ctx,
+            new Headers(returned.headers).get("location")
+          );
+          if (page) {
+            throw ctx.redirect(page);
+          }
+        }
+        if (isAPIError(returned)) {
+          return;
+        }
+        if (ctx.path === "/oauth2/token") {
+          await requireConsent(ctx.context.adapter, returned);
+        }
+        if (ctx.path === "/sign-up/email") {
+          const { user } = returned as { user: { id: string } };
+          await rememberSignUp(ctx, user.id);
+        }
         const organizationId = ctx.body?.organizationId;
         if (
           ctx.path === "/organization/leave" &&
-          typeof organizationId === "string"
+          typeof organizationId === "string" &&
+          ctx.context.session
         ) {
           await reportMemberSync(pool, organizationId);
         }
       }),
     },
     user: {
+      // An account is not made from an email that the provider did not verify.
+      validateUserInfo: ({ user, source }) => {
+        if (
+          source.method === "oauth" &&
+          source.action !== "sign-in" &&
+          user.emailVerified !== true
+        ) {
+          return {
+            error: "email_not_verified",
+            errorDescription:
+              "Verify your email with the provider and sign in again",
+          };
+        }
+      },
       changeEmail: {
         enabled: true,
       },
@@ -515,6 +626,10 @@ const createAuth = () => {
           type: "string",
           required: false,
           input: false,
+          // A person who chose the project before ids had a prefix has the UUID.
+          transform: {
+            output: (id) => (typeof id === "string" ? publicId("prj", id) : id),
+          },
         },
       },
     },

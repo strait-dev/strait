@@ -23,43 +23,39 @@ import { useState } from "react";
 import { z } from "zod/v4";
 import ErrorComponent from "@/components/common/error-component";
 import {
+  EVERY_RUN,
+  RunChoiceFields,
+  runChoiceFields,
+} from "@/components/webhooks/webhook-runs";
+import {
   type CreateWebhookResult,
   useCreateWebhook,
 } from "@/hooks/api/use-webhooks";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { CheckIcon, ChevronLeftIcon, PlusIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
+import { RUN_KINDS } from "@/lib/status";
 
 const EVENTS = [
   {
     value: "run.completed",
     label: "Run completed",
-    description: "Fired when a job run completes successfully",
+    description: "Fired when a run completes",
   },
   {
     value: "run.failed",
     label: "Run failed",
-    description: "Fired when a job run fails",
+    description: "Fired when a run fails, also when it becomes a dead letter",
   },
   {
     value: "run.timed_out",
     label: "Run timed out",
-    description: "Fired when a job run exceeds its timeout",
+    description: "Fired when a run goes over its timeout",
   },
   {
     value: "run.canceled",
     label: "Run canceled",
-    description: "Fired when a job run is manually canceled",
-  },
-  {
-    value: "pipeline.completed",
-    label: "Pipeline completed",
-    description: "Fired when a pipeline run completes",
-  },
-  {
-    value: "pipeline.failed",
-    label: "Pipeline failed",
-    description: "Fired when a pipeline run fails, times out or is canceled",
+    description: "Fired when a run is canceled or expires before it starts",
   },
   {
     value: "undo.completed",
@@ -107,8 +103,8 @@ const EVENTS = [
     description: "Fired when the run of an approval ended first",
   },
   {
-    value: "workflow_run.version_held",
-    label: "Workflow run held",
+    value: "run.version_held",
+    label: "Run held",
     description:
       "Fired when a workflow run is paused because its code version is gone",
   },
@@ -122,6 +118,8 @@ const EVENTS = [
 const createWebhookSchema = z.object({
   webhook_url: z.url("Must be a valid URL"),
   event_types: z.array(z.string()).min(1, "Select at least one event type"),
+  kinds: z.array(z.enum(RUN_KINDS)).min(1, "Select at least one kind of run"),
+  topLevelOnly: z.boolean(),
 });
 
 export const Route = createFileRoute("/app/webhooks/new")({
@@ -137,6 +135,7 @@ function CreateWebhookPage() {
     useState<CreateWebhookResult | null>(null);
   const [webhookURL, setWebhookURL] = useState("");
   const [eventTypes, setEventTypes] = useState<string[]>([]);
+  const [runChoice, setRunChoice] = useState(EVERY_RUN);
   const [formError, setFormError] = useState<string | null>(null);
   const isHydrated = useIsHydrated();
 
@@ -144,6 +143,7 @@ function CreateWebhookPage() {
     const parsed = createWebhookSchema.safeParse({
       webhook_url: webhookURL,
       event_types: eventTypes,
+      ...runChoice,
     });
     if (!parsed.success) {
       setFormError(z.prettifyError(parsed.error));
@@ -153,10 +153,15 @@ function CreateWebhookPage() {
     setFormError(null);
     toast.promise(
       (async () => {
-        const result = await createWebhook.mutateAsync(parsed.data);
+        const result = await createWebhook.mutateAsync({
+          webhook_url: parsed.data.webhook_url,
+          event_types: parsed.data.event_types,
+          ...runChoiceFields(parsed.data),
+        });
         setCreatedWebhook(result);
         setWebhookURL("");
         setEventTypes([]);
+        setRunChoice(EVERY_RUN);
       })(),
       {
         loading: "Creating webhook...",
@@ -206,7 +211,7 @@ function CreateWebhookPage() {
               onClick={() =>
                 router.navigate({
                   to: "/app/webhooks/$id",
-                  params: { id: createdWebhook.subscription.id },
+                  params: { id: createdWebhook.id },
                 })
               }
             >
@@ -293,6 +298,23 @@ function CreateWebhookPage() {
                 </FieldError>
               )}
             </Field>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Runs</CardTitle>
+            <CardDescription>
+              Choose which runs the run events are about. The other events do
+              not look at this.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <RunChoiceFields
+              disabled={!isHydrated}
+              onChange={setRunChoice}
+              value={runChoice}
+            />
           </CardContent>
         </Card>
 

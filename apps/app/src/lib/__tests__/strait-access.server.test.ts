@@ -1,11 +1,4 @@
 // @vitest-environment node
-import {
-  exportPKCS8,
-  exportSPKI,
-  generateKeyPair,
-  importSPKI,
-  jwtVerify,
-} from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("pg", () => ({
@@ -26,9 +19,23 @@ vi.stubEnv("BETTER_AUTH_URL", "https://dashboard.test");
 vi.stubEnv("BETTER_AUTH_SECRET", "test-secret-at-least-32-chars-long");
 
 const fetchMock = vi.fn();
+const READ_AT = "2026-01-02T03:04:05.678901Z";
 
 const poolOf = (rows: { userId: string; role: string }[]) =>
-  ({ query: vi.fn().mockResolvedValue({ rows }) }) as never;
+  ({
+    connect: () =>
+      Promise.resolve({
+        query: (text: string) =>
+          Promise.resolve({
+            rows: text.includes("clock_timestamp()")
+              ? [{ read_at: READ_AT }]
+              : rows,
+          }),
+        on: vi.fn(),
+        removeListener: vi.fn(),
+        release: vi.fn(),
+      }),
+  }) as never;
 
 const sent = () =>
   fetchMock.mock.calls.map(([url, init]) => ({
@@ -59,11 +66,12 @@ describe("membership calls", () => {
       poolOf([{ userId: "user-a", role: "owner" }]),
       "org-1"
     );
-    await removeOrganizationMember("org-1", "user-b");
+    await removeOrganizationMember(poolOf([]), "org-1", "user-b");
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     for (const [, init] of fetchMock.mock.calls) {
       expect(Object.keys(init.headers)).not.toContain("X-Project-Id");
+      expect(init.redirect).toBe("error");
     }
   });
 });
@@ -96,7 +104,7 @@ describe("ending a session", () => {
 
     expect(sent()).toEqual([
       {
-        request: "POST http://strait.test/v1/sessions/revocations",
+        request: "POST http://strait.test/v2/instance/sessions/revoke",
         body: { session_ids: ["session-1"] },
       },
     ]);
@@ -119,6 +127,23 @@ describe("ending a session", () => {
   });
 });
 
+describe("without the internal secret", () => {
+  it("a removal and a sign-out fail instead of leaving the access in place", async () => {
+    vi.stubEnv("INTERNAL_SECRET", "");
+    const { removeOrganizationMember, revokeSessions } = await import(
+      "@/lib/strait-access.server"
+    );
+
+    await expect(
+      removeOrganizationMember(poolOf([]), "org-1", "user-b")
+    ).rejects.toThrow("INTERNAL_SECRET is not configured");
+    await expect(revokeSessions(["session-1"])).rejects.toThrow(
+      "INTERNAL_SECRET is not configured"
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("organization membership", () => {
   it("sends the whole member list", async () => {
     const { syncOrganizationMembers } = await import(
@@ -135,15 +160,28 @@ describe("organization membership", () => {
 
     expect(sent()).toEqual([
       {
-        request: "PUT http://strait.test/v1/organizations/org-1/members",
+        request:
+          "PUT http://strait.test/v2/instance/organizations/org-1/members",
         body: {
           members: [
             { user_id: "user-a", role: "owner" },
             { user_id: "user-b", role: "member" },
           ],
+          read_at: READ_AT,
         },
       },
     ]);
+  });
+
+  it("takes a refusal with 409 as a newer list, and sends a new read", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    const { removeOrganizationMember } = await import(
+      "@/lib/strait-access.server"
+    );
+
+    await removeOrganizationMember(poolOf([]), "org-1", "user-b");
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("removes a leaving member first, but never the only owner", async () => {
@@ -160,43 +198,9 @@ describe("organization membership", () => {
     expect(sent()).toEqual([
       {
         request:
-          "DELETE http://strait.test/v1/organizations/org-1/members/user-b",
-        body: undefined,
+          "DELETE http://strait.test/v2/instance/organizations/org-1/members/user-b",
+        body: { read_at: READ_AT },
       },
     ]);
-  });
-});
-
-describe("session token", () => {
-  it("carries what the Strait API checks and lives five minutes", async () => {
-    const { privateKey, publicKey } = await generateKeyPair("RS256", {
-      extractable: true,
-    });
-    vi.stubEnv("OIDC_PRIVATE_KEY_PEM", await exportPKCS8(privateKey));
-    vi.stubEnv("SESSION_ISSUER", "https://dashboard.test");
-    const { issueSessionToken } = await import("@/lib/strait-access.server");
-
-    const token = await issueSessionToken({
-      session: { id: "session-1" },
-      user: {
-        id: "user-1",
-        email: "person@example.com",
-        activeProjectId: "project-1",
-      },
-    });
-
-    const { payload, protectedHeader } = await jwtVerify(
-      token as string,
-      await importSPKI(await exportSPKI(publicKey), "RS256"),
-      { issuer: "https://dashboard.test", audience: "strait-session" }
-    );
-    expect(protectedHeader.kid).toBeTruthy();
-    expect(payload).toMatchObject({
-      sub: "user-1",
-      sid: "session-1",
-      token_use: "session",
-      project_id: "project-1",
-    });
-    expect((payload.exp as number) - (payload.iat as number)).toBe(300);
   });
 });

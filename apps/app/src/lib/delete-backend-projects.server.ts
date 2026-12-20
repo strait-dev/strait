@@ -1,4 +1,3 @@
-import { apiPath } from "@/lib/api-client.server";
 import { apiErrorStatus } from "@/lib/api-error-status";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 
@@ -9,8 +8,8 @@ export async function deleteBackendProjects(
   for (const projectId of projectIds) {
     try {
       await runWithSentryReport(
-        apiEffect(apiPath`/v1/projects/${projectId}`, {
-          method: "DELETE",
+        apiEffect("DELETE", "/v2/projects/{project_id}", {
+          path: { project_id: projectId },
           projectId,
         })
       );

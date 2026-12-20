@@ -12,7 +12,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
 import { Shell } from "@strait/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -28,19 +27,20 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
-import ExpandedEventDetail from "@/components/events/expanded-event-detail";
-import { logColumns } from "@/components/events/log-columns";
+import { waitColumns } from "@/components/events/wait-columns";
+import WaitDetail from "@/components/events/wait-detail";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
-import type { EventTrigger, PaginatedResponse } from "@/hooks/api/types";
-import { eventsQueryOptions } from "@/hooks/api/use-events";
+import type { PaginatedResponse, Wait } from "@/hooks/api/types";
+import { waitsQueryOptions } from "@/hooks/api/use-waits";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
-import { FileTextIcon, SearchIcon } from "@/lib/icons";
+import { ClockIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
-import { EVENT_STATUSES } from "@/lib/status";
+import { WAIT_STATUSES } from "@/lib/status";
 import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
@@ -56,7 +56,7 @@ export const searchSchema = z.object({
   perPage: z.coerce.number().optional(),
 });
 
-export const Route = createFileRoute("/app/logs/")({
+export const Route = createFileRoute("/app/waits/")({
   validateSearch: zodValidator(searchSchema),
   loaderDeps: ({ search }) => ({
     limit: search.perPage ?? 50,
@@ -67,22 +67,22 @@ export const Route = createFileRoute("/app/logs/")({
     const hasProject = !!session.user.activeProjectId;
     if (hasProject) {
       await context.queryClient.ensureQueryData(
-        eventsQueryOptions({ limit: deps.limit, cursor: deps.cursor })
+        waitsQueryOptions({ limit: deps.limit, cursor: deps.cursor })
       );
     }
     return { hasProject, session };
   },
-  head: () => ({ meta: seo({ title: "Logs" }) }),
+  head: () => ({ meta: seo({ title: "Waits" }) }),
   pendingComponent: TablePageSkeleton,
   errorComponent: ErrorComponent,
-  component: LogsPage,
+  component: WaitsPage,
 });
 
 const EMPTY_ARRAY: never[] = [];
 
-function LogsPage() {
+function WaitsPage() {
   const rowClickGuard = useInteractiveRowClickGuard();
-  usePageEvent("logs_viewed");
+  usePageEvent("waits_viewed");
   const { hasProject, session } = Route.useLoaderData();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -92,25 +92,27 @@ function LogsPage() {
     { defaultPerPage: 50 }
   );
   const { data } = useQuery({
-    ...eventsQueryOptions({
+    ...waitsQueryOptions({
       limit: pagination.perPage,
       cursor: pagination.cursor,
     }),
     enabled: hasProject,
   });
 
-  const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const typed = data as PaginatedResponse<Wait> | undefined;
 
   const selectedStatuses = (search.statuses ?? EMPTY_ARRAY) as string[];
-
-  const typed = data as PaginatedResponse<EventTrigger> | undefined;
-
-  const allLogs = hasProject ? (typed?.data ?? []) : [];
-  const tableData = useHydratedTableData(allLogs);
+  const waits = (hasProject ? (typed?.data ?? []) : []).filter(
+    (wait) =>
+      selectedStatuses.length === 0 || selectedStatuses.includes(wait.status)
+  );
+  const tableData = useHydratedTableData(waits);
 
   const table = useAppReactTable({
     data: tableData.data,
-    columns: logColumns,
+    columns: waitColumns,
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -137,8 +139,8 @@ function LogsPage() {
     });
   }
 
-  function handleRowClick(event: EventTrigger) {
-    setExpandedLogId((prev) => (prev === event.id ? null : event.id));
+  function handleRowClick(wait: Wait) {
+    setExpandedId((prev) => (prev === wait.id ? null : wait.id));
   }
 
   const emptyState = hasProject ? (
@@ -147,12 +149,13 @@ function LogsPage() {
         <EmptyMedia media="icon" size="lg">
           <HugeiconsIcon
             className="size-6 text-muted-foreground"
-            icon={FileTextIcon}
+            icon={ClockIcon}
           />
         </EmptyMedia>
-        <EmptyTitle>No events found</EmptyTitle>
+        <EmptyTitle>No waits</EmptyTitle>
         <EmptyDescription>
-          No log entries yet. Logs will appear as your jobs execute.
+          A run that waits for an event shows up here, with the key it waits
+          for.
         </EmptyDescription>
       </EmptyHeader>
     </Empty>
@@ -162,28 +165,21 @@ function LogsPage() {
 
   return (
     <Shell>
-      <h1 className="sr-only">Logs</h1>
+      <h1 className="sr-only">Waits</h1>
       <div className="flex items-center gap-3 pb-2.5">
-        <InputWithStartIcon
-          aria-label="Search"
-          containerClassName="w-full max-w-[500px]"
-          icon={<HugeiconsIcon icon={SearchIcon} size={16} />}
-          onChange={(e) =>
+        <SearchField
+          onQueryChange={(query) =>
             navigate({
-              search: (prev) => ({
-                ...prev,
-                query: e.target.value || undefined,
-                cursor: undefined,
-              }),
+              search: (prev) => ({ ...prev, query, cursor: undefined }),
             })
           }
-          placeholder="Search events"
-          value={search.query ?? ""}
+          placeholder="Search waits"
+          query={search.query}
         />
 
         <FacetedStatusFilter
           onChange={handleStatusFiltersChange}
-          options={EVENT_STATUSES.map((status) => ({
+          options={WAIT_STATUSES.map((status) => ({
             label: status,
             value: status,
           }))}
@@ -191,7 +187,7 @@ function LogsPage() {
         />
       </div>
 
-      <section aria-label="Logs" onClickCapture={rowClickGuard.onClickCapture}>
+      <section aria-label="Waits" onClickCapture={rowClickGuard.onClickCapture}>
         <DataGrid
           emptyMessage={emptyState}
           loading={tableData.isLoading}
@@ -226,10 +222,10 @@ function LogsPage() {
       </section>
 
       {/* Expanded detail */}
-      {expandedLogId && (
-        <ExpandedEventDetail
-          event={allLogs.find((l) => l.id === expandedLogId) ?? null}
-          onClose={() => setExpandedLogId(null)}
+      {expandedId && (
+        <WaitDetail
+          onClose={() => setExpandedId(null)}
+          wait={waits.find((wait) => wait.id === expandedId) ?? null}
         />
       )}
     </Shell>

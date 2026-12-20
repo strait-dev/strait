@@ -14,6 +14,7 @@ import {
   SparklesIcon as _SparklesIcon,
   UnfoldMoreIcon as _UnfoldMoreIcon,
   UserIcon as _UserIcon,
+  ZapIcon as _ZapIcon,
   Activity01Icon,
   Add01Icon,
   Alert02Icon,
@@ -62,6 +63,7 @@ import {
 export const DashboardIcon = Home07Icon;
 export const BriefcaseIcon = Briefcase01Icon;
 export const PipelineIcon = GitBranchIcon;
+export const ZapIcon = _ZapIcon;
 
 // Actions
 export const PlayActionIcon = PlayIcon;

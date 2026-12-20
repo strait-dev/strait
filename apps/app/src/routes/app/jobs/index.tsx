@@ -24,7 +24,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
 import { Shell } from "@strait/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -40,6 +39,7 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import JobDetailSheet from "@/components/dashboard/job-detail-sheet";
 import JobFormDialog from "@/components/jobs/job-form-dialog";
@@ -69,7 +69,6 @@ import {
   PauseActionIcon,
   PlayActionIcon,
   PlusIcon,
-  SearchIcon,
   TrashIcon,
 } from "@/lib/icons";
 import { jobResourcePermissions } from "@/lib/resource-permissions";
@@ -102,7 +101,6 @@ export const Route = createFileRoute("/app/jobs/")({
   loaderDeps: ({ search }) => ({
     limit: search.perPage ?? 20,
     cursor: search.cursor,
-    query: search.query,
   }),
   loader: ({ context, deps }) => {
     const { session } = context as AppRouteContext;
@@ -113,7 +111,6 @@ export const Route = createFileRoute("/app/jobs/")({
           jobsQueryOptions({
             limit: deps.limit,
             cursor: deps.cursor,
-            search: deps.query,
           })
         )
         .catch(() => undefined);
@@ -148,17 +145,10 @@ function JobsPage() {
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
   const deleteJob = useDeleteJob();
-  const { isHydrated: permissionsHydrated, permissions } =
-    useProjectPermissions(session.user.activeProjectId);
+  const { isReady: permissionsReady, permissions } = useProjectPermissions(
+    session.user.activeProjectId
+  );
   const actionPermissions = jobResourcePermissions(permissions);
-  const [queryDraft, setQueryDraft] = useState(() => ({
-    baseQuery: search.query ?? "",
-    value: search.query ?? "",
-  }));
-  const query =
-    queryDraft.baseQuery === (search.query ?? "")
-      ? queryDraft.value
-      : (search.query ?? "");
 
   const openCreateDialog = () => {
     setEditingJob(null);
@@ -168,7 +158,7 @@ function JobsPage() {
   usePermissionGatedCreateQuery({
     canCreate: actionPermissions.canCreate,
     create: search.create,
-    isReady: permissionsHydrated,
+    isReady: permissionsReady,
     navigate,
     openCreateDialog,
   });
@@ -177,7 +167,6 @@ function JobsPage() {
     ...jobsQueryOptions({
       limit: pagination.perPage,
       cursor: pagination.cursor,
-      search: search.query,
     }),
     enabled: hasProject,
   });
@@ -188,7 +177,7 @@ function JobsPage() {
 
   const filteredData = (() => {
     let jobs = hasProject ? (typed?.data ?? []) : [];
-    const normalizedQuery = query.trim().toLowerCase();
+    const normalizedQuery = (search.query ?? "").trim().toLowerCase();
     if (normalizedQuery) {
       jobs = jobs.filter((job: Job) =>
         [job.name, job.slug, job.description]
@@ -231,7 +220,7 @@ function JobsPage() {
         : undefined,
       onPauseResume: actionPermissions.canPauseResume
         ? (job) => {
-            if (job.paused || !job.enabled) {
+            if (job.paused_at || !job.enabled) {
               resumeJob.mutate({ id: job.id });
             } else {
               pauseJob.mutate({ id: job.id });
@@ -303,26 +292,14 @@ function JobsPage() {
     <Shell>
       <h1 className="sr-only">Jobs</h1>
       <div className="flex items-center gap-3 pb-2.5">
-        <InputWithStartIcon
-          aria-label="Search"
-          containerClassName="w-full max-w-[500px]"
-          icon={<HugeiconsIcon icon={SearchIcon} size={16} />}
-          onChange={(e) => {
-            const nextQuery = e.target.value;
-            setQueryDraft({
-              baseQuery: search.query ?? "",
-              value: nextQuery,
-            });
+        <SearchField
+          onQueryChange={(query) =>
             navigate({
-              search: (prev) => ({
-                ...prev,
-                query: nextQuery || undefined,
-                cursor: undefined,
-              }),
-            });
-          }}
+              search: (prev) => ({ ...prev, query, cursor: undefined }),
+            })
+          }
           placeholder="Search jobs"
-          value={query}
+          query={search.query}
         />
 
         <FacetedStatusFilter
@@ -442,7 +419,6 @@ function JobsPage() {
 
       <JobFormDialog
         job={editingJob}
-        kind="job"
         onOpenChange={setFormOpen}
         onSaved={(job) => {
           setSelectedJob((current) => (current?.id === job.id ? job : current));

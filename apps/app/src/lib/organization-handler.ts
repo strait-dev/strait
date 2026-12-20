@@ -10,7 +10,7 @@ import {
 } from "@/lib/emails";
 import { kvGet, kvGetDelete, kvSet, kvSetIfAbsent } from "@/lib/kv.server";
 import { ensureProjectTable } from "@/lib/project-handler";
-import { userHasProjectMembership } from "@/lib/project-roles.server";
+import { publicId, storedProjectIds } from "@/lib/public-id";
 import { sendEmail } from "@/lib/resend.server";
 import type {
   ResendOrganizationDeletionCodeResponseSchema,
@@ -24,6 +24,7 @@ import {
   VerifyOrganizationDeletionSchema,
 } from "@/lib/schema";
 import { authMiddleware } from "@/middlewares/auth";
+import { canOpenProject } from "@/middlewares/project-role";
 import { requireOrgOwner } from "@/middlewares/require-access";
 
 type ProjectRow = {
@@ -132,9 +133,8 @@ export const setActiveOrganizationAuth = createServerFn({ method: "POST" })
     const membership = await Promise.all(
       projectResult.rows.map(async (project) => {
         try {
-          return (await userHasProjectMembership(project.id, session.user.id))
-            ? project.id
-            : null;
+          const projectId = publicId("prj", project.id);
+          return (await canOpenProject(projectId)) ? projectId : null;
         } catch {
           return null;
         }
@@ -180,7 +180,7 @@ async function listOrganizationProjectIds(
     "SELECT id FROM project WHERE organization_id = $1 ORDER BY created_at ASC",
     [organizationId]
   );
-  return result.rows.map((row) => row.id);
+  return result.rows.map(({ id }) => publicId("prj", id));
 }
 
 async function clearActiveProjectIds(projectIds: string[]): Promise<void> {
@@ -191,7 +191,7 @@ async function clearActiveProjectIds(projectIds: string[]): Promise<void> {
     `UPDATE "user"
      SET "activeProjectId" = NULL
      WHERE "activeProjectId" = ANY($1::text[])`,
-    [projectIds]
+    [projectIds.flatMap(storedProjectIds)]
   );
 }
 

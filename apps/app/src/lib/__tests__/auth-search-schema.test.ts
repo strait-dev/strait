@@ -21,8 +21,18 @@ describe("safeRedirectPath", () => {
     "https://evil.example",
     "javascript:alert(1)",
     "//evil.example/path",
+    "/%2f/evil.example",
+    "/%5Cevil.example",
+    "/app?next=%0a",
   ])("rejects unsafe redirect %j", (value) => {
     expect(safeRedirectPath(value)).toBeUndefined();
+  });
+
+  it("keeps a signed OAuth query, with the encoded slashes of its redirect address", () => {
+    const back =
+      "/oauth/consent?client_id=a&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&ba_param=client_id&sig=a%2Bb";
+    expect(safeRedirectPath(back)).toBe(back);
+    expect(authSearchSchema.parse({ redirect: back }).redirect).toBe(back);
   });
 
   it("rejects unsafe redirects through the route search schema", () => {

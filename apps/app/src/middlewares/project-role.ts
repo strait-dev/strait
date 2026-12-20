@@ -1,123 +1,52 @@
-import { apiPath, apiRequest } from "@/lib/api-client.server";
+import { apiRequest } from "@/lib/api-client.server";
+import { apiErrorStatus } from "@/lib/api-error-status";
+import { requireProjectAccess } from "@/middlewares/require-access";
 
-export type ProjectMemberRole = {
-  user_id: string;
-  role_id: string;
-};
-
-type ProjectRole = {
-  permissions: string[] | null;
-};
-
-type RoleWithLineageResponse = {
-  role?: ProjectRole;
-  lineage?: ProjectRole[];
-};
-
-type PaginatedResponse<T> = {
-  data: T[];
-  has_more?: boolean;
-  next_cursor?: string;
-};
-
-function hasScope(permissions: string[] | null | undefined, scope: string) {
-  return (
-    permissions?.includes("*") === true || permissions?.includes(scope) === true
-  );
-}
-
-export function roleResponseHasScope(
-  response: ProjectRole | RoleWithLineageResponse,
-  scope: string
-): boolean {
-  if ("permissions" in response) {
-    return hasScope(response.permissions, scope);
-  }
-
-  if (response.role || response.lineage) {
-    return (
-      hasScope(response.role?.permissions, scope) ||
-      response.lineage?.some((role) => hasScope(role.permissions, scope)) ===
-        true
-    );
-  }
-
-  return false;
-}
-
-function roleResponsePermissions(
-  response: ProjectRole | RoleWithLineageResponse
-): string[] {
-  if ("permissions" in response) {
-    return response.permissions ?? [];
-  }
-
-  return [
-    ...(response.role?.permissions ?? []),
-    ...(response.lineage ?? []).flatMap((role) => role.permissions ?? []),
-  ];
-}
-
-export async function findProjectMembership(
-  projectId: string,
-  userId: string,
-  cursor?: string
-): Promise<ProjectMemberRole | undefined> {
-  const members = await apiRequest<PaginatedResponse<ProjectMemberRole>>(
-    "/v1/members",
-    {
-      params: {
-        limit: 100,
-        ...(cursor ? { cursor } : {}),
-      },
+/**
+ * Whether the signed-in person may open the project. The API answers it from
+ * their own token; any failure but a refusal is thrown.
+ */
+export async function canOpenProject(projectId: string): Promise<boolean> {
+  try {
+    await apiRequest("GET", "/v2/projects/{project_id}", {
+      path: { project_id: projectId },
       projectId,
+    });
+    return true;
+  } catch (error) {
+    const status = apiErrorStatus(error);
+    if (status === 403 || status === 404) {
+      return false;
     }
-  );
-  const membership = members.data.find((member) => member.user_id === userId);
-
-  if (membership || members.has_more !== true || !members.next_cursor) {
-    return membership;
+    throw error;
   }
-
-  return await findProjectMembership(projectId, userId, members.next_cursor);
 }
 
-async function fetchRole(
-  projectId: string,
-  roleId: string
-): Promise<ProjectRole | RoleWithLineageResponse> {
-  return await apiRequest<ProjectRole | RoleWithLineageResponse>(
-    apiPath`/v1/roles/${roleId}`,
-    {
-      params: { include_lineage: true },
-      projectId,
-    }
-  );
-}
-
-export async function projectRoleHasScope(
-  projectId: string,
+/** Throws "Forbidden" unless the signed-in person may open the project. */
+export async function requireProjectMembership(
   userId: string,
-  scope: string
-): Promise<boolean> {
-  const membership = await findProjectMembership(projectId, userId);
-  if (!membership?.role_id) {
-    return false;
+  projectId: string,
+  activeOrganizationId: string | undefined
+): Promise<void> {
+  await requireProjectAccess(userId, projectId, activeOrganizationId);
+  if (!(await canOpenProject(projectId))) {
+    throw new Error("Forbidden");
   }
-
-  const roleResponse = await fetchRole(projectId, membership.role_id);
-  return roleResponseHasScope(roleResponse, scope);
 }
 
-export async function projectPermissions(
-  projectId: string,
-  userId: string
-): Promise<string[] | null> {
-  const membership = await findProjectMembership(projectId, userId);
-  if (!membership?.role_id) {
-    return null;
+/**
+ * The permissions of the signed-in person in the project, as the API tells them.
+ * Empty for a person without a role in it. They only decide what the page
+ * offers: the API checks each call again.
+ */
+export async function projectPermissions(projectId: string): Promise<string[]> {
+  try {
+    const me = await apiRequest("GET", "/v2/me", { projectId });
+    return me.permissions ?? [];
+  } catch (error) {
+    if (apiErrorStatus(error) === 403) {
+      return [];
+    }
+    throw error;
   }
-
-  const roleResponse = await fetchRole(projectId, membership.role_id);
-  return [...new Set(roleResponsePermissions(roleResponse))];
 }

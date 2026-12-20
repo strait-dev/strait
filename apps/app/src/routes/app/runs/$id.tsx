@@ -48,37 +48,46 @@ import {
 } from "@strait/ui/components/toggle-group";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import { RunValue } from "@/components/dashboard/run-value";
+import { ReplayRun } from "@/components/runs/replay-run";
+import { RunKindBlock } from "@/components/runs/run-kind-block";
+import { RunLink, RunTargetLink } from "@/components/runs/run-target";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type {
   ExecutionTrace,
-  JobRun,
   PaginatedResponse,
+  Run,
   RunEvent,
-  RunStatus,
+  RunStep,
 } from "@/hooks/api/types";
 import {
   runEventsQueryOptions,
   runQueryOptions,
+  runStepsQueryOptions,
   useCancelRun,
-  useRetryRun,
 } from "@/hooks/api/use-runs";
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { formatDuration } from "@/lib/format";
-import { AlertCircleIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
+import { AlertCircleIcon, XCircleIcon } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
+import { idParams } from "@/lib/public-id";
+import { canReplayRun } from "@/lib/resource-permissions";
+import { runEnded, runFailed } from "@/lib/run-status";
 import { seo } from "@/lib/seo";
+import { RUN_KIND_LABELS } from "@/lib/status";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/runs/$id")({
+  params: idParams("run"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
     await loadEntityOrNotFound(
+      "run",
       params.id,
       () => context.queryClient.ensureQueryData(runQueryOptions(params.id)),
       () => context.queryClient.prefetchQuery(runEventsQueryOptions(params.id))
@@ -96,26 +105,12 @@ export const Route = createFileRoute("/app/runs/$id")({
   component: RunDetailPage,
 });
 
-const FAILED_STATUSES: ReadonlySet<RunStatus> = new Set([
-  "failed",
-  "timed_out",
-  "dead_letter",
-]);
-
-const ACTIVE_STATUSES: ReadonlySet<RunStatus> = new Set([
-  "scheduled",
-  "queued",
-  "running",
-  "waiting",
-  "paused",
-]);
-
 const LEVEL_FILTERS = ["all", "error", "warn", "info", "debug"] as const;
 type LevelFilter = (typeof LEVEL_FILTERS)[number];
 
 const EMPTY_ARRAY: never[] = [];
 
-const EXECUTION_TRACE_SEGMENTS: {
+const DISPATCH_TRACE_SEGMENTS: {
   key: keyof ExecutionTrace;
   label: string;
   color: string;
@@ -137,7 +132,7 @@ function RunDetailPage() {
   const { session } = Route.useLoaderData();
   usePageEvent("run_detail_viewed", { run_id: id });
   const { data: run } = useSuspenseQuery(runQueryOptions(id)) as {
-    data: JobRun | undefined;
+    data: Run | undefined;
   };
   const {
     data: eventsData,
@@ -151,12 +146,17 @@ function RunDetailPage() {
     isError: boolean;
     isLoading: boolean;
   };
+  const { data: stepsData } = useQuery({
+    ...runStepsQueryOptions(id),
+    enabled: !!run && run.kind !== "job",
+    throwOnError: false,
+  }) as { data: PaginatedResponse<RunStep> | undefined };
+  const steps = stepsData?.data ?? EMPTY_ARRAY;
   const events = eventsData?.data ?? EMPTY_ARRAY;
   const [activeTab, setActiveTab] = useState("logs");
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const isHydrated = useIsHydrated();
   const [levelFilter, setLevelFilter] = useState<LevelFilter>("all");
-  const retryRun = useRetryRun();
   const cancelRun = useCancelRun();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
@@ -184,8 +184,9 @@ function RunDetailPage() {
     );
   }
 
-  const isFailed = FAILED_STATUSES.has(run.status as RunStatus);
-  const isActive = ACTIVE_STATUSES.has(run.status as RunStatus);
+  const isFailed = runFailed(run.status);
+  const hasEnded = runEnded(run.status);
+  const canCancel = !hasEnded && permissions.canWriteRuns;
 
   return (
     <Shell>
@@ -196,33 +197,25 @@ function RunDetailPage() {
             <h1 className="truncate text-balance font-mono font-normal text-xl tracking-tight">
               {run.id}
             </h1>
-            <StatusBadge showDot status={run.status as RunStatus} />
+            <StatusBadge showDot status={run.status} />
           </div>
           <p className="text-pretty text-muted-foreground text-sm">
-            Job:{" "}
-            <span className="font-mono underline underline-offset-2">
-              {run.job_id}
-            </span>
-            <span className="mx-2 text-muted-foreground">·</span>v
-            {run.job_version}
-            <span className="mx-2 text-muted-foreground">·</span>
-            attempt {run.attempt}
+            {RUN_KIND_LABELS[run.kind]}: <RunTargetLink full run={run} />
+            {run.target.version ? (
+              <>
+                <span className="mx-2 text-muted-foreground">·</span>v
+                {run.target.version}
+              </>
+            ) : null}
             <span className="mx-2 text-muted-foreground">·</span>
             triggered by {run.triggered_by}
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
-          {isFailed && permissions.canWriteRuns && (
-            <Button
-              disabled={!isHydrated || retryRun.isPending}
-              onClick={() => retryRun.mutate({ run_id: run.id })}
-              variant="outline"
-            >
-              <HugeiconsIcon className="mr-1.5" icon={RefreshIcon} size={14} />
-              {retryRun.isPending ? "Retrying…" : "Retry"}
-            </Button>
+          {hasEnded && canReplayRun(permissions, run) && (
+            <ReplayRun run={run} steps={steps} />
           )}
-          {isActive && permissions.canWriteRuns && cancelDialogOpen && (
+          {canCancel && cancelDialogOpen && (
             <>
               <Button
                 disabled={!isHydrated || cancelRun.isPending}
@@ -247,7 +240,7 @@ function RunDetailPage() {
               </Button>
             </>
           )}
-          {isActive && permissions.canWriteRuns && !cancelDialogOpen && (
+          {canCancel && !cancelDialogOpen && (
             <Button
               disabled={!isHydrated || cancelRun.isPending}
               onClick={() => setCancelDialogOpen(true)}
@@ -273,21 +266,23 @@ function RunDetailPage() {
         </Alert>
       )}
 
-      {/* Execution trace, above the fold */}
-      {run.execution_trace && (
+      <RunKindBlock run={run} steps={steps} />
+
+      {/* Dispatch trace, above the fold */}
+      {run.dispatch_trace && (
         <Card className="mb-6">
           <CardHeader>
-            <CardTitle>Execution trace</CardTitle>
+            <CardTitle>Dispatch trace</CardTitle>
           </CardHeader>
           <CardContent>
             <ExecutionTraceBar
               formatValue={(value) => `${value}ms`}
-              segments={EXECUTION_TRACE_SEGMENTS.map((segment) => ({
+              segments={DISPATCH_TRACE_SEGMENTS.map((segment) => ({
                 label: segment.label,
-                value: run.execution_trace?.[segment.key] ?? 0,
+                value: run.dispatch_trace?.[segment.key] ?? 0,
                 color: segment.color,
               }))}
-              total={run.execution_trace?.total_ms || 1}
+              total={run.dispatch_trace?.total_ms || 1}
             />
           </CardContent>
         </Card>
@@ -383,7 +378,7 @@ function formatTimelineTimestamp(value: string) {
   return `${new Date(value).toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }
 
-function RunTimeline({ run }: { run: JobRun }) {
+function RunTimeline({ run }: { run: Run }) {
   const isHydrated = useIsHydrated();
   const steps: TimelineStep[] = [
     { label: "Created", at: run.created_at },
@@ -424,26 +419,36 @@ function RunTimeline({ run }: { run: JobRun }) {
         <DescriptionDetails className="font-mono">
           {duration}
         </DescriptionDetails>
-        <DescriptionTerm>Priority</DescriptionTerm>
-        <DescriptionDetails className="font-mono">
-          {run.priority}
-        </DescriptionDetails>
-        {run.execution_mode && (
+        {run.parent_run_id ? (
           <>
-            <DescriptionTerm>Mode</DescriptionTerm>
-            <DescriptionDetails className="font-mono">
-              {run.execution_mode}
+            <DescriptionTerm>Started by run</DescriptionTerm>
+            <DescriptionDetails>
+              <RunLink id={run.parent_run_id} />
             </DescriptionDetails>
           </>
-        )}
-        {run.queue_name && (
+        ) : null}
+        {run.replay_of_run_id ? (
           <>
-            <DescriptionTerm>Queue</DescriptionTerm>
-            <DescriptionDetails className="font-mono">
-              {run.queue_name}
+            <DescriptionTerm>Replay of</DescriptionTerm>
+            <DescriptionDetails>
+              <RunLink id={run.replay_of_run_id} />
             </DescriptionDetails>
           </>
-        )}
+        ) : null}
+        {run.schedule_id ? (
+          <>
+            <DescriptionTerm>Schedule</DescriptionTerm>
+            <DescriptionDetails>
+              {run.schedule_name || run.schedule_id}
+            </DescriptionDetails>
+          </>
+        ) : null}
+        {Object.entries(run.labels ?? {}).map(([name, value]) => (
+          <Fragment key={name}>
+            <DescriptionTerm>{name}</DescriptionTerm>
+            <DescriptionDetails>{value}</DescriptionDetails>
+          </Fragment>
+        ))}
       </DescriptionList>
     </div>
   );

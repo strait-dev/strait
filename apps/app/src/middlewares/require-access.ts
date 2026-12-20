@@ -1,5 +1,5 @@
 import { getAuthPool } from "@/lib/auth.server";
-import { projectRoleHasScope } from "@/middlewares/project-role";
+import { publicId, storedProjectIds } from "@/lib/public-id";
 
 export type OrganizationRole = "owner" | "admin" | "member";
 
@@ -78,9 +78,9 @@ export async function getProjectOrganizationRole(
     `SELECT m."role"
      FROM project p
      JOIN member m ON m."organizationId" = p.organization_id
-     WHERE p.id = $1 AND m."userId" = $2
+     WHERE p.id = ANY($1::text[]) AND m."userId" = $2
      LIMIT 1`,
-    [projectId, userId]
+    [storedProjectIds(projectId), userId]
   );
 
   const roles = parseStoredRoles(result.rows[0]?.role);
@@ -155,8 +155,8 @@ export async function requireProjectAccess(
   await requireOrgAccess(userId, activeOrganizationId);
 
   const result = await getAuthPool().query(
-    "SELECT 1 FROM project WHERE id = $1 AND organization_id = $2",
-    [projectId, activeOrganizationId]
+    "SELECT 1 FROM project WHERE id = ANY($1::text[]) AND organization_id = $2",
+    [storedProjectIds(projectId), activeOrganizationId]
   );
 
   if (result.rowCount === 0) {
@@ -188,17 +188,6 @@ export async function requireOrgOwner(
   await requireOrgRole(userId, organizationId, "owner");
 }
 
-export async function requireProjectAdmin(
-  userId: string,
-  projectId: string,
-  activeOrganizationId: string | undefined
-): Promise<void> {
-  await requireProjectAccess(userId, projectId, activeOrganizationId);
-  if (!(await projectRoleHasScope(projectId, userId, "projects:manage"))) {
-    throw new Error("Forbidden");
-  }
-}
-
 export async function requireActiveProjectAccess(
   context: AuthzContext
 ): Promise<string> {
@@ -211,18 +200,7 @@ export async function requireActiveProjectAccess(
     projectId,
     context.activeOrganizationId
   );
-  return projectId as string;
-}
-
-export async function requireActiveOrgAccess(
-  context: AuthzContext
-): Promise<string> {
-  const orgId = context.activeOrganizationId;
-  if (!orgId) {
-    throw new Error("Forbidden");
-  }
-  await requireOrgAccess(context.user.id, orgId);
-  return orgId;
+  return publicId("prj", projectId);
 }
 
 export async function requireActiveOrgAdmin(
@@ -234,19 +212,4 @@ export async function requireActiveOrgAdmin(
   }
   await requireOrgAdmin(context.user.id, orgId);
   return orgId;
-}
-
-export async function requireActiveProjectAdmin(
-  context: AuthzContext
-): Promise<string> {
-  const projectId = context.activeProjectId;
-  if (!projectId) {
-    throw new Error("Forbidden");
-  }
-  await requireProjectAdmin(
-    context.user.id,
-    projectId,
-    context.activeOrganizationId
-  );
-  return projectId as string;
 }

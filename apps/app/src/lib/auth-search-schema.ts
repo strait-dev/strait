@@ -1,7 +1,9 @@
 import * as z from "zod";
 
 const REDIRECT_SAFE_ORIGIN = "https://strait.invalid";
-const REDIRECT_ENCODED_FORBIDDEN = /%(?:0[0-9a-f]|1[0-9a-f]|7f|2f|5c)/i;
+const REDIRECT_ENCODED_FORBIDDEN = /%(?:2f|5c)/i;
+const REDIRECT_ENCODED_CONTROL = /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i;
+const QUERY_OR_FRAGMENT = /[?#]/;
 
 function hasForbiddenRedirectChar(value: string): boolean {
   for (let i = 0; i < value.length; i++) {
@@ -26,7 +28,15 @@ export function safeRedirectPath(
   if (!path.startsWith("/") || path.startsWith("//")) {
     return;
   }
-  if (hasForbiddenRedirectChar(path) || REDIRECT_ENCODED_FORBIDDEN.test(path)) {
+  // An encoded slash or backslash is refused in the path only: in the query it
+  // cannot change where the browser goes, and a signed OAuth query has them.
+  const pathEnd = path.search(QUERY_OR_FRAGMENT);
+  const pathOnly = pathEnd === -1 ? path : path.slice(0, pathEnd);
+  if (
+    hasForbiddenRedirectChar(path) ||
+    REDIRECT_ENCODED_FORBIDDEN.test(pathOnly) ||
+    REDIRECT_ENCODED_CONTROL.test(path)
+  ) {
     return;
   }
   try {

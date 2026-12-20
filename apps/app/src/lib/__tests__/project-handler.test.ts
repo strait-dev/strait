@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { publicId } from "@/lib/public-id";
 import {
   createProjectServerFn,
+  listProjectsServerFn,
   setActiveProjectServerFn,
 } from "../project-handler";
 
@@ -13,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   requireOrgAccess: vi.fn(),
   requireProjectMembership: vi.fn(),
   getOrganizationRole: vi.fn(),
-  ensureProjectAdminRole: vi.fn(),
   apiEffect: vi.fn(),
 }));
 
@@ -43,17 +44,12 @@ vi.mock("@/lib/effect-api.server", () => ({
   runWithSentryReport: (value: unknown) => Promise.resolve(value),
 }));
 
-vi.mock("@/lib/project-roles.server", () => ({
-  ensureProjectAdminRole: mocks.ensureProjectAdminRole,
-  userHasProjectMembership: vi.fn(),
-}));
-
 vi.mock("@/middlewares/require-access", () => ({
   getOrganizationRole: mocks.getOrganizationRole,
   requireOrgAccess: mocks.requireOrgAccess,
 }));
 
-vi.mock("@/middlewares/require-project-scope", () => ({
+vi.mock("@/middlewares/project-role", () => ({
   requireProjectMembership: mocks.requireProjectMembership,
 }));
 
@@ -77,11 +73,7 @@ beforeEach(() => {
     rowCount: 1,
   });
   mocks.apiEffect.mockReturnValue({ id: "project-1", slug: "project" });
-  mocks.ensureProjectAdminRole.mockResolvedValue(undefined);
-  mocks.requireProjectMembership.mockResolvedValue({
-    user_id: "user-1",
-    role_id: "role-admin",
-  });
+  mocks.requireProjectMembership.mockResolvedValue(undefined);
 });
 
 describe("project handler authorization", () => {
@@ -96,18 +88,20 @@ describe("project handler authorization", () => {
     expect(mocks.apiEffect).not.toHaveBeenCalled();
   });
 
-  it("bootstraps an admin project role for an organization admin creator", async () => {
+  it("creates the project as the person and gives them no role itself", async () => {
     mocks.getOrganizationRole.mockResolvedValue("admin");
 
     await createProjectServerFn({
       data: { organizationId: "org-1", name: "Project" },
     } as never);
 
-    expect(mocks.ensureProjectAdminRole).toHaveBeenCalledWith({
-      projectId: "project-1",
-      userId: "user-1",
-      orgRole: "admin",
-    });
+    expect(mocks.apiEffect.mock.calls).toEqual([
+      [
+        "POST",
+        "/v2/projects",
+        { body: { organization_id: "org-1", name: "Project" } },
+      ],
+    ]);
   });
 
   it("requires project membership before switching the active project", async () => {
@@ -119,6 +113,22 @@ describe("project handler authorization", () => {
       } as never)
     ).rejects.toThrow("Forbidden");
     expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it("lists and stores a project by its prefixed id", async () => {
+    const uuid = "0190c7b2-0000-7000-8000-00000000beef";
+    mocks.query.mockResolvedValue({ rows: [{ id: uuid }], rowCount: 1 });
+
+    const projects = await listProjectsServerFn({
+      data: { organizationId: "org-1" },
+    } as never);
+    expect(projects.map(({ id }) => id)).toEqual([publicId("prj", uuid)]);
+
+    await setActiveProjectServerFn({ data: { projectId: uuid } } as never);
+    expect(mocks.query).toHaveBeenLastCalledWith(
+      expect.stringContaining('UPDATE "user" SET "activeProjectId"'),
+      [publicId("prj", uuid), "user-1"]
+    );
   });
 
   it("sets the active project after membership succeeds", async () => {

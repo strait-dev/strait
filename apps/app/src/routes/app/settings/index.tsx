@@ -6,12 +6,17 @@ import {
   TabsList,
   TabsTrigger,
 } from "@strait/ui/components/tabs";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import Account from "@/components/(settings)/account";
 import { AuthorizedApps } from "@/components/(settings)/authorized-apps";
 import DefaultCatchBoundary from "@/components/common/default-catch-boundary";
 import NotFound from "@/components/common/not-found";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
+import {
+  oauthConsentsQueryOptions,
+  showAuthorizedApps,
+} from "@/hooks/api/use-oauth-consents";
 import { LinkSquareIcon, UserIcon } from "@/lib/icons";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
@@ -32,6 +37,8 @@ export const Route = createFileRoute("/app/settings/")({
 function RouteComponent() {
   usePageEvent("settings_viewed");
   const { session } = Route.useLoaderData();
+  const { data: apps } = useQuery(oauthConsentsQueryOptions());
+  const showApps = showAuthorizedApps(apps);
 
   return (
     <Shell>
@@ -43,19 +50,23 @@ function RouteComponent() {
               <HugeiconsIcon className="size-4" icon={UserIcon} />
               Account
             </TabsTrigger>
-            <TabsTrigger className="flex items-center gap-2" value="apps">
-              <HugeiconsIcon className="size-4" icon={LinkSquareIcon} />
-              Authorized apps
-            </TabsTrigger>
+            {showApps ? (
+              <TabsTrigger className="flex items-center gap-2" value="apps">
+                <HugeiconsIcon className="size-4" icon={LinkSquareIcon} />
+                Authorized apps
+              </TabsTrigger>
+            ) : null}
           </TabsList>
 
           <TabsContent className="mt-6 space-y-6" value="account">
             <Account user={session.user} />
           </TabsContent>
 
-          <TabsContent className="mt-6 space-y-6" value="apps">
-            <AuthorizedApps />
-          </TabsContent>
+          {showApps ? (
+            <TabsContent className="mt-6 space-y-6" value="apps">
+              <AuthorizedApps />
+            </TabsContent>
+          ) : null}
         </Tabs>
       </div>
     </Shell>

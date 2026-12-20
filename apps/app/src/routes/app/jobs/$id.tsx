@@ -49,6 +49,7 @@ import DetailPageSkeleton from "@/components/common/detail-page-skeleton";
 import EntityNotFound from "@/components/common/entity-not-found";
 import ErrorComponent from "@/components/common/error-component";
 import RunDetailSheet from "@/components/dashboard/run-detail-sheet";
+import { TargetSchedules } from "@/components/schedules/target-schedules";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
 import { createRunColumns } from "@/components/tables/runs-columns";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
@@ -63,7 +64,7 @@ import {
 import {
   runsQueryOptions,
   useCancelRun,
-  useRetryRun,
+  useReplayRun,
 } from "@/hooks/api/use-runs";
 import {
   type ProjectPermissionFlags,
@@ -72,7 +73,6 @@ import {
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
-import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import {
   ActivityIcon,
   ClockIcon,
@@ -85,19 +85,27 @@ import {
   XCircleIcon,
 } from "@/lib/icons";
 import { loadEntityOrNotFound } from "@/lib/missing-entity";
+import { idParams } from "@/lib/public-id";
+import {
+  canReplayRun,
+  scheduleResourcePermissions,
+} from "@/lib/resource-permissions";
+import { runEnded } from "@/lib/run-status";
 import { seo } from "@/lib/seo";
 import { useInteractiveRowClickGuard } from "@/lib/table-interactions";
 import type { AppRouteContext } from "@/routes/app/layout";
 
 export const Route = createFileRoute("/app/jobs/$id")({
+  params: idParams("job"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
     await loadEntityOrNotFound(
+      "job",
       params.id,
       () => context.queryClient.ensureQueryData(jobQueryOptions(params.id)),
       () =>
         context.queryClient.ensureQueryData(
-          runsQueryOptions({ job_id: params.id })
+          runsQueryOptions({ target_id: params.id })
         ),
       () =>
         context.queryClient.ensureQueryData(
@@ -193,11 +201,9 @@ function JobDetailPage() {
   const { data: job } = useSuspenseQuery(jobQueryOptions(id)) as {
     data: Job | undefined;
   };
-  const { data: runsData } = useSuspenseQuery({
-    ...runsQueryOptions({ job_id: id }),
-    refetchInterval: LIVE_REFETCH_INTERVAL,
-    refetchIntervalInBackground: false,
-  }) as {
+  const { data: runsData } = useSuspenseQuery(
+    runsQueryOptions({ target_id: id })
+  ) as {
     data: PaginatedResponse<RunSummary> | undefined;
   };
 
@@ -213,7 +219,7 @@ function JobDetailPage() {
   const triggerJob = useTriggerJob();
   const pauseJob = usePauseJob();
   const resumeJob = useResumeJob();
-  const retryRun = useRetryRun();
+  const replayRun = useReplayRun();
   const cancelRun = useCancelRun();
   const { permissions } = useProjectPermissions(session.user.activeProjectId);
 
@@ -224,9 +230,8 @@ function JobDetailPage() {
     data: tableData.data,
     columns: createRunColumns({
       onView: (run) => handleRowClick(run),
-      onRetry: permissions.canWriteRuns
-        ? (run) => retryRun.mutate({ run_id: run.id })
-        : undefined,
+      canReplay: (run) => canReplayRun(permissions, run),
+      onReplay: (run) => replayRun.mutate({ run_id: run.id }),
       onCancel: permissions.canWriteRuns
         ? (run) => cancelRun.mutate({ run_id: run.id })
         : undefined,
@@ -241,7 +246,13 @@ function JobDetailPage() {
     getRowId: (row) => row.id,
   });
 
-  const selectedIds = Object.keys(rowSelection).filter((k) => rowSelection[k]);
+  const selectedRuns = jobRuns.filter((run) => rowSelection[run.id]);
+  const replayable = selectedRuns.filter(
+    (run) => runEnded(run.status) && canReplayRun(permissions, run)
+  );
+  const cancelable = permissions.canWriteRuns
+    ? selectedRuns.filter((run) => !runEnded(run.status))
+    : [];
 
   const stats = (() => {
     if (!health) {
@@ -297,7 +308,7 @@ function JobDetailPage() {
     );
   }
 
-  const isPaused = job.paused || !job.enabled;
+  const isPaused = !!job.paused_at || !job.enabled;
 
   return (
     <Shell>
@@ -415,11 +426,6 @@ function JobDetailPage() {
                 value={job.endpoint_url || "-"}
               />
               <ConfigRow
-                icon={ClockIcon}
-                label="Schedule"
-                value={job.cron || "Manual"}
-              />
-              <ConfigRow
                 icon={RefreshIcon}
                 label="Retry"
                 value={`${job.max_attempts} attempts (${job.retry_strategy})`}
@@ -431,6 +437,13 @@ function JobDetailPage() {
               />
             </CardContent>
           </Card>
+
+          <TargetSchedules
+            canCreate={scheduleResourcePermissions(permissions).kinds.includes(
+              "job"
+            )}
+            target={{ kind: "job", id }}
+          />
 
           {/* Tags */}
           {job.tags && Object.keys(job.tags).length > 0 && (
@@ -487,41 +500,36 @@ function JobDetailPage() {
               </DataGridContainer>
               <DataGridSelectionBar
                 actions={[
-                  ...(selectedIds.length === 1
+                  ...(selectedRuns.length === 1
                     ? [
                         {
                           label: "View",
                           icon: EyeIcon,
+                          onClick: () => handleRowClick(selectedRuns[0]),
+                        },
+                      ]
+                    : []),
+                  ...(replayable.length > 0
+                    ? [
+                        {
+                          label: "Replay",
+                          icon: RefreshIcon,
                           onClick: () => {
-                            const run = table
-                              .getRowModel()
-                              .rows.find(
-                                (r) => r.id === selectedIds[0]
-                              )?.original;
-                            if (run) {
-                              handleRowClick(run);
+                            for (const run of replayable) {
+                              replayRun.mutate({ run_id: run.id });
                             }
                           },
                         },
                       ]
                     : []),
-                  ...(permissions.canWriteRuns
+                  ...(cancelable.length > 0
                     ? [
-                        {
-                          label: "Retry",
-                          icon: RefreshIcon,
-                          onClick: () => {
-                            for (const id of selectedIds) {
-                              retryRun.mutate({ run_id: id });
-                            }
-                          },
-                        },
                         {
                           label: "Cancel",
                           icon: XCircleIcon,
                           onClick: () => {
-                            for (const id of selectedIds) {
-                              cancelRun.mutate({ run_id: id });
+                            for (const run of cancelable) {
+                              cancelRun.mutate({ run_id: run.id });
                             }
                           },
                           variant: "destructive" as const,
@@ -536,6 +544,7 @@ function JobDetailPage() {
           <RunDetailSheet
             onOpenChange={setSheetOpen}
             open={sheetOpen}
+            permissions={permissions}
             run={selectedRun}
           />
         </TabsContent>

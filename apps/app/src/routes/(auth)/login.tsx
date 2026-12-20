@@ -24,6 +24,10 @@ const OAUTH_ERROR_MESSAGES: Record<string, string> = {
     "Could not create your account. An account with this email may already exist.",
   OAuthAccountNotLinked:
     "This email is already associated with another sign-in method. Try signing in with your original method.",
+  account_not_linked:
+    "This email is already associated with another sign-in method. Try signing in with your original method.",
+  email_not_verified:
+    "This email is not verified. Verify it with your provider, or use the link in our email, and sign in again.",
   AccessDenied: "Access was denied. You may have cancelled the sign-in.",
   Verification: "The verification link has expired or has already been used.",
 };
@@ -47,7 +51,7 @@ export const Route = createFileRoute("/(auth)/login")({
   validateSearch: authSearchSchema,
   beforeLoad: ({ context, search }) => {
     if (context.isAuthenticated) {
-      throw redirect({ to: search.redirect ?? "/app" });
+      throw redirect({ href: search.redirect ?? "/app" });
     }
   },
   loader: () => getSocialProviderAvailability(),
@@ -103,7 +107,7 @@ function LoginPage() {
       <PasskeyButton />
       <Button
         className="w-full"
-        render={<Link to="/magic-link" />}
+        render={<Link search={{ redirect: redirectTo }} to="/magic-link" />}
         variant="secondary-outline"
       >
         <HugeiconsIcon className="size-4" icon={MailIcon} />

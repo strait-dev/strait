@@ -1,9 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 import { isNotFound } from "@tanstack/react-router";
 import { APIError } from "better-auth/api";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiErrorStatus, apiFailureMessage } from "@/lib/api-error-status";
 import { deleteBackendProjects } from "@/lib/delete-backend-projects.server";
+import { publicId } from "@/lib/public-id";
 import { queryRetryDelay, shouldRetryQuery } from "@/lib/query-retry";
 import { Route as jobRoute } from "@/routes/app/jobs/$id";
 import { Route as organizationRoute } from "@/routes/app/org/$id";
@@ -45,7 +46,7 @@ vi.mock("@tanstack/react-start/server", () => ({
 vi.mock("@/lib/auth.server", () => ({
   getAuth: () => ({
     api: {
-      getSession: () => null,
+      getSession: () => ({ user: { id: "user-1" }, session: { id: "s-1" } }),
       getFullOrganization: auth.getFullOrganization,
     },
   }),
@@ -53,15 +54,15 @@ vi.mock("@/lib/auth.server", () => ({
 }));
 vi.mock("@/middlewares/require-access", () => ({
   requireActiveProjectAccess: vi.fn(),
-  requireActiveProjectAdmin: vi.fn(),
+  requireProjectAccess: vi.fn(),
 }));
-vi.mock("@/middlewares/require-project-scope", () => ({
-  requireActiveProjectScope: vi.fn().mockResolvedValue("project-1"),
-  requireProjectMembership: vi.fn(),
-  requireProjectScope: vi.fn(),
+vi.mock("@/lib/session-token.server", () => ({
+  issueSessionToken: async () => "session-token",
 }));
 
-const ENTITY_ID = "0190c7b2-0000-7000-8000-00000000dead";
+const ENTITY_UUID = "0190c7b2-0000-7000-8000-00000000dead";
+/** What follows the prefix in the id of that entity. */
+const ENTITY_SUFFIX = publicId("run", ENTITY_UUID).slice("run_".length);
 
 type Answer = { status?: number; body?: unknown; after?: number };
 
@@ -78,14 +79,22 @@ const stubApi = (answer: (path: string) => Answer) => {
   );
 };
 
-const load = (route: { options: { loader?: unknown } }, id: string) => {
+const load = (
+  route: { options: { loader?: unknown; params?: unknown } },
+  address: string
+) => {
+  // The router reads the address with this before it calls the loader.
+  const { parse } = (route.options.params ?? {}) as {
+    parse?: (params: { id: string }) => { id: string };
+  };
+  const params = parse?.({ id: address }) ?? { id: address };
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: 1 } },
   });
   const loader = route.options.loader as (args: unknown) => Promise<unknown>;
   const outcome = loader({
     context: { session: {}, queryClient },
-    params: { id },
+    params,
   }).then(
     () => "loaded",
     (error: unknown) => (isNotFound(error) ? "not found" : String(error))
@@ -101,14 +110,36 @@ const pendingQueries = (queryClient: QueryClient) =>
     .map((query) => query.queryHash);
 
 const pages = [
-  { name: "job", route: jobRoute, entity: /^\/v1\/jobs\/[^/]+$/ },
+  {
+    name: "job",
+    prefix: "job",
+    route: jobRoute,
+    entity: /^\/v2\/jobs\/[^/]+$/,
+  },
   {
     name: "pipeline",
+    prefix: "pipe",
     route: pipelineRoute,
-    entity: /^\/v1\/pipelines\/[^/]+$/,
+    entity: /^\/v2\/pipelines\/[^/]+$/,
   },
-  { name: "run", route: runRoute, entity: /^\/v1\/runs\/[^/]+$/ },
-  { name: "schedule", route: scheduleRoute, entity: /^\/v1\/jobs\/[^/]+$/ },
+  {
+    name: "run",
+    prefix: "run",
+    route: runRoute,
+    entity: /^\/v2\/runs\/[^/]+$/,
+  },
+  {
+    name: "schedule",
+    prefix: "sched",
+    route: scheduleRoute,
+    entity: /^\/v2\/schedules\/[^/]+$/,
+  },
+  {
+    name: "webhook",
+    prefix: "whsub",
+    route: webhookRoute,
+    entity: /^\/v2\/webhook-subscriptions\/[^/]+$/,
+  },
 ];
 
 const arrivals = [
@@ -121,17 +152,15 @@ const orders = [
   { when: "last", entityAfter: 15, restAfter: 0 },
 ];
 
-beforeEach(() => {
-  vi.stubEnv("INTERNAL_SECRET", "test-secret");
-});
-
 afterEach(() => {
   wire.inBrowser = false;
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
-describe.each(pages)("the $name detail loader", ({ route, entity }) => {
+describe.each(pages)("the $name detail loader", ({ prefix, route, entity }) => {
+  const id = `${prefix}_${ENTITY_SUFFIX}`;
+
   describe.each(arrivals)("on $on", ({ inBrowser }) => {
     it.each(
       orders
@@ -146,7 +175,7 @@ describe.each(pages)("the $name detail loader", ({ route, entity }) => {
           : { status: 400, after: restAfter }
       );
 
-      const { outcome, queryClient } = load(route, ENTITY_ID);
+      const { outcome, queryClient } = load(route, id);
 
       expect(await outcome).toBe("not found");
       expect(pendingQueries(queryClient)).toEqual([]);
@@ -159,46 +188,35 @@ describe.each(pages)("the $name detail loader", ({ route, entity }) => {
 
     expect(await load(route, "..").outcome).toBe("not found");
   });
-});
 
-describe("the webhook detail loader", () => {
-  it.each(
-    arrivals
-  )("REST-265 is not found on $on for an id no subscription has", async ({
-    inBrowser,
-  }) => {
-    wire.inBrowser = inBrowser;
-    stubApi(() => ({ body: [{ id: "sub-1" }] }));
+  it("REST-265 shows a refusal as an error", async () => {
+    stubApi((path) => (entity.test(path) ? { status: 403 } : {}));
 
-    expect(await load(webhookRoute, ENTITY_ID).outcome).toBe("not found");
-  });
-
-  it("REST-265 loads a subscription of the list", async () => {
-    stubApi(() => ({ body: [{ id: ENTITY_ID }] }));
-
-    expect(await load(webhookRoute, ENTITY_ID).outcome).toBe("loaded");
-  });
-
-  it("REST-265 shows a refused list as an error", async () => {
-    stubApi(() => ({ status: 403 }));
-
-    expect(await load(webhookRoute, ENTITY_ID).outcome).toContain("(403)");
+    expect(await load(route, id).outcome).toContain("(403)");
   });
 });
 
 describe.each([
-  { name: "job", route: jobRoute, related: /\/health$/ },
-  { name: "pipeline", route: pipelineRoute, related: /\/runs$/ },
+  { name: "job", prefix: "job", route: jobRoute, related: /\/health$/ },
+  {
+    name: "pipeline",
+    prefix: "pipe",
+    route: pipelineRoute,
+    related: /\/runs$/,
+  },
 ])("the $name detail loader of an entity that is there", ({
+  prefix,
   route,
   related,
 }) => {
+  const id = `${prefix}_${ENTITY_SUFFIX}`;
+
   it("REST-266 shows a failing related request as an error", async () => {
     stubApi((path) =>
       related.test(path) ? { status: 409 } : { body: { data: [] } }
     );
 
-    expect(await load(route, ENTITY_ID).outcome).toContain("(409)");
+    expect(await load(route, id).outcome).toContain("(409)");
   });
 
   it("REST-290 shows a 404 of a related request as an error, not as not found", async () => {
@@ -206,7 +224,7 @@ describe.each([
       related.test(path) ? { status: 404 } : { body: { data: [] } }
     );
 
-    expect(await load(route, ENTITY_ID).outcome).toContain("(404)");
+    expect(await load(route, id).outcome).toContain("(404)");
   });
 });
 
@@ -235,15 +253,15 @@ describe("the organization detail loader", () => {
 
 describe("retrying a failed query", () => {
   it.each([
-    new Error("API GET /v1/jobs/x failed (404): gone"),
-    new Error("API GET /v1/runs failed (400): bad id"),
+    new Error("API GET /v2/jobs/x failed (404): gone"),
+    new Error("API GET /v2/runs failed (400): bad id"),
     new Error("API path segment cannot be a dot segment"),
   ])("REST-269 does not repeat what cannot answer otherwise: %s", (error) => {
     expect(shouldRetryQuery(0, error)).toBe(false);
   });
 
   it("REST-269 repeats a server failure three times", () => {
-    const failure = new Error("API GET /v1/jobs/x failed (500): boom");
+    const failure = new Error("API GET /v2/jobs/x failed (500): boom");
 
     expect(shouldRetryQuery(2, failure)).toBe(true);
     expect(shouldRetryQuery(3, failure)).toBe(false);
@@ -253,7 +271,7 @@ describe("retrying a failed query", () => {
 
   it("REST-496 asks a busy API again twice, after the wait it named", () => {
     const busy = new Error(
-      apiFailureMessage("GET", "/v1/analytics/costs/top", 429, "busy", "2")
+      apiFailureMessage("GET", "/v2/analytics/top-costs", 429, "busy", "2")
     );
 
     expect(shouldRetryQuery(0, busy)).toBe(true);
@@ -268,7 +286,7 @@ describe("retrying a failed query", () => {
     ["asks for a longer wait than a page is worth", "30"],
   ])("REST-496 does not repeat a 429 that %s", (_, retryAfter) => {
     const refused = new Error(
-      apiFailureMessage("GET", "/v1/runs", 429, "over quota", retryAfter)
+      apiFailureMessage("GET", "/v2/runs", 429, "over quota", retryAfter)
     );
 
     expect(apiErrorStatus(refused)).toBe(429);
@@ -277,7 +295,7 @@ describe("retrying a failed query", () => {
 
   it("REST-496 reads the wait only from what the client wrote", () => {
     const quoted = new Error(
-      "API GET /v1/x failed (429): API GET /v1/y failed (429, retry after 1 s): "
+      "API GET /v2/x failed (429): API GET /v2/y failed (429, retry after 1 s): "
     );
 
     expect(shouldRetryQuery(0, quoted)).toBe(false);
@@ -303,29 +321,34 @@ describe("deleting the backend projects of an organization", () => {
   });
 });
 
-describe.each([
-  ...pages,
-  { name: "webhook", route: webhookRoute },
-])("an address of a $name page with an id that is not a UUID", ({ route }) => {
+describe.each(pages)("an address of a $name page", ({ prefix, route }) => {
+  const id = `${prefix}_${ENTITY_SUFFIX}`;
+
   it.each([
     "garbage",
     "run_01jx",
-    `${ENTITY_ID}0`,
-  ])("REST-464 %s is not found without a request", async (id) => {
+    `${id}0`,
+    `org_${ENTITY_SUFFIX}`,
+    "2f9a2c0e-5a43-4c1c-9b1e-2f6b7d0c9a11",
+  ])("REST-464 with %s, which is no id of its kind, is not found without a request", async (text) => {
     stubApi(() => ({ status: 400 }));
 
-    expect(await load(route, id).outcome).toBe("not found");
+    expect(await load(route, text).outcome).toBe("not found");
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each([
-    ENTITY_ID.toUpperCase(),
-    ENTITY_ID.replaceAll("-", ""),
-    `{${ENTITY_ID}}`,
-  ])("REST-464 %s is asked for, as the API reads it", async (id) => {
-    stubApi(() => ({ status: 404 }));
+    ENTITY_UUID,
+    ENTITY_UUID.toUpperCase(),
+    id,
+  ])("REST-464 with %s asks the API for the prefixed id", async (text) => {
+    const asked: string[] = [];
+    stubApi((path) => {
+      asked.push(path);
+      return { status: 404 };
+    });
 
-    expect(await load(route, id).outcome).toBe("not found");
-    expect(fetch).toHaveBeenCalled();
+    expect(await load(route, text).outcome).toBe("not found");
+    expect(asked[0]).toContain(`/${id}`);
   });
 });

@@ -10,15 +10,15 @@ import {
 describe("approvals", () => {
   it("asks the API for the view the person picked", () => {
     expect(approvalViewFilter("waiting")).toEqual({ waiting: true });
-    expect(approvalViewFilter("rejected")).toEqual({ state: "rejected" });
+    expect(approvalViewFilter("rejected")).toEqual({ status: "rejected" });
     expect(approvalViewFilter("all")).toEqual({});
   });
 
   it("reads an approval whose time has passed as expired", () => {
-    const late = { state: "pending", lapsed: true } as const;
+    const late = { status: "pending", lapsed: true } as const;
     expect(isWaiting(late)).toBe(false);
     expect(approvalBadge(late).label).toBe("Expired");
-    expect(approvalBadge({ state: "approved", lapsed: true }).label).toBe(
+    expect(approvalBadge({ status: "approved", lapsed: true }).label).toBe(
       "Approved"
     );
   });

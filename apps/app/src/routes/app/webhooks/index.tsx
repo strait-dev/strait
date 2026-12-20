@@ -24,7 +24,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
 import { Shell } from "@strait/ui/components/shell";
 import { StatusBadge } from "@strait/ui/components/status-badge";
 import { useQuery } from "@tanstack/react-query";
@@ -41,6 +40,7 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import {
   getResourceTableInitialState,
@@ -48,6 +48,7 @@ import {
   RESOURCE_TABLE_EMPTY_CLASS_NAME,
 } from "@/components/tables/resource-table";
 import { createWebhookColumns } from "@/components/tables/webhooks-columns";
+import { ProjectWebhookSecret } from "@/components/webhooks/project-webhook-secret";
 import { usePageEvent } from "@/hooks/analytics/use-page-event";
 import type { PaginatedResponse, WebhookSubscription } from "@/hooks/api/types";
 import {
@@ -58,13 +59,7 @@ import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useCursorPagination } from "@/hooks/use-cursor-pagination";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
-import {
-  EyeIcon,
-  PlusIcon,
-  SearchIcon,
-  TrashIcon,
-  WebhookIcon,
-} from "@/lib/icons";
+import { EyeIcon, PlusIcon, TrashIcon, WebhookIcon } from "@/lib/icons";
 import { webhookResourcePermissions } from "@/lib/resource-permissions";
 import { seo } from "@/lib/seo";
 import { WEBHOOK_STATUS_OPTIONS } from "@/lib/status";
@@ -146,10 +141,10 @@ function WebhooksPage() {
       return webhooks;
     }
     return webhooks.filter((webhook) => {
-      if (selectedStatuses.includes("Active") && webhook.active) {
+      if (selectedStatuses.includes("Active") && webhook.enabled) {
         return true;
       }
-      if (selectedStatuses.includes("Inactive") && !webhook.active) {
+      if (selectedStatuses.includes("Inactive") && !webhook.enabled) {
         return true;
       }
       return false;
@@ -195,7 +190,7 @@ function WebhooksPage() {
     (id) => rowSelection[id]
   );
 
-  const active = filteredData.filter((webhook) => webhook.active).length;
+  const active = filteredData.filter((webhook) => webhook.enabled).length;
   const inactive = filteredData.length - active;
   const summary = { active, inactive };
 
@@ -256,21 +251,14 @@ function WebhooksPage() {
       )}
 
       <div className="flex items-center gap-3 pb-2.5">
-        <InputWithStartIcon
-          aria-label="Search"
-          containerClassName="w-full max-w-[500px]"
-          icon={<HugeiconsIcon icon={SearchIcon} size={16} />}
-          onChange={(e) =>
+        <SearchField
+          onQueryChange={(query) =>
             navigate({
-              search: (prev) => ({
-                ...prev,
-                query: e.target.value || undefined,
-                cursor: undefined,
-              }),
+              search: (prev) => ({ ...prev, query, cursor: undefined }),
             })
           }
           placeholder="Search webhooks"
-          value={search.query ?? ""}
+          query={search.query}
         />
 
         <FacetedStatusFilter
@@ -357,6 +345,10 @@ function WebhooksPage() {
           />
         </DataGrid>
       </div>
+
+      {hasProject ? (
+        <ProjectWebhookSecret canRotate={permissions.canWriteWebhooks} />
+      ) : null}
 
       <AlertDialog
         onOpenChange={(open) => {

@@ -1,8 +1,6 @@
 import { notFound } from "@tanstack/react-router";
 import { apiErrorStatus, REFUSED_PATH_SEGMENT } from "@/lib/api-error-status";
-
-/** The spellings of a UUID the Go API reads. */
-const UUID = /^(urn:uuid:)?\{?([0-9a-f]{4}-?){7}[0-9a-f]{4}\}?$/i;
+import { uuidOf } from "@/lib/public-id";
 
 /**
  * The Go API answers an unknown entity with a 404. A 400 means the request itself
@@ -31,8 +29,8 @@ export const loadOrNotFound = async <T>(load: () => Promise<T>): Promise<T> => {
 
 /**
  * Loads the entity a detail page's address names and what the page shows beside
- * it. An id in the address that is not a UUID names no entity, so the page is not
- * found and nothing is asked: the Go API refuses such an id with a 400.
+ * it. Text in the address that is not an id of this kind names no entity, so the
+ * page is not found and nothing is asked: the Go API refuses it with a 400.
  *
  * The requests run in parallel, and the entity's answer decides whether the page
  * is not found. A request about an entity that is not there can fail some other
@@ -45,11 +43,12 @@ export const loadOrNotFound = async <T>(load: () => Promise<T>): Promise<T> => {
  * nothing to catch it.
  */
 export const loadEntityOrNotFound = async (
+  prefix: string,
   id: string,
   entity: () => Promise<unknown>,
   ...related: (() => Promise<unknown>)[]
 ): Promise<void> => {
-  if (!UUID.test(id)) {
+  if (!uuidOf(prefix, id)) {
     throw notFound();
   }
   const [first, ...rest] = await Promise.allSettled(
