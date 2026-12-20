@@ -13,66 +13,74 @@ For request body fields generated from the runtime OpenAPI schema, see [Generate
 ```bash
 export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
 ## Create a Job
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-http-job.json | jq
 ```
 
-Expected result: a job object with `id`, `slug`, and `project_id`.
+Expected result: `201` with the job, its `id` and its `slug`.
 
 ## Trigger a Job
 
-The path takes the job `id`; a slug answers `400`. Look an id up by slug with `GET /v1/jobs?slug=`:
+The path takes the job `id`; a slug answers `400`. Look an id up by slug with `GET /v2/jobs?slug=`:
 
 ```bash
-export STRAIT_JOB_ID=$(curl -sS "$STRAIT_BASE_URL/v1/jobs?slug=send-welcome-email" \
+export STRAIT_JOB_ID=$(curl -sS "$STRAIT_BASE_URL/v2/jobs?slug=send-welcome-email" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq -r '.data[0].id')
 
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/trigger-run.json | jq
 ```
 
-Expected result: a run object.
+Expected result: `201` with the `id` and the `status` of the new run. `idempotency_hit` is `true` when an earlier run answers. A trigger that is held back to be [batched or debounced](/concepts/jobs#avoid-duplicate-work) has no run yet, and `buffered` or `debounced` is `true`. Read the whole run with `GET /v2/runs/{run_id}`.
+
+## Run a Job on a Schedule
+
+A job has no cron field. Create a [schedule](/concepts/scheduling) with `POST /v2/schedules` and name the job as its `target`.
 
 ## Common Operations
 
 | Operation | Method and path |
 |---|---|
-| List jobs | `GET /v1/jobs` |
-| Create job | `POST /v1/jobs` |
-| Batch create jobs | `POST /v1/jobs/batch` |
-| Batch enable jobs | `POST /v1/jobs/batch-enable` |
-| Batch disable jobs | `POST /v1/jobs/batch-disable` |
-| Get job | `GET /v1/jobs/{jobID}` |
-| Update job | `PATCH /v1/jobs/{jobID}` |
-| Delete job | `DELETE /v1/jobs/{jobID}` |
-| Trigger job | `POST /v1/jobs/{jobID}/trigger` |
-| Create job dependency | `POST /v1/jobs/{jobID}/dependencies` |
-| List job dependencies | `GET /v1/jobs/{jobID}/dependencies` |
-| Delete job dependency | `DELETE /v1/jobs/{jobID}/dependencies/{depID}` |
-| List job versions | `GET /v1/jobs/{jobID}/versions` |
-| Get job version | `GET /v1/jobs/{jobID}/versions/{versionID}` |
-| Clone job | `POST /v1/jobs/{jobID}/clone` |
-| Get job health | `GET /v1/jobs/{jobID}/health` |
-| Pause job | `POST /v1/jobs/{jobID}/pause` |
-| Resume job | `POST /v1/jobs/{jobID}/resume` |
-| Set job endpoint | `POST /v1/jobs/{jobID}/endpoint` |
-| Verify job endpoint | `POST /v1/jobs/{jobID}/endpoint/verify` |
+| List jobs | `GET /v2/jobs` |
+| Create job | `POST /v2/jobs` |
+| Bulk create jobs | `POST /v2/jobs/bulk-create` |
+| Bulk enable jobs | `POST /v2/jobs/bulk-enable` |
+| Bulk disable jobs | `POST /v2/jobs/bulk-disable` |
+| Get job | `GET /v2/jobs/{job_id}` |
+| Update job | `PATCH /v2/jobs/{job_id}` |
+| Delete job and its schedules | `DELETE /v2/jobs/{job_id}` |
+| Trigger job | `POST /v2/jobs/{job_id}/trigger` |
+| Trigger a job many times | `POST /v2/jobs/{job_id}/bulk-trigger` |
+| Create job dependency | `POST /v2/jobs/{job_id}/dependencies` |
+| List job dependencies | `GET /v2/jobs/{job_id}/dependencies` |
+| Delete job dependency | `DELETE /v2/jobs/{job_id}/dependencies/{job_dependency_id}` |
+| List job versions | `GET /v2/jobs/{job_id}/versions` |
+| Get job version | `GET /v2/jobs/{job_id}/versions/{job_version_id}` |
+| Read or start a canary | `GET`, `POST /v2/jobs/{job_id}/canary` |
+| Export jobs to a file | `GET /v2/jobs/export` |
+| Clone job | `POST /v2/jobs/{job_id}/clone` |
+| Get job health | `GET /v2/jobs/{job_id}/health` |
+| Pause job | `POST /v2/jobs/{job_id}/pause` |
+| Resume job | `POST /v2/jobs/{job_id}/resume` |
+| Set job endpoint | `PATCH /v2/jobs/{job_id}/endpoint` |
+| Verify job endpoint | `POST /v2/jobs/{job_id}/endpoint/verify` |
 
-## Batch Create
+## Bulk Create
 
-`POST /v1/jobs/batch` takes a `jobs` array. Strait creates each job the way `POST /v1/jobs` does, and each one on its own: a job it refuses appears in `errors` with its `index`, and the others are still created. Every job is checked before the first one is stored, and the jobs are stored in slug order, so two batches that name the same slugs do not block each other for each job. When none was created the answer is `400` if any job was refused, and `503` if the server failed every one of them; send a `503` again.
+`POST /v2/jobs/bulk-create` takes a `jobs` array. Strait creates each job the way `POST /v2/jobs` does, and each one on its own: one that it refuses does not stop the others. The answer is `200` with a result for each item, in the order of the request. Read the results.
 
-The batch enable, batch disable, bulk cancel, and bulk replay endpoints answer `400` for the whole request when a list holds a value that is not an ID.
+Every job is checked before the first one is stored.
+
+A list of ids that holds a value that is not an id of the right kind is refused as a whole with `400`, and nothing in it changes.
 
 ## Failure Cases
 
@@ -82,7 +90,7 @@ The batch enable, batch disable, bulk cancel, and bulk replay endpoints answer `
 | `401` | API key missing or invalid. |
 | `403` | API key does not have permission for the project. |
 | `409` | Slug, idempotency key, or resource conflict. |
-| `422` | The idempotency key was used before with a different request. |
+| `422` | The body has a field that does not exist, or the idempotency key was used before with a different request. |
 | `429` | Rate limit, enqueue throttle, or a create when the project holds as many jobs as its [limit](/concepts/projects#limits) allows. |
 
 ## Next

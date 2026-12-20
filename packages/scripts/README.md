@@ -10,7 +10,7 @@ These scripts are called by root Makefile targets. User-facing setup and backup 
 
 | Script | Purpose |
 |--------|---------|
-| `selfhost-init.sh` | Generates `.env.selfhost` with random secrets, checks Docker prerequisites, and prints next-step instructions. Supports `--analytics` to add the settings of the stack's ClickHouse, and `--reset` to wipe volumes and regenerate secrets. |
+| `selfhost-init.sh` | Checks for Docker and `openssl`, writes `.env.selfhost` with random secrets and the key pair of the dashboard's session tokens, and prints the next steps. A value that is there is kept, the file is readable by its owner only, and the private key is never printed. `--analytics` adds the settings of the stack's ClickHouse. `--reset` removes the stack with its volumes and then the file; when Docker Compose fails it keeps the file and exits with an error. |
 | `selfhost-backup.sh` | Dumps the Strait Postgres database via `pg_dump`, compresses it with gzip, and removes backups older than 30 days. When a dump fails it exits with an error, writes no backup, and removes none. Configurable via `BACKUP_DIR` and `CONTAINER` env vars. |
 
 ## Usage

@@ -1,56 +1,90 @@
 ---
-title: "Admin and Operations API"
-description: "Common API operations for health, audit, dead-letter queues, and operational recovery."
+title: "Instance API"
+description: "The routes for whoever runs the installation: make the first API key, suspend a project, pause deliveries, and keep the members of organizations."
 icon: "shield"
 ---
 
-Use admin and operations endpoints for health checks, audit review, dead-letter recovery, and support pipelines.
+Everything under `/v2/instance` is for the people who run this Strait installation, not for the projects on it. Use it to make the first API key of a server without the dashboard, to suspend a project, to pause all deliveries during an incident, and to tell Strait who belongs to which organization.
 
-For request body fields generated from the runtime OpenAPI schema, see [Generated API Fields](/api-reference/generated-fields#projects-and-api-keys).
+## Who Can Call It
 
-Some operations require project permissions. Self-hosted internal operations may require `X-Internal-Secret`.
+Only a caller with the internal secret, the value of `INTERNAL_SECRET` on the server:
 
-## Health Checks
+```bash
+curl -sS "$STRAIT_BASE_URL/v2/instance/deliveries" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
+```
+
+An API key and a signed-in person get `404` here, whatever their permissions are, so nobody can find out which of these routes exist. The internal secret in turn opens no route of a project: it cannot read jobs, runs or secrets. Outside `/v2/instance` it can [create a project](/concepts/projects#creating-a-project) with `POST /v2/projects` and list those of an organization with `GET /v2/projects`.
+
+The calls name their project or organization in the path and send no `X-Project-Id` header. The platform's Record keeps every change.
+
+## Health
+
+Health has no version and is not under `/v2/instance`. Without the secret the answer is short. With it, the answer names each part of the server.
 
 ```bash
 curl -sS "$STRAIT_BASE_URL/health" | jq
-curl -sS "$STRAIT_BASE_URL/ready" | jq
-```
-
-Self-hosted internal readiness:
-
-```bash
 curl -sS "$STRAIT_BASE_URL/health/ready" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
 ```
 
-## Audit Events
+See [Health and Readiness](/operations/health-readiness).
+
+## The First API Key
+
+With the dashboard, you make a project and its keys there. A server without the dashboard, such as one started with `make selfhost-core`, has nobody who can sign in. Make both with the internal secret. First the project:
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/audit-events?project_id=$STRAIT_PROJECT_ID&limit=50" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+curl -sS -X POST "$STRAIT_BASE_URL/v2/projects" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{ "organization_id": "org_acme", "name": "Payments Service" }' | jq
 ```
 
-## Dead-Letter Runs
+Then the key, with the `id` of the project from the answer:
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/runs/dlq?project_id=$STRAIT_PROJECT_ID&limit=50" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+curl -sS -X POST "$STRAIT_BASE_URL/v2/instance/projects/prj_01ma47ahe7fhfrztc0j3r8me8g/api-keys" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "first-key",
+    "scopes": ["api-keys:manage", "jobs:read", "jobs:write", "jobs:trigger", "runs:read"],
+    "expires_in_days": 30
+  }' | jq
 ```
 
-A dead letter that the caps or the age limit of the queue [hid](/concepts/runs#hidden-dead-letters) is in the list only for a caller with `dlq:replay`. Every other route answers `404` for it until it is unmasked.
+The body is the one of [`POST /v2/api-keys`](/concepts/projects#creating-and-rotating-keys), and `scopes` is required. The answer is `201` with the `key`, which is shown this one time. Strait writes an audit entry for it.
+
+Give this key `api-keys:manage` only if it should make the other keys. From then on use API keys, and keep the internal secret on the server.
+
+## Suspend a Project
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/instance/projects/prj_01ma47ahe7fhfrztc0j3r8me8g/suspend" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
+```
+
+A suspended project can be read, and it starts nothing new. [Suspension](/concepts/projects#suspension) says what still works. `POST .../resume` lifts it.
+
+## Members of Organizations
+
+Strait has no sign-up of its own. It learns from your sign-in service who is a member of which organization. The dashboard does this for you. Without the dashboard, make the calls yourself: [Organizations](/concepts/projects#organizations) has the bodies.
+
+Removing a member ends their roles in every project of the organization.
 
 ## Pause Deliveries
 
-An operator can stop the webhook deliveries, the notifications and the log drains of every project, for example during an incident. What is due waits, uses none of its attempts, and is sent when the pause is lifted. A log drain is not turned off for the time it was paused. A request that is already on its way still arrives. The calls need the internal secret and no `X-Project-Id` header, and the platform's Record keeps them.
+An operator can stop the webhook deliveries, the notifications and the log drains of every project, for example during an incident. What is due waits, uses none of its attempts, and is sent when the pause is lifted. A log drain is not turned off for the time it was paused. A request that is already on its way still arrives. 
 
 ```bash
-curl -sS -X PUT "$STRAIT_BASE_URL/v1/deliveries/pause" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/instance/deliveries/pause" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   -d '{"reason": "Receiver incident"}' | jq
 
-curl -sS -X DELETE "$STRAIT_BASE_URL/v1/deliveries/pause" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/instance/deliveries/resume" \
   -H "X-Internal-Secret: $INTERNAL_SECRET" | jq
 ```
 
@@ -58,32 +92,34 @@ curl -sS -X DELETE "$STRAIT_BASE_URL/v1/deliveries/pause" \
 
 | Operation | Method and path |
 |---|---|
-| Public health | `GET /health` |
-| Public readiness | `GET /ready` |
-| Internal readiness | `GET /health/ready` |
-| List audit events | `GET /v1/audit-events` |
-| Export audit events | `GET /v1/audit-events/export` |
-| List dead-letter runs | `GET /v1/runs/dlq` |
-| Replay dead-letter run | `POST /v1/runs/{runID}/dlq-replay` |
-| Bulk replay dead-letter runs | `POST /v1/runs/bulk-dlq-replay` |
-| Read the delivery pause | `GET /v1/deliveries/pause` |
-| Pause deliveries | `PUT /v1/deliveries/pause` |
-| Resume deliveries | `DELETE /v1/deliveries/pause` |
-| Bring back a hidden dead letter | `POST /v1/admin/dlq/{run_id}/unmask` |
-| Generate debug bundle | `GET /v1/runs/{runID}/debug-bundle` |
+| Make the first API key of a project | `POST /v2/instance/projects/{project_id}/api-keys` |
+| Suspend a project | `POST /v2/instance/projects/{project_id}/suspend` |
+| Resume a project | `POST /v2/instance/projects/{project_id}/resume` |
+| Rotate the audit signing key of a project | `POST /v2/instance/projects/{project_id}/rotate-audit-key` |
+| Change how many rows one audit export holds | `PATCH /v2/instance/projects/{project_id}/audit-export-cap` |
+| List audit events that could not be written | `GET /v2/instance/audit-dead-letters` |
+| Write one of them again | `POST /v2/instance/audit-dead-letters/{audit_dead_letter_id}/replay` |
+| Delete one of them | `DELETE /v2/instance/audit-dead-letters/{audit_dead_letter_id}` |
+| Read the delivery pause | `GET /v2/instance/deliveries` |
+| Pause deliveries | `POST /v2/instance/deliveries/pause` |
+| Resume deliveries | `POST /v2/instance/deliveries/resume` |
+| Replace all members of an organization | `PUT /v2/instance/organizations/{organization_id}/members` |
+| Add or change a member | `PUT /v2/instance/organizations/{organization_id}/members/{user_id}` |
+| Remove a member | `DELETE /v2/instance/organizations/{organization_id}/members/{user_id}` |
+| End the sessions of a person | `POST /v2/instance/sessions/revoke` |
 
 ## Failure Cases
 
 | Status | Meaning |
 |---|---|
-| `401` | Missing API key or internal secret. |
-| `403` | Caller lacks operational permission. |
-| `404` | Project, run, or audit event was not found. |
-| `503` | A required dependency is unhealthy. |
+| `400` | The body is not valid. |
+| `404` | The secret is missing or wrong, or the project, organization or entry does not exist. |
+| `503` | Something the server depends on does not answer. |
 
 ## Next
 
 - [Health and Readiness](/operations/health-readiness)
-- [Audit Events](/guides/audit-events)
-- [Debug Bundles](/concepts/debug-bundles)
+- [Authentication](/guides/authentication)
+- [Projects](/concepts/projects)
+- [Incident Response](/operations/incident-response)
 - [Self-Host Health Check Failing](/guides/troubleshooting-self-host-health)

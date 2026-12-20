@@ -17,7 +17,7 @@ body = json.dumps(
 ).encode()
 
 request = urllib.request.Request(
-    f"{base_url}/v1/jobs/{job_id}/trigger",
+    f"{base_url}/v2/jobs/{job_id}/trigger",
     data=body,
     method="POST",
     headers={

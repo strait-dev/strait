@@ -21,7 +21,7 @@ Strait needs Redis to start. If Redis stops answering later, each command gets a
 
 | What uses Redis | While it does not answer |
 |---|---|
-| General request rate limit | A node uses what it had already counted in Redis for at most a second, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. |
+| General request rate limit | A node uses what it had already counted in Redis for at most a second, then counts the limit by itself, so a cluster admits up to the limit times the number of API nodes. When Redis is back, a node keeps its own count until that window ends. |
 | Audit export, audit verify, and profiling rate limits | The request is refused with `503`. The separate pprof listener (`STRAIT_PROFILING_MANAGEMENT_ENABLED`) has no request limit and keeps serving. |
 | Failed-authentication lockout | Not enforced. Authentication itself is unchanged. |
 | Worker and stream connection limits | New connections are refused. A connected worker keeps its stream. |
@@ -41,10 +41,20 @@ Set these through your platform's secret manager.
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. |
-| `INTERNAL_SECRET` | Trusted service-to-service secret. |
+| `INTERNAL_SECRET` | Secret of the people who run this installation. It opens the [instance routes](/api-reference/admin-ops). |
 | `JWT_SIGNING_KEY` | Signs SDK run tokens. |
 | `ENCRYPTION_KEY` | Encrypts data at rest. |
 | `SECRET_ENCRYPTION_KEY` | Encrypts stored secrets. |
+
+The dashboard calls the API as the signed-in person, so a deployment with a dashboard also needs these:
+
+| Variable | Set on | Description |
+|---|---|---|
+| `OIDC_PRIVATE_KEY_PEM` | The dashboard | Signs a 5 minute token for each call. Never give it to the API. |
+| `SESSION_JWKS_URL` or `SESSION_PUBLIC_KEY_PEM` | The API | Checks those tokens. Set exactly one: the dashboard's key set over `https`, or the public key itself. |
+| `SESSION_ISSUER`, `SESSION_AUDIENCE` | Both, with the same values | Name who signs and who the token is for. `SESSION_AUDIENCE` must differ from `OIDC_AUDIENCE`. |
+
+[Self-Hosting](/guides/self-hosting#session-key) has the commands that make the key pair.
 
 Generate unique values per environment. Do not reuse production secrets in staging or development.
 
@@ -285,7 +295,7 @@ separate processes, and scale each for its own load:
 | `gateway` | The connections of [your workers](/guides/private-workers) and the runs they take | `GRPC_PORT` (`50051`): workers. `OPS_PORT` (`8081`): `/livez`, `/readyz`, `/metrics` |
 | `all` | The three above in one process | `PORT`, and `GRPC_PORT` when `GRPC_ENABLED` is set |
 
-A split deployment needs at least one `api` and one `engine`. Without an engine, triggers are accepted and wait in the queue. Add a `gateway` when a job has `execution_mode: "worker"`.
+A split deployment needs at least one `api` and one `engine`. Without an engine, triggers are accepted and wait in the queue. Add a `gateway` when a job has `dispatch_mode: "worker"`.
 
 `/metrics` needs the internal secret on both ports. The ops listener has no other route and belongs on your private network.
 
@@ -323,7 +333,7 @@ Load balancer (gRPC), when workers connect to Strait
 
 All instances share the same PostgreSQL and Redis. Engines also run the event relay; one of them leads at a time.
 
-Engines own every run, also those of jobs with `execution_mode: "worker"`. Your workers hold their gRPC stream to a gateway, and an engine sends a run to the gateway of the worker it picked. So `WORKER_CONCURRENCY` of the engines limits how many of these runs go on at once, and a gateway only needs capacity for its connections. A worker can connect to any gateway, and an engine reaches all of them.
+Engines own every run, also those of jobs with `dispatch_mode: "worker"`. Your workers hold their gRPC stream to a gateway, and an engine sends a run to the gateway of the worker it picked. So `WORKER_CONCURRENCY` of the engines limits how many of these runs go on at once, and a gateway only needs capacity for its connections. A worker can connect to any gateway, and an engine reaches all of them.
 
 In a [load test](https://github.com/strait-dev/strait/blob/master/apps/strait/docs/perf/gateway.md), one gateway held 10,000 workers at 200 runs a second and used 1.9 GB of memory, about 125 KB for each connection. A project may have 1,000 worker connections until you raise its [limit](/configuration/environment-variables#usage-limits).
 

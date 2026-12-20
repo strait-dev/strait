@@ -47,7 +47,7 @@ flowchart LR
 
 | Part | Packages | Read |
 |---|---|---|
-| Entry: authentication, tenant scope, REST, the worker plane | `api`, `access`, `projects` | [api](apps/strait/internal/api/README.md), [security](apps/strait/docs/architecture/security.md) |
+| Entry: authentication, tenant scope, REST, the worker plane | `rest`, `access`, `projects` | [rest](apps/strait/internal/rest/README.md), [security](apps/strait/docs/architecture/security.md) |
 | Run path: create, queue, claim, call, finish | `runs`, `queue`, `worker`, `dispatch` | [run lifecycle](apps/strait/docs/architecture/run-lifecycle.md) |
 | Pipelines and time | `pipelines`, `scheduler` | [pipelines](apps/strait/internal/pipelines/README.md), [scheduler](apps/strait/internal/scheduler/README.md) |
 | Code-first workflows, approvals | `workflows`, `approvals` | [workflows](apps/strait/docs/architecture/workflows.md), [approvals](apps/strait/internal/approvals/README.md) |
@@ -68,7 +68,7 @@ flowchart TD
 
 The reply leaves only after the commit or the rollback, so a client never sees a success that was
 not stored. Streams skip this transaction and filter by project themselves. The
-[api README](apps/strait/internal/api/README.md#how-it-works) has each step.
+[rest README](apps/strait/internal/rest/README.md#how-it-works) has each step.
 
 ## A run
 

@@ -16,25 +16,31 @@ That means you can see whether it ran, how long it took, what failed, and whethe
 
 ## Recommended Setup
 
-Add `cron` to a job or pipeline:
+Create a [schedule](/concepts/scheduling) that points at a job, a pipeline or a workflow:
 
-```json
-{
-  "cron": "0 9 * * 1-5",
-  "timezone": "America/New_York",
-  "cron_overlap_policy": "skip"
-}
+```bash
+curl -X POST http://localhost:8080/v2/schedules \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "weekday-report",
+    "target": { "kind": "job", "id": "job_01ma47ahe7fhfrztc0j3r8me8g" },
+    "cron": "0 9 * * 1-5",
+    "timezone": "America/New_York",
+    "overlap_policy": "skip",
+    "payload": { "report": "daily" }
+  }'
 ```
 
-Use `skip` when only one copy should run at a time.
+Use `skip` when only one run should be active at a time. Use `allow` when every time on the clock is separate work.
 
-Use `allow` when every scheduled tick represents separate work.
+One target can have several schedules, such as a short report every day and a long one every Monday. Give each its own name and payload.
 
-Use `execution_window_cron` when jobs may be triggered at any time but should only run during approved hours.
+Use `run_window_cron` on the job when it may be triggered at any time but should only run during approved hours.
 
 ## Read Next
 
-- [Scheduling](/concepts/scheduling)
+- [Schedules](/concepts/scheduling)
 - [Create a Production Job](/guides/production-job)
 - [Handle Failed Runs](/guides/handle-failed-runs)
 - [Compare Strait and Cron](/compare/cron)

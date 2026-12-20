@@ -10,7 +10,7 @@ icon: "signal"
 - [Troubleshoot live updates](/operations/live-updates-outage)
 - [Check health and readiness](/operations/health-readiness)
 
-Strait streams live updates over [Server-Sent Events (SSE)](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). Subscribe to a run, an event trigger, or your entire project's activity feed. No polling required. Updates push to your client the moment they happen.
+Strait streams live updates over [Server-Sent Events (SSE)](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). Subscribe to a run, a wait, or your entire project's activity feed. No polling required. Updates push to your client the moment they happen.
 
 ## Subscribing to a Run
 
@@ -19,14 +19,14 @@ Open an SSE connection to receive status changes and SDK events for a single run
 ```bash
 curl -N -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Accept: text/event-stream" \
-  https://your-strait-instance/v1/runs/{runID}/stream
+  "http://localhost:8080/v2/runs/$STRAIT_RUN_ID/stream"
 ```
 
 In a browser or Node.js client, use `EventSource`:
 
 ```javascript
 const source = new EventSource(
-  `/v1/runs/${runId}/stream?token=${sseToken}`
+  `/v2/runs/${runId}/stream?token=${sseToken}`
 );
 
 source.onmessage = (event) => {
@@ -47,12 +47,12 @@ Each SSE message contains a JSON object with a `type` field. The table below cov
 
 | Type | Description | Example fields |
 | :--- | :--- | :--- |
-| `status_change` | Run transitioned between lifecycle states. | `run_id`, `job_id`, `project_id`, `from`, `to`, `seq`, `timestamp`, `event_id`, `version`, and `error` when `to` is `failed` |
+| `status_change` | The status of the run changed. | `run_id`, `job_id`, `project_id`, `from`, `to`, `seq`, `timestamp`, `event_id`, `version`, and `error` when `to` is `failed` |
 | `event` | SDK-emitted event (logs, custom data, or progress). | `event_type`, `run_id`, `level`, `message`, `data` |
 | `progress` | Percentage-based progress update from the SDK. | `percent`, `message`, `timestamp` |
 | `stream_chunk` | Incremental output chunk (e.g. streamed HTTP response body). | `chunk`, `stream_id`, `done`, `timestamp` |
 
-**Status change**: emitted whenever a run moves through its lifecycle.
+**Status change**: sent whenever the status of a run changes.
 
 ```json
 {"type": "status_change", "run_id": "...", "job_id": "...", "project_id": "...", "from": "queued", "to": "running", "seq": 48213, "timestamp": "2026-06-01T12:00:00Z", "event_id": "evt_01ma47ahe7fhfrztc0j3r8me8g", "version": 1}
@@ -85,15 +85,15 @@ Two more streams of a run carry only one kind of message. Both forward messages 
 For output chunks:
 
 ```http
-GET /v1/runs/{runID}/stream/chunks
+GET /v2/runs/{run_id}/chunk-stream
 ```
 
-Each message is a `stream_chunk` object as shown above. Like the run stream, this one answers `410` for a run in a terminal state.
+Each message is a `stream_chunk` object as shown above. Like the run stream, this one answers `410` for a run that has ended.
 
-For the log lines of a run in worker execution mode:
+For the log lines of a run in worker mode:
 
 ```http
-GET /v1/runs/{runID}/stream/logs
+GET /v2/runs/{run_id}/log-stream
 ```
 
 Each line is an SSE event named `log`, so listen with `source.addEventListener("log", handler)`:
@@ -102,31 +102,31 @@ Each line is an SSE event named `log`, so listen with `source.addEventListener("
 {"run_id": "...", "level": "info", "message": "Processing row 42", "timestamp_unix_ms": 1780315201000}
 ```
 
-A run in HTTP execution mode sends no log lines on this stream.
+A run in HTTP mode sends no log lines on this stream.
 
 ## Project Activity Feed
 
 Subscribe to all activity across a project in a single connection:
 
 ```http
-GET /v1/projects/{projectID}/activity/stream
+GET /v2/activity/stream
 ```
 
-This feed merges job runs, pipeline runs, and event triggers into one stream. Each message is an SSE event named `activity` that describes one change:
+This feed has the runs of every kind, the waits and the approvals in one stream. It needs `runs:read`. Each message is an SSE event named `activity` that describes one change:
 
 ```json
-{"id": "...", "seq": 48213, "topic": "run.state_changed", "table": "job_runs", "aggregate_id": "...", "action": "update", "record": {"run_id": "...", "state": "completed"}, "timestamp": "2026-06-01T12:01:00Z", "event_id": "evt_01ma47ahe7fhfrztc0j3r8me8g", "version": 1}
+{"id": "...", "seq": 48213, "topic": "run.status_changed", "table": "runs", "aggregate_id": "...", "action": "update", "record": {"run_id": "...", "kind": "job", "status": "completed"}, "timestamp": "2026-06-01T12:01:00Z", "event_id": "evt_01ma47ahe7fhfrztc0j3r8me8g", "version": 1}
 ```
 
 | Field | Meaning |
 | :--- | :--- |
 | `id` | The event's id. The same event can arrive more than once with the same id. |
 | `seq` | A number that grows with each change of one object. |
-| `topic` | What happened, for example `run.created` or `run.state_changed`. |
-| `table` | The kind of object: `job_runs`, `pipeline_runs`, or `event_triggers`. |
+| `topic` | What happened, for example `run.created` or `run.status_changed`. |
+| `table` | The kind of object: `runs` for a run of any kind, `waits` for a wait of any kind, or `approvals`. The `kind` in the `record` of a run says what it is. |
 | `aggregate_id` | The id of the object that changed. |
 | `action` | `insert`, `update`, or `delete`. |
-| `record` | The ids, state, and times of the object after the change. |
+| `record` | The ids, status, and times of the object after the change. |
 | `timestamp` | When the change was recorded. |
 | `event_id` | The public form of `id`. A [webhook](/concepts/webhook-subscriptions#event-ids) about the same change carries the same value. |
 | `version` | The shape of `record`, `1` today. It changes only when a field that is there changes its meaning. New fields can appear without a new version. |
@@ -147,32 +147,32 @@ source.addEventListener("activity", (event) => {
 
 Use this for dashboards or any UI that needs a live view of project-wide activity. It is a live feed, not a record: updates sent while you are disconnected are not sent again.
 
-## Event Trigger Streaming
+## Follow a Wait
 
-Track an event trigger from creation to resolution:
+Follow a [wait](/concepts/waits) until it ends:
 
 ```http
-GET /v1/events/{eventKey}/stream
+GET /v2/waits/{wait_id}/stream
 ```
 
-The stream closes automatically when the trigger reaches a terminal state (`received`, `timed_out`, or `canceled`). When several runs wait on the key, it follows the newest open wait. Add `?trigger_id=` to follow another one.
+The stream closes when the wait is `received`, `timed_out` or `canceled`. The path takes the id of the wait. Find it by key or by run with `GET /v2/waits?key=` or `GET /v2/waits?run_id=`.
 
 ## Browser Authentication
 
 SSE connections from browsers cannot send custom headers. Instead, request a short-lived token and pass it as a query parameter:
 
-1. **Get a token**: `POST /v1/sse-token` with your normal credentials. Returns a JWT valid for 5 minutes.
+1. **Get a token**: `POST /v2/stream-tokens` with your normal credentials. Returns a JWT valid for 5 minutes.
 2. **Connect**: Append the token to the SSE URL as `?token=<jwt>`.
 
 ```javascript
-const res = await fetch("/v1/sse-token", {
+const res = await fetch("/v2/stream-tokens", {
   method: "POST",
   headers: { Authorization: `Bearer ${apiKey}` },
 });
 const { token } = await res.json();
 
 const source = new EventSource(
-  `/v1/runs/${runId}/stream?token=${token}`
+  `/v2/runs/${runId}/stream?token=${token}`
 );
 ```
 
@@ -182,7 +182,7 @@ const source = new EventSource(
 - **Max duration**: Connections close after 30 minutes by default (configurable via `SSE_MAX_CONN_DURATION`). Clients should reconnect when this happens. `EventSource` handles this automatically.
 - **API key**: A stream closes within a minute after the API key that opened it is revoked or expires. This includes a stream opened with a token that the key requested.
 - **Reconnection**: The browser `EventSource` API reconnects on network errors. For custom clients, implement retry with backoff.
-- **Server-initiated ends**: The server closes a stream when it shuts down, and when it lost its connection to Redis and got it back. The project activity stream and the run, log, and chunk streams of a run also end, within a second, when they fell so far behind that the server dropped their oldest updates. Updates from the gap are not sent again, so read the current state after you reconnect.
+- **Server-initiated ends**: The server closes a stream when it shuts down, and when it lost its connection to Redis and got it back. The project activity stream and the run, log, and chunk streams of a run also end, within a second, when they fell so far behind that the server dropped their oldest updates. Updates from the gap are not sent again, so read the run again after you reconnect.
 - **Slow clients**: A client that reads more slowly than updates arrive loses the oldest ones. On the project activity stream that ends the stream, as above; the other streams keep going without them. A write that takes longer than `SSE_WRITE_TIMEOUT` closes the connection.
 
 ## Configuration

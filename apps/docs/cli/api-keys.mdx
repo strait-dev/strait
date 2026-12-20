@@ -4,13 +4,17 @@ description: "Create, list, rotate, and revoke API keys from the Strait CLI."
 icon: "key"
 ---
 
-The `strait api-keys` command group manages API keys for authenticating with the Strait API. Every subcommand requires the `api-keys:manage` scope on the calling credential.
+The `strait api-keys` command group manages API keys for authenticating with the Strait API. Every subcommand requires the permission `api-keys:manage` on the calling credential.
+
+<Warning>
+The published CLI speaks to a v1 server. It does not work with the v2 API yet. Until the next CLI is out, use the REST calls on this page.
+</Warning>
 
 ## Create a key
 
 ```bash
 strait api-keys create \
-  --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f \
+  --project prj_01ma47ahe7fhfrztc0j3r8me8g \
   --name "ci-deploy-key" \
   --scopes "jobs:write,runs:read,workflows:trigger" \
   --expires-in-days 90
@@ -33,17 +37,16 @@ The raw key is returned **only once** at creation time. Store it in a secret man
 ### REST equivalent
 
 ```http
-POST /v1/api-keys
+POST /v2/api-keys
 ```
 
 ```json
 {
-  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "ci-deploy-key",
   "scopes": ["jobs:write", "runs:read", "workflows:trigger"],
   "expires_in_days": 90,
-  "environment_id": "",
-  "rotation_interval_days": 0
+  "environment_id": "env_01ma47ahe7fhfrztc0j3r8me8g",
+  "rotation_interval_days": 30
 }
 ```
 
@@ -54,7 +57,7 @@ The response includes `id`, `key`, `key_prefix`, `scopes`, `expires_at`, and `cr
 ## List keys
 
 ```bash
-strait api-keys list --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f
+strait api-keys list --project prj_01ma47ahe7fhfrztc0j3r8me8g
 ```
 
 | Flag | Required | Description |
@@ -68,10 +71,10 @@ strait api-keys list --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f
 ### REST equivalent
 
 ```http
-GET /v1/api-keys?limit=20&cursor=
+GET /v2/api-keys?limit=20&cursor=
 ```
 
-Pass `org_id` as a query parameter to list across the organization.
+Pass `organization_id` as a query parameter to list across the organization. `GET /v2/api-keys/{api_key_id}` reads one key, without its secret part.
 
 ---
 
@@ -80,7 +83,7 @@ Pass `org_id` as a query parameter to list across the organization.
 Find keys that will expire within a given window so you can rotate proactively.
 
 ```bash
-strait api-keys expiring --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --within-days 14
+strait api-keys expiring --project prj_01ma47ahe7fhfrztc0j3r8me8g --within-days 14
 ```
 
 | Flag | Required | Description |
@@ -92,10 +95,10 @@ strait api-keys expiring --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --within
 ### REST equivalent
 
 ```http
-GET /v1/api-keys/expiring-soon?within_days=14
+GET /v2/api-keys?expires_within_days=14
 ```
 
-Each result includes `days_left` and `no_expiry` fields so you can sort or filter programmatically.
+The keys that end first come first. A key without an end is not in the list.
 
 ---
 
@@ -104,7 +107,7 @@ Each result includes `days_left` and `no_expiry` fields so you can sort or filte
 Rotation creates a new key and marks the old one as replaced. A grace period keeps both keys valid to allow zero-downtime rollover.
 
 ```bash
-strait api-keys rotate key-abc123 --grace-period-minutes 60
+strait api-keys rotate key_01ma47ahe7fhfrztc0j3r8me8g --grace-period-minutes 60
 ```
 
 | Flag | Required | Description |
@@ -119,16 +122,16 @@ The new key inherits the old key's name (with a ` (rotated)` suffix), scopes, ex
 ### REST equivalent
 
 ```http
-POST /v1/api-keys/{keyID}/rotate
+POST /v2/api-keys/{api_key_id}/rotate
 ```
 
 ```json
 {
-  "grace_period_minutes": 60
+  "grace_period_secs": 3600
 }
 ```
 
-The response returns both `old_key_id` and `new_key_id`, plus `grace_expires_at` so your automation knows when to stop using the old credential.
+The answer is `201` with the new key. It has both `old_key_id` and `new_key_id`, plus `grace_expires_at` so your automation knows when to stop using the old credential.
 
 ### Recommended rotation flow
 
@@ -156,7 +159,7 @@ For the full flow, see [API Key Rotation](/guides/authentication#api-key-rotatio
 Revocation is immediate and permanent. Any request using the revoked key will receive a `401`.
 
 ```bash
-strait api-keys revoke key-abc123
+strait api-keys revoke key_01ma47ahe7fhfrztc0j3r8me8g
 ```
 
 | Flag | Required | Description |
@@ -166,43 +169,19 @@ strait api-keys revoke key-abc123
 ### REST equivalent
 
 ```http
-DELETE /v1/api-keys/{keyID}
+DELETE /v2/api-keys/{api_key_id}
 ```
 
-Returns `{"status": "revoked"}` on success, or `404` if the key does not exist or was already revoked.
+Answers `204`, or `404` if the key does not exist or was already revoked.
 
 ---
 
-## Scopes reference
+## Permissions of a key
 
-Scopes restrict what an API key is allowed to do. Assign only the scopes your integration needs.
+`scopes` takes the names of [Roles and Permissions](/guides/rbac#permissions), such as `jobs:trigger`, `runs:read` or `events:send`. `*` means everything, so use it sparingly. An unknown name is refused.
 
-| Scope | Description |
-|-------|-------------|
-| `*` | Wildcard: full access. Use sparingly. |
-| `jobs:read` | Read job definitions. |
-| `jobs:write` | Create and update jobs. |
-| `jobs:trigger` | Trigger job runs. |
-| `runs:read` | Read run history and status. |
-| `runs:write` | Create and modify runs. |
-| `workflows:read` | Read workflow definitions. |
-| `workflows:write` | Create and update workflows. |
-| `workflows:trigger` | Trigger workflow runs. |
-| `secrets:read` | Read secret metadata (not values). |
-| `secrets:write` | Create, update, and delete secrets. |
-| `webhooks:read` | Read webhook configurations. |
-| `webhooks:write` | Create and update webhooks. |
-| `api-keys:manage` | Create, list, rotate, and revoke API keys. |
-| `rbac:manage` | Manage roles and permissions. |
-| `stats:read` | Read analytics and performance data. |
-| `projects:read` | Read project metadata. |
-| `projects:write` | Accepted on a key. No route asks for it today. |
-| `projects:manage` | Full project administration, with project settings. |
-| `dlq:read` | Read `dead_letter` runs. |
-| `dlq:replay` | Replay `dead_letter` runs. |
-| `dlq:purge` | Purge `dead_letter` runs. |
 <Tip>
-Keys created via CLI device-code authentication (`strait login`) receive the `CLIDefaultScopes` set, which includes standard operational scopes but excludes `api-keys:manage`, `rbac:manage`, and `projects:manage` to limit blast radius.
+A key from `strait login` can read and change the work of a project. It cannot manage API keys, roles or project settings.
 </Tip>
 
 ---
@@ -216,7 +195,7 @@ All `api-keys` subcommands accept `--output` (`-o`) to switch between formats:
 
 ```bash
 # Pipe key creation into jq to extract just the raw key
-strait api-keys create --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --name "ephemeral" -o json | jq -r '.key'
+strait api-keys create --project prj_01ma47ahe7fhfrztc0j3r8me8g --name "ephemeral" -o json | jq -r '.key'
 ```
 
 ---
@@ -227,7 +206,7 @@ strait api-keys create --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --name "ep
 
 ```bash
 strait api-keys create \
-  --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f \
+  --project prj_01ma47ahe7fhfrztc0j3r8me8g \
   --name "github-actions-$(date +%Y%m%d)" \
   --scopes "jobs:trigger,runs:read" \
   --expires-in-days 7
@@ -236,21 +215,21 @@ strait api-keys create \
 ### Audit expiring keys weekly
 
 ```bash
-strait api-keys expiring --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f --within-days 7 -o json \
+strait api-keys expiring --project prj_01ma47ahe7fhfrztc0j3r8me8g --within-days 7 -o json \
   | jq '.[] | select(.days_left != null and .days_left <= 3)'
 ```
 
 ### Rotate and capture the new key in one step
 
 ```bash
-NEW_KEY=$(strait api-keys rotate key-abc123 --grace-period-minutes 120 -o json | jq -r '.key')
+NEW_KEY=$(strait api-keys rotate key_01ma47ahe7fhfrztc0j3r8me8g --grace-period-minutes 120 -o json | jq -r '.key')
 vault kv put secret/strait-key value="$NEW_KEY"
 ```
 
 ### Revoke all keys matching a prefix
 
 ```bash
-strait api-keys list --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f -o json \
+strait api-keys list --project prj_01ma47ahe7fhfrztc0j3r8me8g -o json \
   | jq -r '.[] | select(.name | startswith("temp-")) | .id' \
   | xargs -I{} strait api-keys revoke {}
 ```

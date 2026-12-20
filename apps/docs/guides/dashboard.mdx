@@ -24,7 +24,7 @@ The API examples in these docs map to the same resources. Use the dashboard for 
 5. Enter a clear production name, such as `Acme Production`.
 6. Copy the project ID.
 
-Expected result: the project appears in the project list and has a project ID beginning with `proj_`.
+Expected result: the project appears in the project list and has a project ID beginning with `prj_`.
 
 ## 2. Create an API Key
 
@@ -32,7 +32,7 @@ Expected result: the project appears in the project list and has a project ID be
 2. Open **Settings**.
 3. Open **API keys**.
 4. Select **Create API key**.
-5. Choose scopes for the service that will use the key.
+5. Choose the permissions of the service that will use the key.
 6. Copy the key immediately.
 
 Expected result: the key is shown once. Store it in your secret manager.
@@ -44,7 +44,7 @@ Use separate keys for local development, CI, and production services.
 1. Open the project.
 2. Open **Jobs**.
 3. Select **Create job**.
-4. Choose **HTTP** execution mode.
+4. Choose **HTTP** as the dispatch mode.
 5. Enter a slug, name, endpoint URL, timeout, retry count, and concurrency limit.
 6. Save the job.
 
@@ -53,7 +53,7 @@ Expected result: the job appears in the job list and can be triggered.
 The same job maps to a single API call, using the fixture at `apps/docs/examples/requests/create-http-job.json`:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-http-job.json | jq
@@ -66,7 +66,7 @@ For production settings, read [Create a Production Job](/guides/production-job).
 1. Open the project.
 2. Open **Jobs**.
 3. Select **Create job**.
-4. Choose **Worker** execution mode.
+4. Choose **Worker** as the dispatch mode.
 5. Enter a queue name.
 6. Start a worker process that drains the same queue.
 
@@ -82,7 +82,7 @@ For worker setup, read [Run Private Workers](/guides/private-workers).
 4. Review status, attempts, error, events, outputs, and checkpoints.
 5. Select **Replay** only after the cause is fixed.
 
-Expected result: replay creates a new run linked to the original work.
+Expected result: a replay creates a new run that is linked to the old one. The old run does not change.
 
 For the API operator flow, read [Inspect Runs and Logs](/guides/inspect-runs).
 
@@ -120,7 +120,7 @@ For event type details, read [Create Webhooks and Event Sources](/guides/webhook
 
 Expected result: the member can see only the projects and actions allowed by the assigned role.
 
-For permissions, read [RBAC](/guides/rbac).
+For permissions, read [Roles and Permissions](/guides/rbac).
 
 ## Failure Cases
 

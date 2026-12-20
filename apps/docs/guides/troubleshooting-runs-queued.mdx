@@ -15,13 +15,13 @@ Use this page when a run remains `queued` longer than expected.
 ## 1. Read the Run
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/runs/$STRAIT_RUN_ID" \
+curl -sS "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Expected result: the response shows `status: "queued"` and includes the job ID.
+Expected result: the response shows `status: "queued"` and its `target` names the job.
 
-## 2. Check the Job Execution Mode
+## 2. Check the Dispatch Mode of the Job
 
 Open the job in the dashboard or fetch it from the API.
 
@@ -43,7 +43,7 @@ If the endpoint is private, use [Run Private Workers](/guides/private-workers).
 
 ## 4. Worker Mode Checks
 
-Confirm the worker queue name matches the job queue name.
+List the workers that are connected with `GET /v2/workers`. Confirm the worker queue name matches the job queue name.
 
 If the workers register with `job_slugs`, confirm one of them lists this job. A worker with a list gets [no other job](/reference/worker-protocol#queues-and-jobs).
 

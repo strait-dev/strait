@@ -1,15 +1,14 @@
 {
-  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "Nightly model training",
   "slug": "nightly-training",
   "steps": [
     {
       "step_ref": "prepare",
-      "job_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e10"
+      "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g"
     },
     {
       "step_ref": "train",
-      "job_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e11",
+      "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
       "depends_on": ["prepare"],
       "cost_gate_threshold_microusd": 5000000,
       "cost_gate_timeout_secs": 7200,

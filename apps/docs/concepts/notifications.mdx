@@ -34,12 +34,12 @@ An enabled channel gets all of these. You cannot pick events for one channel. Th
 
 | Event | Fires When |
 | :--- | :--- |
-| `run.completed` | A job run or a workflow run completed. |
-| `run.failed` | A run ended `failed`, `dead_letter` or `expired`. The `status` field has the state. |
+| `run.completed` | A run of a job, a pipeline or a workflow completed. |
+| `run.failed` | A run ended `failed`, `dead_letter` or `expired`. The field `status` says which. |
 | `run.timed_out` | A run ended `timed_out`. |
 | `run.canceled` | A run was canceled. |
 | `step.completed`, `step.failed`, `step.skipped` | A pipeline step ended, when the step [asks for it](/concepts/durable-pipelines#step-notifications). |
-| `workflow_run.version_held` | A workflow run is [paused because its code version is gone](/concepts/workflow-versions#held-runs). |
+| `run.version_held` | A workflow run is [paused because its code version is gone](/concepts/workflow-versions#held-runs). |
 | `cleanup.failed` | A [cleanup run](/concepts/workflow-lifecycle#cleanup) of a workflow left a cleanup undone. |
 | `approval.requested` | A run reaches a step that requires human approval. |
 | `approval.reminder` | A pending approval has not been acted on. |
@@ -55,8 +55,8 @@ An enabled channel gets all of these. You cannot pick events for one channel. Th
 Create a channel with its type and config. It receives every notification of the project:
 
 ```bash
-curl -X POST https://your-strait-instance/v1/notification-channels \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/notification-channels \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "ops-approvals",
@@ -71,18 +71,18 @@ Update, retrieve, or delete channels with the standard REST verbs. An answer sho
 
 ```bash
 # List all channels
-curl https://your-strait-instance/v1/notification-channels \
-  -H "Authorization: Bearer $API_KEY"
+curl http://localhost:8080/v2/notification-channels \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
 
 # Switch a channel off
-curl -X PATCH https://your-strait-instance/v1/notification-channels/{channelID} \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X PATCH "http://localhost:8080/v2/notification-channels/$CHANNEL_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "enabled": false }'
 
 # Delete a channel
-curl -X DELETE https://your-strait-instance/v1/notification-channels/{channelID} \
-  -H "Authorization: Bearer $API_KEY"
+curl -X DELETE "http://localhost:8080/v2/notification-channels/$CHANNEL_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 ## Setting Up Webhook Notifications
@@ -90,8 +90,8 @@ curl -X DELETE https://your-strait-instance/v1/notification-channels/{channelID}
 Webhook channels include an HMAC secret so your endpoint can verify payloads:
 
 ```bash
-curl -X POST https://your-strait-instance/v1/notification-channels \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/notification-channels \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "cost-alerts",
@@ -114,8 +114,8 @@ Every request, signed or not, includes `X-Strait-Delivery-ID`, the id of the del
 In PagerDuty, add an **Events API v2** integration to a service and copy its integration key:
 
 ```bash
-curl -X POST https://your-strait-instance/v1/notification-channels \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/notification-channels \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "name": "on-call",
@@ -147,13 +147,15 @@ A channel created by an [environment-scoped API key](/concepts/environments#what
 Every notification sent is recorded as a delivery. Query deliveries to see what was sent, when, and whether it succeeded:
 
 ```bash
-curl https://your-strait-instance/v1/notification-deliveries \
-  -H "Authorization: Bearer $API_KEY"
+curl http://localhost:8080/v2/notification-deliveries \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 Each delivery has its `channel_id`, `event_type`, `status` (`pending`, `delivered` or `failed`), number of `attempts` and `last_error`. A delivery stays `pending` and uses no attempt while an operator has [paused deliveries](/api-reference/admin-ops#pause-deliveries). A delivery that was sent or has failed is deleted 30 days after it was made.
 
-The list returns the newest deliveries first and takes `limit` and `cursor`. It answers with a plain array, so build the cursor of the next page from the last item as `<created_at>~<id>`.
+The list starts with the newest delivery and has [pages](/api-reference/overview#pagination) like every list.
+
+Reading channels and deliveries needs `notifications:read`, and changing channels `notifications:write`.
 
 ## Retry Behavior
 

@@ -49,6 +49,12 @@ docker compose --env-file .env.selfhost \
 
 Do not rotate them casually. Rotation can break internal auth, run tokens, or encrypted secrets.
 
+If the stack is healthy but every page of the dashboard fails, check the [session key](/guides/self-hosting#session-key). `SESSION_PUBLIC_KEY_PEM` of the API must be the public half of `OIDC_PRIVATE_KEY_PEM` of the dashboard, and both must have the same `SESSION_ISSUER` and `SESSION_AUDIENCE`. This prints the public half to compare:
+
+```bash
+docker exec strait-app /nodejs/bin/node -p process.env.OIDC_PRIVATE_KEY_PEM | openssl pkey -pubout
+```
+
 ## Failure Cases
 
 | Subsystem | What to check |

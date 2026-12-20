@@ -56,10 +56,10 @@ _Avoid_: Stage, deployment
 _In code today_: `domain.Environment`, table `environments`.
 
 **Bundle**:
-One document with the configuration of a project: environments, job groups, jobs, pipelines and webhook
-subscriptions. It is checked against a project, and then applied all or nothing.
+One document with the configuration of a project: environments, job groups, jobs, pipelines, webhook
+subscriptions and schedules. It is checked against a project, and then applied all or nothing.
 _Avoid_: Manifest, template, config file, debug bundle (that is the record of one run)
-_In code today_: `bundle.Bundle` (`internal/bundle`), routes `/v1/bundles/check` and `/v1/bundles/apply`.
+_In code today_: `bundle.Bundle` (`internal/bundle`), routes `/v2/bundles/check` and `/v2/bundles/apply`.
 
 ## Work
 
@@ -74,13 +74,15 @@ _In code today_: `domain.Worker`, connected over gRPC (`internal/workers`). The 
 A customer URL that Strait calls to run a job. On
 serverless hosts such as Vercel or Cloudflare Workers, it is the SDK's serve handler.
 _Avoid_: Function, webhook (a webhook is Strait telling the customer about an event)
-_In code today_: `Job.EndpointURL`, execution mode `http`.
+_In code today_: `Job.EndpointURL`, dispatch mode `http`.
 
 **Schedule**:
 A repeating time rule that starts runs, such as every weekday at 9.
 _Avoid_: Cron (in product text), timer
-_In code today_: the `cron` fields on a job or pipeline and its `schedules` row (the next time
-to look at it), fired by the schedule leader (`internal/scheduler/cron_leader.go`).
+A job, pipeline or workflow can have several, each with a name, a payload and a pause of its own.
+_In code today_: `domain.Schedule`, table `schedules`, fired by the schedule leader
+(`internal/scheduler/cron_leader.go`). The `cron` fields on a job or pipeline keep one default schedule with
+the id of their target.
 
 **Job**:
 A named piece of customer code that Strait calls, through an HTTP endpoint or a connected
@@ -93,14 +95,14 @@ A customer's durable function, written as `step.*` calls in their own code. Stra
 the workflow survives crashes and waits.
 _Avoid_: Function, flow, pipeline (that is a fixed graph)
 _In code today_: package `internal/workflows`, tables `workflows`, `workflow_versions` and `workflow_endpoints`, routes
-under `/v1/workflows`.
+under `/v2/workflows`.
 
 **Pipeline**:
 A fixed graph of steps, built in the console or as config, that Strait runs in order, with
 branches, waits, and approvals.
 _Avoid_: Workflow (that is code-first), DAG, flow
 _In code today_: package `internal/pipelines`, `domain.Pipeline`, tables `pipelines` and
-`pipeline_*`, routes under `/v1/pipelines`.
+`pipeline_*`, routes under `/v2/pipelines`.
 
 **Step**:
 One node in a pipeline, or one named piece of work in a workflow. Strait saves each step's result.
@@ -129,28 +131,30 @@ _In code today_: run status `dead_letter`, whose replay creates a new linked run
 
 **Hidden run**:
 A dead letter that the caps or the age limit of the dead letter queue took out of sight. Every read answers
-as if it did not exist, except the dead letter lists and an unmask, for a caller with `dlq:replay`.
+as if it did not exist, except the dead letter lists and an unhide, for a caller with `dead-letters:replay`.
 _Avoid_: Masked run, archived run
-_In code today_: `visible_until` on the run, set by a mask and cleared by an unmask.
+_In code today_: `visible_until` on the run, set when the run is hidden and cleared by an unhide.
 
 **Undo**:
 The jobs a pipeline run starts after it failed, timed out or was canceled, to reverse the work of its
 steps. The run keeps its status.
 _Avoid_: Compensation, saga, rollback
 _In code today_: `undo_state` on the pipeline run and `internal/pipelines/undo.go`. One undo step is
-still a `domain.CompensationRun`, and the API fields and routes still say compensation.
+still a `domain.CompensationRun`, and the steps of a stored pipeline version still say
+`compensation_job_id`. The API, bundles and the input of an undo job say `undo_job_id` and
+`undo_timeout_secs`.
 
 **Approval**:
 A person's yes or no on one pipeline step or held action that waits for it. The run waits until
 an approver answers, the approval expires, or the run ends.
 _Avoid_: Review, sign-off
 _In code today_: `internal/approvals`, table `approvals`, answered through
-`POST /v1/approvals/{id}/decide` or, for a step, `POST /v1/pipeline-runs/{id}/steps/{ref}/approve`.
+`POST /v2/approvals/{approval_id}/decide`.
 
 **Approval route**:
 Who decides the approvals of one tool, one risk tier or one tag, and how long they have.
 _Avoid_: Approval policy, approval rule
-_In code today_: `approvals.Route`, table `approval_routes`, `/v1/approval-routes`.
+_In code today_: `approvals.Route`, table `approval_routes`, `/v2/approval-routes`.
 
 **Approver**:
 A person allowed to answer an approval, named on the step.
@@ -252,7 +256,7 @@ cleanup undone writes the event `cleanup.failed`.
 An id as a client sees it: a short prefix naming the kind, an underscore, and a UUIDv7 in
 base32, such as `run_01h455vb4pex5vsknk084sn02q`.
 _Avoid_: Slug, external id
-_In code today_: `domain.EncodeID` and `domain.ParseID`; the REST API does not use them.
+_In code today_: `domain.EncodeID` and `domain.ParseID`; the database holds the UUID.
 
 **Run state**:
 Where a run is in its life: scheduled, queued, running, waiting, paused, completed, failed,
@@ -329,6 +333,11 @@ _In code today_: `domain.ValueRef` and [bigvalue](apps/strait/internal/bigvalue/
 The stop of every delivery to customers, held by an operator. What is due waits without using an attempt.
 _Avoid_: Maintenance mode, kill switch
 _In code today_: table `delivery_pause`, `store.DeliveriesPaused`.
+
+**Project webhook secret**:
+The secret of a project that signs the deliveries of no subscription: job webhooks and the announcements of event waits.
+_Avoid_: Job webhook secret
+_In code today_: table `project_webhook_secrets`, `store.RotateProjectWebhookSecret`.
 
 **URL review**:
 The setting of a project under which a delivery to a new webhook URL waits until a project admin approves the URL.

@@ -14,7 +14,7 @@ Backlog usually means work is arriving faster than it is completing. Scaling wor
 
 ## Prerequisites
 
-- Project ID
+- An API key of the project with `runs:read`
 - Queue depth metrics
 - Worker capacity metrics
 - Recent trigger rate
@@ -24,11 +24,11 @@ Backlog usually means work is arriving faster than it is completing. Scaling wor
 Check recent runs:
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/runs?project_id=$STRAIT_PROJECT_ID&status=queued&limit=20" \
+curl -sS "$STRAIT_BASE_URL/v2/runs?status=queued&limit=20" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-Expected result: queued runs are visible and have a common project, job, or queue.
+Expected result: queued runs are visible and have a common job or queue.
 
 ## 2. Identify the Bottleneck
 

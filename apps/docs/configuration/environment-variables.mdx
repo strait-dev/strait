@@ -19,7 +19,7 @@ deployments, run `./packages/scripts/selfhost-init.sh` to generate
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string. |
 | `REDIS_URL` | Redis connection string. Required unless `REDIS_SENTINEL_MASTER` and `REDIS_SENTINEL_ADDRS` are configured. |
-| `INTERNAL_SECRET` | Secret for trusted service-to-service access. Minimum 16 characters; 32 or more recommended. |
+| `INTERNAL_SECRET` | Secret of the people who run this installation. It opens the [instance routes](/api-reference/admin-ops). Minimum 16 characters; 32 or more recommended. |
 | `JWT_SIGNING_KEY` | Secret used to sign run tokens for SDK calls and the connection tokens of workers. 32 or more characters recommended. |
 | `ENCRYPTION_KEY` | Key used for encrypted data at rest. Startup fails without it. Generate one with `openssl rand -base64 32`. |
 | `SECRET_ENCRYPTION_KEY` | Key used to encrypt stored secrets. |
@@ -115,7 +115,7 @@ Redis is still required at startup. Cache operations fail open to in-process cac
 | `ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL` | `1s` | Minimum interval between successful endpoint circuit writes per worker and endpoint. Failures always write immediately. `0` writes every success. |
 | `JOB_DEPS_CACHE_TTL` | `5m` | Job dependency list cache TTL. Dependency create and delete invalidate affected entries. `0` turns the cache off. |
 | `CACHE_STATUS_READMODEL_TTL` | `5m` | Redis status read-model TTL for job runs and pipeline runs. Updates use version compare-and-set so status does not move backward. `0` turns the read model off. |
-| `PERMISSION_CACHE_TTL` | `5m` | RBAC permission cache TTL. |
+| `PERMISSION_CACHE_TTL` | `5m` | How long a node remembers the permissions of a person. |
 | `PROJECT_QUOTA_CACHE_TTL` | `60s` | Project quota cache TTL. `0` keeps the default. |
 
 ## Usage limits
@@ -124,7 +124,7 @@ Strait counts usage meters per project (runs, turns, actions, compute cost, toke
 
 | Variable | Default | Description |
 |---|---|---|
-| `USAGE_LIMITS` | empty | JSON object with a `default` set of limits and a `projects` map keyed by project id. A project value overrides `default`. Start fails on a bad value and names the key. |
+| `USAGE_LIMITS` | empty | JSON object with a `default` set of limits and a `projects` map keyed by project id, as the API shows it (`prj_...`). Any other key, such as a bare UUID, stops the start. A project value overrides `default`. Start fails on a bad value and names the key. |
 | `USAGE_ENFORCEMENT` | `enforce` | `enforce` refuses a call past a limit, `warn` allows it and logs the breach, `disabled` skips the check and still records meters. |
 
 A limit value is a positive integer or the word `"unlimited"`. Zero, negative, fractional, and unknown keys are rejected. Meter limits use the UTC calendar day and month. Counted resources have no period.
@@ -134,14 +134,14 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 | `runs_per_day`, `runs_per_month` | Runs started, with the child runs that a workflow's `invoke` starts. Retries and idempotent repeats do not count. An `invoke` at the limit fails its step with `strait.quota_exceeded`. |
 | `turns_per_day`, `turns_per_month`, `actions_per_day`, `actions_per_month` | Model turns and actions. |
 | `compute_cost_per_day`, `compute_cost_per_month`, `token_cost_per_day`, `token_cost_per_month`, `reported_cost_per_day`, `reported_cost_per_month` | Cost in microusd. |
-| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. So does an update or a clone that adds a cron schedule. |
-| `subscriptions_per_source` | Subscriptions one event source may hold, so that one event starts at most that many targets. `100` when not set; `"unlimited"` removes it. A subscribe at the limit returns `409` with code `limit_exceeded`. |
+| `jobs`, `environments`, `members`, `log_drains`, `channels`, `cron_schedules` | Rows a project may hold at once. A create at the limit returns `429` with code `limit_exceeded`. `cron_schedules` counts every [schedule](/concepts/scheduling), also a paused one and each of several schedules of one job. |
+| `subscriptions_per_source` | [Event triggers](/concepts/event-triggers) one event source may have, so that one event starts at most that many targets. `100` when not set; `"unlimited"` removes it. Creating one at the limit returns `409` with code `limit_exceeded`. |
 | `workers` | Worker streams a project may have open at once, over all gateways. `1000` when not set. A stream counts from the moment it authenticates. Past the limit it is refused with `ERROR_CODE_QUOTA_EXCEEDED`; open streams stay. |
 | `workers_per_key` | Worker streams one API key may have open at once. `100` when not set. |
 | `worker_messages_per_second` | Log lines and tool messages one worker stream may send per second, with a burst of two seconds. `200` when not set, and a value under `50` counts as `50`. Past it, Strait reads the stream more slowly and loses nothing. Heartbeats and results are not counted, but one that the worker sends after a flood of log lines waits behind them. |
 | `serve_callbacks_per_second` | Callbacks of `serve()` handlers a project may receive per second, with a burst of two seconds. `200` when not set. Reserved: no route uses it yet. |
 | `event_triggers` | Event waits the jobs of a project may hold open at once. A job that calls wait-for-event, or spawns with `await_completion`, at the limit gets `429` with code `limit_exceeded` and nothing is written. Waits opened by pipeline steps do not count and are not refused. |
-| `stored_events` | Events a project may keep stored. `1000000` when not set; `"unlimited"` removes it. At the limit, every route that stores an event (send, send by prefix, and dispatch from an event source) returns `429` with code `limit_exceeded` and kind `stored_events`, and stores and starts nothing. No stored event is deleted to make room: an event is deleted once it is past `retention_events_days` and no open run may still take it. Events stored at the same moment may pass the limit by as many as are in flight. Events Strait writes for its own waits are never refused. |
+| `stored_events` | Events a project may keep stored. `1000000` when not set; `"unlimited"` removes it. At the limit, every send of an event returns `429` with code `limit_exceeded` and kind `stored_events`, and stores and starts nothing. No stored event is deleted to make room: an event is deleted once it is past `retention_events_days` and no open run may still take it. Events stored at the same moment may pass the limit by as many as are in flight. Events Strait writes for its own waits are never refused. |
 | `projects` | Live projects an organization may hold. Set it under `default`; the count is per organization. |
 | `max_dispatch_priority` | The highest dispatch priority a project may use. A higher priority returns `429`. |
 | `pipeline_steps` | The most steps one pipeline may have. |
@@ -152,14 +152,15 @@ A limit value is a positive integer or the word `"unlimited"`. Zero, negative, f
 ```json
 {
   "default": { "runs_per_month": 100000, "rest_requests_per_minute": 600 },
-  "projects": { "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f": { "jobs": 50, "concurrency": "unlimited" } }
+  "projects": { "prj_01ma47ahe7fhfrztc0j3r8me8g": { "jobs": 50, "concurrency": "unlimited" } }
 }
 ```
 
-An operator can also give one project its own `workers`, `workers_per_key`, `worker_messages_per_second` and `serve_callbacks_per_second` without a restart, with the columns `max_workers`, `max_workers_per_key`, `worker_messages_per_second` and `serve_callbacks_per_second` of the `project_settings` table. A column comes before `USAGE_LIMITS`, must be at least `1`, and reaches every gateway within 10 seconds. The API does not change them:
+An operator can also give one project its own `workers`, `workers_per_key`, `worker_messages_per_second` and `serve_callbacks_per_second` without a restart, with the columns `max_workers`, `max_workers_per_key`, `worker_messages_per_second` and `serve_callbacks_per_second` of the `project_settings` table. A column comes before `USAGE_LIMITS`, must be at least `1`, and reaches every gateway within 10 seconds. The API does not change them. A slug is unique in its organization only, so check that it finds one project:
 
 ```sql
-INSERT INTO project_settings (project_id, max_workers) VALUES ('019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f', 2000)
+INSERT INTO project_settings (project_id, max_workers)
+SELECT id, 2000 FROM projects WHERE slug = 'payments-service' AND deleted_at IS NULL
 ON CONFLICT (project_id) DO UPDATE SET max_workers = EXCLUDED.max_workers;
 ```
 
@@ -201,7 +202,7 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `DB_BACKPRESSURE_ACQUIRE_WAIT_THRESHOLD` | `50ms` | Average wait for a connection of a fully opened pool that starts database admission shedding. `0` keeps `50ms` for API requests, and stops the job executor from slowing its claims on a busy pool. |
 | `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` | `0.90` | Share of [their pool](#connection-pools) that write requests (POST, PUT, PATCH, DELETE) may occupy, rounded up to a whole connection. A write over the share waits in line for `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429. |
 | `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` | `0.85` | Share of their pool that read requests (GET, HEAD, OPTIONS) may occupy, rounded up. Lower than the write share so reads are shed first. |
-| `DB_BACKPRESSURE_MAX_WAIT` | `75ms` | Longest a request waits in line for a database slot before it is shed, at most `2s`. Reads of `/v1/analytics` wait up to 2 seconds whatever the value, because a page sends several at once to a small pool. `0` sheds a request that finds the pool full at once, analytics included. The 429 carries a `Retry-After` taken from the queue depth, 1 to 30 seconds. |
+| `DB_BACKPRESSURE_MAX_WAIT` | `75ms` | Longest a request waits in line for a database slot before it is shed, at most `2s`. Reads of `/v2/analytics` wait up to 2 seconds whatever the value, because a page sends several at once to a small pool. `0` sheds a request that finds the pool full at once, analytics included. The 429 carries a `Retry-After` taken from the queue depth, 1 to 30 seconds. |
 
 ## Security
 
@@ -216,9 +217,10 @@ Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/N
 | `OIDC_AUDIENCE` | - | Expected OIDC audience. |
 | `OIDC_PUBLIC_KEY_PEM` | - | Static public key used to verify OIDC tokens. Set this or `OIDC_JWKS_URL`. |
 | `OIDC_JWKS_URL` | - | Key set of the OIDC issuer. Keys are fetched again every 5 minutes, and when a token names an unknown one, so the issuer can rotate them. Must be `https`, or `http` to a loopback address. |
-| `SESSION_JWKS_URL` | - | Key set of the dashboard, for the session tokens of signed-in users. Set with `SESSION_ISSUER` and `SESSION_AUDIENCE`, or leave all three empty. Must be `https`, or `http` to a loopback address. |
-| `SESSION_ISSUER` | - | Expected issuer of session tokens. |
-| `SESSION_AUDIENCE` | - | Expected audience of session tokens. Must differ from `OIDC_AUDIENCE`. |
+| `SESSION_JWKS_URL` | - | Key set of the dashboard, `<dashboard>/api/auth/jwks`, which checks the session tokens of signed-in people. The dashboard needs session tokens, so set this or `SESSION_PUBLIC_KEY_PEM`, never both. Must be `https`, or `http` to a loopback address. |
+| `SESSION_PUBLIC_KEY_PEM` | - | Public half of the dashboard's `OIDC_PRIVATE_KEY_PEM`, in place of `SESSION_JWKS_URL`. For a network without `https`, such as the Compose stack. |
+| `SESSION_ISSUER` | - | Issuer of session tokens. The same value as the dashboard's `SESSION_ISSUER`. |
+| `SESSION_AUDIENCE` | - | Audience of session tokens. The same value as the dashboard's `SESSION_AUDIENCE`. Must differ from `OIDC_AUDIENCE`. |
 | `ENCRYPTION_KEY_OLD` | - | Comma-separated old encryption keys used during key rotation. |
 | `KEY_PROVIDER` | `local` | Key provider for envelope encryption: `local`, a key derived from `SECRET_ENCRYPTION_KEY` (or `ENCRYPTION_KEY` when it is unset), or `aws-kms`. It wraps the data key of every stored secret, environment variable, and connection token. With `local`, the server does not start when that key is shorter than 32 bytes. |
 | `KMS_REQUIRED` | `false` | When `true`, the server does not start unless `KEY_PROVIDER` is `aws-kms`, and `BLOB_S3_KMS_KEY_ID` is set when there is a `BLOB_S3_BUCKET`. |
@@ -293,13 +295,13 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `SSE_MAX_CONN_DURATION` | `30m` | Maximum lifetime for one SSE connection before the client must reconnect. |
 | `SSE_WRITE_TIMEOUT` | `10s` | How long one write to a stream may take before the client is disconnected. |
 
-## Worker DLQ
+## Dead Letters
 
 | Variable | Default | Description |
 |---|---|---|
-| `DLQ_MAX_PER_PROJECT` | `10000` | Maximum visible dead-letter runs per project. Set `0` to disable the project cap. |
-| `DLQ_MAX_PER_JOB` | `1000` | Maximum visible dead-letter runs per job. Set `0` to disable the job cap. |
-| `DLQ_OVERFLOW_POLICY` | `drop_oldest` | `drop_oldest` masks the oldest visible DLQ row before adding a new one. `reject` ends the new run `failed` instead, keeping its `failure_reason` and starting its `error` with `dlq overflow`, and refuses new triggers of that job with 409 while the cap is full. |
+| `DLQ_MAX_PER_PROJECT` | `10000` | Most dead letters a project holds that are not hidden. Set `0` to disable the project cap. |
+| `DLQ_MAX_PER_JOB` | `1000` | Most dead letters a job holds that are not hidden. Set `0` to disable the job cap. |
+| `DLQ_OVERFLOW_POLICY` | `drop_oldest` | `drop_oldest` [hides](/concepts/runs#hidden-dead-letters) the oldest dead letter before it adds a new one. `reject` ends the new run `failed` instead, keeping its `failure_reason` and starting its `error` with `dlq overflow`, and refuses new triggers of that job with 409 while the cap is full. |
 
 ## Audit Events
 
@@ -313,9 +315,9 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 | `AUDIT_SIEM_AUTH_TOKEN` | - | Bearer token for SIEM forwarding. Required when `AUDIT_SIEM_ENDPOINT` is set. |
 | `AUDIT_SIEM_BATCH_SIZE` | `100` | Max audit events per SIEM forwarding batch. |
 | `AUDIT_SIEM_FLUSH_INTERVAL` | `10s` | Max wait before flushing a non-empty SIEM batch. |
-| `AUDIT_DLQ_RECLAIM_BATCH` | `200` | Max audit DLQ rows reclaimed per scheduler tick. |
-| `AUDIT_DLQ_MAX_AGE_DAYS` | `30` | Max age for audit DLQ rows before retention removes them. `0` disables the sweep. |
-| `AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS` | `10` | Max reclaim attempts per audit DLQ row before leaving it for manual triage. `0` disables the cap. |
+| `AUDIT_DLQ_RECLAIM_BATCH` | `200` | Most audit dead letters that one pass writes again. |
+| `AUDIT_DLQ_MAX_AGE_DAYS` | `30` | Days an audit dead letter is kept before retention removes it. `0` disables the sweep. |
+| `AUDIT_DLQ_MAX_RECLAIM_ATTEMPTS` | `10` | How often Strait tries to write one audit dead letter again before it leaves it to a person. `0` disables the cap. |
 
 ## Notifications
 
@@ -339,7 +341,7 @@ that no run used after 24 hours. In a bucket with versions, add a rule that expi
 
 ## ClickHouse
 
-Optional. Without it the `/v1/analytics` routes answer `503` with the code [`analytics_not_configured`](/concepts/clickhouse-analytics#when-there-is-no-answer), and everything else works.
+Optional. Without it the `/v2/analytics` routes answer `503` with the code [`analytics_not_configured`](/concepts/clickhouse-analytics#when-there-is-no-answer), and everything else works.
 
 | Variable | Default | Description |
 |---|---|---|

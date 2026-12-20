@@ -17,14 +17,14 @@ Use this page when a webhook receiver does not get events or rejects signed payl
 For a saved subscription, send the test to its ID so it uses the stored URL and signing secret:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions/$SUBSCRIPTION_ID/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/$SUBSCRIPTION_ID/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
 For a URL you have not saved yet:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -47,7 +47,15 @@ Look for:
 
 ## 3. Verify the Signature
 
-Use the subscription signing secret returned when the webhook was created.
+The secret depends on what sent the webhook:
+
+| Sent by | Secret |
+|---|---|
+| A webhook subscription | The `signing_secret` of that subscription, shown when it was created |
+| The `webhook_url` of a job from a bundle, or the `notify_url` of a wait | The webhook secret of the project, shown when it was made with `POST /v2/settings/webhook-secret/rotate` |
+
+For a while after a rotation, `X-Strait-Signature-Old` has the signature with the old secret.
+
 
 Verify the `X-Strait-Timestamp` and `X-Strait-Signature` headers before processing the body.
 
@@ -59,7 +67,14 @@ A `429` response is retried like a `5xx`: Strait waits at least the number of se
 
 ## 5. Replay Delivery
 
-Replay only after the receiver is fixed. Use the webhook delivery tools in the dashboard or API reference.
+Replay only after the receiver is fixed. Use the dashboard, or the API:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-deliveries/$STRAIT_DELIVERY_ID/replay" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+This makes a new delivery and keeps the old one. The new delivery goes to the address the subscription has now. A replay of a subscription that is off is refused with `409`: turn it on first.
 
 Expected result: the replayed delivery returns `2xx` and the receiver records the event once.
 
@@ -71,6 +86,7 @@ Expected result: the replayed delivery returns `2xx` and the receiver records th
 | Signature rejected | Confirm the secret and signed payload format. |
 | Receiver gets duplicates | Deduplicate by delivery ID or event ID. |
 | Delivery pauses repeatedly | Fix repeated `5xx` responses before replaying. |
+| Delivery is `canceled` with `the webhook subscription of the delivery is off` | The subscription was off when the delivery was to be sent. Turn it on and replay the delivery. |
 
 ## Next
 

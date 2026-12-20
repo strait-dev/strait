@@ -14,20 +14,43 @@ These limits hold for every [code-first workflow](/concepts/durable-workflows). 
 | Inline result, most | 256 KiB | No result, input or output is taken inline above this. Without object storage this is the largest value |
 | One value | 10 MiB | A larger result fails the step with `strait.value_too_large` |
 | One error | 64 KiB | `type`, `message` and `data` together. The client drops `data`, then cuts the message |
-| Trigger payload | 256 KiB | A larger payload answers `413` `too_large` |
+| Trigger payload | 10 MiB | Over 256 KiB it goes to object storage. A larger one, or one over 256 KiB without object storage, answers `413` `too_large` |
 | JSON depth | 100 | A value that nests deeper is refused |
 
 ## Steps and Branches
 
 | Limit | Value | Notes |
 |---|---|---|
-| Steps of one run | 1,000 | A project setting. A save past it answers `too_many_steps` and the run fails |
-| Branches of one `all`, `race` or `select` | 200 | A project setting |
+| Steps of one run | 1,000 | A [project setting](#limits-a-project-sets), at most 10,000. A save past it answers `too_many_steps`, saves nothing, and the run fails with `strait.too_many_steps` |
+| Branches of one `all`, `race` or `select` | 200 | A [project setting](#limits-a-project-sets), at most 1,000. A save past it is refused with `bad_request` |
 | Depth of `invoke` | 10 | A deeper invoke fails the step with `strait.depth_exceeded` |
 | Step name, label, workflow slug | 255 characters | |
 | Branch path | 2,048 bytes | |
 | Event key | 512 characters | |
 | Code version | 128 characters | Holds a git hash or an image tag |
+
+### Limits a Project Sets
+
+A project changes three of these limits in its [settings](/concepts/projects#settings), with `PATCH /v2/settings/general`:
+
+| Field | Default | Range |
+|---|---|---|
+| `workflow_max_steps` | 1,000 | 1 to 10,000 |
+| `workflow_max_branches` | 200 | 1 to 1,000 |
+| `workflow_cleanup_timeout_secs` | 300 | 60 to 3,600 |
+
+```bash
+curl -X PATCH "$STRAIT_BASE_URL/v2/settings/general" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "workflow_max_steps": 5000 }'
+```
+
+- While Strait cannot read the settings, it goes on with the last limits it read. When it has read none for the project, a call waits until it can. It never takes the default in place of your limit.
+- A change of the steps or the branches reaches the calls that start more than about 10 seconds later, also those of runs that are under way. Each call names both in `limits`.
+- The step limit is exact. The branch limit is counted just before a save, so branches whose steps are saved at the same moment can bring a group over the limit, by at most the steps in flight. The next save in that group is refused. A group inside a branch is counted on its own.
+- A step costs more in a long run, because Strait counts the saved steps with each save: about 1 ms for one of the first 1,000 steps, and about 4 ms for one near 10,000. For more work than that, start child runs with `invoke`.
+- The timeout of a cleanup run is set when that run is created. A later change does not move it.
 
 ## Times
 
@@ -36,7 +59,7 @@ These limits hold for every [code-first workflow](/concepts/durable-workflows). 
 | Sleep, event timeout, invoke timeout | 30 days | A longer sleep fails the step with `strait.wait_too_long` |
 | Budget of a call | 20 seconds over HTTP, 5 minutes on a worker | Start values. The client starts no new step after it |
 | Timeout of a call | 60 seconds over HTTP, 15 minutes on a worker | Start values, 1 second to 24 hours |
-| Cleanup run | 5 minutes | |
+| Cleanup run | 5 minutes | A [project setting](#limits-a-project-sets), 1 minute to 1 hour |
 | Run token | Call timeout plus 60 seconds | |
 | Start window (`ttl_secs`) | 0 to 30 days | An unstarted run ends `expired` |
 | Signature age | 300 seconds either way | |

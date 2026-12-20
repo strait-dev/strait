@@ -1,0 +1,114 @@
+---
+title: "Other Languages"
+description: "Use Strait from any language with the REST API and the worker protocol."
+icon: "globe"
+---
+
+Strait has one SDK, for TypeScript. From any other language you use the same public interfaces that the SDK uses:
+
+| You want to | Use |
+|---|---|
+| Create jobs, start runs, read results | The REST API, with an API key |
+| Run your code behind an HTTP endpoint | A signed `POST` from Strait, and the run calls below |
+| Run your code in a process that connects to Strait | The [worker protocol](/reference/worker-protocol), over gRPC |
+| Write a durable workflow in code | The [workflow protocol](/reference/workflow-protocol) |
+
+## Call the API
+
+Send your API key as a bearer token. The key names the project, so the request does not have to.
+
+```bash
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: welcome-user_abc123" \
+  -d '{ "payload": { "user_id": "user_abc123" } }'
+```
+
+The answer is the run, with the status `201`. Read it again with its id:
+
+```bash
+curl "http://localhost:8080/v2/runs/$STRAIT_RUN_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY"
+```
+
+The repository has complete programs that only use the standard library:
+
+| Language | File |
+|---|---|
+| Python | `apps/docs/examples/snippets/trigger_job.py` |
+| Go | `apps/docs/examples/snippets/trigger_job.go` |
+| TypeScript | `apps/docs/examples/snippets/trigger-job.ts` |
+
+A client follows four rules. The [API overview](/api-reference/overview) has the details.
+
+- **Errors.** An error has a stable `code` and a `message`, and often a list `details` that names the field at fault. Act on the status and the `code`, never on the text.
+- **Retries.** Try again on `429` and `503` after the time in `Retry-After`. Send the same [`Idempotency-Key`](/guides/idempotency) each time, so that one request starts one run.
+- **Pages.** A list answers `data`, `has_more` and `next_cursor`. Send `next_cursor` back as `cursor` until `has_more` is false.
+- **New fields.** Ignore a field you do not know. New ones can come at any time.
+
+## Answer a Call from Strait
+
+For a job with an `endpoint_url`, Strait sends an HTTP `POST`. The body is the payload, as it was sent to the trigger. [What your endpoint receives](/concepts/jobs#what-your-endpoint-receives) lists every header.
+
+1. Read the body as raw bytes.
+2. Check `X-Strait-Signature`, as in [Verify the signature](/concepts/jobs#verify-the-signature). Refuse the request when it does not match.
+3. Do the work. Use `Strait-Idempotency-Key` to do it only once, because a run can have more than one attempt.
+4. Answer `2xx` with the result as JSON. Any other status is a failure, and [the status says whether Strait tries again](/concepts/jobs#how-the-response-is-read).
+
+This function checks the signature in Python:
+
+```python
+import hashlib
+import hmac
+import time
+
+
+def verify(secret: str, timestamp: str, run_id: str, body: bytes, signature: str) -> bool:
+    if abs(time.time() - int(timestamp)) > 300:
+        return False
+    signed = f"{timestamp}.{run_id}.".encode() + body
+    expected = "v1=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)
+```
+
+## Report from a Running Job
+
+The header `X-Run-Token` holds a token for this run only. Send it as the bearer token of these routes while the run works. It does not open any other route.
+
+| Route | Body | Use it to |
+|---|---|---|
+| `POST /v2/sdk/runs/{run_id}/events` | `{"events": [{"level": "info", "message": "..."}]}` | Write to the timeline of the run |
+| `POST /v2/sdk/runs/{run_id}/progress` | `{"percent": 40, "message": "..."}` | Show how far the run is |
+| `POST /v2/sdk/runs/{run_id}/heartbeat` | none | Say that a long run is alive |
+| `POST /v2/sdk/runs/{run_id}/checkpoints` | `{"state": {"row": 400}}` | Save where the work is |
+| `POST /v2/sdk/runs/{run_id}/outputs` | `{"output_key": "report", "value": {"rows": 400}}` | Save a named output |
+| `POST /v2/sdk/runs/{run_id}/state` | `{"key": "cursor", "value": 12}` | Save a value of the run |
+| `POST /v2/sdk/runs/{run_id}/spawn` | the `job_slug` to start and its `payload` | Start a [child run](/concepts/runs#child-runs) |
+| `POST /v2/sdk/runs/{run_id}/wait-for-event` | `{"event_key": "approval:order_123"}` | [Wait for an event](/concepts/event-triggers) |
+
+```bash
+curl -X POST "http://localhost:8080/v2/sdk/runs/$STRAIT_RUN_ID/progress" \
+  -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{ "percent": 40, "message": "Read 400 of 1000 rows" }'
+```
+
+## Write a Worker
+
+A worker opens one gRPC stream to Strait and receives its runs on it. It needs no public address.
+
+1. Generate a client from [`worker.proto`](https://github.com/strait-dev/strait/blob/master/apps/strait/proto/worker/v1/worker.proto) with the gRPC tools of your language.
+2. Open `WorkerService.StreamTasks` with an API key that has the permission `workers:connect`.
+3. Send `registration`, with the queues and the jobs the worker serves.
+4. For each `task_assignment`, send `ack`, run your code, and send `task_result`.
+5. Send `heartbeat` while the stream is open. When the stream ends, act on the [error code](/reference/worker-protocol#error-codes).
+
+The [worker protocol](/reference/worker-protocol) has every message, rule and limit. [Protocol compatibility](/reference/protocol-compat) says which versions work together, and [Run Private Workers](/guides/private-workers) explains how to run and scale a worker.
+
+## Related
+
+- [API Overview](/api-reference/overview)
+- [Create a Production Job](/guides/production-job)
+- [Worker Protocol](/reference/worker-protocol)
+- [Workflow Protocol](/reference/workflow-protocol)

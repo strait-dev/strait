@@ -7,7 +7,7 @@ icon: "shield"
 This page covers the protections Strait uses around endpoint URLs, requests, API keys, roles, and audit trails.
 
 <Info>
-  Related guides: [Authentication & Authorization](/guides/authentication), [OIDC Authentication](/guides/authentication#oidc-authentication), [RBAC & Policy Authorization](/guides/rbac), [Audit Events](/guides/audit-events), [API Key Rotation](/guides/authentication#api-key-rotation).
+  Related guides: [Authentication](/guides/authentication), [OIDC Authentication](/guides/authentication#oidc-authentication), [Roles and Permissions](/guides/rbac), [Audit Events](/guides/audit-events), [API Key Rotation](/guides/authentication#api-key-rotation).
 </Info>
 
 ## SSRF Protection
@@ -47,7 +47,7 @@ The check runs when a URL is saved and again on every connection. A host name is
 ### URL Checks
 
 Strait validates URLs at two points:
-1. **API layer**: When you create or update a job's `endpoint_url`, `fallback_endpoint_url`, or `webhook_url`
+1. **API layer**: When you create or update a job's `endpoint_url` or `fallback_endpoint_url`, or a webhook address
 2. **Worker layer**: At dispatch time, when environment-specific endpoint overrides are resolved
 
 ### Allowed Ports
@@ -67,8 +67,8 @@ Controlled by the `RATE_LIMIT_REQUESTS` environment variable, which is `0` (off)
 ### Per-Trigger Rate Limit
 Controlled by `TRIGGER_RATE_LIMIT_REQUESTS`. This specifically limits the `/trigger` endpoints to prevent accidental or malicious job flooding.
 
-### RBAC Control-Plane Rate Limits
-Mutating RBAC endpoints (role, member, and policy management) have stricter per-route limits to reduce abuse risk on authorization controls.
+### Limits on Access Changes
+Routes that change roles, members and policies have stricter limits of their own.
 
 ## Response And Dashboard Hardening
 
@@ -90,7 +90,7 @@ The maximum allowed request body size prevents denial-of-service attacks via lar
 - **Trigger of one job**: also a payload of up to 10 MB on a server with [object storage](/concepts/large-values). Strait reads such a body only after the API key, the permission and the rate limits passed.
 
 ### Validation
-All incoming JSON requests are decoded into typed request structures and validated against the expected schema. Missing or malformed field values are rejected with a 422 error (malformed JSON syntax returns a 400). Unknown JSON fields are ignored unless an endpoint documents a stricter rule.
+All incoming JSON requests are decoded into typed request structures and validated against the expected schema. Missing or malformed field values are rejected with a 422 error (malformed JSON syntax returns a 400). A field that the route does not know answers `422` with its name, and nothing is saved. The calls of runs and workers ignore unknown fields, so that an older server works with a newer SDK.
 
 ## CORS Configuration
 
@@ -103,17 +103,18 @@ CORS (Cross-Origin Resource Sharing) controls which web origins can call the API
 
 Strait validates input at the API boundary:
 - **Typed input**: request bodies are decoded into typed structures and schema constraints are enforced.
-- **Unknown fields**: unrecognized JSON fields are ignored unless an endpoint documents a stricter rule; client typos are not a substitute for validation.
+- **Unknown fields**: a field that the route does not know is refused with `422`.
+- **Zero bytes**: text with a zero byte is refused.
 - **Secret checks**: server secret validation uses constant-time comparison.
 
-## API Key Scope Enforcement
+## Permissions of an API Key
 
-Every API key has a set of scopes that restrict what it can do. Scopes are checked on every request. See [Authentication & Authorization](/guides/authentication) for the full scope list.
+Every API key has a list of permissions, its `scopes`. Strait checks them on every request. See [Roles and Permissions](/guides/rbac#permissions) for the full list.
 
 For example, a key created with only `jobs:read` is rejected when it tries to trigger a job:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{}'
@@ -129,15 +130,13 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID/trigger" \
 }
 ```
 
-A key needs at least one scope. Creating a key with none is refused, and a key with none is refused on every route.
+A key needs at least one permission. Creating a key with none is refused, and a key with none is refused on every route.
 
-## Role-Based Access Control
+## Roles
 
-Users accessing Strait through the app are authorized via project roles. Each role defines a set of permissions identical to API key scopes. Four built-in roles (admin, operator, viewer, triggerer). Custom roles can be added on top of them.
+A person gets permissions from a role in the project. There are four built-in roles, `admin`, `operator`, `viewer` and `triggerer`, and a project can add its own. A role can build on another one. Policies give one person more access to one resource or to everything with one tag.
 
-RBAC also supports role inheritance and policy-based grants (resource policies and tag policies) for finer-grained authorization without relying on broad static roles.
-
-See [Authentication & Authorization](/guides/authentication#rbac) for details.
+See [Roles and Permissions](/guides/rbac).
 
 ## Tenant Isolation in the Database
 
@@ -145,24 +144,25 @@ The API checks that a caller may act on a project, and queries filter by it. Pos
 
 A database session of the server's role, `strait_app`, reaches no row of a table under these policies until it names a project or asks for the platform scope. There is no default that lets an unscoped query through.
 
-- A request is held to the caller's project. The server secret with no project, and organization routes, reach across projects after their own authorization.
+- A request is held to the caller's project. The [instance routes](/api-reference/admin-ops) and the organization routes reach across projects, after a check of their own.
 - Background work such as dispatch, scheduling, pipelines, delivery, and the audit log writer uses a separate [platform connection](/guides/deployment#platform-connection) that reaches every project. So do the worker gRPC service and the lookup that finds which project an API key or run token belongs to.
 
 On the platform connection only the project filter of each query separates tenants. Some tables have no row level security policy, and there that filter is the only layer too. Row level security also does not protect against someone who holds a database password, because any session can change the settings the policies read. Guard those passwords as you guard the owner's, and keep the database port closed to other machines.
 
 The dashboard can connect with a role of its own that cannot read Strait's tables, as the Compose stack does; the server's role cannot read the dashboard's sign-in tables. See [Database Roles](/guides/deployment#database-roles).
 
-## Actor Identity & Audit Trail
+## Who Did It
 
-Every mutation records which actor performed it:
-- **API key requests:** actor is `apikey:<key-id>`
-- **User requests:** actor is the `X-Actor-Id` header value (set by the app)
+Every change records who made it:
 
-These are stored as `created_by` and `updated_by` columns on jobs, pipelines, and runs.
+- **An API key**: `apikey:<key-id>`.
+- **A person**: the user id in their session or OIDC token.
 
-## Impersonation Protection
+Jobs, pipelines and runs keep it in `created_by` and `updated_by`, and the [audit log](/concepts/audit-logging) keeps it for every change.
 
-API key requests **never** honor `X-Actor-Id` headers. This prevents an API key holder from setting `X-Actor-Id: admin_user` to gain that user's RBAC permissions. Actor headers are only trusted when the request uses the server secret.
+## No Caller Can Act as Someone Else
+
+A person is known only by a signed token. No header names a person, so nobody can claim to be an admin by sending one. The internal secret is no person either: it opens the [instance routes](/api-reference/admin-ops) and nothing inside a project.
 
 <Note>
   Security is a shared responsibility. While Strait provides these protections, apply authentication and input validation to your job endpoints too.

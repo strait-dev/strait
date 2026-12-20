@@ -4,7 +4,7 @@ description: "Sleeps, event waits, child runs and groups of branches in a code-f
 icon: "hourglass"
 ---
 
-A step that waits is saved when it opens, with the state `waiting`. Strait resolves it later: a timer fires, an event arrives, or a child run ends. While every branch of a run waits, the run is `waiting` and no call is open. When a wait resolves, Strait queues the run, and the next call gets the result in its journal.
+A step that waits is saved when it opens, with the status `waiting`. Strait resolves it later: a timer fires, an event arrives, or a child run ends. While every branch of a run waits, the run is `waiting` and no call is open. When a wait resolves, Strait queues the run, and the next call gets the result in its journal.
 
 A wait that is open stops the function: the call to the step returns or throws, and the code has to pass that on. Code that ignores it and returns a value ends the run as `completed`. Its open waits then close and its child runs are canceled.
 
@@ -24,13 +24,13 @@ A sleep or a timeout longer than 30 days fails the step with `strait.wait_too_lo
 
 ## Events
 
-An event wait resolves with an event sent to its key, `POST /v1/events/{eventKey}/send`, or dispatched by an [event source](/concepts/event-sources).
+An event wait resolves with an event sent to its key, `POST /v2/events`, with or without a [source](/concepts/event-sources). `GET /v2/waits?run_id=` lists the event waits of a run.
 
 - When the wait opens, Strait first looks for an event that is already stored: the oldest one with the key that fits the filter, stored after the run was created, and not yet used by this run. The look and the open are one transaction, so no event falls between them.
 - A run uses each event once. Two waits of one run on the same key take two events, oldest first.
 - On a timeout, a stored event that fits still wins over the timeout.
-- Events sent to a key have no dedupe key. A source dispatch drops a repeat of its `dedupe_key` for 24 hours.
-- A project stores at most 1,000,000 events by default. At the limit, new events of the project are refused with `429` and no stored event is lost. `GET /v1/events/storage` shows the count.
+- An event can have a `dedupe_key`, which names it in the whole project. For 24 hours a repeat stores no second event, so a wait takes it once. See [Redelivery](/concepts/event-sources#redelivery).
+- A project stores at most 1,000,000 events by default. At the limit, new events of the project are refused with `429` and no stored event is lost. `GET /v2/events/storage` shows the count.
 
 ## Child Runs
 
@@ -55,7 +55,9 @@ An event wait resolves with an event sent to its key, `POST /v1/events/{eventKey
 | `race` | the first branch that ends, also when it failed | the result or the error of that branch, and its label in `decided_by` |
 | `select` | the first wait that resolves. Its branches are only waits, and Strait decides | the result of that wait, and its label in `decided_by` |
 
-A group has at most 200 branches by default. When a race or a select is decided, or an `all` with `failFast` fails, Strait closes the open waits of the other branches in the same transaction, as failed with `strait.branch_canceled`, and cancels their child runs. A step of a losing branch that ends later is still saved, so its work is in the journal. A cancel of the run ends it at once, and no branch of a select fires for it.
+A group has at most 200 branches. A project can [set another limit](/reference/workflow-limits#limits-a-project-sets) with `workflow_max_branches`, up to 1,000. The client refuses a larger group before it runs any of it, and Strait refuses a save that would bring a group over the limit.
+
+When a race or a select is decided, or an `all` with `failFast` fails, Strait closes the open waits of the other branches in the same transaction, as failed with `strait.branch_canceled`, and cancels their child runs. A step of a losing branch that ends later is still saved, so its work is in the journal. A cancel of the run ends it at once, and no branch of a select fires for it.
 
 ## Next
 

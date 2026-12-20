@@ -4,6 +4,10 @@ description: "Install the TypeScript SDK and trigger your first run."
 icon: "js"
 ---
 
+<Warning>
+The published TypeScript SDK (`@strait/ts`) and the `strait` CLI still call the routes of v1, so they do not work with Strait v2 yet. Until their v2 versions are out, call the [REST API](/sdks/other-languages).
+</Warning>
+
 Use the TypeScript SDK when your app, API, or worker is written in TypeScript.
 
 This page shows the shortest path: install the package, create a client, trigger a job, and inspect the run.
@@ -41,11 +45,11 @@ const client = createClientFromEnv();
 
 ## Trigger a Job
 
-Trigger by the job `id`, which the create response returns and `GET /v1/jobs?slug=send-welcome-email` looks up. A slug in its place answers `400`.
+Trigger by the job `id`, which the create response returns and `GET /v2/jobs?slug=send-welcome-email` looks up. A slug in its place answers `400`.
 
 ```ts
 const run = await client.triggerJob({
-  pathParams: { jobID: "job_abc123" },
+  pathParams: { jobID: "job_01ma47ahe7fhfrztc0j3r8me8g" },
   body: {
     payload: {
       user_id: "user_abc123",
@@ -61,23 +65,23 @@ The response returns a run ID. Use it to check status or link to the run in your
 
 ## Write a Job Handler
 
-When Strait calls your endpoint, it sends the payload, run metadata, and an SDK token.
+When Strait calls your endpoint, the body is the payload. The run id and a token for the calls of this run are in headers. The token works only for this run.
 
 ```ts
-app.post("/jobs/send-welcome-email", async (req, res) => {
+app.post("/jobs/send-welcome-email", express.json(), async (req, res) => {
   const ctx = createRunContext({
-    token: req.headers["x-sdk-token"],
+    token: req.header("X-Run-Token"),
   });
 
   await ctx.log("Sending welcome email");
 
-  const result = await sendWelcomeEmail(req.body.payload);
+  const result = await sendWelcomeEmail(req.body);
 
   res.json({ sent: true, message_id: result.id });
 });
 ```
 
-Use the SDK token only inside the running job. It is scoped to that run.
+Before you use this in production, [check the signature](/guides/sdk-integration#write-a-job-handler) of the call.
 
 ## Next
 

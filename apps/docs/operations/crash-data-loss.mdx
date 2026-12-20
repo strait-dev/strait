@@ -6,7 +6,7 @@ icon: "shield-alert"
 
 Read this page when you plan for failures, after a server was killed or the database crashed, or when the alert `StraitAuditEventsLost` fires: see [a lost audit entry](#a-lost-audit-entry).
 
-Strait keeps its state in PostgreSQL and answers a call after the change is committed. Two kinds of record are written a moment later, to keep triggers and dispatch fast. A crash in that moment loses them. Nothing else depends on them.
+Strait keeps its state in PostgreSQL and answers a call after the change is committed. A few records are written a moment later, to keep the answers and dispatch fast. A crash in that moment loses them. Nothing else depends on them.
 
 ## Never lost
 
@@ -14,13 +14,13 @@ With the [recommended PostgreSQL settings](/guides/deployment#postgresql-setting
 
 - **Runs and pipeline runs.** A trigger that was answered is stored, and so is every state a run reached. A run that was executing on a killed server is taken over once its heartbeat is too old, and is called again if it has attempts left. Your code can see the same run twice, so make it [idempotent](/guides/idempotency).
 - **Events.** A state change and the event it causes commit together. Webhook and notification deliveries are made from that event, so they go out after the restart, at least once.
+- **Audit entries of triggers.** Who triggered a job, pipeline or workflow, single or in bulk, is stored with the run, in the same commit. The entry in the audit log is written from that a moment later, once, also after a restart. The same holds for a trigger that waits in a debounce or batch window. A trigger that was not stored leaves no entry.
 - **Audit entries of changes in a project.** Creating, changing or deleting a job, pipeline, secret, key, member or setting of a project commits together with its audit entry. So does the approval or rejection of a pipeline step, by a person or by the timeout of a cost gate, and the automatic rotation of an API key: without the entry, the step stays undecided and the old key stays in place. A person gets an error and can decide again, and Strait does its own part again by itself. When the entry of a key rotation cannot be stored for about 20 seconds, Strait revokes the new key, although your webhook may have received it. The old key works, and a later rotation delivers another new key. An entry that is stored stays stored.
 
 ## A killed server
 
 A server that is killed (`SIGKILL`, out of memory, a lost host) can lose the audit entries it still holds in memory. They are written in groups, normally within a fraction of a second after the answer. They are the entries for:
 
-- a triggered job or pipeline, single or in bulk, and a run that a debounce or batch window collected
 - a dispatched event of an event source
 - a rejected run token
 - a request with the internal secret that wrote outside any other audit entry, or that named no project
@@ -28,7 +28,7 @@ A server that is killed (`SIGKILL`, out of memory, a lost host) can lose the aud
 
 A change made by a request that acts in no project, for example on an organization, commits just before its audit entry. A kill between the two loses the entry.
 
-The run, the event or the change itself is stored; only the audit entry about it is missing. While the database is slow or away, more entries wait. A server that holds many makes each request wait for its entry to be stored, for up to five seconds.
+The event or the change itself is stored; only the audit entry about it is missing. While the database is slow or away, more entries wait. A server that holds many makes each request wait for its entry to be stored, for up to five seconds.
 
 A server that is stopped normally (`SIGTERM`) writes what it holds before it exits. Give it the [time to drain](/guides/deployment#shutdown) instead of killing it.
 
@@ -70,7 +70,7 @@ If the disk of PostgreSQL is lost, you lose everything since the last backup or 
 1. Check [readiness](/operations/health-readiness) on every process.
 2. Look for runs that were taken over: they fail with the reason `crash`, and are retried while attempts remain.
 3. [Verify the audit chain](/concepts/audit-logging#integrity). It verifies after a crash. A lost entry was never added, so it leaves no gap in the chain, and verification cannot show it.
-4. To find triggers without an audit entry, compare the runs created in the last seconds before the crash with the `job.triggered` entries of the same time.
+4. Wait until the entries of the last triggers are written. They are written from the stored events, so they can come a moment after the restart. A run created by a schedule, or by another run, has no entry of a trigger.
 
 ## Next
 

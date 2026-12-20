@@ -1,10 +1,10 @@
 ---
-title: "Event Sources API"
-description: "Common API operations for inbound event sources, subscriptions, dispatch, and wait events."
+title: "Events API"
+description: "Send events, manage event sources and event triggers, and follow the runs that wait."
 icon: "radio"
 ---
 
-Use Event Sources when an external system should send events into Strait.
+Send an event to start runs, or to wake the runs that wait for it. [Events and Event Sources](/concepts/event-sources) explains the words.
 
 For request body fields generated from the runtime OpenAPI schema, see [Generated API Fields](/api-reference/generated-fields#event-sources).
 
@@ -18,61 +18,66 @@ export STRAIT_API_KEY=strait_replace_with_your_key
 ## Create an Event Source
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/event-sources" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/event-sources" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-event-source.json | jq
 ```
 
-Expected result: an event source with an ID.
+Expected result: an event source with its `id`.
 
-## Dispatch an Event
+## Send an Event
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/events/dispatch" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/events" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  --data @apps/docs/examples/requests/dispatch-event.json | jq
+  --data @apps/docs/examples/requests/send-event.json | jq
 ```
 
-Expected result: `200` with the stored `event_id` and one entry in `results` per target that matched. See [Event Dispatch](/concepts/event-sources#event-dispatch) for `dedupe_key`, `event_key` and the result values.
+Expected result: `201` with the stored `event_id` and one entry in `results` for each event trigger that matched. See [Send an Event](/concepts/event-sources#send-an-event) for `key`, `key_prefix`, `dedupe_key` and the result values.
 
 ## Common Operations
 
 | Operation | Method and path |
 |---|---|
-| List event sources | `GET /v1/event-sources` |
-| Create event source | `POST /v1/event-sources` |
-| Get event source | `GET /v1/event-sources/{sourceID}` |
-| Update event source | `PATCH /v1/event-sources/{sourceID}` |
-| Delete event source | `DELETE /v1/event-sources/{sourceID}` |
-| Subscribe target | `POST /v1/event-sources/{sourceID}/subscribe` |
-| List event source subscriptions | `GET /v1/event-sources/{sourceID}/subscriptions` |
-| Delete subscription | `DELETE /v1/event-sources/{sourceID}/subscriptions/{subID}` |
-| Dispatch event | `POST /v1/events/dispatch` |
-| List event triggers | `GET /v1/events` |
-| Get event trigger statistics | `GET /v1/events/stats` |
-| Purge event triggers | `POST /v1/events/purge` |
-| Send event by prefix | `POST /v1/events/prefix/{prefix}/send` |
-| Get event trigger | `GET /v1/events/{eventKey}` |
-| Cancel event trigger | `DELETE /v1/events/{eventKey}` |
-| Send event key | `POST /v1/events/{eventKey}/send` |
-| Stream event trigger updates | `GET /v1/events/{eventKey}/stream` |
+| List event sources | `GET /v2/event-sources` |
+| Create event source | `POST /v2/event-sources` |
+| Get event source | `GET /v2/event-sources/{event_source_id}` |
+| Update event source | `PATCH /v2/event-sources/{event_source_id}` |
+| Delete event source | `DELETE /v2/event-sources/{event_source_id}` |
+| Send an event | `POST /v2/events` |
+| List events | `GET /v2/events` |
+| Read an event and what it did | `GET /v2/events/{event_id}` |
+| Read how many events are stored | `GET /v2/events/storage` |
+| Create an event trigger | `POST /v2/event-triggers` |
+| List event triggers | `GET /v2/event-triggers` |
+| Read an event trigger | `GET /v2/event-triggers/{event_trigger_id}` |
+| Change an event trigger | `PATCH /v2/event-triggers/{event_trigger_id}` |
+| Delete an event trigger | `DELETE /v2/event-triggers/{event_trigger_id}` |
+| List waits | `GET /v2/waits` |
+| Read a wait | `GET /v2/waits/{wait_id}` |
+| Cancel a wait | `POST /v2/waits/{wait_id}/cancel` |
+| Follow a wait | `GET /v2/waits/{wait_id}/stream` |
+| Count waits by status | `GET /v2/waits/stats` |
+| Delete old waits | `POST /v2/waits/purge` |
 
-One call to `POST /v1/events/purge` deletes at most 10,000 event triggers. `has_more` is `true` when it stopped at that limit: call it again until it is `false`.
+One call to `POST /v2/waits/purge` deletes at most 10,000 waits. `has_more` is `true` when it stopped at that limit: call it again until it is `false`.
 
 ## Failure Cases
 
 | Status | Meaning |
 |---|---|
 | `400` | Source, signature config, or payload is invalid. |
-| `401` | API key missing or invalid. |
-| `404` | Source, subscription, or trigger does not exist. |
-| `409` | Duplicate source or subscription conflict, the same event is still being dispatched, or a canceled key has more than one open wait. |
+| `401` | API key missing or invalid, or the source checks signatures and this one is missing, wrong or used before. |
+| `404` | The source, event trigger, event or wait does not exist. |
+| `409` | The name of the source is taken, the source has as many event triggers as its limit allows, two changes of one event trigger met, or the same event is still being handled. |
+| `429` | The project keeps as many events as its limit allows. |
 | `503` | The event was not accepted, or a target failed on an event with a `dedupe_key` or a signature. [Send it again](/concepts/event-sources#when-to-send-an-event-again) with the same `dedupe_key`. |
 
 ## Next
 
 - [Create Webhooks and Event Sources](/guides/webhooks-and-events)
-- [Event Trigger Not Resuming](/guides/troubleshooting-event-triggers)
-- [Event Sources](/concepts/event-sources)
+- [Event Did Nothing](/guides/troubleshooting-event-triggers)
+- [Event Triggers](/concepts/event-triggers)
+- [Waits](/concepts/waits)

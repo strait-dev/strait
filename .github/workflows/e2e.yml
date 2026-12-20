@@ -29,6 +29,10 @@ jobs:
       BETTER_AUTH_SECRET: e2e-better-auth-secret-for-testing-only
       BETTER_AUTH_URL: http://localhost:5173
       STRAIT_API_URL: http://localhost:8080
+      # The dashboard calls the API with session tokens. The app step makes their key.
+      SESSION_JWKS_URL: http://localhost:5173/api/auth/jwks
+      SESSION_ISSUER: http://localhost:5173
+      SESSION_AUDIENCE: strait-dashboard-session
       STRAIT_ENV: development
       # The suite's fake customer endpoint listens on loopback.
       ALLOW_PRIVATE_ENDPOINTS: "true"
@@ -115,6 +119,8 @@ jobs:
           DISABLE_NGROK: "1"
           PORT: "5173"
         run: |
+          OIDC_PRIVATE_KEY_PEM="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)"
+          export OIDC_PRIVATE_KEY_PEM
           bun run build
           nohup bun run start > /tmp/strait-app.log 2>&1 &
           echo "App PID: $!"

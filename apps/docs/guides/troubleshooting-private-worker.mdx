@@ -20,7 +20,7 @@ The job `queue_name` must match the worker `worker.queue_name`.
 Fetch the job and compare its `queue_name` against the `worker.queue_name` in the worker's `strait.json`:
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/jobs/$STRAIT_JOB_ID" \
+curl -sS "$STRAIT_BASE_URL/v2/jobs/$STRAIT_JOB_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.queue_name'
 ```
 
@@ -28,7 +28,7 @@ Expected result: the worker drains the same queue as the job.
 
 ## 2. Check Authentication
 
-Confirm the worker uses an active project API key with the `workers:connect` scope. The worker gets the same error for every key that cannot connect. The server log names the reason: `revoked`, `expired` or `no_worker_scope`.
+Confirm the worker uses an active project API key with the permission `workers:connect`. The worker gets the same error for every key that cannot connect. The server log names the reason: `revoked`, `expired` or `no_worker_scope`.
 
 If the key was rotated or revoked, create a new key and restart the worker.
 
@@ -57,7 +57,7 @@ Expected result: the run is either completed by a healthy worker or retried.
 | Worker connects then disconnects | Proxy timeout or network interruption. |
 | Worker authenticates but claims nothing | Queue mismatch or no matching jobs. |
 | Runs retry after worker exit | Worker stopped during execution. |
-| All workers rejected | API key project or scopes are wrong. |
+| All workers rejected | The API key is of another project, or lacks `workers:connect`. |
 | Rejected with `ERROR_CODE_UPGRADE_REQUIRED` or `ERROR_CODE_VERSION_INVALID` | The SDK is too old. See [Protocol Compatibility](/reference/protocol-compat). |
 | Disconnected with `ERROR_CODE_DRAINING` | The gateway shuts down. This is normal during a deploy: the worker connects to another gateway. |
 | Disconnected with `ERROR_CODE_STREAM_STALLED` | The worker did not read its stream, send heartbeats or refresh its [connection token](/reference/worker-protocol#the-connection-token). |
@@ -65,5 +65,5 @@ Expected result: the run is either completed by a healthy worker or retried.
 ## Next
 
 - [Run Private Workers](/guides/private-workers)
-- [Execution Modes](/concepts/execution-modes)
+- [Dispatch Modes](/concepts/execution-modes)
 - [Run Stuck Queued](/guides/troubleshooting-runs-queued)

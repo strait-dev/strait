@@ -17,8 +17,8 @@ Large values need a bucket. On a server without [object storage](/configuration/
 
 | What you send | Largest size | Where it is kept |
 |---|---|---|
-| The payload of `POST /v1/jobs/{jobID}/trigger` | 10 MB | Over 256 KB: object storage |
-| The payloads of `POST /v1/jobs/{jobID}/trigger/bulk` | All items together within `MAX_REQUEST_BODY_SIZE`, 1 MB by default | Each one over 256 KB: object storage |
+| The payload of `POST /v2/jobs/{job_id}/trigger` | 10 MB | Over 256 KB: object storage |
+| The payloads of `POST /v2/jobs/{job_id}/bulk-trigger` | All items together within `MAX_REQUEST_BODY_SIZE`, 1 MB by default | Each one over 256 KB: object storage |
 | The payload of a spawn or continue from a run | The request limit | Over 256 KB: object storage |
 | The answer of an endpoint, the `output_json` of a worker, the `result` of an SDK complete | 1 MiB | Over 256 KB: object storage |
 | The payload of a pipeline step, which carries the outputs of the steps before it | 10 MB | Over 256 KB: object storage |
@@ -37,7 +37,7 @@ When object storage does not take a large result, the run keeps it inline and co
 Upload from inside a run, with the run token of the call. Give the size in `Content-Length` and the lowercase hex SHA-256 of the bytes in `Strait-Value-Sha256`:
 
 ```bash
-curl -X POST "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/values" \
+curl -X POST "http://localhost:8080/v2/sdk/runs/$STRAIT_RUN_ID/values" \
   -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
   -H "Strait-Value-Sha256: $(sha256sum report.json | cut -d' ' -f1)" \
   --data-binary @report.json
@@ -53,7 +53,7 @@ The answer is the reference:
 }
 ```
 
-Send it on unchanged. Strait refuses a reference with another key, size or hash.
+`key` is the name of the value in object storage. Send the reference on unchanged. Strait refuses a reference with another key, size or hash.
 
 One run can have 200 uploads, and 500 MB of them together. An upload that no run uses is deleted after 24 hours.
 
@@ -63,7 +63,7 @@ One run can have 200 uploads, and 500 MB of them together. An upload that no run
 |---|---|
 | HTTP endpoint | Answer `200` with the reference as the body and the content type `application/vnd.strait.value-ref+json`. With any other content type the body is a normal result. |
 | Worker | Set `output_ref` in `task_result`, and leave `output_json` empty. See [Worker Protocol](/reference/worker-protocol#outputs). |
-| `POST /sdk/v1/runs/{runID}/complete` | Send `result_ref` in place of `result`. |
+| `POST /v2/sdk/runs/{run_id}/complete` | Send `result_ref` in place of `result`. |
 
 The result schema of the job is checked against the value itself.
 
@@ -79,20 +79,20 @@ A run whose payload is large gets the reference:
 Read the bytes with the run token. The value ID is the last part of the key:
 
 ```bash
-curl "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/values/$VALUE_ID" \
+curl "http://localhost:8080/v2/sdk/runs/$STRAIT_RUN_ID/values/$VALUE_ID" \
   -H "Authorization: Bearer $STRAIT_RUN_TOKEN"
 ```
 
-`GET /sdk/v1/runs/{runID}/payload` returns a large payload too, as JSON.
+`GET /v2/sdk/runs/{run_id}/payload` returns a large payload too, as JSON.
 
 ## Download a Value
 
 The run has `payload_ref` or `result_ref`, with the size. Download the value with an API key that can read the run (`runs:read`):
 
 ```bash
-curl -OJ "http://localhost:8080/v1/runs/$STRAIT_RUN_ID/payload" \
+curl -OJ "http://localhost:8080/v2/runs/$STRAIT_RUN_ID/payload" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
-curl -OJ "http://localhost:8080/v1/runs/$STRAIT_RUN_ID/result" \
+curl -OJ "http://localhost:8080/v2/runs/$STRAIT_RUN_ID/result" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -100,7 +100,7 @@ Both routes also return a small value. A run without one answers `404`. In the d
 
 ## Pass a Value On
 
-- **Spawn and continue**: send `payload_ref` in place of `payload` to `POST /sdk/v1/runs/{runID}/spawn` or `/continue`. The new run gets a copy, so it does not matter when the first run is deleted.
+- **Spawn and continue**: send `payload_ref` in place of `payload` to `POST /v2/sdk/runs/{run_id}/spawn` or `/continue`. The new run gets a copy, so it does not matter when the first run is deleted.
 - **Replay**: the replay uses the payload of the original run.
 
 ## Pipeline Steps
@@ -115,7 +115,7 @@ A step of a pipeline can end with a large result like any other run. Its output 
 
 When object storage does not answer, the pipeline waits and goes on once it does. No step runs again because of it.
 
-Download the output through the job run of the step: `GET /v1/runs/{runID}/result`. The collected output of a child pipeline and the result of an output transform have no download of their own.
+Download the output through the job run of the step: `GET /v2/runs/{run_id}/result`. The collected output of a child pipeline and the result of an output transform have no download of their own.
 
 ## Who Can Read a Value
 

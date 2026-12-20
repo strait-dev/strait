@@ -19,13 +19,13 @@ Worker mode fits when:
 
 ## Recommended Setup
 
-Create jobs with `execution_mode: "worker"` and a queue name:
+Create jobs with `dispatch_mode: "worker"` and a queue name:
 
 ```json
 {
   "name": "Train Model",
   "slug": "train-model",
-  "execution_mode": "worker",
+  "dispatch_mode": "worker",
   "queue_name": "ml"
 }
 ```
@@ -35,6 +35,6 @@ Run workers close to the systems they call. Add more workers for the same queue 
 ## Read Next
 
 - [Run Private Workers](/guides/private-workers)
-- [Execution Modes](/concepts/execution-modes)
+- [Dispatch Modes](/concepts/execution-modes)
 - [SDK Integration](/guides/sdk-integration)
 - [Deployment](/guides/deployment)

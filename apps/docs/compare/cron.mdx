@@ -47,8 +47,8 @@ Start by turning each cron task into a job.
 
 Then add:
 
-- `cron` for the schedule
-- `cron_overlap_policy` to avoid duplicate work
+- a schedule that points at the job, with its time zone
+- `overlap_policy` on the schedule, so that two runs do not overlap
 - `timeout_secs` and `max_attempts`
 - `max_concurrency` if the task calls limited services
 - metadata or tags for search
@@ -56,6 +56,6 @@ Then add:
 ## Related
 
 - [Schedule Recurring Work](/use-cases/scheduled-work)
-- [Scheduling](/concepts/scheduling)
+- [Schedules](/concepts/scheduling)
 - [Create a Production Job](/guides/production-job)
 - [Handle Failed Runs](/guides/handle-failed-runs)

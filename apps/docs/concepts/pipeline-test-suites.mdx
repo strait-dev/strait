@@ -69,7 +69,7 @@ Every field an assertion sets is checked. A failed one reports the expected and 
 ## Running a Suite
 
 ```bash
-curl -X POST "http://localhost:8080/v1/pipeline-test-suites/run" \
+curl -X POST "http://localhost:8080/v2/pipeline-test-suites/run" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d @pipeline-tests.json

@@ -12,7 +12,7 @@ if (!jobId) {
   throw new Error("STRAIT_JOB_ID is required");
 }
 
-const response = await fetch(`${baseUrl}/v1/jobs/${jobId}/trigger`, {
+const response = await fetch(`${baseUrl}/v2/jobs/${jobId}/trigger`, {
   method: "POST",
   headers: {
     Authorization: `Bearer ${apiKey}`,

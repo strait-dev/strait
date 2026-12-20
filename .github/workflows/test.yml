@@ -132,7 +132,7 @@ jobs:
 
       # An api process may reach PostgreSQL through a transaction-mode PgBouncer.
       - name: Run API tests through PgBouncer
-        if: ${{ !inputs.race && contains(matrix.shard.packages, 'strait/internal/api') }}
+        if: ${{ !inputs.race && contains(matrix.shard.packages, 'strait/internal/rest') }}
         working-directory: apps/strait
         run: ./scripts/pooler-tests.sh
 

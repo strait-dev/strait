@@ -5,166 +5,181 @@ icon: "square-terminal"
 og:image: "/images/og.png"
 ---
 
-<Info>
-  See guides: [Authentication & Authorization](/guides/authentication), [OIDC Authentication](/guides/authentication#oidc-authentication), [RBAC & Policy Authorization](/guides/rbac), [Audit Events](/guides/audit-events), [API Key Rotation](/guides/authentication#api-key-rotation).
-</Info>
+Every route of the API starts with `/v2`. Only `/health` and `/health/ready` have no version. The routes of version 1 are gone and answer `404`.
 
-## Authentication
-
-The Strait API supports four authentication methods depending on the client and use case.
-
-Use these variables in examples:
+Use these variables in the examples:
 
 ```bash
 export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
 ```
 
-Self-hosted users set `STRAIT_BASE_URL` to their own Strait URL.
+If you run Strait yourself, set `STRAIT_BASE_URL` to your own address. Your server publishes its own OpenAPI document at `$STRAIT_BASE_URL/reference/openapi.json`. The endpoint pages in this reference come from a copy of that document in the repository, `api-reference/openapi.json`.
 
-Your server publishes its own OpenAPI document at `$STRAIT_BASE_URL/reference/openapi.json`. The endpoint pages in this reference come from a copy of that document kept in the repository as `api-reference/openapi.json`.
+## Authentication
 
-### Server Secret
-Used for trusted backend calls.
-- **Header**: `X-Internal-Secret: <your-secret>`
-- **Bearer Token**: `Authorization: Bearer <your-secret>`
+| Caller | Sends | Opens |
+|---|---|---|
+| Application | `Authorization: Bearer strait_...` | `/v2/...` |
+| Person | `Authorization: Bearer <session or OIDC token>` and `X-Project-Id` | `/v2/...` |
+| Code inside a run | `Authorization: Bearer <run token>` | `/v2/sdk/runs/{run_id}/...` |
+| Whoever runs the instance | `X-Internal-Secret: <secret>` | `/v2/instance/...` |
 
-### API Keys
-Used for project-specific operations. API keys are prefixed with `strait_`.
-- **Header**: `Authorization: Bearer strait_...`
+The project comes from the caller, never from the body or a query parameter. An API key of a project has one. A person and an organization key name it in `X-Project-Id`. See [Authentication](/guides/authentication) and [Roles and Permissions](/guides/rbac).
 
-### OIDC Bearer Tokens (Optional)
-Used for user API access when OIDC bearer verification is enabled. This is not hosted dashboard SSO/SAML.
-- **Header**: `Authorization: Bearer <oidc-token>`
+## Ids
 
-### JWT Run Tokens
-Used by the SDK within a job run context to authenticate heartbeats, logs, and checkpoints.
-- **Header**: `Authorization: Bearer <jwt-token>`
+An id has a prefix that says what it is, and 26 characters: `run_01ma47ahe7fhfrztc0j3r8me8g`. Treat it as text and store it whole.
 
-A run token works for one claim of one run. Once the run has been handed out again, calls with the earlier token get `409`. See [SDK Run Tokens](/guides/authentication#sdk-run-tokens).
+| Prefix | Thing | Prefix | Thing |
+|---|---|---|---|
+| `run_` | Run | `job_` | Job |
+| `pipe_` | Pipeline | `pipev_` | Pipeline version |
+| `wf_` | Workflow | `wfv_` | Workflow version |
+| `jobv_` | Job version | `jgrp_` | Job group |
+| `sched_` | Schedule | `wait_` | Wait |
+| `esrc_` | Event source | `evtr_` | Event trigger |
+| `inb_` | Event that came in | `evt_` | Event that a webhook sends |
+| `whsub_` | Webhook subscription | `whd_` | Webhook delivery |
+| `apr_` | Approval | `aprr_` | Approval route |
+| `prj_` | Project | `env_` | Environment |
+| `sec_` | Secret | `key_` | API key |
+| `role_` | Role | `dep_` | Deployment |
+| `nch_` | Notification channel | `drain_` | Log drain |
+| `bdg_` | Cost budget | `batch_` | Bulk trigger |
+| `wfe_` | Workflow endpoint | `wfwait_` | Wait of a workflow run |
+| `jdep_` | Job dependency | `tpol_` | Tag policy |
+| `sgr_` | Support grant | `oidc_` | OIDC claim mapping |
+| `whr_` | Review of a webhook URL | `grant_` | Resource policy |
+| `rec_` | Audit event | `psim_` | Pipeline simulation |
+| `pdl_` | Pipeline dead letter | `adl_` | Audit event that could not be written |
+| `val_` | Value in object storage | | |
 
-## Error Response Format
+A worker keeps the name it gave itself. An organization and a person have the id of your sign-in service.
 
-All API errors use the envelope described in [Error Envelope](#error-envelope). SDKs branch on `error.code`; operators should quote `request_id` when reporting failures.
+| What you send | Answer |
+|---|---|
+| Text that is not an id, such as a slug or a bare UUID | `400` `bad_request` |
+| An id with the prefix of another kind, or of a thing that does not exist | `404` `not_found` |
+| An id of a thing in another project | `404` `not_found`. The answer does not say which of the two it is. |
 
-Ids are UUIDs. An id that is not a UUID, in the path, the query, a header or the body, is answered with `400` and code `bad_request`. A path that names a UUID that does not exist, or that belongs to another project, is answered with `404` and code `not_found`. The answer does not say which of the two it is.
+## Requests
 
-A request that repeats a unique value, such as a slug or a name that is already taken, is answered with `409` and code `conflict`. So is a request that removes a resource other resources still use. A request that names a resource that does not exist, such as an `environment_id` or `group_id` with no match, is answered with `400` and code `bad_request`. In each case nothing is written.
+- Send JSON with `Content-Type: application/json`. A body is at most 1 MB unless the server sets another limit.
+- A field that the route does not know answers `422` with the name of the field, so that a typing mistake is not lost. The calls of runs and workers ignore unknown fields, so an older server works with a newer SDK.
+- Text with a zero byte, in the body, the path or the query, answers `400`.
+- `PATCH` changes only the fields you send. `null` clears a field that can be empty, and answers `400` for one that cannot.
+- `POST` that creates something answers `201`. `DELETE` answers `204`, and `404` the second time.
+- A route with `bulk-` in its name takes many items and answers `200` with a result for each item. Read the results: one that failed does not change the status of the answer.
+- A call that creates or starts something takes an `Idempotency-Key` header. See [Idempotency](/guides/idempotency).
+
+### Names of fields
+
+| Field | Meaning |
+|---|---|
+| `status` | Where a thing is in its life |
+| `enabled` | Something that a person turns on and off |
+| `paused_at`, `pause_reason` | Something stopped for a while |
+| `archived_at` | Something put away |
+| ends in `_at` | A time, RFC 3339 in UTC |
+| ends in `_secs`, `_days`, `_ms` | A length of time |
+| ends in `_microusd` | Money, in millionths of a US dollar |
+| `target` | What another thing points at: `kind`, `id` and, when there is one, `version_id` |
 
 ## Pagination
 
-List endpoints use cursor-based pagination.
-- **Query Parameters**:
-  - `limit`: Number of items to return (default: 50, max: 100).
-  - `cursor`: The `next_cursor` of the previous page. Treat it as opaque. An RFC 3339 timestamp is also accepted and returns the items strictly past that instant in the list's order.
-- **Response**: Includes a `next_cursor` field if more results are available.
+Every list has the same shape:
 
-A list ordered by creation time breaks ties by ID, so items that share a timestamp are each returned once. Most lists return the newest items first. Run events, child runs and pipeline step runs return the oldest first.
+```json
+{
+  "data": [
+    { "id": "run_01ma47ahe7fhfrztc0j3r8me8g", "status": "completed" },
+    { "id": "run_01ma47ahe9f5y8f1eydvgg26r8", "status": "failed" }
+  ],
+  "has_more": true,
+  "next_cursor": "2026-06-15T10:30:00.123456Z~run_01ma47ahe9f5y8f1eydvgg26r8"
+}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `limit` | How many items to return: 50 by default, 100 at most |
+| `cursor` | The `next_cursor` of the page before. Do not read or build it yourself |
+
+An empty list is `[]`. A `limit` over 100 counts as 100. Ask for pages until `has_more` is `false`; the last page has no `next_cursor`. An item that is added while you read does not make another one appear twice or go missing. No list takes an offset.
+
+Most lists start with the newest item. The events of a run, its child runs and its steps start with the oldest.
 
 ## Rate Limiting
 
-API rate limits apply per project or API key when the request resolves to one.
+A limit on requests holds for a project or for one API key. Without one, only the limit on addresses applies, which the operator sets with `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW`. Both are off by default.
 
-When no project or API key limit can be resolved, requests are not limited unless the operator set the server-wide IP limit with `RATE_LIMIT_REQUESTS` and `RATE_LIMIT_WINDOW`. Both are off by default.
+A request over the limit answers `429` with `Retry-After`. `X-RateLimit-Limit` and `X-RateLimit-Remaining` say where you stand. While Strait cannot read the limits of the project, a request answers `503` and is not let through.
 
-Additional endpoint-specific limits:
-- **Job Trigger**: 10 triggers per minute.
-- **Bulk Trigger**: 5 bulk trigger requests per minute.
+The API nodes share the count through Redis. While Redis does not answer, each node counts alone, so with several nodes a project can pass its limit for that time.
 
-## Request Limits
-
-- **Body Size**: 1MB default limit for JSON payloads.
-- **Content-Type**: `application/json` is required for all POST/PATCH requests.
-
-## Common Query Parameters
-
-- `project_id`: Required for most list endpoints to scope results to a specific project.
-- `status`: Used on run and pipeline-run listings to filter by current state.
-
+Two routes have a limit of their own: triggering one job, 10 in a minute, and bulk triggering, 5 in a minute.
 
 ## Endpoint Categories
 
-|Category|Base Path|Description|
-|---|---|---|
-|Jobs|`/v1/jobs`|Create, update, trigger, and manage job definitions|
-|Runs|`/v1/runs`|Track, cancel, retry, and inspect job runs|
-|Pipelines|`/v1/pipelines`|Define and manage pipelines|
-|Pipeline Runs|`/v1/pipeline-runs`|Monitor and control pipeline executions|
-|Pipeline Dead Letters|`/v1/pipeline-dead-letters`|List and replay pipeline events that used up their retries|
-|Events|`/v1/events`|Send events to triggers and dispatch to sources|
-|Event Sources|`/v1/event-sources`|Manage inbound event channels and subscriptions|
-|Projects|`/v1/projects`|Create and manage projects and quotas|
-|Environments|`/v1/environments`|Configure per-environment variable overrides|
-|API Keys|`/v1/api-keys`|Create, rotate, and revoke API keys|
-|Support Grants|`/v1/support-grants`|Let support read the debug bundles of the project, and end it|
-|Webhook Subscriptions|`/v1/webhooks/subscriptions`|Manage project-wide webhook subscriptions|
-|Audit|`/v1/audit-events`|Query and export audit events|
-|RBAC|`/v1/roles`, `/v1/members`, `/v1/oidc-mappings`|Manage roles, members, policies, and machine token mappings|
-
-All endpoints accept and return JSON. Use the interactive API explorer below for full request/response schemas.
+| Area | Path |
+|---|---|
+| Jobs, pipelines, workflows | `/v2/jobs`, `/v2/pipelines`, `/v2/workflows` |
+| Runs of every kind | `/v2/runs` |
+| Dead letters | `/v2/dead-letters`, `/v2/pipeline-dead-letters` |
+| Schedules | `/v2/schedules` |
+| Events | `/v2/events`, `/v2/event-sources`, `/v2/event-triggers` |
+| Waits | `/v2/waits` |
+| Approvals | `/v2/approvals`, `/v2/approval-routes` |
+| Webhooks | `/v2/webhook-subscriptions`, `/v2/webhook-deliveries`, `/v2/url-reviews` |
+| Notifications and log drains | `/v2/notification-channels`, `/v2/log-drains` |
+| Projects and settings | `/v2/projects`, `/v2/settings` |
+| Environments, secrets, deployments | `/v2/environments`, `/v2/secrets`, `/v2/deployments`, `/v2/bundles` |
+| Access | `/v2/me`, `/v2/api-keys`, `/v2/members`, `/v2/roles`, `/v2/oidc-mappings`, `/v2/support-grants` |
+| Audit | `/v2/audit-events` |
+| Usage and cost | `/v2/usage/meters`, `/v2/cost-budgets`, `/v2/cost-holds` |
+| Statistics | `/v2/stats`, `/v2/analytics` |
+| Organization | `/v2/organizations/{organization_id}` |
+| Workers | `/v2/workers` |
+| The instance | `/v2/instance` |
 
 For common task flows before the raw endpoint explorer, start here:
 
 - [Jobs API](/api-reference/jobs)
 - [Runs API](/api-reference/runs)
 - [Webhooks API](/api-reference/webhooks)
-- [Event Sources API](/api-reference/event-sources)
+- [Events API](/api-reference/event-sources)
 - [Workers API](/api-reference/workers)
-- [Admin and Operations API](/api-reference/admin-ops)
+- [Instance API](/api-reference/admin-ops)
 - [Generated API Fields](/api-reference/generated-fields)
-
-## Response Patterns
-
-### Single Resource
-```json
-{
-  "id": "job_abc123",
-  "name": "Send Welcome Email",
-  "slug": "send-welcome-email",
-  "created_at": "2026-03-15T10:00:00Z"
-}
-```
-
-### List with Pagination
-```json
-{
-  "data": [
-    { "id": "run_001", "status": "completed" },
-    { "id": "run_002", "status": "failed" }
-  ],
-  "next_cursor": "2026-06-15T10:30:00.123456Z~0198f1a2-7c3e-7b10-9f21-4a6d2c1e8b55",
-  "has_more": true
-}
-```
-
-### Created (201)
-```json
-{
-  "id": "job_def456",
-  "name": "New Job",
-  "created_at": "2026-03-15T10:05:00Z"
-}
-```
 
 ## Error Envelope
 
-Every error response follows the same shape:
+Every error has the same shape:
 
 ```json
 {
   "error": {
     "code": "validation_failed",
-    "message": "validation failed",
-    "details": ["Field 'name' is required"]
+    "message": "the request body has no field \"nmae\"",
+    "details": ["nmae: unknown field"]
   },
   "request_id": "req_abc123"
 }
 ```
 
-- `error.code`: machine-readable canonical code (see table below). SDKs branch on this field.
-- `error.message`: human-readable summary suitable for logs.
-- `error.details`: optional array of contextual messages (per-field validation errors, downstream causes).
-- `request_id`: present when the request reached the router; quote this when filing support tickets.
+- `error.code` is stable. Your code decides by this field.
+- `error.message` is for a person. Its text may change.
+- `error.details` is a list of texts that name what is wrong, such as the field at fault. Not every error has it.
+- `request_id` names the request. Give it when you report a problem.
+
+Some errors have more fields:
+
+| Code | More fields |
+|---|---|
+| `invalid_run_status` | `run_status`, the status of the run, and `operation`, the call it refused |
+| `limit_exceeded` | `kind`, `limit`, `current`, and `reset_at` for a limit that holds for a time |
+| `conflict`, for a dead letter that was replayed before | `replay_run_id`, the run that the first replay made |
 
 ## Error Codes
 
@@ -175,65 +190,49 @@ Every error response follows the same shape:
 |`forbidden`|403|Authenticated but insufficient permissions.|
 |`not_found`|404|The requested resource or route does not exist.|
 |`method_not_allowed`|405|The route exists but not for this method. The `Allow` header lists the methods it accepts.|
-|`conflict`|409|A unique value is already taken, a resource is still in use, an idempotency key conflict (a run with this key already exists), or the resource's state does not allow the call, such as a trigger of a pipeline that is disabled or has no steps.|
-|`invalid_run_state`|409|The run's state does not allow the call. The body names the `state` and the `operation` (`cancel`, `pause`, `resume`, `replay`, `send_event`).|
-|`validation_failed`|422|Request body failed schema or field-level validation, see `details`; or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
+|`gone`|410|The run has ended, so a call from inside it is refused.|
+|`conflict`|409|A unique value is already taken, a resource is still in use, an idempotency key conflict (a run with this key already exists), or the resource does not allow the call now, such as a trigger of a pipeline that is disabled or has no steps.|
+|`invalid_run_status`|409|The status of the run does not allow the call. The body names the `run_status` and the `operation` (`cancel`, `pause`, `resume`, `replay`).|
+|`not_supported_for_kind`|422|A run of this kind does not have this operation, such as the steps of a job run. See [Runs](/concepts/runs).|
+|`validation_failed`|422|The body is not valid, or has a field that the route does not know, which `details` names. Or an [idempotency key was reused with a different request](/guides/idempotency#reusing-a-key-with-a-different-request).|
+|`length_required`|411|An upload of a [large value](/concepts/large-values) has no `Content-Length`.|
+|`payload_too_large`|413|The body is larger than the server accepts.|
 |`rate_limited`|429|Too many requests. Wait and retry.|
-|`enqueue_throttled`|429|The project is over its enqueue rate. Every request that starts runs answers it alike: a job or pipeline trigger, a retry, a replay, or an event send. Nothing was written. Wait for `Retry-After` and send it again.|
-|`limit_exceeded`|429, 409|A per-project limit refused the call. The body names the limit. `409` is a full event source (`subscriptions_per_source`). See [Usage API](/api-reference/usage).|
+|`enqueue_throttled`|429|The project is over its enqueue rate. Every request that starts runs answers it alike: a trigger, a replay, or an event. Nothing was written. Wait for `Retry-After` and send it again.|
+|`limit_exceeded`|429, 409|A per-project limit refused the call. The body names the limit in `kind`. `409` is a full event source (`subscriptions_per_source`). See [Usage API](/api-reference/usage).|
 |`internal_error`|500|Unexpected server-side failure. Quote `request_id` when reporting.|
-|`service_unavailable`|503|Dependency degraded or shedding load. Retry with backoff. When the message says that the request may or may not have been stored, the database did not confirm it in time: send it again with the same [idempotency key](/guides/idempotency), or check first.|
+|`not_implemented`|501|This installation runs without object storage, which [large values](/concepts/large-values) need. A retry does not help.|
+|`service_unavailable`|503|A dependency is degraded, the server sheds load, or the limits of the project cannot be read. Work is not let through unchecked. Retry with backoff. When the message says that the request may or may not have been stored, the database did not confirm it in time: send it again with the same [idempotency key](/guides/idempotency), or check first.|
 |`gateway_timeout`|504|The request ran past `REQUEST_TIMEOUT` and was ended. The work was interrupted. Retry with backoff.|
 |`analytics_not_configured`|503|This installation runs without ClickHouse, which the analytics routes need. A retry does not help. See [ClickHouse Analytics](/concepts/clickhouse-analytics#when-there-is-no-answer).|
 |`analytics_unavailable`|503|ClickHouse does not answer. Retry later.|
 |`analytics_timeout`|504|The analytics query took longer than 10 seconds. Ask for a shorter time range.|
 |`service_degraded`|503|The usage store could not answer, so a limit could not be checked. Nothing was written. Retry with backoff.|
+|`code_version_conflict`|409|Only `POST /v2/workflows/register`: the code version is known with another definition. See [Workflows API](/api-reference/workflows#register-workflows).|
+|`too_large`|413|Only the trigger of a workflow: the payload is too large. See [Workflows API](/api-reference/workflows#trigger-a-workflow).|
+|`run_cost_cap_exceeded`|400|Only a run that reports its cost: the run is over its cost cap. See [Cost Budgets](/concepts/cost-budgets).|
 
-## Pipeline and Dependency Endpoints
+## Examples
 
-### Planning and Diagnostics
-
-- `POST /v1/pipelines/{pipelineID}/plan`: Topological plan preview for the current pipeline version (supports step overrides).
-- `GET /v1/runs/{runID}/dependency-status`: Returns dependency definitions for a run and whether it is currently unblocked.
-- `GET /v1/pipeline-runs/{pipelineRunID}/graph`: Pipeline graph for a run.
-- `GET /v1/pipeline-runs/{pipelineRunID}/explain`: Scheduler/condition decision stream with optional `step_ref` and `decision_type` filters.
-
-### Recovery and Governance
-
-- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/retry`: Make a new run from a finished one that runs the step again, with every step that did not complete.
-- `POST /v1/pipeline-runs/{pipelineRunID}/steps/{stepRef}/replay-subtree`: Make a new run from a finished one that runs the step and everything after it again.
-- `GET /v1/pipeline-policies/{projectID}` / `PUT /v1/pipeline-policies/{projectID}`: Read and update project-level pipeline policy.
-
-### Bulk Operations
-
-- `POST /v1/jobs/{jobID}/trigger/bulk`: Trigger up to the configured `MAX_BULK_TRIGGER_ITEMS` limit in a single request. Supports per-item payload, dispatch priority within the shared platform range, idempotency keys, and tags. This `priority` field is not the roadmap paid priority-queue entitlement. Returns structured results with per-item status. Rate limited to 5 requests per minute.
-- `POST /v1/runs/bulk-cancel`: Cancel up to 100 runs in a single request. Takes UUIDs and [public run IDs](/api-reference/runs#run-ids). Returns per-run cancel status with error details for runs that could not be canceled.
-
-### Version Analysis
-
-- `POST /v1/pipelines/{pipelineID}/simulate`: Plays a run in memory and returns its trace. See [Pipeline Simulator](/concepts/pipeline-simulator).
-- `POST /v1/pipelines/{pipelineID}/simulations`: Simulates and keeps the result for 30 days. `GET .../simulations/{simulationID}` reads it, and `POST` or `DELETE .../simulations/{simulationID}/share` shares it or ends the share.
-- `POST /v1/pipeline-simulations/shared`: Reads a shared simulation by its token.
-- `POST /v1/pipeline-test-suites/run`: Runs a [test suite](/concepts/pipeline-test-suites) and answers with JSON or JUnit XML.
-- `GET /v1/pipelines/{pipelineID}/versions/{fromVersionID}/diff/{toVersionID}`: Added/removed step refs between versions.
-- `GET /v1/pipelines/{pipelineID}/versions/{versionID}/impact`: How many sampled runs currently match a version.
-
-## Example Requests
+Read the graph of a pipeline run:
 
 ```bash
-# Runtime graph snapshot
-curl -X GET "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/graph" \
+curl "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID/graph" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
+Ask why a step waits or was skipped:
+
 ```bash
-# Explain why a step is waiting/skipped
-curl -X GET "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/explain?step_ref=deploy&decision_type=resource" \
+curl "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID/step-decisions?step_ref=deploy" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
+Make a new run that runs the step `deploy` and everything after it again:
+
 ```bash
-# Make a new run that runs step 'deploy' and everything after it again
-curl -X POST "$STRAIT_BASE_URL/v1/pipeline-runs/wr_abc123/steps/deploy/replay-subtree" \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
+curl -X POST "$STRAIT_BASE_URL/v2/runs/$STRAIT_RUN_ID/replay" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "step", "step": "deploy" }'
 ```

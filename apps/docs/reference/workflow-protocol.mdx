@@ -13,11 +13,11 @@ The protocol is version `1.0`. "Client" is the code on your side: the HTTP handl
 | Message | HTTP | Worker stream |
 |---|---|---|
 | Call | `POST` to your registered address | `TaskAssignment.workflow_call` |
-| Save | `POST /sdk/v1/runs/{runID}/steps` | `StepSave`, answered by `StepSaveReply` |
-| Read the journal | `GET /sdk/v1/runs/{runID}/steps` | the same HTTP route |
-| Large value | `POST /sdk/v1/runs/{runID}/values` and `GET /sdk/v1/runs/{runID}/values/{valueID}` | the same HTTP routes |
+| Save | `POST /v2/sdk/runs/{run_id}/steps` | `StepSave`, answered by `StepSaveReply` |
+| Read the journal | `GET /v2/sdk/runs/{run_id}/steps` | the same HTTP route |
+| Large value | `POST /v2/sdk/runs/{run_id}/values` and `GET /v2/sdk/runs/{run_id}/values/{value_id}` | the same HTTP routes |
 | Outcome | the answer to the call | `TaskResult.workflow_outcome` |
-| Register | `POST /v1/workflows/register` | `WorkerRegistration.workflows` |
+| Register | `POST /v2/workflows/register` | `WorkerRegistration.workflows` |
 
 Rules for both:
 
@@ -39,7 +39,7 @@ An HTTP call carries these headers:
 | `X-Strait-Timestamp` | Unix seconds when Strait signed. Every send signs again |
 | `X-Strait-Signature` | `v1=<hex of HMAC-SHA256(secret, timestamp + "." + run_id + "." + body)>` with the current secret |
 | `X-Strait-Signature-Previous` | The same with the previous secret, for 24 hours after a rotation |
-| `X-Run-Token` | The bearer token for the routes under `/sdk/v1`. Never log it |
+| `X-Run-Token` | The bearer token for the routes under `/v2/sdk`. Never log it |
 | `Strait-Deadline`, `Strait-Idempotency-Key` | Copies of body fields, for people and proxies |
 | `Traceparent` | The trace of the run |
 
@@ -77,7 +77,7 @@ The worker stream is not signed for each message: TLS and the API key authentica
 
 The run token works until `timeout_ms` plus 60 seconds and names the run and the claim.
 
-A call holds up to 1 MiB of journal rows. When `next` is set, the client reads `GET /sdk/v1/runs/{runID}/steps?after=<next>` until there is no `next`, and reads the whole journal before it starts the function.
+A call holds up to 1 MiB of journal rows. When `next` is set, the client reads `GET /v2/sdk/runs/{run_id}/steps?after=<next>` until there is no `next`, and reads the whole journal before it starts the function.
 
 ## The Journal
 
@@ -120,7 +120,7 @@ Before a client runs any new step in a call, it walks the function over the whol
 - When `met` is not the number of rows, the code changed: some row has no place in the code.
 - A step that moved past another step with another name is not a change. Names decide, not the order.
 
-A client that finds a change answers `code_changed` and runs nothing. Strait checks too: the first save of a call carries `met`, and the outcome carries it again. A run that ends this way goes to the dead letter queue with the reason `code_changed`, with no retry and no cleanup run. See [Workflow Versions](/concepts/workflow-versions).
+A client that finds a change answers `code_changed` and runs nothing. Strait checks too: the first save of a call carries `met`, and the outcome carries it again. A run that ends this way becomes a dead letter with the reason `code_changed`, with no retry and no cleanup run. See [Workflow Versions](/concepts/workflow-versions).
 
 ## Saving Steps
 
@@ -185,7 +185,7 @@ Over HTTP the outcome is status 200 with `Content-Type: application/vnd.strait.w
 | `failed` | The function threw. `step` is set when it threw the error of a failed step | Ends the run, or counts a failed call |
 | `waiting` | Every branch is blocked. `blocked` lists their keys | Waits until one resolves |
 | `continue` | The budget is used up, or a pause was asked for | Queues or pauses the run |
-| `code_changed` | The code changed | Moves the run to the dead letter queue with reason `code_changed` |
+| `code_changed` | The code changed | Ends the run as a dead letter with the reason `code_changed` |
 | `stopped` | The client was told to stop, or saves failed until the timeout | Nothing when the claim is gone |
 
 A refusal means no code ran. It has the header `Strait-Refusal: <code>`.
@@ -202,11 +202,11 @@ A refusal means no code ran. It has the header `Strait-Refusal: <code>`.
 
 An answer without that header that is not a valid outcome is treated as an endpoint that cannot be reached. An answer over 1 MiB is a failed call.
 
-Strait counts failed calls in a row. A call that failed adds 1, and a call that saved at least one row sets the count back to 0. At `max_attempts` the run goes to the dead letter queue. Waits, pauses, progress and `version_gone` never count.
+Strait counts failed calls in a row. A call that failed adds 1, and a call that saved at least one row sets the count back to 0. At `max_attempts` the run becomes a dead letter. Waits, pauses, progress and `version_gone` never count.
 
 ## Error Codes
 
-The routes under `/sdk/v1/runs/{runID}/steps` answer `{"error": {"code", "message"}, "request_id"}`. A message never holds a value of yours.
+The routes under `/v2/sdk/runs/{run_id}/steps` answer `{"error": {"code", "message"}, "request_id"}`. A message never holds a value of yours.
 
 | Code | Status | Send again | The client ends with |
 |---|---|---|---|

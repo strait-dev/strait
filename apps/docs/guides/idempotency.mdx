@@ -7,29 +7,21 @@ A user double-clicks "Place Order." Without idempotency, they get charged twice.
 
 ## Idempotency Keys
 
-Pass an `X-Idempotency-Key` header when triggering a job. Strait checks whether a run with the same job and key already exists. If it does, Strait returns the existing run. If not, it creates a new one.
+Send an `Idempotency-Key` header when you trigger a job, a pipeline or a workflow. Strait checks whether a run of the same target and key already exists. If it does, Strait returns the existing run. If not, it creates a new one.
 
 ```bash
-curl -X POST http://localhost:8080/v1/jobs/{jobID}/trigger \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "X-Idempotency-Key: $IDEMPOTENCY_KEY" \
+curl -X POST http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Idempotency-Key: order_123_charge" \
   -H "Content-Type: application/json" \
   -d '{
     "payload": { "order_id": "order_123" }
   }'
 ```
 
-```typescript
-const run = await client.triggerJob({
-  pathParams: { jobID: "job_charge_card" }, // the job id, not its slug
-  body: { payload: { orderId: "order_123" } },
-  headers: { "X-Idempotency-Key": "order_123_charge" },
-});
-```
-
 Strait stores the first request for the key and returns the same run when you send that request again, even after the run has finished, failed, or been canceled.
 
-A key is held for 24 hours from the trigger that created its run, and past that for as long as the run is still unfinished, paused included. A run that ended `expired` never did its work, so it keeps its key until retention deletes it. After that, the same key starts a new run. To free a key early, call `DELETE /v1/runs/{runID}/idempotency-key`. Keys belong to one job in one project and environment, so the same string used elsewhere does not collide.
+A key is held for 24 hours from the trigger that created its run, and past that for as long as the run is still unfinished, paused included. A run that ended `expired` never did its work, so it keeps its key until retention deletes it. After that, the same key starts a new run. To free a key early, call `DELETE /v2/runs/{run_id}/idempotency-key`. Keys belong to one job, pipeline or workflow in one project and environment, so the same string used elsewhere does not collide.
 
 Keys that start with `schedule:` are the ones scheduled runs use, and a trigger that sends one is refused with `400`.
 
@@ -42,7 +34,8 @@ A key stands for one request. For 24 hours Strait remembers what each caller sen
   "error": {
     "code": "validation_failed",
     "message": "idempotency key reused with a different request"
-  }
+  },
+  "request_id": "req_abc123"
 }
 ```
 
@@ -52,11 +45,13 @@ The run's own key is not compared. Another API key that triggers the same job wi
 
 ### Retrying after a failed or rejected request
 
-A trigger the API rejects before it creates a run, such as a `429` from the rate limiter, does not hold its key: retry with the same key once the limit clears. If the API process dies after it created the run, the retry with the same key returns that run. A retry that arrives while the first request is still being processed gets `409 Conflict`; wait and retry.
+A trigger the API rejects before it creates a run, such as a `429` from the rate limiter, does not hold its key: retry with the same key once the limit clears. If the API process dies after it created the run, the retry with the same key returns that run. A retry that arrives while the first request is still being processed gets `409` with the code `conflict`. Wait and retry.
 
 ## Other Endpoints
 
-`Idempotency-Key` (or `X-Idempotency-Key`) also works on the other `POST` endpoints that create things, such as creating a job, a pipeline, or an environment. A repeat of a successful request within 24 hours gets the first response with the header `Idempotency-Replayed: true`, and a different request with the same key gets `422`. A request that failed does not hold its key. Endpoints that return a new secret, such as creating an API key, ignore the header.
+The same header works on the other `POST` routes that create things, such as creating a job, a pipeline, or an environment. A repeat of a successful request within 24 hours gets the first response with the header `Idempotency-Replayed: true`, and a different request with the same key gets `422`. A request that failed does not hold its key. Endpoints that return a new secret, such as creating an API key, ignore the header.
+
+`X-Idempotency-Key` is an older name of the header and means the same. When a request has both, `Idempotency-Key` wins. An event has a name of its own, its [`dedupe_key`](/concepts/event-sources#send-an-event).
 
 ## Payload-Based Deduplication
 
@@ -75,11 +70,11 @@ Any trigger with an identical payload within the window returns the existing run
 
 | Method | Set by | Scope | Window |
 | --- | --- | --- | --- |
-| **Idempotency Key** | `X-Idempotency-Key` header | Per job | 24 hours, longer while the run is unfinished or `expired` |
+| **Idempotency Key** | `Idempotency-Key` header | Per job, pipeline or workflow | 24 hours, longer while the run is unfinished or `expired` |
 | **Payload Dedup** | `dedup_window_secs` on the job | Per job | Configurable (e.g. 60s) |
 
 <Tip>
-Use `X-Idempotency-Key` for critical operations where you control the caller. Use `dedup_window_secs` as a safety net against accidental double-submits or client retry loops.
+Use `Idempotency-Key` for critical operations where you control the caller. Use `dedup_window_secs` as a safety net against accidental double-submits or client retry loops.
 </Tip>
 
 ## Calls to Your Code
@@ -93,14 +88,14 @@ Record the key with the side effect it protects, and answer a repeat without doi
 
 ## Webhook Delivery Headers
 
-Outbound webhook deliveries include three identity headers:
+Outbound webhook deliveries include four identity headers:
 
 - `X-Strait-Dedupe-Key`: names what the delivery announces. Dedup on this header: if your handler sees a key twice, treat the second call as a no-op. See [which requests share a key](/concepts/webhook-subscriptions#dropping-duplicate-deliveries).
 - `X-Strait-Replay-Key`: stable across every retry of one delivery record. Two records about the same change have different replay keys.
 - `X-Strait-Event-ID`: the change the delivery announces, the same across subscriptions, retries and replays. Not every delivery has one: see [event ids](/concepts/webhook-subscriptions#event-ids).
 - `X-Strait-Idempotency-Key`: changes on every attempt. Useful for tracing an individual attempt.
 
-Treat all three as opaque values. Verify webhook authenticity with `X-Strait-Signature`.
+Treat all four as opaque values. Verify webhook authenticity with `X-Strait-Signature`.
 
 ## Related
 

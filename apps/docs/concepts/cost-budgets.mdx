@@ -40,7 +40,7 @@ A run can also report what it spends itself, for example on a model provider, so
 Call the SDK endpoint from your job with the run token Strait sent in the `X-Run-Token` header. Send the **total** this execution has spent so far, not the amount since the last call:
 
 ```bash
-curl -X POST "http://localhost:8080/sdk/v1/runs/$RUN_ID/cost" \
+curl -X POST "http://localhost:8080/v2/sdk/runs/$RUN_ID/cost" \
   -H "Authorization: Bearer $RUN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"cost_microusd": 125000}'
@@ -62,7 +62,7 @@ Reported cost counts against every budget that applies to the run and shows unde
 
 | `on_breach` | Effect of the report |
 | :--- | :--- |
-| `block` | A running run ends as `dead_letter` with `failure_reason` `non_retryable`. The response has `stop: true`. When the dead letter queue is full and the server rejects overflow, it ends as `failed` instead. |
+| `block` | A running run ends as `dead_letter` with `failure_reason` `non_retryable`. The response has `stop: true`. When the project has as many dead letters as it may hold and the server rejects more, it ends as `failed` instead. |
 | `hold` | A running run is `paused` for approval. The response has `stop: true`. When it is released, Strait calls your job again from the start. |
 | `warn` | The run goes on, and `budget.breached` is published. |
 
@@ -70,12 +70,12 @@ Cost reads show reported cost in a field of its own, never added to the priced t
 
 | Read | Field |
 | :--- | :--- |
-| `GET /v1/analytics/costs` | `reported_cost_microusd`, next to `total_spend_microusd` |
-| `GET /v1/analytics/costs/trends` | `reported_cost_microusd` per period, next to `spend_microusd` |
-| `GET /v1/usage/history` | `reported_cost_microusd` per day, next to `spend_microusd` |
-| `GET /v1/usage/projects` | `reported_cost_microusd` per project, next to `total_microusd` |
-| `GET /v1/usage/export` | the `reported_cost_usd` column, after `total_usd` |
-| `GET /v1/usage/anomalies` | `reported_cost_microusd` and `avg_7d_reported_cost_microusd` |
+| `GET /v2/analytics/costs` | `reported_cost_microusd`, next to `total_spend_microusd` |
+| `GET /v2/analytics/cost-trends` | `reported_cost_microusd` per period, next to `spend_microusd` |
+| `GET /v2/organizations/{organization_id}/usage-history` | `reported_cost_microusd` per day, next to `spend_microusd` |
+| `GET /v2/organizations/{organization_id}/usage-by-project` | `reported_cost_microusd` per project, next to `total_microusd` |
+| `GET /v2/organizations/{organization_id}/usage-export` | the `reported_cost_usd` column, after `total_usd` |
+| `GET /v2/organizations/{organization_id}/usage-anomalies` | `reported_cost_microusd` and `avg_7d_reported_cost_microusd` |
 
 The two analytics reads need [ClickHouse](/concepts/clickhouse-analytics) and count a run once it has finished. The usage reads do not.
 
@@ -87,23 +87,33 @@ The endpoint answers `409` when the run is no longer executing this attempt, and
 
 ## Setting a budget
 
-A project or job budget is identified by its scope and period: sending it again changes it.
+Create a budget for a project or for one job with `POST`. It needs `usage:write`.
 
 ```bash
-curl -X PUT http://localhost:8080/v1/cost-budgets \
+curl -X POST http://localhost:8080/v2/cost-budgets \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "scope": "job",
-    "scope_id": "019b2f6e-9d2b-7a4f-8e51-6b7c8d9e0f1a",
+    "scope_id": "job_01ma47ahe7fhfrztc0j3r8me8g",
     "period": "day",
     "limit_microusd": 5000000,
     "on_breach": "hold"
   }'
 ```
 
-`GET /v1/cost-budgets?project_id=...` lists the project's budgets with what each has spent in its current period. `DELETE /v1/cost-budgets/{budgetID}?project_id=...` removes one.
+There is one budget for each scope and period. A second one answers `409` with the code `conflict`. Change the first one instead:
+
+```bash
+curl -X PATCH "http://localhost:8080/v2/cost-budgets/$STRAIT_BUDGET_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "limit_microusd": 8000000 }'
+```
+
+`GET /v2/cost-budgets` lists the budgets of the project with what each has spent in its current period. `GET` and `DELETE /v2/cost-budgets/{cost_budget_id}` read and remove one.
+
+For the budget of a month, create one with `"scope": "project"` and `"period": "month"`. Read it with `GET /v2/cost-budgets?scope=project&period=month`. The list is empty when there is none.
 
 A project key manages its own project's budgets. A key bound to one environment cannot, because budgets cover the whole project.
 
@@ -113,10 +123,12 @@ An organization budget counts the spend of every project in the organization. Re
 
 | Request | Does |
 | :--- | :--- |
-| `GET /v1/organizations/{orgID}/cost-budgets` | Lists the budgets and the timezone. |
-| `PUT /v1/organizations/{orgID}/cost-budgets` | Sets the budget of a `period`. |
-| `DELETE /v1/organizations/{orgID}/cost-budgets/{budgetID}` | Removes a budget. |
-| `PUT /v1/organizations/{orgID}/cost-budget-timezone` | Sets the timezone, as an IANA name such as `Europe/Berlin`. The change is written to the audit log. |
+| `GET /v2/organizations/{organization_id}/cost-budgets` | Lists the budgets. |
+| `POST /v2/organizations/{organization_id}/cost-budgets` | Creates the budget of a `period`. A second one answers `409`. |
+| `PATCH /v2/organizations/{organization_id}/cost-budgets/{cost_budget_id}` | Changes a budget. |
+| `DELETE /v2/organizations/{organization_id}/cost-budgets/{cost_budget_id}` | Removes a budget. |
+| `GET /v2/organizations/{organization_id}/cost-budget-timezone` | Reads the timezone. |
+| `PATCH /v2/organizations/{organization_id}/cost-budget-timezone` | Sets the timezone, as an IANA name such as `Europe/Berlin`. The change is written to the audit log. |
 
 ## When several budgets apply
 
@@ -134,16 +146,15 @@ runs only, including runs a workflow step starts.
 - When the call ends, its cost is written once, under that call. A workflow run that makes several calls is
   charged for each one. A call that never went out, for example one that reached no worker, costs nothing.
 - At a `block` budget the workflow run fails with `failure_reason` `non_retryable` and is not retried.
-- At a `hold` budget the workflow run is `paused` and listed with the held runs below, with its `workflow_id` in
-  place of a `job_id`. It is approved and released like a held job run.
+- At a `hold` budget the workflow run is `paused` and listed with the held runs below, with its `target`, as a job run. It is approved and released like a held job run.
 
 ## Held runs
 
 ```bash
-curl "http://localhost:8080/v1/cost-holds?project_id=$PROJECT_ID" \
+curl "http://localhost:8080/v2/cost-holds" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 
-curl -X POST "http://localhost:8080/v1/cost-holds/$RUN_ID/approve?project_id=$PROJECT_ID" \
+curl -X POST "http://localhost:8080/v2/cost-holds/$RUN_ID/approve" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -153,52 +164,16 @@ Who may approve depends on which budget holds the run:
 
 | Holding budget | Who may approve |
 | :--- | :--- |
-| Project or job | `projects:manage` in the project, an organization key, or the management secret |
-| Organization | An organization key, an owner or admin of the organization signed in to the dashboard, or the management secret |
+| Project or job | `usage:write` in the project, or an organization key |
+| Organization | An organization key, or an owner or admin of the organization signed in to the dashboard |
 
-A run held by both needs a caller who may approve both, such as an owner who also holds `projects:manage` in the project. An owner or admin needs no role in the project to approve an organization hold: send the request with the run's project in `X-Project-Id` and `project_id`.
+A run held by both needs a caller who may approve both, such as an owner who also holds `usage:write` in the project. An owner or admin needs no role in the project to approve an organization hold: send the request with the run's project in `X-Project-Id`.
 
 You do not have to approve: when you raise or remove the budget, or its next day or month begins, Strait queues the held runs again within about 15 seconds.
 
 You can also pause a held run yourself. It then leaves the list of held runs and stays paused until you resume it, whatever room the budget gets.
 
 A held run that executes a step of a [paused pipeline run](/concepts/pipelines#pause-and-resume) is not queued before the pipeline run is resumed, also when you approve it.
-
-## Monthly project budget
-
-`/v1/project-budget` reads and writes one budget, the project's `month` budget.
-
-```bash
-curl -X PUT http://localhost:8080/v1/project-budget \
-  -H "Authorization: Bearer $STRAIT_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-    "budget_microusd": 100000000,
-    "action": "reject"
-  }'
-```
-
-`action` is `reject` (the same as `block`), `notify` (the same as `warn`), or `hold`. A `budget_microusd` of `-1` removes the budget.
-
-<Warning>
-This route keeps its field names, but these behaviors changed:
-
-- Only `-1` removes the budget. Any other negative value is rejected with `400`; before, it removed the budget.
-- A budget of `0` allows nothing, so with `reject` it refuses every run. Before, runs were let through until the month had some spend.
-- A budget set with `block` reads back as `reject`.
-- The month begins in the project's timezone, not in UTC.
-</Warning>
-
-```json
-{
-  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  "monthly_budget_microusd": 100000000,
-  "budget_action": "reject",
-  "current_spend_microusd": 81250000,
-  "percent_used": 81.25
-}
-```
 
 ## Alerts
 
