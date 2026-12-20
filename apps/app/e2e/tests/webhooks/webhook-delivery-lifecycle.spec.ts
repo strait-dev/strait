@@ -27,14 +27,15 @@ test.describe("Webhook delivery lifecycle", () => {
     const redactedWebhookUrl = api.shownURL(webhookUrl);
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["pipeline.completed"],
+      event_types: ["run.completed"],
+      kinds: ["pipeline"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
     const pendingDelivery = await api.seedPendingWebhookDelivery({
       subscription_id: webhook.id,
       webhook_url: webhookUrl,
-      event_type: "pipeline.completed",
+      event_type: "run.completed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(pendingDelivery.id));
 
@@ -70,7 +71,7 @@ test.describe("Webhook delivery lifecycle", () => {
     const webhookUrl = api.fakeEndpoint("/status/500?name=webhook-dead");
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["pipeline.failed"],
+      event_types: ["run.failed"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
@@ -82,7 +83,7 @@ test.describe("Webhook delivery lifecycle", () => {
       max_attempts: 3,
       last_status_code: 500,
       last_error: "server error: status 500",
-      event_type: "pipeline.failed",
+      event_type: "run.failed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(deadDelivery.id));
 
@@ -121,7 +122,7 @@ test.describe("Webhook delivery lifecycle", () => {
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(webhookRow(page, webhook.id)).toHaveCount(0);
 
-    const subscriptions = await api.listWebhooks({ limit: 100 });
+    const subscriptions = await api.listWebhooks();
     expect(subscriptions.data.map((sub) => sub.id)).not.toContain(webhook.id);
   });
 });

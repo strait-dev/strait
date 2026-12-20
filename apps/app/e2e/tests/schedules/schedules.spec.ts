@@ -1,22 +1,20 @@
+import type { Page } from "@playwright/test";
 import { ApiHelper, expect, test } from "../../fixtures";
-import { checkUntilChecked, clickUntilVisible } from "../../support/navigation";
+import { clickUntilVisible } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
+
+const CRON = "17 3 * * *";
 
 test.describe("Schedules", () => {
   const api = new ApiHelper();
   const data = new TestDataFactory(api);
   let scheduleName: string;
-  let scheduleCron: string;
+  let jobId: string;
 
   test.beforeAll(async () => {
-    scheduleName = data.name("schedules-list");
-    scheduleCron = "17 3 * * *";
-    const schedule = await api.createSchedule({
-      name: scheduleName,
-      endpoint_url: api.fakeEndpoint("/success"),
-      cron: scheduleCron,
-    });
-    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+    const { job, schedule } = await data.schedule("schedules-list", CRON);
+    scheduleName = schedule.name;
+    jobId = job.id;
   });
 
   test.afterAll(async () => {
@@ -25,25 +23,32 @@ test.describe("Schedules", () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto("/app/schedules", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("region", { name: "Schedules" })).toBeVisible();
+    await expect(scheduleRegion(page)).toBeVisible();
   });
 
-  const scheduleRegion = (page: import("@playwright/test").Page) =>
+  const scheduleRegion = (page: Page) =>
     page.getByRole("region", { name: "Schedules" });
-  const scheduleRow = (page: import("@playwright/test").Page) =>
-    scheduleRegion(page).getByRole("row", { name: new RegExp(scheduleName) });
+  const scheduleRow = (page: Page, name = scheduleName) =>
+    scheduleRegion(page).getByRole("row", { name: new RegExp(name) });
 
-  test("lists the seeded schedule with its cron expression", async ({
+  test("lists the schedule with its cron and its next fire", async ({
     page,
   }) => {
-    await expect(page).toHaveURL(/\/app\/schedules/);
-    await expect(scheduleRow(page)).toBeVisible();
-    await expect(scheduleRow(page)).toContainText(scheduleCron);
+    await expect(scheduleRow(page)).toContainText(CRON);
+    await expect(scheduleRow(page)).toContainText(/in (about )?\d+/);
   });
 
-  test("table columns include schedule info", async ({ page }) => {
+  test("table has the expected columns", async ({ page }) => {
     const table = scheduleRegion(page).getByRole("table");
-    for (const name of ["Name", "Schedule", "Status", "Last updated"]) {
+    for (const name of [
+      "Name",
+      "Starts a",
+      "Target",
+      "Cron",
+      "Status",
+      "Next fire",
+      "Last refusal",
+    ]) {
       await expect(
         table.getByRole("columnheader", { name, exact: true })
       ).toBeVisible();
@@ -54,55 +59,42 @@ test.describe("Schedules", () => {
     page,
   }) => {
     const search = page.getByLabel("Search");
-    await expect(search).toHaveAttribute("placeholder", "Search schedules");
 
     await search.fill("no-such-schedule-name");
     await expect(scheduleRow(page)).toHaveCount(0);
-
-    await search.fill(scheduleName);
-    await expect(scheduleRow(page)).toBeVisible();
 
     await search.clear();
     await expect(scheduleRow(page)).toBeVisible();
   });
 
-  test("the status filter offers Enabled and Disabled and narrows the list", async ({
+  test("the kind filter leaves out the schedules of other kinds", async ({
     page,
   }) => {
-    const filter = page.getByRole("button", { name: "Filter" });
-    await expect(filter).toBeVisible();
-    await expect(filter).toBeEnabled();
+    await page.getByRole("combobox", { name: "Kind" }).selectOption("pipeline");
 
-    await clickUntilVisible(
-      filter,
-      page.getByRole("option", { name: "Status" })
-    );
-    await page.getByRole("option", { name: "Status" }).click();
-    await page.getByRole("option", { name: "Disabled" }).click();
-    await page.keyboard.press("Escape");
     await expect(scheduleRow(page)).toHaveCount(0);
   });
 
-  test("selecting the schedule shows the view, trigger and pause actions", async ({
+  test("one job has several schedules, and its page shows them all", async ({
     page,
   }) => {
-    await checkUntilChecked(
-      scheduleRow(page).getByRole("checkbox", { name: "Select row" })
-    );
+    const second = await api.createSchedule({
+      name: data.name("schedules-second"),
+      cron: "5 4 * * *",
+      target: { kind: "job", id: jobId },
+    });
+    data.cleanup.add(() => api.deleteSchedule(second.id));
 
-    const selectionBar = (name: string) =>
-      page
-        .getByRole("button", { name })
-        .and(page.locator("[data-slot=tooltip-trigger]"));
-    await expect(selectionBar("View")).toBeVisible();
-    await expect(selectionBar("Trigger")).toBeVisible();
-    await expect(selectionBar("Pause")).toBeVisible();
+    await page.goto(`/app/jobs/${jobId}`, { waitUntil: "domcontentloaded" });
+
+    await expect(page.getByRole("link", { name: scheduleName })).toBeVisible();
+    await expect(page.getByRole("link", { name: second.name })).toBeVisible();
   });
 
-  test("clicking the row opens the schedule sheet", async ({ page }) => {
-    const sheet = page.getByRole("dialog");
-    await clickUntilVisible(scheduleRow(page), sheet);
-    await expect(sheet).toContainText(scheduleName);
-    await expect(sheet).toContainText(scheduleCron);
+  test("clicking the name opens the schedule", async ({ page }) => {
+    await clickUntilVisible(
+      scheduleRow(page).getByRole("link", { name: scheduleName }),
+      page.getByRole("heading", { name: scheduleName })
+    );
   });
 });

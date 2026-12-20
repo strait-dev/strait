@@ -22,6 +22,11 @@ test.describe("Two-factor authentication", () => {
       )
     ).toBeVisible();
     await expect(
+      panel.getByText(
+        "The code is asked only when you sign in with your password."
+      )
+    ).toBeVisible();
+    await expect(
       panel.getByRole("button", { name: "Enable 2FA" })
     ).toBeVisible();
   });

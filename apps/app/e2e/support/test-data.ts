@@ -154,6 +154,20 @@ export class TestDataFactory {
     return { id, summary: approval.summary };
   }
 
+  /** A job and a schedule that starts it. */
+  async schedule(prefix: string, cron: string) {
+    const job = await this.job(`${prefix}-job`);
+    const schedule = await this.api.createSchedule({
+      name: this.name(prefix),
+      cron,
+      target: { kind: "job", id: job.id },
+    });
+    this.cleanup.add(() =>
+      this.api.deleteSchedule(schedule.id).catch(() => undefined)
+    );
+    return { job, schedule };
+  }
+
   async webhook(prefix: string, eventTypes = ["run.completed"]) {
     const webhook = await this.api.createWebhook({
       webhook_url: this.api.fakeEndpoint(`/echo?name=${prefix}`),

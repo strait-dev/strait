@@ -55,7 +55,7 @@ test.describe("Dogfood gRPC worker journey", () => {
     } finally {
       stopWorker(worker);
       await api.revokeApiKey(apiKey.id).catch(() => undefined);
-      const jobs = await api.listJobs({ search: jobName, limit: 100 });
+      const jobs = await api.listJobs({ search: jobName });
       await Promise.all(
         jobs.data
           .filter((job) => job.name === jobName)
@@ -141,7 +141,7 @@ async function waitForWorker(api: ApiHelper, workerId: string) {
 async function waitForJobIdByName(api: ApiHelper, name: string) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const jobs = await api.listJobs({ search: name, limit: 100 });
+    const jobs = await api.listJobs({ search: name });
     const match = jobs.data.find((job) => job.name === name);
     if (match?.id) {
       return match.id;
@@ -177,7 +177,7 @@ async function waitForLatestJobRunId(
 ) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    const runs = await api.listRuns({ job_id: jobId, limit: 10 });
+    const runs = await api.listRuns({ target_id: jobId, limit: 10 });
     const runId = runs.data[0]?.id;
     if (runId) {
       return runId;

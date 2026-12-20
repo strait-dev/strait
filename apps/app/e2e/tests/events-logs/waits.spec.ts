@@ -3,7 +3,7 @@ import { ApiHelper, expect, test } from "../../fixtures";
 import { clickUntilVisible, fillUntil } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 
-test.describe("Logs", () => {
+test.describe("Waits", () => {
   test.describe.configure({ timeout: 120_000 });
 
   const api = new ApiHelper();
@@ -11,7 +11,7 @@ test.describe("Logs", () => {
   let eventKey: string;
   let otherEventKey: string;
 
-  /** Park a pipeline run on a wait_for_event step so the logs list has a waiting event. */
+  /** Park a pipeline run on a wait_for_event step so the list has a wait. */
   async function seedWaitingEvent(prefix: string) {
     const key = data.name(prefix);
     const pipeline = await api.createPipeline({
@@ -27,13 +27,13 @@ test.describe("Logs", () => {
     });
     data.cleanup.add(() => api.deletePipeline(pipeline.id));
     const pipelineRun = await api.triggerPipeline(pipeline.id, {
-      source: "logs-e2e",
+      source: "waits-e2e",
       event_key: key,
     });
     data.cleanup.add(() =>
       api.sendEvent(key, { cleanup: true }).catch(() => undefined)
     );
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) =>
         event.event_key === key &&
         event.pipeline_run_id === pipelineRun.id &&
@@ -45,8 +45,8 @@ test.describe("Logs", () => {
 
   test.beforeAll(async () => {
     test.setTimeout(120_000);
-    eventKey = await seedWaitingEvent("logs-a");
-    otherEventKey = await seedWaitingEvent("logs-b");
+    eventKey = await seedWaitingEvent("waits-a");
+    otherEventKey = await seedWaitingEvent("waits-b");
   });
 
   test.afterAll(async () => {
@@ -54,52 +54,59 @@ test.describe("Logs", () => {
   });
 
   test.beforeEach(async ({ page }) => {
-    await page.goto("/app/logs", { waitUntil: "domcontentloaded" });
-    await expect(logsRegion(page).getByRole("table")).toBeVisible();
+    await page.goto("/app/waits", { waitUntil: "domcontentloaded" });
+    await expect(waitsRegion(page).getByRole("table")).toBeVisible();
   });
 
-  const logsRegion = (page: Page) => page.getByRole("region", { name: "Logs" });
-  const logRow = (page: Page, key: string) =>
-    logsRegion(page).getByRole("row", { name: new RegExp(key) });
+  const waitsRegion = (page: Page) =>
+    page.getByRole("region", { name: "Waits" });
+  const waitRow = (page: Page, key: string) =>
+    waitsRegion(page).getByRole("row", { name: new RegExp(key) });
 
-  test("lists the seeded events with their status", async ({ page }) => {
-    await expect(page).toHaveURL(/\/app\/logs/);
-    await expect(logRow(page, eventKey)).toBeVisible();
-    await expect(logRow(page, eventKey)).toContainText(/waiting/i);
-    await expect(logRow(page, otherEventKey)).toBeVisible();
+  test("lists the seeded waits with their status", async ({ page }) => {
+    await expect(page).toHaveURL(/\/app\/waits/);
+    await expect(waitRow(page, eventKey)).toBeVisible();
+    await expect(waitRow(page, eventKey)).toContainText(/waiting/i);
+    await expect(waitRow(page, otherEventKey)).toBeVisible();
   });
 
   test("table has the expected columns", async ({ page }) => {
-    const table = logsRegion(page).getByRole("table");
-    for (const name of ["Status", "Event key", "Source", "Type", "Time"]) {
+    const table = waitsRegion(page).getByRole("table");
+    for (const name of [
+      "Status",
+      "Event key",
+      "Source",
+      "Type",
+      "Waiting since",
+    ]) {
       await expect(
         table.getByRole("columnheader", { name, exact: true })
       ).toBeVisible();
     }
   });
 
-  test("search narrows the list to the matching event and clears", async ({
+  test("search narrows the list to the matching wait and clears", async ({
     page,
   }) => {
     const search = page.getByLabel("Search");
-    await expect(search).toHaveAttribute("placeholder", "Search events");
+    await expect(search).toHaveAttribute("placeholder", "Search waits");
 
     await fillUntil(search, eventKey, async () => {
-      await expect(logRow(page, otherEventKey)).toHaveCount(0, {
+      await expect(waitRow(page, otherEventKey)).toHaveCount(0, {
         timeout: 2000,
       });
     });
-    await expect(logRow(page, eventKey)).toBeVisible();
+    await expect(waitRow(page, eventKey)).toBeVisible();
 
     await search.clear();
-    await expect(logRow(page, otherEventKey)).toBeVisible();
+    await expect(waitRow(page, otherEventKey)).toBeVisible();
   });
 
-  test("clicking a row expands its event detail and close hides it", async ({
+  test("clicking a row expands its detail and close hides it", async ({
     page,
   }) => {
     const detail = page.getByRole("button", { name: "Close" });
-    await clickUntilVisible(logRow(page, eventKey), detail);
+    await clickUntilVisible(waitRow(page, eventKey), detail);
     await expect(
       page.getByRole("paragraph").filter({ hasText: eventKey })
     ).toBeVisible();

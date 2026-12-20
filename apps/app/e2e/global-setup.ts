@@ -10,6 +10,7 @@ import {
   ensureProjectExists,
   ensureProjectRbacExists,
   ensureUserExists,
+  syncOrgMembers,
 } from "./setup/db";
 import { loadE2EEnv } from "./support/env";
 import {
@@ -79,6 +80,7 @@ export default async function globalSetup() {
         orgId,
         projectId
       );
+      await syncOrgMembers(pool, orgId, apiURL, internalSecret);
       await ensureProjectRbacExists(pool, projectId, user.id, limitedUser.id);
 
       fs.mkdirSync("playwright/.auth", { recursive: true });

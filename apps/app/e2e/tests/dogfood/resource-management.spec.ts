@@ -86,7 +86,7 @@ test.describe("Dogfood resource management", () => {
         max_attempts: 4,
         timeout_secs: 12,
         retry_strategy: "fixed",
-        execution_mode: "http",
+        dispatch_mode: "http",
         queue: editedQueue,
         enabled: false,
       });
@@ -104,99 +104,60 @@ test.describe("Dogfood resource management", () => {
       .toHaveLength(0);
   });
 
-  test("creates, edits, and deletes a schedule from the dashboard", async ({
+  test("creates, edits, pauses, resumes, and deletes a schedule from the dashboard", async ({
     api,
     page,
   }) => {
+    const data = new TestDataFactory(api);
+    const job = await data.job("dogfood-schedule-job");
     const name = `e2e-dogfood-schedule-${Date.now()}`;
     const editedName = `${name}-edited`;
-    const editedDescription = "Edited schedule from the local dogfood suite";
-    const editedEndpointUrl = api.fakeEndpoint("/echo?name=edited-schedule");
-    const editedQueue = `dogfood-schedule-${Date.now()}`;
+    const read = async () => (await api.listSchedules(job.id)).data[0];
 
-    await page.goto("/app/schedules?create=1", {
-      waitUntil: "domcontentloaded",
-    });
-    await expect(
-      page.getByRole("heading", { name: "Create schedule" })
-    ).toBeVisible();
-    await fillJobDialog(page, {
-      name,
-      endpointUrl: api.fakeEndpoint("/success"),
-      cron: "*/10 * * * *",
-    });
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Create schedule" })
-      .click();
-
-    await searchAndExpect(page, "Search", name);
-    const created = await waitForJobIdByName(api, name);
-
-    await openRowAction(page, name, "Edit");
-    await fillJobDialog(page, {
-      name: editedName,
-      description: editedDescription,
-      endpointUrl: editedEndpointUrl,
-      cron: "*/15 * * * *",
-      maxAttempts: "5",
-      timeoutSecs: "11",
-      retryStrategy: "linear",
-      queueName: editedQueue,
-    });
-    await page.getByRole("button", { name: "Save schedule" }).click();
-
-    await searchAndExpect(page, "Search", editedName);
-    await expect
-      .poll(async () => await api.getJob(String(created)), {
-        timeout: 15_000,
-      })
-      .toMatchObject({
-        name: editedName,
-        description: editedDescription,
-        endpoint_url: api.shownURL(editedEndpointUrl),
-        cron: "*/15 * * * *",
-        max_attempts: 5,
-        timeout_secs: 11,
-        retry_strategy: "linear",
-        execution_mode: "http",
-        queue: editedQueue,
-        enabled: true,
+    try {
+      await page.goto("/app/schedules?create=1", {
+        waitUntil: "domcontentloaded",
       });
+      const dialog = page.getByRole("dialog");
+      await expect(
+        dialog.getByRole("heading", { name: "Create schedule" })
+      ).toBeVisible();
+      await dialog.getByLabel("Name").fill(name);
+      await dialog.getByLabel("Job", { exact: true }).selectOption(job.id);
+      await dialog.getByLabel("Cron").fill("*/10 * * * *");
+      await dialog.getByRole("button", { name: "Create schedule" }).click();
+      await searchAndExpect(page, "Search", name);
 
-    await openRowAction(page, editedName, "Trigger");
-    const runId = await waitForJobRunId(api, String(created), 20_000);
-    await api.waitForRunStatus(runId, ["completed"], 60_000);
+      await openRowAction(page, name, "Edit");
+      await dialog.getByLabel("Name").fill(editedName);
+      await dialog.getByLabel("Cron").fill("*/15 * * * *");
+      await dialog.getByRole("button", { name: "Save schedule" }).click();
+      await searchAndExpect(page, "Search", editedName);
+      await expect
+        .poll(read)
+        .toMatchObject({ name: editedName, cron: "*/15 * * * *" });
 
-    await openRowAction(page, editedName, "Pause / Resume");
-    await expect
-      .poll(async () => (await api.getJob(String(created))).paused, {
-        timeout: 15_000,
-      })
-      .toBe(true);
+      await openRowAction(page, editedName, "Pause");
+      await dialog.getByLabel("Reason").fill("Moving hosts");
+      await dialog.getByRole("button", { name: "Pause schedule" }).click();
+      await expect
+        .poll(async () => (await read()).pause_reason)
+        .toBe("Moving hosts");
 
-    await openRowAction(page, editedName, "Pause / Resume");
-    await expect
-      .poll(async () => (await api.getJob(String(created))).paused, {
-        timeout: 15_000,
-      })
-      .toBe(false);
+      await openRowAction(page, editedName, "Resume");
+      await expect.poll(async () => (await read()).paused_at).toBeNull();
 
-    await openRowAction(page, editedName, "Delete").catch(async () => {
-      const row = page.getByRole("row", { name: new RegExp(editedName) });
-      await row.getByRole("checkbox", { name: "Select row" }).click();
-      await page.getByRole("button", { name: "Delete" }).last().click();
-    });
-    await page.getByRole("button", { name: "Delete schedule" }).click();
-    await expect
-      .poll(
-        async () =>
-          (await api.listJobs({ search: editedName })).data.filter(
-            (job) => job.name === editedName
-          ),
-        { timeout: 15_000 }
-      )
-      .toHaveLength(0);
+      await openRowAction(page, editedName, "Delete");
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Delete" })
+        .click();
+      await expect
+        .poll(async () => (await api.listSchedules(job.id)).data)
+        .toHaveLength(0);
+    } finally {
+      await data.cleanup.run();
+    }
   });
 
   test("creates, triggers, pauses, resumes, and deletes a simple pipeline from the dashboard", async ({
@@ -321,7 +282,7 @@ test.describe("Dogfood resource management", () => {
         "completed",
         "completed",
       ]);
-      expect(stepRuns.every((step) => !!step.job_run_id)).toBe(true);
+      expect(stepRuns.every((step) => !!step.pipeline?.job_run_id)).toBe(true);
     } finally {
       await data.cleanup.run();
     }
@@ -402,7 +363,7 @@ test.describe("Dogfood resource management", () => {
       await waitForWorker(api, workerId);
       const workerJob = await data.job("dogfood-pipeline-grpc-step", {
         endpoint_url: undefined,
-        execution_mode: "worker",
+        dispatch_mode: "worker",
         queue_name: queueName,
       });
       const httpJob = await data.job("dogfood-pipeline-http-after-grpc", {
@@ -441,10 +402,12 @@ test.describe("Dogfood resource management", () => {
       ]);
 
       const workerStepRun = stepRuns[0];
-      expect(workerStepRun.job_run_id).toBeTruthy();
-      const workerRun = await api.getRun(String(workerStepRun.job_run_id));
+      expect(workerStepRun.pipeline?.job_run_id).toBeTruthy();
+      const workerRun = await api.getRun(
+        String(workerStepRun.pipeline?.job_run_id)
+      );
       expect(workerRun).toMatchObject({
-        job_id: workerJob.id,
+        target: { kind: "job", id: workerJob.id },
         status: "completed",
       });
     } finally {
@@ -459,7 +422,7 @@ type PipelineStepRun = {
   id: string;
   step_ref: string;
   status: string;
-  job_run_id?: string;
+  pipeline?: { job_run_id?: string };
   error?: string;
 };
 
@@ -469,7 +432,6 @@ async function fillJobDialog(
     name: string;
     endpointUrl: string;
     description?: string;
-    cron?: string;
     maxAttempts?: string;
     timeoutSecs?: string;
     retryStrategy?: string;
@@ -481,9 +443,6 @@ async function fillJobDialog(
   await page.getByLabel("Endpoint URL").fill(values.endpointUrl);
   if (values.description !== undefined) {
     await page.getByLabel("Description").fill(values.description);
-  }
-  if (values.cron) {
-    await page.getByLabel("Cron").fill(values.cron);
   }
   if (values.maxAttempts) {
     await page.getByLabel("Max attempts").fill(values.maxAttempts);
@@ -509,7 +468,7 @@ async function fillJobDialog(
 async function waitForJobIdByName(api: ApiHelper, name: string) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const jobs = await api.listJobs({ search: name, limit: 100 });
+    const jobs = await api.listJobs({ search: name });
     const match = jobs.data.find((job) => job.name === name);
     if (match?.id) {
       return match.id;
@@ -517,23 +476,6 @@ async function waitForJobIdByName(api: ApiHelper, name: string) {
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(`Job ${name} was not created`);
-}
-
-async function waitForJobRunId(
-  api: ApiHelper,
-  jobId: string,
-  timeout = 20_000
-) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) {
-    const runs = await api.listRuns({ job_id: jobId, limit: 10 });
-    const runId = runs.data[0]?.id;
-    if (runId) {
-      return runId;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  throw new Error(`No run appeared for job ${jobId}`);
 }
 
 async function openCreateDialog(
@@ -560,7 +502,7 @@ async function openCreateDialog(
 async function waitForPipelineIdByName(api: ApiHelper, name: string) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const pipelines = await api.listPipelines({ limit: 100 });
+    const pipelines = await api.listPipelines();
     const match = pipelines.data.find((pipeline) => pipeline.name === name);
     if (match?.id) {
       return match.id;
@@ -640,9 +582,7 @@ async function waitForPipelineStepRuns(
   ]);
 
   while (Date.now() < deadline) {
-    const stepRuns = await api.listPipelineStepRuns(pipelineRunId, {
-      limit: expectedCount,
-    });
+    const stepRuns = await api.listPipelineStepRuns(pipelineRunId);
     if (
       stepRuns.data.length >= expectedCount &&
       stepRuns.data
@@ -768,7 +708,7 @@ async function rowActionResultVisible(page: Page, actionName: string) {
     return (
       (await appearsWithin(page.getByRole("alertdialog"), 5000)) ||
       (await appearsWithin(
-        page.getByRole("button", { name: /^Delete (job|schedule|pipeline)$/ }),
+        page.getByRole("button", { name: /^Delete (job|pipeline)$/ }),
         1000
       ))
     );

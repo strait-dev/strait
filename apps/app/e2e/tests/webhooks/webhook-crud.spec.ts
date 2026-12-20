@@ -58,7 +58,7 @@ test.describe("Webhook CRUD", () => {
 
     await expect(webhookRow(page, id)).toHaveCount(0);
     await expect(async () => {
-      const remaining = await api.listWebhooks({ limit: 100 });
+      const remaining = await api.listWebhooks();
       expect(remaining.data.map((webhook) => webhook.id)).not.toContain(id);
     }).toPass({ timeout: 10_000 });
   });
@@ -74,7 +74,7 @@ test.describe("Webhook CRUD", () => {
 
     await expect(dialog).toBeHidden();
     await expect(webhookRow(page, id)).toBeVisible();
-    const remaining = await api.listWebhooks({ limit: 100 });
+    const remaining = await api.listWebhooks();
     expect(remaining.data.map((webhook) => webhook.id)).toContain(id);
   });
 
@@ -92,5 +92,22 @@ test.describe("Webhook CRUD", () => {
     await expect(page.getByRole("main")).toContainText(
       api.shownURL(webhookUrl)
     );
+  });
+
+  test("the runs of a webhook can be narrowed", async ({ page }) => {
+    const { id } = await seedWebhook("webhook-runs");
+    await page.goto(`/app/webhooks/${id}`, { waitUntil: "domcontentloaded" });
+
+    const jobRuns = page.getByRole("checkbox", { name: "Job runs" });
+    await expect(jobRuns).toBeChecked();
+    await jobRuns.click();
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Webhook changed.")).toBeVisible();
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(jobRuns).not.toBeChecked();
+    await expect(
+      page.getByRole("checkbox", { name: "Pipeline runs" })
+    ).toBeChecked();
   });
 });

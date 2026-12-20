@@ -1,9 +1,7 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 
-const runId = Date.now();
-const activeJobName = `e2e-core-active-${runId}`;
-const pausedJobName = `e2e-core-paused-${runId}`;
-
+let activeJobName: string;
+let pausedJobName: string;
 let api: ApiHelper;
 let activeJobId: string;
 let pausedJobId: string;
@@ -11,6 +9,10 @@ let pausedJobId: string;
 test.describe("Jobs List", () => {
   test.beforeAll(async () => {
     api = new ApiHelper();
+    // The hook runs again in a worker that takes a second test of the file, so each run needs names of its own.
+    const runId = crypto.randomUUID().slice(0, 8);
+    activeJobName = `e2e-core-active-${runId}`;
+    pausedJobName = `e2e-core-paused-${runId}`;
     const activeJob = await api.createJob({
       name: activeJobName,
       endpoint_url: api.fakeEndpoint("/success"),

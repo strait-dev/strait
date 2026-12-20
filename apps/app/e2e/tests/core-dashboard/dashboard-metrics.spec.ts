@@ -58,15 +58,11 @@ test.describe("Dashboard metrics and activity", () => {
     await expect(page.getByText("Recent runs", { exact: true })).toBeVisible();
     // The recent runs card lists only the newest runs, and the other specs on
     // the shared project start runs of their own, so this run can already be
-    // past the list by now. Assert the card renders backend runs (id and
-    // status); the seeded run itself is proven by the API test above.
-    await expect(
-      page
-        .getByText(
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} \w+$/
-        )
-        .first()
-    ).toBeVisible({ timeout: 15_000 });
+    // past the list by now. Assert the card links to backend runs; the seeded
+    // run itself is proven by the API test above.
+    await expect(page.locator('a[href^="/app/runs/run_"]').first()).toBeVisible(
+      { timeout: 15_000 }
+    );
     expect(
       consoleMessages.filter((message) => /width\(-1\)/i.test(message))
     ).toEqual([]);

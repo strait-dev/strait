@@ -2,13 +2,13 @@
  * Sends every organization's member list to the Strait API. Run it once for
  * organizations that existed before membership was synced, or to repair drift.
  *
- * Needs AUTH_DATABASE_URL, STRAIT_API_URL, and INTERNAL_SECRET.
+ * Needs AUTH_DATABASE_URL and the Strait API settings of the dashboard.
  */
 import pg from "pg";
 import { syncOrganizationMembers } from "../src/lib/strait-access.server";
 
-if (!(process.env.AUTH_DATABASE_URL && process.env.INTERNAL_SECRET)) {
-  throw new Error("AUTH_DATABASE_URL and INTERNAL_SECRET are required");
+if (!process.env.AUTH_DATABASE_URL) {
+  throw new Error("AUTH_DATABASE_URL is required");
 }
 
 const pool = new pg.Pool({ connectionString: process.env.AUTH_DATABASE_URL });

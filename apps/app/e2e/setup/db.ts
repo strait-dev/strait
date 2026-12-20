@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import pg from "pg";
+import { databaseId, newUuid } from "../support/ids";
 
 const E2E_USER_NAME = "E2E Test User";
 
@@ -55,8 +56,10 @@ export async function ensureOrgExists(
   if (existingOrgId) {
     await pool.query(
       `INSERT INTO "member" ("id", "organizationId", "userId", "role", "createdAt")
-       VALUES ($1, $2, $3, 'owner', NOW())
-       ON CONFLICT DO NOTHING`,
+       SELECT $1, $2, $3, 'owner', NOW()
+       WHERE NOT EXISTS (
+         SELECT 1 FROM "member" WHERE "organizationId" = $2 AND "userId" = $3
+       )`,
       [crypto.randomUUID(), existingOrgId, userId]
     );
     await pool.query(
@@ -192,12 +195,53 @@ export async function ensureLimitedMemberExists(
   return user;
 }
 
+/**
+ * Tells the API who is in the organization, as the dashboard does on every
+ * change. The rows above are written past the dashboard, so it did not.
+ */
+export async function syncOrgMembers(
+  pool: pg.Pool,
+  orgId: string,
+  apiURL: string,
+  internalSecret: string
+) {
+  const { rows } = await pool.query<{
+    user_id: string;
+    role: string;
+    read_at: Date;
+  }>(
+    `SELECT "userId" AS user_id, "role" AS role, now() AS read_at
+     FROM "member" WHERE "organizationId" = $1`,
+    [orgId]
+  );
+  const res = await fetch(
+    `${apiURL}/v2/instance/organizations/${orgId}/members`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Secret": internalSecret,
+      },
+      body: JSON.stringify({
+        members: rows.map(({ user_id, role }) => ({ user_id, role })),
+        read_at: rows[0].read_at.toISOString(),
+      }),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(
+      `The API did not take the members: ${res.status} ${await res.text()}`
+    );
+  }
+}
+
 export async function ensureProjectRbacExists(
   pool: pg.Pool,
   projectId: string,
   ownerUserId: string,
   limitedUserId: string
 ) {
+  const project = databaseId(projectId);
   // Role ids are uuids and are assigned by the server's table when the role is
   // new, so the id comes back from the upsert.
   const ownerRole = await pool.query<{ id: string }>(
@@ -211,7 +255,7 @@ export async function ensureProjectRbacExists(
         updated_at = NOW()
       RETURNING id
     `,
-    [crypto.randomUUID(), projectId, ["*"]]
+    [newUuid(), project, ["*"]]
   );
   const ownerRoleId = ownerRole.rows[0].id;
 
@@ -227,8 +271,8 @@ export async function ensureProjectRbacExists(
       RETURNING id
     `,
     [
-      crypto.randomUUID(),
-      projectId,
+      newUuid(),
+      project,
       [
         "jobs:read",
         "runs:read",
@@ -236,7 +280,13 @@ export async function ensureProjectRbacExists(
         "webhooks:read",
         "stats:read",
         "projects:read",
-        "dlq:read",
+        "dead-letters:read",
+        "workflows:read",
+        "schedules:read",
+        "events:read",
+        "approvals:read",
+        "log-drains:read",
+        "usage:read",
       ],
     ]
   );
@@ -252,7 +302,7 @@ export async function ensureProjectRbacExists(
         role_id = EXCLUDED.role_id,
         granted_by = EXCLUDED.granted_by
     `,
-    [crypto.randomUUID(), projectId, ownerUserId, ownerRoleId]
+    [newUuid(), project, ownerUserId, ownerRoleId]
   );
 
   await pool.query(
@@ -265,7 +315,7 @@ export async function ensureProjectRbacExists(
         role_id = EXCLUDED.role_id,
         granted_by = EXCLUDED.granted_by
     `,
-    [crypto.randomUUID(), projectId, limitedUserId, limitedRoleId, ownerUserId]
+    [newUuid(), project, limitedUserId, limitedRoleId, ownerUserId]
   );
 }
 
@@ -279,14 +329,14 @@ async function createApiProject(
   }
 
   try {
-    const res = await fetch(`${apiURL}/v1/projects`, {
+    const res = await fetch(`${apiURL}/v2/projects`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Internal-Secret": internalSecret,
       },
       body: JSON.stringify({
-        org_id: orgId,
+        organization_id: orgId,
         name: "Default project",
       }),
     });
@@ -306,7 +356,7 @@ async function projectExists(
   internalSecret: string
 ) {
   try {
-    const res = await fetch(`${apiURL}/v1/projects/${projectId}`, {
+    const res = await fetch(`${apiURL}/v2/projects/${projectId}`, {
       headers: {
         "X-Internal-Secret": internalSecret,
         "X-Project-Id": projectId,

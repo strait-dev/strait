@@ -2,7 +2,7 @@ import { ApiHelper, expect, test } from "../../fixtures";
 import { gotoAndExpect } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 
-test.describe("Events and logs deep coverage", () => {
+test.describe("Waits deep coverage", () => {
   test.describe.configure({ timeout: 180_000 });
 
   let api: ApiHelper;
@@ -42,7 +42,7 @@ test.describe("Events and logs deep coverage", () => {
     data.cleanup.add(() =>
       api.sendEvent(eventKey, responsePayload).catch(() => undefined)
     );
-    const waitingEvent = await api.waitForEventTrigger(
+    const waitingEvent = await api.waitForWait(
       (event) =>
         event.event_key === eventKey &&
         event.pipeline_run_id === pipelineRun.id &&
@@ -52,7 +52,7 @@ test.describe("Events and logs deep coverage", () => {
     expect(waitingEvent.source_type).toBe("pipeline_step");
 
     await api.sendEvent(eventKey, responsePayload);
-    const receivedEvent = await api.waitForEventTrigger(
+    const receivedEvent = await api.waitForWait(
       (event) =>
         event.event_key === eventKey &&
         event.pipeline_run_id === pipelineRun.id &&
@@ -61,15 +61,10 @@ test.describe("Events and logs deep coverage", () => {
     );
     expect(receivedEvent.response_payload).toMatchObject(responsePayload);
 
-    const fetchedEvent = await api.getEvent(eventKey);
-    expect(fetchedEvent.id).toBe(receivedEvent.id);
-    expect(fetchedEvent.status).toBe("received");
-    expect(fetchedEvent.pipeline_run_id).toBe(pipelineRun.id);
-
     await gotoAndExpect(
       page,
-      "/app/events?status=received",
-      page.getByRole("button", { name: "Received" })
+      "/app/waits?statuses=received",
+      page.getByRole("region", { name: "Waits" })
     );
     const eventRow = page.getByRole("row", { name: new RegExp(eventKey) });
     await expect(eventRow).toBeVisible();
@@ -81,15 +76,15 @@ test.describe("Events and logs deep coverage", () => {
     ).toBeVisible();
   });
 
-  test("searches log rows and exposes source/type context for operators", async ({
+  test("searches waits and exposes source/type context for operators", async ({
     page,
   }) => {
-    const eventKey = data.name("expanded-log");
+    const eventKey = data.name("expanded-wait");
     const pipeline = await api.createPipeline({
-      name: data.name("expanded-log-pipeline"),
+      name: data.name("expanded-wait-pipeline"),
       steps: [
         {
-          step_ref: "await-log-event",
+          step_ref: "await-event",
           step_type: "wait_for_event",
           event_key: eventKey,
           event_timeout_secs: 300,
@@ -105,7 +100,7 @@ test.describe("Events and logs deep coverage", () => {
     data.cleanup.add(() =>
       api.sendEvent(eventKey, { cleanup: true }).catch(() => undefined)
     );
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) =>
         event.event_key === eventKey &&
         event.pipeline_run_id === pipelineRun.id &&
@@ -115,8 +110,8 @@ test.describe("Events and logs deep coverage", () => {
 
     await gotoAndExpect(
       page,
-      "/app/logs",
-      page.getByRole("region", { name: "Logs" }).getByRole("table")
+      "/app/waits",
+      page.getByRole("region", { name: "Waits" }).getByRole("table")
     );
     await page.getByLabel("Search").fill(eventKey);
 

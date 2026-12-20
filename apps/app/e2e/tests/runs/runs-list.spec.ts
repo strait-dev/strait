@@ -52,7 +52,8 @@ test.describe("Runs List", () => {
     const table = runsRegion(page).getByRole("table");
     for (const name of [
       "Run ID",
-      "Job",
+      "Kind",
+      "Target",
       "Status",
       "Duration",
       "Attempt",
@@ -97,7 +98,17 @@ test.describe("Runs List", () => {
     await expect(runRow(page, failedRunId)).toHaveCount(0);
   });
 
-  test("selecting a run shows the view, retry and cancel actions", async ({
+  test("the kind filter keeps only the runs of that kind", async ({ page }) => {
+    await page.getByRole("combobox", { name: "Kind" }).selectOption("pipeline");
+
+    await expect(page).toHaveURL(/kind=pipeline/);
+    await expect(runRow(page, completedRunId)).toHaveCount(0);
+
+    await page.getByRole("combobox", { name: "Kind" }).selectOption("job");
+    await expect(runRow(page, completedRunId)).toBeVisible();
+  });
+
+  test("selecting a run shows the view and replay actions", async ({
     page,
   }) => {
     await checkUntilChecked(
@@ -107,8 +118,9 @@ test.describe("Runs List", () => {
     );
 
     await expect(selectionBar(page, "View")).toBeVisible();
-    await expect(selectionBar(page, "Retry")).toBeVisible();
-    await expect(selectionBar(page, "Cancel")).toBeVisible();
+    await expect(selectionBar(page, "Replay")).toBeVisible();
+    // The run has ended, so there is nothing to cancel.
+    await expect(selectionBar(page, "Cancel")).toHaveCount(0);
   });
 
   test("select all selects every row on the page", async ({ page }) => {

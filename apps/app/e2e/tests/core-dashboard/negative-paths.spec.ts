@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import { publicId } from "../../../src/lib/public-id";
 import { ApiHelper, expect, test } from "../../fixtures";
 import {
   cleanupIsolatedOrgProject,
   createIsolatedOrgProject,
-  removeE2EUserMembership,
   setE2EUserActiveProjectId,
 } from "../../support/auth-db";
+import { newUuid } from "../../support/ids";
 import { TestDataFactory } from "../../support/test-data";
 
 test.describe("Core dashboard negative paths", () => {
@@ -23,44 +25,57 @@ test.describe("Core dashboard negative paths", () => {
     await data?.cleanup.run();
   });
 
-  test("recovers when the active project id is stale", async ({ page }) => {
-    const originalProjectId = api.getProjectId();
-    await setE2EUserActiveProjectId(randomUUID());
+  // The owner is shared by tests that run at the same time, so these change the project of the limited member.
+  test.describe("without access to the active project", () => {
+    // Each of them puts the project of the member back when it ends.
+    test.describe.configure({ mode: "default" });
 
-    try {
+    test.use({
+      storageState: resolve(
+        process.cwd(),
+        "playwright/.auth/limited-user.json"
+      ),
+    });
+
+    test.afterEach(async () => {
+      await setE2EUserActiveProjectId(api.getProjectId(), "limitedUserId");
+    });
+
+    test("shows no numbers when the active project id is stale", async ({
+      page,
+    }) => {
+      await setE2EUserActiveProjectId(
+        publicId("prj", newUuid()),
+        "limitedUserId"
+      );
+
       await page.goto("/app/dashboard", { waitUntil: "domcontentloaded" });
 
-      await expect(page.locator("body")).toBeVisible();
       await expect(page.getByText("Overview", { exact: true })).toBeVisible();
-      await expect(page.getByText("Total runs (24h)")).toBeVisible();
-      await expect(
-        page.getByText("Run activity", { exact: true })
-      ).toBeVisible();
-    } finally {
-      await setE2EUserActiveProjectId(originalProjectId);
-    }
-  });
+      await expect(page.getByText("Analytics could not be loaded")).toBeVisible(
+        { timeout: 15_000 }
+      );
+      await expect(page.getByText("n/a")).toHaveCount(3);
+    });
 
-  test("recovers when the active project fails membership checks", async ({
-    page,
-  }) => {
-    const originalProjectId = api.getProjectId();
-    const isolated = await createIsolatedOrgProject(api, "e2e-permission");
+    test("shows no jobs of a project in another organization", async ({
+      page,
+    }) => {
+      const isolated = await createIsolatedOrgProject(api, "e2e-permission");
 
-    try {
-      await removeE2EUserMembership(isolated.orgId);
-      await setE2EUserActiveProjectId(isolated.projectId);
+      try {
+        await setE2EUserActiveProjectId(isolated.projectId, "limitedUserId");
 
-      await page.goto("/app/jobs", { waitUntil: "domcontentloaded" });
+        await page.goto("/app/jobs", { waitUntil: "domcontentloaded" });
 
-      await expect(page.locator("body")).toBeVisible();
-      await expect(
-        page.getByText(/failed|forbidden|permission|access|project/i).first()
-      ).toBeVisible();
-    } finally {
-      await setE2EUserActiveProjectId(originalProjectId);
-      await cleanupIsolatedOrgProject(api, isolated);
-    }
+        await expect(
+          page.getByText(/failed|forbidden|permission|access|project/i).first()
+        ).toBeVisible();
+        await expect(page.getByText(isolated.projectName)).toHaveCount(0);
+      } finally {
+        await cleanupIsolatedOrgProject(api, isolated);
+      }
+    });
   });
 
   test("keeps disabled jobs visible and rejects manual triggers", async ({
@@ -68,8 +83,7 @@ test.describe("Core dashboard negative paths", () => {
   }) => {
     const job = await data.job("disabled-trigger", { enabled: false });
 
-    const trigger = await api.requestRaw("POST", `/v1/jobs/${job.id}/trigger`, {
-      project_id: api.getProjectId(),
+    const trigger = await api.requestRaw("POST", `/v2/jobs/${job.id}/trigger`, {
       payload: { expected: "disabled" },
     });
 
@@ -83,14 +97,14 @@ test.describe("Core dashboard negative paths", () => {
   });
 
   test("rejects invalid pipeline definitions before they reach the dashboard", async () => {
-    const invalidPipeline = await api.requestRaw("POST", "/v1/pipelines", {
+    const invalidPipeline = await api.requestRaw("POST", "/v2/pipelines", {
       project_id: api.getProjectId(),
       name: `e2e-invalid-pipeline-${randomUUID().slice(0, 8)}`,
       slug: `e2e-invalid-pipeline-${randomUUID().slice(0, 8)}`,
       steps: [
         {
           step_ref: "missing-job",
-          job_id: randomUUID(),
+          job_id: publicId("job", newUuid()),
         },
       ],
     });
@@ -102,7 +116,7 @@ test.describe("Core dashboard negative paths", () => {
     page,
   }) => {
     let interceptedStats = false;
-    await page.route("**/v1/stats", (route) => {
+    await page.route("**/v2/stats", (route) => {
       if (interceptedStats) {
         return route.continue();
       }

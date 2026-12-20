@@ -4,6 +4,7 @@ import {
   expectNotFoundOnNavigation,
 } from "../../support/not-found";
 
+/** No row has this UUID. An address with a UUID is read as the prefixed id. */
 const UNKNOWN_ID = "00000000-0000-7000-8000-000000000000";
 
 const pages = [

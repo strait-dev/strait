@@ -82,7 +82,7 @@ test.describe("Dogfood operations journeys", () => {
     }
   });
 
-  test("inspects and discards a dead-letter run through the dashboard", async ({
+  test("inspects and purges a dead-letter run through the dashboard", async ({
     api,
     page,
   }) => {
@@ -93,7 +93,7 @@ test.describe("Dogfood operations journeys", () => {
       await gotoAndExpect(
         page,
         "/app/dlq",
-        page.getByRole("region", { name: "Dead letter queue" })
+        page.getByRole("region", { name: "Dead letters" })
       );
       // The first eight characters of a run id repeat within a minute, so the
       // row is the one whose view button names the whole id.
@@ -102,7 +102,7 @@ test.describe("Dogfood operations journeys", () => {
         has: page.getByRole("button", { name: `View run ${run.id}` }),
       });
       await expect(row).toBeVisible({ timeout: 15_000 });
-      await expect(row).toContainText(job.id.slice(0, 8));
+      await expect(row).toContainText(job.id.slice(-8));
 
       const viewRunButton = row.getByRole("button", {
         name: `View run ${run.id}`,
@@ -113,10 +113,8 @@ test.describe("Dogfood operations journeys", () => {
       await page.keyboard.press("Escape");
 
       await row.getByRole("checkbox", { name: "Select row" }).check();
-      await page
-        .getByRole("button", { name: /Discard selected \(1\)/ })
-        .click();
-      await page.getByRole("button", { name: "Discard" }).click();
+      await page.getByRole("button", { name: /Purge selected \(1\)/ }).click();
+      await page.getByRole("button", { name: "Purge" }).click();
 
       await expect
         .poll(async () => (await api.listDlqEntries({ limit: 100 })).data)
@@ -126,15 +124,15 @@ test.describe("Dogfood operations journeys", () => {
     }
   });
 
-  test("retries a dead-letter run from row actions", async ({ api, page }) => {
+  test("replays a dead-letter run from row actions", async ({ api, page }) => {
     const data = new TestDataFactory(api);
-    const { job, run } = await data.deadLetterRun("dogfood-dlq-retry");
+    const { job, run } = await data.deadLetterRun("dogfood-dlq-replay");
 
     try {
       await gotoAndExpect(
         page,
         "/app/dlq",
-        page.getByRole("region", { name: "Dead letter queue" })
+        page.getByRole("region", { name: "Dead letters" })
       );
       // The first eight characters of a run id repeat within a minute, so the
       // row is the one whose view button names the whole id.
@@ -144,9 +142,9 @@ test.describe("Dogfood operations journeys", () => {
       });
       await expect(row).toBeVisible({ timeout: 15_000 });
 
-      const retryButton = row.getByRole("button", { name: "Retry" });
-      await expect(retryButton).toBeEnabled();
-      await retryButton.click();
+      const replayButton = row.getByRole("button", { name: "Replay" });
+      await expect(replayButton).toBeEnabled();
+      await replayButton.click();
 
       await expect
         .poll(
@@ -163,7 +161,7 @@ test.describe("Dogfood operations journeys", () => {
     }
   });
 
-  test("surfaces event and log activity with search and status filters", async ({
+  test("surfaces waits with search and status filters", async ({
     api,
     page,
   }) => {
@@ -190,7 +188,7 @@ test.describe("Dogfood operations journeys", () => {
       data.cleanup.add(() =>
         api.sendEvent(eventKey, { cleanup: true }).catch(() => undefined)
       );
-      await api.waitForEventTrigger(
+      await api.waitForWait(
         (event) =>
           event.event_key === eventKey &&
           event.pipeline_run_id === pipelineRun.id &&
@@ -200,13 +198,13 @@ test.describe("Dogfood operations journeys", () => {
 
       await gotoAndExpect(
         page,
-        "/app/events",
-        page.getByRole("region", { name: "Events" })
+        "/app/waits",
+        page.getByRole("region", { name: "Waits" })
       );
       await page.getByLabel("Search").fill(eventKey);
       await expect(page.getByText(eventKey)).toBeVisible({ timeout: 15_000 });
       await page.goto(
-        `/app/events?status=waiting&query=${encodeURIComponent(eventKey)}`,
+        `/app/waits?statuses=waiting&query=${encodeURIComponent(eventKey)}`,
         { waitUntil: "domcontentloaded" }
       );
       const waitingRow = page.getByRole("row", { name: new RegExp(eventKey) });
@@ -214,7 +212,7 @@ test.describe("Dogfood operations journeys", () => {
       await expect(waitingRow).toContainText("Waiting");
 
       await api.sendEvent(eventKey, { approved: true });
-      await api.waitForEventTrigger(
+      await api.waitForWait(
         (event) =>
           event.event_key === eventKey &&
           event.pipeline_run_id === pipelineRun.id &&
@@ -224,14 +222,14 @@ test.describe("Dogfood operations journeys", () => {
 
       await gotoAndExpect(
         page,
-        "/app/logs?statuses=received",
-        page.getByRole("region", { name: "Logs" })
+        "/app/waits?statuses=received",
+        page.getByRole("region", { name: "Waits" })
       );
       await page.getByLabel("Search").fill(eventKey);
-      const logRow = page.getByRole("row", { name: new RegExp(eventKey) });
-      await expect(logRow).toBeVisible({ timeout: 15_000 });
-      await expect(logRow).toContainText("pipeline_step");
-      await expect(logRow).toContainText("event");
+      const receivedRow = page.getByRole("row", { name: new RegExp(eventKey) });
+      await expect(receivedRow).toBeVisible({ timeout: 15_000 });
+      await expect(receivedRow).toContainText("pipeline_step");
+      await expect(receivedRow).toContainText("event");
     } finally {
       await data.cleanup.run();
     }
@@ -239,7 +237,7 @@ test.describe("Dogfood operations journeys", () => {
 });
 
 async function webhookIds(api: ApiHelper) {
-  const webhooks = await api.listWebhooks({ limit: 100 });
+  const webhooks = await api.listWebhooks();
   return new Set(webhooks.data.map((webhook) => webhook.id));
 }
 
@@ -254,7 +252,7 @@ async function waitForNewWebhookId(
   const shown = api.shownURL(webhookUrl);
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const webhooks = await api.listWebhooks({ limit: 100 });
+    const webhooks = await api.listWebhooks();
     const match = webhooks.data.find(
       (webhook) => webhook.webhook_url === shown && !existing.has(webhook.id)
     );

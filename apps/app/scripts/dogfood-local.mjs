@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -149,6 +150,7 @@ async function main() {
   await ensureLocalDependencies();
   console.log("Exporting local app environment...");
   await exportInfisicalEnv();
+  ensureSessionTokenEnv();
   console.log("Building Strait dogfood binary...");
   await buildStraitBinary();
   console.log("Building Strait dogfood gRPC worker...");
@@ -403,6 +405,31 @@ function writeLocalDogfoodEnv() {
       .map(([key, value]) => `${key}=${quoteDotEnv(value)}`)
       .join("\n")}\n`
   );
+}
+
+/**
+ * The dashboard calls the API with session tokens, so both sides need the same
+ * issuer and audience, and the dashboard a key to sign with.
+ */
+function ensureSessionTokenEnv() {
+  const env = readDotEnv(devVarsPath);
+  const missing = {
+    SESSION_ISSUER: appUrl,
+    SESSION_AUDIENCE: "dogfood-local-session",
+    SESSION_JWKS_URL: `${appUrl}/api/auth/jwks`,
+  };
+  if (!env.OIDC_PRIVATE_KEY_PEM) {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    // On one line, because a shell and two dotenv readers load this file.
+    missing.OIDC_PRIVATE_KEY_PEM = privateKey
+      .export({ type: "pkcs8", format: "pem" })
+      .trim()
+      .replaceAll("\n", " ");
+  }
+  const lines = Object.entries(missing)
+    .filter(([key]) => !env[key])
+    .map(([key, value]) => `${key}=${quoteDotEnv(value)}\n`);
+  fs.appendFileSync(devVarsPath, `\n${lines.join("")}`);
 }
 
 function quoteDotEnv(value) {

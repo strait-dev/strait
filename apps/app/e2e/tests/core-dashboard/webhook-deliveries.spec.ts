@@ -24,7 +24,8 @@ test.describe("Webhook delivery dashboard", () => {
     const webhookUrl = api.fakeEndpoint("/echo?name=webhook-delivery");
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["pipeline.completed"],
+      event_types: ["run.completed"],
+      kinds: ["pipeline"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
@@ -40,7 +41,7 @@ test.describe("Webhook delivery dashboard", () => {
     await expect(page.getByRole("tab", { name: "Deliveries" })).toBeVisible();
     await selectTab(page, "Settings");
     await expect(page.getByText("Subscribed events")).toBeVisible();
-    await expect(page.getByText("pipeline.completed")).toBeVisible();
+    await expect(page.getByText("run.completed")).toBeVisible();
   });
 
   test("shows failed webhook delivery attempts from the Go API", async ({
@@ -49,7 +50,8 @@ test.describe("Webhook delivery dashboard", () => {
     const webhookUrl = api.fakeEndpoint("/status/400?name=webhook-failed");
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["pipeline.completed"],
+      event_types: ["run.completed"],
+      kinds: ["pipeline"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
@@ -61,7 +63,7 @@ test.describe("Webhook delivery dashboard", () => {
       max_attempts: 3,
       last_status_code: 400,
       last_error: "client error: status 400",
-      event_type: "pipeline.completed",
+      event_type: "run.completed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(seededDelivery.id));
 
@@ -103,14 +105,15 @@ test.describe("Webhook delivery dashboard", () => {
     const redactedWebhookUrl = api.shownURL(webhookUrl);
     const webhook = await api.createWebhook({
       webhook_url: webhookUrl,
-      event_types: ["pipeline.completed"],
+      event_types: ["run.completed"],
+      kinds: ["pipeline"],
     });
     data.cleanup.add(() => api.deleteWebhook(webhook.id));
 
     const pendingDelivery = await api.seedPendingWebhookDelivery({
       subscription_id: webhook.id,
       webhook_url: webhookUrl,
-      event_type: "pipeline.completed",
+      event_type: "run.completed",
     });
     data.cleanup.add(() => api.deleteWebhookDelivery(pendingDelivery.id));
 

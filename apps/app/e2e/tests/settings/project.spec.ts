@@ -1,5 +1,4 @@
 import { expect, test } from "../../fixtures";
-import { selectTab } from "../../support/navigation";
 
 test.describe("Settings - tabs and linked accounts", () => {
   test.beforeEach(async ({ page }) => {
@@ -15,12 +14,12 @@ test.describe("Settings - tabs and linked accounts", () => {
     await expect(page.getByRole("tabpanel", { name: "Account" })).toBeVisible();
   });
 
-  test("the authorized apps tab shows the empty state", async ({ page }) => {
-    await selectTab(page, "Authorized apps");
-
-    const panel = page.getByRole("tabpanel", { name: "Authorized apps" });
-    await expect(panel).toBeVisible();
-    await expect(panel).toContainText("No authorized applications");
+  // Other apps are off by default, and this person let none in.
+  test("has no authorized apps tab", async ({ page }) => {
+    await expect(page.getByRole("tab", { name: "Account" })).toBeVisible();
+    await expect(
+      page.getByRole("tab", { name: "Authorized apps" })
+    ).toHaveCount(0);
   });
 
   test("linked accounts offers Google and GitHub as not connected", async ({
