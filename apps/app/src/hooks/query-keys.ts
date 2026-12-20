@@ -1,21 +1,16 @@
 import { createQueryKeyStore } from "@lukemorales/query-key-factory";
-import type { ListParams } from "@/hooks/api/types";
+import type { ListParams, RunFilter } from "@/hooks/api/types";
 
 type ListJobsSearch = ListParams & { status?: string; search?: string };
-type ListRunsSearch = ListParams & {
-  status?: string;
-  job_id?: string;
-  search?: string;
+type ListRunsSearch = ListParams & RunFilter;
+type ListSchedulesSearch = ListParams & {
+  target_id?: string;
+  kind?: string;
 };
-type ListSchedulesSearch = ListParams & { status?: string };
 type ListPipelinesSearch = ListParams & { search?: string };
 type ListWebhooksSearch = ListParams;
-type ListEventsSearch = ListParams & {
-  status?: string;
-  pipeline_run_id?: string;
-  source_type?: string;
-};
-type ListApprovalsSearch = ListParams & { state?: string; waiting?: boolean };
+type ListWaitsSearch = ListParams & { status?: string; run_id?: string };
+type ListApprovalsSearch = ListParams & { status?: string; waiting?: boolean };
 type ListDlqSearch = ListParams & { search?: string };
 
 /**
@@ -91,29 +86,51 @@ export const queryKeys = createQueryKeyStore({
     list: (search?: ListRunsSearch) => [{ search }],
     detail: (id: string) => [id],
     events: (runId: string) => [runId],
+    steps: (runId: string) => [runId],
   },
 
   schedules: {
     list: (search?: ListSchedulesSearch) => [{ search }],
+    detail: (id: string) => [id],
   },
 
   pipelines: {
     list: (search?: ListPipelinesSearch) => [{ search }],
     detail: (id: string) => [id],
     steps: (pipelineId: string) => [pipelineId],
-    runs: (pipelineId: string) => [pipelineId],
+  },
+
+  workflows: {
+    list: null,
   },
 
   webhooks: {
     list: (search?: ListWebhooksSearch) => [{ search }],
     detail: (id: string) => [id],
     deliveries: (webhookId: string) => [webhookId],
+    projectSecret: null,
   },
 
   events: {
-    list: (search?: ListEventsSearch) => [{ search }],
+    list: (search?: ListParams) => [{ search }],
     detail: (id: string) => [id],
     storage: null,
+  },
+
+  eventSources: {
+    list: null,
+  },
+
+  eventTriggers: {
+    list: null,
+  },
+
+  waits: {
+    list: (search?: ListWaitsSearch) => [{ search }],
+  },
+
+  logDrains: {
+    list: null,
   },
 
   approvals: {

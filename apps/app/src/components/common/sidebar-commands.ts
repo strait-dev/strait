@@ -8,6 +8,7 @@ import {
   DashboardIcon,
   FileTextIcon,
   LayersIcon,
+  PauseActionIcon,
   PipelineIcon,
   PlayActionIcon,
   SettingsOutlineIcon,
@@ -15,10 +16,12 @@ import {
   TrendingUpIcon,
   UserIcon,
   WebhookIcon,
+  ZapIcon,
 } from "@/lib/icons";
 import {
   jobResourcePermissions,
   pipelineResourcePermissions,
+  scheduleResourcePermissions,
 } from "@/lib/resource-permissions";
 
 export type NavItem = {
@@ -26,6 +29,8 @@ export type NavItem = {
   url: string;
   icon: typeof DashboardIcon;
   exact?: boolean;
+  /** Leaves the item out for a person without the permission. */
+  requires?: Exclude<keyof ProjectPermissionFlags, "permissions">;
 };
 
 export type SidebarCommandItem = {
@@ -56,15 +61,30 @@ export const mainNav: NavItem[] = [
   { title: "Runs", url: "/app/runs", icon: PlayActionIcon },
   { title: "Approvals", url: "/app/approvals", icon: CheckCircleIcon },
   { title: "Schedules", url: "/app/schedules", icon: ClockIcon },
-  { title: "Dead letter", url: "/app/dlq", icon: AlertIcon },
+  { title: "Dead letters", url: "/app/dlq", icon: AlertIcon },
 ];
 
 export const observabilityNav: NavItem[] = [
-  { title: "Logs", url: "/app/logs", icon: FileTextIcon },
   { title: "Events", url: "/app/events", icon: LayersIcon },
+  { title: "Waits", url: "/app/waits", icon: PauseActionIcon },
+  { title: "Event triggers", url: "/app/event-triggers", icon: ZapIcon },
   { title: "Webhooks", url: "/app/webhooks", icon: WebhookIcon },
+  {
+    title: "Log drains",
+    url: "/app/log-drains",
+    icon: FileTextIcon,
+    requires: "canWriteLogDrains",
+  },
   { title: "Usage", url: "/app/usage", icon: CoinsIcon },
 ];
+
+/** The items the person may open. */
+export function visibleNav(
+  items: NavItem[],
+  permissions: ProjectPermissionFlags
+): NavItem[] {
+  return items.filter(({ requires }) => !requires || permissions[requires]);
+}
 
 export function buildQuickCreateCommands(
   permissions: ProjectPermissionFlags
@@ -74,21 +94,22 @@ export function buildQuickCreateCommands(
   const items: SidebarCommandItem[] = [];
 
   if (jobActions.canCreate) {
-    items.push(
-      {
-        label: "Create job",
-        href: "/app/jobs?create=1",
-        icon: BriefcaseIcon,
-        shortcut: "⌘N",
-        keywords: ["new", "create", "add"],
-      },
-      {
-        label: "Create schedule",
-        href: "/app/schedules?create=1",
-        icon: ClockIcon,
-        keywords: ["new", "create", "add", "cron"],
-      }
-    );
+    items.push({
+      label: "Create job",
+      href: "/app/jobs?create=1",
+      icon: BriefcaseIcon,
+      shortcut: "⌘N",
+      keywords: ["new", "create", "add"],
+    });
+  }
+
+  if (scheduleResourcePermissions(permissions).canCreate) {
+    items.push({
+      label: "Create schedule",
+      href: "/app/schedules?create=1",
+      icon: ClockIcon,
+      keywords: ["new", "create", "add", "cron"],
+    });
   }
 
   if (pipelineActions.canCreate) {
@@ -110,12 +131,14 @@ export function buildSidebarCommandGroups(
   const groups: SidebarCommandGroup[] = [
     {
       heading: "Navigation",
-      items: [...mainNav, ...observabilityNav].map((item) => ({
-        label: item.title,
-        url: item.url,
-        icon: item.icon,
-        keywords: [item.title.toLowerCase()],
-      })),
+      items: visibleNav([...mainNav, ...observabilityNav], permissions).map(
+        (item) => ({
+          label: item.title,
+          url: item.url,
+          icon: item.icon,
+          keywords: [item.title.toLowerCase()],
+        })
+      ),
     },
     {
       heading: "Settings",

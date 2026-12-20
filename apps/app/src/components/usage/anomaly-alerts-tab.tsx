@@ -58,7 +58,7 @@ const AnomalyAlertsTab = () => {
           ) : (
             <div className="space-y-3">
               {alerts.map((alert) => (
-                <Card key={`${alert.org_id}-${alert.kind}`}>
+                <Card key={`${alert.organization_id}-${alert.kind}`}>
                   <CardContent className="p-4">
                     <div className="flex items-start justify-between">
                       <div className="space-y-1">

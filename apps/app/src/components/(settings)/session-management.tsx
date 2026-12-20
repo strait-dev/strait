@@ -24,7 +24,7 @@ import {
 } from "@strait/ui/components/item";
 import { Spinner } from "@strait/ui/components/spinner";
 import { toast } from "@strait/ui/components/toast";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   sessionsQueryOptions,
@@ -64,6 +64,7 @@ const formatDate = (date: string | Date) =>
 
 const SessionManagement = () => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data, isLoading } = useQuery(sessionsQueryOptions());
   const revokeSession = useRevokeSession();
   const revokeOtherSessions = useRevokeOtherSessions();
@@ -99,6 +100,8 @@ const SessionManagement = () => {
     try {
       await revokeAllSessions.mutateAsync();
       await navigate({ to: "/login", replace: true });
+      // The next person on this browser must not see cached results.
+      queryClient.clear();
     } catch (error) {
       toast.error(
         error instanceof Error

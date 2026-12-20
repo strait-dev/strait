@@ -7,7 +7,7 @@ import {
 } from "@/lib/analytics-problem";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
+import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
 type CostTrendPoint = {
   date: string;
@@ -24,29 +24,6 @@ type PerformancePoint = {
   date: string;
   success_rate: number;
   total_runs: number;
-};
-
-type CostTrendResponse = {
-  period: string;
-  spend_microusd: number;
-  run_count: number;
-};
-
-type TopCostResponse = {
-  name: string;
-  cost_microusd: number;
-};
-
-type PerformanceResponse = {
-  throughput?: {
-    completed?: number;
-    failed?: number;
-    timed_out?: number;
-    canceled?: number;
-  };
-  health_summary?: {
-    success_rate?: number;
-  };
 };
 
 type AnalyticsWindow = { window?: string };
@@ -84,14 +61,14 @@ const fetchCostTrends = createServerFn({ method: "GET" })
   .validator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<CostTrendPoint[]> => {
-    await requireActiveProjectScope(context, "stats:read");
+    await requireActiveProjectAccess(context);
     const response = await runWithSentryReport(
-      apiEffect<CostTrendResponse[]>("/v1/analytics/costs/trends", {
-        params: rangeParams(data.window),
+      apiEffect("GET", "/v2/analytics/cost-trends", {
+        query: rangeParams(data.window),
       }),
       isAnalyticsNotConfigured
     );
-    return response.map((point) => ({
+    return response.data.map((point) => ({
       date: point.period,
       amount_cents: microUsdToCents(point.spend_microusd),
       run_count: point.run_count,
@@ -102,14 +79,14 @@ const fetchTopCosts = createServerFn({ method: "GET" })
   .validator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<TopCostEntry[]> => {
-    await requireActiveProjectScope(context, "stats:read");
+    await requireActiveProjectAccess(context);
     const response = await runWithSentryReport(
-      apiEffect<TopCostResponse[]>("/v1/analytics/costs/top", {
-        params: rangeParams(data.window),
+      apiEffect("GET", "/v2/analytics/top-costs", {
+        query: rangeParams(data.window),
       }),
       isAnalyticsNotConfigured
     );
-    return response.map((item) => ({
+    return response.data.map((item) => ({
       name: item.name,
       amount_cents: microUsdToCents(item.cost_microusd),
     }));
@@ -119,24 +96,24 @@ const fetchPerformance = createServerFn({ method: "GET" })
   .validator((data: AnalyticsWindow) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<PerformancePoint[]> => {
-    await requireActiveProjectScope(context, "stats:read");
+    await requireActiveProjectAccess(context);
     const response = await runWithSentryReport(
-      apiEffect<PerformanceResponse>("/v1/analytics/performance", {
-        params: { period_hours: periodHours(data.window) },
+      apiEffect("GET", "/v2/analytics/performance", {
+        query: { period_hours: periodHours(data.window) },
       }),
       isAnalyticsNotConfigured
     );
     const throughput = response.throughput;
-    const successRate = response.health_summary?.success_rate ?? 0;
+    const successRate = response.health_summary.success_rate;
     return [
       {
         date: data.window ?? "30d",
         success_rate: successRate <= 1 ? successRate * 100 : successRate,
         total_runs:
-          (throughput?.completed ?? 0) +
-          (throughput?.failed ?? 0) +
-          (throughput?.timed_out ?? 0) +
-          (throughput?.canceled ?? 0),
+          throughput.completed +
+          throughput.failed +
+          throughput.timed_out +
+          throughput.canceled,
       },
     ];
   });

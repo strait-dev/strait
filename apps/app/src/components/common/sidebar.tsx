@@ -50,6 +50,7 @@ import {
   type NavItem,
   observabilityNav,
   type SidebarCommandItem,
+  visibleNav,
 } from "./sidebar-commands";
 
 type Props = {
@@ -257,7 +258,7 @@ const AppSidebar = ({ session }: Props) => {
             <CollapsibleContent>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {observabilityNav.map((item) => (
+                  {visibleNav(observabilityNav, permissions).map((item) => (
                     <SidebarMenuItem key={item.url}>
                       <SidebarMenuButton
                         active={isActive(item)}

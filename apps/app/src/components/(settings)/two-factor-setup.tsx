@@ -284,7 +284,9 @@ const TwoFactorSetup = ({ enabled }: Props) => {
         <CardDescription>
           {enabled
             ? "Two-factor authentication is enabled on your account."
-            : "Add an extra layer of security by enabling two-factor authentication."}
+            : "Add an extra layer of security by enabling two-factor authentication."}{" "}
+          The code is asked only when you sign in with your password. A sign-in
+          with a magic link, a passkey, Google or GitHub does not ask for it.
         </CardDescription>
       </CardHeader>
       <CardContent>

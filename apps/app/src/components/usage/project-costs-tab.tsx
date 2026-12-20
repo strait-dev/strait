@@ -9,7 +9,6 @@ import type { ChartConfig } from "@strait/ui/components/chart";
 import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
 import { BarChart } from "@strait/ui/components/charts";
 import { MetricCard } from "@strait/ui/components/metric-card";
-import { Progress } from "@strait/ui/components/progress";
 import {
   Table,
   TableBody,
@@ -27,8 +26,6 @@ import ProjectBudgetDialog from "./project-budget-dialog";
 type BudgetDialogState = {
   projectId: string;
   projectName: string;
-  budgetMicro: number;
-  action: string;
 } | null;
 
 const COST_BY_PROJECT_CONFIG = {
@@ -120,70 +117,35 @@ const ProjectCostsTab = () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {costs.map((entry) => {
-                const budget = entry.monthly_budget_microusd;
-                const budgetAction = entry.budget_action;
-                const hasBudget = budget !== undefined && budget > 0;
-                const budgetPct = hasBudget
-                  ? Math.min((entry.total_microusd / budget) * 100, 100)
-                  : 0;
-
-                return (
-                  <TableRow key={entry.project_id}>
-                    <TableCell className="font-medium">{entry.name}</TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {entry.runs.toLocaleString()}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {formatMicroUsd(entry.spend_microusd)}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {formatMicroUsd(entry.total_microusd)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {hasBudget ? (
-                        <div className="flex items-center justify-end gap-2">
-                          <div className="w-16">
-                            <Progress className="h-1.5" value={budgetPct} />
-                          </div>
-                          <span className="text-muted-foreground text-xs tabular-nums">
-                            {formatMicroUsd(budget)}
-                          </span>
-                          <Button
-                            onClick={() =>
-                              setBudgetDialog({
-                                projectId: entry.project_id,
-                                projectName: entry.name,
-                                budgetMicro: budget,
-                                action: budgetAction || "notify",
-                              })
-                            }
-                            size="xs"
-                            variant="ghost"
-                          >
-                            Edit
-                          </Button>
-                        </div>
-                      ) : (
-                        <Button
-                          onClick={() =>
-                            setBudgetDialog({
-                              projectId: entry.project_id,
-                              projectName: entry.name,
-                              budgetMicro: -1,
-                              action: "notify",
-                            })
-                          }
-                          size="xs"
-                          variant="ghost"
-                        >
-                          Set budget
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
+              {costs.map((entry) => (
+                <TableRow key={entry.project_id}>
+                  <TableCell className="font-medium">{entry.name}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {entry.runs.toLocaleString()}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {formatMicroUsd(entry.spend_microusd)}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {formatMicroUsd(entry.total_microusd)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      aria-label={`Budget of ${entry.name}`}
+                      onClick={() =>
+                        setBudgetDialog({
+                          projectId: entry.project_id,
+                          projectName: entry.name,
+                        })
+                      }
+                      size="xs"
+                      variant="ghost"
+                    >
+                      Budget
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
         </CardContent>
@@ -191,8 +153,6 @@ const ProjectCostsTab = () => {
 
       {budgetDialog && (
         <ProjectBudgetDialog
-          currentAction={budgetDialog.action}
-          currentBudgetMicro={budgetDialog.budgetMicro}
           onOpenChange={(open) => !open && setBudgetDialog(null)}
           open={!!budgetDialog}
           projectId={budgetDialog.projectId}

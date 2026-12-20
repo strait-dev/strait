@@ -18,13 +18,7 @@ const fetchProjectPermissionsFn = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
     const projectId = await requireActiveProjectAccess(context);
-    const permissions = await projectPermissions(projectId, context.user.id);
-
-    if (!permissions) {
-      return emptyProjectPermissionFlags;
-    }
-
-    return flagsFromPermissions(permissions);
+    return flagsFromPermissions(await projectPermissions(projectId));
   });
 
 const projectPermissionsQueryOptions = (projectId?: string | null) =>
@@ -42,7 +36,8 @@ export function useProjectPermissions(projectId?: string | null) {
 
   return {
     ...query,
-    isHydrated,
+    /** Whether the permissions are known. Until then none is granted. */
+    isReady: isHydrated && query.isFetched,
     permissions:
       isHydrated && query.data ? query.data : emptyProjectPermissionFlags,
   };

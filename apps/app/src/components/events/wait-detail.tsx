@@ -5,66 +5,65 @@ import { Card, CardContent } from "@strait/ui/components/card";
 import { CodeBlock } from "@strait/ui/components/code-block";
 import { StatusBadge } from "@strait/ui/components/status-badge";
 
-import type { EventTrigger } from "@/hooks/api/types";
+import { RunLink } from "@/components/runs/run-target";
+import type { Wait } from "@/hooks/api/types";
 
-const ExpandedEventDetail = ({
-  event,
+const WaitDetail = ({
+  wait,
   onClose,
 }: {
-  event: EventTrigger | null;
+  wait: Wait | null;
   onClose: () => void;
 }) => {
-  if (!event) {
+  if (!wait) {
     return null;
   }
 
+  const runId = wait.job_run_id ?? wait.pipeline_run_id;
   return (
     <Card>
       <CardContent className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <StatusBadge status={event.status} />
+            <StatusBadge status={wait.status} />
             <span className="text-muted-foreground text-xs">
-              {new Date(event.requested_at).toLocaleString()}
+              {new Date(wait.requested_at).toLocaleString()}
             </span>
           </div>
           <Button onClick={onClose} variant="ghost">
             Close
           </Button>
         </div>
-        <p className="mb-2 font-mono text-sm">{event.event_key}</p>
+        <p className="mb-2 font-mono text-sm">{wait.event_key}</p>
         <div className="flex items-center gap-4 text-muted-foreground text-xs">
           <span>
             Source:{" "}
             <Badge mono size="xs" variant="secondary-light">
-              {event.source_type}
+              {wait.source_type}
             </Badge>
           </span>
           <span>
             Type:{" "}
             <Badge mono size="xs" variant="secondary-light">
-              {event.trigger_type}
+              {wait.trigger_type}
             </Badge>
           </span>
-          {event.job_run_id && (
+          {runId ? (
             <span>
-              Run:{" "}
-              <Badge mono size="xs" variant="secondary-light">
-                {event.job_run_id}
-              </Badge>
+              Run: <RunLink id={runId} />
             </span>
-          )}
+          ) : null}
         </div>
-        {event.request_payload != null && (
+        {wait.request_payload != null && (
           <CodeBlock
-            code={JSON.stringify(event.request_payload, null, 2)}
+            code={JSON.stringify(wait.request_payload, null, 2)}
             language="json"
             maxHeight={300}
           />
         )}
-        {event.error && (
+        {wait.error && (
           <Alert variant="destructive">
-            <AlertDescription>{event.error}</AlertDescription>
+            <AlertDescription>{wait.error}</AlertDescription>
           </Alert>
         )}
       </CardContent>
@@ -72,4 +71,4 @@ const ExpandedEventDetail = ({
   );
 };
 
-export default ExpandedEventDetail;
+export default WaitDetail;

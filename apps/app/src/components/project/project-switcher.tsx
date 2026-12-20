@@ -16,7 +16,7 @@ import {
   projectsQueryOptions,
   useSetActiveProject,
 } from "@/hooks/api/use-projects";
-import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
+import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { BriefcaseIcon, ChevronDownIcon, PlusIcon } from "@/lib/icons";
 import type { AuthUser } from "@/routes/__root";
@@ -41,13 +41,10 @@ const ProjectSwitcher = ({ user }: Props) => {
     localActiveProject.baseProjectId === user.activeProjectId
       ? localActiveProject.projectId
       : user.activeProjectId;
-  const projectPermissions = useProjectPermissions(activeProjectId);
-  const { permissions } = projectPermissions;
-  const permissionsReady =
-    !activeProjectId ||
-    projectPermissions.isSuccess ||
-    projectPermissions.isError;
-  const canCreateProject = !activeProjectId || permissions.canManageProjects;
+  const { role, isAdmin: canCreateProject } = useOrganizationRole(
+    organizationId,
+    user.id
+  );
 
   const { data: projects } = useQuery({
     ...projectsQueryOptions(organizationId),
@@ -102,7 +99,7 @@ const ProjectSwitcher = ({ user }: Props) => {
       <>
         <SidebarMenuButton
           className="w-full"
-          disabled={!isHydrated}
+          disabled={!(isHydrated && canCreateProject)}
           onClick={() => setCreateOpen(true)}
         >
           <HugeiconsIcon
@@ -111,7 +108,7 @@ const ProjectSwitcher = ({ user }: Props) => {
             size={18}
           />
           <span className="text-muted-foreground text-sm">
-            Create a project
+            {role && !canCreateProject ? "No projects yet" : "Create a project"}
           </span>
         </SidebarMenuButton>
         <CreateProjectDialog
@@ -129,10 +126,7 @@ const ProjectSwitcher = ({ user }: Props) => {
       <DropdownMenu onOpenChange={setDropdownOpen} open={dropdownOpen}>
         <DropdownMenuTrigger
           render={
-            <SidebarMenuButton
-              className="w-full"
-              disabled={!(isHydrated && permissionsReady)}
-            />
+            <SidebarMenuButton className="w-full" disabled={!isHydrated} />
           }
         >
           <HugeiconsIcon

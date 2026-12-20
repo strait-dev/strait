@@ -27,11 +27,9 @@ const ProjectCostCard = ({ activeProjectId }: { activeProjectId: string }) => {
     return null;
   }
 
-  const budgetMicro = budget?.monthly_budget_microusd;
+  const budgetMicro = budget?.limit_microusd;
   const hasBudget = budgetMicro !== undefined && budgetMicro > 0;
-  const budgetPct = hasBudget
-    ? Math.min((project.total_microusd / budgetMicro) * 100, 100)
-    : 0;
+  const budgetPct = Math.min(budget?.percent_used ?? 0, 100);
 
   return (
     <Card>

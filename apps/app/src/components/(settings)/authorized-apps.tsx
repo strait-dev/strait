@@ -37,9 +37,8 @@ import {
 
 export function AuthorizedApps() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const { data: consents = [], isLoading } = useQuery(
-    oauthConsentsQueryOptions()
-  );
+  const { data, isLoading } = useQuery(oauthConsentsQueryOptions());
+  const consents = data?.consents ?? [];
   const revokeMutation = useRevokeOAuthConsent();
 
   function handleRevoke(consentId: string) {

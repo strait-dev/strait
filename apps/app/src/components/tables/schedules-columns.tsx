@@ -1,88 +1,116 @@
 import { Badge } from "@strait/ui/components/badge";
-import { StatusBadge } from "@strait/ui/components/status-badge";
+import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { RelativeTime } from "@/components/common/relative-time";
-import type { Job } from "@/hooks/api/types";
+import { RunTargetLink } from "@/components/runs/run-target";
 import {
-  EyeIcon,
+  LastRefusal,
+  NextFire,
+  ScheduleStatus,
+} from "@/components/schedules/schedule-status";
+import type { Schedule } from "@/hooks/api/types";
+import {
   PauseActionIcon,
   PencilEditIcon,
   PlayActionIcon,
   TrashIcon,
 } from "@/lib/icons";
-import { createActionsColumn, createSelectColumn } from "./shared-columns";
+import { RUN_KIND_LABELS } from "@/lib/status";
+import { createActionsColumn } from "./shared-columns";
 
 type ScheduleColumnActions = {
-  onView?: (schedule: Job) => void;
-  onEdit?: (schedule: Job) => void;
-  onTrigger?: (schedule: Job) => void;
-  onPauseResume?: (schedule: Job) => void;
-  onDelete?: (schedule: Job) => void;
+  /** Whether the person may start what the schedule starts. */
+  canStart: (schedule: Schedule) => boolean;
+  canStop: boolean;
+  onDelete: (schedule: Schedule) => void;
+  onEdit: (schedule: Schedule) => void;
+  onPause: (schedule: Schedule) => void;
+  onResume: (schedule: Schedule) => void;
 };
 
-export const createScheduleColumns = (
-  actions: ScheduleColumnActions = {}
-): ColumnDef<Job>[] => [
-  createSelectColumn<Job>(),
+export const createScheduleColumns = ({
+  canStart,
+  canStop,
+  onDelete,
+  onEdit,
+  onPause,
+  onResume,
+}: ScheduleColumnActions): ColumnDef<Schedule>[] => [
   {
     accessorKey: "name",
     header: "Name",
+    cell: ({ row }) => (
+      <Link
+        className="hover:underline"
+        params={{ id: row.original.id }}
+        to="/app/schedules/$id"
+      >
+        {row.original.name}
+      </Link>
+    ),
+  },
+  {
+    id: "kind",
+    header: "Starts a",
+    cell: ({ row }) => RUN_KIND_LABELS[row.original.target.kind],
+  },
+  {
+    id: "target",
+    header: "Target",
+    cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "cron",
-    header: "Schedule",
+    header: "Cron",
     cell: ({ row }) => (
       <Badge mono size="xs" variant="secondary-light">
-        {row.original.cron || "\u2014"}
+        {row.original.cron}
       </Badge>
     ),
   },
   {
-    accessorKey: "enabled",
+    id: "status",
     header: "Status",
-    cell: ({ row }) => (
-      <StatusBadge
-        showDot
-        status={
-          row.original.paused || !row.original.enabled ? "paused" : "completed"
-        }
-      />
-    ),
+    cell: ({ row }) => <ScheduleStatus schedule={row.original} />,
   },
   {
-    accessorKey: "updated_at",
-    header: "Last updated",
-    cell: ({ row }) => <RelativeTime value={row.original.updated_at} />,
+    accessorKey: "next_fire_at",
+    header: "Next fire",
+    cell: ({ row }) => <NextFire schedule={row.original} />,
   },
-  createActionsColumn<Job>([
-    {
-      label: "View",
-      icon: EyeIcon,
-      onClick: (row) => actions.onView?.(row.original),
-    },
-    {
-      label: "Trigger",
-      hidden: !actions.onTrigger,
-      icon: PlayActionIcon,
-      onClick: (row) => actions.onTrigger?.(row.original),
-    },
+  {
+    id: "last_refusal",
+    header: "Last refusal",
+    cell: ({ row }) => (
+      <span className="text-muted-foreground text-xs">
+        <LastRefusal schedule={row.original} />
+      </span>
+    ),
+  },
+  createActionsColumn<Schedule>([
     {
       label: "Edit",
-      hidden: !actions.onEdit,
       icon: PencilEditIcon,
-      onClick: (row) => actions.onEdit?.(row.original),
+      isAvailable: canStart,
+      onClick: (row) => onEdit(row.original),
     },
     {
-      label: "Pause / Resume",
-      hidden: !actions.onPauseResume,
+      label: "Pause",
+      hidden: !canStop,
       icon: PauseActionIcon,
-      onClick: (row) => actions.onPauseResume?.(row.original),
+      isAvailable: (schedule) => !schedule.paused_at,
+      onClick: (row) => onPause(row.original),
+    },
+    {
+      label: "Resume",
+      icon: PlayActionIcon,
+      isAvailable: (schedule) => !!schedule.paused_at && canStart(schedule),
+      onClick: (row) => onResume(row.original),
     },
     {
       label: "Delete",
-      hidden: !actions.onDelete,
+      hidden: !canStop,
       icon: TrashIcon,
-      onClick: (row) => actions.onDelete?.(row.original),
+      onClick: (row) => onDelete(row.original),
       variant: "destructive",
     },
   ]),

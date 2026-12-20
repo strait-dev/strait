@@ -7,19 +7,26 @@ import {
 } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
 import type {
-  JobRun,
   ListParams,
   PaginatedResponse,
+  ReplayFrom,
+  Run,
   RunEvent,
+  RunFilter,
+  RunStep,
   RunSummary,
 } from "@/hooks/api/types";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, HIGH_CHURN_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
-import { apiPath } from "@/lib/api-client.server";
-import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
+import type { ApiPath } from "@/lib/api/operations";
+import {
+  apiDownloadEffect,
+  apiEffect,
+  runWithSentryReport,
+} from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
+import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
 const RUN_DETAIL_RETRY_COUNT = 2;
 const RUN_DETAIL_RETRY_BASE_MS = 1000;
@@ -28,29 +35,26 @@ const RUN_DETAIL_RETRY_MAX_MS = 3000;
 const runDetailRetryDelay = (attempt: number) =>
   Math.min(RUN_DETAIL_RETRY_BASE_MS * attempt, RUN_DETAIL_RETRY_MAX_MS);
 
+type RunsSearch = ListParams & RunFilter;
+
 const fetchRuns = createServerFn({ method: "GET" })
-  .validator(
-    (
-      data: ListParams & {
-        status?: string;
-        job_id?: string;
-        search?: string;
-      }
-    ) => data
-  )
+  .validator((data: RunsSearch) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<RunSummary>> => {
-      await requireActiveProjectScope(context, "runs:read");
+      await requireActiveProjectAccess(context);
       return await runWithSentryReport(
-        apiEffect<PaginatedResponse<RunSummary>>("/v1/runs", {
-          params: {
+        apiEffect("GET", "/v2/runs", {
+          query: {
             limit: data.limit,
             cursor: data.cursor,
-            status: data.status,
-            job_id: data.job_id,
-            search: data.search,
+            kind: data.kind,
+            target_id: data.target_id,
+            parent_run_id: data.parent_run_id,
+            schedule_id: data.schedule_id,
+            top_level: data.top_level,
+            statuses: data.statuses,
           },
         })
       );
@@ -62,10 +66,10 @@ const fetchRun = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
-    async ({ context, data }): Promise<JobRun> => {
-      await requireActiveProjectScope(context, "runs:read");
+    async ({ context, data }): Promise<Run> => {
+      await requireActiveProjectAccess(context);
       return await runWithSentryReport(
-        apiEffect<JobRun>(apiPath`/v1/runs/${data.id}`)
+        apiEffect("GET", "/v2/runs/{run_id}", { path: { run_id: data.id } })
       );
     }
   );
@@ -76,20 +80,39 @@ const fetchRunEvents = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PaginatedResponse<RunEvent>> => {
-      await requireActiveProjectScope(context, "runs:read");
+      await requireActiveProjectAccess(context);
       return await runWithSentryReport(
-        apiEffect<PaginatedResponse<RunEvent>>(
-          apiPath`/v1/runs/${data.runId}/events`,
-          {
-            params: { limit: data.limit, cursor: data.cursor },
-          }
-        )
+        apiEffect("GET", "/v2/runs/{run_id}/events", {
+          path: { run_id: data.runId },
+          query: { limit: data.limit, cursor: data.cursor },
+        })
       );
     }
   );
 
+const RUN_STEPS_LIMIT = 200;
+
+const fetchRunSteps = createServerFn({ method: "GET" })
+  .validator((data: { runId: string }) => data)
+  .middleware([authMiddleware])
+  // @ts-expect-error tsgo cannot resolve createServerFn handler generics
+  .handler(async ({ context, data }): Promise<PaginatedResponse<RunStep>> => {
+    await requireActiveProjectAccess(context);
+    return await runWithSentryReport(
+      apiEffect("GET", "/v2/runs/{run_id}/steps", {
+        path: { run_id: data.runId },
+        query: { limit: RUN_STEPS_LIMIT },
+      })
+    );
+  });
+
 /** The two values of a run that can be downloaded. */
 export type RunValueName = "payload" | "result";
+
+const RUN_VALUE_PATHS = {
+  payload: "/v2/runs/{run_id}/payload",
+  result: "/v2/runs/{run_id}/result",
+} as const satisfies Record<RunValueName, ApiPath<"GET">>;
 
 const RUN_VALUE_HEADERS = [
   "Content-Type",
@@ -107,10 +130,10 @@ const fetchRunValue = createServerFn({ method: "GET" })
   }))
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Response> => {
-    await requireActiveProjectScope(context, "runs:read");
+    await requireActiveProjectAccess(context);
     const value = await runWithSentryReport(
-      apiEffect<Response>(apiPath`/v1/runs/${data.runId}/${data.name}`, {
-        responseType: "stream",
+      apiDownloadEffect(RUN_VALUE_PATHS[data.name], {
+        path: { run_id: data.runId },
       })
     );
     const headers = new Headers();
@@ -124,15 +147,16 @@ const fetchRunValue = createServerFn({ method: "GET" })
   });
 
 const replayRunFn = createServerFn({ method: "POST" })
-  .validator((data: { runId: string }) => data)
+  .validator((data: { runId: string; from: ReplayFrom }) => data)
   .middleware([authMiddleware])
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
-    async ({ context, data }): Promise<JobRun> => {
-      await requireActiveProjectScope(context, "runs:write");
+    async ({ context, data }): Promise<Run> => {
+      await requireActiveProjectAccess(context);
       return await runWithSentryReport(
-        apiEffect<JobRun>(apiPath`/v1/runs/${data.runId}/replay`, {
-          method: "POST",
+        apiEffect("POST", "/v2/runs/{run_id}/replay", {
+          path: { run_id: data.runId },
+          body: data.from,
         })
       );
     }
@@ -142,19 +166,15 @@ const cancelRunFn = createServerFn({ method: "POST" })
   .validator((data: { runId: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectScope(context, "runs:write");
-    return await runWithSentryReport(
-      apiEffect<void>(apiPath`/v1/runs/${data.runId}`, { method: "DELETE" })
+    await requireActiveProjectAccess(context);
+    await runWithSentryReport(
+      apiEffect("POST", "/v2/runs/{run_id}/cancel", {
+        path: { run_id: data.runId },
+      })
     );
   });
 
-type RunsSearchParams = ListParams & {
-  status?: string;
-  job_id?: string;
-  search?: string;
-};
-
-export const runsQueryOptions = (search?: RunsSearchParams) =>
+export const runsQueryOptions = (search?: RunsSearch) =>
   queryOptions({
     queryKey: queryKeys.runs.list(search).queryKey,
     queryFn: () => fetchRuns({ data: search ?? {} }),
@@ -183,6 +203,16 @@ export const runEventsQueryOptions = (runId: string) =>
     retryDelay: runDetailRetryDelay,
   });
 
+export const runStepsQueryOptions = (runId: string) =>
+  queryOptions({
+    queryKey: queryKeys.runs.steps(runId).queryKey,
+    queryFn: () => fetchRunSteps({ data: { runId } }),
+    staleTime: HIGH_CHURN_STALE_TIME,
+    gcTime: DEFAULT_GC_TIME,
+    retry: RUN_DETAIL_RETRY_COUNT,
+    retryDelay: runDetailRetryDelay,
+  });
+
 /** Saves the payload or the result of a run as a file. */
 export const useDownloadRunValue = () =>
   useMutation({
@@ -204,68 +234,33 @@ export const useDownloadRunValue = () =>
     },
   });
 
-export const useRetryRun = () => {
+/** Starts a new run for the run. The run that is replayed stays as it is. */
+export const useReplayRun = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationKey: ["runs", "retry"],
-    mutationFn: (data: { run_id: string }) =>
-      replayRunFn({ data: { runId: data.run_id } }),
-    onMutate: async (data) => {
-      await queryClient.cancelQueries({ queryKey: queryKeys.runs._def });
-
-      const previousDetail = queryClient.getQueryData<JobRun>(
-        queryKeys.runs.detail(data.run_id).queryKey
-      );
-      const previousLists = queryClient.getQueriesData<
-        PaginatedResponse<RunSummary>
-      >({ queryKey: queryKeys.runs.list._def });
-
-      queryClient.setQueryData<JobRun>(
-        queryKeys.runs.detail(data.run_id).queryKey,
-        (old) => (old ? { ...old, status: "queued" as const } : old)
-      );
-
-      queryClient.setQueriesData<PaginatedResponse<RunSummary>>(
-        { queryKey: queryKeys.runs.list._def },
-        (old) =>
-          old
-            ? {
-                ...old,
-                data: old.data.map((run) =>
-                  run.id === data.run_id
-                    ? { ...run, status: "queued" as const }
-                    : run
-                ),
-              }
-            : old
-      );
-
-      return { previousDetail, previousLists };
-    },
+    mutationKey: ["runs", "replay"],
+    mutationFn: async (data: { run_id: string; from?: ReplayFrom }) =>
+      (await replayRunFn({
+        data: { runId: data.run_id, from: data.from ?? { from: "start" } },
+      })) as Run,
     onSuccess: (_data, variables) => {
-      getPostHog()?.capture("run_retried", { run_id: variables.run_id });
+      toast.success("Replay started.");
+      getPostHog()?.capture("run_replayed", {
+        run_id: variables.run_id,
+        from: variables.from?.from ?? "start",
+      });
     },
-    onError: (err, variables, context) => {
-      toast.error("Failed to retry run.");
-      if (context?.previousDetail) {
-        queryClient.setQueryData(
-          queryKeys.runs.detail(variables.run_id).queryKey,
-          context.previousDetail
-        );
-      }
-      if (context?.previousLists) {
-        for (const [key, list] of context.previousLists) {
-          queryClient.setQueryData(key, list);
-        }
-      }
+    onError: (err, variables) => {
+      toast.error("Failed to replay run.");
       getPostHog()?.capture("mutation_error", {
-        action: "run_retried",
+        action: "run_replayed",
         error_message: err instanceof Error ? err.message : "Unknown error",
         run_id: variables.run_id,
       });
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.runs._def });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dlq._def });
     },
   });
 };
@@ -282,11 +277,11 @@ export const useCancelRun = () => {
     onMutate: async (data) => {
       await queryClient.cancelQueries({ queryKey: queryKeys.runs._def });
 
-      const previousDetail = queryClient.getQueryData<JobRun>(
+      const previousDetail = queryClient.getQueryData<Run>(
         queryKeys.runs.detail(data.run_id).queryKey
       );
 
-      queryClient.setQueryData<JobRun>(
+      queryClient.setQueryData<Run>(
         queryKeys.runs.detail(data.run_id).queryKey,
         (old) => (old ? { ...old, status: "canceled" as const } : old)
       );

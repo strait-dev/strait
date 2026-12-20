@@ -16,6 +16,7 @@ import {
 } from "@strait/ui/components/dropdown-menu";
 import { Spinner } from "@strait/ui/components/spinner";
 import { toast } from "@strait/ui/components/toast";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useAnalytics } from "@/hooks/analytics/use-analytics";
@@ -30,6 +31,7 @@ type Props = {
 
 const HeaderUserMenu = ({ user }: Props) => {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [isSigningOut, setIsSigningOut] = useState(false);
   const { trackAuth, resetUser } = useAnalytics();
 
@@ -51,11 +53,13 @@ const HeaderUserMenu = ({ user }: Props) => {
     try {
       await authClient.signOut({
         fetchOptions: {
-          onSuccess: () => {
+          onSuccess: async () => {
             trackAuth("LOGOUT");
             resetUser();
             clearSentryUser();
-            navigate({ to: "/login" });
+            await navigate({ to: "/login" });
+            // The next person on this browser must not see cached results.
+            queryClient.clear();
           },
           onError: (ctx: { error: Error & { message?: string } }) => {
             captureException(ctx.error);

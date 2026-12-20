@@ -86,13 +86,6 @@ const JobDetailSheet = ({ job, open, onOpenChange }: JobDetailSheetProps) => {
                 {job.endpoint_url || "-"}
               </DescriptionDetails>
               <DescriptionTerm>
-                <HugeiconsIcon className="size-3.5 shrink-0" icon={ClockIcon} />
-                Schedule
-              </DescriptionTerm>
-              <DescriptionDetails className="font-mono">
-                {job.cron || "Manual"}
-              </DescriptionDetails>
-              <DescriptionTerm>
                 <HugeiconsIcon
                   className="size-3.5 shrink-0"
                   icon={RefreshIcon}

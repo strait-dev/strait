@@ -12,38 +12,36 @@ import { ChartEmptyState } from "@strait/ui/components/chart-empty-state";
 import { useQuery } from "@tanstack/react-query";
 import type { PaginatedResponse, RunSummary } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
-import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import { ActivityIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
+import { RUN_KIND_LABELS } from "@/lib/status";
 
 function runToMessage(run: RunSummary): string {
-  const jobId = run.job_id;
+  const target = `${RUN_KIND_LABELS[run.kind]} ${run.target.id}`;
   switch (run.status) {
     case "completed":
-      return `${jobId} completed`;
+      return `${target} completed`;
     case "running":
-      return `${jobId} started (${shortRunId(run.id)})`;
+      return `${target} started (${shortRunId(run.id)})`;
     case "failed":
-      return `${jobId} failed: ${run.error || "unknown error"}`;
+      return `${target} failed: ${run.error || "unknown error"}`;
     case "timed_out":
-      return `${jobId} timed out`;
+      return `${target} timed out`;
     case "canceled":
-      return `${jobId} canceled`;
+      return `${target} canceled`;
     case "queued":
-      return `${jobId} queued`;
+      return `${target} queued`;
     case "dead_letter":
-      return `${jobId} moved to DLQ`;
+      return `${target} became a dead letter`;
     default:
-      return `${jobId} ${run.status}`;
+      return `${target} ${run.status}`;
   }
 }
 
 const LiveActivityFeed = ({ hasProject = true }: { hasProject?: boolean }) => {
   const { data } = useQuery({
-    ...runsQueryOptions({ limit: 20 }),
+    ...runsQueryOptions({ limit: 20, top_level: true }),
     enabled: hasProject,
-    refetchInterval: LIVE_REFETCH_INTERVAL,
-    refetchIntervalInBackground: false,
   });
   const typed = data as PaginatedResponse<RunSummary> | undefined;
   const runs = typed?.data ?? [];

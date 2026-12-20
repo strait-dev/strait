@@ -1,37 +1,21 @@
 import { Badge } from "@strait/ui/components/badge";
-import { IdCell } from "@strait/ui/components/id-cell";
 import { StatusBadge } from "@strait/ui/components/status-badge";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
-import type { DisplayStatus, RunSummary } from "@/hooks/api/types";
+import { RunKindBadge, RunTargetLink } from "@/components/runs/run-target";
+import type { RunSummary } from "@/hooks/api/types";
+import { formatDuration } from "@/lib/format";
 import { EyeIcon, RefreshIcon, XCircleIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
+import { runEnded } from "@/lib/run-status";
 import { createActionsColumn, createSelectColumn } from "./shared-columns";
-
-/** Compute human-readable duration between two ISO timestamps. */
-function formatDuration(
-  startedAt: string | null,
-  finishedAt: string | null
-): string {
-  if (!(startedAt && finishedAt)) {
-    return "\u2014";
-  }
-  const ms = new Date(finishedAt).getTime() - new Date(startedAt).getTime();
-  if (ms < 1000) {
-    return `${ms}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  const mins = Math.floor(ms / 60_000);
-  const secs = Math.round((ms % 60_000) / 1000);
-  return `${mins}m ${secs}s`;
-}
 
 type RunColumnActions = {
   onView?: (run: RunSummary) => void;
-  onRetry?: (run: RunSummary) => void;
+  onReplay?: (run: RunSummary) => void;
+  /** Whether the person may replay this run. */
+  canReplay?: (run: RunSummary) => boolean;
   onCancel?: (run: RunSummary) => void;
 };
 
@@ -54,29 +38,32 @@ export const createRunColumns = (
     ),
   },
   {
-    accessorKey: "job_id",
-    header: "Job",
-    cell: ({ row }) => <IdCell id={row.original.job_id} length={8} />,
+    accessorKey: "kind",
+    header: "Kind",
+    cell: ({ row }) => <RunKindBadge kind={row.original.kind} />,
+  },
+  {
+    id: "target",
+    header: "Target",
+    cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "status",
     header: "Status",
-    cell: ({ row }) => (
-      <StatusBadge status={row.original.status as DisplayStatus} />
-    ),
+    cell: ({ row }) => <StatusBadge status={row.original.status} />,
   },
   {
     id: "duration",
     header: "Duration",
     cell: ({ row }) =>
-      formatDuration(
-        row.original.started_at ?? null,
-        row.original.finished_at ?? null
-      ),
+      row.original.started_at && row.original.finished_at
+        ? formatDuration(row.original.started_at, row.original.finished_at)
+        : "-",
   },
   {
     accessorKey: "attempt",
     header: "Attempt",
+    cell: ({ row }) => row.original.attempt ?? "-",
   },
   {
     accessorKey: "triggered_by",
@@ -99,13 +86,17 @@ export const createRunColumns = (
       onClick: (row) => actions.onView?.(row.original),
     },
     {
-      label: "Retry",
-      hidden: !actions.onRetry,
+      label: "Replay",
+      hidden: !actions.onReplay,
       icon: RefreshIcon,
-      onClick: (row) => actions.onRetry?.(row.original),
+      isAvailable: (run) =>
+        runEnded(run.status) && (actions.canReplay?.(run) ?? true),
+      onClick: (row) => actions.onReplay?.(row.original),
     },
     {
       label: "Cancel",
+      hidden: !actions.onCancel,
+      isAvailable: (run) => !runEnded(run.status),
       icon: XCircleIcon,
       onClick: (row) => actions.onCancel?.(row.original),
     },

@@ -11,7 +11,7 @@ import { z } from "zod/v4";
 import type {
   Approval,
   ApprovalAnswer,
-  ApprovalState,
+  ApprovalStatus,
   ListParams,
   PaginatedResponse,
 } from "@/hooks/api/types";
@@ -21,25 +21,21 @@ import {
   DEFAULT_GC_TIME,
   DEFAULT_STALE_TIME,
   HIGH_CHURN_STALE_TIME,
-  LIVE_REFETCH_INTERVAL,
 } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
-import { apiPath, apiRequest } from "@/lib/api-client.server";
+import { apiRequest } from "@/lib/api-client.server";
 import { apiErrorStatus } from "@/lib/api-error-status";
-import { type ApprovalNames, isWaiting } from "@/lib/approvals";
+import type { ApprovalNames } from "@/lib/approvals";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
 import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
 type ListApprovalsSearch = ListParams & {
-  state?: ApprovalState;
+  status?: ApprovalStatus;
   waiting?: boolean;
 };
 
 const NOTE_MAX_LENGTH = 2000;
-
-// Each request names the person, and the API judges them by their own role. The
-// dashboard's secret alone answers no approval.
 
 const listApprovalsFn = createServerFn({ method: "GET" })
   .validator((data: ListApprovalsSearch) => data)
@@ -47,10 +43,9 @@ const listApprovalsFn = createServerFn({ method: "GET" })
   .handler(async ({ context, data }): Promise<PaginatedResponse<Approval>> => {
     await requireActiveProjectAccess(context);
     return await runWithSentryReport(
-      apiEffect<PaginatedResponse<Approval>>("/v1/approvals", {
-        actorId: context.user.id,
-        params: {
-          state: data.state,
+      apiEffect("GET", "/v2/approvals", {
+        query: {
+          status: data.status,
           waiting: data.waiting,
           limit: data.limit,
           cursor: data.cursor,
@@ -65,8 +60,8 @@ const getApprovalFn = createServerFn({ method: "GET" })
   .handler(async ({ context, data }): Promise<Approval> => {
     await requireActiveProjectAccess(context);
     return await runWithSentryReport(
-      apiEffect<Approval>(apiPath`/v1/approvals/${data.id}`, {
-        actorId: context.user.id,
+      apiEffect("GET", "/v2/approvals/{approval_id}", {
+        path: { approval_id: data.id },
       })
     );
   });
@@ -88,9 +83,10 @@ const decideApprovalFn = createServerFn({ method: "POST" })
     const { id, ...answer } = data;
     // A refusal, such as somebody else having answered first, is an expected
     // result that the page explains, so it is not reported.
-    const decided = await apiRequest<{ approval: Approval }>(
-      apiPath`/v1/approvals/${id}/decide`,
-      { method: "POST", actorId: context.user.id, body: answer }
+    const decided = await apiRequest(
+      "POST",
+      "/v2/approvals/{approval_id}/decide",
+      { path: { approval_id: id }, body: answer }
     );
     return decided.approval;
   });
@@ -100,9 +96,7 @@ const listRoleNamesFn = createServerFn({ method: "GET" })
   .handler(async ({ context }): Promise<{ id: string; name: string }[]> => {
     await requireActiveProjectAccess(context);
     const roles = await runWithSentryReport(
-      apiEffect<PaginatedResponse<{ id: string; name: string }>>("/v1/roles", {
-        params: { limit: 100 },
-      })
+      apiEffect("GET", "/v2/roles", { query: { limit: 100 } })
     );
     return roles.data.map(({ id, name }) => ({ id, name }));
   });
@@ -113,21 +107,15 @@ export const approvalsQueryOptions = (search: ListApprovalsSearch) =>
     queryFn: () => listApprovalsFn({ data: search }),
     staleTime: HIGH_CHURN_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
-    refetchInterval: LIVE_REFETCH_INTERVAL,
     placeholderData: keepPreviousData,
   });
 
-/** An approval that waits is read again on a timer: somebody else may answer it. */
 export const approvalQueryOptions = (id: string) =>
   queryOptions({
     queryKey: queryKeys.approvals.detail(id).queryKey,
     queryFn: () => getApprovalFn({ data: { id } }),
     staleTime: HIGH_CHURN_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
-    refetchInterval: (query) =>
-      query.state.data && isWaiting(query.state.data)
-        ? LIVE_REFETCH_INTERVAL
-        : false,
   });
 
 export const approvalRolesQueryOptions = () =>

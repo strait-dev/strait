@@ -45,18 +45,11 @@ export const createJobColumns = (
       <StatusBadge
         showDot
         status={
-          row.original.paused || !row.original.enabled ? "paused" : "completed"
+          row.original.paused_at || !row.original.enabled
+            ? "paused"
+            : "completed"
         }
       />
-    ),
-  },
-  {
-    accessorKey: "cron",
-    header: "Schedule",
-    cell: ({ row }) => (
-      <Badge mono size="xs" variant="secondary-light">
-        {row.original.cron || "\u2014"}
-      </Badge>
     ),
   },
   {

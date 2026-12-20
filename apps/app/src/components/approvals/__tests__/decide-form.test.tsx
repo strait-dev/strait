@@ -7,7 +7,7 @@ const approval = (over: Partial<Approval> = {}): Approval => ({
   id: "a1",
   project_id: "p1",
   run_id: "r1",
-  state: "pending",
+  status: "pending",
   lapsed: false,
   summary: "Send the invoice",
   approvers: ["u1"],

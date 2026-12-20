@@ -7,22 +7,17 @@ import {
 } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
 import type {
+  ListParams,
   PaginatedResponse,
   Pipeline,
-  PipelineRun,
   PipelineStep,
 } from "@/hooks/api/types";
 import { queryKeys } from "@/hooks/query-keys";
 import { DEFAULT_GC_TIME, DEFAULT_STALE_TIME } from "@/hooks/utils";
 import { getPostHog } from "@/lib/analytics";
-import { apiPath } from "@/lib/api-client.server";
-import {
-  apiEffect,
-  runWithFallback,
-  runWithSentryReport,
-} from "@/lib/effect-api.server";
+import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireActiveProjectScope } from "@/middlewares/require-project-scope";
+import { requireActiveProjectAccess } from "@/middlewares/require-access";
 
 export type CreatePipelineInput = {
   name: string;
@@ -43,39 +38,14 @@ function slugFromName(name: string) {
   return `${base || "pipeline"}-${suffix}`;
 }
 
-const emptyPipelineStepsResponse: PaginatedResponse<PipelineStep> = {
-  data: [],
-  has_more: false,
-};
-const emptyPipelineVersionsResponse: PaginatedResponse<PipelineVersionSummary> =
-  {
-    data: [],
-    has_more: false,
-  };
-
-type PipelineVersionSummary = {
-  version_id?: string;
-};
-
-/** Normalize Strait API list responses, which may be raw arrays on older handlers. */
-function dataFromPaginatedOrArray<T>(response: PaginatedResponse<T> | T[]) {
-  return Array.isArray(response) ? response : response.data;
-}
-
 const fetchPipelines = createServerFn({ method: "GET" })
-  .validator(
-    (data: { limit?: number; cursor?: string; search?: string }) => data
-  )
+  .validator((data: ListParams) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<PaginatedResponse<Pipeline>> => {
-    await requireActiveProjectScope(context, "pipelines:read");
+    await requireActiveProjectAccess(context);
     return await runWithSentryReport(
-      apiEffect<PaginatedResponse<Pipeline>>("/v1/pipelines", {
-        params: {
-          limit: data.limit,
-          cursor: data.cursor,
-          search: data.search,
-        },
+      apiEffect("GET", "/v2/pipelines", {
+        query: { limit: data.limit, cursor: data.cursor },
       })
     );
   });
@@ -84,9 +54,11 @@ const fetchPipeline = createServerFn({ method: "GET" })
   .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
-    await requireActiveProjectScope(context, "pipelines:read");
+    await requireActiveProjectAccess(context);
     return await runWithSentryReport(
-      apiEffect<Pipeline>(apiPath`/v1/pipelines/${data.id}`)
+      apiEffect("GET", "/v2/pipelines/{pipeline_id}", {
+        path: { pipeline_id: data.id },
+      })
     );
   });
 
@@ -96,47 +68,13 @@ const fetchPipelineSteps = createServerFn({ method: "GET" })
   .handler(
     // @ts-expect-error tsgo cannot resolve createServerFn handler generics
     async ({ context, data }): Promise<PipelineStep[]> => {
-      await requireActiveProjectScope(context, "pipelines:read");
-      const resp = await runWithFallback(
-        apiEffect<PaginatedResponse<PipelineVersionSummary>>(
-          apiPath`/v1/pipelines/${data.pipelineId}/versions`,
-          { params: { limit: 1 } }
-        ),
-        emptyPipelineVersionsResponse
+      await requireActiveProjectAccess(context);
+      const pipeline = await runWithSentryReport(
+        apiEffect("GET", "/v2/pipelines/{pipeline_id}", {
+          path: { pipeline_id: data.pipelineId },
+        })
       );
-      const versions = dataFromPaginatedOrArray(resp);
-      if (versions.length > 0) {
-        const latestVersion = versions[0];
-        if (!latestVersion.version_id) {
-          return [] as PipelineStep[];
-        }
-        const stepsResp = await runWithFallback(
-          apiEffect<PaginatedResponse<PipelineStep>>(
-            apiPath`/v1/pipelines/${data.pipelineId}/versions/${latestVersion.version_id}/steps`
-          ),
-          emptyPipelineStepsResponse
-        );
-        return dataFromPaginatedOrArray(stepsResp);
-      }
-      return [] as PipelineStep[];
-    }
-  );
-
-const fetchPipelineRuns = createServerFn({ method: "GET" })
-  .validator(
-    (data: { pipelineId: string; limit?: number; cursor?: string }) => data
-  )
-  .middleware([authMiddleware])
-  .handler(
-    // @ts-expect-error tsgo cannot resolve createServerFn handler generics
-    async ({ context, data }): Promise<PaginatedResponse<PipelineRun>> => {
-      await requireActiveProjectScope(context, "pipelines:read");
-      return await runWithSentryReport(
-        apiEffect<PaginatedResponse<PipelineRun>>(
-          apiPath`/v1/pipelines/${data.pipelineId}/runs`,
-          { params: { limit: data.limit, cursor: data.cursor } }
-        )
-      );
+      return pipeline.steps ?? [];
     }
   );
 
@@ -149,33 +87,23 @@ const triggerPipelineFn = createServerFn({ method: "POST" })
     }) => data
   )
   .middleware([authMiddleware])
-  .handler(
-    // @ts-expect-error tsgo cannot resolve createServerFn handler generics
-    async ({ context, data }): Promise<PipelineRun> => {
-      await requireActiveProjectScope(context, "pipelines:trigger");
-      return await runWithSentryReport(
-        apiEffect<PipelineRun>(
-          apiPath`/v1/pipelines/${data.pipelineId}/trigger`,
-          {
-            method: "POST",
-            body: { payload: data.payload, tags: data.tags },
-          }
-        )
-      );
-    }
-  );
+  .handler(async ({ context, data }): Promise<void> => {
+    await requireActiveProjectAccess(context);
+    await runWithSentryReport(
+      apiEffect("POST", "/v2/pipelines/{pipeline_id}/trigger", {
+        path: { pipeline_id: data.pipelineId },
+        body: { payload: data.payload, tags: data.tags },
+      })
+    );
+  });
 
 const createPipelineFn = createServerFn({ method: "POST" })
   .validator((data: CreatePipelineInput) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
-    const projectId = await requireActiveProjectScope(
-      context,
-      "pipelines:write"
-    );
+    const projectId = await requireActiveProjectAccess(context);
     const response = await runWithSentryReport(
-      apiEffect<Pipeline & { steps?: PipelineStep[] }>("/v1/pipelines", {
-        method: "POST",
+      apiEffect("POST", "/v2/pipelines", {
         body: {
           project_id: projectId,
           name: data.name,
@@ -199,11 +127,11 @@ const updatePipelineFn = createServerFn({ method: "POST" })
   .validator((data: { id: string; enabled?: boolean }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<Pipeline> => {
-    await requireActiveProjectScope(context, "pipelines:write");
+    await requireActiveProjectAccess(context);
     const { id, ...body } = data;
     return await runWithSentryReport(
-      apiEffect<Pipeline>(apiPath`/v1/pipelines/${id}`, {
-        method: "PATCH",
+      apiEffect("PATCH", "/v2/pipelines/{pipeline_id}", {
+        path: { pipeline_id: id },
         body,
       })
     );
@@ -213,27 +141,22 @@ const deletePipelineFn = createServerFn({ method: "POST" })
   .validator((data: { id: string }) => data)
   .middleware([authMiddleware])
   .handler(async ({ context, data }): Promise<void> => {
-    await requireActiveProjectScope(context, "pipelines:write");
-    return await runWithSentryReport(
-      apiEffect<void>(apiPath`/v1/pipelines/${data.id}`, {
-        method: "DELETE",
+    await requireActiveProjectAccess(context);
+    await runWithSentryReport(
+      apiEffect("DELETE", "/v2/pipelines/{pipeline_id}", {
+        path: { pipeline_id: data.id },
       })
     );
   });
 
-type ListPipelinesInput = { limit?: number; cursor?: string; search?: string };
-
-export const pipelinesQueryOptions = (search?: ListPipelinesInput | string) => {
-  const params: ListPipelinesInput =
-    typeof search === "string" ? { search } : (search ?? {});
-  return queryOptions({
-    queryKey: queryKeys.pipelines.list(params).queryKey,
-    queryFn: () => fetchPipelines({ data: params }),
+export const pipelinesQueryOptions = (search?: ListParams) =>
+  queryOptions({
+    queryKey: queryKeys.pipelines.list(search).queryKey,
+    queryFn: () => fetchPipelines({ data: search ?? {} }),
     staleTime: DEFAULT_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
     placeholderData: keepPreviousData,
   });
-};
 
 export const pipelineQueryOptions = (id: string) =>
   queryOptions({
@@ -247,14 +170,6 @@ export const pipelineStepsQueryOptions = (pipelineId: string) =>
   queryOptions({
     queryKey: queryKeys.pipelines.steps(pipelineId).queryKey,
     queryFn: () => fetchPipelineSteps({ data: { pipelineId } }),
-    staleTime: DEFAULT_STALE_TIME,
-    gcTime: DEFAULT_GC_TIME,
-  });
-
-export const pipelineRunsQueryOptions = (pipelineId: string) =>
-  queryOptions({
-    queryKey: queryKeys.pipelines.runs(pipelineId).queryKey,
-    queryFn: () => fetchPipelineRuns({ data: { pipelineId } }),
     staleTime: DEFAULT_STALE_TIME,
     gcTime: DEFAULT_GC_TIME,
   });

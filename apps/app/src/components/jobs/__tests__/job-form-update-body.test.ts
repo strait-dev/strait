@@ -9,7 +9,7 @@ const payload: CreateJobInput = {
   max_attempts: 3,
   timeout_secs: 300,
   retry_strategy: "exponential",
-  execution_mode: "http",
+  dispatch_mode: "http",
   queue_name: "",
   enabled: true,
 };

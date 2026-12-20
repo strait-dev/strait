@@ -37,7 +37,7 @@ const ApprovalOutcome = ({ approval, names, userId }: ApprovalOutcomeProps) => {
       </Alert>
     );
   }
-  if (approval.state === "canceled") {
+  if (approval.status === "canceled") {
     return (
       <Alert>
         <AlertTitle>No answer is needed any more</AlertTitle>
@@ -51,7 +51,7 @@ const ApprovalOutcome = ({ approval, names, userId }: ApprovalOutcomeProps) => {
     <Alert variant="warning">
       <AlertTitle>The time to answer has passed</AlertTitle>
       <AlertDescription>
-        {approval.state === "approved"
+        {approval.status === "approved"
           ? "Nobody answered in time, and the run went on."
           : "Nobody answered in time, so it was not approved."}
       </AlertDescription>

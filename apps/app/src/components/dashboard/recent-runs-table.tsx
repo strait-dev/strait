@@ -17,13 +17,13 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { formatDistanceToNow } from "date-fns";
+import { RunTargetLink } from "@/components/runs/run-target";
 import type {
   PaginatedResponse,
   RunStatus,
   RunSummary,
 } from "@/hooks/api/types";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
-import { LIVE_REFETCH_INTERVAL } from "@/hooks/utils";
 import { ActivityIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
 
@@ -45,10 +45,8 @@ function formatDuration(
 
 const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
   const { data } = useQuery({
-    ...runsQueryOptions({ limit: 6 }),
+    ...runsQueryOptions({ limit: 6, top_level: true }),
     enabled: hasProject,
-    refetchInterval: LIVE_REFETCH_INTERVAL,
-    refetchIntervalInBackground: false,
   });
   const typed = data as PaginatedResponse<RunSummary> | undefined;
   const runs = typed?.data ?? [];
@@ -63,7 +61,7 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
           <TableHeader>
             <TableRow>
               <TableHead className="pl-6">Run ID</TableHead>
-              <TableHead>Job</TableHead>
+              <TableHead>Target</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Duration</TableHead>
               <TableHead>Started</TableHead>
@@ -83,7 +81,7 @@ const RecentRunsTable = ({ hasProject = true }: { hasProject?: boolean }) => {
                   </Link>
                 </TableCell>
                 <TableCell className="font-mono text-sm">
-                  {run.job_id}
+                  <RunTargetLink run={run} />
                 </TableCell>
                 <TableCell>
                   <StatusBadge status={run.status as RunStatus} />

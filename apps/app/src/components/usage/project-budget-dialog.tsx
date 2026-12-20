@@ -19,18 +19,18 @@ import {
 } from "@strait/ui/components/select";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import type { LimitAction } from "@/hooks/usage/types";
 import {
   projectBudgetQueryOptions,
   useSetProjectBudget,
 } from "@/hooks/usage/use-project-budget";
+import { formatMicroUsd } from "@/lib/format";
 
 type ProjectBudgetDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId: string;
   projectName: string;
-  currentBudgetMicro: number;
-  currentAction: string;
 };
 
 const ProjectBudgetDialog = ({
@@ -38,16 +38,13 @@ const ProjectBudgetDialog = ({
   onOpenChange,
   projectId,
   projectName,
-  currentBudgetMicro,
-  currentAction,
 }: ProjectBudgetDialogProps) => {
-  const { data: budgetData } = useQuery({
+  const { data: budget, isSuccess } = useQuery({
     ...projectBudgetQueryOptions(projectId),
     enabled: open,
   });
-  const liveBudgetMicro =
-    budgetData?.monthly_budget_microusd ?? currentBudgetMicro;
-  const liveBudgetAction = budgetData?.budget_action ?? currentAction;
+  const limitMicro = budget?.limit_microusd ?? 0;
+  const limitAction = budget?.on_breach === "reject" ? "reject" : "notify";
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
@@ -61,13 +58,21 @@ const ProjectBudgetDialog = ({
           </DialogDescription>
         </DialogHeader>
 
-        <BudgetForm
-          budgetAction={liveBudgetAction}
-          budgetMicro={liveBudgetMicro}
-          key={`${liveBudgetMicro}-${liveBudgetAction}`}
-          onClose={() => onOpenChange(false)}
-          projectId={projectId}
-        />
+        {budget ? (
+          <p className="text-muted-foreground text-sm">
+            This month: {formatMicroUsd(budget.spent_microusd)} spent,{" "}
+            {budget.percent_used.toFixed(0)}% of the budget.
+          </p>
+        ) : null}
+        {isSuccess ? (
+          <BudgetForm
+            budgetAction={limitAction}
+            budgetMicro={limitMicro}
+            key={`${limitMicro}-${limitAction}`}
+            onClose={() => onOpenChange(false)}
+            projectId={projectId}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   );
@@ -80,38 +85,38 @@ const BudgetForm = ({
   onClose,
 }: {
   budgetMicro: number;
-  budgetAction: string;
+  budgetAction: LimitAction;
   projectId: string;
   onClose: () => void;
 }) => {
   const [budgetUsd, setBudgetUsd] = useState(
     budgetMicro > 0 ? String(budgetMicro / 1_000_000) : ""
   );
-  const [action, setAction] = useState(budgetAction || "notify");
+  const [action, setAction] = useState<LimitAction>(budgetAction);
   const mutation = useSetProjectBudget();
 
   const handleSave = () => {
     if (!budgetUsd) {
       mutation.mutate(
-        { projectId, budgetMicrousd: -1, action },
+        { projectId, limitMicrousd: null, action },
         { onSuccess: onClose }
       );
       return;
     }
     const parsed = Number.parseFloat(budgetUsd);
-    if (Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed < 0) {
+    if (Number.isNaN(parsed) || !Number.isFinite(parsed) || parsed <= 0) {
       return;
     }
     const micro = Math.round(parsed * 1_000_000);
     mutation.mutate(
-      { projectId, budgetMicrousd: micro, action },
+      { projectId, limitMicrousd: micro, action },
       { onSuccess: onClose }
     );
   };
 
   const handleRemove = () => {
     mutation.mutate(
-      { projectId, budgetMicrousd: -1, action: "notify" },
+      { projectId, limitMicrousd: null, action: "notify" },
       { onSuccess: onClose }
     );
   };
@@ -139,9 +144,7 @@ const BudgetForm = ({
           <Label>When budget is reached</Label>
           <Select
             onValueChange={(v) => {
-              if (v) {
-                setAction(v);
-              }
+              setAction(v === "reject" ? "reject" : "notify");
             }}
             value={action}
           >

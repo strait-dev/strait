@@ -6,10 +6,10 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { formatDistanceToNow } from "date-fns";
 
 import { createActionsColumn } from "@/components/tables/shared-columns";
-import type { EventTrigger } from "@/hooks/api/types";
+import type { Wait } from "@/hooks/api/types";
 import { FileTextIcon, LinkSquareIcon } from "@/lib/icons";
 
-export const logColumns: ColumnDef<EventTrigger>[] = [
+export const waitColumns: ColumnDef<Wait>[] = [
   {
     accessorKey: "status",
     header: "Status",
@@ -44,13 +44,13 @@ export const logColumns: ColumnDef<EventTrigger>[] = [
   },
   {
     accessorKey: "requested_at",
-    header: "Time",
+    header: "Waiting since",
     cell: ({ row }) =>
       formatDistanceToNow(new Date(row.original.requested_at), {
         addSuffix: true,
       }),
   },
-  createActionsColumn<EventTrigger>([
+  createActionsColumn<Wait>([
     {
       label: "Copy event key",
       icon: FileTextIcon,

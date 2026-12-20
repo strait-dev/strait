@@ -2,7 +2,7 @@
  * Project budget query and mutation hooks.
  *
  * Fetches and updates per-project monthly budgets from
- * `GET/PUT /v1/project-budget`. Project budgets allow teams to set
+ * `/v2/cost-budgets`. Project budgets allow teams to set
  * cost limits per project.
  */
 
@@ -14,24 +14,31 @@ import {
 import { createServerFn } from "@tanstack/react-start";
 import z from "zod/v4";
 import { queryKeys } from "@/hooks/query-keys";
+import type { ApiAnswer } from "@/lib/api/operations";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import { requireProjectScope } from "@/middlewares/require-project-scope";
+import { requireProjectAccess } from "@/middlewares/require-access";
 import type { LimitAction } from "./types";
-import { REFETCH_10M } from "./types";
 
-/** Project budget data from the backend. */
-export type ProjectBudgetData = {
-  /** Project ID. */
-  project_id: string;
-  /** Monthly budget in micro-USD. `-1` means no budget set. */
-  monthly_budget_microusd: number;
-  /** Action taken when the budget is reached. */
-  budget_action: LimitAction;
-  /** Current period spend in micro-USD. */
-  current_spend_microusd: number;
-  /** Percentage of budget used. */
-  percent_used: number;
+const PROJECT_SCOPE = "project";
+const MONTH = "month";
+
+/** The monthly budget of a project, with what it has spent. */
+export type ProjectBudget = ApiAnswer<
+  "GET",
+  "/v2/cost-budgets"
+>["data"][number];
+
+const readProjectBudget = async (
+  projectId: string
+): Promise<ProjectBudget | null> => {
+  const budgets = await runWithSentryReport(
+    apiEffect("GET", "/v2/cost-budgets", {
+      projectId,
+      query: { scope: PROJECT_SCOPE, period: MONTH },
+    })
+  );
+  return budgets.data[0] ?? null;
 };
 
 /** Input for the get budget server function. */
@@ -48,24 +55,15 @@ const getProjectBudgetServerFn = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => {
     const activeOrgId = (context as Record<string, unknown>)
       .activeOrganizationId as string | undefined;
-    await requireProjectScope(
-      context.user.id,
-      data.projectId,
-      activeOrgId,
-      "projects:read"
-    );
+    await requireProjectAccess(context.user.id, data.projectId, activeOrgId);
 
-    return await runWithSentryReport(
-      apiEffect<ProjectBudgetData | null>("/v1/project-budget", {
-        params: { project_id: data.projectId },
-      })
-    );
+    return await readProjectBudget(data.projectId);
   });
 
 /**
  * Query options for a project's monthly budget and current spend.
  *
- * Only enabled when a project ID is provided. Refetches every 10 minutes.
+ * Only enabled when a project ID is provided.
  *
  * @param projectId - The project to fetch the budget for.
  * @returns TanStack Query options for `["usage", "projectBudget", projectId]`.
@@ -75,15 +73,14 @@ export const projectBudgetQueryOptions = (projectId: string) =>
     queryKey: queryKeys.usage.projectBudget(projectId).queryKey,
     queryFn: () => getProjectBudgetServerFn({ data: { projectId } }),
     enabled: !!projectId,
-    refetchInterval: REFETCH_10M,
-    refetchIntervalInBackground: false,
   });
 
 /** Input for the set budget mutation. */
 type SetBudgetInput = {
   projectId: string;
-  budgetMicrousd: number;
-  action: string;
+  /** Null removes the budget. */
+  limitMicrousd: number | null;
+  action: LimitAction;
 };
 
 /** Server function to update a project's budget. */
@@ -92,8 +89,8 @@ const setProjectBudgetServerFn = createServerFn({ method: "POST" })
     z
       .object({
         projectId: z.string().min(1),
-        budgetMicrousd: z.number(),
-        action: z.string(),
+        limitMicrousd: z.number().int().positive().nullable(),
+        action: z.enum(["reject", "notify"]),
       })
       .parse(data)
   )
@@ -101,22 +98,35 @@ const setProjectBudgetServerFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const activeOrgId = (context as Record<string, unknown>)
       .activeOrganizationId as string | undefined;
-    await requireProjectScope(
-      context.user.id,
-      data.projectId,
-      activeOrgId,
-      "projects:manage"
-    );
+    await requireProjectAccess(context.user.id, data.projectId, activeOrgId);
 
-    return await runWithSentryReport(
-      apiEffect<{ status: string }>("/v1/project-budget", {
-        method: "PUT",
-        body: {
-          project_id: data.projectId,
-          budget_microusd: data.budgetMicrousd,
-          action: data.action,
-        },
-      })
+    const budget = await readProjectBudget(data.projectId);
+    if (data.limitMicrousd === null) {
+      if (budget) {
+        await runWithSentryReport(
+          apiEffect("DELETE", "/v2/cost-budgets/{cost_budget_id}", {
+            projectId: data.projectId,
+            path: { cost_budget_id: budget.id },
+          })
+        );
+      }
+      return;
+    }
+    const limits = {
+      limit_microusd: data.limitMicrousd,
+      on_breach: data.action,
+    };
+    await runWithSentryReport(
+      budget
+        ? apiEffect("PATCH", "/v2/cost-budgets/{cost_budget_id}", {
+            projectId: data.projectId,
+            path: { cost_budget_id: budget.id },
+            body: limits,
+          })
+        : apiEffect("POST", "/v2/cost-budgets", {
+            projectId: data.projectId,
+            body: { scope: PROJECT_SCOPE, period: MONTH, ...limits },
+          })
     );
   });
 
