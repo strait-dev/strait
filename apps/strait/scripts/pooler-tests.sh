@@ -5,7 +5,7 @@
 # Needs Docker.
 set -euo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../internal/api"
+cd "$(dirname "${BASH_SOURCE[0]}")/../internal/rest"
 [[ $# -gt 0 ]] || set -- prepared unprepared
 
 # TestAwaitedSpawnRowsRead is in one of the files, but opens a pool of its own.

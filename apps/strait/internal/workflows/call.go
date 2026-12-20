@@ -178,6 +178,7 @@ type Engine struct {
 	random     func() float64
 	// workers sends the calls of runs served by workers. Nil leaves them to their lease.
 	workers dispatch.WorkflowWorkers
+	limits  *LimitsCache
 }
 
 // EngineConfig configures an Engine.
@@ -194,6 +195,8 @@ type EngineConfig struct {
 	Random func() float64
 	// Workers sends the calls of runs whose version runs on workers. Without it such a run keeps its claim.
 	Workers dispatch.WorkflowWorkers
+	// Limits are the limits of each project, which every call carries. Nil gives every project the defaults.
+	Limits *LimitsCache
 }
 
 // errNoTransport is a client that would send through net/http's default transport, which has no SSRF guard.
@@ -220,6 +223,7 @@ func NewEngine(db CallStore, cfg EngineConfig) (*Engine, error) {
 		now:         cfg.Now,
 		random:      cfg.Random,
 		workers:     cfg.Workers,
+		limits:      cfg.Limits,
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -386,7 +390,8 @@ func Durations(run *store.WorkflowCallRun) (budget, timeout time.Duration) {
 // Body builds the call: the run, the first page of its journal and the limits.
 func (e *Engine) Body(ctx context.Context, scope store.ProjectScope, run *store.WorkflowCallRun, budget, timeout time.Duration) ([]byte, error) {
 	page, err := e.db.ReadWorkflowJournal(ctx, scope, run.RunID, uuid.Nil, MaxJournalBytes)
-	return e.encodeBody(ctx, scope, &store.WorkflowCallOpen{Run: run, Journal: page, JournalErr: err}, budget, timeout)
+	body, _, err := e.encodeBody(ctx, scope, &store.WorkflowCallOpen{Run: run, Journal: page, JournalErr: err}, budget, timeout)
+	return body, err
 }
 
 // writeEnd writes the end of a call, again while the database does not answer. A try after one that committed
@@ -400,16 +405,17 @@ func (e *Engine) writeEnd(ctx context.Context, scope store.ProjectScope, end sto
 		})))(ctx)
 }
 
-func (e *Engine) encodeBody(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen, budget, timeout time.Duration) ([]byte, error) {
+// encodeBody returns the encoded call and its limits, which the token of the call repeats.
+func (e *Engine) encodeBody(ctx context.Context, scope store.ProjectScope, open *store.WorkflowCallOpen, budget, timeout time.Duration) ([]byte, CallLimits, error) {
 	call, err := e.callBody(ctx, scope, open, budget, timeout)
 	if err != nil {
-		return nil, err
+		return nil, CallLimits{}, err
 	}
 	body, err := json.Marshal(call)
 	if err != nil {
-		return nil, fmt.Errorf("encode the call: %w", err)
+		return nil, CallLimits{}, fmt.Errorf("encode the call: %w", err)
 	}
-	return body, nil
+	return body, call.Limits, nil
 }
 
 // callBody is the call that Body encodes, which a worker gets as TaskAssignment.workflow_call. The journal is the
@@ -423,13 +429,17 @@ func (e *Engine) callBody(ctx context.Context, scope store.ProjectScope, open *s
 	if err != nil {
 		return CallBody{}, err
 	}
+	limits, err := e.limits.of(ctx, scope)
+	if err != nil {
+		return CallBody{}, err
+	}
 	call := CallBody{
 		Protocol: ProtocolVersion, RunID: publicID, Workflow: run.Workflow, CodeVersion: run.CodeVersion,
 		Claim: run.Claim, Attempt: run.Attempt, IdempotencyKey: run.IdempotencyKey,
 		BudgetMs: budget.Milliseconds(), TimeoutMs: timeout.Milliseconds(),
 		Input: run.Payload, InputRef: run.PayloadRef,
 		Steps: page.Total, Seen: run.WaitsResolved,
-		Limits: CallLimits{InlineBytes: InlineBytes, Steps: DefaultMaxSteps, Branches: DefaultMaxBranches},
+		Limits: CallLimits{InlineBytes: InlineBytes, Steps: limits.Steps, Branches: limits.Branches},
 	}
 	if run.PayloadRef != nil {
 		call.Input = nil
@@ -491,7 +501,7 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 		return CallEnd{Final: final}
 	}
 	budget, timeout := Durations(run)
-	body, err := e.encodeBody(ctx, scope, open, budget, timeout)
+	body, limits, err := e.encodeBody(ctx, scope, open, budget, timeout)
 	if err != nil {
 		return CallEnd{Failure: err, FailureReason: domain.FailureReasonSystemError}
 	}
@@ -508,7 +518,7 @@ func (e *Engine) call(ctx context.Context, scope store.ProjectScope, open *store
 	now := e.now()
 	token, err := SignCallToken(e.runTokenKey, CallToken{
 		Subject: run.RunID, Attempt: run.Attempt, Claim: run.Claim,
-		ProjectID: run.ProjectID, EnvironmentID: run.EnvironmentID, MaxSteps: DefaultMaxSteps,
+		ProjectID: run.ProjectID, EnvironmentID: run.EnvironmentID, MaxSteps: limits.Steps,
 		Cleanup: run.Cleanup, Traceparent: store.Traceparent(ctx),
 	}, now, now.Add(timeout+tokenGrace))
 	if err != nil {

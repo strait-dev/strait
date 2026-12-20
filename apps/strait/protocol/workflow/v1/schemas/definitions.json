@@ -65,7 +65,7 @@
     },
     "valueRef": {
       "type": "object",
-      "description": "A value in object storage, as POST /sdk/v1/runs/{run_id}/values answers.",
+      "description": "A value in object storage, as POST /v2/sdk/runs/{run_id}/values answers.",
       "required": ["key", "size", "sha256"],
       "properties": {
         "key": {

@@ -151,11 +151,6 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 	httpClient := resolveExecutorHTTPClient(cfg)
 	queueMetrics := resolveQueueMetrics()
 
-	whMaxAttempts := cfg.WebhookMaxAttempts
-	if whMaxAttempts <= 0 {
-		whMaxAttempts = 3
-	}
-
 	cacheDeps := workerCacheDeps{
 		Redis:    cfg.RedisClient,
 		Bus:      cfg.CacheBus,
@@ -190,7 +185,6 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 		circuitThreshold:         defaultCircuitFailureThreshold,
 		circuitOpenFor:           defaultCircuitOpenDuration,
 		logger:                   slog.Default(),
-		webhookMaxRetry:          whMaxAttempts,
 		terminalRetryTimeout:     resolveTerminalRetryTimeout(cfg.TerminalRetryTimeout),
 		terminalRetryInitial:     terminalRetryInitial,
 		terminalRetryMax:         terminalRetryMax,
@@ -244,7 +238,9 @@ func NewExecutor(cfg ExecutorConfig) *Executor {
 	// Completions are written in batches, which needs a handle that runs a statement as well
 	// as opens a transaction; every pool does.
 	if db, ok := cfg.TxPool.(store.DBTX); ok {
-		e.completions = newCompletionCoalescer(store.New(db), cfg.CompletionWindow, cfg.Metrics)
+		queries := store.New(db)
+		queries.SetWebhookMaxAttempts(cfg.WebhookMaxAttempts)
+		e.completions = newCompletionCoalescer(queries, cfg.CompletionWindow, cfg.Metrics)
 	}
 	return e
 }

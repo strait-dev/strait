@@ -11,13 +11,15 @@
 //   6. Anchor links resolve to a heading in the target page
 //   7. No de-normalized example hosts
 //   8. No orphan pages (every .mdx is referenced in docs.json)
-//   9. Documented HTTP methods resolve against api-reference/openapi.json
+//   9. Documented HTTP routes and curl examples resolve against the v2 routes
 //  10. Documented env vars, run states, and webhook events match Go sources
 //  11. First-party Markdown links and README commands resolve
 //  12. Request example fixtures are valid JSON, referenced, and match expected fields
-//  13. SDK docs do not claim unverified RubyGems/crates.io package installs
+//  13. No page tells a reader to install an SDK other than the TypeScript one
 //  14. Task guides include prerequisites, steps, expected results, failure cases, and next links
-//  15. Maintainer docs (AGENTS.md, apps/strait/docs, module READMEs) have no
+//  15. No page, example or self-host guide uses a path of v1 or a word that v2
+//      gave up
+//  16. Maintainer docs (AGENTS.md, apps/strait/docs, module READMEs) have no
 //      em or en dashes and a language tag on every code fence
 
 import { spawnSync } from "node:child_process";
@@ -37,11 +39,13 @@ const LEADING_SLASH_RE = /^\//;
 const LINK_RE = /(?:\]\(|href=")(\/[a-zA-Z0-9/_#-]+)/g;
 const MARKDOWN_LINK_RE = /!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
 const DOC_HTTP_URL_RE =
-  /\b(GET|POST|PUT|PATCH|DELETE)\s+(?:https:\/\/api\.strait\.dev|https:\/\/your-strait-instance|http:\/\/localhost:8080)?(\/(?:v1|sdk\/v1)\/[^\s`'")]+)/g;
-const CURL_METHOD_RE =
-  /\bcurl(?:\s+-[A-Za-z]+[^\n\\]*)*\s+(?:https:\/\/api\.strait\.dev|https:\/\/your-strait-instance|http:\/\/localhost:8080)(\/(?:v1|sdk\/v1)\/[^\s\\'"]+)/g;
-const CURL_EXPLICIT_METHOD_RE =
-  /\bcurl(?:\s+-[A-Za-z]+[^\n\\]*)*\s+-X\s+(GET|POST|PUT|PATCH|DELETE)\s+(?:https:\/\/api\.strait\.dev|https:\/\/your-strait-instance|http:\/\/localhost:8080)?(\/(?:v1|sdk\/v1)\/[^\s\\'"]+)/g;
+  /\b(GET|POST|PUT|PATCH|DELETE)\s+(?:http:\/\/localhost:8080|\$STRAIT_BASE_URL)?(\/v2\/[^\s`'")]+)/g;
+// One curl command, with the lines that a backslash joins to it.
+const CURL_COMMAND_RE = /\bcurl\b(?:[^\n\\]|\\[^\n]|\\\n)*/g;
+const CURL_URL_RE =
+  /(?:http:\/\/localhost:8080|\$STRAIT_BASE_URL|\$\{STRAIT_BASE_URL\})(\/v2\/[^\s\\'"`)]+)/;
+const CURL_METHOD_RE = /\s-X\s+(GET|POST|PUT|PATCH|DELETE)\b/;
+const CURL_BODY_RE = /\s(?:-d|--data(?:-raw|-binary)?)\s/;
 const ENV_TAG_RE = /`env:"([A-Z0-9_]+)"`/g;
 const GO_STRING_CONST_RE =
   /\b([A-Za-z0-9_]+)\s+(?:[A-Za-z0-9_]+)?\s*=\s*"([^"]+)"/g;
@@ -69,7 +73,7 @@ const BUZZWORDS = [
   "turbocharge",
 ];
 const FORBIDDEN_HOSTS = [
-  "https://strait.dev/v1",
+  "https://strait.dev/v2",
   "https://your-strait/",
   "https://your-strait.example",
   "https://strait.example.com",
@@ -83,10 +87,14 @@ const CONFIG_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "config", "config.go"),
   "utf8"
 );
-// The generated OpenAPI document lists every registered route. A test in
-// apps/strait/scripts/dump-openapi fails when it differs from the server.
-const OPENAPI = JSON.parse(
-  readFileSync(join(DOCS, "api-reference", "openapi.json"), "utf8")
+// The two generated OpenAPI documents list every registered route: those of a
+// customer, and those of the operator of an instance. A test in
+// apps/strait/scripts/dump-openapi fails when one differs from the server.
+const OPENAPI_PATHS = ["openapi.json", "instance-openapi.json"].flatMap(
+  (name) =>
+    Object.entries(
+      JSON.parse(readFileSync(join(DOCS, "api-reference", name), "utf8")).paths
+    )
 );
 const DOMAIN_TYPES_GO = readFileSync(
   join(REPO, "apps", "strait", "internal", "domain", "types.go"),
@@ -541,41 +549,26 @@ function checkAgentDocsSync() {
 
 // ---- checked examples and SDK truth guards --------------------------------
 const REQUEST_EXAMPLE_REQUIRED_FIELDS = {
-  "requests/create-project.json": ["org_id", "name"],
-  "requests/create-api-key.json": ["project_id", "name", "scopes"],
+  "requests/create-project.json": ["organization_id", "name"],
+  "requests/create-api-key.json": ["name", "scopes"],
   "requests/create-http-job.json": [
-    "project_id",
     "name",
     "slug",
-    "execution_mode",
+    "dispatch_mode",
     "endpoint_url",
   ],
   "requests/create-worker-job.json": [
-    "project_id",
     "name",
     "slug",
-    "execution_mode",
+    "dispatch_mode",
     "queue_name",
   ],
   "requests/trigger-run.json": ["payload"],
-  "requests/create-webhook-subscription.json": [
-    "project_id",
-    "webhook_url",
-    "event_types",
-  ],
-  "requests/create-event-source.json": [
-    "project_id",
-    "name",
-    "signature_algorithm",
-  ],
-  "requests/dispatch-event.json": ["source", "project_id", "payload"],
-  "requests/bulk-dlq-replay.json": ["run_ids"],
-  "requests/create-pipeline-cost-gate.json": [
-    "project_id",
-    "name",
-    "slug",
-    "steps",
-  ],
+  "requests/create-webhook-subscription.json": ["webhook_url", "event_types"],
+  "requests/create-event-source.json": ["name", "signature_algorithm"],
+  "requests/send-event.json": ["source", "payload"],
+  "requests/bulk-replay.json": ["run_ids", "from"],
+  "requests/create-pipeline-cost-gate.json": ["name", "slug", "steps"],
 };
 const TASK_GUIDE_FILES = [
   "guides/dashboard.mdx",
@@ -611,6 +604,14 @@ function checkExampleFixtures() {
       err(repoPath, 1, "example fixture is not referenced by any docs page");
     }
 
+    if ("project_id" in parsed) {
+      err(
+        repoPath,
+        1,
+        "a request does not name its project, the caller has it"
+      );
+    }
+
     const required = REQUEST_EXAMPLE_REQUIRED_FIELDS[exampleRel] ?? [];
     for (const field of required) {
       if (!(field in parsed)) {
@@ -629,24 +630,25 @@ function checkExampleFixtures() {
 
 function checkTaskRouteCoverage() {
   const requiredRoutes = [
-    ["POST", "/v1/projects", "guides/project-setup.mdx"],
-    ["POST", "/v1/api-keys", "guides/project-setup.mdx"],
-    ["POST", "/v1/jobs", "guides/production-job.mdx"],
-    ["POST", "/v1/jobs/{jobID}/trigger", "guides/production-job.mdx"],
-    ["GET", "/v1/runs/{runID}", "guides/inspect-runs.mdx"],
-    ["GET", "/v1/runs/{runID}/events", "guides/inspect-runs.mdx"],
-    ["GET", "/v1/runs/{runID}/outputs", "guides/inspect-runs.mdx"],
-    ["GET", "/v1/runs/{runID}/checkpoints", "guides/inspect-runs.mdx"],
-    ["POST", "/v1/runs/{runID}/replay", "guides/inspect-runs.mdx"],
-    ["POST", "/v1/webhooks/subscriptions", "guides/webhooks-and-events.mdx"],
-    ["POST", "/v1/webhooks/test", "guides/webhooks-and-events.mdx"],
-    ["POST", "/v1/event-sources", "guides/webhooks-and-events.mdx"],
+    ["POST", "/v2/projects", "guides/project-setup.mdx"],
+    ["POST", "/v2/api-keys", "guides/project-setup.mdx"],
+    ["POST", "/v2/jobs", "guides/production-job.mdx"],
+    ["POST", "/v2/jobs/{job_id}/trigger", "guides/production-job.mdx"],
+    ["GET", "/v2/runs/{run_id}", "guides/inspect-runs.mdx"],
+    ["GET", "/v2/runs/{run_id}/events", "guides/inspect-runs.mdx"],
+    ["GET", "/v2/runs/{run_id}/outputs", "guides/inspect-runs.mdx"],
+    ["GET", "/v2/runs/{run_id}/checkpoints", "guides/inspect-runs.mdx"],
+    ["POST", "/v2/runs/{run_id}/replay", "guides/inspect-runs.mdx"],
+    ["POST", "/v2/webhook-subscriptions", "guides/webhooks-and-events.mdx"],
     [
       "POST",
-      "/v1/event-sources/{sourceID}/subscribe",
+      "/v2/webhook-subscriptions/test",
       "guides/webhooks-and-events.mdx",
     ],
-    ["POST", "/v1/events/dispatch", "guides/webhooks-and-events.mdx"],
+    ["POST", "/v2/event-sources", "guides/webhooks-and-events.mdx"],
+    ["POST", "/v2/event-triggers", "guides/webhooks-and-events.mdx"],
+    ["POST", "/v2/events", "guides/webhooks-and-events.mdx"],
+    ["GET", "/v2/waits", "guides/wait-for-events.mdx"],
   ];
 
   for (const [method, route, file] of requiredRoutes) {
@@ -656,49 +658,47 @@ function checkTaskRouteCoverage() {
     }
     const text = readFileSync(join(DOCS, file), "utf8");
     const docsRoute = route
-      .replace("{jobID}", "$STRAIT_JOB_ID")
-      .replace("{runID}", "$STRAIT_RUN_ID")
-      .replace("{sourceID}", "$STRAIT_EVENT_SOURCE_ID");
+      .replace("{job_id}", "$STRAIT_JOB_ID")
+      .replace("{run_id}", "$STRAIT_RUN_ID");
     if (!(text.includes(route) || text.includes(docsRoute))) {
       err(file, 1, `missing task route example '${method} ${route}'`);
     }
   }
 }
 
+// Strait has one SDK, for TypeScript. A page that tells a reader to install another one is wrong.
+const OTHER_SDK_PHRASES = [
+  "pip install strait",
+  "go get github.com/strait-dev",
+  "github.com/strait-dev/strait-go",
+  "strait-dev/strait-python",
+  "strait-dev/strait-ruby",
+  "strait-dev/strait-rust",
+  "gem install strait",
+  'gem "strait"',
+  "cargo add strait",
+];
+
 function checkSDKTruthClaims() {
-  const overview = readFileSync(join(DOCS, "sdks/overview.mdx"), "utf8");
-  const ruby = readFileSync(join(DOCS, "sdks/ruby.mdx"), "utf8");
-  const rust = readFileSync(join(DOCS, "sdks/rust.mdx"), "utf8");
-  const checked = [
-    ["sdks/overview.mdx", overview],
-    ["sdks/ruby.mdx", ruby],
-    ["sdks/rust.mdx", rust],
-  ];
-  for (const [file, text] of checked) {
-    for (const phrase of [
-      "gem install strait",
-      'gem "strait"',
-      "cargo add strait",
-      "strait = {",
-    ]) {
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    for (const phrase of OTHER_SDK_PHRASES) {
       if (text.includes(phrase)) {
-        err(file, lineOf(text, phrase), `unverified SDK install '${phrase}'`);
+        err(
+          rel(file),
+          lineOf(text, phrase),
+          `'${phrase}': TypeScript has the only SDK, link to /sdks/other-languages`
+        );
       }
     }
   }
-  for (const file of [
-    "sdks/typescript.mdx",
-    "sdks/python.mdx",
-    "sdks/go.mdx",
-  ]) {
-    const text = readFileSync(join(DOCS, file), "utf8");
-    if (text.includes("full API coverage")) {
-      err(
-        file,
-        lineOf(text, "full API coverage"),
-        "unverified SDK completeness claim"
-      );
-    }
+  const typescript = readFileSync(join(DOCS, "sdks/typescript.mdx"), "utf8");
+  if (typescript.includes("full API coverage")) {
+    err(
+      "sdks/typescript.mdx",
+      lineOf(typescript, "full API coverage"),
+      "unverified SDK completeness claim"
+    );
   }
 }
 
@@ -801,26 +801,35 @@ function stripTrailingPunctuation(path) {
   return path.replace(/[.,;:]+$/g, "");
 }
 
+// A path parameter in a page has the name that the route has, or a value.
 function pathPattern(path) {
-  const escaped = path
-    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\\\{[^/]+\\\}/g, "[^/]+");
-  return new RegExp(`^${escaped}$`);
+  const segments = path.split("/").map((segment) => {
+    const escaped = segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return segment.startsWith("{") ? `(?:${escaped}|[^/{]+)` : escaped;
+  });
+  return new RegExp(`^${segments.join("/")}$`);
 }
 
 const OPENAPI_METHODS = ["get", "post", "put", "patch", "delete"];
-const openApiRoutes = Object.entries(OPENAPI.paths).flatMap(([path, item]) =>
-  OPENAPI_METHODS.filter((method) => method in item).map((method) => ({
-    method: method.toUpperCase(),
-    pattern: pathPattern(path),
-  }))
-);
+const knownRoutes = OPENAPI_PATHS.flatMap(([path, item]) =>
+  OPENAPI_METHODS.filter((method) => method in item).map(
+    (method) => `${method.toUpperCase()} ${path}`
+  )
+).map((route) => {
+  const [method, path] = route.split(" ");
+  return { method, pattern: pathPattern(path) };
+});
 
 function methodExists(method, path) {
   const cleanPath = stripTrailingPunctuation(path.split("?")[0]);
-  return openApiRoutes.some(
+  return knownRoutes.some(
     (route) => route.method === method && route.pattern.test(cleanPath)
   );
+}
+
+function curlMethod(command) {
+  const explicit = CURL_METHOD_RE.exec(command)?.[1];
+  return explicit ?? (CURL_BODY_RE.test(command) ? "POST" : "GET");
 }
 
 function checkDocumentedHttpMethods() {
@@ -833,19 +842,82 @@ function checkDocumentedHttpMethods() {
         err(r, lineOf(text, match[0]), `unknown API route '${method} ${path}'`);
       }
     }
-    for (const match of text.matchAll(CURL_EXPLICIT_METHOD_RE)) {
-      const [, method, path] = match;
-      if (!methodExists(method, path)) {
+    for (const match of text.matchAll(CURL_COMMAND_RE)) {
+      const path = CURL_URL_RE.exec(match[0])?.[1];
+      const method = curlMethod(match[0]);
+      if (path && !methodExists(method, path)) {
         err(r, lineOf(text, match[0]), `unknown API route '${method} ${path}'`);
       }
     }
-    for (const match of text.matchAll(CURL_METHOD_RE)) {
-      if (match[0].includes(" -X ")) {
+  }
+}
+
+// ---- paths and words of v1 -------------------------------------------------
+const OLD_WORDS = [
+  [/(?<!worker|workflow)\/v1\b/, "a path of v1: the API is under /v2"],
+  [/\bsdk\/v1\b/, "a path of v1: run calls are under /v2/sdk/runs/{run_id}"],
+  [/\bdlq\b|bulk-dlq/i, "'dlq': write 'dead letter'"],
+  [/dead[ -]letter queue/i, "a dead letter is a status, there is no queue"],
+  [/(?<![\w/-])compensat/i, "'compensation': write 'undo'"],
+  [/\bsagas?\b/i, "'saga': write 'undo'"],
+  [
+    /\brestart(?:s|ed|ing)?\s+(?:of\s+)?(?:a|an|the|one|this|that|your|failed)\s+(?:\w+\s+)?runs?\b/i,
+    "a run is replayed, not restarted",
+  ],
+  [/\bexecution[_ ]modes?\b/i, "'execution mode': write 'dispatch mode'"],
+  [
+    /\b(?:invalid_run_state|undo_state|workflow_run\.version_held)\b/,
+    "renamed: invalid_run_status, undo_status, run.version_held",
+  ],
+  [/x-sdk-token/i, "the run token is in X-Run-Token"],
+  [/[?&]project_id=/, "a query does not name the project, the caller has it"],
+  [/X-Actor-Id/i, "no header names a person, a person has a token"],
+];
+
+// Pages that keep the old words.
+//
+// The generated field tables come from the OpenAPI document, so they have the
+// paths of v1 until it is generated from the v2 server. Take them out of this
+// list then.
+const OLD_WORD_FILES = new Set([
+  "api-reference/generated-fields.mdx",
+  // The table comes from the help texts of the metrics in apps/strait. Take it
+  // out of this list when they have the words of v2.
+  "operations/metrics.mdx",
+  // Notes about releases that are out.
+  "development/performance-reliability-0-1-6.mdx",
+  "development/system-benchmark.mdx",
+]);
+
+// Lines that name an old word on purpose.
+const OLD_WORD_LINES = [
+  ["concepts/clickhouse-analytics.mdx", "`execution_mode` of `run_analytics`"],
+  ["concepts/clickhouse-analytics.mdx", "RENAME COLUMN dispatch_mode TO"],
+  // The server writes this text in the error of a run.
+  ["configuration/environment-variables.mdx", "`dlq overflow`"],
+];
+
+function checkOldWords() {
+  const checked = [
+    ...files,
+    ...exampleJSONFiles,
+    ...snippetFiles,
+    join(REPO, "SELFHOST.md"),
+  ].filter((file) => !OLD_WORD_FILES.has(rel(file)));
+  for (const file of checked) {
+    const r = file.startsWith(DOCS) ? rel(file) : repoRel(file);
+    for (const [i, line] of readFileSync(file, "utf8").split("\n").entries()) {
+      const allowed = OLD_WORD_LINES.some(
+        ([name, text]) => name === r && line.includes(text)
+      );
+      if (allowed) {
         continue;
       }
-      const [, path] = match;
-      if (!methodExists("GET", path)) {
-        err(r, lineOf(text, match[0]), `unknown API route 'GET ${path}'`);
+      for (const [pattern, message] of OLD_WORDS) {
+        const found = pattern.exec(line);
+        if (found) {
+          err(r, i + 1, `'${found[0]}': ${message}`);
+        }
       }
     }
   }
@@ -905,7 +977,7 @@ function checkRunStateDocs() {
   const file = "concepts/runs.mdx";
   const text = readFileSync(join(DOCS, file), "utf8");
   const documented = tableCodeValues(
-    sectionText(text, "## Run States", "### Failure Reasons")
+    sectionText(text, "## Run Statuses", "### Timeouts")
   );
   const source = new Set(
     [...RUN_STATE_GO.matchAll(/RunStateName = "([a-z_]+)"/g)].map(
@@ -929,6 +1001,13 @@ function checkRunStateDocs() {
 }
 
 const RUN_STATE_NAME_RE = /RunStateName = "([a-z_]+)"/g;
+// The names that the server of an earlier version still lists. The pages have
+// only the names of v2: `undefined` drops a name that nothing is sent for.
+const EARLIER_EVENTS = new Map([
+  ["pipeline.completed", undefined],
+  ["pipeline.failed", undefined],
+  ["workflow_run.version_held", "run.version_held"],
+]);
 const OTHER_EVENTS_RE = /others := \[\]string\{([^}]*)\}/;
 
 // Mirrors domain.SubscribableWebhookEventTypes: one event per run state, then
@@ -947,7 +1026,10 @@ function validWebhookEvents() {
     );
   }
   for (const name of others?.[1].split(",") ?? []) {
-    const value = domainConstants.get(name.trim());
+    const listed = domainConstants.get(name.trim());
+    const value = EARLIER_EVENTS.has(listed)
+      ? EARLIER_EVENTS.get(listed)
+      : listed;
     if (value) {
       events.add(value);
     }
@@ -977,6 +1059,7 @@ function checkWebhookEventDocs() {
 }
 
 checkDocumentedHttpMethods();
+checkOldWords();
 checkEnvCoverage();
 checkRunStateDocs();
 checkWebhookEventDocs();

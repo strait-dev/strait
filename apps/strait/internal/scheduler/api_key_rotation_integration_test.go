@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -243,7 +244,9 @@ func TestAutoRotateAPIKeysInOneTransaction(t *testing.T) {
 
 		r.autoRotateAPIKeys(ctx)
 
-		delivered, err := q.GetAPIKeyByID(ctx, scope, <-received)
+		sent := <-received
+		assert.Contains(t, sent, string(domain.IDPrefixAPIKey)+"_", "the customer reads the id that the API takes")
+		delivered, err := q.GetAPIKeyByID(ctx, scope, publicid.UUID(sent))
 		require.NoError(t, err)
 		assert.NotNil(t, delivered.RevokedAt, "a key whose delivery was not confirmed does not work")
 		got, err := q.GetAPIKeyByID(ctx, scope, old.ID)

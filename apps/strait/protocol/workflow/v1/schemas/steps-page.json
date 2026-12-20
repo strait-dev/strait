@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://strait.dev/protocol/workflow/v1/steps-page.json",
-  "title": "A page of a journal: GET /sdk/v1/runs/{run_id}/steps",
+  "title": "A page of a journal: GET /v2/sdk/runs/{run_id}/steps",
   "type": "object",
   "required": ["steps"],
   "properties": {

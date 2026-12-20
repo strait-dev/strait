@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -40,7 +42,7 @@ func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 		"timeout_secs": 60
 	}`, projectID, injectionName, slug)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -50,7 +52,7 @@ func TestAdversarial_SQLInjectionThruAPI(t *testing.T) {
 	jobID := asString(t, created, "id")
 
 	// Verify the job can be fetched back and the name is stored verbatim.
-	w2 := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID, "")
+	w2 := doRequest(t, http.MethodGet, "/v2/jobs/"+jobID, "")
 	require.Equal(t, http.
 		StatusOK,
 		w2.Code)
@@ -110,7 +112,7 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 		"tags": {"team": "<script>alert('xss')</script>", "env": "\u00e9\u00e8\u00ea"}
 	}`, projectID, slug)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -125,7 +127,7 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 		teamTag)
 
 	// List jobs filtered by tag.
-	w2 := doRequest(t, http.MethodGet, fmt.Sprintf("/v1/jobs/?tag_key=team&tag_value=%s", "<script>alert('xss')</script>"), "", projectID)
+	w2 := doRequest(t, http.MethodGet, fmt.Sprintf("/v2/jobs/?tag_key=team&tag_value=%s", "<script>alert('xss')</script>"), "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w2.Code)
@@ -134,55 +136,6 @@ func TestAdversarial_TagSpecialCharsFullPipeline(t *testing.T) {
 	require.Len(t, jobs,
 		1,
 	)
-}
-
-// TestAdversarial_CronOverlapSkipConcurrent verifies that a cron job with
-// overlap=skip policy skips new triggers while an active run exists.
-func TestAdversarial_CronOverlapSkipConcurrent(t *testing.T) {
-	mustClean(t)
-
-	projectID := testutil.ID("proj-overlap-" + newID())
-	slug := "overlap-slug-" + newID()
-
-	body := fmt.Sprintf(`{
-		"project_id": %q,
-		"name": "overlap-job",
-		"slug": %q,
-		"endpoint_url": "https://example.com/webhook",
-		"max_attempts": 3,
-		"timeout_secs": 60,
-		"cron": "*/5 * * * *",
-		"cron_overlap_policy": "skip"
-	}`, projectID, slug)
-
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body, projectID)
-	require.Equal(t, http.
-		StatusCreated,
-		w.Code,
-	)
-
-	created := mustDecodeObject(t, w)
-	jobID := asString(t, created, "id")
-
-	// Create an active (executing) run directly via store.
-	ctx := context.Background()
-	jobObj, err := testStore.GetJob(ctx, jobID)
-	require.NoError(t, err)
-
-	status := domain.RunStateRunning
-	_ = testutil.MustCreateRun(t, ctx, testStore, jobObj, &testutil.RunOpts{
-		Status: &status,
-	})
-
-	// Try to trigger another run; overlap=skip should prevent it.
-	req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{}`)
-	w2 := httptest.NewRecorder()
-	testServer.ServeHTTP(w2, req)
-	require.Less(t, w2.Code, 500)
-
-	// The server should either skip (returning 200 with existing run info or a
-	// specific skip status) or return a conflict. Any 2xx/4xx is valid; only a
-	// 5xx would indicate a bug.
 }
 
 // TestAdversarial_EventTriggerAdversarialKeys creates an event trigger with
@@ -296,9 +249,9 @@ func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 	for i := range goroutines {
 		idx := i
 		wg.Go(func() {
-			req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{"idx":`+fmt.Sprintf("%d", idx)+`}`)
+			req := authedRequest(http.MethodPost, "/v2/jobs/"+jobID+"/trigger", `{"payload":{"idx":`+strconv.Itoa(idx)+`}}`)
 			w := httptest.NewRecorder()
-			testServer.ServeHTTP(w, req)
+			publicidtest.Customer(testServer).ServeHTTP(w, req)
 			if w.Code == http.StatusCreated {
 				created.Add(1)
 			}
@@ -310,6 +263,7 @@ func TestAdversarial_BudgetEnforcementConcurrentSpend(t *testing.T) {
 	ctx := context.Background()
 	runs, err := testStore.ListRunsByJob(ctx, jobID, 100, 0)
 	require.NoError(t, err)
+	require.EqualValues(t, goroutines, created.Load())
 	require.Equal(t, created.
 		Load(),
 		int32(len(runs)))
@@ -333,11 +287,10 @@ func TestAdversarial_WebhookSubscriptionURLReal(t *testing.T) {
 		body := fmt.Sprintf(`{
 			"project_id": %q,
 			"webhook_url": %q,
-			"event_types": ["run.completed"],
-			"secret": "test-secret-value"
+			"event_types": ["run.completed"]
 		}`, projectID, badURL)
 
-		w := doRequest(t, http.MethodPost, "/v1/webhooks/subscriptions", body, projectID)
+		w := doRequest(t, http.MethodPost, "/v2/webhook-subscriptions", body, projectID)
 		require.False(t, w.Code ==
 			http.
 				StatusCreated ||

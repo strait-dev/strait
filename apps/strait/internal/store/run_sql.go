@@ -71,7 +71,7 @@ run_outbox AS (
 	SELECT m.project_id, m.environment_id, 'run.state_changed', 'run', m.id::text,
 	       m.metadata->>'` + domain.RunMetadataTraceParent + `',
 	       jsonb_build_object(
-	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
+	           'run_id', m.id, 'kind', m.kind, 'job_id', m.definition_id, 'project_id', m.project_id,
 	           'state', m.state, 'from_state', m.from_state, 'attempt', m.attempt, 'execution_mode', m.dispatch_mode,
 	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
 	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
@@ -328,7 +328,7 @@ func runColumns(r, heartbeat string, summary bool) string {
 		"continued_from_run_id", "lineage_depth", fieldTags, "version_id", "created_by", "batch_id",
 		"concurrency_key", "dispatch_mode", "is_rollback", "replay_of_run_id", "max_attempts",
 		"deadline_at", "timeout_secs_override", fieldRetryingSince, fieldDeclaredError,
-		fieldPayloadRef, fieldResultRef,
+		fieldPayloadRef, fieldResultRef, "schedule_id", "schedule_name",
 	}
 	for i, column := range columns {
 		switch {
@@ -485,7 +485,7 @@ gone_cleanups AS (
 	SELECT g.project_id, g.environment_id, 'run.deleted', 'run', g.id::text,
 	       g.metadata->>'` + domain.RunMetadataTraceParent + `',
 	       jsonb_build_object(
-	           'run_id', g.id, 'job_id', g.definition_id, 'project_id', g.project_id,
+	           'run_id', g.id, 'kind', g.kind, 'job_id', g.definition_id, 'project_id', g.project_id,
 	           'state', g.state, 'attempt', g.attempt, 'execution_mode', g.dispatch_mode,
 	           'created_at', g.created_at)
 	FROM gone g

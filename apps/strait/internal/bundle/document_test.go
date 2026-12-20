@@ -3,6 +3,7 @@ package bundle
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -42,13 +43,13 @@ func fullExport() ExportInput {
 		Jobs: []domain.Job{
 			{
 				ID: "job-1", Slug: "report", Name: "Report", EndpointURL: "https://example.com/report", MaxAttempts: 3, TimeoutSecs: 60,
-				Cron: "0 9 * * 1-5", Timezone: "Europe/Paris", Enabled: true, EnvironmentID: "env-child", ExecutionMode: domain.ExecutionModeHTTP, Queue: "default",
+				Timezone: "Europe/Paris", Enabled: true, EnvironmentID: "env-child", ExecutionMode: domain.ExecutionModeHTTP, Queue: "default",
 				PayloadSchema: json.RawMessage(`{"type": "object", "required": ["id"], "properties": {"id": {"type": "integer", "maximum": 12345678901234567890, "multipleOf": 1e5}, "on": {"const": "1e5"}}}`),
 				WebhookURL:    "https://hooks.example.com/job?token=job-secret",
 			},
 			{ID: "job-2", Slug: "train", Name: "Train", ExecutionMode: domain.ExecutionModeWorker, Queue: "gpu", MaxAttempts: 1, TimeoutSecs: 600},
 		},
-		Pipelines: []domain.Pipeline{{ID: "pipe-1", Slug: "nightly", Name: "Nightly", Cron: "@daily", CronTimezone: "UTC", Enabled: true}},
+		Pipelines: []domain.Pipeline{{ID: "pipe-1", Slug: "nightly", Name: "Nightly", Enabled: true}},
 		Steps: map[string][]domain.PipelineStep{"pipe-1": {
 			{StepRef: "report", JobID: "job-1", OnFailure: domain.FailPipeline},
 			{StepRef: "train", JobID: "job-2", DependsOn: []string{"report"}, Condition: json.RawMessage(`{"if": "ok"}`), OnFailure: domain.Continue},
@@ -57,6 +58,12 @@ func fullExport() ExportInput {
 		Workflows: []domain.Workflow{
 			{ID: "w-1", Slug: "onboarding", EnvironmentID: "env-child", Current: domain.WorkflowVersion{CodeVersion: "2026.12.1"}},
 			{ID: "w-2", Slug: "gone", ArchivedAt: new(time.Now())},
+		},
+		Schedules: []domain.Schedule{
+			{ID: "s-3", TargetKind: domain.ScheduleTargetWorkflow, TargetID: "w-1", Name: "weekly", Cron: "@weekly", Payload: json.RawMessage(`{"n": 1}`)},
+			{ID: "s-1", TargetKind: domain.ScheduleTargetJob, TargetID: "job-1", Name: "mornings", Cron: "0 9 * * 1-5", Timezone: "Europe/Paris", OverlapPolicy: domain.OverlapPolicySkip},
+			{ID: "s-4", TargetKind: domain.ScheduleTargetWorkflow, TargetID: "w-2", Name: "of an archived one", Cron: "@daily"},
+			{ID: "s-2", TargetKind: domain.ScheduleTargetPipeline, TargetID: "pipe-1", Name: "default", Cron: "@daily", Timezone: "UTC", PausedAt: new(time.Now())},
 		},
 		JobIDToSlug: map[string]string{"job-1": "report", "job-2": "train"},
 		EnvIDToSlug: map[string]string{"env-child": "preview", "env-root": "staging", "env-std": "production"},
@@ -90,10 +97,11 @@ func TestBUN007_SchedulesAreExported(t *testing.T) {
 	t.Parallel()
 
 	b := mustReadBack(t, mustExport(t, fullExport()))
-	assert.Equal(t, "0 9 * * 1-5", b.Resources.Jobs[0].Cron)
-	assert.Equal(t, "Europe/Paris", b.Resources.Jobs[0].Timezone)
-	assert.Equal(t, "@daily", b.Resources.Pipelines[0].Cron)
-	assert.Equal(t, "UTC", b.Resources.Pipelines[0].CronTimezone)
+	assert.Equal(t, []ScheduleSpec{
+		{TargetKind: "job", TargetSlug: "report", Name: "mornings", Cron: "0 9 * * 1-5", Timezone: "Europe/Paris", OverlapPolicy: "skip"},
+		{TargetKind: "pipeline", TargetSlug: "nightly", Name: "default", Cron: "@daily", Timezone: "UTC"},
+		{TargetKind: "workflow", TargetSlug: "onboarding", EnvironmentSlug: "preview", Name: "weekly", Cron: "@weekly", Payload: JSONValue(`{"n":1}`)},
+	}, b.Resources.Schedules, "in the order of their ids, without the schedule of an archived workflow")
 }
 
 func TestBUN010_WorkflowsAreRegistrationDataOnly(t *testing.T) {
@@ -115,10 +123,10 @@ func TestBUN010_WorkflowsAreRegistrationDataOnly(t *testing.T) {
 		newer := fullExport()
 		newer.Workflows[0].Current.CodeVersion = "2026.12.2"
 		diff := mustDiff(t, b, mustSnapshot(t, newer))
-		last := diff[len(diff)-1]
-		assert.Equal(t, KindWorkflow, last.ResourceType)
-		assert.Equal(t, DiffSkip, last.Action)
-		assert.Contains(t, last.Details, "another code version")
+		at := slices.IndexFunc(diff, func(e DiffEntry) bool { return e.ResourceType == KindWorkflow })
+		require.GreaterOrEqual(t, at, 0)
+		assert.Equal(t, DiffSkip, diff[at].Action)
+		assert.Contains(t, diff[at].Details, "another code version")
 	})
 }
 
@@ -170,7 +178,7 @@ func TestBUN030_AliasBombIsRefused(t *testing.T) {
 
 	// Expanded, 30 levels of 50 aliases would be 50^30 values: the test ends only when they are not.
 	var bomb strings.Builder
-	bomb.WriteString("version: \"1\"\nresources:\n  jobs:\n    - slug: a\n      payload_schema:\n        k0: &a0 [x]\n")
+	bomb.WriteString("version: \"2\"\nresources:\n  jobs:\n    - slug: a\n      payload_schema:\n        k0: &a0 [x]\n")
 	for level := 1; level <= 30; level++ {
 		fmt.Fprintf(&bomb, "        k%d: &a%d [%s]\n", level, level, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*a%d, ", level-1), 50), ", "))
 	}
@@ -179,13 +187,13 @@ func TestBUN030_AliasBombIsRefused(t *testing.T) {
 
 	t.Run("BUN-030 one alias", func(t *testing.T) {
 		t.Parallel()
-		_, err := UnmarshalYAML([]byte("version: \"1\"\nresources:\n  jobs:\n    - &j {slug: a}\n    - *j\n"))
+		_, err := UnmarshalYAML([]byte("version: \"2\"\nresources:\n  jobs:\n    - &j {slug: a}\n    - *j\n"))
 		assert.Contains(t, problemsOf(t, err)["resources.jobs[1]"], "aliases are not supported")
 	})
 
 	t.Run("BUN-030 deep nesting", func(t *testing.T) {
 		t.Parallel()
-		_, err := UnmarshalYAML([]byte("version: \"1\"\nresources: " + strings.Repeat("[", 500_000)))
+		_, err := UnmarshalYAML([]byte("version: \"2\"\nresources: " + strings.Repeat("[", 500_000)))
 		assert.ErrorContains(t, err, "max depth")
 	})
 }
@@ -193,7 +201,7 @@ func TestBUN030_AliasBombIsRefused(t *testing.T) {
 func TestBUN032_ReadIsStrict(t *testing.T) {
 	t.Parallel()
 
-	_, err := UnmarshalYAML([]byte(`version: "1"
+	_, err := UnmarshalYAML([]byte(`version: "2"
 owner: me
 resources:
   jobs:
@@ -235,16 +243,16 @@ exported_at: yesterday
 
 	t.Run("BUN-032 a second document", func(t *testing.T) {
 		t.Parallel()
-		_, err := UnmarshalYAML([]byte("version: \"1\"\n---\nversion: \"1\"\n"))
+		_, err := UnmarshalYAML([]byte("version: \"2\"\n---\nversion: \"2\"\n"))
 		require.Error(t, err)
 	})
 
 	t.Run("BUN-032 a hostile document gets a short answer", func(t *testing.T) {
 		t.Parallel()
-		_, err := UnmarshalYAML([]byte("version: \"1\"\n" + strings.Repeat("k", 5000) + ": 1\n"))
+		_, err := UnmarshalYAML([]byte("version: \"2\"\n" + strings.Repeat("k", 5000) + ": 1\n"))
 		assert.Less(t, len(err.Error()), 300)
 		var many strings.Builder
-		many.WriteString("version: \"1\"\n")
+		many.WriteString("version: \"2\"\n")
 		for i := range 5000 {
 			fmt.Fprintf(&many, "k%d: 1\n", i)
 		}
@@ -256,9 +264,9 @@ exported_at: yesterday
 	t.Run("BUN-032 more than 1,000 resources", func(t *testing.T) {
 		t.Parallel()
 		items := strings.Repeat("{slug: a}, ", MaxResources)
-		_, err := UnmarshalYAML([]byte("version: \"1\"\nresources: {jobs: [" + items + "]}"))
+		_, err := UnmarshalYAML([]byte("version: \"2\"\nresources: {jobs: [" + items + "]}"))
 		require.NoError(t, err)
-		_, err = UnmarshalYAML([]byte("version: \"1\"\nresources: {jobs: [" + items + "], environments: [{slug: e}]}"))
+		_, err = UnmarshalYAML([]byte("version: \"2\"\nresources: {jobs: [" + items + "], environments: [{slug: e}]}"))
 		assert.Contains(t, problemsOf(t, err)["resources"], "over the limit of 1000")
 	})
 }
@@ -266,11 +274,11 @@ exported_at: yesterday
 func TestBUN037_FieldOfALaterVersionIsUnknown(t *testing.T) {
 	t.Parallel()
 
-	_, err := UnmarshalYAML([]byte("version: \"1\"\nresources:\n  schedules: []\n"))
-	assert.Contains(t, problemsOf(t, err)["resources.schedules"], `unknown field in a bundle of version "1"`)
+	_, err := UnmarshalYAML([]byte("version: \"2\"\nresources:\n  agents: []\n"))
+	assert.Contains(t, problemsOf(t, err)["resources.agents"], `unknown field in a bundle of version "2"`)
 
-	_, err = UnmarshalYAML([]byte("version: \"2\"\nresources:\n  schedules: []\n"))
-	require.ErrorContains(t, err, `unsupported bundle version "2"`)
+	_, err = UnmarshalYAML([]byte("version: \"3\"\nresources:\n  agents: []\n"))
+	require.ErrorContains(t, err, `unsupported bundle version "3"`)
 	var invalid *InvalidError
 	assert.NotErrorAs(t, err, &invalid, "the version is checked before the fields")
 }
@@ -299,25 +307,16 @@ func TestBUN035_CheckNamesTheFieldPath(t *testing.T) {
 
 	err := Check(&Bundle{Resources: Resources{
 		Jobs: []JobSpec{
-			{Slug: "ok", Cron: "0 9 * * *", Timezone: "Europe/Paris", PayloadSchema: JSONValue(`{"type":"object"}`)},
-			{Slug: "cron", Cron: "@hourly"},
+			{Slug: "ok", Timezone: "Europe/Paris", PayloadSchema: JSONValue(`{"type":"object"}`)},
 			{Slug: "zone", Timezone: "Mars/Olympus"},
 			{Slug: "schema", PayloadSchema: JSONValue(`{"type":"strng"}`)},
-		},
-		Pipelines: []PipelineSpec{
-			{Slug: "ok", Cron: "@hourly", CronTimezone: "UTC"},
-			{Slug: "cron", Cron: "nope"},
-			{Slug: "often", Cron: "@every 1s"},
-			{Slug: "zone", Cron: "@hourly", CronTimezone: "Mars/Olympus"},
 		},
 		Environments: []EnvironmentSpec{{Slug: "a", ParentSlug: "b"}, {Slug: "b", ParentSlug: "a"}, {Slug: "c", ParentSlug: "a"}},
 	}})
 	found := problemsOf(t, err)
-	assert.Len(t, found, 7)
+	assert.Len(t, found, 3)
 	for _, path := range []string{
-		"resources.jobs[1].cron", "resources.jobs[2].timezone", "resources.jobs[3].payload_schema",
-		"resources.pipelines[1].cron", "resources.pipelines[2].cron", "resources.pipelines[3].cron_timezone",
-		"resources.environments[0].parent_slug",
+		"resources.jobs[1].timezone", "resources.jobs[2].payload_schema", "resources.environments[0].parent_slug",
 	} {
 		assert.Contains(t, found, path)
 	}
@@ -344,7 +343,7 @@ func TestBUN041_IdenticalResourcesAreSkipped(t *testing.T) {
 	in := fullExport()
 	b := mustReadBack(t, mustExport(t, in))
 	diff := mustDiff(t, b, mustSnapshot(t, in))
-	require.Len(t, diff, 8)
+	require.Len(t, diff, 11)
 	for _, entry := range diff {
 		assert.Equal(t, DiffSkip, entry.Action, "%s %s: %v", entry.ResourceType, entry.Slug, entry.Fields)
 		assert.Empty(t, entry.NeedsValue, entry.Path)
@@ -356,7 +355,8 @@ func TestBUN041_IdenticalResourcesAreSkipped(t *testing.T) {
 		changed.Jobs[0].TimeoutSecs = 90
 		changed.Jobs[0].Enabled = false
 		changed.Jobs[0].PayloadSchema = nil
-		changed.Pipelines[0].CronTimezone = ""
+		changed.Pipelines[0].TimeoutSecs = 5
+		changed.Schedules[1].Timezone = ""
 		changed.Environments[0].ParentID = ""
 		updates := make(map[string][]string)
 		for _, entry := range mustDiff(t, b, mustSnapshot(t, changed)) {
@@ -366,14 +366,15 @@ func TestBUN041_IdenticalResourcesAreSkipped(t *testing.T) {
 		}
 		assert.Equal(t, map[string][]string{
 			"resources.jobs[0]":         {"enabled", "payload_schema", "timeout_secs"},
-			"resources.pipelines[0]":    {"cron_timezone"},
+			"resources.pipelines[0]":    {"timeout_secs"},
+			"resources.schedules[0]":    {"timezone"},
 			"resources.environments[0]": {"parent_slug"},
 		}, updates)
 	})
 
 	t.Run("BUN-041 what a bundle leaves out means its default", func(t *testing.T) {
 		t.Parallel()
-		short, err := UnmarshalYAML([]byte(`version: "1"
+		short, err := UnmarshalYAML([]byte(`version: "2"
 resources:
   jobs: [{slug: a, name: A, endpoint_url: "https://example.com"}]
   pipelines: [{slug: p, name: P, steps: [{step_ref: two, job_slug: a, depends_on: [one]}, {step_ref: one, job_slug: a}]}]
@@ -399,7 +400,7 @@ resources:
 func TestBUN041_OmittedEnabledMeansEnabled(t *testing.T) {
 	t.Parallel()
 
-	b, err := UnmarshalYAML([]byte("version: \"1\"\nresources:\n  jobs: [{slug: a}, {slug: b, enabled: false}]\n  pipelines: [{slug: p}, {slug: q, enabled: false}]\n"))
+	b, err := UnmarshalYAML([]byte("version: \"2\"\nresources:\n  jobs: [{slug: a}, {slug: b, enabled: false}]\n  pipelines: [{slug: p}, {slug: q, enabled: false}]\n"))
 	require.NoError(t, err)
 	assert.True(t, b.Resources.Jobs[0].IsEnabled())
 	assert.False(t, b.Resources.Jobs[1].IsEnabled())
@@ -457,7 +458,7 @@ func TestBUN057_PlaceholderIsNamedAsMissing(t *testing.T) {
 	t.Parallel()
 
 	b := mustExport(t, fullExport())
-	b.Resources.WebhookSubscriptions, b.Resources.Workflows = nil, nil
+	b.Resources.WebhookSubscriptions, b.Resources.Workflows, b.Resources.Schedules = nil, nil, nil
 	needs := make(map[string][]string)
 	for _, entry := range mustDiff(t, b, &Resources{}) {
 		if len(entry.NeedsValue) > 0 {

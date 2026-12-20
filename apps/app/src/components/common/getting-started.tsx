@@ -15,6 +15,7 @@ import {
   TabsTrigger,
 } from "@strait/ui/components/tabs";
 import { useState } from "react";
+import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { ArrowUpRightIcon, CheckCircleIcon, PlusIcon } from "@/lib/icons";
 import { DOCS_URL } from "@/lib/project-links";
 import type { AuthUser } from "@/routes/__root";
@@ -109,6 +110,10 @@ export const GettingStarted = ({ user }: Props) => {
   const [activeTab, setActiveTab] = useState("typescript");
   const organizationId = user.defaultOrganizationId;
   const hasProject = !!user.activeProjectId;
+  const { role, isAdmin: canCreateProject } = useOrganizationRole(
+    organizationId,
+    user.id
+  );
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -130,9 +135,11 @@ export const GettingStarted = ({ user }: Props) => {
           </CardHeader>
           <CardContent className="pl-6 sm:pl-14">
             <p className="text-muted-foreground text-sm">
-              Projects organize your jobs and pipelines.
+              {role && !(canCreateProject || hasProject)
+                ? "Projects organize your jobs and pipelines. Ask an owner or admin of your organization for a role in one."
+                : "Projects organize your jobs and pipelines."}
             </p>
-            {organizationId && !hasProject ? (
+            {canCreateProject && !hasProject ? (
               <div className="mt-3">
                 <Button onClick={() => setCreateOpen(true)}>
                   <HugeiconsIcon className="size-4" icon={PlusIcon} />
@@ -216,7 +223,7 @@ export const GettingStarted = ({ user }: Props) => {
         </a>
       </div>
 
-      {organizationId ? (
+      {organizationId && canCreateProject ? (
         <CreateProjectDialog
           onOpenChange={setCreateOpen}
           open={createOpen}

@@ -17,14 +17,13 @@ The second step names the first in `depends_on`. It starts once, after the first
 
 ```json
 {
-  "project_id": "proj_abc123",
   "name": "Payment result",
   "slug": "payment-result",
   "steps": [
-    { "step_ref": "charge", "job_id": "job_charge" },
+    { "step_ref": "charge", "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g" },
     {
       "step_ref": "notify",
-      "job_id": "job_notify",
+      "job_id": "job_01ma47ahe9f5y8f1eydvgg26r8",
       "depends_on": ["charge"],
       "payload": {
         "user_id": "{{parent_outputs.charge.user.id}}",
@@ -44,10 +43,10 @@ Let the first step fail without ending the pipeline, and give the second step a 
 ```json
 {
   "steps": [
-    { "step_ref": "charge", "job_id": "job_charge", "on_failure": "continue" },
+    { "step_ref": "charge", "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g", "on_failure": "continue" },
     {
       "step_ref": "alert",
-      "job_id": "job_alert",
+      "job_id": "job_01ma47ahebfxrranh84rrpp8sh",
       "depends_on": ["charge"],
       "condition": { "type": "step_status", "step_ref": "charge", "status": "failed" }
     }
@@ -63,13 +62,13 @@ A pipeline cannot start itself again, directly or through other pipelines. A def
 
 ## Job Dependencies
 
-A pipeline starts the second job for you. A dependency instead holds back a run that something else starts: while the job it depends on has not ended as required, a triggered run is created in the `waiting` state. Create one with `POST /v1/jobs/{jobID}/dependencies`. Its `condition` says which end of the other job's latest finished run releases the waiting run:
+A pipeline starts the second job for you. A dependency instead holds back a run that something else starts: while the job it depends on has not ended as required, a triggered run is created with the status `waiting`. Create one with `POST /v2/jobs/{job_id}/dependencies`. Its `condition` says which end of the other job's latest finished run releases the waiting run:
 
 | Condition | Released by a run that |
 | :--- | :--- |
 | `completed` (default) | completed |
-| `failed` | failed, timed out, expired or went to the dead letter queue |
-| `any` | finished in any state, canceled included |
+| `failed` | failed, timed out, expired or became a dead letter |
+| `any` | ended with any status, canceled included |
 
 A canceled run therefore releases only `any` dependencies. This is the same whether it was canceled alone, in bulk, with its parent run or with its pipeline run. Runs that depend on `completed` or `failed` stay `waiting` until a later run of that job meets the condition.
 

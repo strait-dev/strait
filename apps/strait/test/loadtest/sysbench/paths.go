@@ -14,6 +14,9 @@ import (
 	"time"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
+
+	"strait/internal/domain"
+	"strait/internal/publicid"
 )
 
 // The paths scenario loads triggers, reads of the API and calls of running runs at once, each
@@ -87,7 +90,7 @@ func (c *runCallbacks) run(ctx context.Context, runID, token string) {
 		{action: "complete", body: `{"result":{"ok":true}}`, calls: &c.complete},
 	} {
 		began := time.Now()
-		status := c.post(ctx, "/sdk/v1/runs/"+runID+"/"+call.action, token, call.body)
+		status := c.post(ctx, "/v2/sdk/runs/"+publicid.Encode(domain.IDPrefixRun, runID)+"/"+call.action, token, call.body)
 		call.calls.add(status, time.Since(began))
 	}
 }
@@ -224,7 +227,7 @@ func (e *env) warmPaths(ctx context.Context, project string, targets []target, r
 // attackReads asks for run details and run lists in turn at a constant rate.
 func (e *env) attackReads(project string, recent *recentIDs, duration time.Duration, detail, list *pathCalls) {
 	header := http.Header{"X-Internal-Secret": []string{internalSecret}, "X-Project-Id": []string{project}}
-	listPath := "/v1/runs?project_id=" + project + "&limit=20"
+	listPath := "/v2/runs?project_id=" + project + "&limit=20"
 	var seq atomic.Int64
 	targeter := func(tgt *vegeta.Target) error {
 		n := int(seq.Add(1))
@@ -232,7 +235,7 @@ func (e *env) attackReads(project string, recent *recentIDs, duration time.Durat
 		api := e.server.apiURL(n / 2)
 		tgt.URL = api + listPath
 		if n%2 == 0 {
-			tgt.URL = api + "/v1/runs/" + recent.at(n/2)
+			tgt.URL = api + runPath(recent.at(n/2))
 		}
 		return nil
 	}

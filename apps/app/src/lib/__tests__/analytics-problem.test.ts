@@ -10,7 +10,7 @@ const failure = (status: number, code: string, message = "why") =>
   new Error(
     apiFailureMessage(
       "GET",
-      "/v1/analytics/costs/trends",
+      "/v2/analytics/cost-trends",
       status,
       JSON.stringify({ code, message })
     )
@@ -51,10 +51,10 @@ describe("apiErrorCode", () => {
     const text = '{"code":"analytics_not_configured"}';
     expect(apiErrorCode(new Error(text))).toBeUndefined();
     expect(
-      apiErrorCode(new Error(apiFailureMessage("GET", "/v1/x", 502, "<html>")))
+      apiErrorCode(new Error(apiFailureMessage("GET", "/v2/x", 502, "<html>")))
     ).toBeUndefined();
     expect(
-      apiErrorCode(new Error(apiFailureMessage("GET", "/v1/x", 500, "null")))
+      apiErrorCode(new Error(apiFailureMessage("GET", "/v2/x", 500, "null")))
     ).toBeUndefined();
   });
 });

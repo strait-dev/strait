@@ -3,7 +3,7 @@
 The gRPC worker plane: the server that holds connected customer workers' streams, sends them
 runs, and records what they answer, and the sender with which an engine reaches a stream of another
 process. A `gateway` process serves the streams, or an `all` process beside the
-[API](../api/README.md); the executor in `internal/worker` reaches both through `internal/dispatch`.
+[API](../rest/README.md); the executor in `internal/worker` reaches both through `internal/dispatch`.
 A `gateway` has no executor: engines own the runs and send through it.
 
 ## Interface
@@ -61,7 +61,8 @@ a dispatch gets a `workertask.Result`.
 Imports `apikeycache`, `cache`, `config`, `crypto`, `dispatch/workertask`, `crashpoint`, `domain`, `pubsub`,
 `ratelimit`, `store`, `telemetry` and `wake` (the channel names). Imported by `dispatch` and `cmd/strait`. The generated protocol types in
 [proto/workerv1](proto/workerv1/README.md) are open to every package. [protocol](protocol/README.md) holds the
-protocol's versions, limits, message rules and error codes.
+protocol's versions, limits, message rules, state table and error codes. The written spec with its examples is
+[protocol/worker/v1](../../protocol/worker/v1/README.md).
 
 ## Data
 
@@ -390,6 +391,9 @@ the worker has go on, and it ends the stream itself when they are done. It becom
   that a registration reports as running and that is not open gets a `cancel_task` after `connected`
   (`stopClosedCalls`). Both have one text for every reason, so a worker cannot learn whether a call of another
   worker or project exists. A new reason to drop an answer has to use them too.
+- What a message does depends on the state of its stream, and one table says it: `protocol.OnWorkerMessage`. The first
+  message, the receive loop (`workerStreamGuard.admit`) and the hand-off of an assignment (`streamHandoff.claim`) ask
+  it. A new message needs a row there, in the [written spec](../../protocol/worker/v1/README.md) and in an example.
 - A drain never uses `endDelivery` or `lose` of the hand-off: those say that the worker is gone, and a cancel would then
   be finished without telling the worker.
 - The end of a stream waits for a claim pass that is under way (`endStream`). Without that, a task the pass had claimed

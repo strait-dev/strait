@@ -4,6 +4,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@strait/ui/components/sidebar";
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import ErrorComponent from "@/components/common/error-component";
@@ -20,6 +21,7 @@ import {
   organizationsQueryOptions,
 } from "@/hooks/auth/use-organization";
 import { ensureSession } from "@/lib/auth-handler";
+import { startLiveUpdates } from "@/lib/live-updates";
 import { setSentryUser } from "@/lib/sentry";
 import { consumeUtmParams, utmToSetOnce } from "@/lib/utm";
 import type { AuthUser, RouterContext, Session } from "@/routes/__root";
@@ -132,6 +134,13 @@ function RouteComponent() {
 
     hasIdentifiedRef.current = true;
   }, [posthog, session]);
+
+  const queryClient = useQueryClient();
+  const activeProjectId = session.user.activeProjectId;
+  useEffect(
+    () => (activeProjectId ? startLiveUpdates(queryClient) : undefined),
+    [activeProjectId, queryClient]
+  );
 
   return (
     <SidebarProvider>

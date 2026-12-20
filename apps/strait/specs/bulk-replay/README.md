@@ -9,7 +9,7 @@ locks of their pipelines and sub-pipelines, whatever order they name their runs 
 
 | Action | Code |
 |---|---|
-| `Init` | `api.lockReplayRunLimits` takes the run limit lock of every pipeline the request may start a run of, its sub-pipelines included, with `store.LockPipelineRunLimits`: a pipeline before its sub-pipelines, ties by id. Then `api.handleBulkReplayPipelineRuns` takes its items in the order of `api.replayOrder` |
+| `Init` | `pipelines.RunKind.LockReplayLimits` takes the run limit lock of every pipeline the request may start a run of, its sub-pipelines included, with `store.LockPipelineRunLimits`: a pipeline before its sub-pipelines, ties by id. Then `runs.Controls.ReplayAll` replays each run |
 | `Take` | `pg_advisory_xact_lock`: up front, and again in `store.CreatePipelineRunBootstrap` for the replay and for each sub-pipeline it starts |
 | `Commit` | `api.rlsTxMiddleware` commits the request transaction, which releases every lock |
 

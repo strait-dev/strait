@@ -1,4 +1,5 @@
 import { getAuth } from "@/lib/auth.server";
+import { oauthAppsEnabled } from "@/lib/oauth-apps.server";
 import { OAUTH_CORS_HEADERS } from "@/lib/oauth-scopes";
 
 const OAUTH_SERVER_CONFIG_PATHS = new Set([
@@ -16,15 +17,18 @@ const WELL_KNOWN_PATHS = new Set([
   ...OPENID_CONFIG_PATHS,
 ]);
 
+/** Only while apps are on: otherwise the paths answer as any unknown one. */
 export function isWellKnownOAuthRequest(request: Request): boolean {
-  return WELL_KNOWN_PATHS.has(new URL(request.url).pathname);
+  return (
+    oauthAppsEnabled() && WELL_KNOWN_PATHS.has(new URL(request.url).pathname)
+  );
 }
 
 export async function handleWellKnownOAuthRequest(
   request: Request
 ): Promise<Response | null> {
   const url = new URL(request.url);
-  if (!WELL_KNOWN_PATHS.has(url.pathname)) {
+  if (!isWellKnownOAuthRequest(request)) {
     return null;
   }
 

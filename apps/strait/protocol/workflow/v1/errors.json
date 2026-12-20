@@ -1,5 +1,5 @@
 {
-  "description": "Every error code of the workflow protocol. save: answers of the routes under /sdk/v1/runs/{run_id}/steps and the error of a step_save_reply. refusals: answers of serve() with the header Strait-Refusal. register: answers of POST /v1/workflows/register, and the error of one workflow in connected. types: the error types that Strait and its clients give to steps and runs.",
+  "description": "Every error code of the workflow protocol. save: answers of the routes under /v2/sdk/runs/{run_id}/steps and the error of a step_save_reply. refusals: answers of serve() with the header Strait-Refusal. register: answers of POST /v2/workflows/register, and the error of one workflow in connected. types: the error types that Strait and its clients give to steps and runs.",
   "save": [
     {
       "code": "bad_request",

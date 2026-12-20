@@ -14,7 +14,12 @@ import (
 const runTimedOutError = "run timeout exceeded"
 
 type runDescendantCanceler interface {
-	CancelRunDescendants(ctx context.Context, parentID string, finishedAt time.Time, reason string) (int64, error)
+	CancelDescendantsOfRuns(ctx context.Context, parentIDs []string, finishedAt time.Time, reason string) (store.CanceledDescendants, error)
+}
+
+// dependentsReleaser is a pipeline callback that queues the runs that wait for an end of a job.
+type dependentsReleaser interface {
+	ReleaseDependents(ctx context.Context, jobIDs ...string)
 }
 
 type lateResultRecorder interface {
@@ -80,13 +85,21 @@ func (e *Executor) handleRunTimeout(ctx context.Context, run *domain.JobRun, job
 	e.notifyStepEnd(ctx, run, fields)
 }
 
+// cancelDescendants cancels the runs below a run that timed out. It runs after the end of the run has
+// committed, so a failure here, or a process that stops before it, leaves them to the run_deadline timer of
+// the run: that fires until they are canceled (pipelines.TimerDriver).
 func (e *Executor) cancelDescendants(ctx context.Context, run *domain.JobRun) {
 	canceler, ok := e.store.(runDescendantCanceler)
 	if !ok {
 		return
 	}
-	if _, err := canceler.CancelRunDescendants(ctx, run.ID, time.Now(), "parent run timed out"); err != nil {
-		e.logger.Error("failed to cancel children of a timed out run", "run_id", run.ID, "error", err)
+	canceled, err := canceler.CancelDescendantsOfRuns(ctx, []string{run.ID}, time.Now(), "parent run timed out")
+	if err != nil {
+		e.logger.Error("failed to cancel children of a timed out run, its deadline timer cancels them", "run_id", run.ID, "error", err)
+		return
+	}
+	if releaser, ok := e.pipelineCallback.(dependentsReleaser); ok && len(canceled.JobIDs) > 0 {
+		releaser.ReleaseDependents(ctx, canceled.JobIDs...)
 	}
 }
 

@@ -42,7 +42,7 @@ func TestOperatorWebhook_ProjectDeleteRequested(t *testing.T) {
 
 		assert.Equal(t, "project.delete_requested", got["event"])
 		assert.Equal(t, "proj-1", got["project_id"])
-		assert.Equal(t, "org-1", got["org_id"])
+		assert.Equal(t, "org-1", got["organization_id"])
 		assert.Equal(t, "2026-01-31T12:00:00Z", got["erase_after"])
 		assert.Contains(t, got["text"], "proj-1")
 	})

@@ -56,8 +56,11 @@ func (s *replayPipelineStore) KeepCronFire(_ context.Context, _, _ string, ttl t
 	return nil
 }
 
-func (s *replayPipelineStore) CronPipelineRunExists(context.Context, string, string, string) (bool, error) {
-	return s.runExists, nil
+func (s *replayPipelineStore) GetCronFireRunID(context.Context, string, store.ScheduleKind, string, string) (string, error) {
+	if s.runExists {
+		return "run-of-the-fire", nil
+	}
+	return "", nil
 }
 
 type taggingPipelineTrigger struct {
@@ -65,7 +68,7 @@ type taggingPipelineTrigger struct {
 	err  error
 }
 
-func (m *taggingPipelineTrigger) TriggerPipeline(_ context.Context, _, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, tags map[string]string) (*domain.PipelineRun, error) {
+func (m *taggingPipelineTrigger) TriggerLoadedPipeline(_ context.Context, _ *domain.Pipeline, _ string, _ json.RawMessage, _ string, _ []domain.StepOverride, tags map[string]string) (*domain.PipelineRun, error) {
 	m.tags = append(m.tags, tags)
 	return &domain.PipelineRun{}, m.err
 }
@@ -205,7 +208,7 @@ func TestTRIG004_SchedulerFloorsEverySchedules(t *testing.T) {
 	t.Parallel()
 	t.Run("TRIG-004 a stored every-second schedule fires once a minute", func(t *testing.T) {
 		t.Parallel()
-		schedule, err := newTrigDSTParser().Parse("@every 1s")
+		schedule, err := domain.CronSchedule("@every 1s", "")
 		require.NoError(t, err)
 		from := time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC)
 		assert.Equal(t, from.Add(time.Minute), schedule.Next(from))
@@ -231,7 +234,7 @@ func TestCronPipelineFireReplay(t *testing.T) {
 		cs.now = fixedClock(nine)
 		cs.triggerPipeline(context.Background(), pipeline)
 
-		assert.Equal(t, cronPipelineFireLease, claimed)
+		assert.Equal(t, cronStartLease, claimed)
 		assert.Equal(t, []time.Duration{25 * time.Hour}, st.kept)
 		assert.Equal(t, []map[string]string{{
 			"cron_fire_key":     cronFireKey("wf-1", nine),

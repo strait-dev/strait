@@ -34,7 +34,7 @@ func TestWorkflowGatewayKill(t *testing.T) {
 	defer cancel()
 	g := startGatewayStack(ctx, t, roomyGateways, 2)
 	clock := newKillClock(t)
-	key, err := g.CreateAPIKey(ctx, "crash-workflow-worker", []string{WorkerScope, domain.ScopeWorkflowsWrite})
+	key, err := g.CreateAPIKey(ctx, "crash-workflow-worker", []string{WorkerScope, domain.PermissionWorkflowsWrite})
 	require.NoError(t, err)
 
 	w := &workflowApp{app: bareWorkflowApp(g.Stack, "v1")}

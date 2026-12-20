@@ -114,7 +114,9 @@ func TestSelfhostComposeServerSettings(t *testing.T) {
 		t.Parallel()
 		for _, name := range []string{
 			"OIDC_ENABLED", "OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_JWKS_URL", "OIDC_PUBLIC_KEY_PEM",
-			"SESSION_JWKS_URL", "SESSION_ISSUER", "SESSION_AUDIENCE",
+			// The stack sets the other session settings, so that people can sign in to its dashboard. It gives the
+			// public key itself, and the server takes either that or a key set.
+			"SESSION_JWKS_URL",
 			// Read by the AWS SDK for KEY_PROVIDER=aws-kms and BLOB_S3_BUCKET.
 			"AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
 		} {

@@ -292,9 +292,9 @@ func TestWebhookBodyNamesItsEvent(t *testing.T) {
 				Timestamp string `json:"timestamp"`
 			}
 			require.NoError(t, json.Unmarshal(d.Payload, &body))
-			want := fmt.Sprintf(`{"seq": %d, "type": "run.canceled", "error": "", "job_id": %q, "result": null, "run_id": %q, `+
-				`"status": "canceled", "attempt": 1, "version": 1, "event_id": %q, "timestamp": %q, "project_id": %q}`,
-				body.Seq, f.job.ID, d.RunID, domain.PublicEventID(d.EventID), body.Timestamp, f.project)
+			want := fmt.Sprintf(`{"seq": %d, "kind": "job", "type": "run.canceled", "error": "", "job_id": %[2]q, "result": null, "run_id": %[3]q, `+
+				`"status": "canceled", "target": {"id": %[2]q, "kind": "job", "version_id": %[4]q}, "attempt": 1, "version": 1, "event_id": %[5]q, "timestamp": %[6]q, "project_id": %[7]q}`,
+				body.Seq, f.job.ID, d.RunID, f.job.VersionID, domain.PublicEventID(d.EventID), body.Timestamp, f.project)
 			assert.Equal(t, want, string(d.Payload))
 		}
 	})

@@ -429,6 +429,27 @@ func (q *Queries) SetProjectSuspended(ctx context.Context, scope ProjectScope, s
 	return project, nil
 }
 
+// SetProjectName changes the name of a project. Its slug stays.
+func (q *Queries) SetProjectName(ctx context.Context, scope ProjectScope, name string) (*domain.Project, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.SetProjectName")
+	defer span.End()
+
+	q, id, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("set project name: %w", err)
+	}
+	project, err := scanProject(q.db.QueryRow(ctx, `
+		UPDATE projects SET name = $2, updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL
+		RETURNING `+projectColumns, id, name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrProjectNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("set project name: %w", err)
+	}
+	return project, nil
+}
+
 // ProjectState says whether a project takes new work.
 type ProjectState struct {
 	Suspended bool

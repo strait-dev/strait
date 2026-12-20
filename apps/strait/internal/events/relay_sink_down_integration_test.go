@@ -86,7 +86,13 @@ func TestEVT239_ALockedSinkHoldsBackNoOther(t *testing.T) {
 
 			// An hour later the table is still locked, and nothing is given up on.
 			clock = clock.Add(time.Hour)
-			late := f.finishedRun(t, f.job)
+			// The event is published by itself: the end of a job run names webhook_deliveries in its own statement, for
+			// the webhook of its job, so it waits for a table that is locked whole.
+			late := uuid.Must(uuid.NewV7()).String()
+			f.publish(t, events.Event{
+				ProjectID: f.project, Topic: "run.state_changed", AggregateType: "run", AggregateID: late,
+				Payload: map[string]any{"run_id": late, "job_id": f.job.ID, "project_id": f.project, "state": "canceled", "attempt": 1},
+			})
 			require.NoError(t, relay.Drain(f.ctx))
 			assert.Equal(t, 4, f.count(t, `SELECT count(*) FROM event_sink_owed WHERE attempts = 0 AND failed_at IS NULL`))
 			require.NoError(t, lock.Rollback(f.ctx))
@@ -97,7 +103,7 @@ func TestEVT239_ALockedSinkHoldsBackNoOther(t *testing.T) {
 			for _, table := range []string{"webhook_deliveries", "notification_deliveries", "log_drain_feed"} {
 				assert.Equal(t, 4, f.count(t, `SELECT count(*) FROM `+table), table)
 			}
-			assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM webhook_deliveries WHERE run_id = $1`, late.ID))
+			assert.Equal(t, 1, f.count(t, `SELECT count(*) FROM webhook_deliveries WHERE run_id = $1`, late))
 			assert.Equal(t, 4, f.count(t, `SELECT COALESCE(sum(runs), 0)::int FROM run_stats WHERE outcome = 'canceled' AND span_secs = 3600`), "a run is counted once")
 		})
 	}
@@ -215,7 +221,7 @@ func TestEVT240_ABacklogOfTenThousandEventsToEverySink(t *testing.T) {
 	assert.Equal(t, one, full, "a pass of 500 events costs what a pass of one does")
 	perBatch := two - full
 	assert.Equal(t, full+(backlog/batch-1)*perBatch, all, "and each of twenty passes the same")
-	assert.LessOrEqual(t, perBatch, int64(20), "BEGIN, savepoint and COMMIT included")
+	assert.LessOrEqual(t, perBatch, int64(22), "BEGIN, savepoint and COMMIT included, and the two reads that filter webhooks by run")
 	assert.Equal(t, exportOne, exportFull, "an export of 500 costs what an export of one does")
 	for i := range backlog / batch {
 		require.Equal(t, exportFull, exported(), "export %d", i)

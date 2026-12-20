@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 
+	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/test/loadtest/diag"
 )
 
@@ -415,7 +417,7 @@ func (e *env) attack(targets []target, perSecond int, duration time.Duration, na
 	}
 	for api := range apis {
 		for _, t := range targets {
-			path := "/v1/jobs/" + t.JobID + "/trigger"
+			path := "/v2/jobs/" + t.JobID + "/trigger"
 			if t.Path != "" {
 				path = t.Path
 			}
@@ -460,7 +462,7 @@ func (e *env) attack(targets []target, perSecond int, duration time.Duration, na
 		}
 		// The target is not in the answer; the run id is enough to find the
 		// job from the endpoint's tag.
-		out.Samples = append(out.Samples, sample{RunID: run.ID, SentAt: r.Timestamp})
+		out.Samples = append(out.Samples, sample{RunID: publicid.UUID(run.ID), SentAt: r.Timestamp})
 	}
 	metrics.Close()
 	out.Ended = time.Now()
@@ -713,10 +715,14 @@ func (e *env) stop(ctx context.Context) {
 var errScenarioFailed = errors.New("scenario failed")
 
 // newProject registers a project row, which the pipeline engine requires to
-// find the project runnable before it starts a run. Both binaries accept the
-// id as text, whatever column type their schema gives it.
+// find the project runnable before it starts a run, and returns its public id.
+// The insert takes the id as text, whatever column type the schema gives it.
 func (e *env) newProject(ctx context.Context) (string, error) {
-	id := uuid.NewString()
+	newID, err := uuid.NewV7()
+	if err != nil {
+		return "", fmt.Errorf("make a project id: %w", err)
+	}
+	id := newID.String()
 	conn, err := pgx.Connect(ctx, adminDSN(e.database))
 	if err != nil {
 		return "", fmt.Errorf("connect to seed a project: %w", err)
@@ -725,7 +731,7 @@ func (e *env) newProject(ctx context.Context) (string, error) {
 	if _, err := conn.Exec(ctx, statementMarker+" INSERT INTO projects (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", id, "sysbench-"+id[:8]); err != nil {
 		return "", fmt.Errorf("seed project %s: %w", id, err)
 	}
-	return id, nil
+	return publicid.Encode(domain.IDPrefixProject, id), nil
 }
 
 // offered is the offered triggers per second: the scenario's own, else def.

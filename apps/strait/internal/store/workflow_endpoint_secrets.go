@@ -2,8 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/hkdf"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -17,42 +15,17 @@ import (
 // The project is part of it, so a value copied to another project does not open there.
 const workflowSecretPurpose = "strait:v1:workflow-endpoint-signing-secret:" //nolint:gosec // A key derivation label, not a credential.
 
-func workflowSecretKey(applicationKey, projectID string) ([]byte, error) {
-	if applicationKey == "" {
-		return nil, errors.New("secret encryption key is not configured")
-	}
-	key, err := hkdf.Key(sha256.New, []byte(applicationKey), nil, workflowSecretPurpose+projectID, crypto.DataKeySize)
-	if err != nil {
-		return nil, fmt.Errorf("derive the workflow secret key: %w", err)
-	}
-	return key, nil
-}
-
 // encryptWorkflowSecret and decryptWorkflowSecret touch no row: the project only names the key.
 func encryptWorkflowSecret(applicationKey, projectID string, secret crypto.Secret) (string, error) {
-	key, err := workflowSecretKey(applicationKey, projectID)
-	if err != nil {
-		return "", err
-	}
-	plain := secret.Reveal()
-	defer clear(plain)
-	return encryptSecret(string(plain), key)
+	return encryptFor(applicationKey, workflowSecretPurpose+projectID, secret)
 }
 
 func decryptWorkflowSecret(applicationKeys []string, projectID, stored string) (crypto.Secret, error) {
-	lastErr := errors.New("secret encryption key is not configured")
-	for _, applicationKey := range applicationKeys {
-		key, err := workflowSecretKey(applicationKey, projectID)
-		if err != nil {
-			return crypto.Secret{}, err
-		}
-		plain, err := decryptSecret(stored, key)
-		if err == nil {
-			return crypto.NewSecretString(plain), nil
-		}
-		lastErr = err
+	secret, err := decryptFor(applicationKeys, workflowSecretPurpose+projectID, stored)
+	if err != nil {
+		return crypto.Secret{}, fmt.Errorf("open a workflow signing secret: %w", err)
 	}
-	return crypto.Secret{}, fmt.Errorf("open a workflow signing secret: %w", lastErr)
+	return secret, nil
 }
 
 // WorkflowSigningSecrets are the secrets that sign a call to one endpoint. Previous is empty outside of

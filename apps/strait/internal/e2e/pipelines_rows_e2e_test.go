@@ -14,11 +14,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/approvals"
 	"strait/internal/config"
 	"strait/internal/domain"
 	"strait/internal/pipelines"
+	"strait/internal/publicid/publicidtest"
+	"strait/internal/rest"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 )
@@ -26,7 +27,7 @@ import (
 // pipelineRig is a real engine, step callback, and API server over the shared
 // Postgres. It stands in for the worker that finishes job runs.
 type pipelineRig struct {
-	srv *api.Server
+	srv *rest.Server
 	cb  *pipelines.StepCallback
 }
 
@@ -42,9 +43,9 @@ func newPipelineRig(t *testing.T) *pipelineRig {
 
 // pipelineServer is the pipeline API server wired as production wires it, with
 // a transaction pool so a multi-statement handler commits as one unit.
-func pipelineServer(t *testing.T, engine *pipelines.PipelineEngine, cb *pipelines.StepCallback) *api.Server {
+func pipelineServer(t *testing.T, engine *pipelines.PipelineEngine, cb *pipelines.StepCallback) *rest.Server {
 	t.Helper()
-	return closeAfterTest(t, api.NewServer(api.ServerDeps{
+	return withRunControls(t, closeAfterTest(t, rest.NewServer(rest.ServerDeps{
 		Config: &config.Config{
 			InternalSecret:           "test-secret-value",
 			JWTSigningKey:            testJWTSigningKey,
@@ -61,7 +62,7 @@ func pipelineServer(t *testing.T, engine *pipelines.PipelineEngine, cb *pipeline
 		PipelineCallback: cb,
 		Approvals:        approvalsOf(t, cb),
 		TxPool:           testEnv.DB.Pool,
-	}))
+	})), testQueue, engine, cb)
 }
 
 // finishJobStep moves the step's job run to completed and hands it to the
@@ -116,7 +117,7 @@ func fireDueTimers(t *testing.T, cb *pipelines.StepCallback) {
 func approvalsOf(t *testing.T, cb *pipelines.StepCallback) *approvals.Service {
 	t.Helper()
 	service, err := approvals.New(approvals.Config{
-		Permission: domain.ScopePipelinesWrite, Reads: testStore, Runs: cb.ApprovalRuns(), Channels: approvals.BuiltInChannels(),
+		Permission: domain.PermissionPipelinesWrite, Reads: testStore, Runs: cb.ApprovalRuns(), Channels: approvals.BuiltInChannels(),
 	})
 	require.NoError(t, err)
 	return service
@@ -274,11 +275,11 @@ func TestPipelineRowsE2E(t *testing.T) {
 		runIDs := make(chan string, 40)
 		for i := range 20 {
 			wg.Go(func() {
-				w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/pipelines/"+wfID, mustJSON(t, map[string]any{"description": "edit " + string(rune('a'+i))}))
+				w := wfDoReq(t, rig.srv, http.MethodPatch, "/v2/pipelines/"+wfID, mustJSON(t, map[string]any{"description": "edit " + string(rune('a'+i))}))
 				assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			})
 			wg.Go(func() {
-				w := wfDoReq(t, rig.srv, http.MethodPost, "/v1/pipelines/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}))
+				w := wfDoReq(t, rig.srv, http.MethodPost, "/v2/pipelines/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}))
 				if assert.Equal(t, http.StatusCreated, w.Code, w.Body.String()) {
 					runIDs <- asString(t, mustDecodeObject(t, w), "id")
 				}
@@ -315,11 +316,11 @@ func TestPipelineTriggerIdempotencyE2E(t *testing.T) {
 		wfID := asString(t, wf, "id")
 		key := "key-" + newID()
 		trigger := func() *httptest.ResponseRecorder {
-			req := authedRequest(http.MethodPost, "/v1/pipelines/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}), projectID)
+			req := authedRequest(http.MethodPost, "/v2/pipelines/"+wfID+"/trigger", mustJSON(t, map[string]any{"project_id": projectID}), projectID)
 			req.Header.Set("X-Actor-Id", "test:e2e-actor")
 			req.Header.Set("Idempotency-Key", key)
 			w := httptest.NewRecorder()
-			rig.srv.ServeHTTP(w, req)
+			publicidtest.Customer(rig.srv).ServeHTTP(w, req)
 			return w
 		}
 		countRuns := func() int {
@@ -373,14 +374,14 @@ func TestPipelineNoChangeSaveE2E(t *testing.T) {
 		}
 		version, snapshots := versionOf()
 
-		w := wfDoReq(t, rig.srv, http.MethodPatch, "/v1/pipelines/"+wfID, mustJSON(t, map[string]any{"name": "Same", "steps": steps}))
+		w := wfDoReq(t, rig.srv, http.MethodPatch, "/v2/pipelines/"+wfID, mustJSON(t, map[string]any{"name": "Same", "steps": steps}))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 		gotVersion, gotSnapshots := versionOf()
 		assert.Equal(t, version, gotVersion, "no new version")
 		assert.Equal(t, snapshots, gotSnapshots, "no new snapshot")
 
-		w = wfDoReq(t, rig.srv, http.MethodPatch, "/v1/pipelines/"+wfID, mustJSON(t, map[string]any{"description": "now different"}))
+		w = wfDoReq(t, rig.srv, http.MethodPatch, "/v2/pipelines/"+wfID, mustJSON(t, map[string]any{"description": "now different"}))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		gotVersion, _ = versionOf()
 		assert.Equal(t, version+1, gotVersion, "a real change still cuts a version")
@@ -398,9 +399,9 @@ func TestPipelineUndoE2E(t *testing.T) {
 			jobs[name] = asString(t, wfCreateJob(t, rig.srv, projectID, name, "e27-"+name+"-"+newID()), "id")
 		}
 		wf := wfCreatePipeline(t, rig.srv, projectID, "Order", "e27-wf-"+newID(), []map[string]any{
-			{"step_ref": "charge", "job_id": jobs["charge"], "compensation_job_id": jobs["refund"]},
+			{"step_ref": "charge", "job_id": jobs["charge"], "undo_job_id": jobs["refund"]},
 			{"step_ref": "ok", "step_type": "approval", "approval_approvers": []string{"approver@example.com"}, "approval_timeout_secs": 3600, "depends_on": []string{"charge"}},
-			{"step_ref": "ship", "job_id": jobs["ship"], "compensation_job_id": jobs["recall"], "depends_on": []string{"ok"}},
+			{"step_ref": "ship", "job_id": jobs["ship"], "undo_job_id": jobs["recall"], "depends_on": []string{"ok"}},
 			{"step_ref": "notify", "job_id": jobs["notify"], "depends_on": []string{"ship"}},
 		})
 		runID := asString(t, wfTriggerPipeline(t, rig.srv, asString(t, wf, "id"), projectID, nil, nil), "id")
@@ -411,19 +412,22 @@ func TestPipelineUndoE2E(t *testing.T) {
 				INSERT INTO project_roles (project_id, name, permissions) VALUES ($1, 'approver', ARRAY[$2::text]) RETURNING id
 			)
 			INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $1, 'approver@example.com', id FROM role`,
-			projectID, domain.ScopePipelinesWrite)
+			projectID, domain.PermissionPipelinesWrite)
 		require.NoError(t, err)
-		approve := authedRequest(http.MethodPost, "/v1/pipeline-runs/"+runID+"/steps/ok/approve", `{}`, projectID)
+		var approvalID string
+		require.NoError(t, testEnv.DB.Pool.QueryRow(ctx, `SELECT id::text FROM approvals WHERE project_id = $1`, projectID).Scan(&approvalID))
+		approve := authedRequest(http.MethodPost, "/v2/approvals/"+approvalID+"/decide",
+			`{"verdict":"approve","reason_code":"approved_as_requested"}`, projectID)
 		approve.Header.Set("X-Actor-Id", "approver@example.com")
 		w := httptest.NewRecorder()
-		rig.srv.ServeHTTP(w, approve)
+		publicidtest.Customer(rig.srv).ServeHTTP(w, approve)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		rig.finishJobStep(t, runID, "ship", domain.RunStateCompleted)
 		rig.finishJobStep(t, runID, "notify", domain.RunStateFailed)
 
-		w = wfDoReqIn(rig.srv, projectID, http.MethodPost, "/v1/pipeline-runs/"+runID+"/compensate", "")
+		w = wfDoReqIn(rig.srv, projectID, http.MethodPost, "/v2/runs/"+runID+"/undo", "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		assert.Contains(t, w.Body.String(), `"undo_state":"running"`)
+		assert.Contains(t, w.Body.String(), `"undo_status":"running"`)
 		rig.fireTimers(t)
 		for _, undo := range []string{"recall", "refund"} {
 			var jobRunID string
@@ -437,14 +441,14 @@ func TestPipelineUndoE2E(t *testing.T) {
 			rig.fireTimers(t)
 		}
 
-		w = wfDoReqIn(rig.srv, projectID, http.MethodGet, "/v1/pipeline-runs/"+runID, "")
+		w = wfDoReqIn(rig.srv, projectID, http.MethodGet, "/v2/runs/"+runID, "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		run := mustDecodeObject(t, w)
 		assert.Equal(t, "failed", asString(t, run, "status"))
-		assert.Equal(t, "done", asString(t, run, "undo_state"))
+		assert.Equal(t, "done", asString(t, asObject(t, run, "pipeline"), "undo_status"))
 		assert.Equal(t, "job_error", asString(t, run, "failure_reason"))
 
-		w = wfDoReqIn(rig.srv, projectID, http.MethodGet, "/v1/pipeline-runs/"+runID+"/compensation-plan", "")
+		w = wfDoReqIn(rig.srv, projectID, http.MethodGet, "/v2/runs/"+runID+"/undo-plan", "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var plan pipelines.UndoPlan
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &plan))
@@ -456,8 +460,8 @@ func TestPipelineUndoE2E(t *testing.T) {
 	})
 }
 
-func wfDoReqIn(srv *api.Server, projectID, method, path, body string) *httptest.ResponseRecorder {
+func wfDoReqIn(srv *rest.Server, projectID, method, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	srv.ServeHTTP(w, authedRequest(method, path, body, projectID))
+	publicidtest.Customer(srv).ServeHTTP(w, authedRequest(method, path, body, projectID))
 	return w
 }

@@ -31,7 +31,6 @@ test.describe("Settings - Account", () => {
       "Linked accounts",
       "Passkeys",
       "Active sessions",
-      "Delete account",
     ]) {
       await expect(
         panel.getByText(section, { exact: true }).first()

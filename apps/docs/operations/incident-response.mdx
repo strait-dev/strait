@@ -6,7 +6,7 @@ icon: "siren"
 
 Use this runbook when customers report failed jobs, delayed runs, missing live updates, or API instability.
 
-The first goal is to protect run state. PostgreSQL is the source of truth, so avoid destructive database actions during triage.
+The first goal is to protect the runs. PostgreSQL is the source of truth, so avoid destructive database actions during triage.
 
 ## Prerequisites
 
@@ -21,7 +21,7 @@ Check whether the incident is project-specific, region-specific, or global.
 
 ```bash
 curl -sS "$STRAIT_BASE_URL/health" | jq
-curl -sS "$STRAIT_BASE_URL/ready" | jq
+curl -sS "$STRAIT_BASE_URL/health/ready" | jq
 ```
 
 Expected result: you know whether the public API is healthy.

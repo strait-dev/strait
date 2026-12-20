@@ -16,10 +16,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -188,10 +189,10 @@ func TestFullBackgroundPoolDelaysNoTimer(t *testing.T) {
 
 // poolServer is an API server on the harness's pools, with the admission settings a
 // server starts with.
-func poolServer(t *testing.T, h pathsHarness) *api.Server {
+func poolServer(t *testing.T, h pathsHarness) *rest.Server {
 	t.Helper()
 	apiStats, triggerStats, analyticsStats := h.pools.requestPoolStats()
-	srv := api.NewServer(api.ServerDeps{
+	srv := rest.NewServer(rest.ServerDeps{
 		Config: &config.Config{
 			InternalSecret: "test-secret-value", JWTSigningKey: "aaaa-test-jwt-signing-key-00000000",
 			MaxBulkTriggerItems:          500,
@@ -236,14 +237,14 @@ func TestRequestPoolsAreIsolated(t *testing.T) {
 				req.Header.Set("Content-Type", "application/json")
 				w := httptest.NewRecorder()
 				started := time.Now()
-				srv.ServeHTTP(w, req)
+				publicidtest.Customer(srv).ServeHTTP(w, req)
 				return w, time.Since(started)
 			}
 			trigger := func() (*httptest.ResponseRecorder, time.Duration) {
-				return call(http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", `{"payload":{"n":1}}`)
+				return call(http.MethodPost, "/v2/jobs/"+job.ID+"/trigger", `{"payload":{"n":1}}`)
 			}
 			read := func() (*httptest.ResponseRecorder, time.Duration) {
-				return call(http.MethodGet, "/v1/jobs/"+job.ID, "")
+				return call(http.MethodGet, "/v2/jobs/"+job.ID, "")
 			}
 
 			w, _ := trigger()

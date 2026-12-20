@@ -233,8 +233,5 @@ func completionBytes(move store.RunMove) int {
 			size += len(typed)
 		}
 	}
-	for i := range move.Deliveries {
-		size += len(move.Deliveries[i].Delivery.Payload)
-	}
 	return size
 }

@@ -37,10 +37,6 @@ func newClaimStore() *claimStore {
 	return &claimStore{rows: map[string]domain.WebhookDelivery{}, claimed: map[string]bool{}}
 }
 
-func (s *claimStore) GetWebhookSubscriptionSecrets(context.Context, string) (secret, previous string, expiresAt *time.Time, err error) {
-	return "signing-secret", "", nil, nil
-}
-
 func (s *claimStore) UpdateWebhookDelivery(context.Context, *domain.WebhookDelivery) error {
 	return nil
 }

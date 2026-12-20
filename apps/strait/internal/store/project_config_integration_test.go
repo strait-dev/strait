@@ -4,6 +4,10 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,16 +37,30 @@ func TestReadProjectConfig_BUN049(t *testing.T) {
 		return job, pipeline
 	}
 	job, pipeline := fill(projectID)
-	fill(otherID)
+	otherJob, _ := fill(otherID)
+	require.NoError(t, q.CreateSchedule(ctx, scopedProject(otherID), &domain.Schedule{
+		TargetKind: domain.ScheduleTargetJob, TargetID: otherJob.ID, Name: "other", Cron: "0 9 * * *", Payload: json.RawMessage(`{}`),
+	}))
 	inactive := newConfigSubscription(projectID, "https://hooks.example.com/a", false)
 	require.NoError(t, q.CreateWebhookSubscription(ctx, inactive))
 	active := newConfigSubscription(projectID, "https://hooks.example.com/a", true)
 	require.NoError(t, q.CreateWebhookSubscription(ctx, active))
 	require.NoError(t, q.CreateWebhookSubscription(ctx, newConfigSubscription(otherID, "https://hooks.example.com/b", true)))
 
+	for i, target := range []struct{ kind, id string }{{"job", job.ID}, {"pipeline", pipeline.ID}, {"job", job.ID}} {
+		schedule := &domain.Schedule{TargetKind: domain.ScheduleTargetKind(target.kind), TargetID: target.id, Name: fmt.Sprintf("s%d", i), Cron: "0 9 * * *", Payload: json.RawMessage(`{}`)}
+		require.NoError(t, q.CreateSchedule(ctx, scope, schedule))
+	}
+	// The pipeline brings one of its own.
+	listed, err := q.ListSchedules(ctx, scope, store.ScheduleFilter{}, 10, nil)
+	require.NoError(t, err)
+	require.Len(t, listed, 4)
+	slices.SortFunc(listed, func(a, b domain.Schedule) int { return strings.Compare(a.ID, b.ID) })
+
 	config, err := q.ReadProjectConfig(ctx, scope)
 	require.NoError(t, err)
 
+	assert.Equal(t, listed, config.Schedules)
 	require.Len(t, config.Jobs, 1)
 	assert.Equal(t, job.ID, config.Jobs[0].ID)
 	require.Len(t, config.JobGroups, 1)

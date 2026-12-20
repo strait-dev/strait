@@ -1,8 +1,7 @@
 {
-  "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
   "name": "Send Welcome Email",
   "slug": "send-welcome-email",
-  "execution_mode": "http",
+  "dispatch_mode": "http",
   "endpoint_url": "https://jobs.example.com/strait/send-welcome-email",
   "timeout_secs": 60,
   "max_attempts": 5,

@@ -1,9 +1,18 @@
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect } from "effect";
+import type {
+  ApiAnswer,
+  ApiCallArguments,
+  ApiMethod,
+  ApiPath,
+  SegmentOptions,
+} from "@/lib/api/operations";
 import {
+  type ApiClientError,
   apiClientErrorToError,
   apiRequestEffect,
-  type RequestOptions,
+  apiResponseEffect,
 } from "@/lib/api-client.server";
+import { apiErrorStatus } from "@/lib/api-error-status";
 import { runPromiseUnwrapped } from "@/lib/run-unwrapped";
 import { captureException } from "@/lib/sentry";
 
@@ -34,58 +43,55 @@ function reportableCause(cause: unknown): unknown {
   return cause;
 }
 
-/**
- * Adds call-site context to a typed Go API client Effect.
- *
- * Use this as the building block for all Go API calls inside server
- * functions. Pair with `runWithFallback` (silent fallback) or
- * `runWithSentryReport` (re-throw for React Query error boundaries).
- *
- * @param path   - API path, e.g. `"/v1/jobs"`.
- * @param options - Optional method, body, and query params.
- */
-export function apiEffect<T>(
+const inCall =
+  (method: string, path: string) =>
+  <T>(effect: Effect.Effect<T, ApiClientError>): Effect.Effect<T, ApiError> =>
+    effect.pipe(
+      Effect.mapError((cause) => new ApiError({ path, method, cause }))
+    );
+
+type AnyRequest = (
+  method: ApiMethod,
   path: string,
-  options: RequestOptions = {}
-): Effect.Effect<T, ApiError> {
-  return apiRequestEffect<T>(path, options).pipe(
-    Effect.mapError(
-      (cause) => new ApiError({ path, method: options.method ?? "GET", cause })
-    )
+  options: unknown
+) => Effect.Effect<unknown, ApiClientError>;
+
+/** The call with a body of any type, which spares the compiler the union of them all. */
+const callEffect = (
+  method: ApiMethod,
+  path: string,
+  options: unknown
+): Effect.Effect<unknown, ApiError> =>
+  (apiRequestEffect as unknown as AnyRequest)(method, path, options).pipe(
+    inCall(method, path)
   );
-}
 
 /**
- * Lifts an `apiRequest` call into an Effect and validates the response
- * against an Effect Schema, converting parse failures into typed `ApiError` values.
+ * A call to the Strait API as the signed-in person, with the place of the call
+ * in its error. The method and the path pick the types of the options and of
+ * the answer, so a call names no types of its own.
  *
- * Use this when you want runtime validation that the Go API response
- * matches the expected shape. Parse errors are wrapped as `ApiError`
- * so they flow through the same error channel as network failures.
- *
- * @param path    - API path, e.g. `"/v1/usage/current"`.
- * @param schema  - Effect Schema to validate the response against.
- * @param options - Optional method, body, and query params.
+ * Pair it with `runWithFallback` (silent fallback) or `runWithSentryReport`
+ * (re-throw for React Query error boundaries).
  */
-export const apiEffectWithSchema = <A, I>(
-  path: string,
-  schema: Schema.Schema<A, I>,
-  options: RequestOptions = {}
-): Effect.Effect<A, ApiError> =>
-  apiEffect<unknown>(path, options).pipe(
-    Effect.flatMap((data) =>
-      Schema.decodeUnknown(schema)(data).pipe(
-        Effect.mapError(
-          (parseError) =>
-            new ApiError({
-              path,
-              method: options.method ?? "GET",
-              cause: parseError,
-            })
-        )
-      )
-    )
-  );
+export function apiEffect<
+  Method extends ApiMethod,
+  Path extends ApiPath<Method>,
+>(
+  method: Method,
+  path: Path,
+  ...[options]: ApiCallArguments<Method, Path>
+): Effect.Effect<ApiAnswer<Method, Path>, ApiError> {
+  return callEffect(method, path, options) as Effect.Effect<never, ApiError>;
+}
+
+/** Like `apiEffect` for a download: the answer comes with its body unread. */
+export function apiDownloadEffect<Path extends ApiPath<"GET">>(
+  path: Path,
+  options: SegmentOptions<Path>
+): Effect.Effect<Response, ApiError> {
+  return apiResponseEffect(path, options).pipe(inCall("GET", path));
+}
 
 /**
  * Runs an Effect pipeline, reports any error to Sentry, and returns
@@ -139,7 +145,8 @@ export function runWithSentryReport<T>(
       Effect.tapError((error) =>
         Effect.sync(() => {
           const cause = reportableCause(error.cause);
-          if (isExpected(cause)) {
+          // A 403 is how the API answers what the person may not do.
+          if (apiErrorStatus(cause) === 403 || isExpected(cause)) {
             return;
           }
           captureException(cause, {

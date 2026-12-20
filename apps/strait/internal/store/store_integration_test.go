@@ -2670,93 +2670,18 @@ func TestWebhookDelivery_PendingRetries(t *testing.T) {
 	require.Empty(t, nonePending)
 }
 
-func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
+func TestWebhookDelivery_ListPendingRun(t *testing.T) {
 	ctx := context.Background()
 	q := mustStore(t)
 	mustClean(t, ctx)
 
 	job := mustCreateJob(t, ctx, q, testutil.ID("project-webhook-enqueue-run"))
 	run := mustCreateRun(t, ctx, q, job)
-	run.Status = domain.RunStateCompleted
-	run.Result = []byte(`{"ok":true}`)
-
-	enqueued, err := q.EnqueueRunWebhook(ctx, job, run, 7)
-	require.NoError(t, err)
-	require.NotEmpty(t, enqueued.
-		ID)
-	require.Equal(t, run.ID,
-
-		enqueued.
-			RunID)
-	require.Empty(t, enqueued.
-		EventTriggerID,
-	)
-	require.Equal(t, job.WebhookURL,
-
-		enqueued.
-			WebhookURL)
-	require.Equal(t, job.WebhookSecret,
-
-		enqueued.
-			WebhookSecret,
-	)
-	require.Equal(t, domain.
-		WebhookStatusPending,
-
-		enqueued.
-			Status)
-	require.Equal(t, 7, enqueued.
-		MaxAttempts,
-	)
-	require.NotNil(t, enqueued.
-		NextRetryAt,
-	)
-
-	var payloadRaw []byte
-	var payloadSize int
-	var eventType string
-	var webhookSecret *string
-	err = testDB.Pool.QueryRow(ctx, `
-		SELECT payload, payload_size_bytes, event_type, webhook_secret
-		FROM webhook_deliveries
-		WHERE id = $1`, enqueued.ID,
-	).Scan(&payloadRaw, &payloadSize, &eventType, &webhookSecret)
-	require.NoError(t, err)
-	require.Equal(t, len(payloadRaw),
-		payloadSize,
-	)
-	require.Equal(t, "run.completed",
-
-		eventType,
-	)
-	require.False(t, webhookSecret ==
-		nil || *webhookSecret !=
-		job.WebhookSecret,
-	)
-
-	var payload map[string]any
-	require.NoError(t, json.
-		Unmarshal(payloadRaw,
-			&payload,
-		))
-	require.Equal(t, run.ID,
-
-		payload["run_id"],
-	)
-	require.Equal(t, run.JobID,
-
-		payload["job_id"])
-	require.Equal(t, run.ProjectID,
-
-		payload["project_id"],
-	)
-	require.Equal(t, string(
-		run.Status,
-	), payload["status"])
+	enqueued := endedRunDelivery(t, ctx, q, run)
 
 	evtID := newID()
 	expiresAt := time.Now().UTC().Add(time.Hour)
-	_, err = testDB.Pool.Exec(ctx, `
+	_, err := testDB.Pool.Exec(ctx, `
 		INSERT INTO run_waits (id, event_key, project_id, source_type, expires_at)
 		VALUES ($1, $2, $3, 'webhook', $4)`,
 		evtID, "evt-key-"+evtID, job.ProjectID, expiresAt,
@@ -2783,10 +2708,6 @@ func TestWebhookDelivery_EnqueueRunWebhookAndListPendingRun(t *testing.T) {
 		1)
 	require.Equal(t, enqueued.
 		ID, pendingRun[0].ID)
-	require.Equal(t, job.WebhookSecret,
-
-		pendingRun[0].WebhookSecret,
-	)
 }
 
 func TestJobGroup_CRUD(t *testing.T) {
@@ -7931,7 +7852,7 @@ func TestSeedProjectSystemRoles_Idempotent(t *testing.T) {
 	roles, err := q.ListProjectRolesScoped(ctx, scopedProject(projectID), 50, nil)
 	require.NoError(t, err)
 	require.Len(t, roles, len(domain.
-		SystemRolePermissions,
+		BuiltInRolePermissions,
 	))
 
 	seen := make(map[string]bool, len(roles))
@@ -7939,7 +7860,7 @@ func TestSeedProjectSystemRoles_Idempotent(t *testing.T) {
 		seen[role.Name] = true
 		require.True(t, role.IsSystem)
 	}
-	for name := range domain.SystemRolePermissions {
+	for name := range domain.BuiltInRolePermissions {
 		require.True(t, seen[name])
 	}
 }

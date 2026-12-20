@@ -261,6 +261,12 @@ func stepRunInEnvironment(param string) string {
 		END)`
 }
 
+// ofStepRunInEnvironment holds the rows about a step run, whose id is in column, to the environment bound at param.
+func ofStepRunInEnvironment(column, param string) string {
+	return `
+		AND EXISTS (SELECT 1 FROM pipeline_step_runs WHERE pipeline_step_runs.id = ` + column + stepRunInEnvironment(param) + `)`
+}
+
 func (q *Queries) ListRunnableStepRunsByPipelineRun(ctx context.Context, pipelineRunID string, limit int) ([]domain.PipelineStepRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListRunnableStepRunsByPipelineRun")
 	defer span.End()

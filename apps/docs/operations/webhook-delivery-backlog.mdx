@@ -37,7 +37,7 @@ When events do not become deliveries at all, the alert is `StraitEventSinkBehind
 List recent deliveries from the Webhooks API or dashboard.
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/webhooks/deliveries?limit=50" \
+curl -sS "$STRAIT_BASE_URL/v2/webhook-deliveries?limit=50" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
@@ -46,7 +46,7 @@ Expected result: you can see failing or delayed delivery attempts.
 ## 2. Test the Receiver
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -70,8 +70,10 @@ Deliveries that are `pending` with no failed attempt may be held on purpose:
 
 | Evidence | Cause |
 |---|---|
-| `GET /v1/deliveries/pause` answers `"paused": true` | An operator [paused deliveries](/api-reference/admin-ops#pause-deliveries). They leave when the pause is lifted. |
+| `GET /v2/instance/deliveries` answers `"paused": true` | An operator [paused deliveries](/api-reference/admin-ops#pause-deliveries). They leave when the pause is lifted. |
 | `waiting_for` is `url_approval` | A project admin has to [approve the URL](/concepts/webhook-subscriptions#reviewing-new-urls). |
+
+A delivery that is `canceled` with `last_error` `the webhook subscription of the delivery is off` was not sent because its subscription was off. It is no failure of the receiver. Replay it once the subscription is on.
 
 ## 4. Fix Before Replay
 

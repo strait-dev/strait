@@ -18,7 +18,7 @@ export STRAIT_API_KEY=strait_replace_with_your_key
 ## Create a Subscription
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-webhook-subscription.json | jq
@@ -31,14 +31,14 @@ Expected result: a subscription and one-time `signing_secret`.
 To test a saved subscription, send the test to its ID. Strait posts the test payload to the subscription's stored URL, signed with its signing secret. The API shows a stored URL as scheme and host only, so this is the way to reach the full address:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions/$SUBSCRIPTION_ID/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/$SUBSCRIPTION_ID/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
 To test a URL before you save it, send the URL and, if you want a signature, the secret:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -51,21 +51,25 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
 
 | Operation | Method and path |
 |---|---|
-| Test webhook URL | `POST /v1/webhooks/test` |
-| Test saved subscription | `POST /v1/webhooks/subscriptions/{id}/test` |
-| List subscriptions | `GET /v1/webhooks/subscriptions` |
-| Create subscription | `POST /v1/webhooks/subscriptions` |
-| Delete subscription | `DELETE /v1/webhooks/subscriptions/{id}` |
-| Rotate signing secret | `POST /v1/webhooks/subscriptions/{id}/rotate-secret` |
-| List deliveries | `GET /v1/webhooks/deliveries` |
-| Get delivery | `GET /v1/webhooks/deliveries/{id}` |
-| Retry delivery | `POST /v1/webhooks/deliveries/{id}/retry` |
-| Replay delivery | `POST /v1/webhooks/deliveries/{id}/replay` |
-| Get the URL review and what waits | `GET /v1/webhooks/url-review` |
-| Turn the URL review on or off | `PUT /v1/webhooks/url-review` |
-| Approve a waiting URL | `POST /v1/webhooks/url-review/approvals` |
-| List deliveries (legacy) | `GET /v1/webhook-deliveries` |
-| Retry delivery (legacy) | `POST /v1/webhook-deliveries/{deliveryID}/retry` |
+| Test webhook URL | `POST /v2/webhook-subscriptions/test` |
+| Test saved subscription | `POST /v2/webhook-subscriptions/{webhook_subscription_id}/test` |
+| Read a subscription | `GET /v2/webhook-subscriptions/{webhook_subscription_id}` |
+| Change a subscription | `PATCH /v2/webhook-subscriptions/{webhook_subscription_id}` |
+| List subscriptions | `GET /v2/webhook-subscriptions` |
+| Create subscription | `POST /v2/webhook-subscriptions` |
+| Delete subscription | `DELETE /v2/webhook-subscriptions/{webhook_subscription_id}` |
+| Rotate signing secret | `POST /v2/webhook-subscriptions/{webhook_subscription_id}/rotate-secret` |
+| List deliveries | `GET /v2/webhook-deliveries` |
+| Get delivery | `GET /v2/webhook-deliveries/{webhook_delivery_id}` |
+| Send a delivery again, as a new one | `POST /v2/webhook-deliveries/{webhook_delivery_id}/replay` |
+| Read the URL review setting | `GET /v2/settings/url-review` |
+| Turn the URL review on or off | `PATCH /v2/settings/url-review` |
+| List URLs that wait | `GET /v2/url-reviews` |
+| Approve a waiting URL | `POST /v2/url-reviews/{url_review_id}/approve` |
+| Read when the project secret was made | `GET /v2/settings/webhook-secret` |
+| Make or rotate the project secret | `POST /v2/settings/webhook-secret/rotate` |
+
+Reading subscriptions needs `webhooks:read`, and changing them `webhooks:write`. Deliveries can also be read with `runs:read` and sent again with `runs:write`.
 
 ## Failure Cases
 
@@ -74,8 +78,8 @@ curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
 | `400` | URL, event type, or body is invalid. |
 | `401` | API key missing or invalid. |
 | `403` | API key lacks webhook permissions, or `projects:manage` to change the URL review. |
-| `404` | Subscription not found in the key's project, or no delivery waits for the URL. |
-| `409` | Duplicate subscription, 100 active subscriptions already, a retry of a delivery whose subscription is deleted, or another state conflict. |
+| `404` | Subscription not found in the key's project, or the URL review does not exist. |
+| `409` | Duplicate subscription, 100 enabled subscriptions already, a replay of a delivery whose subscription is deleted, or another state conflict. |
 | `429` | Too many test sends; wait a minute and try again. |
 
 ## Next

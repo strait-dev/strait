@@ -26,7 +26,7 @@ func TestE2E_DLQ_ListDeadLetterRuns(t *testing.T) {
 	jobID := asString(t, job, "id")
 
 	// Trigger a run
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 		`{"payload":{"test":"dlq"}}`)
 	require.Equal(t, http.
 		StatusCreated,
@@ -44,7 +44,7 @@ func TestE2E_DLQ_ListDeadLetterRuns(t *testing.T) {
 	require.NoError(t, err)
 
 	// List DLQ runs
-	w = doRequest(t, http.MethodGet, "/v1/runs/dlq", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/dead-letters", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -66,7 +66,7 @@ func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
 		job := createJob(t, projectID, "DLQ Replay", "dlq-replay-"+newID())
 		jobID := asString(t, job, "id")
 
-		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 			`{"payload":{"test":"dlq-replay"}}`)
 		require.Equal(t, http.
 			StatusCreated,
@@ -80,9 +80,9 @@ func TestE2E_DLQ_ReplayDeadLetterRun(t *testing.T) {
 		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateRunning, domain.RunStateDeadLetter, map[string]any{"failure_reason": domain.FailureReasonJobError})
 
 		// Replay from DLQ
-		w = doRequest(t, http.MethodPost, fmt.Sprintf("/v1/runs/%s/dlq-replay", runID), "")
+		w = doRequest(t, http.MethodPost, fmt.Sprintf("/v2/runs/%s/replay", runID), `{"from":"start"}`)
 		require.Equal(t, http.
-			StatusOK,
+			StatusCreated,
 			w.Code)
 
 		replayed := mustDecodeObject(t, w)
@@ -103,7 +103,7 @@ func TestE2E_DLQ_ReplayNonDLQRun_Fails_RUNS177(t *testing.T) {
 	job := createJob(t, projectID, "DLQ NonDLQ", "dlq-nondlq-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 		`{"payload":{"test":"not-dlq"}}`)
 	require.Equal(t, http.
 		StatusCreated,
@@ -112,8 +112,8 @@ func TestE2E_DLQ_ReplayNonDLQRun_Fails_RUNS177(t *testing.T) {
 
 	runID := asString(t, mustDecodeObject(t, w), "id")
 
-	// Try to DLQ-replay a run that is still queued
-	w = doRequest(t, http.MethodPost, fmt.Sprintf("/v1/runs/%s/dlq-replay", runID), "")
+	// Try to replay a run that is still queued
+	w = doRequest(t, http.MethodPost, fmt.Sprintf("/v2/runs/%s/replay", runID), `{"from":"start"}`)
 	require.Equal(t, http.
 		StatusConflict,
 		w.Code,
@@ -123,7 +123,7 @@ func TestE2E_DLQ_ReplayNonDLQRun_Fails_RUNS177(t *testing.T) {
 func TestE2E_DLQ_FeatureFlag_Disabled(t *testing.T) {
 	// DLQ is enabled in our config, so this verifies the endpoint exists.
 	// When disabled, it returns 404. We test by confirming 200/400 (not 404).
-	w := doRequest(t, http.MethodGet, "/v1/runs/dlq", "", testutil.ID("nonexistent"))
+	w := doRequest(t, http.MethodGet, "/v2/dead-letters", "", testutil.ID("nonexistent"))
 	require.NotEqual(t, http.
 		StatusNotFound,
 		w.
@@ -137,7 +137,7 @@ func TestE2E_DebugBundle_GetBundle(t *testing.T) {
 	job := createJob(t, projectID, "Debug Job", "debug-job-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 		`{"payload":{"test":"debug"}}`)
 	require.Equal(t, http.
 		StatusCreated,
@@ -147,7 +147,7 @@ func TestE2E_DebugBundle_GetBundle(t *testing.T) {
 	runID := asString(t, mustDecodeObject(t, w), "id")
 
 	// Get debug bundle
-	w = keyRequest(http.MethodGet, fmt.Sprintf("/v1/runs/%s/debug-bundle", runID), projectAPIKey(t, projectID, "", domain.ScopeRunsRead))
+	w = keyRequest(http.MethodGet, fmt.Sprintf("/v2/runs/%s/debug-bundle", runID), projectAPIKey(t, projectID, "", domain.PermissionRunsRead))
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -160,7 +160,7 @@ func TestE2E_DebugBundle_GetBundle(t *testing.T) {
 }
 
 func TestE2E_DebugBundle_NotFound(t *testing.T) {
-	w := doRequest(t, http.MethodGet, "/v1/runs/"+testutil.ID("nonexistent-run-id")+"/debug-bundle", "")
+	w := doRequest(t, http.MethodGet, "/v2/runs/"+testutil.ID("nonexistent-run-id")+"/debug-bundle", "", testutil.ID("nonexistent"))
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,
@@ -174,7 +174,7 @@ func TestE2E_Debug_SetDebugMode(t *testing.T) {
 	job := createJob(t, projectID, "Debug Mode", "debug-mode-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 		`{"payload":{"test":"debug-mode"}}`)
 	require.Equal(t, http.
 		StatusCreated,
@@ -184,13 +184,13 @@ func TestE2E_Debug_SetDebugMode(t *testing.T) {
 	runID := asString(t, mustDecodeObject(t, w), "id")
 
 	// Enable debug mode
-	w = doRequest(t, http.MethodPost, fmt.Sprintf("/v1/runs/%s/debug", runID),
+	w = doRequest(t, http.MethodPatch, fmt.Sprintf("/v2/runs/%s", runID),
 		`{"debug_mode":true}`)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
 
-	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s", runID), "")
+	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v2/runs/%s", runID), "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -201,17 +201,15 @@ func TestE2E_Debug_SetDebugMode(t *testing.T) {
 	))
 
 	// Disable debug mode
-	w = doRequest(t, http.MethodPost, fmt.Sprintf("/v1/runs/%s/debug", runID),
+	w = doRequest(t, http.MethodPatch, fmt.Sprintf("/v2/runs/%s", runID),
 		`{"debug_mode":false}`)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
 
-	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s", runID), "")
+	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v2/runs/%s", runID), "")
 	run = mustDecodeObject(t, w)
-	require.False(t, asBool(t, run,
-		"debug_mode",
-	))
+	require.NotContains(t, run, "debug_mode")
 }
 
 func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
@@ -222,7 +220,7 @@ func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
 		job := createJob(t, projectID, "Continue Job", "continue-job-"+newID())
 		jobID := asString(t, job, "id")
 
-		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 			`{"payload":{"test":"continue"}}`)
 		require.Equal(t, http.
 			StatusCreated,
@@ -237,7 +235,7 @@ func TestE2E_RunContinuation_SDKContinue(t *testing.T) {
 		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
 		// SDK continue
-		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
+		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/v2/sdk/runs/%s/continue", runID), runToken,
 			`{"payload":{"continued":true}}`)
 		require.Equal(t, http.
 			StatusCreated,
@@ -270,7 +268,7 @@ func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
 		job := createJob(t, projectID, "Inherit Job", "inherit-job-"+newID())
 		jobID := asString(t, job, "id")
 
-		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 			`{"payload":{"original":"data"}}`)
 		require.Equal(t, http.
 			StatusCreated,
@@ -284,7 +282,7 @@ func TestE2E_RunContinuation_InheritsPayload(t *testing.T) {
 		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
 		// Continue WITHOUT payload: should inherit parent's
-		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken, `{}`)
+		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/v2/sdk/runs/%s/continue", runID), runToken, `{}`)
 		require.Equal(t, http.
 			StatusCreated,
 			w.Code,
@@ -310,7 +308,7 @@ func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
 	job := createJob(t, projectID, "Reject Job", "reject-job-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 		`{"payload":{"test":"reject"}}`)
 	require.Equal(t, http.
 		StatusCreated,
@@ -322,7 +320,7 @@ func TestE2E_RunContinuation_RejectsNonExecutingRun(t *testing.T) {
 	runToken := makeE2ERunToken(t, runID)
 
 	// Run is still queued, should not be able to continue
-	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
+	w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/v2/sdk/runs/%s/continue", runID), runToken,
 		`{"payload":{"continued":true}}`)
 	require.Equal(t, http.
 		StatusConflict,
@@ -338,7 +336,7 @@ func TestE2E_RunContinuation_Lineage(t *testing.T) {
 		job := createJob(t, projectID, "Lineage Job", "lineage-job-"+newID())
 		jobID := asString(t, job, "id")
 
-		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+		w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 			`{"payload":{"test":"lineage"}}`)
 		require.Equal(t, http.
 			StatusCreated,
@@ -352,7 +350,7 @@ func TestE2E_RunContinuation_Lineage(t *testing.T) {
 		_ = testStore.UpdateRunStatus(context.Background(), runID, domain.RunStateQueued, domain.RunStateRunning, nil)
 
 		// Create continuation
-		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/sdk/v1/runs/%s/continue", runID), runToken,
+		w = doSDKRequest(t, http.MethodPost, fmt.Sprintf("/v2/sdk/runs/%s/continue", runID), runToken,
 			`{"payload":{"step":1}}`)
 		require.Equal(t, http.
 			StatusCreated,
@@ -360,7 +358,7 @@ func TestE2E_RunContinuation_Lineage(t *testing.T) {
 		)
 
 		// Get lineage
-		w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s/lineage", runID), "")
+		w = doRequest(t, http.MethodGet, fmt.Sprintf("/v2/runs/%s/lineage", runID), "")
 		require.Equal(t, http.
 			StatusOK,
 			w.Code)
@@ -380,7 +378,7 @@ func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {
 	jobID := asString(t, job, "id")
 
 	// Trigger a run and complete it with known timing to seed health stats.
-	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v1/jobs/%s/trigger", jobID),
+	w := doRequest(t, http.MethodPost, fmt.Sprintf("/v2/jobs/%s/trigger", jobID),
 		`{"payload":{"test":"adaptive"}}`)
 	require.Equal(t, http.
 		StatusCreated,
@@ -397,7 +395,7 @@ func TestE2E_AdaptiveTimeout_FeatureFlagEnabled(t *testing.T) {
 	// Verify job health stats via the stats endpoint. The adaptive timeout
 	// feature reads GetJobHealthStats from the store; we can only validate
 	// the flag is active by confirming runs complete normally.
-	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v1/runs/%s", runID), "")
+	w = doRequest(t, http.MethodGet, fmt.Sprintf("/v2/runs/%s", runID), "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)

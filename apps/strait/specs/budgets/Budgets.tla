@@ -435,7 +435,7 @@ Resume(r) ==
   /\ UNCHANGED <<lapsed, resvVars, ledgerVars, rowVars, seedVars, limit, hold, holdGen,
                  held, released, approved, falseHold, overruled, claimVars, sweepVars>>
 
-(* POST /v1/runs/{id}/pause on a running run. It writes no hold. *)
+(* POST /v2/runs/{run_id}/pause on a running run. It writes no hold. *)
 Pause(r) ==
   /\ n.pauses < MaxPauses
   /\ state[r] = "running" /\ pc[r] = "exec" /\ r \in Jobs

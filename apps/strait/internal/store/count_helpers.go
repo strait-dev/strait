@@ -4,14 +4,15 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.opentelemetry.io/otel"
 )
 
-// CountCronJobsByOrg counts scheduled jobs and pipelines with a non-empty cron
-// expression across all projects belonging to the given org. The count spans
-// them whatever project the caller is held to: a limit that saw only the
-// caller's project could be taken again by each of the others.
+// CountCronJobsByOrg counts the schedules of every live project of the org: those made for a job, pipeline or
+// workflow, the default schedule that a cron on a job or pipeline makes, and paused ones. The count spans the
+// projects whatever project the caller is held to: a limit that saw only the caller's project could be taken again
+// by each of the others.
 func (q *Queries) CountCronJobsByOrg(ctx context.Context, orgID string) (int, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CountCronJobsByOrg")
 	defer span.End()
@@ -19,12 +20,8 @@ func (q *Queries) CountCronJobsByOrg(ctx context.Context, orgID string) (int, er
 	var count int
 	err := q.acrossOrganization(ctx, func(ctx context.Context, q *Queries) error {
 		return q.db.QueryRow(ctx, `
-		WITH active_projects AS (
-			SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL
-		)
-		SELECT
-			(SELECT COUNT(*) FROM jobs WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '') +
-			(SELECT COUNT(*) FROM pipelines WHERE project_id IN (SELECT id FROM active_projects) AND cron IS NOT NULL AND cron != '')
+		SELECT COUNT(*) FROM schedules
+		WHERE project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
 	`, orgID).Scan(&count)
 	})
 	if err != nil {
@@ -98,10 +95,8 @@ func (q *Queries) DeactivateExcessEnvironments(ctx context.Context, orgID string
 	return result.RowsAffected(), nil
 }
 
-// DeactivateExcessCronJobs disables cron jobs and pipelines beyond the given
-// shared schedule limit for an org. Keeps the most recently updated schedules
-// and clears the cron field on the oldest excess ones. Returns the IDs whose
-// cron was cleared.
+// DeactivateExcessCronJobs deletes the schedules of an org beyond maxSchedules and returns their ids. It keeps those
+// that were changed last. The default schedule of a job or pipeline has the id of its target and goes with the cron on it.
 func (q *Queries) DeactivateExcessCronJobs(ctx context.Context, orgID string, maxSchedules int) ([]string, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.DeactivateExcessCronJobs")
 	defer span.End()
@@ -109,64 +104,51 @@ func (q *Queries) DeactivateExcessCronJobs(ctx context.Context, orgID string, ma
 	var ids []string
 	err := q.lowerOrganization(ctx, orgID, func(ctx context.Context, q *Queries) error {
 		var err error
-		ids, err = q.clearExcessSchedules(ctx, orgID, maxSchedules)
+		ids, err = q.deleteExcessSchedules(ctx, orgID, maxSchedules)
 		return err
 	})
-	return ids, err
-}
-
-func (q *Queries) clearExcessSchedules(ctx context.Context, orgID string, maxSchedules int) ([]string, error) {
-	rows, err := q.db.Query(ctx, `
-		WITH active_projects AS (
-			SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL
-		),
-		ranked_schedules AS (
-			SELECT 'job' AS kind, j.id, j.updated_at
-			FROM jobs j
-			WHERE j.project_id IN (SELECT id FROM active_projects)
-			  AND j.cron IS NOT NULL AND j.cron != ''
-			UNION ALL
-			SELECT 'pipeline' AS kind, w.id, w.updated_at
-			FROM pipelines w
-			WHERE w.project_id IN (SELECT id FROM active_projects)
-			  AND w.cron IS NOT NULL AND w.cron != ''
-		),
-		excess_schedules AS (
-			SELECT kind, id
-			FROM ranked_schedules
-			ORDER BY updated_at DESC, id DESC
-			OFFSET $2
-		),
-		disabled_jobs AS (
-			UPDATE jobs SET cron = '', updated_at = NOW()
-			WHERE id IN (SELECT id FROM excess_schedules WHERE kind = 'job')
-			RETURNING id
-		),
-		disabled_pipelines AS (
-			UPDATE pipelines SET cron = '', updated_at = NOW()
-			WHERE id IN (SELECT id FROM excess_schedules WHERE kind = 'pipeline')
-			RETURNING id
-		)
-		SELECT id FROM disabled_jobs
-		UNION ALL
-		SELECT id FROM disabled_pipelines
-	`, orgID, maxSchedules)
 	if err != nil {
 		return nil, fmt.Errorf("deactivate excess cron schedules: %w", err)
 	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if scanErr := rows.Scan(&id); scanErr != nil {
-			return nil, fmt.Errorf("scan deactivated cron schedule id: %w", scanErr)
-		}
-		ids = append(ids, id)
-	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return nil, fmt.Errorf("iterating deactivated cron schedules: %w", rowsErr)
-	}
 	return ids, nil
+}
+
+// deleteExcessSchedules locks every target and then the schedules, as each edit of one does (specs/schedule-locks).
+func (q *Queries) deleteExcessSchedules(ctx context.Context, orgID string, maxSchedules int) ([]string, error) {
+	rows, err := q.db.Query(ctx, `
+		SELECT id::text FROM schedules
+		WHERE project_id IN (SELECT id FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL)
+		ORDER BY updated_at DESC, id DESC
+		OFFSET $2`, orgID, maxSchedules)
+	if err != nil {
+		return nil, fmt.Errorf("list excess schedules: %w", err)
+	}
+	excess, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(excess) == 0 {
+		return nil, err
+	}
+	for _, table := range []string{"jobs", "pipelines", "workflows"} {
+		if _, err := q.db.Exec(ctx, `
+			SELECT 1 FROM `+table+`
+			WHERE id IN (SELECT target_id FROM schedules WHERE id = ANY($1::uuid[]))
+			ORDER BY id FOR NO KEY UPDATE`, excess); err != nil {
+			return nil, fmt.Errorf("lock %s of excess schedules: %w", table, err)
+		}
+	}
+	if _, err := q.db.Exec(ctx, `SELECT 1 FROM schedules WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, excess); err != nil {
+		return nil, fmt.Errorf("lock excess schedules: %w", err)
+	}
+	for _, table := range []string{"jobs", "pipelines"} {
+		if _, err := q.db.Exec(ctx, `
+			UPDATE `+table+` SET cron = '', updated_at = NOW()
+			WHERE id = ANY($1::uuid[]) AND COALESCE(cron, '') <> ''`, excess); err != nil {
+			return nil, fmt.Errorf("clear cron of %s: %w", table, err)
+		}
+	}
+	if _, err := q.db.Exec(ctx, `DELETE FROM schedules WHERE id = ANY($1::uuid[])`, excess); err != nil {
+		return nil, fmt.Errorf("delete excess schedules: %w", err)
+	}
+	return excess, nil
 }
 
 // DeactivateExcessWebhookSubscriptions deactivates webhook subscriptions beyond

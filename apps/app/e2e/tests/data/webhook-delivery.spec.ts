@@ -64,7 +64,7 @@ test.describe("Webhook data flows", () => {
     await expect(page.getByText("Subscribed events")).toBeVisible();
     await api.deleteWebhook(webhook.id);
     await expect(async () => {
-      const webhooks = await api.listWebhooks({ limit: 100 });
+      const webhooks = await api.listWebhooks();
       expect(webhooks.data.some((item) => item.id === webhook.id)).toBe(false);
     }).toPass({ timeout: 15_000 });
 

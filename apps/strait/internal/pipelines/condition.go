@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
 
 	"strait/internal/domain"
@@ -143,9 +146,12 @@ func evaluateConditionResult(cond gjson.Result, stepStatuses map[string]domain.S
 	}
 }
 
-// decodeCondition reads cond into out, naming the condition type when it does not fit.
+// decodeCondition reads cond into out, naming the condition type when it does not fit. A number keeps the
+// text it came in: a float holds no integer above 2^53.
 func decodeCondition(cond gjson.Result, condType string, out any) error {
-	if err := json.Unmarshal([]byte(cond.Raw), out); err != nil {
+	decoder := json.NewDecoder(strings.NewReader(cond.Raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(out); err != nil {
 		return fmt.Errorf("unmarshal %s condition: %w", condType, err)
 	}
 	return nil
@@ -306,37 +312,36 @@ func evaluateBinaryCondition(
 
 	switch condType {
 	case "eq":
-		return fmt.Sprint(left) == fmt.Sprint(right), nil
+		return sameValue(left, right), nil
 	case "ne":
-		return fmt.Sprint(left) != fmt.Sprint(right), nil
+		return !sameValue(left, right), nil
 	case "gt", conditionGTE, "lt", conditionLTE:
 		return evaluateNumericCondition(condType, left, right)
 	case conditionContains:
-		return strings.Contains(fmt.Sprint(left), fmt.Sprint(right)), nil
+		return strings.Contains(operandText(left), operandText(right)), nil
 	case "in":
 		return evaluateInCondition(left, right)
 	case conditionRegex:
-		return evaluateRegexCondition(fmt.Sprint(left), fmt.Sprint(right))
+		return evaluateRegexCondition(operandText(left), operandText(right))
 	default:
 		return false, nil
 	}
 }
 
 func evaluateNumericCondition(condType string, left, right any) (bool, error) {
-	lf, lok := asFloat(left)
-	rf, rok := asFloat(right)
-	if !lok || !rok {
+	order, ok := compareNumberOperands(left, right)
+	if !ok {
 		return false, errors.New("numeric comparison requires numeric left/right")
 	}
 	switch condType {
 	case "gt":
-		return lf > rf, nil
+		return order > 0, nil
 	case conditionGTE:
-		return lf >= rf, nil
+		return order >= 0, nil
 	case "lt":
-		return lf < rf, nil
+		return order < 0, nil
 	default:
-		return lf <= rf, nil
+		return order <= 0, nil
 	}
 }
 
@@ -345,9 +350,8 @@ func evaluateInCondition(left, right any) (bool, error) {
 	if !ok {
 		return false, errors.New("in requires right operand array")
 	}
-	needle := fmt.Sprint(left)
 	for _, item := range items {
-		if fmt.Sprint(item) == needle {
+		if inItem(left, item) {
 			return true, nil
 		}
 	}
@@ -378,7 +382,8 @@ func evaluateExistsCondition(cond gjson.Result, stepStatuses map[string]domain.S
 }
 
 // evaluateFastStringBinaryCondition compares scalar operands without decoding the condition,
-// keeping a number as the document spells it. It reports false for what it cannot compare.
+// keeping a number as the document spells it. Two numbers are equal by value, whatever their spelling. It
+// reports false for what it cannot compare.
 func evaluateFastStringBinaryCondition(
 	condType string,
 	cond gjson.Result,
@@ -390,20 +395,27 @@ func evaluateFastStringBinaryCondition(
 		return false, false, nil
 	}
 
-	left, ok := conditionOperandString(cond.Get("left"), stepStatuses)
+	left, leftNumber, ok := conditionOperandString(cond.Get("left"), stepStatuses)
 	if !ok {
 		return false, false, nil
 	}
-	right, ok := conditionOperandString(cond.Get("right"), stepStatuses)
+	right, rightNumber, ok := conditionOperandString(cond.Get("right"), stepStatuses)
 	if !ok {
 		return false, false, nil
+	}
+	same := func() bool {
+		if leftNumber && rightNumber {
+			order, _ := compareNumbers(left, right)
+			return order == 0
+		}
+		return left == right
 	}
 
 	switch condType {
 	case "eq":
-		return left == right, true, nil
+		return same(), true, nil
 	case "ne":
-		return left != right, true, nil
+		return !same(), true, nil
 	case conditionContains:
 		return strings.Contains(left, right), true, nil
 	default:
@@ -412,24 +424,25 @@ func evaluateFastStringBinaryCondition(
 	}
 }
 
-func conditionOperandString(result gjson.Result, stepStatuses map[string]domain.StepRunStatus) (string, bool) {
+// conditionOperandString is the text of a scalar operand, and whether the operand is a number.
+func conditionOperandString(result gjson.Result, stepStatuses map[string]domain.StepRunStatus) (text string, number, ok bool) {
 	if !result.Exists() {
-		return "", false
+		return "", false, false
 	}
-	if result.Type != gjson.JSON {
-		return scalarOperandString(result)
+	if result.Type == gjson.JSON {
+		if !result.IsObject() {
+			return "", false, false
+		}
+		if stepRef := result.Get("step_ref"); stepRef.Type == gjson.String {
+			// A step with no status compares as the empty string.
+			return string(stepStatuses[stepRef.Str]), false, true
+		}
+		if result = result.Get("value"); !result.Exists() {
+			return "", false, false
+		}
 	}
-	if !result.IsObject() {
-		return "", false
-	}
-	if stepRef := result.Get("step_ref"); stepRef.Type == gjson.String {
-		// A step with no status compares as the empty string.
-		return string(stepStatuses[stepRef.Str]), true
-	}
-	if value := result.Get("value"); value.Exists() {
-		return scalarOperandString(value)
-	}
-	return "", false
+	text, ok = scalarOperandString(result)
+	return text, result.Type == gjson.Number, ok
 }
 
 // scalarOperandString spells a scalar the way the document does. It reports
@@ -492,20 +505,77 @@ func resolveOperand(v any, stepStatuses map[string]domain.StepRunStatus) any {
 	return v
 }
 
-func asFloat(v any) (float64, bool) {
-	switch n := v.(type) {
-	case float64:
-		return n, true
-	case float32:
-		return float64(n), true
-	case int:
-		return float64(n), true
-	case int64:
-		return float64(n), true
-	case json.Number:
-		f, err := n.Float64()
-		return f, err == nil
-	default:
+// compareNumberOperands compares two operands by value. It reports false when one of them is not a number.
+func compareNumberOperands(left, right any) (order int, ok bool) {
+	l, leftOK := left.(json.Number)
+	r, rightOK := right.(json.Number)
+	if !leftOK || !rightOK {
 		return 0, false
 	}
+	return compareNumbers(l.String(), r.String())
+}
+
+// sameValue compares two operands, the numbers in them by value and everything else by its text.
+func sameValue(left, right any) bool {
+	if order, ok := compareNumberOperands(left, right); ok {
+		return order == 0
+	}
+	switch l := left.(type) {
+	case []any:
+		if r, ok := right.([]any); ok {
+			return slices.EqualFunc(l, r, sameValue)
+		}
+	case map[string]any:
+		if r, ok := right.(map[string]any); ok {
+			return maps.EqualFunc(l, r, sameValue)
+		}
+	}
+	return operandText(left) == operandText(right)
+}
+
+// inItem reports whether an item of a list is the operand. A text that spells a number is that number.
+func inItem(operand, item any) bool {
+	if order, ok := compareNumbers(numberText(operand), numberText(item)); ok {
+		_, operandIsText := operand.(string)
+		_, itemIsText := item.(string)
+		if !operandIsText || !itemIsText {
+			return order == 0
+		}
+	}
+	return sameValue(operand, item)
+}
+
+// numberText is the text of a number or of a string, and nothing for any other value.
+func numberText(v any) string {
+	switch text := v.(type) {
+	case json.Number:
+		return text.String()
+	case string:
+		return text
+	default:
+		return ""
+	}
+}
+
+// operandText is the text of an operand. A number in a list or an object reads as a float does, so that
+// 1.0 is 1, unless no float holds it.
+func operandText(v any) string {
+	if number, ok := v.(json.Number); ok {
+		return number.String()
+	}
+	return fmt.Sprint(withFloats(v))
+}
+
+func withFloats(v any) any {
+	switch value := v.(type) {
+	case json.Number:
+		if f, err := value.Float64(); err == nil {
+			return f
+		}
+	case []any:
+		return lo.Map(value, func(item any, _ int) any { return withFloats(item) })
+	case map[string]any:
+		return lo.MapValues(value, func(item any, _ string) any { return withFloats(item) })
+	}
+	return v
 }

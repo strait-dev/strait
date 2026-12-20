@@ -5,6 +5,7 @@ package access_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -43,7 +44,7 @@ func (f accessFixture) member(t *testing.T, orgID string, users ...string) {
 	org, err := f.q.ResolveOrgScope(t.Context(), orgID)
 	require.NoError(t, err)
 	for _, user := range users {
-		require.NoError(t, f.q.AddOrgMember(t.Context(), org, user, domain.OrgRoleMember))
+		require.NoError(t, f.q.AddOrgMember(t.Context(), org, user, domain.OrgRoleMember, time.Now()))
 	}
 }
 

@@ -81,10 +81,16 @@ func (q *Queries) CreatePipelineStepDecisions(ctx context.Context, decisions []*
 	return nil
 }
 
-func (q *Queries) ListPipelineStepDecisions(ctx context.Context, pipelineRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error) {
+// ListPipelineStepDecisions returns the decisions about the steps of a pipeline run of the scope, the newest first. A
+// scope of one environment leaves out the steps that ListStepRunsByPipelineRunScoped leaves out.
+func (q *Queries) ListPipelineStepDecisions(ctx context.Context, scope TenantScope, pipelineRunID, stepRef, decisionType string, limit int, cursor *domain.PageCursor) ([]domain.PipelineStepDecision, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListPipelineStepDecisions")
 	defer span.End()
 
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, fmt.Errorf("list pipeline step decisions: %w", err)
+	}
 	if limit <= 0 {
 		limit = 100
 	}
@@ -92,9 +98,12 @@ func (q *Queries) ListPipelineStepDecisions(ctx context.Context, pipelineRunID, 
 	query := `
 		SELECT ` + stepDecisionColumns + `
 		FROM pipeline_step_decisions
-		WHERE pipeline_run_id = $1`
-	args := sqlArgs{pipelineRunID}
+		WHERE pipeline_run_id = $1 AND ` + stepRunOfProject("$1", "$2")
+	args := sqlArgs{pipelineRunID, projectID}
 
+	if environmentID != "" {
+		query += ofStepRunInEnvironment("pipeline_step_decisions.step_run_id", args.add(environmentID))
+	}
 	if stepRef != "" {
 		query += " AND step_ref = " + args.add(stepRef)
 	}

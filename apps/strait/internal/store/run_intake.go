@@ -25,17 +25,25 @@ import (
 // many runs it creates. A single trigger is the same statement with one value per column in place of
 // the arrays, so the rules of a new run are here and nowhere else.
 
-const runCreatedOutboxEffect = `
+// runCreatedOutboxEffect writes the created event of each new run. asked is an expression over moved for who asked for
+// the run, or "" for a statement whose runs nobody asked for.
+func runCreatedOutboxEffect(asked string) string {
+	extra := ""
+	if asked != "" {
+		extra = " || CASE WHEN " + asked + " IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('asked', " + asked + ") END"
+	}
+	return `
 run_outbox AS (
 	INSERT INTO event_outbox (project_id, environment_id, topic, aggregate_type, aggregate_id, trace_context, payload)
 	SELECT m.project_id, m.environment_id, 'run.created', 'run', m.id::text, m.trace_parent,
 	       jsonb_build_object(
-	           'run_id', m.id, 'job_id', m.definition_id, 'project_id', m.project_id,
+	           'run_id', m.id, 'kind', m.kind, 'job_id', m.definition_id, 'project_id', m.project_id,
 	           'state', m.state, 'attempt', m.attempt, 'execution_mode', m.dispatch_mode,
 	           'created_at', m.created_at, 'scheduled_at', m.scheduled_at, 'started_at', m.started_at,
-	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)
+	           'finished_at', m.finished_at, 'failure_reason', m.failure_reason)` + extra + `
 	FROM moved m
 )`
+}
 
 // runTimerEffect gives a run with a run timeout its deadline timer. A run that
 // ends first leaves the timer behind; firing it then changes nothing.
@@ -50,11 +58,23 @@ func runTimerEffect() string {
 // running (which no trigger path does) and the child count of a run that has no parent or
 // predecessor are in the statement only when one of its runs has them.
 func runInsertEffects(guards int, one bool) string {
-	effects := []string{runCreatedOutboxEffect, runTimerEffect()}
+	asked := ""
+	if guards&runInsertAsked != 0 {
+		place := runInsertLastArg + 1
+		if guards&runInsertRunning != 0 {
+			place++
+		}
+		asked = "$" + strconv.Itoa(place) + "::jsonb"
+		if !one {
+			asked = "($" + strconv.Itoa(place) + "::jsonb[])[array_position($1::uuid[], m.id)]"
+		}
+	}
+	effects := []string{runCreatedOutboxEffect(asked), runTimerEffect()}
 	if guards&runInsertRunning != 0 {
-		heartbeat := "($" + runInsertHeartbeatArg + "::timestamptz[])[array_position($1::uuid[], m.id)]"
+		place := strconv.Itoa(runInsertLastArg + 1)
+		heartbeat := "($" + place + "::timestamptz[])[array_position($1::uuid[], m.id)]"
 		if one {
-			heartbeat = "$" + runInsertHeartbeatArg + "::timestamptz"
+			heartbeat = "$" + place + "::timestamptz"
 		}
 		effects = append(effects, runSlotTakeEffect, runAttemptOpenEffect(RunNoLease, "COALESCE("+heartbeat+", now())"))
 	}
@@ -64,9 +84,9 @@ func runInsertEffects(guards int, one bool) string {
 	return "," + strings.Join(effects, ",")
 }
 
-// runInsertHeartbeatArg is the number of the heartbeat parameter, which is the last one so that a
-// statement with no attempt to open has no parameter it leaves out.
-const runInsertHeartbeatArg = "43"
+// runInsertLastArg is the number of the last parameter every statement has. The heartbeat and then who asked follow it,
+// each only in a statement that uses it, so that none has a parameter it leaves out.
+const runInsertLastArg = 44
 
 const runInsertColumns = `id, project_id, environment_id, kind, definition_id, version_id, job_version,
 	state, failure_reason, attempt, max_attempts, queue_name, priority, concurrency_key,
@@ -74,13 +94,13 @@ const runInsertColumns = `id, project_id, environment_id, kind, definition_id, v
 	parent_run_id, root_run_id, pipeline_step_run_id, replay_of_run_id, continued_from_run_id,
 	lineage_depth, triggered_by, created_by, batch_id, is_rollback, idempotency_key,
 	scheduled_at, queued_at, started_at, finished_at, expires_at, next_retry_at, deadline_at,
-	timeout_secs_override`
+	timeout_secs_override, schedule_id, schedule_name`
 
 // runInsertMoved are the columns of moved that the effects, the writes made with an insert and
 // the answer read. The payload and the other documents are not among them: moved is stored once
 // per statement and read several times. trace_parent is the trace the run was stored with, which its
 // created event carries on.
-const runInsertMoved = `NULL::text AS from_state, id, project_id, environment_id, definition_id, version_id,
+const runInsertMoved = `NULL::text AS from_state, id, project_id, environment_id, kind, definition_id, version_id,
 	job_version, state, failure_reason, attempt, max_attempts, queue_name, concurrency_key, dispatch_mode,
 	parent_run_id, continued_from_run_id, scheduled_at, started_at, finished_at, deadline_at,
 	ready_generation, created_at, metadata->>'` + domain.RunMetadataTraceParent + `' AS trace_parent`
@@ -93,7 +113,8 @@ const runInsertInputColumns = `id uuid, source int, canary_bucket int, version_i
 	dispatch_trace jsonb, parent_run_id uuid, pipeline_step_run_id uuid, replay_of_run_id uuid,
 	continued_from_run_id uuid, lineage_depth int, triggered_by text, created_by text, batch_id uuid,
 	is_rollback boolean, idempotency_key text, scheduled_at timestamptz, started_at timestamptz,
-	finished_at timestamptz, expires_in interval, retry_in interval, run_timeout_secs int, timeout_secs int`
+	finished_at timestamptz, expires_in interval, retry_in interval, run_timeout_secs int, timeout_secs int,
+	schedule_id uuid, schedule_name text`
 
 // runInsertInput is the runs of the statement: one array per column, or for one run one value per
 // column. PostgreSQL guesses the rows of an array it has not seen, finds that guess dearer than the
@@ -132,12 +153,12 @@ func runInsertInput(one bool) string {
 // A job of another project, a version the job does not have, or a deleted project matches no row.
 // A project with no row is not refused.
 func runInsertSources(one bool) string {
-	projects := "ANY($42::uuid[])"
-	asked := `unnest($38::uuid[], $39::uuid[], $40::int[], $41::boolean[])
+	projects := "ANY($44::uuid[])"
+	asked := `unnest($40::uuid[], $41::uuid[], $42::int[], $43::boolean[])
 		WITH ORDINALITY AS a(project_id, definition_id, version, version_named, ord)`
 	if one {
-		projects = "$42::uuid"
-		asked = "(VALUES ($38::uuid, $39::uuid, $40::int, $41::boolean, 1)) AS a(project_id, definition_id, version, version_named, ord)"
+		projects = "$44::uuid"
+		asked = "(VALUES ($40::uuid, $41::uuid, $42::int, $43::boolean, 1)) AS a(project_id, definition_id, version, version_named, ord)"
 	}
 	return `run_projects AS MATERIALIZED (
 	SELECT id, deleted_at FROM projects WHERE id = ` + projects + `
@@ -219,7 +240,8 @@ const runInsertValues = `i.id, s.project_id, s.environment_id, 'job', s.definiti
 	i.started_at, i.finished_at, GREATEST(i.scheduled_at, now()) + i.expires_in, now() + i.retry_in,
 	` + runInsertDeadline + `,
 	CASE WHEN i.triggered_by = '` + string(domain.TriggerPipeline) + `' THEN i.timeout_secs
-		ELSE LEAST(i.timeout_secs, s.timeout_secs) END`
+		ELSE LEAST(i.timeout_secs, s.timeout_secs) END,
+	i.schedule_id, i.schedule_name`
 
 // state-ok: idx_runs_idempotency finds the runs of the key.
 //
@@ -321,9 +343,11 @@ const (
 	runInsertRunning
 	// runInsertLinked is a run with a parent or a predecessor, which counts toward theirs.
 	runInsertLinked
+	// runInsertAsked is a run somebody asked for, which its created event says.
+	runInsertAsked
 )
 
-var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned | runInsertRunning | runInsertLinked) + 1]runInsertStatement) {
+var runInsertStatements = func() (statements [(runInsertKeyed | runInsertSpawned | runInsertRunning | runInsertLinked | runInsertAsked) + 1]runInsertStatement) {
 	for guards := range statements {
 		var where string
 		values := runInsertValues
@@ -415,6 +439,9 @@ func runInsertGuards(run *domain.JobRun) int {
 	if run.ParentRunID != "" || run.ContinuationOf != "" {
 		guards |= runInsertLinked
 	}
+	if len(run.Asked) > 0 {
+		guards |= runInsertAsked
+	}
 	return guards
 }
 
@@ -454,7 +481,9 @@ type runInsertColumnSet struct {
 	finishedAt                       []*time.Time
 	expiresIn, retryIn               []pgtype.Interval
 	runTimeoutSecs, timeoutSecs      []int
+	scheduleID, scheduleName         []*string
 	heartbeatAt                      []*time.Time
+	asked                            [][]byte
 
 	// The runs of one request mostly share a job, so the map of sources is made for the second one.
 	lastSource  runInsertSource
@@ -477,9 +506,9 @@ type runInsertColumnSet struct {
 func newRunInsertColumns(n int) *runInsertColumnSet {
 	ints := columnsOf[int](n, 8)
 	texts := columnsOf[string](n, 3)
-	nullTexts := columnsOf[*string](n, 13)
+	nullTexts := columnsOf[*string](n, 15)
 	flags := columnsOf[bool](n, 3)
-	documents := columnsOf[[]byte](n, 5)
+	documents := columnsOf[[]byte](n, 6)
 	times := columnsOf[*time.Time](n, 4)
 	intervals := columnsOf[pgtype.Interval](n, 2)
 	return &runInsertColumnSet{
@@ -489,9 +518,10 @@ func newRunInsertColumns(n int) *runInsertColumnSet {
 		versionIDs: nullTexts(), failureReason: nullTexts(), queueName: nullTexts(), concurrencyKey: nullTexts(),
 		dispatchMode: nullTexts(), runError: nullTexts(), parent: nullTexts(), step: nullTexts(),
 		replayOf: nullTexts(), previous: nullTexts(), createdBy: nullTexts(), batchID: nullTexts(),
-		idempotencyKey:  nullTexts(),
+		idempotencyKey: nullTexts(), scheduleID: nullTexts(), scheduleName: nullTexts(),
 		followsSchedule: flags(), debugMode: flags(), isRollback: flags(),
 		payload: documents(), result: documents(), metadata: documents(), tags: documents(), trace: documents(),
+		asked:       documents(),
 		scheduledAt: times(), startedAt: times(), finishedAt: times(), heartbeatAt: times(),
 		expiresIn: intervals(), retryIn: intervals(),
 		encodedTags:     runObjectEncoder{name: fieldTags},
@@ -571,7 +601,10 @@ func (c *runInsertColumnSet) set(i int, run *domain.JobRun, followsSchedule bool
 	c.retryIn[i] = retryDelay(run.NextRetryAt)
 	c.runTimeoutSecs[i] = run.RunTimeoutSecsOverride
 	c.timeoutSecs[i] = run.TimeoutSecsOverride
+	c.scheduleID[i] = textOrNull(&run.ScheduleID)
+	c.scheduleName[i] = textOrNull(&run.ScheduleName)
 	c.heartbeatAt[i] = run.HeartbeatAt
+	c.asked[i] = documentOrNull(run.Asked)
 	return nil
 }
 
@@ -620,11 +653,15 @@ func (c *runInsertColumnSet) args(guards int, one bool) []any {
 		param(c.triggeredBy, one), param(c.createdBy, one), param(c.batchID, one), param(c.isRollback, one),
 		param(c.idempotencyKey, one), param(c.scheduledAt, one), param(c.startedAt, one), param(c.finishedAt, one),
 		param(c.expiresIn, one), param(c.retryIn, one), param(c.runTimeoutSecs, one), param(c.timeoutSecs, one),
+		param(c.scheduleID, one), param(c.scheduleName, one),
 		param(c.sources.projectIDs, one), param(c.sources.jobIDs, one), param(c.sources.versions, one),
 		param(c.sources.versionNamed, one), param(c.projectIDs, one),
 	}
 	if guards&runInsertRunning != 0 {
 		args = append(args, param(c.heartbeatAt, one))
+	}
+	if guards&runInsertAsked != 0 {
+		args = append(args, param(c.asked, one))
 	}
 	return args
 }

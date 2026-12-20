@@ -11,11 +11,12 @@ const (
 	AggregateDebounceTrigger = "debounce_trigger"
 )
 
-// Target types a trigger.rejected event names, spelled as event subscriptions
-// spell them.
+// Target types a trigger.rejected event names. Job and pipeline are spelled as event subscriptions
+// spell them, and all three as schedules do.
 const (
 	RejectedTargetJob      = "job"
 	RejectedTargetPipeline = "pipeline"
+	RejectedTargetWorkflow = "workflow"
 )
 
 // Reasons for dropping a trigger that no refusal error stands for.

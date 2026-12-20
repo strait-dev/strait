@@ -1,7 +1,7 @@
 import { Button } from "@strait/ui/components/button";
-import { IdCell } from "@strait/ui/components/id-cell";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RelativeTime } from "@/components/common/relative-time";
+import { RunKindBadge, RunTargetLink } from "@/components/runs/run-target";
 import type { RunSummary } from "@/hooks/api/types";
 import { EyeIcon, RefreshIcon, TrashIcon } from "@/lib/icons";
 import { shortRunId } from "@/lib/run-id";
@@ -9,8 +9,10 @@ import { createActionsColumn, createSelectColumn } from "./shared-columns";
 
 type DlqColumnActions = {
   onView?: (run: RunSummary) => void;
-  onRetry?: (run: RunSummary) => void;
-  onDiscard?: (run: RunSummary) => void;
+  onReplay?: (run: RunSummary) => void;
+  /** Whether the person may replay this run. */
+  canReplay?: (run: RunSummary) => boolean;
+  onPurge?: (run: RunSummary) => void;
   disabled?: boolean;
 };
 
@@ -39,17 +41,20 @@ export const createDlqColumns = (
     ),
   },
   {
-    accessorKey: "job_id",
-    header: "Job",
-    cell: ({ row }) => <IdCell id={row.original.job_id} length={8} />,
+    accessorKey: "kind",
+    header: "Kind",
+    cell: ({ row }) => <RunKindBadge kind={row.original.kind} />,
+  },
+  {
+    id: "target",
+    header: "Target",
+    cell: ({ row }) => <RunTargetLink run={row.original} />,
   },
   {
     accessorKey: "error",
     header: "Error",
     cell: ({ row }) => (
-      <span className="line-clamp-1 text-sm">
-        {row.original.error || "\u2014"}
-      </span>
+      <span className="line-clamp-1 text-sm">{row.original.error || "-"}</span>
     ),
   },
   {
@@ -57,14 +62,20 @@ export const createDlqColumns = (
     header: "Attempts",
     cell: ({ row }) => (
       <span className="text-sm">
-        {row.original.attempt}/{row.original.max_attempts_override || "\u2014"}
+        {row.original.attempt === undefined
+          ? "-"
+          : `${row.original.attempt}/${row.original.max_attempts ?? "-"}`}
       </span>
     ),
   },
   {
-    accessorKey: "created_at",
+    id: "failed_at",
     header: "Failed at",
-    cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
+    cell: ({ row }) => (
+      <RelativeTime
+        value={row.original.finished_at ?? row.original.created_at}
+      />
+    ),
   },
   createActionsColumn<RunSummary>([
     {
@@ -73,16 +84,17 @@ export const createDlqColumns = (
       onClick: (row) => actions.onView?.(row.original),
     },
     {
-      label: "Retry",
-      hidden: !actions.onRetry,
+      label: "Replay",
+      hidden: !actions.onReplay,
+      isAvailable: (run) => actions.canReplay?.(run) ?? true,
       icon: RefreshIcon,
-      onClick: (row) => actions.onRetry?.(row.original),
+      onClick: (row) => actions.onReplay?.(row.original),
     },
     {
-      label: "Discard",
-      hidden: !actions.onDiscard,
+      label: "Purge",
+      hidden: !actions.onPurge,
       icon: TrashIcon,
-      onClick: (row) => actions.onDiscard?.(row.original),
+      onClick: (row) => actions.onPurge?.(row.original),
       variant: "destructive",
     },
   ]),

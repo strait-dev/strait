@@ -74,6 +74,12 @@ type TimerOwner interface {
 	FireTaken(ctx context.Context, take func(context.Context, *store.Queries) ([]store.Timer, error)) ([]store.Timer, error)
 }
 
+// jobsEnder is an owner that ends job runs no callback is told of, such as by a cancel. It tells released of their
+// jobs once the transaction has committed, so that the runs that wait for one of them go on.
+type jobsEnder interface {
+	OnJobsEnded(released func(ctx context.Context, jobIDs ...string))
+}
+
 // NewTimerDriver returns a driver that hands finished steps to callback.
 // sessionURL must reach PostgreSQL without a transaction-mode pooler: the leader
 // holds its lock and listens on one session there.
@@ -86,6 +92,9 @@ func NewTimerDriver(
 	kinds := slices.Clone(timerKinds)
 	for _, owner := range owners {
 		kinds = append(kinds, owner.TimerKinds()...)
+		if ender, ok := owner.(jobsEnder); ok && callback != nil {
+			ender.OnJobsEnded(callback.ReleaseDependents)
+		}
 	}
 	return &TimerDriver{
 		queries: queries, callback: callback, sessionURL: sessionURL, logger: logger, batch: timerBatchSize,
@@ -390,6 +399,8 @@ type firedTimers struct {
 	received []domain.EventTrigger
 	queued   []string
 	runs     []domain.JobRun
+	// jobsBelow are the jobs of the runs canceled below them, whose dependents may go on.
+	jobsBelow []string
 	// records are the Record entries of the runs among them that have one, appended last.
 	records      []*domain.AuditEvent
 	pipelines    []closedRun
@@ -444,79 +455,101 @@ func (d *TimerDriver) timeOutWaits(ctx context.Context, q *store.Queries, ids []
 		return err
 	}
 	fired.timedOutWait = triggers
+	waiting := map[string][]string{}
 	for i := range triggers {
-		trigger := &triggers[i]
-		if trigger.SourceType != domain.EventSourceJobRun || trigger.JobRunID == "" {
-			continue
+		if trigger := &triggers[i]; trigger.SourceType == domain.EventSourceJobRun && trigger.JobRunID != "" {
+			waiting[trigger.ProjectID] = append(waiting[trigger.ProjectID], trigger.JobRunID)
 		}
-		run, err := q.GetRun(ctx, trigger.JobRunID)
-		if errors.Is(err, store.ErrRunNotFound) {
-			continue
-		}
+	}
+	projects := lo.Keys(waiting)
+	slices.Sort(projects)
+	now := time.Now()
+	for _, project := range projects {
+		ended, err := timeOutWaitingRuns(ctx, q, project, waiting[project], now)
 		if err != nil {
-			return fmt.Errorf("load waiting run: %w", err)
+			return err
 		}
-		// Only a run the wait still holds is ended: one that was queued or claimed
-		// again has moved on.
-		if run.Status != domain.RunStateWaiting && run.Status != domain.RunStatePaused {
+		fired.runs = append(fired.runs, ended...)
+	}
+	parents := lo.Map(fired.runs, func(run domain.JobRun, _ int) string { return run.ID })
+	below, err := q.CancelDescendantsOfRuns(ctx, parents, now, reasonParentTimedOut)
+	if err != nil {
+		return fmt.Errorf("cancel children of runs whose wait timed out: %w", err)
+	}
+	fired.jobsBelow = append(fired.jobsBelow, below.JobIDs...)
+	return nil
+}
+
+// timeOutWaitingRuns ends the runs of one project that their timed out waits still hold, and returns them. Runs that
+// were queued or claimed again have moved on.
+func timeOutWaitingRuns(ctx context.Context, q *store.Queries, project string, ids []string, now time.Time) ([]domain.JobRun, error) {
+	scope, err := projectScopeOf(project)
+	if err != nil {
+		return nil, err
+	}
+	ids = lo.Uniq(ids)
+	slices.Sort(ids)
+	// The runs and those below them are locked before the first one moves (specs/lockorder, CancelLocksTreeFirst).
+	if err := q.LockRunTreesScoped(ctx, scope, ids); err != nil {
+		return nil, fmt.Errorf("lock waiting runs: %w", err)
+	}
+	found, err := q.GetRunsByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load waiting runs: %w", err)
+	}
+	var ended []domain.JobRun
+	for _, id := range ids {
+		run := found[id]
+		if run == nil || run.Status != domain.RunStateWaiting && run.Status != domain.RunStatePaused {
 			continue
 		}
-		now := time.Now()
 		crashpoint.Hit(crashpoint.TimersBeforeWaitedRunTimeout)
 		if err := q.UpdateRunStatus(ctx, run.ID, run.Status, domain.RunStateTimedOut, map[string]any{
 			fieldFinishedAt: now,
 			fieldError:      "event trigger timed out",
 		}); err != nil {
-			return fmt.Errorf("time out waiting run: %w", err)
+			return nil, fmt.Errorf("time out waiting run: %w", err)
 		}
 		run.Status, run.FinishedAt = domain.RunStateTimedOut, &now
-		fired.runs = append(fired.runs, *run)
+		ended = append(ended, *run)
 	}
-	return nil
+	return ended, nil
 }
 
 // timeOutRuns ends the runs whose run timeout passed, wherever they wait: queued
 // between attempts, running, waiting or paused. A run that leaves the state read
 // here fails the batch, so its timer stays and finds it again.
+//
+// A worker that finds the timeout itself ends the run first and cancels the runs below it after that commit.
+// The timer of such a run is still there, so it cancels what the worker left, because its cancel failed or
+// because it stopped in between, and is fired again until that holds.
 func (d *TimerDriver) timeOutRuns(ctx context.Context, q *store.Queries, ids []string, fired *firedTimers) error {
 	runs, err := q.GetRunsByIDs(ctx, ids)
 	if err != nil {
 		return fmt.Errorf("load runs past their timeout: %w", err)
 	}
 	now := time.Now()
-	var moves []store.RunMove
-	var parents []string
-	var ending []*domain.JobRun
-	for _, id := range ids {
-		run, ok := runs[id]
-		if !ok {
-			continue
-		}
-		switch run.Status {
-		case domain.RunStateQueued, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStatePaused:
-		default:
-			continue
-		}
-		moves = append(moves, store.RunMove{
-			RunID: run.ID, From: run.Status, To: domain.RunStateTimedOut,
-			Fields: map[string]any{fieldFinishedAt: now, "next_retry_at": nil, fieldError: "run timeout exceeded"},
+	ending, parents := runsPastTimeout(ids, runs)
+	if len(ending) > 0 {
+		moves := lo.Map(ending, func(run *domain.JobRun, _ int) store.RunMove {
+			return store.RunMove{
+				RunID: run.ID, From: run.Status, To: domain.RunStateTimedOut,
+				Fields: map[string]any{fieldFinishedAt: now, "next_retry_at": nil, fieldError: "run timeout exceeded"},
+			}
 		})
-		parents = append(parents, run.ID)
-		ending = append(ending, run)
+		results, err := q.MoveRuns(ctx, moves)
+		if err == nil {
+			err = errors.Join(results...)
+		}
+		if err != nil {
+			return fmt.Errorf("time out runs: %w", err)
+		}
 	}
-	if len(moves) == 0 {
-		return nil
-	}
-	results, err := q.MoveRuns(ctx, moves)
-	if err == nil {
-		err = errors.Join(results...)
-	}
+	below, err := q.CancelDescendantsOfRuns(ctx, parents, now, reasonParentTimedOut)
 	if err != nil {
-		return fmt.Errorf("time out runs: %w", err)
-	}
-	if _, err := q.CancelDescendantsOfRuns(ctx, parents, now, "parent run timed out"); err != nil {
 		return fmt.Errorf("cancel children of timed out runs: %w", err)
 	}
+	fired.jobsBelow = append(fired.jobsBelow, below.JobIDs...)
 	if fired.records, err = tellTimedOutCleanups(ctx, q, ending); err != nil {
 		return err
 	}
@@ -526,6 +559,26 @@ func (d *TimerDriver) timeOutRuns(ctx context.Context, q *store.Queries, ids []s
 		fired.runs = append(fired.runs, *run)
 	}
 	return nil
+}
+
+// runsPastTimeout picks, in the order of ids, the runs that still have to end, and the runs whose runs below are to
+// be canceled: those and the ones a worker already timed out.
+func runsPastTimeout(ids []string, runs map[string]*domain.JobRun) (ending []*domain.JobRun, parents []string) {
+	for _, id := range ids {
+		run, ok := runs[id]
+		if !ok {
+			continue
+		}
+		switch run.Status {
+		case domain.RunStateQueued, domain.RunStateRunning, domain.RunStateWaiting, domain.RunStatePaused:
+			ending = append(ending, run)
+		case domain.RunStateTimedOut:
+		default:
+			continue
+		}
+		parents = append(parents, run.ID)
+	}
+	return ending, parents
 }
 
 // tellTimedOutCleanups writes the cleanup.failed event of each cleanup run among ended, and returns their Record
@@ -600,6 +653,7 @@ func (d *TimerDriver) advance(ctx context.Context, q *store.Queries, callback *S
 			return fmt.Errorf("advance pipeline after run timeout: %w", err)
 		}
 	}
+	callback.ReleaseDependents(ctx, fired.jobsBelow...)
 	for i := range fired.pipelines {
 		if err := callback.reportClosedRun(ctx, &fired.pipelines[i]); err != nil {
 			return err

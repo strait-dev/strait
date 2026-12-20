@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 type NavigateForCreateQuery = (options: {
   replace: true;
@@ -20,10 +20,17 @@ export function usePermissionGatedCreateQuery({
   navigate,
   openCreateDialog,
 }: PermissionGatedCreateQueryOptions) {
+  const answered = useRef(false);
   useEffect(() => {
-    if (create !== "1" || !isReady) {
+    if (create !== "1") {
+      answered.current = false;
       return;
     }
+    // The address keeps the query until the navigation lands, and the page renders again before that.
+    if (!isReady || answered.current) {
+      return;
+    }
+    answered.current = true;
 
     if (canCreate) {
       openCreateDialog();

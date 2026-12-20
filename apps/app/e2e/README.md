@@ -53,7 +53,7 @@ bun run e2e -- --grep "dashboard"
 
 For backend-backed dashboard work, start the Go backend explicitly before
 running Playwright. Keep the app and backend pointed at the same Postgres,
-Redis, and `INTERNAL_SECRET` values:
+Redis, `INTERNAL_SECRET`, and session token (`SESSION_*`) values:
 
 ```bash
 # Terminal 1: dependencies and Go API
@@ -66,6 +66,9 @@ export JWT_SIGNING_KEY=<32-plus-char-local-jwt-key>
 export ENCRYPTION_KEY=<32-byte-local-encryption-key>
 export ALLOW_PRIVATE_ENDPOINTS=true
 export WEBHOOK_REQUIRE_TLS=false
+export SESSION_JWKS_URL=http://localhost:5173/api/auth/jwks
+export SESSION_ISSUER=http://localhost:5173
+export SESSION_AUDIENCE=strait-dashboard
 go run ./cmd/strait --mode all
 ```
 
@@ -77,6 +80,9 @@ export DATABASE_URL=postgres://strait:strait@localhost:15432/strait?sslmode=disa
 export REDIS_URL=redis://localhost:16379
 export STRAIT_API_URL=http://localhost:8080
 export INTERNAL_SECRET=<same-local-secret-as-go-api>
+export SESSION_ISSUER=http://localhost:5173
+export SESSION_AUDIENCE=strait-dashboard
+export OIDC_PRIVATE_KEY_PEM="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048)"
 export BETTER_AUTH_URL=http://localhost:5173
 export BETTER_AUTH_SECRET=<32-plus-char-local-auth-secret>
 export E2E_USER_EMAIL=e2e-owner@example.com
@@ -90,7 +96,7 @@ bun run e2e -- tests/core-dashboard/webhook-deliveries.spec.ts
 The focused suites split coverage by stability and blast radius:
 
 - `e2e:smoke`: harness, dashboard smoke, and navigation checks.
-- `e2e:regression`: real-backend jobs, runs, pipelines, webhooks, DLQ, schedules, events, and logs.
+- `e2e:regression`: real-backend jobs, runs, pipelines, webhooks, dead letters, schedules, events, and waits.
 - `e2e:settings`: destructive or settings-heavy account, org, project, and security flows.
 - `e2e:visual`: chart rendering, responsive layout, and theme checks.
 
@@ -107,6 +113,8 @@ coverage today.
 | `E2E_USER_PASSWORD` | Yes | Password for the test user |
 | `AUTH_DATABASE_URL` | Yes | PostgreSQL connection for auth DB |
 | `INTERNAL_SECRET` | Yes | Go API internal secret |
+| `SESSION_ISSUER` / `SESSION_AUDIENCE` | Yes | Same values as the Go API. The dashboard calls it with session tokens |
+| `OIDC_PRIVATE_KEY_PEM` | Yes | Key that signs the session tokens |
 | `STRAIT_API_URL` | No | Go API URL (default: `http://localhost:8080`) |
 | `E2E_FAKE_ENDPOINT_URL` | No | External fake job endpoint. When omitted, global setup starts a local endpoint automatically. |
 | `E2E_FAKE_ENDPOINT_PUBLIC_HOST` | No | Hostname published for the managed fake endpoint (default: `127.0.0.1`). |
@@ -133,7 +141,7 @@ job dispatch and webhook delivery can call the loopback test server.
   and `DEFAULT_API_KEY_RATE_LIMIT=100000`. `bun run dogfood` sets them.
 - The fixtures write the v2 schema directly: `runs` (with `state`,
   `failure_reason` and `definition_id`) and `project_roles` with uuid ids.
-  Run states are the 11 v2 states, and `GET /v1/stats` returns
+  Run statuses are the 11 of v2, and `GET /v2/stats` returns
   `queued`, `running` and `scheduled`.
 - `use-sync-external-store` is a direct devDependency of the app. Under bun's
   isolated linker Vite cannot pre-bundle it as a transitive dependency, which
@@ -207,7 +215,7 @@ e2e/
     onboarding/           # New user flow
     approvals/            # Approvals inbox: list, answer, phone width
     dlq/                  # Failed run review
-    events-logs/          # Events, logs
+    events-logs/          # Events, waits
     navigation/           # Sidebar, routing
     error-states/         # 404, auth errors
     security/              # Contact form and security-sensitive flows

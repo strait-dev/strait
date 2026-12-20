@@ -72,6 +72,8 @@ func TestDOM003_PrefixTable(t *testing.T) {
 		}
 		assert.Equal(t, "runs", IDPrefixRun.Table())
 		assert.Equal(t, "actions", IDPrefixAction.Table())
+		assert.Equal(t, "event_subscriptions", IDPrefixEventTrigger.Table())
+		assert.Equal(t, "workflow_run_waits", IDPrefixWorkflowWait.Table())
 		assert.Empty(t, IDPrefix("nope").Table())
 	})
 
@@ -212,6 +214,19 @@ func TestDOM013_OnlyVersion7(t *testing.T) {
 		_, err = ParseID(IDPrefixRun, "run_"+rawIDSuffix(t, id))
 		requireIDError(t, err, IDBadVersion)
 	}
+}
+
+// The review of a webhook URL has no row, so its id is made from what it is about. No other kind has such an id.
+func TestDOM013_TheReviewOfAURLHasADerivedID(t *testing.T) {
+	t.Parallel()
+	derived := uuid.MustParse("5c146b14-3c52-8afd-938a-375d0df1fbf6") // version 8
+	encoded, err := EncodeID(IDPrefixWebhookURLReview, derived)
+	require.NoError(t, err)
+	got, err := ParseID(IDPrefixWebhookURLReview, encoded)
+	require.NoError(t, err)
+	assert.Equal(t, derived, got)
+	_, err = EncodeID(IDPrefixWebhookSubscription, derived)
+	requireIDError(t, err, IDBadVersion)
 }
 
 // rawIDSuffix encodes any UUID, including the ones EncodeID refuses.

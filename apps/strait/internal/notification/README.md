@@ -14,7 +14,7 @@ due rows, sends each through the `ChannelSender` of its channel type, and record
 - `ChannelSender.Send(ctx, channel, delivery) error`: one method, one adapter per channel type
   (`SlackSender`, `DiscordSender`, `EmailSender`, `PagerDutySender`, `WebhookSender`). `EmailClient` is the seam under
   the email sender; `ResendClient` is its adapter.
-- `ValidatePagerDutyConfig` is the check of a PagerDuty config for `internal/api` and for the sender.
+- `ValidatePagerDutyConfig` is the check of a PagerDuty config for `internal/rest` and for the sender.
 - `WithWebhookRetryPolicy` takes a `guard.RetryPolicy` of tick, which PagerDuty follows too, and its zero value sends once.
   `WithAllowPrivateEndpoints` tunes a `WebhookSender` built on its own; a `Worker` takes its guard from
   the constructor.
@@ -33,7 +33,7 @@ How rows are leased, the backoff schedule, payload shaping per channel, and the 
 ## Edges
 
 Imports `crashpoint`, `crypto`, `deadletter`, `domain`, `httputil`, `store` and `telemetry`. Imported
-by `cmd/strait`, and by `internal/api` for the checks of a channel.
+by `cmd/strait`, and by `internal/rest` for the checks of a channel.
 
 ## Data
 
@@ -60,6 +60,8 @@ The webhook sender signs each request with the channel's secret (`crypto.SignWeb
 
 ## Invariants and gotchas
 
+- **Ids get their prefix as a sender builds its message** (`publicid`), in a text too. The row keeps UUIDs, and so does
+  the idempotency key of an email, which only the email service sees.
 - Each send is a `notification.Send` span in the trace of its event, and every HTTP sender puts it in
   `Traceparent`. A send that fails marks the span with `send_failed`, `channel_disabled` or
   `channel_unsupported`; the text is in `last_error` of the delivery.
@@ -95,6 +97,6 @@ modelled in [specs/rowclaim](../../specs/rowclaim/README.md) and the relay that 
 ## Changing it
 
 A new channel type: a constant in `internal/domain`, a sender here, its registration in
-`NewWorker`, the channel validation in `internal/api`, the check on `notification_channels.channel_type`
+`NewWorker`, the channel validation in `internal/rest`, the check on `notification_channels.channel_type`
 (a migration), and the user docs. A new
 retry rule changes the table in this README and the crash comparison.

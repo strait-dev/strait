@@ -35,10 +35,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Fragment } from "react";
 import { RunValue } from "@/components/dashboard/run-value";
+import { RunTargetLink } from "@/components/runs/run-target";
 import type {
-  DisplayStatus,
-  JobRun,
   PaginatedResponse,
+  Run,
   RunEvent,
   RunSummary,
 } from "@/hooks/api/types";
@@ -46,8 +46,10 @@ import {
   runEventsQueryOptions,
   runQueryOptions,
   useCancelRun,
-  useRetryRun,
+  useReplayRun,
 } from "@/hooks/api/use-runs";
+import type { ProjectPermissionFlags } from "@/hooks/auth/use-project-permissions";
+import { formatDuration } from "@/lib/format";
 import {
   AlertIcon,
   BriefcaseIcon,
@@ -55,31 +57,24 @@ import {
   RefreshIcon,
   XCircleIcon,
 } from "@/lib/icons";
+import { canReplayRun } from "@/lib/resource-permissions";
+import { runEnded, runFailed } from "@/lib/run-status";
+import { RUN_KIND_LABELS } from "@/lib/status";
 
 type RunDetailSheetProps = {
   run: RunSummary | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  permissions: ProjectPermissionFlags;
 };
 
-function formatDuration(start: string | null, end: string | null): string {
-  if (!start) {
-    return "-";
-  }
-  const s = new Date(start).getTime();
-  const e = end ? new Date(end).getTime() : Date.now();
-  const ms = e - s;
-  if (ms < 1000) {
-    return `${ms}ms`;
-  }
-  if (ms < 60_000) {
-    return `${(ms / 1000).toFixed(1)}s`;
-  }
-  return `${(ms / 60_000).toFixed(1)}m`;
-}
-
-const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
-  const retryRun = useRetryRun();
+const RunDetailSheet = ({
+  run,
+  open,
+  onOpenChange,
+  permissions,
+}: RunDetailSheetProps) => {
+  const replayRun = useReplayRun();
   const cancelRun = useCancelRun();
   const { data: eventsData } = useQuery({
     ...runEventsQueryOptions(run?.id ?? ""),
@@ -90,23 +85,14 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
   const { data: detail } = useQuery({
     ...runQueryOptions(run?.id ?? ""),
     enabled: Boolean(run?.id) && open,
-  }) as { data: JobRun | undefined };
+  }) as { data: Run | undefined };
 
   if (!run) {
     return null;
   }
 
-  const isFailed =
-    run.status === "failed" ||
-    run.status === "timed_out" ||
-    run.status === "dead_letter";
-
-  const isActive =
-    run.status === "running" ||
-    run.status === "queued" ||
-    run.status === "waiting" ||
-    run.status === "paused" ||
-    run.status === "scheduled";
+  const isFailed = runFailed(run.status);
+  const canReplay = canReplayRun(permissions, run);
 
   return (
     <Sheet onOpenChange={onOpenChange} open={open}>
@@ -121,17 +107,16 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
         <div className="mt-4 flex-1 space-y-6 overflow-y-auto px-6">
           {/* Status */}
           <div className="flex items-center gap-2">
-            <StatusBadge status={run.status as DisplayStatus} />
+            <StatusBadge status={run.status} />
           </div>
 
-          {/* Job Link */}
           <DescriptionList orientation="horizontal" size="sm">
             <DescriptionTerm>
               <HugeiconsIcon className="size-3.5" icon={BriefcaseIcon} />
-              Job
+              {RUN_KIND_LABELS[run.kind]}
             </DescriptionTerm>
-            <DescriptionDetails className="font-mono">
-              {run.job_id}
+            <DescriptionDetails>
+              <RunTargetLink full run={run} />
             </DescriptionDetails>
           </DescriptionList>
 
@@ -150,10 +135,14 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
               Execution details
             </h4>
             <DescriptionList orientation="horizontal" size="sm">
-              <DescriptionTerm>Attempt</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
-                {run.attempt}
-              </DescriptionDetails>
+              {run.attempt === undefined ? null : (
+                <>
+                  <DescriptionTerm>Attempt</DescriptionTerm>
+                  <DescriptionDetails className="font-mono">
+                    {run.attempt}
+                  </DescriptionDetails>
+                </>
+              )}
               <DescriptionTerm>Triggered by</DescriptionTerm>
               <DescriptionDetails className="font-mono">
                 {run.triggered_by}
@@ -179,21 +168,21 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
             </DescriptionList>
           </div>
 
-          {/* Execution trace */}
-          {detail?.execution_trace && (
+          {/* Dispatch trace */}
+          {detail?.dispatch_trace && (
             <div>
               <h4 className="mb-3 font-medium text-muted-foreground text-xs uppercase">
-                Execution trace
+                Dispatch trace
               </h4>
               <DescriptionList orientation="horizontal" size="sm">
                 {(
                   [
-                    ["Queue wait", detail.execution_trace.queue_wait_ms],
-                    ["Dequeue", detail.execution_trace.dequeue_ms],
-                    ["Connect", detail.execution_trace.connect_ms],
-                    ["TTFB", detail.execution_trace.ttfb_ms],
-                    ["Transfer", detail.execution_trace.transfer_ms],
-                    ["Total", detail.execution_trace.total_ms],
+                    ["Queue wait", detail.dispatch_trace.queue_wait_ms],
+                    ["Dequeue", detail.dispatch_trace.dequeue_ms],
+                    ["Connect", detail.dispatch_trace.connect_ms],
+                    ["TTFB", detail.dispatch_trace.ttfb_ms],
+                    ["Transfer", detail.dispatch_trace.transfer_ms],
+                    ["Total", detail.dispatch_trace.total_ms],
                   ] as const
                 ).map(([label, ms]) => (
                   <Fragment key={label}>
@@ -276,18 +265,18 @@ const RunDetailSheet = ({ run, open, onOpenChange }: RunDetailSheetProps) => {
           >
             View details
           </Button>
-          {isFailed && (
+          {canReplay && runEnded(run.status) && (
             <Button
               className="w-full"
-              disabled={retryRun.isPending}
-              onClick={() => retryRun.mutate({ run_id: run.id })}
+              disabled={replayRun.isPending}
+              onClick={() => replayRun.mutate({ run_id: run.id })}
               variant="outline"
             >
               <HugeiconsIcon className="mr-1.5 size-3.5" icon={RefreshIcon} />
-              Retry
+              Replay
             </Button>
           )}
-          {isActive && (
+          {permissions.canWriteRuns && !runEnded(run.status) && (
             <Button
               className="w-full"
               disabled={cancelRun.isPending}

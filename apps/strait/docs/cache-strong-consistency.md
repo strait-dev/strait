@@ -18,7 +18,7 @@ invalidation again.
 ## Project state gate
 
 The API refuses writes to a suspended or deleted project from an in-process cache of project
-states (`internal/api/project_state_cache.go`, namespace `project_state`). It is not one of the
+states (`internal/rest/project_state_cache.go`, namespace `project_state`). It is not one of the
 tiers above, because it never relies on an invalidation arriving:
 
 - An answer is used for at most 2 seconds after the read that produced it began. That bounds how
@@ -36,7 +36,7 @@ and the statement that inserts a run still checks that its project is not delete
 ## One round trip for an API key request
 
 A request that carries an API key reads the lockout of its address, the `authn_keys` entry of the key
-and the `quota` entry of the project in one pipeline (`internal/api/auth_prefetch.go`). The project is
+and the `quota` entry of the project in one pipeline (`internal/rest/auth_prefetch.go`). The project is
 only known from the key row, so the process keeps a hint of which project each key belonged to when
 it last authenticated (`keyProjectHints`, bounded, never shared). The hint is a guess, and it is
 checked, not trusted:

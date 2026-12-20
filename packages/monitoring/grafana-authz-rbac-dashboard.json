@@ -27,7 +27,7 @@
       "type": "timeseries",
       "targets": [
         {
-          "expr": "sum(rate(strait_http_request_duration_seconds_count{route=~\"/v1/(roles|members|seed-roles|resource-policies|tag-policies).*\",method=~\"POST|PATCH|DELETE\"}[5m])) by (route,method)"
+          "expr": "sum(rate(strait_http_request_duration_seconds_count{route=~\"/v2/(roles|members|resource-policies|tag-policies).*\",method=~\"POST|PUT|PATCH|DELETE\"}[5m])) by (route,method)"
         }
       ]
     },

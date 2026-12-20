@@ -80,5 +80,6 @@ right before the send makes that time shorter and cannot end it. Two things foll
 Retry delays and the attempt limit (a failed row is due at once); dead deliveries; the circuit
 breaker, which [webhookbreaker](../webhookbreaker/README.md) models; batching several rows into
 one request. With the controls: a delivery that is created while its subscription is deleted, which the node
-cancels when it finds no secret; turning the review on, which approves the URLs in use in the same transaction;
+cancels when it finds no secret; a subscription that is off or has another address when the node reads it before the
+send, which the node settles without a request or an attempt (a canceled row, or a row put back for the new address); turning the review on, which approves the URLs in use in the same transaction;
 and how a row that waits is kept out of the claim, which [webhookreview](../webhookreview/README.md) models.

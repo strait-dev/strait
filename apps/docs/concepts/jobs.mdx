@@ -19,11 +19,10 @@ Each time you trigger a job, Strait creates a [run](/concepts/runs). The job is 
 At minimum, a job needs a name, a slug, and an endpoint URL.
 
 ```bash
-curl -X POST http://localhost:8080/v1/jobs \
+curl -X POST http://localhost:8080/v2/jobs \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "Send Welcome Email",
     "slug": "send-welcome-email",
     "endpoint_url": "https://api.example.com/jobs/send-welcome-email"
@@ -33,7 +32,7 @@ curl -X POST http://localhost:8080/v1/jobs \
 Then trigger it with the `id` from that response. The trigger path does not take the slug: a slug there answers `400`.
 
 ```bash
-curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "payload": { "user_id": "user_abc123" } }'
@@ -64,7 +63,7 @@ Strait calls your endpoint with an HTTP POST. The body is the run payload, byte 
 | `X-Strait-Timestamp` | When the request was signed, in unix seconds. |
 | `X-Strait-Signature` | `v1=` followed by the hex HMAC-SHA256 signature. |
 
-Job secrets arrive as `X-Secret-<name>` headers. Create one with `POST /v1/secrets` and replace its value with `PATCH /v1/secrets/{secretID}`. Values are sealed at rest and no response returns them. A run is not sent while one of its secrets cannot be opened.
+Job secrets arrive as `X-Secret-<name>` headers. Create one with `POST /v2/secrets` and replace its value with `PATCH /v2/secrets/{secret_id}`. Values are sealed at rest and no response returns them. A run is not sent while one of its secrets cannot be opened.
 
 Only a caller with `secrets:write` can send a job's secrets to another address. While a job has a secret, these answer `403` without it: a change of its endpoint, fallback endpoint or environment, a change from `worker` to `http` mode, and a trigger, replay or canary of an older version that calls another endpoint.
 
@@ -77,7 +76,7 @@ Every call is signed with the job's endpoint signing secret. Compute the HMAC-SH
 
 A worker assignment carries the same signature in `hmac_signature`, over its `hmac_timestamp`,
 `run_id`, and `payload_json`. The test request sent by
-`POST /v1/jobs/{jobID}/endpoint/verify` is not about a run, so it signs `<timestamp>.<body>`.
+`POST /v2/jobs/{job_id}/endpoint/verify` is not about a run, so it signs `<timestamp>.<body>`.
 
 Every job gets a signing secret when it is created, and Strait does not call an endpoint for a job
 that has none. To set your own, send `endpoint_signing_secret` when you create or update the job.
@@ -130,28 +129,23 @@ When a run exhausts its attempts, Strait moves it to `dead_letter` so you can in
 
 See [Retry Strategies](/concepts/retry-strategies) for the full retry model.
 
-## Scheduling
+## Run a Job on a Schedule
 
-Add `cron` to run a job on a schedule.
+A job has no cron field. A [schedule](/concepts/scheduling) is a thing of its own that names the job as its target, so one job can have many, each with its own time zone and payload:
 
-```json
-{
-  "cron": "0 9 * * 1-5",
-  "timezone": "America/New_York"
-}
+```bash
+curl -X POST http://localhost:8080/v2/schedules \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "weekdays",
+    "target": { "kind": "job", "id": "job_01ma47ahe7fhfrztc0j3r8me8g" },
+    "cron": "0 9 * * 1-5",
+    "timezone": "America/New_York"
+  }'
 ```
 
-This runs the job at 9:00 AM Eastern, Monday through Friday.
-
-Use `cron_overlap_policy` to decide what happens if the previous scheduled run is still active:
-
-| Policy | Behavior |
-|---|---|
-| `allow` | Start the new run anyway. |
-| `skip` | Skip this tick. |
-| `cancel_running` | Cancel the job's unfinished runs and their child runs, and start a new one. |
-
-See [Scheduling](/concepts/scheduling) for more examples.
+Deleting a job deletes its schedules too. `run_window_cron` stays on the job: it says when any run of the job may start. See [Run Windows](/concepts/scheduling#run-windows).
 
 ## Protect Your Endpoint
 
@@ -167,6 +161,8 @@ Use concurrency and rate limits when your endpoint cannot handle unlimited paral
 
 This allows up to 10 concurrent runs and at most 100 starts per minute.
 
+When a run ends, Strait can call you: create a [webhook subscription](/concepts/webhook-subscriptions) with `"kinds": ["job"]`.
+
 For per-customer or per-resource limits, use `concurrency_key` when triggering a run.
 
 A run over a concurrency limit stays `queued`. It starts as soon as a run of the job finishes or you raise the limit, higher priority first and then oldest first. Runs of a paused or disabled job wait the same way until you resume or enable it.
@@ -176,7 +172,7 @@ A run over a concurrency limit stays `queued`. It starts as soon as a run of the
 Use idempotency keys when the caller may retry the same request.
 
 ```bash
-curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Idempotency-Key: user-signup-user_abc123" \
   -H "Content-Type: application/json" \
@@ -191,7 +187,7 @@ A batch starts one run, when its window ends or when it holds `batch_max_size` i
 
 A batch whose window ends while its job is paused or disabled keeps its items and starts its run after the job is resumed. A batch run counts toward the project quotas and the job's rate limit like any other run: when there is no room, the items stay buffered and the batch starts once there is.
 
-A job uses one of the two: creating or updating a job so that both windows are above zero is a `400`. To switch, set the old window to `0` in the same `PATCH /v1/jobs/{jobID}`. Setting `batch_window_secs` to `0` turns batching off, and triggers already collected start a batch run shortly after. A trigger already waiting out a debounce window still fires when that window ends.
+A job uses one of the two: creating or updating a job so that both windows are above zero is a `400`. To switch, set the old window to `0` in the same `PATCH /v2/jobs/{job_id}`. Setting `batch_window_secs` to `0` turns batching off, and triggers already collected start a batch run shortly after. A trigger already waiting out a debounce window still fires when that window ends.
 
 ## Environments
 
@@ -199,7 +195,7 @@ Bind a job to an environment when the same job should call different endpoints i
 
 ```json
 {
-  "environment_id": "env_prod"
+  "environment_id": "env_01ma47ahe7fhfrztc0j3r8me8g"
 }
 ```
 
@@ -210,5 +206,5 @@ See [Environments](/concepts/environments) for setup details.
 - [Create a Production Job](/guides/production-job)
 - [Runs](/concepts/runs)
 - [Retry Strategies](/concepts/retry-strategies)
-- [Scheduling](/concepts/scheduling)
+- [Schedules](/concepts/scheduling)
 - [Idempotency](/guides/idempotency)

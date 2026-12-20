@@ -70,8 +70,8 @@ func (m *mockSchedulerStore) CountActiveRunsForJob(ctx context.Context, jobID st
 	return m.cron.CountActiveRunsForJob(ctx, jobID)
 }
 
-func (m *mockSchedulerStore) CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error) {
-	return m.cron.CancelRunsReplacedByCronFire(ctx, jobID, replacementRunID, reason)
+func (m *mockSchedulerStore) CancelRunsReplacedByCronFire(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]store.CanceledRun, error) {
+	return m.cron.CancelRunsReplacedByCronFire(ctx, jobID, keepRunIDs, reason)
 }
 
 func (m *mockSchedulerStore) TakeDueScheduleShard(
@@ -112,8 +112,12 @@ func (m *mockSchedulerStore) KeepCronFire(ctx context.Context, projectID, key st
 	return m.cron.KeepCronFire(ctx, projectID, key, ttl)
 }
 
-func (m *mockSchedulerStore) CronPipelineRunExists(ctx context.Context, projectID, pipelineID, key string) (bool, error) {
-	return m.cron.CronPipelineRunExists(ctx, projectID, pipelineID, key)
+func (m *mockSchedulerStore) GetCronFireRunID(ctx context.Context, projectID string, kind store.ScheduleKind, targetID, key string) (string, error) {
+	return m.cron.GetCronFireRunID(ctx, projectID, kind, targetID, key)
+}
+
+func (m *mockSchedulerStore) CancelWorkflowRunsReplacedByCronFire(ctx context.Context, scope store.ProjectScope, workflowID, runID, reason string) (int, error) {
+	return m.cron.CancelWorkflowRunsReplacedByCronFire(ctx, scope, workflowID, runID, reason)
 }
 
 func (m *mockSchedulerStore) CronFireKept(ctx context.Context, projectID, key string, lease time.Duration) (bool, error) {

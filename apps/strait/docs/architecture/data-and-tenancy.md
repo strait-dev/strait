@@ -121,7 +121,7 @@ nothing, so its statements read as before.
   it starts (`subscriptionTarget` in `internal/store/event_sources.go`). A bound key lists and
   deletes those of its environment, lists the project's, and deletes a project-level one only when
   everything it starts is in its environment (`requireOwnEventSubscription`).
-- `GET /v1/stats` counts only the runs of the environment for a bound key
+- `GET /v2/stats` counts only the runs of the environment for a bound key
   (`GetQueueStatsScoped`).
 
 `environment_isolation_integration_test.go` (DB-050) reads the catalog, drives each of these tables
@@ -157,7 +157,7 @@ bound key.
 | `job_versions` | environment | job's | A copy of the job row. |
 | `run_stats` | environment | job's | Totals of one job. |
 | `runs` | environment | job's | The environment of the job at trigger time; the run keeps it. A pipeline run takes the pipeline's, else the caller's, else the parent pipeline run's. |
-| `schedules` | environment | job's | The cron of one job or pipeline. |
+| `schedules` | environment | job's | A schedule of one job, pipeline or workflow. It takes the environment of its target and moves with it. |
 | `trigger_keys` | environment | job's | A trigger is deduplicated within its environment. |
 | `approvals` | environment | run's | A request for a person to let one run go on. |
 | `billing_cost_events` | environment | run's | The cost of one run. |
@@ -214,6 +214,7 @@ bound key.
 | `workflow_run_steps` | project | none | The saved steps of a workflow run; the run has the environment. |
 | `webhook_url_approvals` | project | none | A webhook URL a project admin approved, kept as its hash. |
 | `webhook_url_reviews` | project | none | A row for each project that reviews new webhook URLs. |
+| `project_webhook_secrets` | project | none | The encrypted secret that signs the job webhooks and event wait webhooks of the project. |
 | `workflow_run_pauses` | project | none | A paused workflow run; the run has the environment. |
 | `project_event_counts` | project | none | How many events the project keeps stored, for its stored-events limit. |
 
@@ -313,7 +314,7 @@ Where a statement that spans projects runs:
 | Dispatch, timer and background work | Its own pool |
 
 A request that creates runs (a single, bulk or pipeline trigger, or an event send) has the trigger pool
-for its own, and every other request the API pool. `markTriggers` in `internal/api` puts a
+for its own, and every other request the API pool. `markTriggers` in `internal/rest` puts a
 `store.TriggerContext` on the first kind, and everything the request does then goes there, so it never
 holds a connection of one of the two pools while it waits for the other
 ([specs/path-pools](../../specs/path-pools/README.md)). The two pools are about the same size
@@ -322,7 +323,7 @@ the completion) are requests of the API pool, so a small API pool refuses them u
 triggers the trigger pool accepts.
 
 - A request runs under the caller's project. The internal secret naming no project, and an
-  organization route of a caller naming none, span projects (`databaseScope` in `internal/api`). A
+  organization route of a caller naming none, span projects (`databaseScope` in `internal/rest`). A
   request with neither reaches no tenant row.
 - Background work spans projects: the executor, the scheduler's loops and sweeps, the pipeline
   processor, the event relay, webhook, notification and log drain delivery, the audit writer,
@@ -520,7 +521,7 @@ path its own `store.Queries`, queue and pipeline engine.
 | `dispatch` | the executor's claims, heartbeats and completions, the gRPC worker plane, pipeline progression, the queue ticker of the engine that leads it |
 | `timer` | what is due at a time: step timers, the release of scheduled runs, the fires of schedules |
 | `background` | the scheduler's other loops, the event relay, webhook, notification and log drain delivery, samplers |
-| `analytics` | `/v1/analytics`, cost and anomaly queries |
+| `analytics` | `/v2/analytics`, cost and anomaly queries |
 | `locks` | the sessions of the scheduler's leader locks, and nothing else |
 
 A path a mode has no pool for runs on the background pool: an `engine` has no `api`, `trigger` or
@@ -563,11 +564,11 @@ database health check runs on one further connection, outside the budget (`conne
 ### Load shedding on the request pools
 
 The `api`, `trigger` and `analytics` pools each have a gate and a sampler of their own
-(`internal/api/db_pool_gates.go`), so a full pool refuses only the requests that run on it. The
+(`internal/rest/db_pool_gates.go`), so a full pool refuses only the requests that run on it. The
 `dispatch` and `timer` pools serve no requests: the executor claims less while its pool is slow, and
 timers wait for a connection.
 
-`dbBackpressure` (`internal/api/db_admission_gate.go`) holds reads and writes each to a share of their
+`dbBackpressure` (`internal/rest/db_admission_gate.go`) holds reads and writes each to a share of their
 pool: `DB_BACKPRESSURE_READ_OCCUPANCY_THRESHOLD` for GET, HEAD and OPTIONS, and
 `DB_BACKPRESSURE_OCCUPANCY_THRESHOLD` for everything else, rounded up to a whole connection. A request
 over its share waits in line for a slot for at most `DB_BACKPRESSURE_MAX_WAIT` and is then shed with a 429.
@@ -704,9 +705,9 @@ such values, an upload is refused, and everything inline stays in its row.
   that a debounce or batch window holds, events, rescheduled payloads and the payload of a pipeline run stay inline.
 - A step of a pipeline keeps a large output as `output_ref`, and an undo step keeps what it undoes as `original_output_ref`.
   Each is an owner of its own, so the output outlives the job run and a retry can take it over.
-- Who may read a run may download its payload and its result (`GET /v1/runs/{runID}/payload`, `/result`), as a file that
+- Who may read a run may download its payload and its result (`GET /v2/runs/{run_id}/payload`, `/result`), as a file that
   no browser renders.
-- Customer code uploads and reads a value with its run token (`internal/api/run_values.go`). The bytes pass through the
+- Customer code uploads and reads a value with its run token (`internal/rest/run_values.go`). The bytes pass through the
   server, so nobody gets a link to the bucket, and the access ends with the token.
 - An answer over HTTP is a reference when it has the content type `dispatch.ValueRefContentType`, and over a worker
   stream when it sets `output_ref`. The run takes the value, with its size and hash checked, before it ends.

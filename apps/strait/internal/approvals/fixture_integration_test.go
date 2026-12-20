@@ -156,10 +156,10 @@ func (t testTx) Wake(ctx context.Context, outcomes []approvals.Outcome) error {
 
 // testMembers are the people of every test project and what each may do.
 var testMembers = map[string]string{
-	"ana":    domain.ScopePipelinesWrite,
-	"bo":     domain.ScopePipelinesWrite,
-	"cy":     domain.ScopePipelinesWrite,
-	"root":   domain.ScopeAll,
+	"ana":    domain.PermissionPipelinesWrite,
+	"bo":     domain.PermissionPipelinesWrite,
+	"cy":     domain.PermissionPipelinesWrite,
+	"root":   domain.PermissionAll,
 	"viewer": "runs:read",
 }
 
@@ -187,7 +187,7 @@ func newService(q *store.Queries, runs approvals.Runs, channels ...approvals.Cha
 		channels = []approvals.Channel{approvals.Dashboard{}, approvals.Notifications{}}
 	}
 	return approvals.New(approvals.Config{
-		Permission: domain.ScopePipelinesWrite, Reads: q, Runs: runs, Channels: channels,
+		Permission: domain.PermissionPipelinesWrite, Reads: q, Runs: runs, Channels: channels,
 	})
 }
 

@@ -103,7 +103,7 @@ test.describe("Job run edge cases", () => {
     const job = await data.job("invalid-trigger-payload");
     const response = await api.requestRaw(
       "POST",
-      `/v1/jobs/${job.id}/trigger`,
+      `/v2/jobs/${job.id}/trigger`,
       {
         project_id: api.getProjectId(),
         concurrency_key: "x".repeat(300),
@@ -112,7 +112,7 @@ test.describe("Job run edge cases", () => {
     );
 
     expect(response.status).toBe(422);
-    const runs = await api.listRuns({ job_id: job.id, limit: 20 });
-    expect(runs.data.some((run) => run.job_id === job.id)).toBe(false);
+    const runs = await api.listRuns({ target_id: job.id, limit: 20 });
+    expect(runs.data).toEqual([]);
   });
 });

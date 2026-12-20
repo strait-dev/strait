@@ -7,10 +7,10 @@ size limits and errors. Almost every package under `internal/` imports it; it im
 ## Interface
 
 Job runs use `RunStateName` and `FailureReason`; the
-[run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Pipeline
-versions use the `ver_` ids of `NewVersionID`; job versions use UUIDs. Of the public ids only webhook
-event ids (`EncodeID`) have a caller, and of the limits only `PlaceValue`, which the store uses for large
-values. Step and action states, risk tier, the moves of a kind and the undo state have none yet: pipeline
+[run lifecycle](../../docs/architecture/run-lifecycle.md) says who makes each move. Every
+id is a UUIDv7 inside the server; `EncodeID` and `ParseID` write and read its public form at the edges, through
+`internal/publicid` and `internal/rest`. Of the limits only `PlaceValue` has a caller: the store uses
+it for large values. Step and action states, risk tier, the moves of a kind and the undo state have none yet: pipeline
 runs become rows of `runs` next.
 
 | Concern | Names |
@@ -28,15 +28,18 @@ runs become rows of `runs` next.
 | Job canaries | `CanaryBucket` |
 | Webhook event types (used by `api`, `events` and `scheduler`) | `RunEventType`, `SubscribableWebhookEventTypes`, `SubscribedTo` (a named type or `*`) |
 | Step and action states | `StepState`, `TransitionStep`, `ActionState`, `ActionMode`, `TransitionAction`, `CheckActionRunState` |
+| An event read back (used by `store`) | `StoredEvent`: the `InboundEvent`, its key and sender, and each `EndedWait` |
+| A run of any kind as a caller sees it (used by `store` and `access`) | `Run`, `RunTarget`, `RunCall` (what every kind but a pipeline run has), `RunPipeline` |
+| Permissions of the v2 API | `Permissions`, `ValidPermission`, `ValidatePermissions`, `HasScope`, `BuiltInRolePermissions`, `CLIDefaultPermissions` |
 | Run kind and risk tier | `RunKind`, `CheckRunDefinition`, `RiskTier` |
 | What PostgreSQL stores (used by `worker`, `workflows` and `store`) | `CheckStorableJSON` (why a `jsonb` column would refuse a value), `StorableText` |
 | Limits | `ParseTags`, `PlaceValue`, `CheckValueSize`, `MicroUSD`, `CheckRunMetadata` |
 | Secrets | `SealedValue` (an envelope or a value that never prints), `SecretValue` |
-| Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |
+| Project settings | `ProjectSettings`, `ProjectSettingsPatch`, `ProjectPreferences`, `WorkflowLimits`, `ValidateTimezone`, `ErrInvalidProjectSettings`, `ProjectReviveWindow`, `Connection`, `ConnectionState` |
 | Checks of a saved definition (used by `api` and `bundle`) | `CheckSlug`, `MaxJobSlugLength`, `MaxSlugLength`, `ErrSlugCharacters`, `CheckTimezone`, `ErrTimezone`, `CheckJobCron`, `CheckPayloadSchema` (also for a result schema), `ErrPayloadSchema`. The messages leave out the field: the caller names it. |
 | The graph of a pipeline's steps (used by `api`, `pipelines` and `bundle`) | `CheckStepGraph`, `StepGraphError`, `IsStepCircle`, `OrderByDependency` |
 | What a definition gets when it does not say (used by `api` and `bundle`) | `NewJobDefaults`, `NewPipelineDefaults`, `NewPipelineStepDefaults`. The attempts and the timeout of a job come from the configuration of the server. |
-| Schedules (used by `api` and `scheduler`) | `CheckCron`, `ParseCron`, `StandardCronParser`, `ErrCronExpression`, `ErrCronTimezone`, `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
+| Schedules (used by `api`, `store` and `scheduler`) | `Schedule`, `ScheduleChange`, `CheckSchedule`, `CheckSchedulePayload`, `MaxSchedulesPerTarget`, `CheckCron`, `ParseCron`, `StandardCronParser`, `ErrCronExpression`, `ErrCronTimezone`, `CheckScheduleInterval`, `DefaultMinScheduleIntervalSecs`, `ErrScheduleTooFrequent`, `ExecutionWindowOpensAt`, `ErrWindowNeverOpens` |
 
 Typed errors implement `TaggedError` (a unique tag, an `ErrorKind`, a JSON form that
 `DecodeError` reads back): `InvalidIDError`, `UnknownValueError`, `InvalidTransitionError`,
@@ -56,7 +59,7 @@ The base32 layout of a public id, the move tables, and how the id generator stay
 
 ## Edges
 
-Imports only the standard library, `google/uuid`, `matoous/go-nanoid` and `robfig/cron`. It
+Imports only the standard library, `google/uuid` and `robfig/cron`. It
 imports no other package of this module.
 
 ## Data
@@ -73,7 +76,8 @@ None. It owns no table. Types with `Scan` and `Value` are written and read by `i
 ## Invariants and gotchas
 
 - An id has one spelling. Upper case is rejected, not folded, so logs and caches agree.
-- Only UUIDv7 and the nil UUID are accepted. The nil UUID is never generated.
+- Only UUIDv7 and the nil UUID are accepted. The nil UUID is never generated. The review of a webhook URL has no row, so
+  its id is a UUID of version 8 made from the project and the URL, which `whr` accepts too.
 - A wrong prefix has `ErrorKindNotFound`, the same answer as a missing row.
 - Ids increase within one process only. Do not order rows from two processes by id and expect
   commit order.

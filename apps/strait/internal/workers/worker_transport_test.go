@@ -57,7 +57,7 @@ func startTransportServerWithLimit(t *testing.T, cfg *config.Config, limit Conne
 		apiKeyResolver: apiKeyResolverFunc(func(context.Context, string) (*domain.APIKey, error) {
 			return &domain.APIKey{
 				ID: "key-transport", ProjectID: "proj-transport",
-				Scopes: []string{domain.ScopeWorkersConnect},
+				Scopes: []string{domain.PermissionWorkersConnect},
 			}, nil
 		}),
 	}

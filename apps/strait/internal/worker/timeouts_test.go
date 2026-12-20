@@ -25,17 +25,28 @@ type deadlineExecutorStore struct {
 	*mockExecutorStore
 
 	canceledUnder []string
-	late          []json.RawMessage
+	// canceledJobs are the jobs of the runs the cancel ended.
+	canceledJobs []string
+	late         []json.RawMessage
 }
 
-func (s *deadlineExecutorStore) CancelRunDescendants(_ context.Context, parentID string, _ time.Time, _ string) (int64, error) {
-	s.canceledUnder = append(s.canceledUnder, parentID)
-	return 1, nil
+func (s *deadlineExecutorStore) CancelDescendantsOfRuns(_ context.Context, parentIDs []string, _ time.Time, _ string) (orcstore.CanceledDescendants, error) {
+	s.canceledUnder = append(s.canceledUnder, parentIDs...)
+	return orcstore.CanceledDescendants{Count: 1, JobIDs: s.canceledJobs}, nil
 }
 
 func (s *deadlineExecutorStore) RecordLateRunResult(_ context.Context, _ orcstore.ProjectScope, _ string, _ int, late json.RawMessage) (bool, error) {
 	s.late = append(s.late, late)
 	return true, nil
+}
+
+// releasingCallback records the jobs whose dependents it was asked to release.
+type releasingCallback struct{ jobs []string }
+
+func (*releasingCallback) OnJobRunTerminal(context.Context, *domain.JobRun) error { return nil }
+
+func (c *releasingCallback) ReleaseDependents(_ context.Context, jobIDs ...string) {
+	c.jobs = append(c.jobs, jobIDs...)
 }
 
 func newDeadlineExecutor(t *testing.T, store *deadlineExecutorStore, client *http.Client) *Executor {
@@ -82,6 +93,18 @@ func TestRunTimeoutDuringACall(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("the endpoint never saw the call canceled")
 		}
+	})
+
+	t.Run("RUNS-233 what waits for the runs canceled below it is released", func(t *testing.T) {
+		t.Parallel()
+		store := &deadlineExecutorStore{mockExecutorStore: &mockExecutorStore{}, canceledJobs: []string{"job-below"}}
+		exec := newDeadlineExecutor(t, store, nil)
+		released := &releasingCallback{}
+		exec.pipelineCallback = released
+
+		exec.handleRunTimeout(context.Background(), testRun(1), testJob("http://localhost", 3, 30), nil)
+
+		assert.Equal(t, []string{"job-below"}, released.jobs)
 	})
 
 	t.Run("RUNS-132 an attempt timeout inside the run timeout still retries", func(t *testing.T) {

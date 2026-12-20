@@ -51,7 +51,7 @@ func shapePipeline(ctx context.Context, t *testing.T, s *Stack, name string, ste
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/pipelines/", "", map[string]any{
+	status, err := s.post(ctx, "/v2/pipelines/", "", map[string]any{
 		"project_id": s.projectID, "name": name, "slug": name, "steps": steps,
 	}, &out)
 	require.NoError(t, err)

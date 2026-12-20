@@ -1,0 +1,107 @@
+import { Badge } from "@strait/ui/components/badge";
+import { Button } from "@strait/ui/components/button";
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from "@strait/ui/components/card";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import InlineError from "@/components/common/inline-error";
+import type { TargetChoice } from "@/components/common/target-fields";
+import {
+  NextFire,
+  ScheduleStatus,
+} from "@/components/schedules/schedule-status";
+import type { PaginatedResponse, Schedule } from "@/hooks/api/types";
+import { schedulesQueryOptions } from "@/hooks/api/use-schedules";
+
+/** A target has at most 100 schedules, so one page holds them all. */
+const ALL_OF_A_TARGET = 100;
+
+type TargetSchedulesProps = {
+  canCreate: boolean;
+  /** A schedule to leave out, for the page of that schedule. */
+  except?: string;
+  target: TargetChoice;
+  title?: string;
+};
+
+/** The schedules that start one job or one pipeline. */
+export function TargetSchedules({
+  canCreate,
+  except,
+  target,
+  title = "Schedules",
+}: TargetSchedulesProps) {
+  const { data, isError, refetch } = useQuery({
+    ...schedulesQueryOptions({
+      target_id: target.id,
+      kind: target.kind,
+      limit: ALL_OF_A_TARGET,
+    }),
+    throwOnError: false,
+  }) as {
+    data: PaginatedResponse<Schedule> | undefined;
+    isError: boolean;
+    refetch: () => void;
+  };
+  const schedules = (data?.data ?? []).filter(({ id }) => id !== except);
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between pb-3">
+        <CardTitle className="font-medium text-sm">{title}</CardTitle>
+        {canCreate ? (
+          <Button
+            render={
+              <Link
+                search={{ create: "1", kind: target.kind, target: target.id }}
+                to="/app/schedules"
+              />
+            }
+            variant="outline"
+          >
+            Create schedule
+          </Button>
+        ) : null}
+      </CardHeader>
+      <CardContent>
+        {isError ? (
+          <InlineError
+            message="The schedules could not be read"
+            onRetry={refetch}
+          />
+        ) : null}
+        {data && schedules.length === 0 ? (
+          <p className="text-muted-foreground text-sm">
+            {except ? "No other schedule." : "No schedule starts it."}
+          </p>
+        ) : null}
+        <ul className="divide-y">
+          {schedules.map((schedule) => (
+            <li
+              className="flex flex-wrap items-center gap-3 py-2 text-sm"
+              key={schedule.id}
+            >
+              <Link
+                className="hover:underline"
+                params={{ id: schedule.id }}
+                to="/app/schedules/$id"
+              >
+                {schedule.name}
+              </Link>
+              <Badge mono size="xs" variant="secondary-light">
+                {schedule.cron}
+              </Badge>
+              <ScheduleStatus schedule={schedule} />
+              <span className="ml-auto text-muted-foreground">
+                <NextFire schedule={schedule} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  );
+}

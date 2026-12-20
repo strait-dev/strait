@@ -2,13 +2,22 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { isNotFound } from "@tanstack/react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiPath, apiRequest } from "@/lib/api-client.server";
+import { apiRequest } from "@/lib/api-client.server";
 import { isMissingEntityError, loadOrNotFound } from "@/lib/missing-entity";
 
 vi.mock("@tanstack/react-start/server", () => ({
   getRequestHeaders: () => new Headers(),
 }));
-vi.mock("@/lib/auth.server", () => ({ getAuth: vi.fn() }));
+vi.mock("@/lib/auth.server", () => ({
+  getAuth: () => ({
+    api: {
+      getSession: () => ({ user: { id: "user-1" }, session: { id: "s-1" } }),
+    },
+  }),
+}));
+vi.mock("@/lib/session-token.server", () => ({
+  issueSessionToken: async () => "session-token",
+}));
 
 /**
  * Sends an error the way TanStack Start sends a failed server function's: the
@@ -35,19 +44,17 @@ const crossServerFunctionBoundary = async (error: unknown) => {
 };
 
 const failedRequest = async (status: number, body: string) => {
-  vi.stubEnv("INTERNAL_SECRET", "test-secret");
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(new Response(body, { status }))
   );
-  return await apiRequest(apiPath`/v1/runs/${"nope"}`, {
-    projectId: null,
+  return await apiRequest("GET", "/v2/runs/{run_id}", {
+    path: { run_id: "nope" },
   }).catch((error: unknown) => error);
 };
 
 describe("a failed API request in the browser", () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -69,7 +76,7 @@ describe("a failed API request in the browser", () => {
   ])("REST-232 a %i is not a missing entity, whatever its detail says", async (status) => {
     const error = await failedRequest(
       status,
-      '{"error":"API GET /v1/runs/x failed (404): quoted"}'
+      '{"error":"API GET /v2/runs/x failed (404): quoted"}'
     );
     const received = await crossServerFunctionBoundary(error);
 
@@ -77,9 +84,9 @@ describe("a failed API request in the browser", () => {
   });
 
   it("REST-232 an id the dashboard refuses to put in a path names no entity", async () => {
-    const error = await Promise.resolve()
-      .then(() => apiPath`/v1/runs/${"a/b"}`)
-      .catch((caught: unknown) => caught);
+    const error = await apiRequest("GET", "/v2/runs/{run_id}", {
+      path: { run_id: "a/b" },
+    }).catch((caught: unknown) => caught);
 
     expect(isMissingEntityError(await crossServerFunctionBoundary(error))).toBe(
       true

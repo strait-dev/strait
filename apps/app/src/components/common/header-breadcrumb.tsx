@@ -18,9 +18,11 @@ const ROUTE_LABELS: Record<string, string> = {
   runs: "Runs",
   approvals: "Approvals",
   schedules: "Schedules",
-  dlq: "Dead letter queue",
-  logs: "Logs",
+  dlq: "Dead letters",
   events: "Events",
+  waits: "Waits",
+  "event-triggers": "Event triggers",
+  "log-drains": "Log drains",
   webhooks: "Webhooks",
   settings: "Settings",
   org: "Organization",
@@ -30,15 +32,11 @@ const ROUTE_LABELS: Record<string, string> = {
 };
 
 /** Labels a path segment that looks like an id, shortening long ones. */
-function idSegmentLabel(segment: string, previous: string | undefined) {
+function idSegmentLabel(segment: string) {
   if (segment.length <= 12) {
     return segment;
   }
-  // Run ids share their leading characters, so show their tail instead.
-  if (previous === "runs") {
-    return shortRunId(segment);
-  }
-  return `${segment.slice(0, 8)}...`;
+  return shortRunId(segment);
 }
 
 const HeaderBreadcrumb = () => {
@@ -78,8 +76,7 @@ const HeaderBreadcrumb = () => {
       continue;
     }
 
-    const label =
-      ROUTE_LABELS[segment] ?? idSegmentLabel(segment, segments[i - 1]);
+    const label = ROUTE_LABELS[segment] ?? idSegmentLabel(segment);
 
     crumbs.push({ label, href, isPage });
   }

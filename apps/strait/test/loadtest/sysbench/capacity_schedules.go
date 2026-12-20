@@ -53,7 +53,7 @@ func schedulesArea() area {
 					specs = append(specs, jobSpec{Project: project, Name: fmt.Sprintf("cap-burst%d-%05d", k, i), EndpointURL: e.endpoint.url(0, fmt.Sprintf("burst%d", k)), Cron: cron})
 				}
 			}
-			if _, err := e.batchJobs(ctx, project, specs); err != nil {
+			if err := e.scheduledJobs(ctx, project, specs); err != nil {
 				return nil, fmt.Errorf("create the scheduled jobs: %w", err)
 			}
 			if time.Until(dues[0]) < 15*time.Second {

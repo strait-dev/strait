@@ -78,6 +78,7 @@ type Config struct {
 	OIDCAudience              string        `env:"OIDC_AUDIENCE"`
 	OIDCPublicKeyPEM          string        `env:"OIDC_PUBLIC_KEY_PEM" secret:"false"`
 	OIDCJWKSURL               string        `env:"OIDC_JWKS_URL"`
+	SessionPublicKeyPEM       string        `env:"SESSION_PUBLIC_KEY_PEM" secret:"false"`
 	SessionJWKSURL            string        `env:"SESSION_JWKS_URL"`
 	SessionIssuer             string        `env:"SESSION_ISSUER"`
 	SessionAudience           string        `env:"SESSION_AUDIENCE"`
@@ -347,7 +348,6 @@ type Config struct {
 	EndpointCircuitSuccessSampleInterval time.Duration `env:"ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL" default:"1s" min:"0"`
 
 	JobDepsCacheTTL        time.Duration `env:"JOB_DEPS_CACHE_TTL" default:"5m" min:"0"`
-	StatusReadModelTTL     time.Duration `env:"CACHE_STATUS_READMODEL_TTL" default:"5m" min:"0"`
 	DefaultRunTTLSecs      int           `env:"DEFAULT_RUN_TTL_SECS" default:"0" min:"0"`
 	MaxResultSize          int64         `env:"MAX_RESULT_SIZE" default:"1048576" min:"0"`
 	MigrationMode          string        `env:"MIGRATION_MODE" default:"auto"`

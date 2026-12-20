@@ -23,7 +23,7 @@ No other variable reaches your endpoint or your worker. To send a value with eac
 
 A job that has secrets keeps its own `endpoint_url`: Strait ignores `ENDPOINT_URL` for it, so a change to an environment cannot move a job's secrets to another address. Give such a job its endpoint directly. Moving it to another environment needs `secrets:write`.
 
-Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v1/secrets` without a `job_id`, because `ENDPOINT_URL` moves where the environment's jobs are dispatched. A secret that belongs to one job needs `secrets:write` only.
+Writing any variable needs `jobs:write` as well as `secrets:write`, through the environment routes or `/v2/secrets` without a `job_id`, because `ENDPOINT_URL` moves where the environment's jobs are dispatched. A secret that belongs to one job needs `secrets:write` only.
 
 Slugs are unique within a project and follow the [slug rule](/concepts/jobs#slugs). Creating an environment, or renaming one, onto a slug that is already taken returns `409`.
 
@@ -33,11 +33,10 @@ Create two environments:
 
 ```bash
 # Create staging environment
-curl -X POST http://localhost:8080/v1/environments \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/environments \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "Staging",
     "slug": "staging",
     "variables": {
@@ -46,11 +45,10 @@ curl -X POST http://localhost:8080/v1/environments \
   }'
 
 # Create production environment
-curl -X POST http://localhost:8080/v1/environments \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST http://localhost:8080/v2/environments \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "Production",
     "slug": "production",
     "variables": {
@@ -62,10 +60,10 @@ curl -X POST http://localhost:8080/v1/environments \
 Then bind a job to an environment:
 
 ```bash
-curl -X PATCH http://localhost:8080/v1/jobs/{jobId} \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X PATCH "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{ "environment_id": "env_staging_id" }'
+  -d '{ "environment_id": "env_01ma47ahe7fhfrztc0j3r8me8g" }'
 ```
 
 The job now dispatches to the staging URL. Switch it to production by changing `environment_id`.
@@ -92,11 +90,11 @@ Every new project has the `development`, `staging`, and `production` environment
 
 ## Archiving
 
-`POST /v1/environments/{envID}/archive` pauses an environment's jobs. Triggers, schedules, replays, inbound events, and runs started by another run are refused for them, and the environment's variables and secrets are kept. Runs that already exist are not touched. A pipeline with one of these jobs in its steps, or in those of a sub-pipeline, starts no new run and no retry: a request is refused with `409`, and a scheduled time passes without a run. A pipeline run that was already active goes on to its end, with the runs of its later steps. `POST /v1/environments/{envID}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
+`POST /v2/environments/{environment_id}/archive` pauses an environment's jobs. Triggers, schedules, replays, inbound events, and runs started by another run are refused for them, and the environment's variables and secrets are kept. Runs that already exist are not touched. A pipeline with one of these jobs in its steps, or in those of a sub-pipeline, starts no new run and no replay: a request is refused with `409`, and a scheduled time passes without a run. A pipeline run that was already active goes on to its end, with the runs of its later steps. `POST /v2/environments/{environment_id}/unarchive` resumes the jobs that archiving paused. A job paused for another reason stays paused.
 
 ## Reading Variables
 
-Variable values are write-only. Environment responses list variable names, and `GET /v1/environments/{envID}/variables` returns every name, inherited ones included, with the value `[redacted]`. Writing `[redacted]` back as a value is refused with `400`.
+Variable values are write-only. Environment responses list variable names, and `GET /v2/environments/{environment_id}/variables` returns every name, inherited ones included, with the value `[redacted]`. Writing `[redacted]` back as a value is refused with `400`.
 
 An update that includes `variables` replaces the whole set.
 
@@ -106,7 +104,7 @@ When an environment defines `ENDPOINT_URL`, Strait validates the URL to prevent 
 
 Every variable value is sealed at rest with its own data key, wrapped by the configured [key provider](/configuration/environment-variables). If `ENDPOINT_URL` cannot be opened at dispatch, for example while the key store is unavailable, the run is not sent and is retried. A dispatch opens no other variable of the environment.
 
-With the `aws-kms` provider, an environment can use its own KMS key: set `kms_key_arn` when you update it. Only a request that carries the internal secret may set that field. Values written afterwards use the new key.
+With the `aws-kms` provider, an environment can use its own KMS key, its `kms_key_arn`. Only whoever runs the instance can set it. Values written afterwards use the new key.
 
 ## Environment-scoped API keys
 
@@ -115,16 +113,17 @@ An API key scoped to one environment is held to that environment when it starts,
 | Action | What must be in the key's environment |
 | :--- | :--- |
 | Trigger a job | The job |
-| [Dispatch events or subscribe to an event source](/concepts/event-sources#environment-scoped-api-keys) | Every target |
-| Trigger or retry a pipeline, including single steps, subtrees, and bulk replay | The pipeline |
-| Approve, skip, or force-complete a step; resume, pause, cancel, or compensate a run, including bulk cancel | The pipeline, as the run started it |
+| [Send an event, or create an event trigger](/concepts/event-triggers#environments) | Every target |
+| Create, change or resume a [schedule](/concepts/scheduling) | The target |
+| Trigger a pipeline, or replay its runs, one or many, from any step | The pipeline |
+| Approve, skip, or force-complete a step; resume, pause, cancel, or undo a pipeline run, including bulk cancel | The pipeline, as the run started it |
 | Create, edit, delete, or clone a pipeline, or create, change, or roll back its canary | The pipeline before the change and after it |
 
 A pipeline created by an environment-scoped key is pinned to that environment, and so are its runs. A key of another environment cannot see or change a pinned pipeline or run.
 
 An environment-scoped key cannot be created with project-wide administrative scopes (`api-keys:manage`, `rbac:manage`, `projects:manage`, or `*`). Routes that manage project-wide roles, members, OIDC mappings, resource, tag, and pipeline policies, organization API key listings, job groups, analytics, log drains, event sources, audit logs, and audit exports require a project-wide key.
 
-Whether a key may start or change a pipeline also depends on the jobs it can run, pinned or not. A pipeline is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, compensation jobs, sub-pipelines, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
+Whether a key may start or change a pipeline also depends on the jobs it can run, pinned or not. A pipeline is in the key's environment when it runs at least one job and every job it can run is there. That covers step jobs, undo jobs, sub-pipelines, both versions of an active canary, and the source version a rolled back canary still sends runs to. An action on a run is judged by the version the run started with.
 
 Starting or changing a pipeline that runs no job, such as one made only of approvals, waits, or sleeps, needs a project-wide key. A key can still read such a pipeline when it is pinned to the key's environment.
 
@@ -134,13 +133,13 @@ An `event_emit_key` step wakes only a matching wait in its own environment. A wa
 
 ## What a key reads
 
-What an environment-scoped key creates is pinned to its environment, and the key reads only what is in that environment: jobs, job versions, runs, pipelines, pipeline runs, [batch operations](/concepts/batch-operations), deployment versions, [notification channels](/concepts/notifications) and their deliveries, webhook deliveries, workers and their tasks, and the exports. A row of the whole project, such as a notification channel created by a project-wide key, is not listed for it. A page of a list is full whenever its environment has enough rows to fill it.
+What an environment-scoped key creates is pinned to its environment, and the key reads only what is in that environment: jobs, job versions, runs, pipelines, pipeline runs, [bulk triggers](/concepts/batch-operations), deployment versions, [notification channels](/concepts/notifications) and their deliveries, webhook deliveries, workers and their tasks, and the exports. A row of the whole project, such as a notification channel created by a project-wide key, is not listed for it. A page of a list is full whenever its environment has enough rows to fill it.
 
-A run keeps the environment it was created in. When its job moves to another environment, a key of the run's environment still lists, reads, exports and cancels the run, with its events, debug bundle and webhook deliveries, and a key of the job's new environment answers `404` for it. This covers every run, including a pipeline step's: when a step's job has moved since the pipeline was pinned, a key of the pinned environment reads the pipeline run without that step run in its steps, graph, timeline, debug view, comparison and compensation plan. The lists of child runs, lineage and dead letters show a key only the runs of its environment. Payload deduplication counts only runs of the environment the job is in.
+A run keeps the environment it was created in. When its job moves to another environment, a key of the run's environment still lists, reads, exports and cancels the run, with its events, debug bundle and webhook deliveries, and a key of the job's new environment answers `404` for it. This covers every run, including a pipeline step's: when a step's job has moved since the pipeline was pinned, a key of the pinned environment reads the pipeline run without that step run in its steps, graph, timeline, debug view, decisions, comparison and undo plan. The lists of child runs, lineage and dead letters show a key only the runs of its environment. Payload deduplication counts only runs of the environment the job is in.
 
-`GET /v1/stats` counts only the runs of an environment-scoped key's environment. [Log drains](/concepts/log-drains) refuse such a key, and creating, updating, or deleting an [event source](/concepts/event-sources#environment-scoped-api-keys) needs a project-wide key. Its subscriptions are listed and deleted by the environment of what they start.
+`GET /v2/stats` counts only the runs of an environment-scoped key's environment. [Log drains](/concepts/log-drains) refuse such a key, and creating, updating, or deleting an [event source](/concepts/event-sources) needs a project-wide key. Its [event triggers](/concepts/event-triggers#environments) are listed and deleted by the environment of what they start.
 
-An action that runs an old run again uses the job as it is now, so the key must reach both the run and the job's current environment. That covers [replay](/concepts/runs#replay) and dead letter replay, single or bulk, rescheduling, resuming and restarting a run, and sending the event a run waits for. After a job has moved, only a project-wide key can do these to a run created before the move: a key of the run's environment gets `403`, and a key of the job's new environment gets `404`. A bulk replay reports such a run as failed, and an event sent by prefix leaves its wait out.
+An action that runs an old run again uses the job as it is now, so the key must reach both the run and the job's current environment. That covers [replay](/concepts/runs#replay), single or bulk, rescheduling, resuming a run, and sending the event a run waits for. After a job has moved, only a project-wide key can do these to a run created before the move: a key of the run's environment gets `403`, and a key of the job's new environment gets `404`. A bulk replay reports such a run as failed, and an event sent by prefix leaves its wait out.
 
 A pipeline of the whole project can still be read by its id when every job it can run is in the key's environment, but it is not listed.
 
@@ -156,7 +155,7 @@ The limit applies to what the key asks for, not to what saved work does later.
 
 | Behavior | What it means |
 | :--- | :--- |
-| [Usage meters](/api-reference/usage) | A key with `projects:read` reads the meters of its whole project, not only of its environment. |
+| [Usage meters](/api-reference/usage) | A key with `usage:read` reads the meters of its whole project, not only of its environment. |
 
 ## Runs and their run tokens
 

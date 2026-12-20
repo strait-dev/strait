@@ -118,7 +118,7 @@ func (q *Queries) CancelIdleJobRunsByPipelineRun(ctx context.Context, scope Proj
 	if err != nil {
 		return 0, fmt.Errorf("cancel idle job runs: %w", err)
 	}
-	query := moveRunsSQL(
+	query := moveRunsSQL(q.jobWebhookAttempts(),
 		// state-ok: the steps of the pipeline run name their runs by id.
 		//
 		// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
@@ -162,30 +162,35 @@ type UndoStepWork struct {
 	LeaseLeft time.Duration
 }
 
-// ListUndoStepWork reads what every step of the project's pipeline run left behind.
-func (q *Queries) ListUndoStepWork(ctx context.Context, scope ProjectScope, pipelineRunID string) ([]UndoStepWork, error) {
+// ListUndoStepWork reads what every step of the project's pipeline run left behind. A scope of one environment leaves
+// out the steps that ListStepRunsByPipelineRunScoped leaves out; an undo needs the whole project.
+func (q *Queries) ListUndoStepWork(ctx context.Context, scope TenantScope, pipelineRunID string) ([]UndoStepWork, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListUndoStepWork")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list undo step work: %w", err)
 	}
 	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-	rows, err := q.db.Query(ctx, `
-		SELECT s.id, s.step_ref, s.status, s.output, s.output_ref, COALESCE(r.id::text, ''),
+	query := `
+		SELECT pipeline_step_runs.id, step_ref, pipeline_step_runs.status, pipeline_step_runs.output, pipeline_step_runs.output_ref, COALESCE(r.id::text, ''),
 		       r.state, r.failure_reason, r.result, r.result_ref, a.late_result, a.run_id IS NOT NULL,
-		       COALESCE(r.state IN `+runUnfinishedStates+` OR (r.state IN ('canceled', 'timed_out')
+		       COALESCE(r.state IN ` + runUnfinishedStates + ` OR (r.state IN ('canceled', 'timed_out')
 		           AND a.outcome IS DISTINCT FROM 'failed' AND a.late_result IS NULL
 		           AND a.heartbeat_at + a.lease_duration > now()), false),
 		       COALESCE(GREATEST(extract(epoch FROM a.heartbeat_at + a.lease_duration - now()), 0), 0)::float8
-		FROM pipeline_step_runs s
-		LEFT JOIN runs r ON r.id = s.job_run_id AND r.project_id = $2::uuid
+		FROM pipeline_step_runs
+		LEFT JOIN runs r ON r.id = pipeline_step_runs.job_run_id AND r.project_id = $2::uuid
 		LEFT JOIN LATERAL (
 			SELECT * FROM run_attempts l WHERE l.run_id = r.id ORDER BY l.attempt_number DESC LIMIT 1
 		) a ON true
-		WHERE s.pipeline_run_id = $1 AND `+stepRunOfProject("$1", "$2")+`
-		ORDER BY s.created_at, s.id`, pipelineRunID, projectID)
+		WHERE pipeline_step_runs.pipeline_run_id = $1 AND ` + stepRunOfProject("$1", "$2")
+	args := sqlArgs{pipelineRunID, projectID}
+	if environmentID != "" {
+		query += stepRunInEnvironment(args.add(environmentID))
+	}
+	rows, err := q.db.Query(ctx, query+` ORDER BY pipeline_step_runs.created_at, pipeline_step_runs.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list undo step work: %w", err)
 	}
@@ -343,21 +348,26 @@ func (q *Queries) FailUndoStep(ctx context.Context, scope ProjectScope, id, reas
 	return nil
 }
 
-// ListUndoSteps returns the undo steps of the project's pipeline run in the order they were planned.
-func (q *Queries) ListUndoSteps(ctx context.Context, scope ProjectScope, pipelineRunID string) ([]domain.CompensationRun, error) {
+// ListUndoSteps returns the undo steps of the project's pipeline run in the order they were planned. A scope
+// of one environment leaves out an undo step when its step, or the job run that undoes it, is in another environment.
+func (q *Queries) ListUndoSteps(ctx context.Context, scope TenantScope, pipelineRunID string) ([]domain.CompensationRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListUndoSteps")
 	defer span.End()
 
-	projectID, _, err := bindScope(scope)
+	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
 		return nil, fmt.Errorf("list undo steps: %w", err)
 	}
-	rows, err := q.db.Query(ctx, `
+	query := `
 		SELECT id, pipeline_run_id, step_run_id, step_ref, compensation_job_id,
 		       job_run_id, status, input, original_output_ref, output, output_ref, error, started_at, finished_at, created_at
 		FROM compensation_runs
-		WHERE pipeline_run_id = $1 AND `+stepRunOfProject("$1", "$2")+`
-		ORDER BY id`, pipelineRunID, projectID)
+		WHERE pipeline_run_id = $1 AND ` + stepRunOfProject("$1", "$2")
+	args := sqlArgs{pipelineRunID, projectID}
+	if environmentID != "" {
+		query += undoStepInEnvironment(args.add(environmentID))
+	}
+	rows, err := q.db.Query(ctx, query+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list undo steps: %w", err)
 	}
@@ -380,6 +390,16 @@ func (q *Queries) ListUndoSteps(ctx context.Context, scope ProjectScope, pipelin
 		return nil, fmt.Errorf("list undo steps: %w", err)
 	}
 	return steps, nil
+}
+
+// undoStepInEnvironment holds the undo steps of a query over compensation_runs to the environment bound at param. A job
+// run that retention deleted is judged by where its job is now.
+func undoStepInEnvironment(param string) string {
+	// run-kinds: job. An undo step starts runs of its undo job only.
+	return ofStepRunInEnvironment("compensation_runs.step_run_id", param) + `
+		AND (compensation_runs.job_run_id IS NULL OR COALESCE(
+			(SELECT r.environment_id FROM runs r WHERE r.id = compensation_runs.job_run_id),
+			(SELECT j.environment_id FROM jobs j WHERE j.id = compensation_runs.compensation_job_id)) = ` + param + `)`
 }
 
 // HasPipelineRetry reports whether the project has a retry or a replay of the pipeline run.

@@ -37,6 +37,10 @@ type batchEvent struct {
 	cleanup *cleanupFailedPayload
 	// insight is set for what the Insights module found out.
 	insight *insightNews
+	// buffered is set for a job trigger that waits for its run.
+	buffered *triggerBufferedPayload
+	// facts is what was read about the run of a run.* webhook.
+	facts RunFacts
 	// stale is set for an event that makes a cached value stale.
 	stale *staleEntry
 
@@ -95,6 +99,10 @@ func decodeEvent(event store.OutboxEvent) *batchEvent {
 		if news, ok := decodeApprovalNews(event); ok {
 			e.approval = &news
 		}
+	case store.TopicTriggerBuffered:
+		if trigger, ok := decodeTriggerBuffered(event); ok {
+			e.buffered = &trigger
+		}
 	case store.TopicSLOBudgetWarning, store.TopicJobAnomaly:
 		if news, ok := decodeInsight(event); ok {
 			e.insight = &news
@@ -150,8 +158,7 @@ func (e *batchEvent) mayDeliver() bool {
 		return true
 	}
 	if e.pipeline != nil {
-		_, announced := e.pipeline.webhookType()
-		return announced
+		return e.pipeline.announced()
 	}
 	if !e.fansOut() || e.event.Topic == topicRunDeleted {
 		return false
@@ -191,6 +198,9 @@ func (r *Relay) admit(batch []store.OutboxEvent) (admitted []*batchEvent, announ
 // rows cannot be built, in the same aggregate.
 func (r *Relay) plan(ctx context.Context, tx Store, events []*batchEvent) ([]*batchEvent, error) {
 	if err := matchTargets(ctx, tx, events); err != nil {
+		return nil, err
+	}
+	if err := filterByRun(ctx, tx, events); err != nil {
 		return nil, err
 	}
 	details, err := listRunDetails(ctx, tx, events)
@@ -235,7 +245,7 @@ func (r *Relay) buildRows(
 		}
 		return r.build(e, detail, due)
 	case e.pipeline != nil:
-		return r.buildPipeline(e, due)
+		return r.buildPipeline(e, runDetail(details, e.event.ProjectID, e.pipeline.PipelineRunID), due)
 	case e.approval != nil:
 		return r.buildApproval(e, due)
 	case e.stage != nil:
@@ -248,6 +258,8 @@ func (r *Relay) buildRows(
 		return r.buildCleanupFailed(e, due)
 	case e.insight != nil:
 		return r.buildInsight(e, due)
+	case e.buffered != nil:
+		return buildTriggerBuffered(e)
 	default:
 		return nil
 	}
@@ -289,14 +301,14 @@ func (e *batchEvent) matchProjectTargets(hooks []store.OutboxWebhookTarget, chan
 	case e.pipeline != nil:
 		e.hooks = pipelineHooks(hooks, *e.pipeline)
 	case e.approval != nil:
-		e.hooks = approvalHooks(hooks, e.approval.eventType)
+		e.hooks = typeHooks(hooks, e.approval.eventType)
 	case e.stage != nil:
 		e.channels = channels
 	case e.held != nil:
-		e.hooks = approvalHooks(hooks, domain.WebhookEventWorkflowRunVersionHeld)
+		e.hooks = typeHooks(hooks, domain.WebhookEventWorkflowRunVersionHeld)
 		e.channels = channels
 	case e.cleanup != nil:
-		e.hooks = approvalHooks(hooks, domain.WebhookEventCleanupFailed)
+		e.hooks = typeHooks(hooks, domain.WebhookEventCleanupFailed)
 		e.channels = channels
 	case e.insight != nil:
 		e.matchInsight(hooks, channels)
@@ -307,16 +319,23 @@ func (e *batchEvent) matchProjectTargets(hooks []store.OutboxWebhookTarget, chan
 
 // matchRunTargets gives a run event the targets of its project that ask for it.
 func (e *batchEvent) matchRunTargets(hooks []store.OutboxWebhookTarget, channels []store.OutboxChannelTarget, drained bool) {
-	state, _ := runState(e.run.State)
-	for _, hook := range hooks {
-		if eventType := subscribedType(hook.EventTypes, state); eventType != "" {
-			e.hooks = append(e.hooks, hookMatch{target: hook, eventType: eventType})
-		}
-	}
+	e.hooks = stateHooks(hooks, e.run.State)
 	if e.finished() {
 		e.channels = channels
 		e.drained = drained
 	}
+}
+
+// stateHooks are the subscriptions that ask for a run of any kind entering a state.
+func stateHooks(hooks []store.OutboxWebhookTarget, status string) []hookMatch {
+	state, _ := runState(status)
+	var matches []hookMatch
+	for _, hook := range hooks {
+		if eventType := subscribedType(hook.EventTypes, state); eventType != "" {
+			matches = append(matches, hookMatch{target: hook, eventType: eventType})
+		}
+	}
+	return matches
 }
 
 // listRunDetails reads the runs something is to be sent about, with the result of
@@ -324,14 +343,15 @@ func (e *batchEvent) matchRunTargets(hooks []store.OutboxWebhookTarget, channels
 func listRunDetails(ctx context.Context, tx Store, events []*batchEvent) (map[string]store.OutboxRunDetail, error) {
 	var runIDs, withResult []string
 	for _, e := range events {
-		if e.run == nil {
+		change, ok := e.runChange()
+		if !ok {
 			continue
 		}
 		if len(e.hooks) > 0 {
-			withResult = append(withResult, e.run.RunID)
+			withResult = append(withResult, change.RunID)
 		}
 		if len(e.hooks) > 0 || len(e.channels) > 0 || (e.fansOut() && reportsError(*e.run)) {
-			runIDs = append(runIDs, e.run.RunID)
+			runIDs = append(runIDs, change.RunID)
 		}
 	}
 	if len(runIDs) == 0 {
@@ -395,10 +415,21 @@ func (r *Relay) build(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 	return nil
 }
 
-func (r *Relay) buildPipeline(e *batchEvent, due time.Time) error {
-	webhooks, err := r.pipelineWebhookRows(e, due)
+func (r *Relay) buildPipeline(e *batchEvent, detail store.OutboxRunDetail, due time.Time) error {
+	rows := func() ([]store.OutboxWebhookDelivery, error) { return r.webhookRows(e, detail, due) }
+	if e.pipeline.undoChange {
+		rows = func() ([]store.OutboxWebhookDelivery, error) { return r.undoWebhookRows(e, due) }
+	}
+	webhooks, err := rows()
 	if err != nil {
 		return &sinkError{sink: sinkWebhook, err: err}
+	}
+	if asked, ok := readAsked(e.pipeline.Asked, domain.RunKindPipeline); ok && e.event.Topic == topicPipelineRunCreated {
+		entry, err := asked.entry(e.event, e.pipeline.PipelineID, e.pipeline.PipelineRunID, string(e.pipeline.State))
+		if err != nil {
+			return &sinkError{sink: sinkAudit, err: err}
+		}
+		e.entry = entry
 	}
 	e.webhooks = webhooks
 	return nil

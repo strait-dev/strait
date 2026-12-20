@@ -24,7 +24,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import { InputWithStartIcon } from "@strait/ui/components/input-with-start-icon";
 import { Shell } from "@strait/ui/components/shell";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -40,6 +39,7 @@ import { CursorPagination } from "@/components/common/cursor-pagination";
 import ErrorComponent from "@/components/common/error-component";
 import { FacetedStatusFilter } from "@/components/common/faceted-status-filter";
 import NoProjectState from "@/components/common/no-project-state";
+import { SearchField } from "@/components/common/search-field";
 import TablePageSkeleton from "@/components/common/table-page-skeleton";
 import PipelineDetailSheet from "@/components/dashboard/pipeline-detail-sheet";
 import PipelineFormDialog from "@/components/pipelines/pipeline-form-dialog";
@@ -69,7 +69,6 @@ import {
   PipelineIcon,
   PlayActionIcon,
   PlusIcon,
-  SearchIcon,
   TrashIcon,
 } from "@/lib/icons";
 import { pipelineResourcePermissions } from "@/lib/resource-permissions";
@@ -102,7 +101,6 @@ export const Route = createFileRoute("/app/pipelines/")({
   loaderDeps: ({ search }) => ({
     limit: search.perPage ?? 20,
     cursor: search.cursor,
-    query: search.query,
   }),
   loader: async ({ context, deps }) => {
     const { session } = context as AppRouteContext;
@@ -112,7 +110,6 @@ export const Route = createFileRoute("/app/pipelines/")({
         pipelinesQueryOptions({
           limit: deps.limit,
           cursor: deps.cursor,
-          search: deps.query,
         })
       );
     }
@@ -137,7 +134,6 @@ function PipelinesPage() {
     ...pipelinesQueryOptions({
       limit: pagination.perPage,
       cursor: pagination.cursor,
-      search: search.query,
     }),
     enabled: hasProject,
   });
@@ -151,8 +147,9 @@ function PipelinesPage() {
   const pausePipeline = usePausePipeline();
   const resumePipeline = useResumePipeline();
   const deletePipeline = useDeletePipeline();
-  const { isHydrated: permissionsHydrated, permissions } =
-    useProjectPermissions(session.user.activeProjectId);
+  const { isReady: permissionsReady, permissions } = useProjectPermissions(
+    session.user.activeProjectId
+  );
   const actionPermissions = pipelineResourcePermissions(permissions);
 
   const openCreateDialog = () => {
@@ -162,7 +159,7 @@ function PipelinesPage() {
   usePermissionGatedCreateQuery({
     canCreate: actionPermissions.canCreate,
     create: search.create,
-    isReady: permissionsHydrated,
+    isReady: permissionsReady,
     navigate,
     openCreateDialog,
   });
@@ -281,21 +278,14 @@ function PipelinesPage() {
     <Shell>
       <h1 className="sr-only">Pipelines</h1>
       <div className="flex items-center gap-3 pb-2.5">
-        <InputWithStartIcon
-          aria-label="Search"
-          containerClassName="w-full max-w-[500px]"
-          icon={<HugeiconsIcon icon={SearchIcon} size={16} />}
-          onChange={(e) =>
+        <SearchField
+          onQueryChange={(query) =>
             navigate({
-              search: (prev) => ({
-                ...prev,
-                query: e.target.value || undefined,
-                cursor: undefined,
-              }),
+              search: (prev) => ({ ...prev, query, cursor: undefined }),
             })
           }
           placeholder="Search pipelines"
-          value={search.query ?? ""}
+          query={search.query}
         />
 
         <FacetedStatusFilter

@@ -34,7 +34,7 @@ func main() {
 		panic(err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, baseURL+"/v1/jobs/"+url.PathEscape(jobID)+"/trigger", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/v2/jobs/"+url.PathEscape(jobID)+"/trigger", bytes.NewReader(body))
 	if err != nil {
 		panic(err)
 	}

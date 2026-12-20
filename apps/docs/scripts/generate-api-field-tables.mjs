@@ -22,53 +22,48 @@ const SECTIONS = [
   {
     title: "Jobs",
     operations: [
-      ["Create job", "post", "/v1/jobs"],
-      ["Trigger job", "post", "/v1/jobs/{jobID}/trigger"],
-      ["Bulk trigger job", "post", "/v1/jobs/{jobID}/trigger/bulk"],
-      ["Update job", "patch", "/v1/jobs/{jobID}"],
+      ["Create job", "post", "/v2/jobs"],
+      ["Trigger job", "post", "/v2/jobs/{job_id}/trigger"],
+      ["Bulk trigger job", "post", "/v2/jobs/{job_id}/bulk-trigger"],
+      ["Update job", "patch", "/v2/jobs/{job_id}"],
     ],
   },
   {
     title: "Runs",
     operations: [
-      ["Bulk replay dead-letter runs", "post", "/v1/runs/bulk-dlq-replay"],
-      ["Bulk replay runs", "post", "/v1/runs/bulk-replay"],
-      ["Bulk cancel runs", "post", "/v1/runs/bulk-cancel"],
+      ["Replay run", "post", "/v2/runs/{run_id}/replay"],
+      ["Bulk replay runs", "post", "/v2/runs/bulk-replay"],
+      ["Bulk cancel runs", "post", "/v2/runs/bulk-cancel"],
     ],
   },
   {
     title: "Webhooks",
     operations: [
-      ["Test webhook", "post", "/v1/webhooks/test"],
-      ["Create webhook subscription", "post", "/v1/webhooks/subscriptions"],
+      ["Test webhook", "post", "/v2/webhook-subscriptions/test"],
+      ["Create webhook subscription", "post", "/v2/webhook-subscriptions"],
       [
         "Rotate webhook secret",
         "post",
-        "/v1/webhooks/subscriptions/{id}/rotate-secret",
+        "/v2/webhook-subscriptions/{webhook_subscription_id}/rotate-secret",
       ],
     ],
   },
   {
     title: "Event Sources",
     operations: [
-      ["Create event source", "post", "/v1/event-sources"],
-      ["Update event source", "patch", "/v1/event-sources/{sourceID}"],
-      [
-        "Subscribe target to source",
-        "post",
-        "/v1/event-sources/{sourceID}/subscribe",
-      ],
-      ["Dispatch event", "post", "/v1/events/dispatch"],
-      ["Send event", "post", "/v1/events/{eventKey}/send"],
+      ["Create event source", "post", "/v2/event-sources"],
+      ["Update event source", "patch", "/v2/event-sources/{event_source_id}"],
+      ["Create event trigger", "post", "/v2/event-triggers"],
+      ["Send event", "post", "/v2/events"],
     ],
   },
   {
     title: "Projects and API Keys",
     operations: [
-      ["Create project", "post", "/v1/projects"],
-      ["Update project settings", "put", "/v1/projects/{projectID}/settings"],
-      ["Create API key", "post", "/v1/api-keys"],
-      ["Rotate API key", "post", "/v1/api-keys/{keyID}/rotate"],
+      ["Create project", "post", "/v2/projects"],
+      ["Update project settings", "patch", "/v2/settings/general"],
+      ["Create API key", "post", "/v2/api-keys"],
+      ["Rotate API key", "post", "/v2/api-keys/{api_key_id}/rotate"],
     ],
   },
 ];

@@ -1,3 +1,4 @@
+import { oauthAppsEnabled } from "@/lib/oauth-apps.server";
 import { OAUTH_API_CORS_HEADERS } from "@/lib/oauth-scopes";
 import { getAuth } from "./auth.server";
 
@@ -6,12 +7,15 @@ const OAUTH_CORS_PATHS = [
   "/api/auth/oauth2/register",
   "/api/auth/oauth2/revoke",
   "/api/auth/oauth2/userinfo",
-  "/api/auth/jwks",
 ];
 
+/** The key set is for the session tokens too, the other paths only for apps. */
 function needsCors(request: Request): boolean {
-  const url = new URL(request.url);
-  return OAUTH_CORS_PATHS.some((p) => url.pathname === p);
+  const { pathname } = new URL(request.url);
+  return (
+    pathname === "/api/auth/jwks" ||
+    (oauthAppsEnabled() && OAUTH_CORS_PATHS.includes(pathname))
+  );
 }
 
 export const handler = async (request: Request): Promise<Response> => {

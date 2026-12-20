@@ -35,7 +35,7 @@ func TestGatewayReplicaFailover(t *testing.T) {
 	g.apiKey, err = s.CreateAPIKey(ctx, "crash-worker", []string{WorkerScope})
 	require.NoError(t, err)
 	g.jobID, err = s.CreateJobWith(ctx, JobSpec{Name: "worker-failover", TimeoutSecs: 60}, JobOptions{
-		Fields: map[string]any{"execution_mode": "worker", "queue_name": workerQueue},
+		Fields: map[string]any{"dispatch_mode": "worker", "queue_name": workerQueue},
 	})
 	require.NoError(t, err)
 

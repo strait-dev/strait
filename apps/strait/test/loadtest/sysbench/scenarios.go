@@ -10,8 +10,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/leonardomso/tick"
 	"github.com/samber/lo"
+
+	"strait/internal/domain"
 )
 
 const (
@@ -290,7 +293,7 @@ func (e *env) batchJobs(ctx context.Context, project string, specs []jobSpec) ([
 				Message string `json:"message"`
 			} `json:"errors"`
 		}
-		_, err := e.client.doSetup(ctx, http.MethodPost, "/v1/jobs/batch", project, map[string]any{"jobs": jobs}, &out)
+		_, err := e.client.doSetup(ctx, http.MethodPost, "/v2/jobs/bulk-create", project, map[string]any{"jobs": jobs}, &out)
 		if err == nil && len(out.Created) != end-start {
 			msg := "no detail"
 			if len(out.Errors) > 0 {
@@ -313,6 +316,34 @@ func (e *env) batchJobs(ctx context.Context, project string, specs []jobSpec) ([
 	return ids, err
 }
 
+// scheduledJobs creates the jobs, and the schedule of each in one statement: the scenarios measure the fires of tens
+// of thousands of schedules, and the API makes one schedule a call.
+func (e *env) scheduledJobs(ctx context.Context, project string, specs []jobSpec) error {
+	ids, err := e.batchJobs(ctx, project, specs)
+	if err != nil {
+		return err
+	}
+	for i, id := range ids {
+		job, err := domain.ParseID(domain.IDPrefixJob, id)
+		if err != nil {
+			return fmt.Errorf("read the id of job %s: %w", specs[i].Name, err)
+		}
+		ids[i] = job.String()
+	}
+	conn, err := pgx.Connect(ctx, adminDSN(e.database))
+	if err != nil {
+		return fmt.Errorf("connect to seed schedules: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	crons := lo.Map(specs, func(s jobSpec, _ int) string { return s.Cron })
+	if _, err := conn.Exec(ctx, statementMarker+` INSERT INTO schedules (project_id, target_kind, target_id, name, cron, next_fire_at)
+		SELECT j.project_id, 'job', j.id, 'default', s.cron, now()
+		FROM unnest($1::uuid[], $2::text[]) AS s(job_id, cron) JOIN jobs j ON j.id = s.job_id`, ids, crons); err != nil {
+		return fmt.Errorf("seed schedules: %w", err)
+	}
+	return nil
+}
+
 // runSchedules is scenario d: every job carries the same daily cron, due at
 // one minute boundary.
 func runSchedules(ctx context.Context, e *env, res *result) error {
@@ -331,7 +362,7 @@ func runSchedules(ctx context.Context, e *env, res *result) error {
 		specs[i] = jobSpec{Project: project, Name: fmt.Sprintf("bench-sched-%05d", i), EndpointURL: e.endpoint.url(0, "sched"), Cron: cron}
 	}
 	createStart := time.Now()
-	if _, err := e.batchJobs(ctx, project, specs); err != nil {
+	if err := e.scheduledJobs(ctx, project, specs); err != nil {
 		return fmt.Errorf("create the scheduled jobs: %w", err)
 	}
 	res.value("schedules", float64(count))
@@ -496,16 +527,16 @@ func runAPIMix(ctx context.Context, e *env, res *result) error {
 				runID, status, err = e.client.triggerJob(loadCtx, s.project, s.jobs[i%len(s.jobs)])
 			case pick < mix.TriggerPct+20:
 				k = kinds["get_job"]
-				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/jobs/"+s.jobs[i%len(s.jobs)], s.project, nil, nil)
+				status, err = e.client.do(loadCtx, http.MethodGet, "/v2/jobs/"+s.jobs[i%len(s.jobs)], s.project, nil, nil)
 			case pick < mix.TriggerPct+40:
 				k = kinds["list_jobs"]
-				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/jobs?project_id="+s.project, s.project, nil, nil)
+				status, err = e.client.do(loadCtx, http.MethodGet, "/v2/jobs?project_id="+s.project, s.project, nil, nil)
 			case pick < mix.TriggerPct+55:
 				k = kinds["get_run"]
-				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/runs/"+seededRuns[i%len(seededRuns)], s.project, nil, nil)
+				status, err = e.client.do(loadCtx, http.MethodGet, runPath(seededRuns[i%len(seededRuns)]), s.project, nil, nil)
 			default:
 				k = kinds["list_runs"]
-				status, err = e.client.do(loadCtx, http.MethodGet, "/v1/runs?project_id="+s.project+"&limit=20", s.project, nil, nil)
+				status, err = e.client.do(loadCtx, http.MethodGet, "/v2/runs?project_id="+s.project+"&limit=20", s.project, nil, nil)
 			}
 			if loadCtx.Err() != nil {
 				return

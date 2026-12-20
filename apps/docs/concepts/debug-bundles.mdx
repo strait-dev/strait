@@ -23,16 +23,16 @@ Two ways to turn it on:
 **At trigger time**: set `debug_mode` on the request that starts the run.
 
 ```bash
-curl -X POST http://localhost:8080/v1/jobs/{jobID}/trigger \
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"payload": {"order_id": "ord_123"}, "debug_mode": true}'
 ```
 
-**After the run starts**: call the debug endpoint on an existing run.
+**After the run starts**: change the run.
 
 ```bash
-curl -X POST http://localhost:8080/v1/runs/{runID}/debug \
+curl -X PATCH "http://localhost:8080/v2/runs/$STRAIT_RUN_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"debug_mode": true}'
@@ -44,21 +44,22 @@ Debug mode adds two things to what a run stores. Everything else is stored in an
 
 | Stored only in debug mode | What it is |
 |---|---|
-| Resource samples | What your code reports to `/sdk/v1/runs/{runID}/resources` and `/sdk/v1/runs/{runID}/resource-snapshot`. Outside debug mode the report is accepted and not stored |
+| Resource samples | What your code reports to `/v2/sdk/runs/{run_id}/resource-snapshots`. Outside debug mode the report is accepted and not stored |
 | The start of each attempt | A `state_changed` event on the timeline. The `attempts` of the bundle have the start times in any mode |
 
-A trigger that creates its run later, a debounced or batched trigger, does not carry `debug_mode`; turn it on with the debug endpoint after the run exists. Turning debug mode off does not remove anything already captured: the bundle keeps every event, checkpoint, and resource snapshot recorded so far. Every change through the debug endpoint is written to the audit log with the actor and the run.
+A trigger that creates its run later, a debounced or batched trigger, does not carry `debug_mode`; turn it on after the run exists. Turning debug mode off does not remove anything already captured: the bundle keeps every event, checkpoint, and resource snapshot recorded so far. Every change of it is written to the audit log with the actor and the run.
 
 ## What's collected
 
 | Part | What it holds | At most |
 |---|---|---|
-| `run` or `pipeline_run` | The run. `pipeline_run` for a run of a pipeline, `run` for any other | |
+| `schema_version` | The version of the shape of the bundle | |
+| `run` | The run, of any kind | |
 | `attempts` | Each attempt with its outcome, HTTP status, worker, duration and kind of error | 1,000 |
-| `steps` | The steps a workflow run saved: name, counter, state, attempt, result and error | 10,000 |
+| `steps` | The steps a workflow run saved: name, counter, status, attempt, result and error | 10,000 |
 | `step_runs` | The step runs of a pipeline run | 10,000 |
 | `step_decisions` | What Strait decided about the steps of a pipeline run, such as a condition that skipped one | 10,000 |
-| `events` | The timeline: state changes, logs and events your code sent | 10,000 |
+| `events` | The timeline: changes of status, logs and events your code sent | 10,000 |
 | `outputs` | The outputs of the run | 10,000 |
 | `checkpoints` | The checkpoints your code saved | 1,000 |
 | `resource_snapshots` | Resource use, from debug mode | 1,000 |
@@ -75,14 +76,14 @@ Every part is a list in time order, and an empty list when the run has nothing o
 | `timeline_full` | The run had more than 10,000 events. The rest was never stored, but the event that ended the run is there |
 | `size` | The bundle reached 256 MB. The small parts come first, so what is missing is at the end |
 
-A large value that Strait keeps in object storage is not in the bundle. It shows its size, its SHA-256 and its storage key. `GET /v1/runs/{runID}/payload` and `GET /v1/runs/{runID}/result` download the payload and the result of a run.
+A large value that Strait keeps in object storage is not in the bundle. It shows its size, its SHA-256 and its storage key. `GET /v2/runs/{run_id}/payload` and `GET /v2/runs/{run_id}/result` download the payload and the result of a run.
 
 ## Retrieving the bundle
 
 Fetch the bundle at any time:
 
 ```bash
-curl http://localhost:8080/v1/runs/{runID}/debug-bundle \
+curl "http://localhost:8080/v2/runs/$STRAIT_RUN_ID/debug-bundle" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -94,7 +95,7 @@ A bundle of a run that has not ended has `in_progress` set to `true` and holds w
   "kind": "job",
   "in_progress": false,
   "run": {
-    "id": "01980f0e-7d2a-7c55-9a37-3f0f6a1f2b10",
+    "id": "run_01ma47ahe7fhfrztc0j3r8me8g",
     "status": "failed",
     "failure_reason": "job_error",
     "error": "the job failed (hmac-sha256:5f1d...)",
@@ -124,7 +125,7 @@ A bundle of a run that has not ended has `in_progress` set to `true` and holds w
 }
 ```
 
-The request needs the scope `runs:read`, and for a run of a pipeline also `pipelines:read`. A bundle that cannot be read whole is an error, never half a bundle. Strait sends its length, so a download that stopped early is shorter than its `Content-Length`.
+The request needs the permission `runs:read`, for a run of every kind. A bundle that cannot be read whole is an error, never half a bundle. Strait sends its length, so a download that stopped early is shorter than its `Content-Length`.
 
 ## What is hidden
 
@@ -137,12 +138,12 @@ that off:
   is not looked for.
 - User names, passwords, query values and fragments in URLs, and header values.
 - The error text of the run, its attempts and its steps. The bundle says what kind of failure it was;
-  `GET /v1/runs/{runID}` has the text of the run.
+  `GET /v2/runs/{run_id}` has the text of the run.
 
 To hide more, list the fields in the project setting `hidden_fields`:
 
 ```bash
-curl -X PUT http://localhost:8080/v1/projects/{projectID}/settings \
+curl -X PATCH http://localhost:8080/v2/settings/general \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"hidden_fields": ["customer.email", "summary"]}'
@@ -161,11 +162,11 @@ Two equal values of one project have the same hash, so you can still see that th
 Support staff cannot open the bundles of your project on their own. An admin of the project can let them, with a support grant:
 
 ```bash
-curl -X POST http://localhost:8080/v1/support-grants \
-  -H "Authorization: Bearer $SESSION_TOKEN" \
-  -H "X-Project-Id: $PROJECT_ID" \
+curl -X POST http://localhost:8080/v2/support-grants \
+  -H "Authorization: Bearer $STRAIT_SESSION_TOKEN" \
+  -H "X-Project-Id: $STRAIT_PROJECT_ID" \
   -H "Content-Type: application/json" \
-  -d '{"name": "ticket 4121", "expires_in_hours": 24}'
+  -d '{"name": "ticket 4121", "expires_in_secs": 86400}'
 ```
 
 The answer holds a `key` that starts with `strait_support_` and is shown once. Give it to support. They send it
@@ -174,7 +175,7 @@ as a bearer token to read a bundle, and it opens nothing else: every other route
 | Field | Meaning |
 |---|---|
 | `name` | What the grant is for, such as a ticket number |
-| `expires_in_hours` | From 1 to 72 |
+| `expires_in_secs` | From 3600 (1 hour) to 259200 (72 hours) |
 | `environment_id` | Limits the grant to the runs of one environment. Left out, it covers the project |
 | `values_allowed` | Shows support the values that the project itself sees. `false` when left out |
 
@@ -184,7 +185,7 @@ fields in `hidden_fields` are hashes in both cases. Names that your code gives, 
 outputs, tags and queues, stay readable.
 
 Only a signed-in person with the admin role can make a grant; an API key cannot. A project has at most 20 open
-grants, and one grant allows 30 reads a minute. `GET /v1/support-grants` lists them and `DELETE /v1/support-grants/{grantID}` ends one at once.
+grants, and one grant allows 30 reads a minute. `GET /v2/support-grants` lists them and `DELETE /v2/support-grants/{support_grant_id}` ends one at once.
 
 The [audit log](/guides/audit-events) has an entry for each grant, each revoke and each read by support:
 `support_grant.created`, `support_grant.revoked` and `support_grant.bundle_read`. A read that cannot be written

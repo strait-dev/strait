@@ -261,8 +261,8 @@ func TestRUNS146_SetCancelsChargeTheRunsThatMadeACall(t *testing.T) {
 			_, err := f.q.CancelDescendantsOfRunsScoped(ctx, scopedProject(f.job.ProjectID), []string{parentID}, time.Now(), "stop")
 			return err
 		}},
-		{name: "CancelRunDescendants", parented: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, parentID, _ string) error {
-			_, err := f.q.CancelRunDescendants(ctx, parentID, time.Now(), "stop")
+		{name: "CancelDescendantsOfRuns", parented: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, parentID, _ string) error {
+			_, err := f.q.CancelDescendantsOfRuns(ctx, []string{parentID}, time.Now(), "stop")
 			return err
 		}},
 		{name: "CancelJobRunsByPipelineRun", stepped: true, cancel: func(ctx context.Context, f chargeFixture, _ *domain.JobRun, _, pipelineRunID string) error {

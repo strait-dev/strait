@@ -357,7 +357,7 @@ func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string
 	case "http":
 		jobID := stack.createHTTPJob(t, "p3-writes")
 		return writesScenario{
-			triggerPath: "/v1/jobs/" + jobID + "/trigger", ownerID: jobID,
+			triggerPath: "/v2/jobs/" + jobID + "/trigger", ownerID: jobID,
 			doneSQL:    `SELECT count(*) FROM runs WHERE definition_id = $1 AND state = 'completed'`,
 			latencySQL: runLatencySQL,
 		}
@@ -368,19 +368,19 @@ func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string
 			QueueName string `json:"queue"`
 		}
 		var raw json.RawMessage
-		stack.do(t, http.MethodGet, "/v1/jobs/"+jobID, nil, &raw)
+		stack.do(t, http.MethodGet, "/v2/jobs/"+jobID, nil, &raw)
 		require.NoError(t, json.Unmarshal(raw, &job), string(raw))
 		require.NotEmpty(t, job.QueueName, string(raw))
 		var key struct {
 			Key string `json:"key"`
 		}
-		stack.do(t, http.MethodPost, "/v1/api-keys/", map[string]any{
+		stack.do(t, http.MethodPost, "/v2/api-keys/", map[string]any{
 			"project_id": stack.ProjectID, "name": "p3-writes-worker", "scopes": []string{"*"}, "expires_in_days": 1,
 		}, &key)
 		require.NotEmpty(t, key.Key)
 		startWritesWorker(t, "127.0.0.1:"+env["GRPC_PORT"], key.Key, job.QueueName)
 		return writesScenario{
-			triggerPath: "/v1/jobs/" + jobID + "/trigger", ownerID: jobID,
+			triggerPath: "/v2/jobs/" + jobID + "/trigger", ownerID: jobID,
 			doneSQL:    `SELECT count(*) FROM runs WHERE definition_id = $1 AND state = 'completed'`,
 			latencySQL: runLatencySQL,
 		}
@@ -399,12 +399,12 @@ func newWritesScenario(t *testing.T, stack *p0Stack, path string, env map[string
 		var wf struct {
 			ID string `json:"id"`
 		}
-		stack.do(t, http.MethodPost, "/v1/pipelines", map[string]any{
+		stack.do(t, http.MethodPost, "/v2/pipelines", map[string]any{
 			"project_id": stack.ProjectID, "slug": slug, "name": slug, "steps": steps,
 		}, &wf)
 		require.NotEmpty(t, wf.ID)
 		return writesScenario{
-			triggerPath: "/v1/pipelines/" + wf.ID + "/trigger", ownerID: wf.ID,
+			triggerPath: "/v2/pipelines/" + wf.ID + "/trigger", ownerID: wf.ID,
 			doneSQL:    `SELECT count(*) FROM runs WHERE kind = 'pipeline' AND definition_id = $1 AND state = 'completed'`,
 			latencySQL: pipelineLatencySQL,
 		}

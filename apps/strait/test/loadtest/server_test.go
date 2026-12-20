@@ -11,13 +11,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/crypto"
 	"strait/internal/pipelines"
 	"strait/internal/projects"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/store"
 )
 
@@ -35,10 +35,10 @@ type harness struct {
 	pools  []*pgxpool.Pool
 	db     *store.ScopedPool
 	events *pubsub.RedisPublisher
-	server *api.Server
+	server *rest.Server
 	http   *httptest.Server
 	// analytics answers the analytics routes of the next server. Nil answers that there is no ClickHouse.
-	analytics api.AnalyticsStore
+	analytics rest.AnalyticsStore
 }
 
 func newHarness(ctx context.Context) (*harness, error) {
@@ -134,13 +134,14 @@ func (h *harness) start() error {
 		return fmt.Errorf("prepare queue route: %w", err)
 	}
 	engine := pipelines.NewPipelineEngine(queries, runs, slog.Default())
+	callback := pipelines.NewStepCallback(queries, engine, slog.Default())
 	client, err := pubsub.NewRedisClient(h.config.RedisURL, "", nil, pubsub.RedisPoolOptions{})
 	if err != nil {
 		return fmt.Errorf("redis client: %w", err)
 	}
 	h.events = pubsub.NewRedisPublisher(client)
 
-	h.server = api.NewServer(api.ServerDeps{
+	h.server = rest.NewServer(rest.ServerDeps{
 		Config:           h.config,
 		Store:            queries,
 		Queue:            runs,
@@ -148,9 +149,12 @@ func (h *harness) start() error {
 		PubSub:           h.events,
 		Encryptor:        encryptor,
 		PipelineEngine:   engine,
-		PipelineCallback: pipelines.NewStepCallback(queries, engine, slog.Default()),
+		PipelineCallback: callback,
 		AnalyticsStore:   h.analytics,
 	})
+	if err := h.server.SetRunControls(rest.RunControlsDeps{Store: queries, Queue: runs, Engine: engine, Callback: callback}); err != nil {
+		return fmt.Errorf("run controls: %w", err)
+	}
 	h.http = httptest.NewServer(h.server)
 	baseURL = h.http.URL
 	return nil

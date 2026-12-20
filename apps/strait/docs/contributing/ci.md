@@ -111,7 +111,7 @@ whether what changed since needs the suite again.
 | Label | Runs |
 |---|---|
 | `ci:test` | the whole unit suite, once, with the race detector and coverage |
-| `ci:integration` | the integration suite, and the API tests that run as the application role again through PgBouncer (`scripts/pooler-tests.sh`, a step of the shard that holds `internal/api`) |
+| `ci:integration` | the integration suite, and the API tests that run as the application role again through PgBouncer (`scripts/pooler-tests.sh`, a step of the shard that holds `internal/rest`) |
 | `ci:e2e` | the Playwright suite in two shards, and the dashboard image build and smoke test |
 | `ci:crash` | the crash suite at 200 kills, but for the [shards with their own count](../testing.md#in-ci) |
 | `ci:load` | the Vegeta tests, the quick validation, the `internal/e2e` load tests, and the quick P0 baseline |

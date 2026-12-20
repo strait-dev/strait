@@ -274,11 +274,11 @@ func TestConform_StepTransitionRoundTrips(t *testing.T) {
 
 		// 20 steps wait. A write per waiting step would cost 20 more.
 		assert.LessOrEqual(t, counter.Count(), int64(11))
-		decisions, err := s.queries.ListPipelineStepDecisions(ctx, run.ID, "", "resource", 15, nil)
+		decisions, err := s.queries.ListPipelineStepDecisions(ctx, projectScope(t, s.project), run.ID, "", "resource", 15, nil)
 		require.NoError(t, err)
 		require.Len(t, decisions, 15)
 		last := domain.NewPageCursor(decisions[14].CreatedAt, decisions[14].ID)
-		rest, err := s.queries.ListPipelineStepDecisions(ctx, run.ID, "", "resource", 15, &last)
+		rest, err := s.queries.ListPipelineStepDecisions(ctx, projectScope(t, s.project), run.ID, "", "resource", 15, &last)
 		require.NoError(t, err)
 		assert.Len(t, rest, 5, "paging by creation time loses none of the 20")
 		assert.Equal(t, "blocked by resource_class quota", rest[0].Explanation)

@@ -25,6 +25,7 @@ import (
 	"strait/internal/domain"
 	"strait/internal/logdrain"
 	"strait/internal/projects"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/leakcheck"
@@ -199,7 +200,7 @@ func newEndpoint(t *testing.T, status func(call int) int) *endpoint {
 		// lines they wrote.
 		for _, event := range events {
 			if event.Type == domain.EventLog {
-				got.eventIDs = append(got.eventIDs, event.ID)
+				got.eventIDs = append(got.eventIDs, publicid.UUID(event.ID))
 			}
 		}
 		e.mu.Lock()
@@ -704,9 +705,9 @@ func TestDrainCarriesNoSecret_E2E037(t *testing.T) {
 		requests := got["/"+kind]
 		require.Len(t, requests, 1, kind)
 		for _, id := range lines {
-			assert.Contains(t, requests[0].body, id, "%s missed a line", kind)
+			assert.Contains(t, requests[0].body, publicid.Encode(domain.IDPrefixRunEvent, id), "%s missed a line", kind)
 		}
-		assert.Contains(t, requests[0].body, run.ID)
+		assert.Contains(t, requests[0].body, publicid.Encode(domain.IDPrefixRun, run.ID))
 		for name, secret := range map[string]string{
 			"sealed value": sealed, "API key": apiKey, "API key hash": apiKeyHash, "run token": runToken,
 			"credential": "credential-of-", "encryption key": key,

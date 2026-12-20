@@ -6,7 +6,7 @@ let prefix: string;
 
 test.describe("Job filter combinations", () => {
   test.beforeAll(async () => {
-    // POST /v1/jobs allows 30 requests a minute per address, and the whole
+    // POST /v2/jobs allows 30 requests a minute per address, and the whole
     // suite shares one address. A shed seeding call waits out the window.
     test.setTimeout(120_000);
     const api = new ApiHelper();
@@ -17,7 +17,7 @@ test.describe("Job filter combinations", () => {
       await data.job(`${prefix}-${index}`, { name: `${prefix}-${index}` });
     }
     await expect(async () => {
-      const jobs = await api.listJobs({ limit: 10, search: prefix });
+      const jobs = await api.listJobs({ search: prefix });
       expect(jobs.data.some((job) => job.name === `${prefix}-0`)).toBe(true);
     }).toPass({ timeout: 15_000 });
   });

@@ -3,13 +3,13 @@ import z from "zod/v4";
 import type { Project } from "@/hooks/api/types";
 import { getAuthPool } from "@/lib/auth.server";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
-import { ensureProjectAdminRole } from "@/lib/project-roles.server";
+import { publicId } from "@/lib/public-id";
 import { authMiddleware } from "@/middlewares/auth";
+import { requireProjectMembership } from "@/middlewares/project-role";
 import {
   getOrganizationRole,
   requireOrgAccess,
 } from "@/middlewares/require-access";
-import { requireProjectMembership } from "@/middlewares/require-project-scope";
 
 /**
  * Ensures the project table exists in the auth database.
@@ -62,12 +62,12 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
     const authPool = getAuthPool();
     await ensureProjectTable(authPool);
 
-    // The Go service owns the project id and slug, so it is created first.
+    // The Go service owns the project id and slug, so it is created first. It
+    // makes the person an admin of the project in the same transaction.
     const created = await runWithSentryReport(
-      apiEffect<{ id: string; slug: string }>("/v1/projects", {
-        method: "POST",
+      apiEffect("POST", "/v2/projects", {
         body: {
-          org_id: data.organizationId,
+          organization_id: data.organizationId,
           name: data.name,
         },
       })
@@ -81,7 +81,7 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
          name = EXCLUDED.name, description = EXCLUDED.description, updated_at = NOW()
        RETURNING id, organization_id, name, slug, description, created_by, created_at::text, updated_at::text`,
       [
-        created.id,
+        publicId("prj", created.id),
         data.organizationId,
         data.name,
         created.slug,
@@ -89,12 +89,6 @@ export const createProjectServerFn = createServerFn({ method: "POST" })
         context.user.id,
       ]
     );
-
-    await ensureProjectAdminRole({
-      projectId: created.id,
-      userId: context.user.id,
-      orgRole,
-    });
 
     return result.rows[0];
   });
@@ -120,7 +114,10 @@ export const listProjectsServerFn = createServerFn({ method: "GET" })
       [data.organizationId]
     );
 
-    return result.rows;
+    return result.rows.map((project) => ({
+      ...project,
+      id: publicId("prj", project.id),
+    }));
   });
 
 /** Set the active project for the current user. */
@@ -140,7 +137,7 @@ export const setActiveProjectServerFn = createServerFn({ method: "POST" })
 
     await getAuthPool().query(
       `UPDATE "user" SET "activeProjectId" = $1 WHERE id = $2`,
-      [data.projectId, context.user.id]
+      [publicId("prj", data.projectId), context.user.id]
     );
     return { success: true };
   });

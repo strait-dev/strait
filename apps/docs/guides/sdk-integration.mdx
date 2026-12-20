@@ -3,166 +3,153 @@ title: "SDK Integration"
 description: "Write job handlers that receive payloads, report progress, and return results."
 ---
 
-This guide shows how to write job handlers with the official SDKs.
+This guide shows how to write a job handler. Your code runs on your servers. Strait calls it, tracks the run, and gives it a short-lived token to report back.
 
-Your code runs in your infrastructure. Strait calls it, tracks the run, and gives the handler a short-lived token for progress updates.
+<Warning>
+The published TypeScript SDK (`@strait/ts`) still calls the routes of v1, so it does not work with Strait v2 yet. The examples here use plain HTTP, which works from any language.
+</Warning>
 
-<Info>
-  For per-language API documentation, see the [SDK Reference](/sdks/overview).
-</Info>
+## Set Up
 
-## Install and Configure
+You need an API key and the address of your Strait:
 
-<CodeGroup>
-  ```bash TypeScript
-  npm install @strait/ts
-  ```
-
-  ```bash Python
-  pip install strait-python
-  ```
-
-  ```bash Go
-  go get github.com/strait-dev/strait-go
-  ```
-</CodeGroup>
-
-Create a `strait.json` at your project root with `strait init`, then set `STRAIT_API_KEY` in your environment. See [SDK Configuration](/sdks/configuration).
-
----
-
-## Writing a Job Handler
-
-When Strait triggers a job, it calls your HTTP endpoint with the run payload and an SDK token.
-
-```typescript
-app.post('/jobs/send-email', async (req, res) => {
-  const { payload, run_id, attempt } = req.body;
-  const token = req.headers['x-sdk-token'];
-
-  const ctx = createRunContext({ token });
-
-  await ctx.log('Sending email to ' + payload.to);
-  await ctx.heartbeat();
-
-  const result = await sendEmail(payload);
-
-  res.json({ sent: true, messageId: result.id });
-});
+```bash
+export STRAIT_API_KEY="strait_..."
+export STRAIT_BASE_URL="http://localhost:8080"
 ```
 
-Strait delivers the request with:
+Keep the signing secret of the job too. Strait shows it once, when you create the job or rotate the secret:
 
-- **`req.body.payload`**: the data you passed when triggering the job.
-- **`req.body.run_id`**: unique identifier for this run.
-- **`req.body.attempt`**: which attempt this is (starts at 1, increments on retry).
-- **`x-sdk-token` header**: a short-lived JWT for calling SDK endpoints during execution.
+```bash
+export STRAIT_SIGNING_SECRET="..."
+```
 
 ---
 
-## SDK Run Context
+## Write a Job Handler
 
-The run context gives your job handler methods to communicate state back to Strait:
-
-| Method | Purpose |
-|---|---|
-| `log(message, level?)` | Send structured logs visible in the dashboard |
-| `heartbeat()` | Signal the job is alive (call every 30s in long-running jobs) |
-| `checkpoint(state)` | Save resumable state; on retry, your handler receives this state |
-| `spawnChild(jobName, payload)` | Create a child job run |
-| `progress(percent, message?)` | Report completion percentage |
-| `annotate(key, value)` | Attach metadata (max 50 annotations per run) |
-| `output(data)` | Store structured results or artifacts |
-| `waitForEvent(eventKey, timeoutSecs)` | Pause until an external event arrives |
-
-### Long-Running Job with Checkpoints
+Strait sends a `POST` to the `endpoint_url` of the job. The body is the payload of the trigger, byte for byte. The facts about the run are in headers.
 
 ```typescript
-app.post('/jobs/process-csv', async (req, res) => {
-  const { payload } = req.body;
-  const ctx = createRunContext({ token: req.headers['x-sdk-token'] });
+import { createHmac, timingSafeEqual } from "node:crypto";
+import express from "express";
 
-  const rows = await fetchRows(payload.fileUrl);
-  let processed = payload.checkpoint?.processed ?? 0;
+const app = express();
 
-  for (let i = processed; i < rows.length; i++) {
-    await processRow(rows[i]);
-    processed = i + 1;
+function isFromStrait(req: express.Request): boolean {
+  const timestamp = req.header("X-Strait-Timestamp") ?? "";
+  const runId = req.header("X-Run-ID") ?? "";
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
+    return false;
+  }
+  const digest = createHmac("sha256", process.env.STRAIT_SIGNING_SECRET ?? "")
+    .update(`${timestamp}.${runId}.`)
+    .update(req.body)
+    .digest("hex");
+  const expected = Buffer.from(`v1=${digest}`);
+  const actual = Buffer.from(req.header("X-Strait-Signature") ?? "");
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
 
-    if (processed % 100 === 0) {
-      await ctx.checkpoint({ processed });
-      await ctx.progress(Math.round((processed / rows.length) * 100));
-      await ctx.heartbeat();
-    }
+app.post("/jobs/send-email", express.raw({ type: "*/*" }), async (req, res) => {
+  if (!isFromStrait(req)) {
+    res.status(401).end();
+    return;
   }
 
-  res.json({ totalProcessed: processed });
+  const payload = JSON.parse(req.body.toString());
+  const result = await sendEmail(payload);
+
+  res.json({ sent: true, message_id: result.id });
 });
 ```
 
----
+The headers that a handler uses most:
 
-## Authoring DSL
+| Header | Use it for |
+|---|---|
+| `X-Run-ID` | The id of the run. |
+| `X-Attempt` | Which attempt this is. It starts at 1. |
+| `X-Run-Token` | The token for the calls below. |
+| `Strait-Idempotency-Key` | Doing the work only once. It is the same on every attempt of a run. |
+| `Strait-Deadline` | When the call must be over. |
 
-For TypeScript, the SDK provides `defineJob` and `definePipeline` helpers for typed job and pipeline definitions:
-
-```typescript
-import { defineJob } from '@strait/ts';
-
-export const sendEmail = defineJob({
-  name: 'send-email',
-  retry: { maxAttempts: 3, backoff: 'exponential' },
-  timeout: '30s',
-  handler: async (ctx, payload: { to: string; subject: string }) => {
-    await ctx.log(`Sending to ${payload.to}`);
-    return await mailer.send(payload);
-  },
-});
-```
-
-See [TypeScript SDK](/sdks/typescript) and [Python SDK](/sdks/python) for language-specific DSL documentation.
+[What your endpoint receives](/concepts/jobs#what-your-endpoint-receives) lists all of them, and [how the response is read](/concepts/jobs#how-the-response-is-read) says which answers are retried.
 
 ---
 
-## Testing
+## Report Back to Strait
 
-Use `createTestContext` to unit test job handlers without connecting to Strait:
+While the handler works, it can call the routes of its own run with the run token:
+
+| Route | Purpose |
+|---|---|
+| `POST /v2/sdk/runs/{run_id}/events` | Write log lines and annotations to the timeline of the run |
+| `POST /v2/sdk/runs/{run_id}/progress` | Report how far the run is |
+| `POST /v2/sdk/runs/{run_id}/heartbeat` | Say that a long run is alive. Send it every 30 seconds |
+| `POST /v2/sdk/runs/{run_id}/checkpoints` | Save where the work is |
+| `POST /v2/sdk/runs/{run_id}/outputs` | Save a named output |
+| `POST /v2/sdk/runs/{run_id}/spawn` | Start a child run |
+| `POST /v2/sdk/runs/{run_id}/wait-for-event` | Wait until an event arrives |
+
+### A Long Job
+
+This job reports its progress after every 100 rows. A small function is all the client it needs:
 
 ```typescript
-import { createTestContext } from '@strait/ts/testing';
-
-test('send-email handler', async () => {
-  const ctx = createTestContext();
-
-  const result = await sendEmail.handler(ctx, {
-    to: 'alice@example.com',
-    subject: 'Hello',
+async function report(runId: string, token: string, route: string, body?: unknown) {
+  const res = await fetch(`${process.env.STRAIT_BASE_URL}/v2/sdk/runs/${runId}/${route}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
+  if (!res.ok) {
+    throw new Error(`strait answered ${res.status} to ${route}`);
+  }
+}
 
-  expect(result.messageId).toBeDefined();
-  expect(ctx.logs).toContainEqual(
-    expect.objectContaining({ message: expect.stringContaining('alice') })
-  );
-});
+async function processFile(runId: string, token: string, rows: Row[]) {
+  for (const [i, row] of rows.entries()) {
+    await processRow(row);
+
+    const done = i + 1;
+    if (done % 100 === 0) {
+      await report(runId, token, "checkpoints", { state: { done } });
+      await report(runId, token, "progress", {
+        percent: Math.round((done / rows.length) * 100),
+        message: `${done} of ${rows.length} rows`,
+      });
+      await report(runId, token, "heartbeat");
+    }
+  }
+}
 ```
 
-The test context captures logs, checkpoints, and heartbeats so you can assert on them without calling Strait.
+A `409` or a `410` says that the run is no longer yours: it was canceled, it ended, or another attempt took over. Stop the work.
+
+---
+
+## Test a Handler
+
+A handler is an HTTP endpoint, so test it like one. Send it a payload, sign the request with a test secret, and check the answer. Point `STRAIT_BASE_URL` at a small fake server to see what the handler reports.
+
+`POST /v2/jobs/{job_id}/endpoint/verify` sends a signed test request to the real endpoint and says whether it answered.
 
 ---
 
 ## Next Steps
 
 <CardGroup cols={2}>
-  <Card title="TypeScript Quickstart" icon="js" href="/sdks/typescript-quickstart">
-    Trigger your first run from TypeScript.
+  <Card title="Create a Production Job" icon="briefcase" href="/guides/production-job">
+    Create the job that calls your handler.
   </Card>
-  <Card title="Python Quickstart" icon="python" href="/sdks/python-quickstart">
-    Trigger your first run from Python.
+  <Card title="Other Languages" icon="globe" href="/sdks/other-languages">
+    Check the signature and report back from another language.
   </Card>
-  <Card title="Go Quickstart" icon="golang" href="/sdks/go-quickstart">
-    Trigger your first run from Go.
+  <Card title="Run Private Workers" icon="server" href="/guides/private-workers">
+    Run the code in a worker, with no public address.
   </Card>
-  <Card title="Configuration" icon="gear" href="/sdks/configuration">
-    Configure SDK clients with `strait.json` or environment variables.
+  <Card title="TypeScript Reference" icon="js" href="/sdks/typescript">
+    Read what the TypeScript SDK offers.
   </Card>
 </CardGroup>

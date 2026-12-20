@@ -10,7 +10,8 @@
  * resolution issues in monorepo setups.
  */
 import { getMigrations } from "better-auth/db/migration";
-import { getAuth } from "../src/lib/auth.server";
+import { getAuth, getAuthPool } from "../src/lib/auth.server";
+import { runDataMigrations } from "./data-migrations";
 
 const dryRun = process.argv.includes("--dry");
 
@@ -21,9 +22,9 @@ async function migrate() {
     (await getAuth()).options
   );
 
-  if (toBeCreated.length === 0 && toBeAdded.length === 0) {
+  const upToDate = toBeCreated.length === 0 && toBeAdded.length === 0;
+  if (upToDate) {
     console.log("No pending migrations. Database schema is up to date.");
-    process.exit(0);
   }
 
   if (toBeCreated.length > 0) {
@@ -48,13 +49,17 @@ async function migrate() {
   }
 
   if (dryRun) {
+    await runDataMigrations(getAuthPool(), { dryRun });
     console.log("Dry run complete. No changes applied.");
     process.exit(0);
   }
 
-  console.log("Applying migrations...");
-  await runMigrations();
-  console.log("Migrations applied successfully.");
+  if (!upToDate) {
+    console.log("Applying migrations...");
+    await runMigrations();
+    console.log("Migrations applied successfully.");
+  }
+  await runDataMigrations(getAuthPool(), { dryRun });
   process.exit(0);
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -264,7 +265,7 @@ func TestEndToEndWebhookDelivery(t *testing.T) {
 
 		receivedHeaders.
 			Get("Content-Type"))
-	require.Equal(t, d.ID, receivedHeaders.
+	require.Equal(t, publicid.Encode(domain.IDPrefixWebhookDelivery, d.ID), receivedHeaders.
 		Get("X-Strait-Delivery-Id"))
 
 	var bodyMap map[string]any
@@ -502,7 +503,7 @@ func TestConcurrentWebhookDeliveries(t *testing.T) {
 	var totalRequests atomic.Int32
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		deliveryID := r.Header.Get("X-Strait-Delivery-Id")
+		deliveryID := publicid.UUID(r.Header.Get("X-Strait-Delivery-Id"))
 		if _, loaded := deliveredIDs.LoadOrStore(deliveryID, true); loaded {
 			assert.Failf(t, "test failure", "duplicate delivery for ID %s", deliveryID)
 		}

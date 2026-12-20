@@ -41,7 +41,7 @@ func TestTenant(t *testing.T) {
 		w := newWorld(t)
 		env := newID()
 		a := w.step(t, func(r *approvals.StepRequest) { r.EnvironmentID = env })
-		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, EnvironmentID: newID(), Scopes: []string{domain.ScopePipelinesWrite}}
+		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, EnvironmentID: newID(), Scopes: []string{domain.PermissionPipelinesWrite}}
 		_, err := w.s.Decide(t.Context(), w.scope, key, approve(a))
 		require.ErrorIs(t, err, approvals.ErrApprovalNotFound)
 		key.EnvironmentID = env

@@ -342,7 +342,7 @@ func ResumesToWaiting(pausedGeneration int64, pausedWaits int, generation int64,
 // workflowCancelSQL cancels one unfinished workflow run of the project. It locks what an end of a child locks and
 // closes the open attempt in the same statement, so a save after it is refused with run_ended (specs/deadline, rules 1
 // and 2), and the cleanup run is created by the trigger of the move.
-var workflowCancelSQL = moveRunsSQL(
+var workflowCancelSQL = moveRunsSQL(movesNoJobRun,
 	`SELECT id FROM runs WHERE id = $3::uuid AND project_id = $4::uuid AND kind = 'workflow'
 	   AND ($5::text = '' OR environment_id = NULLIF($5::text, '')::uuid)
 	   AND state IN `+runUnfinishedStates+` ORDER BY id FOR UPDATE`,
@@ -359,14 +359,24 @@ SELECT state FROM runs WHERE id = $1::uuid AND project_id = $2::uuid AND kind = 
 // below it, in one transaction. A call still under way hears of it at its next save, which is refused. A canceled run
 // is left as it is; another ended run is ErrWorkflowRunFinal.
 func (q *Queries) CancelWorkflowRun(ctx context.Context, scope TenantScope, runID, reason string, now time.Time) (WorkflowRunControl, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelWorkflowRun")
+	control, _, err := q.CancelWorkflowRunTree(ctx, scope, runID, reason, now)
+	return control, err
+}
+
+// CancelWorkflowRunTree is CancelWorkflowRun that also returns the jobs of the runs it canceled below the run, each
+// once: runs may wait for an end of them, and the caller releases those after the commit.
+func (q *Queries) CancelWorkflowRunTree(ctx context.Context, scope TenantScope, runID, reason string, now time.Time) (WorkflowRunControl, []string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.CancelWorkflowRunTree")
 	defer span.End()
 
 	bound, projectID, environmentID, err := q.forWrite(ctx, scope)
 	if err != nil {
-		return WorkflowRunControl{}, fmt.Errorf("cancel workflow run: %w", err)
+		return WorkflowRunControl{}, nil, fmt.Errorf("cancel workflow run: %w", err)
 	}
-	var out WorkflowRunControl
+	var (
+		out    WorkflowRunControl
+		jobIDs []string
+	)
 	err = bound.RunInTx(ctx, func(ctx context.Context, tx *Queries) error {
 		var from string
 		err := tx.db.QueryRow(ctx, workflowCancelSQL, now, reason, runID, projectID, environmentID).Scan(&from)
@@ -378,14 +388,14 @@ func (q *Queries) CancelWorkflowRun(ctx context.Context, scope TenantScope, runI
 		}
 		out = WorkflowRunControl{From: domain.RunStateName(from), To: domain.RunStateCanceled, Changed: true}
 		below, err := tx.cancelDescendantsOf(ctx, []string{runID}, now, "parent run canceled", "")
-		out.Children = below.Count
+		out.Children, jobIDs = below.Count, below.JobIDs
 		return err
 	})
 	if err != nil {
 		// out names the state of an ended run, so the caller can tell it with ErrWorkflowRunFinal.
-		return out, fmt.Errorf("cancel workflow run: %w", err)
+		return out, nil, fmt.Errorf("cancel workflow run: %w", err)
 	}
-	return out, nil
+	return out, jobIDs, nil
 }
 
 // workflowRunNotCanceled tells why a cancel moved nothing: the run is not there, or it has ended.

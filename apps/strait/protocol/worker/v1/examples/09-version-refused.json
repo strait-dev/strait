@@ -1,0 +1,40 @@
+{
+  "title": "A worker that speaks a newer protocol than the server",
+  "exchange": [
+    {
+      "from": "worker",
+      "refused": "registration.protocol_version",
+      "message": {
+        "registration": {
+          "worker_id": "worker-1",
+          "name": "Receipts",
+          "queues": ["default"],
+          "job_slugs": ["send-receipt"],
+          "sdk_version": "2.0.0",
+          "sdk_language": "typescript",
+          "hostname": "ip-10-0-0-1",
+          "slots_total": 8,
+          "slots_available": 8,
+          "metadata": {
+            "region": "us-east-1"
+          },
+          "protocol_version": "9.0"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "Nothing was registered.",
+      "end": {
+        "status": "FAILED_PRECONDITION",
+        "error": {
+          "code": "ERROR_CODE_SERVER_OLDER",
+          "message": "this worker speaks a newer protocol than the server, which speaks 1.0: upgrade the server or use an older SDK",
+          "field": "registration.protocol_version",
+          "minimum_version": "1.0",
+          "maximum_version": "1.0"
+        }
+      }
+    }
+  ]
+}

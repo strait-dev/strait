@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -41,7 +42,7 @@ func newShutdownEndpoint(t *testing.T) *shutdownEndpoint {
 		releaseOne: make(chan struct{}),
 	}
 	e.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		runID := r.Header.Get("X-Run-ID")
+		runID := publicid.UUID(r.Header.Get("X-Run-ID"))
 		e.mu.Lock()
 		e.calls[runID]++
 		e.mu.Unlock()

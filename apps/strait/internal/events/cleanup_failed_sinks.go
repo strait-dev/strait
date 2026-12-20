@@ -32,7 +32,7 @@ type cleanupFailedMessage struct {
 	ProjectID     string    `json:"project_id"`
 	RunID         string    `json:"run_id"`
 	Seq           int64     `json:"seq"`
-	State         string    `json:"state"`
+	Status        string    `json:"status"`
 	Timestamp     time.Time `json:"timestamp"`
 	Type          string    `json:"type"`
 	Version       int       `json:"version"`
@@ -61,7 +61,7 @@ func (r *Relay) buildCleanupFailed(e *batchEvent, due time.Time) error {
 	c := e.cleanup
 	payload, err := json.Marshal(cleanupFailedMessage{
 		EventID: domain.PublicEventID(e.event.ID), FailureReason: c.FailureReason, ParentRunID: c.ParentRunID,
-		ProjectID: e.event.ProjectID, RunID: c.RunID, Seq: e.event.Seq, State: c.State,
+		ProjectID: e.event.ProjectID, RunID: c.RunID, Seq: e.event.Seq, Status: c.State,
 		Timestamp: e.event.CreatedAt.UTC(), Type: domain.WebhookEventCleanupFailed, Version: e.event.Version,
 		VersionID: c.VersionID, WorkflowID: c.WorkflowID,
 	})

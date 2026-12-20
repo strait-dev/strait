@@ -293,7 +293,7 @@ func TestTheStaticJobRunsTheGuards(t *testing.T) {
 		require.True(t, found)
 		goChecks, _, _ = strings.Cut(goChecks, "\n          fi\n")
 		assert.Contains(t, goChecks, `"guards=cd apps/strait && go run ./cmd/ciplan guards"`)
-		assert.True(t, choose(pr, []string{"apps/strait/internal/api/runs.go"}, true, true).Checks["go"])
+		assert.True(t, choose(pr, []string{"apps/strait/internal/rest/runs.go"}, true, true).Checks["go"])
 	})
 	t.Run("TOOL-182 the repository scan runs on every pull request, whatever changed", func(t *testing.T) {
 		t.Parallel()
@@ -304,14 +304,14 @@ func TestTheStaticJobRunsTheGuards(t *testing.T) {
 			{".github/workflows/lint.yml"},
 			{"apps/app/src/main.tsx"},
 			{"README.md"},
-			{"apps/strait/internal/api/runs.go"},
+			{"apps/strait/internal/rest/runs.go"},
 		} {
 			assert.True(t, choose(pr, changed, true, false).Checks["repository"], changed)
 		}
 	})
-	t.Run("TOOL-182 a platform scope opened in internal/api runs the store test that lists them", func(t *testing.T) {
+	t.Run("TOOL-182 a platform scope opened in internal/rest runs the store test that lists them", func(t *testing.T) {
 		t.Parallel()
-		s := choose(pr, []string{"apps/strait/internal/api/runs.go"}, true, true)
+		s := choose(pr, []string{"apps/strait/internal/rest/runs.go"}, true, true)
 		require.True(t, s.Checks["go"])
 		var runs []string
 		for _, run := range goTests(sourceGuards) {

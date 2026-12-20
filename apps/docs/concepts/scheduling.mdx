@@ -1,6 +1,6 @@
 ---
-title: "Scheduling"
-description: "Run jobs and pipelines on a schedule, after a delay, or inside an execution window."
+title: "Schedules"
+description: "Start jobs, pipelines and workflows on a schedule, after a delay, or inside a run window."
 icon: "calendar"
 ---
 
@@ -10,22 +10,92 @@ icon: "calendar"
 - [Create a production job](/guides/production-job)
 - [Troubleshoot queued runs](/guides/troubleshooting-runs-queued)
 
-Scheduling lets Strait create runs without a manual API call. Use it for recurring jobs, delayed work, and workloads that should only run during specific hours.
+A schedule starts a job, a pipeline or a workflow again and again, at the times of a cron expression. It is a thing of its own that points at its target. One target can have several schedules, each with its own name, time zone and payload.
 
-## Cron Schedules
+This page also covers the two other ways to choose when a run starts: a delayed run and a run window.
 
-Add a `cron` expression to a job or pipeline to run it automatically.
+## Create a Schedule
 
-```json
-{
-  "name": "Daily Report",
-  "slug": "daily-report",
-  "cron": "0 9 * * 1-5",
-  "timezone": "America/New_York"
-}
+```bash
+curl -X POST http://localhost:8080/v2/schedules \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "weekday-report",
+    "target": { "kind": "job", "id": "job_01ma47ahe7fhfrztc0j3r8me8g" },
+    "cron": "0 9 * * 1-5",
+    "timezone": "America/New_York",
+    "overlap_policy": "skip",
+    "payload": { "report": "daily" }
+  }'
 ```
 
-Strait uses standard five-field cron expressions:
+| Field | Meaning |
+| :--- | :--- |
+| `name` | Tells the schedules of one target apart, so each has a name of its own. It has 1 to 255 characters. |
+| `target` | What to start: its `kind` (`job`, `pipeline` or `workflow`) and its `id`. |
+| `cron` | When to start it. See [Cron Expressions](#cron-expressions). |
+| `timezone` | An IANA name such as `Europe/Paris`, or `UTC`. Without one, the schedule uses the time zone of the project. An unknown name is refused. |
+| `overlap_policy` | What happens while an earlier run is still active. See [Overlap Policies](#overlap-policies). |
+| `payload` | The payload of every run that the schedule starts. It obeys the same size limits and the same [payload schema](/concepts/jobs#payload-schema) as a trigger. |
+
+A job, a pipeline or a workflow has at most 100 schedules.
+
+### Permissions
+
+To create, change or resume a schedule, a key or a person needs `schedules:write` and the `trigger` permission of the target, such as `jobs:trigger`. Without the second one, a schedule would be a way around it. To list and read schedules, `schedules:read` is enough. `schedules:write` alone can pause and delete one.
+
+## Manage Schedules
+
+| Operation | Method and path |
+| :--- | :--- |
+| List schedules | `GET /v2/schedules` |
+| Create a schedule | `POST /v2/schedules` |
+| Read a schedule | `GET /v2/schedules/{schedule_id}` |
+| Change a schedule | `PATCH /v2/schedules/{schedule_id}` |
+| Delete a schedule | `DELETE /v2/schedules/{schedule_id}` |
+| Pause a schedule | `POST /v2/schedules/{schedule_id}/pause` |
+| Resume a schedule | `POST /v2/schedules/{schedule_id}/resume` |
+
+`GET /v2/schedules?target_id=job_...` lists the schedules of one target, and `?kind=pipeline` those of one kind.
+
+A schedule belongs to the project, not to the person or key that made it. It goes on firing after that person leaves the project or that key is revoked or loses its permissions.
+
+A change takes effect at once. It is saved together with the next time the schedule fires.
+
+An answer also says what the schedule did and what it does next:
+
+| Field | Meaning |
+| :--- | :--- |
+| `next_fire_at` | When it fires next. It is `null` for a paused schedule. |
+| `last_fired_at`, `last_run_id` | The last scheduled time that started a run, and that run. |
+| `last_refused_at`, `last_refused_reason` | The last scheduled time that started no run, and why. |
+| `paused_at`, `pause_reason` | When it was paused, and the reason the person gave. |
+
+### Pause and Resume
+
+A paused schedule does not fire. When you resume it, it fires at the next time that matches. Times that passed while it was paused are not run. Runs that are already active go on.
+
+A schedule also starts no run while its target is off. It stays as it is, and `last_refused_reason` says why:
+
+| Reason | The target |
+| :--- | :--- |
+| `job_paused` | is a paused job. |
+| `job_disabled`, `pipeline_disabled`, `workflow_disabled` | is disabled. |
+| `workflow_archived` | is an archived workflow. |
+| `payload_invalid` | has a payload schema now that the payload of the schedule does not match. |
+
+### Delete
+
+| What you delete or archive | What happens to its schedules |
+| :--- | :--- |
+| A schedule | It stops. Its past runs stay, and keep the id and the name of the schedule. |
+| A job or a pipeline | Its schedules are deleted with it. |
+| A workflow, which can only be archived | Its schedules stop. |
+
+## Cron Expressions
+
+Strait uses standard cron expressions with five fields:
 
 | Expression | Runs |
 | :--- | :--- |
@@ -34,43 +104,43 @@ Strait uses standard five-field cron expressions:
 | `0 9 * * 1-5` | Weekdays at 9:00 AM |
 | `30 2 1 * *` | 2:30 AM on the first day of each month |
 
-If no timezone is set, schedules run in UTC.
+Descriptors such as `@daily` and `@every 15m` work too. An `@every` schedule counts from a fixed point on the clock, not from when you saved it, so `@every 15m` fires at :00, :15, :30 and :45.
 
-A job's `timezone` is an IANA name such as `Europe/Paris`, or `UTC`. An unknown name is refused with `400` when you save the job.
+A schedule cannot fire more often than once a minute. A shorter interval, such as `@every 30s`, is refused. A project can set a longer shortest interval.
 
-Pipeline schedules also accept descriptors such as `@daily` and `@every 15m`. An `@every` schedule counts from a fixed point on the clock, not from when you saved it, so `@every 15m` fires at :00, :15, :30, and :45.
+### Daylight Saving Time
 
-A schedule cannot fire more often than once a minute. The API refuses a shorter interval such as `@every 30s`.
+A schedule fires at its time on the clock of its time zone. On the days the clocks change:
 
-### Daylight saving time
+- **A time that does not exist** fires once, at the first valid minute after the gap. An example is `30 2 * * *` on the day when 02:00 to 03:00 is skipped.
+- **A time that happens twice** fires once, at its first occurrence. An example is `30 1 * * *` on the day the clocks go back.
+- **An hourly or finer schedule** fires every hour or minute of real time. It does not skip or repeat one.
 
-A schedule fires at its wall-clock time in the schedule's timezone. On the days the clocks change:
+The rules of a time zone come from the time zone data of the running server. When a law changes them, the change takes effect when that data is updated.
 
-- **A time that does not exist** (for example `30 2 * * *` on the spring-forward day, when 02:00 to 03:00 is skipped) fires once, at the first valid minute after the gap.
-- **A time that happens twice** (for example `30 1 * * *` on the fall-back day) fires once, at its first occurrence.
-- **An hourly or finer schedule** keeps firing every hour or minute in real time and does not skip or repeat an instant.
+## Overlap Policies
 
-Zones with half-hour or 45-minute offsets use the time zone database in the running server, so a change to a zone's rules by law takes effect when the server's time zone data is updated.
+`overlap_policy` decides what happens when a schedule fires while an earlier run of the target is still active.
 
-### Pausing, resuming, and deleting
+| Policy | Behavior |
+| :--- | :--- |
+| `allow` | Start the new run anyway. This is the default. |
+| `skip` | Skip this time when another run is still active. |
+| `cancel_running` | Cancel the unfinished runs of the target and their child runs, and start the new one. |
 
-A paused job does not fire. Resuming schedules the next matching time; times that passed while the job was paused are not run. Runs that are already in flight are not changed by pausing, resuming, or clearing the schedule. A schedule change or delete takes effect at once: it is saved together with the next time the schedule fires.
+Use `skip` for maintenance, syncs and reports, where a second copy would do the same work twice. Use `allow` when each time stands for separate work.
 
-<Note>
-  A disabled job does not create scheduled runs.
-</Note>
+`cancel_running` cancels every unfinished run of the target, whatever started it: an earlier scheduled run, a run started through the API, or a replay. For a pipeline, the steps that the canceled runs completed are [undone](/concepts/compensating-transactions), as for every canceled run.
 
-## Missed Times
+The policy belongs to the schedule, but it looks at every open run of the target, whatever started it. Two times of one project that fire together are decided one after the other, so both cannot pass `skip`. Two schedules of one target with `cancel_running` that fire at the same time keep both of their runs.
 
-If Strait was not running when a schedule was due, it starts **one** run for the most recent missed time when it comes back, then goes on normally. Earlier missed times are not run.
+`max_concurrent_runs` of a pipeline applies to every start, scheduled or not.
 
-This catch-up run is treated like any other scheduled run: the overlap policy, the execution window, and your project limits apply to it. If one of them skips it, Strait does not try that time again. Times missed before you last changed the schedule are not run: its cron expression or its time zone, or whether it is paused or enabled. Other edits to the job or pipeline, such as a new timeout, keep the catch-up run.
+## The Runs of a Schedule
 
-Each scheduled time creates at most one run, even when several Strait processes run the scheduler or one of them restarts in the middle of a fire. One process fires schedules at a time. When it stops, another takes over within a few seconds; if its database connection is lost without closing, the takeover waits for the database to notice.
+A run that a schedule started has its id in `schedule_id`. It keeps that id and the name of the schedule after the schedule is deleted.
 
-While a project is suspended its schedules do not fire. When it is active again, the most recent missed time of each schedule is run once, as above.
-
-A fire that fails, or whose process stops before the run exists, is tried again for as long as it is the schedule's most recent time. A job fire is retried after two seconds, then at longer intervals up to a minute apart. A pipeline fire is retried the same way, and one whose process stopped is retried once its two minute claim ends. A pipeline fire that stalls for longer than that and finishes after another process retried it adds no second run: Strait stores one cron run per pipeline and `tags.cron_fire_key`.
+Each scheduled time starts at most one run, even when several Strait processes run or one of them stops in the middle.
 
 To see which time a run stands for:
 
@@ -79,94 +149,61 @@ To see which time a run stands for:
 | Job run | `metadata._scheduled_at` | `metadata._catch_up` is `"true"` |
 | Pipeline run | `tags.cron_scheduled_at` | `tags.cron_catch_up` is `"true"` |
 
+Only Strait can start a scheduled run. A trigger that sends `triggered_by: "cron"`, or a tag key that starts with `cron_`, is refused.
+
+### Missed Times
+
+If Strait was not running when a schedule was due, it starts **one** run when it comes back, for the most recent missed time. Earlier missed times are not run.
+
+This catch-up run is like any other scheduled run: the overlap policy, the run window and the limits of the project apply to it. If one of them skips it, Strait does not try that time again. Times that were missed before you last changed the cron expression or the time zone of the schedule, or paused or resumed it, are not run.
+
+While a project is suspended, its schedules do not fire. When it is active again, the most recent missed time of each schedule is run once.
+
+### Skipped Times
+
+A time starts no run when the overlap policy, `max_concurrent_runs`, an archived environment, or a limit of the project or job refuses it. That time is not tried again. Strait records it as a `trigger.rejected` event with the target and the reason.
+
+A fire that fails for another reason, such as a database that does not answer, is tried again for as long as it is the most recent time of the schedule.
+
 ## Delayed Runs
 
-Set `scheduled_at` when triggering a job to create a run for a future time. The path takes the job's `id`, not its slug.
+Set `scheduled_at` when you trigger a job to create one run for a later time. No schedule is made.
 
 ```bash
-curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
-  -H "Authorization: Bearer strait_..." \
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "payload": {
       "to": "customer@example.com",
       "template": "trial-ending"
     },
-    "scheduled_at": "2026-05-08T14:00:00Z"
+    "scheduled_at": "2027-05-08T14:00:00Z"
   }'
 ```
 
-Use delayed runs for reminders, follow-ups, billing checks, and other one-time work that should happen later. If Strait is down at `scheduled_at`, the run is queued as soon as it is back, and its [start deadline](/concepts/runs#timeouts) counts from then.
+Use a delayed run for reminders, follow-ups and other work that happens once. If Strait is down at `scheduled_at`, the run is queued as soon as it is back, and its [start deadline](/concepts/runs#timeouts) counts from then.
 
-## Execution Windows
+`POST /v2/runs/{run_id}/reschedule` moves a delayed job run to another time.
 
-Use `execution_window_cron` when a job may be triggered at any time but should only run during approved windows.
+## Run Windows
 
-```json
-{
-  "execution_window_cron": "* 9-16 * * 1-5"
-}
-```
-
-The window is open during every minute that the expression matches. This example is open on weekdays from 9:00 to 16:59. An expression with a fixed minute, such as `0 9 * * *`, opens the window for that one minute only.
-
-A run triggered or scheduled outside the window is delayed until the window next opens, and its time to live starts then. The window follows the job's timezone, or the project's when the job has none, and UTC when neither is set. On the days the clocks change, a window inside the skipped hour does not open that day, and a window inside the repeated hour opens twice.
-
-## Overlap Policies
-
-Use `cron_overlap_policy` to choose what happens when a scheduled job fires while an earlier run is still active.
-
-| Policy | Behavior |
-| :--- | :--- |
-| `allow` | Create a new run every time the schedule fires. |
-| `skip` | Skip this tick if another run is still active. |
-| `cancel_running` | Cancel the job's unfinished runs and their child runs, and create the new one. |
-
-Strait decides the scheduled runs of a project one batch at a time, so two scheduled times that fire together cannot both pass `skip`.
-
-`cancel_running` cancels every unfinished run of the job, whatever started it: an earlier scheduled run, but also a run triggered through the API, a replay or a retry that is still active. A scheduled fire never cancels the run of a later scheduled time, because a schedule moves to its next time in the same transaction that creates the run of the fire, so one scheduler cannot fire an earlier time after a later one has run. Runs that were canceled are listed with the reason `canceled by cron overlap policy: cancel_running`.
+Set `run_window_cron` on a job when it may be triggered at any time but should only run during some hours.
 
 ```json
 {
-  "cron": "*/5 * * * *",
-  "cron_overlap_policy": "skip"
+  "run_window_cron": "* 9-16 * * 1-5",
+  "timezone": "America/New_York"
 }
 ```
 
-Use `skip` for maintenance jobs, syncs, and reports where only the latest scheduled run matters.
+The window is open during every minute that the expression matches. This one is open on weekdays from 9:00 to 16:59. An expression with a fixed minute, such as `0 9 * * *`, opens the window for that one minute only.
 
-Use `allow` when each tick represents separate work that must run.
-
-The default is `allow`. The API refuses any other value.
-
-## Pipeline Schedules
-
-Pipelines can also run on cron schedules, with the same time zones, catch-up and overlap policies as jobs. Use `cron_overlap_policy` to choose what happens while an earlier run is active.
-
-```json
-{
-  "cron": "0 2 * * *",
-  "cron_timezone": "UTC",
-  "cron_overlap_policy": "skip"
-}
-```
-
-`cron_timezone` follows the rule of a job's `timezone`: an IANA name or `UTC`. An unknown name is refused with `400` when you save the pipeline.
-
-`skip` is useful for long-running pipelines where a second copy would produce duplicate work. `cancel_running` starts the new run, also at `max_concurrent_runs`, and then cancels the older active runs of the pipeline with their step runs. The steps those runs completed are [undone](/concepts/compensating-transactions), as for every canceled run.
-
-The scheduled run carries the tags `cron_scheduled_at` with its scheduled time and `cron_catch_up` when it stands for times that were missed.
-
-The overlap policy applies to scheduled runs. `max_concurrent_runs` applies to every trigger. Strait counts the running runs in the same transaction that creates the new one, so two triggers that arrive together cannot both take the last place. A scheduled time that is refused by either setting is skipped and not tried again. A manual trigger or a retry of a pipeline run at the limit is refused with `409`.
-
-Only the scheduler starts scheduled runs. A trigger request with `triggered_by: "cron"`, or with a tag key that starts with `cron_`, is refused with `400`.
-
-## Skipped Times
-
-A scheduled time that starts no run because the overlap policy, `max_concurrent_runs`, an archived environment or a project or job limit refuses it is not tried again. Strait records it as a `trigger.rejected` event with the job or pipeline and the reason.
+The window belongs to the job and holds for every run of it, not only for scheduled ones. A run that starts outside the window waits until the window opens next, and its time to live starts then. The window follows the time zone of the job, or of the project when the job has none. On the days the clocks change, a window inside the skipped hour does not open, and a window inside the repeated hour opens twice.
 
 ## Related
 
 - [Jobs](/concepts/jobs)
 - [Pipelines](/concepts/pipelines)
+- [Code-First Workflows](/concepts/durable-workflows)
 - [Retry Strategies](/concepts/retry-strategies)

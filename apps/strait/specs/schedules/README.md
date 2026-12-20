@@ -75,8 +75,8 @@ minutes; up to 1 process death, 1 failed call, 1 lost leader session and 1 edit.
 | `Take` | `TakeDueSchedules`, `internal/store/schedules.go`, and `planSchedule`, `internal/scheduler/cron_plan.go` |
 | `Advance`, `JobClaim`, `JobCount`, `JobCommit` | one transaction: `MoveSchedules`, `ClaimCronFires` and `fireJobsInTx`, `internal/scheduler/cron_batch.go` |
 | `Fault`, `Defer` | the fire transaction rolls back and `MoveSchedules` puts the schedule off with `pending_since`, a compare-and-set on `next_fire_at` |
-| `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startCronPipelineRun` and `settleRefusedPipelineFire`, `internal/scheduler/cron.go` |
-| `WfTrigger` | `TriggerPipeline`; `CreatePipelineRunBootstrap`, `internal/store/pipeline_runs.go`; `idx_runs_pipeline_cron_fire` |
+| `WfClaim`, `WfRefused`, `WfExists`, `WfCount`, `WfKeep` | `startScheduledRun`, `internal/scheduler/cron_start.go`, with `GetCronFireRunID` and `CronFireKept` |
+| `WfTrigger` | `TriggerLoadedPipeline`; `CreatePipelineRunBootstrap`, `internal/store/pipeline_runs.go`; `idx_runs_pipeline_cron_fire` |
 | `WfAdvance` | `MoveSchedules` after the fire is decided |
 | `Edit` | `UpdateJob` or `UpdatePipeline` with the cron, time zone, pause and enabled state unchanged: the arm triggers do not run |
 | `Finish` | an active run reaches a final state |
@@ -95,7 +95,7 @@ minutes; up to 1 process death, 1 failed call, 1 lost leader session and 1 edit.
 
 Cron expressions, time zones and daylight saving (`cronLastDue` is taken to be right); a change
 of the schedule itself, pause, disable or delete while a pass runs
-(the arm triggers rewrite or delete the row, and the compare-and-set then leaves it alone); quotas,
+([schedule-edits](../schedule-edits/README.md)); workflow schedules, whose fire takes the path of a pipeline's; quotas,
 rate limits and throttled enqueues (each is a decision that claims the time); execution windows; the
 expiry and cleanup of kept claims (25 hours or more); manual triggers beside a fire; root steps of a
 pipeline run starting after the run is written; several schedules in one batch, which share a

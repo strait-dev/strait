@@ -31,7 +31,7 @@ const runOfPausedPipeline = `EXISTS (
 // of every writer of both (specs/lockorder), and stay locked until the commit: a pause that comes
 // meanwhile waits, and then finds the runs queued here (specs/pipelinepause).
 func releaseDueRunsSQL(due, order, set string) string {
-	return buildMoveRunsSQL(false,
+	return buildMoveRunsSQL(false, movesNoJobRun,
 		// run-kinds: job, workflow, agent, external. due finds them by index_state.
 		`SELECT r.id FROM runs r WHERE (SELECT count(*) FROM unpaused_pipelines) >= 0
 		   AND r.id IN (SELECT id FROM due_runs) AND `+due+`

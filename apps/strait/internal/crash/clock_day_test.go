@@ -132,20 +132,20 @@ func TestEngineClockDayAhead(t *testing.T) {
 	}
 
 	cronJob := func(name, expr string, fields map[string]any) string {
-		all := map[string]any{"cron": expr}
-		maps.Copy(all, fields)
-		id, err := s.CreateJobWith(ctx, JobSpec{Name: name, TimeoutSecs: 300}, JobOptions{EndpointURL: futureEP.URL(), Fields: all})
+		id, err := s.CreateJobWith(ctx, JobSpec{Name: name, TimeoutSecs: 300}, JobOptions{EndpointURL: futureEP.URL(), Fields: fields})
+		require.NoError(t, err)
+		_, err = s.CreateSchedule(ctx, id, expr, "")
 		require.NoError(t, err)
 		return id
 	}
 	everyMinuteEP := s.NewEndpoint(EndpointConfig{})
-	everyMinute, err := s.CreateJobWith(ctx, JobSpec{Name: "day-ahead-minutely"}, JobOptions{
-		EndpointURL: everyMinuteEP.URL(), Fields: map[string]any{"cron": "* * * * *", "cron_overlap_policy": "allow"},
-	})
+	everyMinute, err := s.CreateJobWith(ctx, JobSpec{Name: "day-ahead-minutely"}, JobOptions{EndpointURL: everyMinuteEP.URL()})
+	require.NoError(t, err)
+	_, err = s.CreateSchedule(ctx, everyMinute, "* * * * *", domain.OverlapPolicyAllow)
 	require.NoError(t, err)
 	inThreeHours := cronJob("day-ahead-later", fmt.Sprintf("%d %d * * *", later.Minute(), later.Hour()), nil)
 	windowed := cronJob("day-ahead-window", "* * * * *", map[string]any{
-		"execution_window_cron": fmt.Sprintf("* * * * %d", int(tomorrow.Weekday())), "run_ttl_secs": 3600,
+		"run_window_cron": fmt.Sprintf("* * * * %d", int(tomorrow.Weekday())), "run_ttl_secs": 3600,
 	})
 	var cronSince time.Time
 	require.NoError(t, s.DB.QueryRow(ctx, `SELECT now()`).Scan(&cronSince))

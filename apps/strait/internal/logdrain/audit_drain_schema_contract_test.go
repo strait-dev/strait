@@ -29,9 +29,9 @@ func TestAuditSIEMDrain_PayloadMatchesSchema(t *testing.T) {
 	require.True(t,
 		ok)
 
-	// apps/strait/internal/logdrain -> apps/strait/internal/api/audit_schema_generated.json
+	// apps/strait/internal/logdrain -> apps/strait/internal/rest/audit_schema_generated.json
 	repoRoot := filepath.Join(filepath.Dir(thisFile), "..", "..")
-	schemaPath := filepath.Join(repoRoot, "internal", "api", "audit_schema_generated.json")
+	schemaPath := filepath.Join(repoRoot, "internal", "rest", "audit_schema_generated.json")
 	schemaBytes, err := os.ReadFile(schemaPath)
 	require.NoError(
 		t, err)

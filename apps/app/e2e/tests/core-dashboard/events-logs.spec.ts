@@ -7,7 +7,7 @@ let data: TestDataFactory;
 let eventKey: string;
 let pipelineRunId: string;
 
-test.describe("Events and logs dashboard", () => {
+test.describe("Waits dashboard", () => {
   test.describe.configure({ timeout: 120_000 });
   test.setTimeout(120_000);
 
@@ -37,7 +37,7 @@ test.describe("Events and logs dashboard", () => {
     });
     pipelineRunId = pipelineRun.id;
 
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) =>
         event.event_key === eventKey &&
         event.pipeline_run_id === pipelineRunId &&
@@ -50,13 +50,11 @@ test.describe("Events and logs dashboard", () => {
     await data?.cleanup.run();
   });
 
-  test("filters the events timeline by backend event status", async ({
-    page,
-  }) => {
+  test("filters the waits by their status", async ({ page }) => {
     await gotoAndExpect(
       page,
-      "/app/events?status=waiting",
-      page.getByRole("button", { name: "Waiting" })
+      "/app/waits?statuses=waiting",
+      page.getByRole("region", { name: "Waits" })
     );
     await expect(page.getByText(eventKey)).toBeVisible();
     await expect(
@@ -72,55 +70,53 @@ test.describe("Events and logs dashboard", () => {
     ).toBeVisible();
 
     await api.sendEvent(eventKey, { approved: true });
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) => event.event_key === eventKey && event.status === "received",
       60_000
     );
 
     await gotoAndExpect(
       page,
-      "/app/events?status=received",
-      page.getByRole("button", { name: "Received" })
+      "/app/waits?statuses=received",
+      page.getByRole("region", { name: "Waits" })
     );
     await expect(page.getByText(eventKey)).toBeVisible();
     await expect(page.getByText("Received").first()).toBeVisible();
 
     await gotoAndExpect(
       page,
-      "/app/events?status=waiting",
-      page.getByRole("button", { name: "Waiting" })
+      "/app/waits?statuses=waiting",
+      page.getByRole("region", { name: "Waits" })
     );
     await expect(page.getByText(eventKey)).toHaveCount(0);
   });
 
-  test("searches log entries with event context", async ({ page }) => {
+  test("searches waits by their key", async ({ page }) => {
     await api.sendEvent(eventKey, { approved: true });
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) => event.event_key === eventKey && event.status === "received",
       60_000
     );
 
     await gotoAndExpect(
       page,
-      "/app/logs",
-      page.getByRole("region", { name: "Logs" })
+      "/app/waits",
+      page.getByRole("region", { name: "Waits" })
     );
 
-    const logsRegion = page.getByRole("region", { name: "Logs" });
+    const waitsRegion = page.getByRole("region", { name: "Waits" });
     await page.getByLabel("Search").fill(eventKey);
-    await expect(logsRegion.getByText(eventKey)).toBeVisible();
+    await expect(waitsRegion.getByText(eventKey)).toBeVisible();
     await expect(
-      logsRegion.getByRole("row", {
+      waitsRegion.getByRole("row", {
         name: new RegExp(`Received ${escapeRegExp(eventKey)}`),
       })
     ).toBeVisible();
-    // The step logs when it starts waiting and again when the event resumes
-    // it, so the source cell appears once per entry.
     await expect(
-      logsRegion.getByRole("cell", { name: "pipeline_step" }).first()
+      waitsRegion.getByRole("cell", { name: "pipeline_step" }).first()
     ).toBeVisible();
     await expect(
-      logsRegion.getByRole("cell", { name: "event", exact: true }).first()
+      waitsRegion.getByRole("cell", { name: "event", exact: true }).first()
     ).toBeVisible();
   });
 });

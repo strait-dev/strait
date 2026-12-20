@@ -39,9 +39,14 @@ func MachineClaimAllowed(name string) bool {
 }
 
 // MachineScopeAllowed reports whether a machine token may ever hold the scope.
-// Managing keys and roles stays with people and API keys.
+// Managing keys and roles stays with people and API keys, and so does the audit log, which rbac:manage opened before it
+// had a permission of its own.
 func MachineScopeAllowed(scope string) bool {
-	return scope != domain.ScopeAll && scope != domain.ScopeAPIKeysManage && scope != domain.ScopeRBACManage
+	switch scope {
+	case domain.PermissionAll, domain.PermissionAPIKeysManage, domain.PermissionRBACManage, domain.PermissionAuditRead:
+		return false
+	}
+	return true
 }
 
 // MappingScopes is what one mapping gives a token: the mapping's scopes that its
@@ -49,10 +54,7 @@ func MachineScopeAllowed(scope string) bool {
 func MappingScopes(mapping domain.OIDCClaimMapping) []string {
 	candidates := mapping.Scopes
 	if len(candidates) == 0 {
-		candidates = make([]string, 0, len(domain.ValidScopes))
-		for scope := range domain.ValidScopes {
-			candidates = append(candidates, scope)
-		}
+		candidates = domain.Permissions()
 	}
 	var granted []string
 	for _, scope := range candidates {

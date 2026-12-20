@@ -31,7 +31,6 @@ require (
 	github.com/jarcoal/httpmock v1.4.2
 	github.com/leonardomso/tick v0.4.0
 	github.com/lmittmann/tint v1.2.1
-	github.com/matoous/go-nanoid/v2 v2.1.0
 	github.com/maypok86/otter/v2 v2.4.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/redis/go-redis/v9 v9.24.1

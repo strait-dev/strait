@@ -69,7 +69,7 @@ func TestIntegration_MissedHeartbeats(t *testing.T) {
 		hash := crypto.HashAPIKey(rawKey)
 		require.NoError(t, st.CreateAPIKey(ctx, &domain.APIKey{
 			ID: newID(), ProjectID: projectID, Name: "workers", KeyHash: hash, KeyPrefix: "strait",
-			Scopes: []string{domain.ScopeWorkersConnect},
+			Scopes: []string{domain.PermissionWorkersConnect},
 		}))
 
 		listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")

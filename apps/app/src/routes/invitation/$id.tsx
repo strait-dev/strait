@@ -4,6 +4,7 @@ import { Button } from "@strait/ui/components/button";
 import { EmptyMedia } from "@strait/ui/components/empty";
 import { Spinner } from "@strait/ui/components/spinner";
 import { toast } from "@strait/ui/components/toast";
+import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { zodValidator } from "@tanstack/zod-adapter";
 import { useEffect, useState } from "react";
@@ -100,6 +101,7 @@ function RouteComponent() {
 
   const { invitation, session } = loaderData;
   const navigate = Route.useNavigate();
+  const queryClient = useQueryClient();
   const [isAccepting, setIsAccepting] = useState(false);
   const [acceptingError, setAcceptingError] = useState<string | null>(null);
   const [isSigningOut, setIsSigningOut] = useState(false);
@@ -342,8 +344,10 @@ function RouteComponent() {
                 try {
                   await authClient.signOut({
                     fetchOptions: {
-                      onSuccess: () => {
-                        navigate({ to: "/login" });
+                      onSuccess: async () => {
+                        await navigate({ to: "/login" });
+                        // The next person on this browser must not see cached results.
+                        queryClient.clear();
                       },
                       onError: (ctx: {
                         error: Error & { message?: string };

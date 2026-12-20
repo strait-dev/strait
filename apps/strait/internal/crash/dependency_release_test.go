@@ -36,7 +36,7 @@ func TestDependencyHeldRunSurvivesWorkerKill(t *testing.T) {
 	require.NoError(t, err)
 	dependentJob, err := s.CreateJob(ctx, JobSpec{Name: "dependent"})
 	require.NoError(t, err)
-	status, err := s.post(ctx, "/v1/jobs/"+dependentJob+"/dependencies", "", map[string]any{
+	status, err := s.post(ctx, "/v2/jobs/"+dependentJob+"/dependencies", "", map[string]any{
 		"depends_on_job_id": dependencyJob,
 		"condition":         "completed",
 	}, nil)

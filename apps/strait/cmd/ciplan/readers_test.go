@@ -40,7 +40,7 @@ func TestMarkdownStartsNoGoJob(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, g.affected([]string{"apps/docs/concepts/jobs.mdx", "apps/docs/docs.json"}))
 		assert.Equal(t, []string{"strait/internal/webhook"}, g.affected([]string{"apps/docs/concepts/webhooks.mdx"}))
-		assert.Equal(t, []string{"strait/internal/api"}, g.affected([]string{"apps/docs/examples/requests/trigger-run.json"}))
+		assert.Equal(t, []string{"strait/internal/rest"}, g.affected([]string{"apps/docs/examples/requests/trigger-run.json"}))
 		s := choose(pr, []string{"apps/docs/concepts/jobs.mdx"}, true, false)
 		assert.Equal(t, []string{"static"}, planned(s))
 		assert.True(t, s.Checks["docs"])
@@ -80,7 +80,7 @@ func TestEveryReaderNamesATestedPackage(t *testing.T) {
 	for file, want := range map[string][]string{
 		"release-please-config.json":                        {"strait/cmd/ciplan"},
 		"apps/strait/deadcode.allow":                        {"strait/cmd/ciplan"},
-		"lefthook.yml":                                      {"strait/internal/api"},
+		"lefthook.yml":                                      {"strait/internal/rest"},
 		"apps/app/src/lib/a.ts":                             append([]string{"strait/cmd/strait"}, scans...),
 		"apps/app/Dockerfile":                               append([]string{"strait/cmd/strait"}, scans...),
 		"apps/docs/configuration/environment-variables.mdx": {"strait/internal/config"},

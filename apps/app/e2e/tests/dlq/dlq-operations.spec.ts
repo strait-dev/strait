@@ -12,7 +12,7 @@ test.describe("DLQ Operations", () => {
   });
 
   const dlqRegion = (page: Page) =>
-    page.getByRole("region", { name: "Dead letter queue" });
+    page.getByRole("region", { name: "Dead letters" });
   const dlqRow = (page: Page, runId: string) =>
     dlqRegion(page)
       .getByRole("row")
@@ -25,23 +25,25 @@ test.describe("DLQ Operations", () => {
     await expect(dlqRegion(page).getByRole("table")).toBeVisible();
   }
 
-  test("retry all offers to re-enqueue every dead-letter run", async ({
+  test("replay all asks before it replays every dead letter", async ({
     page,
   }) => {
     await data.deadLetterRun("dlq-ops-all");
     await openDlq(page);
 
-    const retryAll = page.getByRole("button", { name: /^Retry all \(\d+\)$/ });
-    await expect(retryAll).toBeVisible();
-    await retryAll.click();
+    const replayAll = page.getByRole("button", {
+      name: /^Replay all \(\d+\)$/,
+    });
+    await expect(replayAll).toBeVisible();
+    await replayAll.click();
 
     const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toContainText(/Retry all \d+ dead letter runs?\?/);
+    await expect(dialog).toContainText(/Replay \d+ dead letters?\?/);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
   });
 
-  test("selecting a run offers retry and discard for the selection", async ({
+  test("selecting a run offers replay and purge for the selection", async ({
     page,
   }) => {
     const { run } = await data.deadLetterRun("dlq-ops-select");
@@ -52,26 +54,26 @@ test.describe("DLQ Operations", () => {
     );
 
     await expect(
-      page.getByRole("button", { name: "Retry selected (1)" })
+      page.getByRole("button", { name: "Replay selected (1)" })
     ).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Discard selected (1)" })
+      page.getByRole("button", { name: "Purge selected (1)" })
     ).toBeVisible();
   });
 
-  test("discarding the selected run removes it from the queue", async ({
+  test("purging the selected run removes it from the queue", async ({
     page,
   }) => {
-    const { run } = await data.deadLetterRun("dlq-ops-discard");
+    const { run } = await data.deadLetterRun("dlq-ops-purge");
     await openDlq(page);
 
     await checkUntilChecked(
       dlqRow(page, run.id).getByRole("checkbox", { name: "Select row" })
     );
-    await page.getByRole("button", { name: "Discard selected (1)" }).click();
+    await page.getByRole("button", { name: "Purge selected (1)" }).click();
     const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toContainText("Discard 1 run?");
-    await dialog.getByRole("button", { name: "Discard" }).click();
+    await expect(dialog).toContainText("Purge 1 dead letter?");
+    await dialog.getByRole("button", { name: "Purge" }).click();
 
     await expect(dlqRow(page, run.id)).toHaveCount(0);
     await expect(async () => {

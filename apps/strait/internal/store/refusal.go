@@ -10,8 +10,8 @@ import (
 	"strait/internal/domain"
 )
 
-// MalformedIDMessage is what a caller is told about an id that is not a UUID.
-const MalformedIDMessage = "invalid id: ids are UUIDs"
+// MalformedIDMessage is what a caller is told about text that is no id of Strait.
+const MalformedIDMessage = "invalid id: use the id as Strait gave it, with its prefix"
 
 // The messages of a refusal. None names a table, a constraint or a statement.
 const (

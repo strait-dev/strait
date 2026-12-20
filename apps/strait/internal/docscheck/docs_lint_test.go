@@ -17,9 +17,8 @@ func TestTheDocsLintReadsRoutesFromTheGeneratedSpec(t *testing.T) {
 	t.Run("TOOL-160 the linter loads routes from openapi.json and no Go registration file", func(t *testing.T) {
 		t.Parallel()
 		lint := string(repoFile(t, "apps/docs/scripts/lint-docs.mjs"))
-		assert.Contains(t, lint, `join(DOCS, "api-reference", "openapi.json")`)
-		assert.NotContains(t, lint, "huma_registry.go")
-		assert.NotContains(t, lint, "huma_operations.go")
+		assert.Contains(t, lint, `["openapi.json", "instance-openapi.json"]`)
+		assert.NotContains(t, lint, "internal/rest")
 	})
 
 	t.Run("TOOL-160 the document holds routes that the code names with a constant or a helper", func(t *testing.T) {
@@ -29,10 +28,10 @@ func TestTheDocsLintReadsRoutesFromTheGeneratedSpec(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(repoFile(t, "apps/docs/api-reference/openapi.json"), &spec))
 		for path, method := range map[string]string{
-			"/v1/api-keys":                 "post",
-			"/v1/jobs/{jobID}":             "patch",
-			"/v1/runs/{runID}/stream":      "get",
-			"/v1/events/{eventKey}/stream": "get",
+			"/v2/api-keys":               "post",
+			"/v2/jobs/{job_id}":          "patch",
+			"/v2/runs/{run_id}/stream":   "get",
+			"/v2/waits/{wait_id}/stream": "get",
 		} {
 			assert.Contains(t, spec.Paths[path], method, path)
 		}

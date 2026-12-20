@@ -79,6 +79,7 @@ var isolationScoped = map[string]isolationCase{
 	"support_grants":       isolationSupportGrant,
 
 	"jobs":               isolationJob,
+	"schedules":          isolationSchedule,
 	"job_versions":       isolationJobVersion,
 	"canary_deployments": isolationCanary,
 	"batch_operations":   isolationBatchOperation,
@@ -99,6 +100,8 @@ var isolationScoped = map[string]isolationCase{
 
 	"webhook_url_approvals": isolationWebhookURLApproval,
 	"webhook_url_reviews":   isolationWebhookURLReview,
+
+	"project_webhook_secrets": isolationProjectWebhookSecret,
 }
 
 var isolationUnscoped = map[string]string{
@@ -158,10 +161,6 @@ var isolationUnscoped = map[string]string{
 	// across projects. No query lists them for a caller.
 	"log_drain_feed":    "log drain worker",
 	"log_drain_cursors": "log drain worker",
-
-	// Written by the triggers on jobs and pipelines and read by the schedule
-	// leader, which works across projects. No query lists them for a caller.
-	"schedules": "schedule leader",
 
 	// Every statement of the workflow store takes a store.TenantScope and names its project; the routes of
 	// workflows and their runs are swept from another project in the tenancy sweep of the api.
@@ -382,7 +381,7 @@ func isolationEnvironment(t *testing.T, ctx context.Context, q *store.Queries, o
 // isolationProjectRoleRow creates a custom role in the owner's project.
 func isolationProjectRoleRow(t *testing.T, ctx context.Context, q *store.Queries, owner store.ProjectScope) *domain.ProjectRole {
 	t.Helper()
-	role := &domain.ProjectRole{ProjectID: owner.ProjectID(), Name: "isolated-" + newID(), Permissions: []string{domain.ScopeJobsRead}}
+	role := &domain.ProjectRole{ProjectID: owner.ProjectID(), Name: "isolated-" + newID(), Permissions: []string{domain.PermissionJobsRead}}
 	require.NoError(t, q.CreateProjectRole(ctx, role))
 	return role
 }
@@ -391,7 +390,7 @@ func isolationAPIKey(t *testing.T, ctx context.Context, q *store.Queries, owner 
 	t.Helper()
 	key := &domain.APIKey{
 		ProjectID: owner.ProjectID(), Name: "isolated", KeyHash: newID(), KeyPrefix: "strait_abcde",
-		Scopes: []string{domain.ScopeJobsRead},
+		Scopes: []string{domain.PermissionJobsRead},
 	}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
 	return isolationRow{
@@ -450,7 +449,7 @@ func isolationProjectRole(t *testing.T, ctx context.Context, q *store.Queries, o
 			return slices.ContainsFunc(listed, func(r domain.ProjectRole) bool { return r.ID == role.ID }), err
 		},
 		update: func(ctx context.Context, scope store.ProjectScope) error {
-			taken := &domain.ProjectRole{ID: role.ID, ProjectID: scope.ProjectID(), Name: "taken", Permissions: []string{domain.ScopeAll}}
+			taken := &domain.ProjectRole{ID: role.ID, ProjectID: scope.ProjectID(), Name: "taken", Permissions: []string{domain.PermissionAll}}
 			return isolationRefused(q.UpdateProjectRole(ctx, scope, taken), store.ErrRoleNotFound)
 		},
 		remove: func(ctx context.Context, scope store.ProjectScope) error {
@@ -495,7 +494,7 @@ func isolationResourcePolicy(t *testing.T, ctx context.Context, q *store.Queries
 	t.Helper()
 	policy := &domain.ResourcePolicy{
 		ProjectID: owner.ProjectID(), ResourceType: "job", ResourceID: newID(),
-		UserID: "user-" + newID(), Actions: []string{domain.ScopeJobsRead},
+		UserID: "user-" + newID(), Actions: []string{domain.PermissionJobsRead},
 	}
 	require.NoError(t, q.CreateResourcePolicy(ctx, policy))
 	return isolationRow{
@@ -520,7 +519,7 @@ func isolationTagPolicy(t *testing.T, ctx context.Context, q *store.Queries, own
 	t.Helper()
 	policy := &domain.TagPolicy{
 		ProjectID: owner.ProjectID(), ResourceType: "job", UserID: "user-" + newID(),
-		TagKey: "team", TagValue: "isolated", Actions: []string{domain.ScopeJobsRead},
+		TagKey: "team", TagValue: "isolated", Actions: []string{domain.PermissionJobsRead},
 	}
 	require.NoError(t, q.CreateTagPolicy(ctx, policy))
 	return isolationRow{

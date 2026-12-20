@@ -10,6 +10,8 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"time"
+
+	"strait/internal/publicid"
 )
 
 // CallTap sits in front of the stack's fake endpoint and records when each
@@ -33,7 +35,7 @@ func (s *Stack) NewCallTap() *CallTap {
 	t := &CallTap{}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	t.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		i := t.begin(Call{Key: r.Header.Get(KeyHeader), IdempotencyKey: r.Header.Get(IdempotencyHeader), At: time.Now()})
+		i := t.begin(Call{Key: publicid.UUID(r.Header.Get(KeyHeader)), IdempotencyKey: r.Header.Get(IdempotencyHeader), At: time.Now()})
 		defer t.update(i, func(c *Call) { c.AnsweredAt = time.Now() })
 		proxy.ServeHTTP(w, r)
 	}))

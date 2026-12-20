@@ -56,7 +56,7 @@ Strait exports run counts and durations as Prometheus metrics at `GET /metrics`,
 To review the same signals across your project, use the performance endpoint. `period_hours` accepts 1 to 720 hours and defaults to 24:
 
 ```bash
-curl "http://localhost:8080/v1/analytics/performance?period_hours=168" \
+curl "http://localhost:8080/v2/analytics/performance?period_hours=168" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -64,10 +64,10 @@ curl "http://localhost:8080/v1/analytics/performance?period_hours=168" \
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /v1/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). Needs [ClickHouse](/concepts/clickhouse-analytics). |
-| `GET /v1/usage/anomalies` | List detected usage and spend anomalies. |
-| `GET /v1/anomaly-config` | Read the anomaly detection thresholds and minimum amount. |
-| `PUT /v1/anomaly-config` | Update the anomaly detection thresholds and minimum amount. |
+| `GET /v2/analytics/performance` | Review run duration, throughput, and success trends (`period_hours` 1-720). Needs [ClickHouse](/concepts/clickhouse-analytics). |
+| `GET /v2/organizations/{organization_id}/usage-anomalies` | List detected usage and spend anomalies. |
+| `GET /v2/organizations/{organization_id}/anomaly-settings` | Read the anomaly detection thresholds and minimum amount. |
+| `PATCH /v2/organizations/{organization_id}/anomaly-settings` | Update the anomaly detection thresholds and minimum amount. |
 | `GET /metrics` | Export Prometheus metrics for external alerting. |
 
 ## Job anomalies
@@ -109,7 +109,7 @@ Notifications (`cost.anomaly_detected`) carry the `kind`, the severity, the proj
 
 ## Configuring anomaly detection
 
-The settings belong to the organization, so every request names it with `org_id`. Reading and changing them needs an organization key that is not bound to an environment, or the management secret.
+The settings belong to the organization, so it is in the path. Reading them needs `usage:read` and changing them `usage:write`, with an organization key that is not bound to an environment, or as an owner or admin of the organization.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -117,10 +117,10 @@ The settings belong to the organization, so every request names it with `org_id`
 | `critical_threshold` | `10.0` | The multiple that is critical. Must be greater than the warning threshold. |
 | `min_amount_microusd` | `1000000` ($1) | What a day's amount must reach to raise an alert, from `0` (no minimum) to `1000000000000`. |
 
-Both thresholds are required on every update. Leave `min_amount_microusd` out to keep its current value.
+A change names only the fields to change. The others keep their value.
 
 ```bash
-curl -X PUT "http://localhost:8080/v1/anomaly-config?org_id=$ORG_ID" \
+curl -X PATCH "http://localhost:8080/v2/organizations/$ORG_ID/anomaly-settings" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -135,34 +135,37 @@ With these settings a day raises a warning once it is 1.5x the baseline and at l
 Retrieve current configuration:
 
 ```bash
-curl "http://localhost:8080/v1/anomaly-config?org_id=$ORG_ID" \
+curl "http://localhost:8080/v2/organizations/$ORG_ID/anomaly-settings" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 ## Checking for anomalies
 
 ```bash
-curl "http://localhost:8080/v1/usage/anomalies?org_id=$ORG_ID" \
+curl "http://localhost:8080/v2/organizations/$ORG_ID/usage-anomalies" \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 ```json
-[
-  {
-    "org_id": "org_123",
-    "kind": "reported_cost",
-    "severity": "high",
-    "spike_ratio": 5.0,
-    "top_contributor": "0197a1c2-7d1e-7c3a-9f10-2b6d5e8a4c11",
-    "today_spend": 20000,
-    "avg_7d_spend": 19000,
-    "reported_cost_microusd": 25000000,
-    "avg_7d_reported_cost_microusd": 5000000
-  }
-]
+{
+  "data": [
+    {
+      "org_id": "org_123",
+      "kind": "reported_cost",
+      "severity": "high",
+      "spike_ratio": 5.0,
+      "top_contributor": "prj_01ma47ahe7fhfrztc0j3r8me8g",
+      "today_spend": 20000,
+      "avg_7d_spend": 19000,
+      "reported_cost_microusd": 25000000,
+      "avg_7d_reported_cost_microusd": 5000000
+    }
+  ],
+  "has_more": false
+}
 ```
 
-`spike_ratio`, `severity`, and `top_contributor` are about the amount `kind` names. Amounts are in millionths of a US dollar. An empty array means both are within normal bounds, or there are fewer than 7 days of history.
+`spike_ratio`, `severity`, and `top_contributor` are about the amount `kind` names. Amounts are in millionths of a US dollar. An empty `data` means both are within normal bounds, or there are fewer than 7 days of history.
 
 ## Related
 

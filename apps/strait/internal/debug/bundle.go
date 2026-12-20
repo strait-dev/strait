@@ -18,33 +18,35 @@ const MaxBundleSize = 256 << 20
 
 // bundleHead holds the fields of a domain.DebugBundle that come before its lists.
 type bundleHead struct {
-	ReadAt      time.Time           `json:"read_at"`
-	Kind        domain.RunKind      `json:"kind"`
-	InProgress  bool                `json:"in_progress"`
-	Run         *domain.JobRun      `json:"run,omitempty"`
-	PipelineRun *domain.PipelineRun `json:"pipeline_run,omitempty"`
+	SchemaVersion int                 `json:"schema_version"`
+	ReadAt        time.Time           `json:"read_at"`
+	Kind          domain.RunKind      `json:"kind"`
+	InProgress    bool                `json:"in_progress"`
+	Run           *domain.JobRun      `json:"run,omitempty"`
+	PipelineRun   *domain.PipelineRun `json:"pipeline_run,omitempty"`
 }
 
 // WriteBundle writes a run's bundle as one domain.DebugBundle in JSON, redacted by r, with one row of it in
 // memory at a time. Its head is the only part it writes before it reads a row, so after an error out
-// holds a document that no JSON reader accepts.
-func WriteBundle(out io.Writer, parts *store.DebugBundleParts, r *Redactor) error {
-	return writeBundle(out, parts, r, MaxBundleSize)
+// holds a document that no JSON reader accepts. public gives the head and each row the ids the customer knows.
+func WriteBundle(out io.Writer, parts *store.DebugBundleParts, r *Redactor, public func(any) any) error {
+	return writeBundle(out, parts, r, public, MaxBundleSize)
 }
 
-func writeBundle(out io.Writer, parts *store.DebugBundleParts, r *Redactor, maxSize int) error {
+func writeBundle(out io.Writer, parts *store.DebugBundleParts, r *Redactor, public func(any) any, maxSize int) error {
 	if parts.Head.Run == nil && parts.Head.PipelineRun == nil {
 		return errors.New("debug: a bundle needs its run")
 	}
-	w := &bundleWriter{out: out, redactor: r, left: maxSize}
+	w := &bundleWriter{out: out, redactor: r, public: public, left: maxSize}
 	redacted, err := Redact(r, parts.Head)
 	if err != nil {
 		return err
 	}
-	head, err := json.Marshal(bundleHead{
-		ReadAt: redacted.ReadAt, Kind: redacted.Kind, InProgress: redacted.InProgress,
+	head, err := json.Marshal(public(bundleHead{
+		SchemaVersion: domain.DebugBundleSchemaVersion,
+		ReadAt:        redacted.ReadAt, Kind: redacted.Kind, InProgress: redacted.InProgress,
 		Run: redacted.Run, PipelineRun: redacted.PipelineRun,
-	})
+	}))
 	if err != nil {
 		return fmt.Errorf("encode debug bundle: %w", err)
 	}
@@ -69,6 +71,7 @@ func writeBundle(out io.Writer, parts *store.DebugBundleParts, r *Redactor, maxS
 type bundleWriter struct {
 	out       io.Writer
 	redactor  *Redactor
+	public    func(any) any
 	left      int
 	full      bool
 	truncated []domain.DebugTruncation
@@ -122,7 +125,7 @@ func writeRow[T any](w *bundleWriter, row T, first bool) bool {
 		w.err = err
 		return false
 	}
-	text, err := json.Marshal(redacted)
+	text, err := json.Marshal(w.public(redacted))
 	if err != nil {
 		w.err = fmt.Errorf("encode debug bundle: %w", err)
 		return false

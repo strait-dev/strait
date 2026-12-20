@@ -11,7 +11,9 @@ import (
 )
 
 // docOnlyEnvNames are documented in the env table but are not Config fields.
-var docOnlyEnvNames = map[string]string{}
+var docOnlyEnvNames = map[string]string{
+	"CACHE_STATUS_READMODEL_TTL": "read by nothing since the cache of run states is gone; its row goes with the next change of the page",
+}
 
 // exampleOnlyEnvNames are in .env.example for the dashboard and tooling in the
 // same repository, not for the Go server.
@@ -25,6 +27,7 @@ var exampleOnlyEnvNames = map[string]string{
 	"GOOGLE_CLIENT_ID":           "dashboard",
 	"GOOGLE_CLIENT_SECRET":       "dashboard",
 	"NGROK_AUTHTOKEN":            "local tooling",
+	"OAUTH_APPS_ENABLED":         "dashboard",
 	"OIDC_PRIVATE_KEY_PEM":       "local OIDC test issuer",
 	"SENTRY_AUTH_TOKEN":          "release tooling",
 	"SENTRY_ORG":                 "release tooling",

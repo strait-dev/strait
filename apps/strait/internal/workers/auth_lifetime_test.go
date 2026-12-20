@@ -35,7 +35,7 @@ func TestWorkerKeyLifetime(t *testing.T) {
 			"past its rotation": {key: domain.APIKey{GraceExpiresAt: &past}, lifetime: domain.KeyGraceEnded, rest: access.ErrGraceExpired},
 		} {
 			key := tc.key
-			key.ID, key.ProjectID, key.Scopes = "key-1", "project-1", []string{domain.ScopeWorkersConnect}
+			key.ID, key.ProjectID, key.Scopes = "key-1", "project-1", []string{domain.PermissionWorkersConnect}
 			rest := access.KeyAuthenticator{
 				Lookup:  func(context.Context, string) (*domain.APIKey, error) { return &key, nil },
 				Lockout: (*ratelimit.AuthLimiter)(nil),

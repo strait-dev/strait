@@ -103,6 +103,7 @@ var sharedDirs = []string{
 	"internal/errors",
 	"internal/groupcommit",
 	"internal/pgtuning",
+	"internal/publicid",
 	"internal/redisadapter",
 	"internal/store",
 	"internal/telemetry",
@@ -163,6 +164,9 @@ func moduleUnits() []Unit {
 		switch units[i].Name {
 		case "events":
 			units[i].Imports = append(units[i].Imports, sinkDirs...)
+		case "rest":
+			// The portable form of a project and the schema of the SDK config, which rest serves.
+			units[i].Imports = append(units[i].Imports, "internal/bundle", "schemas")
 		case "rules":
 			units[i].Pure = true
 			units[i].Except = []string{"internal/rules/loader"}
@@ -193,6 +197,7 @@ func sharedUnits() []Unit {
 		{Name: "httputil", Dir: "internal/httputil", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors"}},
 		{Name: "ratelimit", Dir: "internal/ratelimit", Kind: KindShared, Imports: []string{"internal/domain", "internal/errors", "internal/redisadapter", "internal/telemetry"}},
 		{Name: "pgtuning", Dir: "internal/pgtuning", Kind: KindShared},
+		{Name: "publicid", Dir: "internal/publicid", Kind: KindShared, Imports: []string{"internal/domain"}},
 		{Name: "redisadapter", Dir: "internal/redisadapter", Kind: KindShared},
 		{
 			Name: "store", Dir: "internal/store", Kind: KindShared, Driver: true,
@@ -213,10 +218,7 @@ func currentUnits() []Unit {
 	current := func(name, dir string, imports ...string) Unit {
 		return Unit{Name: name, Dir: dir, Kind: KindCurrent, Imports: imports}
 	}
-	// api becomes part of rest, which may import any module.
-	api := current("api", "internal/api", "schemas", "internal/access", "internal/approvals", "internal/bundle", "internal/events", "internal/projects", "internal/record", "internal/runs", "internal/workflows")
 	return []Unit{
-		api,
 		current("apikeycache", "internal/apikeycache"),
 		current("bundle", "internal/bundle"),
 		current("clickhouse", "internal/clickhouse"),

@@ -114,6 +114,8 @@ type TimerPath struct {
 	Queue            CronQueue
 	PipelineCallback PipelineCallback
 	PipelineTrigger  PipelineTrigger
+	// WorkflowTrigger starts the runs of workflow schedules. Without one their times are put off.
+	WorkflowTrigger WorkflowTrigger
 }
 
 // WithTimerPath moves the schedule leader and the release of scheduled runs from the
@@ -122,6 +124,7 @@ func WithTimerPath(path TimerPath) SchedulerOption {
 	return func(s *Scheduler) {
 		s.cron.store, s.cron.queue = path.Store, path.Queue
 		s.cron.pipelineTrigger, s.cron.pipelineCallback = path.PipelineTrigger, path.PipelineCallback
+		s.cron.workflowTrigger = path.WorkflowTrigger
 		if locker, ok := path.Store.(AdvisoryLocker); ok {
 			s.cron.WithAdvisoryLocker(locker)
 		}

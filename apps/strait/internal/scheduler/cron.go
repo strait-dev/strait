@@ -8,10 +8,8 @@ import (
 	"log/slog"
 	"time"
 
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	"go.opentelemetry.io/otel/trace"
 
 	"strait/internal/domain"
 	"strait/internal/queue"
@@ -46,15 +44,16 @@ type CronStore interface {
 	CountActiveRunsForJob(ctx context.Context, jobID string) (int, error)
 	// CancelRunsReplacedByCronFire cancels the replaced runs and their
 	// descendants inside the fire transaction.
-	CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
+	CancelRunsReplacedByCronFire(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]store.CanceledRun, error)
 
 	CountRunningPipelineRuns(ctx context.Context, pipelineID string) (int, error)
-	// KeepCronFire, and the two reads below it, let a pipeline fire be replayed
-	// after a crash.
+	// KeepCronFire, and the reads below it, let the fire of a pipeline or workflow be replayed after a crash.
 	KeepCronFire(ctx context.Context, projectID, key string, ttl time.Duration) error
-	CronPipelineRunExists(ctx context.Context, projectID, pipelineID, key string) (bool, error)
+	GetCronFireRunID(ctx context.Context, projectID string, kind store.ScheduleKind, targetID, key string) (string, error)
 	// ListPipelineRunsReplacedByCronFire lists the open runs of the pipeline older than the run of the fire.
 	ListPipelineRunsReplacedByCronFire(ctx context.Context, scope store.ProjectScope, pipelineID, key string) ([]string, error)
+	// CancelWorkflowRunsReplacedByCronFire cancels the unfinished runs of the workflow older than the run of the fire.
+	CancelWorkflowRunsReplacedByCronFire(ctx context.Context, scope store.ProjectScope, workflowID, runID, reason string) (int, error)
 	CronFireKept(ctx context.Context, projectID, key string, lease time.Duration) (bool, error)
 }
 
@@ -85,17 +84,40 @@ const (
 	cronStatusDuplicate = "duplicate"
 )
 
+// PipelineTrigger starts the pipeline runs of schedules. wf is the pipeline as the leader read it, with the overlap
+// policy of the schedule.
 type PipelineTrigger interface {
-	TriggerPipeline(ctx context.Context, pipelineID, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error)
+	TriggerLoadedPipeline(ctx context.Context, wf *domain.Pipeline, projectID string, payload json.RawMessage, triggeredBy string, stepOverrides []domain.StepOverride, extraTags map[string]string) (*domain.PipelineRun, error)
 }
 
-// CronScheduler fires job and pipeline schedules. Run makes one process of those
+// WorkflowFire is a run of a workflow that a schedule starts.
+type WorkflowFire struct {
+	ProjectID  string
+	WorkflowID string
+	Payload    json.RawMessage
+	// Key is the idempotency key of the trigger. A repeat returns the run of the first.
+	Key       string
+	CreatedBy string
+	// Admit holds the overlap policy of the schedule and the limits of the project. The trigger calls it in the
+	// transaction that creates the run, before it locks anything.
+	Admit func(ctx context.Context, tx store.DBTX, projectID string) error
+}
+
+// WorkflowTrigger starts the workflow runs of schedules, by the code that every trigger of a workflow runs, with
+// domain.TriggerCron as the source. It passes ctx on to store.TriggerWorkflow, which reads the schedule from it, and
+// keeps the errors of Admit and of the store in the chain of its own.
+type WorkflowTrigger interface {
+	TriggerScheduledWorkflow(ctx context.Context, fire WorkflowFire) (*domain.WorkflowRun, error)
+}
+
+// CronScheduler fires the schedules of jobs, pipelines and workflows. Run makes one process of those
 // sharing a database the leader; the others do nothing.
 type CronScheduler struct {
 	store             CronStore
 	queue             CronQueue
 	pipelineTrigger   PipelineTrigger
 	pipelineCallback  PipelineCallback
+	workflowTrigger   WorkflowTrigger
 	locker            AdvisoryLocker
 	metrics           *telemetry.Metrics
 	defaultRunTTLSecs int
@@ -105,12 +127,12 @@ type CronScheduler struct {
 	batchSize int
 	// fireWorkers is how many fire transactions run at once; zero means one.
 	fireWorkers int
-	// fireSlots holds one token for each fire transaction or pipeline start that
-	// runs, so that both together stay inside fireWorkers.
+	// fireSlots holds one token for each fire transaction, pipeline start or workflow start that
+	// runs, so that all together stay inside fireWorkers.
 	fireSlots chan struct{}
 }
 
-// NewCronScheduler creates a new cron-based job and pipeline scheduler.
+// NewCronScheduler creates a scheduler of job and pipeline schedules. WithWorkflowTrigger adds those of workflows.
 func NewCronScheduler(s CronStore, q CronQueue, pipelineTrigger PipelineTrigger) *CronScheduler {
 	return &CronScheduler{
 		store:           s,
@@ -130,7 +152,7 @@ func (cs *CronScheduler) WithAdvisoryLocker(locker AdvisoryLocker) *CronSchedule
 
 // WithFireWorkers sets how many fire transactions the leader runs at once. Each
 // worker owns the projects of one shard, so two workers never fire for the same
-// project. A pipeline start counts as a fire transaction.
+// project. The start of a pipeline or workflow run counts as a fire transaction.
 func (cs *CronScheduler) WithFireWorkers(n int) *CronScheduler {
 	cs.fireWorkers = n
 	cs.fireSlots = make(chan struct{}, cs.workers())
@@ -152,6 +174,12 @@ func (cs *CronScheduler) WithPipelineCallback(wc PipelineCallback) *CronSchedule
 	return cs
 }
 
+// WithWorkflowTrigger sets what starts the runs of workflow schedules. Without one their times are put off.
+func (cs *CronScheduler) WithWorkflowTrigger(trigger WorkflowTrigger) *CronScheduler {
+	cs.workflowTrigger = trigger
+	return cs
+}
+
 func (cs *CronScheduler) recordCronTrigger(ctx context.Context, status string) {
 	if cs.metrics != nil {
 		cs.metrics.CronTriggers.Add(ctx, 1, metric.WithAttributes(attribute.String("status", status)))
@@ -160,11 +188,12 @@ func (cs *CronScheduler) recordCronTrigger(ctx context.Context, status string) {
 
 // settleFailedJobFire deals with a fire whose transaction rolled back, and
 // reports whether the time is decided. A refused enqueue is a decision, so it is
-// claimed; anything else stays unclaimed and is tried again.
+// claimed and its reason kept on f; anything else stays unclaimed and is tried again.
 func (cs *CronScheduler) settleFailedJobFire(ctx context.Context, f *cronJobFire, err error) bool {
 	job := &f.job
 	if errors.Is(err, domain.ErrIdempotencyConflict) || isCronAdmissionLimitError(err) {
-		if claimErr := cs.dropCronFire(ctx, f, cronRejectReason(err)); claimErr != nil {
+		f.rejected = cronRejectReason(err)
+		if claimErr := cs.dropCronFire(ctx, f, f.rejected); claimErr != nil {
 			slog.Warn("failed to record skipped cron fire", "project_id", job.ProjectID, "fire_key", f.key, "error", claimErr)
 			return false
 		}
@@ -227,180 +256,6 @@ func isCronAdmissionLimitError(err error) bool {
 		errors.Is(err, usage.ErrOverLimit)
 }
 
-// startCronPipelineRun fires one pipeline schedule time and reports whether it
-// is decided: it has its run, or it was refused for good.
-//
-//nolint:cyclop,gocognit,gocyclo,maintidx // the fire claim, admission and its keep or drop stay in one function so the durability order reads top to bottom
-func (cs *CronScheduler) startCronPipelineRun(ctx context.Context, pipeline domain.Pipeline, fire cronFire, now time.Time) bool {
-	// A trace of its own, linked to the pass, as traceJobFires gives a job.
-	ctx, span := otel.Tracer("strait").Start(ctx, "cron.TriggerPipeline",
-		trace.WithNewRoot(), trace.WithLinks(trace.LinkFromContext(ctx)))
-	defer span.End()
-
-	fireKey := cronFireKey(pipeline.ID, fire.scheduledAt)
-	ttl := cronFireTTL(parseCronSchedule(pipeline.Cron, pipeline.CronTimezone), fire.scheduledAt, now)
-	// The claim is a lease until the fire is decided, so a fire a crash left
-	// undecided is replayed.
-	claimed, err := cs.store.TryAcquireCronFire(ctx, pipeline.ProjectID, fireKey, cronPipelineFireLease)
-	if err != nil {
-		slog.Warn("cron fire claim failed", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "fire_key", fireKey, "error", err)
-		cs.recordCronTrigger(ctx, cronStatusError)
-		return false
-	}
-	if !claimed {
-		return cs.settleRefusedPipelineFire(ctx, pipeline, fireKey)
-	}
-
-	// decided keeps the claim, so the fire is not replayed.
-	decided := func() bool {
-		if err := cs.store.KeepCronFire(ctx, pipeline.ProjectID, fireKey, ttl); err != nil {
-			slog.Warn("failed to keep cron fire claim", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
-			return false
-		}
-		return true
-	}
-	// dropped decides a fire that starts no run, recording why with the claim.
-	dropped := func(reason string) bool {
-		err := cs.store.WithTx(ctx, func(ctx context.Context, tx store.DBTX) error {
-			if err := cs.store.KeepCronFire(ctx, pipeline.ProjectID, fireKey, ttl); err != nil {
-				return err
-			}
-			return runs.PublishRejections(ctx, tx, runs.Rejection{
-				ProjectID:  pipeline.ProjectID,
-				TargetType: domain.RejectedTargetPipeline, TargetID: pipeline.ID, Reason: reason, FireKey: fireKey,
-			})
-		})
-		if err != nil {
-			slog.Warn("failed to record dropped cron fire", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
-			return false
-		}
-		cs.recordCronTrigger(ctx, cronStatusSkipped)
-		return true
-	}
-
-	exists, err := cs.store.CronPipelineRunExists(ctx, pipeline.ProjectID, pipeline.ID, fireKey)
-	if err != nil {
-		slog.Error("failed to look up cron pipeline run", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
-		cs.recordCronTrigger(ctx, cronStatusError)
-		return false
-	}
-	if exists {
-		// The scheduler that made the run may have stopped before it canceled the others.
-		return cs.cancelReplacedPipelineRuns(ctx, &pipeline, fireKey) && decided()
-	}
-
-	cs.recordCronDrift(ctx, fire)
-
-	// cancel_running starts its run whatever is open: it cancels the open runs after.
-	skips := pipeline.CronOverlapPolicy == domain.OverlapPolicySkip
-	if skips || (pipeline.MaxConcurrentRuns > 0 && pipeline.CronOverlapPolicy != domain.OverlapPolicyCancelRunning) {
-		running, err := cs.store.CountRunningPipelineRuns(ctx, pipeline.ID)
-		if err != nil {
-			slog.Error("failed to count running pipeline runs", "pipeline_id", pipeline.ID, "error", err)
-			cs.recordCronTrigger(ctx, cronStatusError)
-			return false
-		}
-		overLimit := pipeline.MaxConcurrentRuns > 0 && running >= pipeline.MaxConcurrentRuns
-		if overLimit || (skips && running > 0) {
-			slog.Info("skipping cron pipeline trigger because run is active", "pipeline_id", pipeline.ID, "running", running)
-			if overLimit {
-				return dropped(cronRejectReason(domain.ErrPipelineRunLimit))
-			}
-			return dropped(domain.RejectedOverlapSkip)
-		}
-	}
-
-	if _, err := cs.pipelineTrigger.TriggerPipeline(ctx, pipeline.ID, pipeline.ProjectID, nil, domain.TriggerCron, nil, cronPipelineTags(fireKey, fire)); err != nil {
-		if errors.Is(err, domain.ErrCronFireAlreadyRun) {
-			// This fire outlived its claim, and the scheduler that took the
-			// claim over created the run.
-			slog.Info("cron pipeline fire already has its run", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "fire_key", fireKey)
-			return decided()
-		}
-		// The count above holds nothing, so another run can have taken the
-		// last place by the time this one is written.
-		if errors.Is(err, domain.ErrPipelineRunLimit) {
-			slog.Info("skipping cron pipeline trigger because run is active", "pipeline_id", pipeline.ID, "error", err)
-			return dropped(cronRejectReason(err))
-		}
-		// A schedule of an archived environment lets its times pass: none is replayed when the environment is back.
-		if isCronAdmissionLimitError(err) || errors.Is(err, domain.ErrEnvironmentArchived) {
-			slog.Info("skipping cron pipeline trigger: not admitted", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "error", err)
-			return dropped(cronRejectReason(err))
-		}
-		slog.Error("failed to trigger cron pipeline", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "error", err)
-		cs.recordCronTrigger(ctx, cronStatusError)
-		return false
-	}
-	kept := cs.cancelReplacedPipelineRuns(ctx, &pipeline, fireKey) && decided()
-	cs.recordCronTrigger(ctx, cronStatusSuccess)
-
-	slog.Info("cron pipeline triggered", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID,
-		"scheduled_at", fire.scheduledAt, "catch_up", fire.catchUp)
-	return kept
-}
-
-// cancelReplacedPipelineRuns applies cancel_running once the run of the fire is there: it cancels the open
-// runs of the pipeline that are older. It can run again after a crash, and a scheduler that fell behind
-// cancels no newer run. It reports whether the runs are canceled; if not, the fire is asked about again.
-func (cs *CronScheduler) cancelReplacedPipelineRuns(ctx context.Context, pipeline *domain.Pipeline, fireKey string) bool {
-	if pipeline.CronOverlapPolicy != domain.OverlapPolicyCancelRunning {
-		return true
-	}
-	if cs.pipelineCallback == nil {
-		slog.Error("cannot cancel replaced pipeline runs without a pipeline engine", "pipeline_id", pipeline.ID)
-		return true
-	}
-	scope, err := store.NewProjectScope(pipeline.ProjectID)
-	if err == nil {
-		var replaced []string
-		replaced, err = cs.store.ListPipelineRunsReplacedByCronFire(ctx, scope, pipeline.ID, fireKey)
-		if err == nil && len(replaced) > 0 {
-			replaced, err = cs.pipelineCallback.EndRuns(ctx, scope, replaced, domain.PipelineRunEnd{
-				Status: domain.WfStatusCanceled,
-				Error:  "canceled by cron overlap policy: cancel_running",
-				Reason: "parent pipeline canceled by cron overlap policy",
-			})
-		}
-		if err == nil && len(replaced) > 0 {
-			slog.Info("canceled active pipeline runs for cron fire", "pipeline_id", pipeline.ID, "canceled", len(replaced))
-		}
-	}
-	if err != nil {
-		slog.Error("failed to cancel pipeline runs for cron fire", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
-		return false
-	}
-	return true
-}
-
-// settleRefusedPipelineFire reports whether a fire that another claim holds is
-// decided: its run is there, or its claim was kept. A live lease alone proves
-// nothing: it can be that of a fire that failed or died, and that time must be
-// asked about again until the lease runs out. replay is nil for a store whose
-// claim is final when taken.
-func (cs *CronScheduler) settleRefusedPipelineFire(
-	ctx context.Context,
-	pipeline domain.Pipeline,
-	fireKey string,
-) bool {
-	slog.Debug("cron fire already claimed", "pipeline_id", pipeline.ID, "project_id", pipeline.ProjectID, "fire_key", fireKey)
-	exists, err := cs.store.CronPipelineRunExists(ctx, pipeline.ProjectID, pipeline.ID, fireKey)
-	if err != nil {
-		slog.Warn("failed to look up cron pipeline run", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
-		return false
-	}
-	if exists {
-		// The holder of the claim may have stopped before it canceled the older runs.
-		return cs.cancelReplacedPipelineRuns(ctx, &pipeline, fireKey)
-	}
-	kept, err := cs.store.CronFireKept(ctx, pipeline.ProjectID, fireKey, cronPipelineFireLease)
-	if err != nil {
-		slog.Warn("failed to look up cron fire claim", "pipeline_id", pipeline.ID, "fire_key", fireKey, "error", err)
-		return false
-	}
-	return kept
-}
-
 // processCanceledRuns notifies the pipeline engine of the runs the cancel_running
 // overlap policy canceled. The reaper's orphaned step pass covers a lost notice.
 func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, canceled []store.CanceledRun) {
@@ -420,23 +275,6 @@ func (cs *CronScheduler) processCanceledRuns(ctx context.Context, jobID string, 
 			}
 		}
 	}
-}
-
-func cronExpressionWithTimezone(expr, timezone string) string {
-	if timezone == "" {
-		return expr
-	}
-	return fmt.Sprintf("CRON_TZ=%s %s", timezone, expr)
-}
-
-func cronExpressionWithValidatedTimezone(expr, timezone string) (string, error) {
-	if timezone == "" {
-		return expr, nil
-	}
-	if _, err := time.LoadLocation(timezone); err != nil {
-		return "", fmt.Errorf("invalid cron timezone %q: %w", timezone, err)
-	}
-	return cronExpressionWithTimezone(expr, timezone), nil
 }
 
 // recordCronDrift records how far behind its scheduled time an on-time fire ran.

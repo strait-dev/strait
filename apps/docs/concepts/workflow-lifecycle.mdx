@@ -4,11 +4,11 @@ description: "Pause, resume and cancel a code-first workflow run, give it a dead
 icon: "rotate"
 ---
 
-A [code-first workflow](/concepts/durable-workflows) run has the [run states](/concepts/runs#run-states) of every run. This page covers what you can do to a run while it is open, the times that end it, and the cleanup code that runs after it.
+A [code-first workflow](/concepts/durable-workflows) run has the [statuses](/concepts/runs#run-statuses) of every run. This page covers what you can do to a run while it is open, the times that end it, and the cleanup code that runs after it.
 
 ## Pause, Resume and Cancel
 
-Use the routes under `/v1/workflow-runs/{runID}`, with an API key that has `runs:write`. The routes under `/v1/runs` answer `409` for a workflow run. See [Workflows API](/api-reference/workflows#pause-resume-and-cancel-a-run).
+Use `POST /v2/runs/{run_id}/pause`, `/resume` and `/cancel`, the same routes as for every run. They need `runs:write`. See [Runs API](/api-reference/runs).
 
 | Action | Run that is queued or waiting | Run that is running |
 |---|---|---|
@@ -43,7 +43,7 @@ When the run ends in any way but `code_changed`, Strait creates one cleanup run.
 3. It runs them from the highest order down, each with the idempotency key of its `defer` step, and saves each as a step of type `cleanup`.
 4. A cleanup that fails for good does not stop the next one. When any failed, the cleanup run ends `failed` with `strait.cleanup_failed`. The run whose cleanups they were keeps its own end.
 
-A cleanup function may not run steps, and the call of a cleanup run can save only `cleanup` steps. A cleanup run has a run timeout of 5 minutes.
+A cleanup function may not run steps, and the call of a cleanup run can save only `cleanup` steps. A cleanup run has a run timeout of 5 minutes. A project can [set another one](/reference/workflow-limits#limits-a-project-sets) with `workflow_cleanup_timeout_secs`, from 1 minute to 1 hour. A cleanup run cannot be replayed.
 
 When a cleanup run ends `failed`, `dead_letter` or `timed_out`, a cleanup was left undone, such as a lock still held or a refund not made. Strait then sends the event `cleanup.failed` to every [webhook subscription](/concepts/webhook-subscriptions) that names it and to every [notification channel](/concepts/notifications) of the project, and writes an entry in the audit log. A cleanup run that you cancel sends nothing.
 
@@ -51,9 +51,9 @@ A run that ends `code_changed` gets no cleanup run: its journal no longer fits t
 
 ## Failed Calls and Dead Letters
 
-Strait counts calls in a row that failed with nothing saved: a crash, a timeout, an endpoint that cannot be reached, or a bad answer. A call that saved at least one step sets the count back to 0. At `max_attempts` of the retry policy, the run goes to the dead letter queue. Waits, pauses and progress never count.
+Strait counts calls in a row that failed with nothing saved: a crash, a timeout, an endpoint that cannot be reached, or a bad answer. A call that saved at least one step sets the count back to 0. At `max_attempts` of the retry policy, the run becomes a dead letter. Waits, pauses and progress never count.
 
-Replay a dead letter with `POST /v1/workflows/runs/{runID}/replay`. The new run starts from the start, with the same input, on the current version.
+Replay a dead letter with `POST /v2/runs/{run_id}/replay`. The new run starts from the start, with the same input, on the current version.
 
 ## Next
 

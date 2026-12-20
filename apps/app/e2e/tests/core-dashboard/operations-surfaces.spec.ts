@@ -14,13 +14,7 @@ test.describe("Operational dashboard surfaces", () => {
     api = new ApiHelper();
     data = new TestDataFactory(api);
 
-    const schedule = await api.createSchedule({
-      name: data.name("schedule"),
-      endpoint_url: api.fakeEndpoint("/success"),
-      cron: "*/15 * * * *",
-      timeout_secs: 10,
-    });
-    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+    const { schedule } = await data.schedule("schedule", "*/15 * * * *");
     scheduleName = schedule.name;
 
     const rootJob = await data.job("pipeline-root");
@@ -35,7 +29,7 @@ test.describe("Operational dashboard surfaces", () => {
     await data?.cleanup.run();
   });
 
-  test("renders schedules backed by cron jobs", async ({ page }) => {
+  test("renders schedules with their cron", async ({ page }) => {
     await page.goto("/app/schedules", { waitUntil: "domcontentloaded" });
 
     const schedulesRegion = page.getByRole("region", { name: "Schedules" });
@@ -59,7 +53,7 @@ test.describe("Operational dashboard surfaces", () => {
     await expect(page.getByText(pipelineName)).toBeVisible();
   });
 
-  test("renders webhook subscriptions, events, and dead letter queue surfaces", async ({
+  test("renders webhook subscriptions, events, and dead letter surfaces", async ({
     page,
   }) => {
     await page.goto("/app/webhooks", { waitUntil: "domcontentloaded" });
@@ -71,11 +65,16 @@ test.describe("Operational dashboard surfaces", () => {
     await expect(
       page.getByRole("region", { name: "Events" }).getByRole("table")
     ).toBeVisible();
+
+    await page.goto("/app/waits", { waitUntil: "domcontentloaded" });
+    await expect(
+      page.getByRole("region", { name: "Waits" }).getByRole("table")
+    ).toBeVisible();
     await expect(page.getByRole("button", { name: "Filter" })).toBeVisible();
 
     await page.goto("/app/dlq", { waitUntil: "domcontentloaded" });
     await expect(
-      page.getByRole("region", { name: "Dead letter queue" }).getByRole("table")
+      page.getByRole("region", { name: "Dead letters" }).getByRole("table")
     ).toBeVisible();
   });
 });

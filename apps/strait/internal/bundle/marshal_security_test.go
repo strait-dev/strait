@@ -11,7 +11,7 @@ import (
 func TestUnmarshalYAML_NormalSize_Passes_BUN029(t *testing.T) {
 	t.Parallel()
 
-	yaml := `version: "1"
+	yaml := `version: "2"
 resources:
   jobs:
     - name: test-job
@@ -25,7 +25,7 @@ func TestUnmarshalYAML_AtMaxSize_Passes(t *testing.T) {
 	t.Parallel()
 
 	// Create YAML just at the 1MB boundary.
-	header := `version: "1"
+	header := `version: "2"
 resources:
   jobs:
     - name: test-job
@@ -56,7 +56,7 @@ func TestUnmarshalYAML_OverMaxSize_Rejected(t *testing.T) {
 }
 
 func FuzzUnmarshalYAML_BUN031(f *testing.F) {
-	f.Add([]byte(`version: "1"`))
+	f.Add([]byte(`version: "2"`))
 	f.Add([]byte(`{}`))
 	f.Add([]byte(``))
 	f.Add([]byte(`invalid yaml: [`))

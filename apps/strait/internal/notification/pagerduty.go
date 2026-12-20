@@ -13,6 +13,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/publicid"
 	"strait/internal/store"
 )
 
@@ -118,19 +119,20 @@ func (p *PagerDutySender) Send(ctx context.Context, channel *domain.Notification
 }
 
 func marshalPagerDutyEvent(routingKey string, delivery *domain.NotificationDelivery) ([]byte, error) {
-	data, _ := payloadMap(delivery.Payload)
+	payload := publicid.Object(delivery.Payload)
+	data, _ := payloadMap(payload)
 	return json.Marshal(pagerDutyEvent{
 		RoutingKey:  routingKey,
 		EventAction: "trigger",
 		// Delivery is at least once: PagerDuty adds a repeat with this key to the open alert.
-		DedupKey: delivery.ID,
+		DedupKey: publicid.Encode(domain.IDPrefixNotificationDelivery, delivery.ID),
 		Client:   "Strait",
 		Payload: pagerDutyEventPayload{
 			Summary:       pagerDutySummary(delivery.EventType, data),
 			Source:        "strait",
 			Severity:      pagerDutySeverity(delivery.EventType, data),
 			Class:         delivery.EventType,
-			CustomDetails: pagerDutyCustomDetails{Event: boundedPayloadText(delivery.Payload)},
+			CustomDetails: pagerDutyCustomDetails{Event: boundedPayloadText(payload)},
 		},
 	})
 }

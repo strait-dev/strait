@@ -48,23 +48,33 @@ export const apiErrorStatus = (error: unknown): number | undefined => {
   return match?.[1] ? Number(match[1]) : undefined;
 };
 
-/** The `code` of a failed API request, such as `analytics_timeout`, on the server or in the browser. */
-export const apiErrorCode = (error: unknown): string | undefined => {
+const failureDetail = (error: unknown, field: "code" | "message") => {
   if (!(error instanceof Error && API_FAILURE.test(error.message))) {
     return;
   }
   try {
     const detail: unknown = JSON.parse(error.message.replace(API_FAILURE, ""));
-    return typeof detail === "object" &&
-      detail !== null &&
-      "code" in detail &&
-      typeof detail.code === "string"
-      ? detail.code
-      : undefined;
+    if (typeof detail === "object" && detail !== null && field in detail) {
+      const value = (detail as Record<string, unknown>)[field];
+      return typeof value === "string" ? value : undefined;
+    }
   } catch {
     return;
   }
 };
+
+/** The `code` of a failed API request, such as `analytics_timeout`, on the server or in the browser. */
+export const apiErrorCode = (error: unknown): string | undefined =>
+  failureDetail(error, "code");
+
+/**
+ * What the API says is wrong with the request, for a 400, a 409 or a 422. The
+ * text of any other failure is not about what the person typed.
+ */
+export const apiErrorText = (error: unknown): string | undefined =>
+  [400, 409, 422].includes(apiErrorStatus(error) ?? 0)
+    ? failureDetail(error, "message")
+    : undefined;
 
 /** Starts the message of a value that cannot be a segment of an API path. */
 export const REFUSED_PATH_SEGMENT = "API path segment ";

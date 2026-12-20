@@ -10,7 +10,8 @@ import (
 
 // ReplayStore is what a replay of a dead letter writes.
 type ReplayStore interface {
-	ReplayWorkflowDeadLetter(ctx context.Context, scope store.TenantScope, runID string, admit store.WorkflowRunAdmit, create store.WorkflowRunCreator) (store.WorkflowReplay, error)
+	ReplayWorkflowDeadLetterFor(ctx context.Context, scope store.TenantScope, runID string, by store.WorkflowReplayRequest,
+		admit store.WorkflowRunAdmit, create store.WorkflowRunCreator) (store.WorkflowReplay, error)
 }
 
 var _ ReplayStore = (*store.Queries)(nil)
@@ -37,7 +38,15 @@ func NewReplays(db ReplayStore, create store.WorkflowRunCreator) (*Replays, erro
 // Replay replays the dead letter runID of the scope. admit, when set, holds the limits of the project for the new
 // run, as for a trigger.
 func (r *Replays) Replay(ctx context.Context, scope store.TenantScope, runID string, admit store.WorkflowRunAdmit) (store.WorkflowReplay, error) {
-	replay, err := r.db.ReplayWorkflowDeadLetter(ctx, scope, runID, admit, r.create)
+	return r.ReplayFor(ctx, scope, runID, store.WorkflowReplayRequest{}, admit)
+}
+
+// ReplayFor is Replay for a request that names its caller: the new run keeps who asked for it and the metadata of the
+// request.
+func (r *Replays) ReplayFor(
+	ctx context.Context, scope store.TenantScope, runID string, by store.WorkflowReplayRequest, admit store.WorkflowRunAdmit,
+) (store.WorkflowReplay, error) {
+	replay, err := r.db.ReplayWorkflowDeadLetterFor(ctx, scope, runID, by, admit, r.create)
 	if err != nil {
 		return store.WorkflowReplay{}, fmt.Errorf("replay workflow run: %w", err)
 	}

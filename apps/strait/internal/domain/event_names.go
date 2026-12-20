@@ -2,7 +2,7 @@ package domain
 
 import "slices"
 
-// Realtime feeds of a project. Each is one pub/sub channel.
+// Realtime feeds of a project. Each is one pub/sub channel. An update names what changed in its own table field.
 const (
 	RealtimeRuns          = "job_runs"
 	RealtimePipelineRuns  = "pipeline_runs"
@@ -35,12 +35,11 @@ func SubscribedTo(types []string, eventType string) bool {
 }
 
 // SubscribableWebhookEventTypes returns every event type a webhook subscription
-// may name: one per run state, and the pipeline, undo, SLO, approval, held workflow run and failed
+// may name: one per run state, and the undo, SLO, approval, held workflow run and failed
 // cleanup events.
 func SubscribableWebhookEventTypes() []string {
 	states := RunStates()
 	others := []string{
-		WebhookEventPipelineCompleted, WebhookEventPipelineFailed,
 		WebhookEventUndoCompleted, WebhookEventUndoFailed, WebhookEventSLOBudgetWarning,
 		WebhookEventApprovalRequested, WebhookEventApprovalEscalated, WebhookEventApprovalApproved,
 		WebhookEventApprovalRejected, WebhookEventApprovalExpired, WebhookEventApprovalCanceled,
@@ -51,6 +50,21 @@ func SubscribableWebhookEventTypes() []string {
 		types = append(types, RunEventType(state))
 	}
 	return append(types, others...)
+}
+
+// NormalizeWebhookKinds returns the kinds a webhook subscription asks for, each once and in one order, and nil for every
+// kind: no kinds, or all of them. An unknown kind is an UnknownValueError.
+func NormalizeWebhookKinds(kinds []RunKind) ([]RunKind, error) {
+	for _, kind := range kinds {
+		if !kind.Valid() {
+			return nil, &UnknownValueError{Subject: runKindSubject}
+		}
+	}
+	named := slices.DeleteFunc(RunKinds(), func(kind RunKind) bool { return !slices.Contains(kinds, kind) })
+	if len(named) == 0 || len(named) == len(runKinds) {
+		return nil, nil
+	}
+	return named, nil
 }
 
 // Usage topics. Each is written to the outbox in the transaction that used up the limit or

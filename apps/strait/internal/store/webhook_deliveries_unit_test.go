@@ -142,78 +142,6 @@ func TestWebhookDeliveryCreateAndPayloadUnit(t *testing.T) {
 	})
 }
 
-func TestWebhookDeliveryRunWebhookUnit(t *testing.T) {
-	t.Parallel()
-
-	t.Run("validates enqueue inputs", func(t *testing.T) {
-		t.Parallel()
-
-		q := New(&mockDBTX{})
-		tests := []struct {
-			name string
-			job  *domain.Job
-			run  *domain.JobRun
-			want string
-		}{
-			{name: "nil job", run: &domain.JobRun{}, want: "nil job"},
-			{name: "nil run", job: &domain.Job{}, want: "nil run"},
-			{name: "missing run id", job: &domain.Job{WebhookURL: "https://example.com"}, run: &domain.JobRun{JobID: "job-1"}, want: "missing run id"},
-			{name: "missing job id", job: &domain.Job{WebhookURL: "https://example.com"}, run: &domain.JobRun{ID: "run-1"}, want: "missing job id"},
-			{name: "missing webhook", job: &domain.Job{}, run: &domain.JobRun{ID: "run-1", JobID: "job-1"}, want: "missing webhook url"},
-		}
-		for _, tc := range tests {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				_, err := q.EnqueueRunWebhook(context.Background(), tc.job, tc.run, 0)
-				require.ErrorContains(t, err, tc.want)
-			})
-		}
-	})
-
-	t.Run("enqueues run webhook with default attempts and payload", func(t *testing.T) {
-		t.Parallel()
-
-		now := time.Now().UTC()
-		var args []any
-		db := &mockDBTX{
-			queryRowFn: func(_ context.Context, sql string, gotArgs ...any) pgx.Row {
-				require.Contains(t, sql, "event_type")
-				args = append([]any(nil), gotArgs...)
-				return &mockRow{scanFn: func(dest ...any) error {
-					nextRetry := now.Add(time.Minute)
-					*mustBe[**time.Time](dest[0]) = &nextRetry
-					*mustBe[*time.Time](dest[1]) = now
-					*mustBe[*time.Time](dest[2]) = now
-					return nil
-				}}
-			},
-		}
-
-		d, err := New(db).EnqueueRunWebhook(
-			context.Background(),
-			&domain.Job{WebhookURL: "https://example.com/webhook", WebhookSecret: "secret"},
-			&domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "project-1", Status: domain.RunStateCompleted, Attempt: 2, Result: json.RawMessage(`{"ok":true}`)},
-			0,
-		)
-		require.NoError(t, err)
-		require.Equal(t, 3, d.MaxAttempts)
-		require.Equal(t, domain.WebhookRetryPolicyExponential, d.RetryPolicy)
-		require.Equal(t, "secret", args[8])
-		require.Contains(t, string(mustBe[[]byte](args[9])), `"run_id":"run-1"`)
-		require.Equal(t, "run.completed", args[10])
-		require.Equal(t, "project-1", args[11])
-
-		enqueueErr := errors.New("enqueue failed")
-		db.queryRowFn = func(context.Context, string, ...any) pgx.Row {
-			return &mockRow{scanFn: func(...any) error { return enqueueErr }}
-		}
-		_, err = New(db).EnqueueRunWebhook(context.Background(), &domain.Job{WebhookURL: "https://example.com"}, &domain.JobRun{ID: "run-1", JobID: "job-1", Status: domain.RunStateFailed}, 1)
-		require.ErrorContains(t, err, "enqueue run webhook")
-		require.ErrorIs(t, err, enqueueErr)
-	})
-}
-
 func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 	t.Parallel()
 
@@ -286,18 +214,22 @@ func TestWebhookDeliveryUpdateClaimAndRetryUnit(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "delivery-1", got.ID)
 
-		subscribed := true
+		subscribed, on := true, true
 		db.queryRowFn = func(_ context.Context, sql string, _ ...any) pgx.Row {
 			return &mockRow{scanFn: func(dest ...any) error {
 				if strings.Contains(sql, "UPDATE webhook_deliveries") {
 					return pgx.ErrNoRows
 				}
 				*mustBe[*bool](dest[0]) = subscribed
+				*mustBe[*bool](dest[1]) = on
 				return nil
 			}}
 		}
 		_, err = New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
 		require.ErrorIs(t, err, ErrWebhookDeliveryNotRetriable)
+		on = false
+		_, err = New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
+		require.ErrorIs(t, err, ErrWebhookDeliverySubscriptionOff)
 		subscribed = false
 		_, err = New(db).RetryWebhookDeliveryScoped(context.Background(), scopedProject(unitScopeProjectID), "delivery-1")
 		require.ErrorIs(t, err, ErrWebhookDeliveryUnsubscribed)
@@ -522,51 +454,4 @@ func TestWebhookDeliveryGetDeleteScanAndCountersUnit(t *testing.T) {
 		_, err = scanClaimedWebhookDelivery(&mockRow{scanFn: func(...any) error { return scanErr }})
 		require.ErrorIs(t, err, scanErr)
 	})
-}
-
-// EVT-137: a job webhook announces how a run ended. A run that can still move,
-// a job with no URL, or a missing job or run writes nothing.
-func TestRunWebhookNeedsAFinishedRunAndAURL(t *testing.T) {
-	t.Parallel()
-
-	job := &domain.Job{ID: "job-1", WebhookURL: "https://example.com/webhook"}
-	run := func(state domain.RunStateName) *domain.JobRun {
-		return &domain.JobRun{ID: "run-1", JobID: "job-1", ProjectID: "project-1", Status: state}
-	}
-	type refusal struct {
-		name string
-		job  *domain.Job
-		run  *domain.JobRun
-	}
-	cases := []refusal{
-		{"empty URL", &domain.Job{ID: "job-1"}, run(domain.RunStateCompleted)},
-		{"nil job", nil, run(domain.RunStateCompleted)},
-		{"nil run", job, nil},
-		{"run with no state", job, run("")},
-	}
-	for _, state := range domain.RunStates() {
-		if !state.IsFinal() {
-			cases = append(cases, refusal{string(state) + " run", job, run(state)})
-		}
-	}
-	for _, tc := range cases {
-		t.Run("EVT-137 nothing is created for a "+tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			_, err := New(scopedRefusingDB{t}).EnqueueRunWebhook(context.Background(), tc.job, tc.run, 3)
-
-			require.Error(t, err)
-		})
-	}
-
-	for _, state := range domain.FinalRunStates() {
-		t.Run("EVT-137 a "+string(state)+" run is announced", func(t *testing.T) {
-			t.Parallel()
-
-			built, err := NewRunWebhookDelivery(job, run(state), 3)
-
-			require.NoError(t, err)
-			require.Equal(t, "run."+string(state), built.EventType)
-		})
-	}
 }

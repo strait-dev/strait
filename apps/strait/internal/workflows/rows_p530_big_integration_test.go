@@ -43,10 +43,10 @@ func newP530BigEnv(t *testing.T) *p530BigEnv {
 	e := &bigResultEnv{branchDB: b, values: values, saver: workflows.NewSaver(b.q)}
 	steps := workflows.NewStepRoutes(e.saver, bigResultTokenKey)
 	r := chi.NewRouter()
-	r.Post("/sdk/v1/runs/{runID}/steps", steps.Save)
-	r.Get("/sdk/v1/runs/{runID}/steps", steps.Read)
-	r.Post("/sdk/v1/runs/{runID}/values", e.upload)
-	r.Get("/sdk/v1/runs/{runID}/values/{id}", e.download)
+	r.Post("/v2/sdk/runs/{runID}/steps", steps.Save)
+	r.Get("/v2/sdk/runs/{runID}/steps", steps.Read)
+	r.Post("/v2/sdk/runs/{runID}/values", e.upload)
+	r.Get("/v2/sdk/runs/{runID}/values/{id}", e.download)
 	e.server = httptest.NewServer(r)
 	t.Cleanup(e.server.Close)
 	return &p530BigEnv{bigResultEnv: e, blob: blob}

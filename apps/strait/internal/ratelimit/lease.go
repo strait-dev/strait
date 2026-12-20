@@ -125,9 +125,13 @@ func (l *leases) fetch(
 		defer close(pending.done)
 		held.pending = nil
 		pending.err = err
-		if err == nil {
-			result = held.refillLocked(sent, reply)
+		if err != nil {
+			// The size of a slice follows how fast slices run out. Calls that fail say nothing about that, and
+			// slices that grew with them would take much of every window at once when the store is back.
+			held.want = 0
+			return
 		}
+		result = held.refillLocked(sent, reply)
 	}()
 	// Others wait on this call, so it does not end with the request that
 	// happened to make it. The Redis adapter gives it its deadline.

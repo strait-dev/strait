@@ -21,7 +21,7 @@ to `cmd/strait`, which passes the fields each module needs. No other package rea
 - `ValidateDatabaseSSLMode`, `IsRelaxedDeploymentEnvironment`, `ApplyDBRuntimeParams`: shared
   helpers for the database settings and for deciding what a development environment may relax.
 - `Config.UsageLimitsConfig`, `Config.SessionsEnabled`, `BlobConfig`: parsed views of grouped
-  settings.
+  settings. Sessions are on with exactly one of `SESSION_JWKS_URL` and `SESSION_PUBLIC_KEY_PEM`.
 
 ## Hides
 
@@ -34,7 +34,7 @@ None. Tests change the environment with `t.Setenv`.
 
 ## Edges
 
-Imports `crypto`, `deadletter` and `domain`. Imported by `api`, `workers`,
+Imports `crypto`, `deadletter` and `domain`. Imported by `rest`, `workers`,
 `scheduler`, `store`, `cmd/strait` and `scripts/dump-openapi`; other packages take their settings as values.
 
 ## Data

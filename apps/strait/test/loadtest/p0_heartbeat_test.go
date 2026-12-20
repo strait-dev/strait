@@ -52,7 +52,7 @@ func TestP0HeartbeatsLeaveNoIndexBloat(t *testing.T) {
 	var job struct {
 		ID string `json:"id"`
 	}
-	stack.do(t, http.MethodPost, "/v1/jobs/", map[string]any{
+	stack.do(t, http.MethodPost, "/v2/jobs/", map[string]any{
 		"project_id":   stack.ProjectID,
 		"name":         slug,
 		"slug":         slug,
@@ -61,7 +61,7 @@ func TestP0HeartbeatsLeaveNoIndexBloat(t *testing.T) {
 		"timeout_secs": 120,
 	}, &job)
 	for range p0HeartbeatRuns {
-		stack.do(t, http.MethodPost, "/v1/jobs/"+job.ID+"/trigger", map[string]any{"payload": map[string]any{}}, nil)
+		stack.do(t, http.MethodPost, "/v2/jobs/"+job.ID+"/trigger", map[string]any{"payload": map[string]any{}}, nil)
 	}
 	require.Equal(t, p0HeartbeatRuns, waitRunCount(t, job.ID, "running", p0HeartbeatRuns, 30*time.Second))
 

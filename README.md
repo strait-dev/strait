@@ -40,19 +40,24 @@ Create a project and a job, then trigger a run:
 
 ```bash
 export STRAIT=http://localhost:8080
-export AUTH="Authorization: Bearer local-dev-internal-secret-change-me"
+export SECRET="X-Internal-Secret: local-dev-internal-secret-change-me"
+export JSON="Content-Type: application/json"
 
-PROJECT_ID=$(curl -sS "$STRAIT/v1/projects" -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{"org_id": "local-org", "name": "Local Project"}' | jq -r .id)
+PROJECT_ID=$(curl -sS "$STRAIT/v2/projects" -H "$SECRET" -H "$JSON" \
+  -d '{"organization_id": "local-org", "name": "Local Project"}' | jq -r .id)
 
-JOB_ID=$(curl -sS "$STRAIT/v1/jobs" -H "$AUTH" -H "Content-Type: application/json" \
-  -d "{\"project_id\": \"$PROJECT_ID\", \"name\": \"Hello\", \"slug\": \"hello\", \"endpoint_url\": \"https://httpbin.org/post\"}" | jq -r .id)
+KEY=$(curl -sS "$STRAIT/v2/instance/projects/$PROJECT_ID/api-keys" -H "$SECRET" -H "$JSON" \
+  -d '{"name": "local", "scopes": ["jobs:read", "jobs:write", "jobs:trigger", "runs:read"]}' | jq -r .key)
+export AUTH="Authorization: Bearer $KEY"
 
-RUN_ID=$(curl -sS "$STRAIT/v1/jobs/$JOB_ID/trigger" -H "$AUTH" -H "Content-Type: application/json" \
+JOB_ID=$(curl -sS "$STRAIT/v2/jobs" -H "$AUTH" -H "$JSON" \
+  -d '{"name": "Hello", "slug": "hello", "endpoint_url": "https://httpbin.org/post"}' | jq -r .id)
+
+RUN_ID=$(curl -sS "$STRAIT/v2/jobs/$JOB_ID/trigger" -H "$AUTH" -H "$JSON" \
   -d '{"payload": {"greeting": "hello"}}' | jq -r .id)
 
 sleep 3
-curl -sS "$STRAIT/v1/runs/$RUN_ID" -H "$AUTH" | jq .status
+curl -sS "$STRAIT/v2/runs/$RUN_ID" -H "$AUTH" | jq .status
 ```
 
 The last command prints `"completed"`. `make dev-reset` stops the stack and removes its data.
@@ -78,11 +83,7 @@ Signing up in the dashboard sends mail, so it needs a Resend key.
 | `.github/workflows/` | CI |
 
 SDKs and tools live in their own repositories:
-[TypeScript](https://github.com/strait-dev/strait-ts),
-[Python](https://github.com/strait-dev/strait-python),
-[Go](https://github.com/strait-dev/strait-go),
-[Ruby](https://github.com/strait-dev/strait-ruby),
-[Rust](https://github.com/strait-dev/strait-rust),
+the [TypeScript SDK](https://github.com/strait-dev/strait-ts),
 the [CLI](https://github.com/strait-dev/cli), and the [MCP server](https://github.com/strait-dev/mcp).
 
 ## Guides
@@ -101,7 +102,7 @@ the [CLI](https://github.com/strait-dev/cli), and the [MCP server](https://githu
   [private workers](apps/docs/guides/private-workers.mdx),
   [pipeline approvals](apps/docs/guides/pipeline-approvals.mdx)
 - Events: [webhooks and event sources](apps/docs/guides/webhooks-and-events.mdx),
-  [event triggers](apps/docs/guides/event-triggers.mdx)
+  [waiting for an event](apps/docs/guides/wait-for-events.mdx)
 - Security: [authentication](apps/docs/guides/authentication.mdx),
   [RBAC](apps/docs/guides/rbac.mdx), [security](apps/docs/guides/security.mdx),
   [audit events](apps/docs/guides/audit-events.mdx)

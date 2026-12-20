@@ -24,6 +24,12 @@ import (
 // cronFireRunIndex is the unique index on the fire key of cron pipeline runs.
 const cronFireRunIndex = "idx_runs_pipeline_cron_fire"
 
+// cronFireTag is the tag of a cron pipeline run that holds its fire key.
+const cronFireTag = "cron_fire_key"
+
+// pipelineRunArgs is how many parameters the insert of a pipeline run has without those of its steps.
+const pipelineRunArgs = 26
+
 // CreatePipelineRun writes a pipeline run with no steps. A run that is to do
 // something comes from CreatePipelineRunBootstrap.
 func (q *Queries) CreatePipelineRun(ctx context.Context, run *domain.PipelineRun) error {
@@ -80,6 +86,15 @@ func (q *Queries) insertPipelineRun(ctx context.Context, run *domain.PipelineRun
 
 	// The run holds the row of its pipeline, as a foreign key would: a pipeline that is being deleted
 	// takes no run.
+	asked := ""
+	if len(run.Asked) > 0 {
+		// The last parameter: after those of the steps, if there are any.
+		place := pipelineRunArgs + 1
+		if len(stepRuns) > 0 {
+			place += len(stepRunArrays(stepRuns))
+		}
+		asked = "'asked', $" + strconv.Itoa(place) + "::jsonb, "
+	}
 	query := `
 		WITH pipeline AS (
 			SELECT environment_id FROM pipelines WHERE id = $2 FOR KEY SHARE
@@ -90,7 +105,7 @@ func (q *Queries) insertPipelineRun(ctx context.Context, run *domain.PipelineRun
 				job_version, max_parallel_steps, error, started_at, finished_at, deadline_at,
 				replay_of_run_id, parent_run_id, pipeline_step_run_id,
 				tags, pipeline_version_id, created_by, trace_context, step_overrides,
-				expected_completion_at, environment_id, failure_reason
+				expected_completion_at, environment_id, failure_reason, schedule_id, schedule_name
 			)
 			SELECT $1, 'pipeline', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14::uuid, $15::uuid,
 				$16::jsonb, $17, $18, $19::jsonb, $20::jsonb, $21,
@@ -98,11 +113,11 @@ func (q *Queries) insertPipelineRun(ctx context.Context, run *domain.PipelineRun
 					pipeline.environment_id,
 					NULLIF($22::text, '')::uuid,
 					(SELECT p.environment_id FROM runs p WHERE p.id = $14 AND p.kind = 'pipeline')),
-				NULLIF($24::text, '')
+				NULLIF($24::text, ''), $25::uuid, $26::text
 			FROM pipeline
 			RETURNING ` + pipelineRunEventColumns + `, r.deadline_at
 		),
-		event AS (` + pipelineRunEvents(topicPipelineRunCreated, "created", "") + `),
+		event AS (` + pipelineRunEvents(topicPipelineRunCreated, "created", asked) + `),
 		waits AS (
 			INSERT INTO pipeline_undo_waits (run_id, project_id, waits_for_undo_of)
 			SELECT id, project_id, $23::uuid FROM created WHERE $23::uuid IS NOT NULL
@@ -141,9 +156,14 @@ func (q *Queries) insertPipelineRun(ctx context.Context, run *domain.PipelineRun
 		callerEnvironment(ctx),
 		dbscan.NilIfEmptyString(run.WaitsForUndoOf),
 		string(run.FailureReason),
+		dbscan.NilIfEmptyString(run.ScheduleID),
+		dbscan.NilIfEmptyString(run.ScheduleName),
 	}
 	if len(stepRuns) > 0 {
 		args = append(args, stepRunArrays(stepRuns)...)
+	}
+	if asked != "" {
+		args = append(args, []byte(run.Asked))
 	}
 	err := q.db.QueryRow(ctx, query, args...).Scan(&run.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -169,8 +189,8 @@ const insertStepRunsOfCreated = `
 			)
 			SELECT s.id, created.id, s.step_id, s.ref, s.job_run_id, s.status,
 				s.deps_completed, s.deps_required, s.output::jsonb, s.error, s.started_at, s.finished_at, s.attempt, s.advanced, s.output_ref::jsonb
-			FROM created, unnest($25::uuid[], $26::uuid[], $27::text[], $28::uuid[], $29::text[], $30::integer[], $31::integer[],
-				$32::text[], $33::text[], $34::timestamptz[], $35::timestamptz[], $36::integer[], $37::boolean[], $38::text[])
+			FROM created, unnest($27::uuid[], $28::uuid[], $29::text[], $30::uuid[], $31::text[], $32::integer[], $33::integer[],
+				$34::text[], $35::text[], $36::timestamptz[], $37::timestamptz[], $38::integer[], $39::boolean[], $40::text[])
 				AS s(id, step_id, ref, job_run_id, status, deps_completed, deps_required, output, error,
 					started_at, finished_at, attempt, advanced, output_ref)`
 
@@ -218,7 +238,8 @@ const pipelineRunColumns = `r.id, r.definition_id, r.project_id, r.state, r.trig
 	r.created_by, r.trace_context, r.step_overrides, r.expected_completion_at,
 	COALESCE(r.environment_id::text, ''), r.undo_state, r.failure_reason,
 	CASE WHEN r.replay_of_run_id IS NOT NULL
-	     THEN (SELECT u.waits_for_undo_of FROM pipeline_undo_waits u WHERE u.run_id = r.id) END`
+	     THEN (SELECT u.waits_for_undo_of FROM pipeline_undo_waits u WHERE u.run_id = r.id) END,
+	COALESCE(r.schedule_id::text, ''), COALESCE(r.schedule_name, '')`
 
 // pipelineRunSelect reads the columns of scanPipelineRun of the pipeline runs a condition on r adds.
 const pipelineRunSelect = `SELECT ` + pipelineRunColumns + `
@@ -663,6 +684,8 @@ func pipelineRunScan(includeCacheVersion bool) (dest []any, finish func() (*doma
 		&undoState,
 		&run.FailureReason,
 		&waitsForUndoOf,
+		&run.ScheduleID,
+		&run.ScheduleName,
 	}
 	if includeCacheVersion {
 		dest = append(dest, &run.CacheVersion)
@@ -709,6 +732,8 @@ func pipelineRunScan(includeCacheVersion bool) (dest []any, finish func() (*doma
 // the count and the insert are made under one lock, so two callers cannot both
 // take the last place. A run that waits for an undo is stored without a start
 // time, and StartRunsHeldByUndo starts it.
+//
+//nolint:gocognit // The locks and the insert stay together, so their order reads top to bottom.
 func (q *Queries) CreatePipelineRunBootstrap(ctx context.Context, run *domain.PipelineRun, stepRuns []domain.PipelineStepRun, startedAt time.Time, maxRunning int) error {
 	q = q.forRecord(ctx, run.ProjectID)
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.CreatePipelineRunBootstrap")
@@ -725,21 +750,42 @@ func (q *Queries) CreatePipelineRunBootstrap(ctx context.Context, run *domain.Pi
 		return q.takeCarriedOutputs(ctx, run.ProjectID, stepRuns)
 	}
 	carries := slices.ContainsFunc(stepRuns, func(sr domain.PipelineStepRun) bool { return sr.OutputRef != nil })
-	if maxRunning <= 0 && !carries {
+	fire, scheduled := scheduleFireOf(ctx, run.Tags[cronFireTag])
+	if maxRunning <= 0 && !carries && !scheduled {
 		return create(q)
 	}
 	if _, ok := q.db.(TxBeginner); !ok {
-		return noTxSupportError("create pipeline run with a run limit or large outputs")
+		return noTxSupportError("create pipeline run with a run limit, large outputs or a schedule")
 	}
 	return q.withTx(ctx, func(txQ *Queries) error {
-		if maxRunning <= 0 {
-			return create(txQ)
+		if maxRunning > 0 {
+			if err := txQ.takePipelineRunPlace(ctx, run, maxRunning); err != nil {
+				return err
+			}
 		}
-		if err := txQ.takePipelineRunPlace(ctx, run, maxRunning); err != nil {
-			return err
+		if scheduled {
+			if err := txQ.holdPipelineFire(ctx, run, fire); err != nil {
+				return err
+			}
 		}
 		return create(txQ)
 	})
+}
+
+// holdPipelineFire holds the pipeline and then the schedule of a fire until the transaction ends, and names the
+// schedule on the run.
+func (q *Queries) holdPipelineFire(ctx context.Context, run *domain.PipelineRun, fire ScheduleFire) error {
+	var id string
+	err := q.db.QueryRow(ctx, `SELECT id::text FROM pipelines WHERE id = $1 AND project_id = $2 FOR KEY SHARE`,
+		run.PipelineID, run.ProjectID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("hold pipeline of schedule: %w", ErrPipelineNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("hold pipeline of schedule: %w", err)
+	}
+	run.ScheduleID, run.ScheduleName = fire.ScheduleID, fire.Name
+	return q.holdScheduleFire(ctx, run.ProjectID, fire)
 }
 
 // takeCarriedOutputs makes the step runs of a retry own the outputs they share with the steps of the original

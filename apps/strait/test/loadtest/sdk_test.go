@@ -57,8 +57,8 @@ func TestSDK_Log(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/log", runToken, func() []byte {
-		return fmt.Appendf(nil, `{"message":"load test log %s","level":"info","data":{"iter":true}}`, newID())
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/events", runToken, func() []byte {
+		return fmt.Appendf(nil, `{"events":[{"message":"load test log %s","level":"info","data":{"iter":true}}]}`, newID())
 	})
 
 	t.Run("baseline", func(t *testing.T) {
@@ -86,10 +86,10 @@ func TestSDK_Progress(t *testing.T) {
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/progress", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/progress", runToken, func() []byte {
 		n := counter.Add(1)
 		pct := float64(n%100) + 0.5
-		return fmt.Appendf(nil, `{"percent":%.1f,"message":"step %d","step":"phase-%d","eta_seconds":%d}`,
+		return fmt.Appendf(nil, `{"percent":%.1f,"message":"step %d","step":"phase-%d","eta_secs":%d}`,
 			pct, n, n%5, 60-n%60)
 	})
 
@@ -118,9 +118,9 @@ func TestSDK_Annotate(t *testing.T) {
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/annotate", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/events", runToken, func() []byte {
 		n := counter.Add(1)
-		return fmt.Appendf(nil, `{"annotations":{"env":"prod","region":"us-east-%d","version":"v%d"}}`, n%4, n)
+		return fmt.Appendf(nil, `{"events":[{"annotations":{"env":"prod","region":"us-east-%d","version":"v%d"}}]}`, n%4, n)
 	})
 
 	t.Run("baseline", func(t *testing.T) {
@@ -147,7 +147,7 @@ func TestSDK_Heartbeat(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, nil)
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/heartbeat", runToken, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "sdk-heartbeat", tgt)
@@ -174,7 +174,7 @@ func TestSDK_Checkpoint(t *testing.T) {
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/checkpoint", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/checkpoints", runToken, func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"state":{"cursor":%d,"batch_size":100,"offset":%d}}`, n, n*100)
 	})
@@ -204,7 +204,7 @@ func TestSDK_Output(t *testing.T) {
 	runID, runToken := seedExecutingRun(t, jobID)
 
 	var counter atomic.Int64
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/output", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/outputs", runToken, func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil,
 			`{"output_key":"result-%d","value":{"score":%d,"label":"output-%d"}}`,
@@ -246,7 +246,7 @@ func TestSDK_Complete(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(runIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/sdk/v1/runs/" + runIDs[pos] + "/complete"
+		tgt.URL = baseURL + "/v2/sdk/runs/" + runIDs[pos] + "/complete"
 		tgt.Header = http.Header{
 			"Authorization": []string{"Bearer " + runTokens[pos]},
 			"Content-Type":  []string{"application/json"},
@@ -278,7 +278,7 @@ func TestSDK_Fail(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(runIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/sdk/v1/runs/" + runIDs[pos] + "/fail"
+		tgt.URL = baseURL + "/v2/sdk/runs/" + runIDs[pos] + "/fail"
 		tgt.Header = http.Header{
 			"Authorization": []string{"Bearer " + runTokens[pos]},
 			"Content-Type":  []string{"application/json"},
@@ -302,14 +302,14 @@ func TestSDK_Spawn(t *testing.T) {
 	parentJobID := seedJob(t, projectID)
 	// Child job that gets spawned, must exist before spawn call
 	childSlug := "child-" + newID()
-	httpDo(t, "POST", "/v1/jobs/", fmt.Sprintf(
+	httpDo(t, "POST", "/v2/jobs/", fmt.Sprintf(
 		`{"project_id":%q,"name":"child-%s","slug":%q,"endpoint_url":"https://example.com/child","max_attempts":1,"timeout_secs":30}`,
 		projectID, childSlug, childSlug,
 	), nil)
 
 	runID, runToken := seedExecutingRun(t, parentJobID)
 
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/spawn", runToken, func() []byte {
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/spawn", runToken, func() []byte {
 		return fmt.Appendf(nil,
 			`{"job_slug":"%s","project_id":"%s","payload":{"spawned":"%s"}}`,
 			childSlug, projectID, newID(),
@@ -343,7 +343,7 @@ func TestSDK_Continue(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(runIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/sdk/v1/runs/" + runIDs[pos] + "/continue"
+		tgt.URL = baseURL + "/v2/sdk/runs/" + runIDs[pos] + "/continue"
 		tgt.Header = http.Header{
 			"Authorization": []string{"Bearer " + runTokens[pos]},
 			"Content-Type":  []string{"application/json"},
@@ -375,7 +375,7 @@ func TestSDK_WaitForEvent(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(runIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/sdk/v1/runs/" + runIDs[pos] + "/wait-for-event"
+		tgt.URL = baseURL + "/v2/sdk/runs/" + runIDs[pos] + "/wait-for-event"
 		tgt.Header = http.Header{
 			"Authorization": []string{"Bearer " + runTokens[pos]},
 			"Content-Type":  []string{"application/json"},
@@ -404,12 +404,12 @@ func TestSDK_ConcurrentMixedOperations(t *testing.T) {
 		path string
 		body string
 	}{
-		{"/sdk/v1/runs/" + runID + "/log", `{"message":"mixed load test"}`},
-		{"/sdk/v1/runs/" + runID + "/heartbeat", ""},
-		{"/sdk/v1/runs/" + runID + "/progress", `{"percent":50,"message":"halfway"}`},
-		{"/sdk/v1/runs/" + runID + "/checkpoint", `{"state":{"cursor":1}}`},
-		{"/sdk/v1/runs/" + runID + "/output", `{"output_key":"mixed","value":{"ok":true}}`},
-		{"/sdk/v1/runs/" + runID + "/annotate", `{"annotations":{"env":"test"}}`},
+		{"/v2/sdk/runs/" + runID + "/events", `{"events":[{"message":"mixed load test"}]}`},
+		{"/v2/sdk/runs/" + runID + "/heartbeat", ""},
+		{"/v2/sdk/runs/" + runID + "/progress", `{"percent":50,"message":"halfway"}`},
+		{"/v2/sdk/runs/" + runID + "/checkpoints", `{"state":{"cursor":1}}`},
+		{"/v2/sdk/runs/" + runID + "/outputs", `{"output_key":"mixed","value":{"ok":true}}`},
+		{"/v2/sdk/runs/" + runID + "/events", `{"events":[{"annotations":{"env":"test"}}]}`},
 	}
 
 	var counter atomic.Int64
@@ -452,7 +452,7 @@ func TestSDK_RapidHeartbeat(t *testing.T) {
 	jobID := seedJob(t, projectID)
 	runID, runToken := seedExecutingRun(t, jobID)
 
-	tgt := newBearerTargeter("POST", "/sdk/v1/runs/"+runID+"/heartbeat", runToken, nil)
+	tgt := newBearerTargeter("POST", "/v2/sdk/runs/"+runID+"/heartbeat", runToken, nil)
 
 	// Heartbeat is expected to handle very high frequency from long-running jobs.
 	t.Run("baseline-high-freq", func(t *testing.T) {
@@ -481,12 +481,12 @@ func TestSDK_MultiRunLogFanOut(t *testing.T) {
 		i := counter.Add(1) - 1
 		pos := i % int64(len(runIDs))
 		tgt.Method = "POST"
-		tgt.URL = baseURL + "/sdk/v1/runs/" + runIDs[pos] + "/log"
+		tgt.URL = baseURL + "/v2/sdk/runs/" + runIDs[pos] + "/events"
 		tgt.Header = http.Header{
 			"Authorization": []string{"Bearer " + runTokens[pos]},
 			"Content-Type":  []string{"application/json"},
 		}
-		tgt.Body = fmt.Appendf(nil, `{"message":"fan-out log %d from run %d"}`, i, pos)
+		tgt.Body = fmt.Appendf(nil, `{"events":[{"message":"fan-out log %d from run %d"}]}`, i, pos)
 		return nil
 	}
 

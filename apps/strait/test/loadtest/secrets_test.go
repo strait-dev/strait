@@ -13,7 +13,7 @@ import (
 func TestSecrets_Create(t *testing.T) {
 	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/secrets/", func() []byte {
+	tgt := newTargeter("POST", "/v2/secrets/", func() []byte {
 		secretKey := "secret-" + newID()
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","secret_key":"%s","value":"val-%s"}`,
@@ -44,7 +44,7 @@ func TestSecrets_List(t *testing.T) {
 		seedSecret(t, projectID)
 	}
 
-	tgt := newTargeter("GET", "/v1/secrets/?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/secrets/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-secrets", tgt)
@@ -75,7 +75,7 @@ func TestSecrets_Delete(t *testing.T) {
 		i := idx.Add(1) - 1
 		pos := i % int64(len(secretIDs))
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/secrets/" + secretIDs[pos]
+		tgt.URL = baseURL + "/v2/secrets/" + secretIDs[pos]
 		tgt.Header = internalHeader()
 		return nil
 	}

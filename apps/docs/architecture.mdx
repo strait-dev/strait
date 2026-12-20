@@ -49,7 +49,7 @@ You can start with `all` and [split the processes](/guides/deployment#process-mo
 
 Strait refuses to boot when either service is missing or unreachable. Live updates, webhooks, and notifications are driven by an event outbox in PostgreSQL, so no change data capture service is needed. Self-hosted Docker Compose includes the full stack Strait needs. For setup instructions, see [Quick Start](/quickstart) and [Deployment](/guides/deployment).
 
-## Execution Modes
+## Dispatch Modes
 
 Strait supports two ways to run customer code:
 
@@ -73,5 +73,5 @@ Strait records run status, attempts, timing, logs, and pipeline progress. You ca
 - [Jobs](/concepts/jobs): define work Strait can trigger.
 - [Runs](/concepts/runs): track execution and retries.
 - [Pipelines](/concepts/pipelines): coordinate multi-step processes.
-- [Execution Modes](/concepts/execution-modes): choose HTTP or connected workers.
+- [Dispatch Modes](/concepts/execution-modes): choose HTTP or connected workers.
 - [Deployment](/guides/deployment): run Strait in production.

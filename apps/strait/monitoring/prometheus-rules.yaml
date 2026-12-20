@@ -658,7 +658,7 @@ groups:
             retry and is now a dead letter, so its pipeline run does not
             move. Find the cause in the "moved to the dead letters" log
             line, fix it, and replay the dead letter with
-            POST /v1/pipeline-dead-letters/{id}/replay.
+            POST /v2/pipeline-dead-letters/{pipeline_dead_letter_id}/replay.
 
       - alert: StraitPipelineActiveRunsSurge
         expr: sum(strait_pipeline_active_runs) > 1000

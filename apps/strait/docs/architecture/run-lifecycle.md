@@ -45,13 +45,13 @@ A final state has no move. A finished run is never written again, so its record 
 Replaying a run creates a new one linked to it by `replay_of_run_id`, from a run in any final
 state. The new run starts at attempt 1 with the same payload, priority, tags, concurrency key and
 root run, on the same job version or a chosen newer one. It takes no idempotency key, and its
-`triggered_by` is `replay`. `POST /v1/runs/{runID}/replay` can be called again and makes another
-run each time.
+`triggered_by` is `replay`. `POST /v2/runs/{run_id}/replay` can be called again and makes another
+run each time, except for a dead letter.
 
-The dead letter queue is the `dead_letter` runs that no run was replayed from. The dead-letter
-replay routes (`/dlq-replay`, the bulk form, and the admin route) take a run out of it once:
-`store.ReplayDeadLetter` locks the original and creates the new run in one transaction, and a
-second replay of the same dead letter is refused with 409. Queue depth, caps, alerts, and the
+The dead letter queue is the `dead_letter` runs that no run was replayed from. A replay, alone or in
+a bulk request, takes a run out of it once: `store.ReplayDeadLetter` locks the original and creates
+the new run in one transaction, and a second replay of the same dead letter is refused with 409,
+which names the first one. Queue depth, caps, alerts, and the
 dead letter lists count only what is still in the queue.
 
 ## The version of a run
@@ -375,7 +375,7 @@ and a budget that could stop the run applies, the run is not called: it is queue
 growing delay, spending no attempt.
 
 A held run is queued again when a person approves it
-(`POST /v1/cost-holds/{runID}/approve`), or when its budgets have room again: a limit raised, a
+(`POST /v2/cost-holds/{run_id}/approve`), or when its budgets have room again: a limit raised, a
 budget removed, or a new period. The server looks every 15 seconds in `engine` and `all` modes.
 Budgets that block still apply at the next claim. The resume call also queues a held run, but
 passes no budget, so the next claim can hold it again. After a resume the hold is over: a later pause by a
@@ -492,7 +492,7 @@ The database enforces both, and `code_changed` is allowed on `dead_letter` only.
 | `code_changed` | The code a waiting run would resume no longer matches. No path records it today. | Never |
 
 `failure_reason` is also the label on `strait_dispatch_attempts_total`, a filter on
-`GET /v1/runs`, and a field of the on-failure trigger payload.
+`GET /v2/runs`, and a field of the on-failure trigger payload.
 
 ## How a failed attempt ends
 
@@ -559,11 +559,11 @@ leaves no key behind, and a concurrent trigger with the same key waits for the f
 A repeat of the key answers with the existing run, whatever state it is in, including
 `dead_letter` and `canceled`, and ignores the new body. The key answers for 24 hours from the
 trigger that created the run, and past that for as long as the run has not finished. After that
-the key starts a new run. `DELETE /v1/runs/{runID}/idempotency-key` frees it early. A replay is a
+the key starts a new run. `DELETE /v2/runs/{run_id}/idempotency-key` frees it early. A replay is a
 new run and takes no key.
 
 Strait derives keys for its own triggers: `schedule:<schedule_id>:<scheduled_time>` for a
-schedule fire, `event:<event_id>:<subscription_id>` for an event, `debounce:<pending_id>` and
+schedule fire (the default schedule of a job or pipeline has the id of its target), `event:<event_id>:<subscription_id>` for an event, `debounce:<pending_id>` and
 `batch:...` for buffered triggers. The model of the claim is in `specs/triggers`.
 
 ## One job after another

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,8 +33,6 @@ type RunMove struct {
 	Claim int64
 	// Silence, when set, makes the move act on the silence of the run's holder.
 	Silence *RunSilence
-	// Deliveries are the webhook delivery rows that commit with the move.
-	Deliveries []RunDelivery
 	// ClosedCircuit is the endpoint key whose circuit the move closes, or empty.
 	ClosedCircuit string
 	// DeadLetterLimits, on a move into dead_letter, hides the oldest dead letters past the limits
@@ -50,14 +47,6 @@ type RunMove struct {
 // is refused once a newer one has arrived, so a holder that was only slow keeps its claim.
 type RunSilence struct {
 	LastBeat *time.Time
-}
-
-// RunDelivery is a webhook delivery of a run's move.
-type RunDelivery struct {
-	Delivery domain.WebhookDelivery
-	// EventType is set on the job's own webhook delivery. A subscription delivery carries its
-	// type in the payload.
-	EventType string
 }
 
 // RunClaim returns the claim generation ctx holds on the run, or 0.
@@ -326,7 +315,7 @@ const (
 		last_beat timestamptz, mask int, attempt int, result jsonb, error text, failure_reason text,
 		started_at timestamptz, finished_at timestamptz, next_retry_in double precision, dispatch_trace jsonb,
 		retrying_since timestamptz, declared_error jsonb,
-		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text)
+		to_final boolean, to_running boolean, to_queued boolean, releases boolean, circuit text, webhook_attempts int)
 	WHERE i.ord BETWEEN 0 AND 2147483647
 )`
 
@@ -365,23 +354,6 @@ const (
 	queued_at = CASE WHEN c.to_queued THEN now() ELSE r.queued_at END`
 )
 
-// runDeliveryInsert inserts the deliveries in the JSON array of parameter number, for the rows
-// source joins them to. source names the run as m.
-func runDeliveryInsert(number int, source string) string {
-	return `run_deliveries AS (
-	INSERT INTO webhook_deliveries (
-		id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts,
-		next_retry_at, subscription_id, webhook_secret, payload, payload_size_bytes, event_type, project_id, environment_id)
-	SELECT d.id, m.id, d.job_id, d.url, d.retry_policy, d.status, 0, d.max_attempts,
-	       COALESCE(d.next_retry_at, now()), d.subscription_id, d.secret, d.payload,
-	       COALESCE(octet_length(d.payload::text), 0), d.event_type, m.project_id, m.environment_id
-	FROM jsonb_to_recordset($` + strconv.Itoa(number) + `::jsonb) AS d(
-		ord int, id uuid, job_id uuid, url text, retry_policy text, status text, max_attempts int,
-		next_retry_at timestamptz, subscription_id uuid, secret text, payload jsonb, event_type text)
-	` + source + `
-)`
-}
-
 // A success closes its endpoint's circuit, and only a circuit that is not already closed has
 // anything to close: a missing row reads as closed everywhere, and rewriting a closed row on every
 // success made all the finishes of one endpoint queue on its single row. The rows to close are
@@ -402,13 +374,12 @@ func runCircuitClose(source string) string {
 
 // The side effects of a batch of moves are as many tables as the moves can touch, and each one
 // the statement names costs it the setup of that table and the statement triggers on it, whether
-// or not a row is written. A batch says which effects it can have: a delivery, a closed circuit,
-// a run that ends, which is charged, a move into running, and a move without a fence, which can
+// or not a row is written. A batch says which effects it can have: a closed circuit, a run that ends,
+// which is charged and sends the webhook of its job, a move into running, and a move without a fence, which can
 // meet a claim it does not know (runLateClaimEffect). The statement of its shape names only those,
 // so a batch of finishes, each under its claim, does not look for late claims.
 const (
-	runBatchDeliveries = 1 << iota
-	runBatchCircuits
+	runBatchCircuits = 1 << iota
 	runBatchEndings
 	runBatchIntoRunning
 	runBatchUnfenced
@@ -418,12 +389,10 @@ const (
 var runBatchStatements = func() (statements [runBatchShapes]string) {
 	for shape := range statements {
 		var effects strings.Builder
-		if shape&runBatchDeliveries != 0 {
-			effects.WriteString(",\n" + runDeliveryInsert(2, "JOIN candidates c ON c.ord = d.ord\n\tJOIN moved m ON m.id = c.id"))
-		}
 		owed := "false"
 		if shape&runBatchEndings != 0 {
 			effects.WriteString(",\n" + runChargeEffect("moved m JOIN candidates c ON c.id = m.id"))
+			effects.WriteString(",\n" + runJobWebhookEffect("moved m JOIN candidates c ON c.id = m.id", "c.webhook_attempts"))
 			owed = "EXISTS (SELECT 1 FROM run_owed o WHERE o.run_id = m.id)"
 		}
 		if shape&runBatchCircuits != 0 {
@@ -442,11 +411,8 @@ var runBatchStatements = func() (statements [runBatchShapes]string) {
 }()
 
 // runBatchShape is the statement a batch needs: which of its effects some move of it can have.
-func runBatchShape(rows []runMoveRow, deliveries runDeliveryRows) int {
+func runBatchShape(rows []runMoveRow) int {
 	shape := 0
-	if len(deliveries) > 0 {
-		shape |= runBatchDeliveries
-	}
 	for i := range rows {
 		move := rows[i].move
 		if move.ClosedCircuit != "" {
@@ -464,64 +430,11 @@ func runBatchShape(rows []runMoveRow, deliveries runDeliveryRows) int {
 	return shape
 }
 
-// runRepeatStatement writes the side rows of moves that had already happened. A delivery that is
-// there, from the first report of the move or from the outbox relay, is not written again.
-var runRepeatStatement = "WITH input AS (\n\tSELECT * FROM unnest($1::int[], $2::uuid[], $3::text[]) AS i(ord, run_id, circuit)\n),\n" +
-	// run-kinds: job, workflow, agent, external. A claim, a run token or the job run of a step names it.
-	runDeliveryInsert(4, `JOIN input i ON i.ord = d.ord
-	JOIN runs m ON m.id = i.run_id
-	WHERE NOT EXISTS (
-		SELECT 1 FROM webhook_deliveries w
-		WHERE w.run_id = m.id AND w.subscription_id IS NOT DISTINCT FROM d.subscription_id
-		  AND COALESCE(w.event_type, w.payload->>'type') = COALESCE(d.event_type, d.payload->>'type'))`) +
-	",\n" + runCircuitClose("FROM input i WHERE i.circuit <> ''") +
+// runRepeatStatement closes the circuits of moves that had already happened. The other rows of a move are written by
+// the statement that made it.
+var runRepeatStatement = "WITH input AS (\n\tSELECT * FROM unnest($1::text[]) AS i(circuit)\n),\n" +
+	runCircuitClose("FROM input i WHERE i.circuit <> ''") +
 	"\nSELECT 1"
-
-// runDeliveryRows are the delivery rows of runDeliveryInsert, as the JSON array it reads.
-type runDeliveryRows []runDeliveryRow
-
-type runDeliveryRow struct {
-	Ord            int32           `json:"ord"`
-	ID             string          `json:"id"`
-	JobID          string          `json:"job_id,omitempty"`
-	URL            string          `json:"url"`
-	RetryPolicy    string          `json:"retry_policy,omitempty"`
-	Status         string          `json:"status"`
-	MaxAttempts    int32           `json:"max_attempts"`
-	NextRetryAt    *time.Time      `json:"next_retry_at,omitempty"`
-	SubscriptionID string          `json:"subscription_id,omitempty"`
-	Secret         string          `json:"secret,omitempty"`
-	Payload        json.RawMessage `json:"payload,omitempty"`
-	EventType      string          `json:"event_type,omitempty"`
-}
-
-func (r *runDeliveryRows) add(ord int32, deliveries []RunDelivery) {
-	for i := range deliveries {
-		d := &deliveries[i].Delivery
-		id := d.ID
-		if id == "" {
-			id = domain.NewIDString()
-		}
-		*r = append(*r, runDeliveryRow{ //nolint:nilaway // a nil slice variable is addressable, so the pointer receiver is never nil
-			Ord: ord, ID: id, JobID: d.JobID, URL: d.WebhookURL, RetryPolicy: d.RetryPolicy,
-			Status: d.Status, MaxAttempts: int32(d.MaxAttempts), NextRetryAt: d.NextRetryAt, //nolint:gosec // A delivery retry budget is small.
-			SubscriptionID: d.SubscriptionID, Secret: d.WebhookSecret, Payload: d.Payload,
-			EventType: deliveries[i].EventType,
-		})
-	}
-}
-
-// encode returns the array, which is [] and not null when there are no rows.
-func (r *runDeliveryRows) encode() ([]byte, error) {
-	if *r == nil {
-		return []byte("[]"), nil
-	}
-	out, err := json.Marshal(*r) //nolint:gosec,nilaway // G117, and a nil slice variable is addressable so r is never nil: the rows are a database parameter and the secret is one of their columns.
-	if err != nil {
-		return nil, fmt.Errorf("encode deliveries: %w", err)
-	}
-	return out, nil
-}
 
 // runMoveJSON is a row of runBatchInput.
 type runMoveJSON struct {
@@ -548,6 +461,8 @@ type runMoveJSON struct {
 	ToQueued      bool            `json:"to_queued"`
 	Releases      bool            `json:"releases"`
 	Circuit       string          `json:"circuit,omitempty"`
+	// WebhookAttempts is the attempts of the job webhook of a run that ends.
+	WebhookAttempts int `json:"webhook_attempts,omitempty"`
 }
 
 // moveRunRound moves rows that each name another run, and sets the result of the refused ones.
@@ -556,7 +471,6 @@ type runMoveJSON struct {
 func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results []error) error {
 	n := len(rows)
 	input := make([]runMoveJSON, n)
-	var deliveries runDeliveryRows
 	for i := range rows {
 		row, move := &rows[i], rows[i].move
 		input[i] = runMoveJSON{
@@ -572,31 +486,23 @@ func (q *Queries) moveRunRound(ctx context.Context, rows []runMoveRow, results [
 		if move.Silence != nil {
 			input[i].CheckSilence, input[i].LastBeat = true, move.Silence.LastBeat
 		}
-		deliveries.add(int32(i), move.Deliveries)
+		if move.To.IsFinal() {
+			input[i].WebhookAttempts = q.jobWebhookAttempts()
+		}
 	}
 	moves, err := json.Marshal(input)
 	if err != nil {
 		return fmt.Errorf("move runs: encode moves: %w", err)
 	}
-	encoded, err := deliveries.encode()
-	if err != nil {
-		return fmt.Errorf("move runs: %w", err)
-	}
-	shape := runBatchShape(rows, deliveries)
-	statement := runBatchStatements[shape]
-	// The deliveries are the second parameter, which only a statement that writes them names.
-	args := []any{moves}
-	if shape&runBatchDeliveries != 0 {
-		args = append(args, encoded)
-	}
+	statement := runBatchStatements[runBatchShape(rows)]
 	outcomes := newMoveOutcomes(n)
 	var count int
 	if letters, limits := deadLetterEntrants(rows); len(letters) > 0 {
-		if count, err = q.moveRunsAndTrim(ctx, statement, args, letters, limits, outcomes); err != nil {
+		if count, err = q.moveRunsAndTrim(ctx, statement, []any{moves}, letters, limits, outcomes); err != nil {
 			return err
 		}
 	} else {
-		cursor, err := q.db.Query(ctx, statement, args...)
+		cursor, err := q.db.Query(ctx, statement, moves)
 		if err != nil {
 			return fmt.Errorf("move runs: %w", err)
 		}
@@ -659,8 +565,6 @@ type runPosition struct {
 }
 
 // answerRefusedMoves tells a repeat of a move that happened from a move that lost its run.
-//
-//nolint:cyclop,gocyclo,maintidx // One read that classifies every refused row of the batch.
 func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, results []error) error {
 	ids := lo.Map(refused, func(row runMoveRow, _ int) string { return row.move.RunID })
 	cursor, err := q.db.Query(ctx,
@@ -683,11 +587,7 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 		return fmt.Errorf("move runs: read refused: %w", err)
 	}
 
-	var (
-		ords               []int32
-		repeated, circuits []string
-		deliveries         runDeliveryRows
-	)
+	var circuits []string
 	for i := range refused {
 		row := &refused[i]
 		move := row.move
@@ -697,22 +597,14 @@ func (q *Queries) answerRefusedMoves(ctx context.Context, refused []runMoveRow, 
 			results[row.index] = fmt.Errorf("%w: %s", ErrRunNotFound, move.RunID)
 		case !runAlreadyMoved(move.Claim, at.state, move.To, move.Fields, at.attempt, at.generation):
 			results[row.index] = fmt.Errorf("%w: id %s from %s", ErrRunConflict, move.RunID, move.From)
-		case len(move.Deliveries) > 0 || move.ClosedCircuit != "":
-			ord := int32(len(ords)) //nolint:gosec // At most one per move of a batch.
-			ords = append(ords, ord)
-			repeated = append(repeated, move.RunID)
+		case move.ClosedCircuit != "":
 			circuits = append(circuits, move.ClosedCircuit)
-			deliveries.add(ord, move.Deliveries)
 		}
 	}
-	if len(ords) == 0 {
+	if len(circuits) == 0 {
 		return nil
 	}
-	encoded, err := deliveries.encode()
-	if err != nil {
-		return fmt.Errorf("move runs: %w", err)
-	}
-	if _, err := q.db.Exec(ctx, runRepeatStatement, ords, repeated, circuits, encoded); err != nil {
+	if _, err := q.db.Exec(ctx, runRepeatStatement, circuits); err != nil {
 		return fmt.Errorf("move runs: write rows of repeated moves: %w", err)
 	}
 	return nil

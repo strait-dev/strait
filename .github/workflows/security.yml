@@ -71,4 +71,4 @@ jobs:
           ../../.github/scripts/parallel.sh \
             "govulncheck=govulncheck ./..." \
             "licenses=./scripts/check-licenses.sh" \
-            "gosec=gosec -exclude=G101,G104,G115,G117,G118,G204,G304,G404,G703,G704,G706 -exclude-dir=internal/workers/proto ./..."
+            "gosec=./scripts/gosec.sh"

@@ -125,7 +125,7 @@ const (
 // entry is one Record entry about an approval. details adds to what every entry
 // of an approval holds.
 func entry(action, actorID, actorType string, a *Approval, details map[string]any) (*domain.AuditEvent, error) {
-	data := map[string]any{"run_id": a.RunID, "state": a.State}
+	data := map[string]any{"run_id": a.RunID, "status": a.State}
 	if a.ActionID != "" {
 		data["action_id"] = a.ActionID
 	}

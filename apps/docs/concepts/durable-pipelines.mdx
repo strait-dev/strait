@@ -7,7 +7,7 @@ sidebarTitle: "Durable Pipelines"
 ## Common Tasks
 
 - [Build multi-step pipelines](/use-cases/multi-step-pipelines)
-- [Troubleshoot event triggers](/guides/troubleshooting-event-triggers)
+- [Find out why a run still waits](/guides/troubleshooting-event-triggers)
 - [Inspect runs and logs](/guides/inspect-runs)
 
 Some pipelines take longer than a single request: an order may wait for payment, a deployment may wait for approval, or a pipeline may pause until the next business day.
@@ -45,28 +45,29 @@ Write job steps so they can run more than once safely. Use idempotency keys with
 ```json
 {
   "steps": [
-    { "step_ref": "create-order", "job_id": "order-create" },
+    { "step_ref": "create-order", "job_id": "job_01ma47ahe7fhfrztc0j3r8me8g" },
     {
       "step_ref": "wait-for-payment",
-      "type": "wait_for_event",
-      "event_key": "payment.confirmed.{{create-order.order_id}}",
-      "timeout_secs": 86400,
+      "step_type": "wait_for_event",
+      "event_key": "payment.confirmed.{{order_id}}",
+      "event_timeout_secs": 86400,
       "depends_on": ["create-order"]
     },
     {
       "step_ref": "approve-high-value",
-      "type": "approval",
-      "timeout_secs": 3600,
+      "step_type": "approval",
+      "approval_approvers": ["user_ana"],
+      "approval_timeout_secs": 3600,
       "depends_on": ["wait-for-payment"]
     },
     {
       "step_ref": "reserve-inventory",
-      "job_id": "inventory-reserve",
+      "job_id": "job_01ma47ahe9fhfrztc0j3r8me8g",
       "depends_on": ["approve-high-value"]
     },
     {
       "step_ref": "send-confirmation",
-      "job_id": "notifications-send",
+      "job_id": "job_01ma47ahebfhfrztc0j3r8me8g",
       "depends_on": ["reserve-inventory"]
     }
   ]
@@ -77,7 +78,7 @@ This pipeline waits up to 24 hours for payment, pauses for approval on high-valu
 
 ## Completion Estimates
 
-While a run is running, `GET /v1/pipeline-runs/{pipelineRunID}`, its timeline, and its debug view return `expected_completion_at`: when the run should end.
+While a run is running, `GET /v2/runs/{run_id}`, its timeline, and its debug view return `expected_completion_at`: when the run should end.
 
 Strait takes the median time each step needed in the last 20 runs of the pipeline, and adds up the longest path through the steps that have not ended. A step with no past run uses its `expected_duration_secs`. The estimate moves as steps finish, and can be up to 10 seconds old.
 
@@ -104,5 +105,5 @@ To tell people that a step is waiting for approval, see [approval notifications]
 ## Related
 
 - [Pipelines](/concepts/pipelines)
-- [Event Triggers](/concepts/event-triggers)
+- [Waits](/concepts/waits)
 - [Pipeline Approvals](/guides/pipeline-approvals)

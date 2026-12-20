@@ -39,6 +39,30 @@ func TestProjectSettingsRunLineageLimits(t *testing.T) {
 	})
 }
 
+// The bounds are those of decision 11 of v2/p7/plan.md.
+func TestProjectSettingsWorkflowLimits(t *testing.T) {
+	t.Parallel()
+	value := func(v int) *int { return &v }
+	settings := DefaultProjectSettings("project")
+	assert.Equal(t, []int{1000, 200, 300}, []int{settings.WorkflowMaxSteps, settings.WorkflowMaxBranches, settings.WorkflowCleanupTimeoutSecs})
+	for _, inside := range []ProjectSettingsPatch{
+		{WorkflowMaxSteps: value(1), WorkflowMaxBranches: value(1), WorkflowCleanupTimeoutSecs: value(60)},
+		{WorkflowMaxSteps: value(10000), WorkflowMaxBranches: value(1000), WorkflowCleanupTimeoutSecs: value(3600)},
+	} {
+		require.NoError(t, inside.Validate())
+	}
+	for _, outside := range []ProjectSettingsPatch{
+		{WorkflowMaxSteps: value(0)},
+		{WorkflowMaxSteps: value(10001)},
+		{WorkflowMaxBranches: value(0)},
+		{WorkflowMaxBranches: value(1001)},
+		{WorkflowCleanupTimeoutSecs: value(59)},
+		{WorkflowCleanupTimeoutSecs: value(3601)},
+	} {
+		require.ErrorIs(t, outside.Validate(), ErrInvalidProjectSettings)
+	}
+}
+
 func TestProjectSettingsHiddenFields(t *testing.T) {
 	t.Parallel()
 	validate := func(paths ...string) error { return ProjectSettingsPatch{HiddenFields: &paths}.Validate() }

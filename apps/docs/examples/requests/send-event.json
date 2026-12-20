@@ -1,0 +1,8 @@
+{
+  "source": "stripe",
+  "payload": {
+    "type": "invoice.paid",
+    "customer_id": "cus_abc123"
+  },
+  "dedupe_key": "evt_stripe_123"
+}

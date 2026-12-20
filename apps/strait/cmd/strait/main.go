@@ -15,7 +15,6 @@ import (
 	otelattr "go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 
-	"strait/internal/api"
 	"strait/internal/bigvalue"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -24,6 +23,7 @@ import (
 	"strait/internal/health"
 	"strait/internal/pipelines"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/telemetry"
@@ -328,7 +328,7 @@ func runServe(ctx context.Context, modeOverride string) error {
 	healthReg.Register(health.NewAuditDMLGuardProbe(paths.api.queries))
 	logAuditDMLGuardStartup(startupCtx, paths.api.queries, metrics)
 
-	var apiEncryptor api.Encryptor
+	var apiEncryptor rest.Encryptor
 	apiEncryptor, err = crypto.NewKeyRotatorFromStrings(cfg.EncryptionKey, cfg.EncryptionKeyOld...)
 	if err != nil {
 		return fmt.Errorf("ENCRYPTION_KEY or ENCRYPTION_KEY_OLD is not a usable key: %w", err)
@@ -344,12 +344,12 @@ func runServe(ctx context.Context, modeOverride string) error {
 	}
 
 	logPostgresSettings(ctx, paths.background.queries)
-	var chAnalytics api.AnalyticsStore
+	var chAnalytics rest.AnalyticsStore
 	if chClient != nil {
 		chAnalytics = clickhouse.NewAnalyticsStore(chClient, clickhouse.NewPgHealthAdapter(pools.analyticsDB))
 	}
 	cacheRegistry, cacheBus := newCacheBus(pub)
-	apiWorkflows, apiWorkflowReplays, err := newWorkflows(paths.api.queries, cfg, paths.api.queue)
+	apiWorkflows, err := newWorkflows(paths.api.queries, cfg, paths.api.queue)
 	if err != nil {
 		return err
 	}
@@ -377,7 +377,6 @@ func runServe(ctx context.Context, modeOverride string) error {
 		encryptor:          apiEncryptor,
 		approvals:          apiApprovals,
 		workflows:          apiWorkflows,
-		workflowReplays:    apiWorkflowReplays,
 		analyticsStore:     chAnalytics,
 		clickHouseExporter: chExporter,
 		usage:              usageRT,

@@ -1,9 +1,13 @@
 ---
 title: "Configuration"
-description: "Universal strait.json config file shared by all SDKs and the CLI."
+description: "The strait.json file that the TypeScript SDK and the CLI share."
 ---
 
-Strait uses a universal `strait.json` configuration file that all SDKs and the [CLI](https://github.com/strait-dev/cli) can read. This replaces the TypeScript-specific `strait.config.ts` file (now deprecated).
+<Warning>
+The published TypeScript SDK (`@strait/ts`) and the `strait` CLI still call the routes of v1, so they do not work with Strait v2 yet. Until their v2 versions are out, call the [REST API](/sdks/other-languages).
+</Warning>
+
+The TypeScript SDK and the [CLI](https://github.com/strait-dev/cli) read the same `strait.json` file. It replaces `strait.config.ts`, which is deprecated.
 
 ## Getting Started
 
@@ -19,7 +23,7 @@ Or create one manually:
 {
   "$schema": "https://raw.githubusercontent.com/strait-dev/strait/master/apps/strait/schemas/strait.json",
   "project": {
-    "id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+    "id": "prj_01ma47ahe7fhfrztc0j3r8me8g",
     "name": "My Project"
   },
   "sdk": {
@@ -48,12 +52,12 @@ The `$schema` field enables autocomplete and validation in VS Code, IntelliJ, an
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `project.id` | string | **yes** | Strait project ID. Used by CLI and SDKs. |
+| `project.id` | string | **yes** | Strait project ID. Used by the CLI and the SDK. |
 | `project.name` | string | no | Human-readable name. Display only. |
 
 ### `sdk` (optional)
 
-SDK client configuration. These values are read by all five SDKs.
+Settings of the SDK client.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -63,7 +67,7 @@ SDK client configuration. These values are read by all five SDKs.
 
 ### CLI fields (optional)
 
-These fields are read by the CLI only. SDKs ignore them.
+Only the CLI reads these fields. The SDK ignores them.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
@@ -91,13 +95,13 @@ Environment variables **always** take precedence over `strait.json` values. This
 
 ## Config File Discovery
 
-All SDKs and the CLI look for `strait.json` in the current working directory. There is no upward directory traversal. The file must be at the project root where commands are invoked.
+The SDK and the CLI look for `strait.json` in the current working directory. There is no upward directory traversal. The file must be at the project root where commands are invoked.
 
 ### SDK discovery order
 
 1. Explicit path (if provided via options)
 2. `strait.json` in working directory
-3. `strait.config.ts` / `.js` / `.mjs` / `.cjs` (deprecated, TypeScript SDK only)
+3. `strait.config.ts` / `.js` / `.mjs` / `.cjs` (deprecated)
 
 ### CLI discovery order
 
@@ -113,66 +117,27 @@ When the CLI resolves server URL, project ID, and API key, the priority chain is
 CLI flags  >  env vars  >  CLI profile context  >  strait.json
 ```
 
-## Loading Config from Each SDK
+## Loading the File
 
-<CodeGroup>
-  ```ts TypeScript
-  import { createClientFromConfigFile } from "@strait/ts/node";
+```ts
+import { createClientFromConfigFile } from "@strait/ts/node";
 
-  // Auto-discovers strait.json in cwd
-  const client = await createClientFromConfigFile();
+// Auto-discovers strait.json in cwd
+const client = await createClientFromConfigFile();
 
-  // Or specify a directory
-  const client = await createClientFromConfigFile({ cwd: "/path/to/project" });
+// Or specify a directory
+const client = await createClientFromConfigFile({ cwd: "/path/to/project" });
 
-  // Or an explicit path
-  const client = await createClientFromConfigFile({ configPath: "./config/strait.json" });
-  ```
+// Or an explicit path
+const client = await createClientFromConfigFile({ configPath: "./config/strait.json" });
+```
 
-  ```python Python
-  from strait import Client, AsyncClient
-
-  # Auto-discovers strait.json in cwd
-  client = Client.from_file()
-
-  # Or specify a directory
-  client = Client.from_file(search_dir="/path/to/project")
-
-  # Or an explicit path
-  client = Client.from_file(path="/path/to/custom-config.json")
-
-  # Async variant
-  async_client = AsyncClient.from_file()
-  ```
-
-  ```go Go
-  import strait "github.com/strait-dev/strait-go"
-
-  // Auto-discovers strait.json in cwd
-  client, err := strait.NewClientFromFile(nil)
-
-  // Or specify a directory
-  client, err := strait.NewClientFromFile([]strait.ConfigFileOption{
-      strait.WithConfigDir("/path/to/project"),
-  })
-
-  // Or an explicit path
-  client, err := strait.NewClientFromFile([]strait.ConfigFileOption{
-      strait.WithConfigPath("/path/to/custom-config.json"),
-  })
-  ```
-
-
-</CodeGroup>
-
-For Ruby and Rust SDK configuration examples, see their dedicated repositories:
-- [strait-dev/strait-ruby](https://github.com/strait-dev/strait-ruby)
-- [strait-dev/strait-rust](https://github.com/strait-dev/strait-rust)
+From any other language, read the file as plain JSON. See [Other Languages](/sdks/other-languages).
 
 ## Migrating from `strait.config.ts`
 
 <Warning>
-The `strait.config.ts` format is deprecated. Run `strait init` to generate a `strait.json` file. The SDKs and CLI prefer `strait.json` when both files exist.
+The `strait.config.ts` format is deprecated. Run `strait init` to generate a `strait.json` file. The SDK and the CLI prefer `strait.json` when both files exist.
 </Warning>
 
 ## `strait init` Command
@@ -195,7 +160,7 @@ It prompts for:
 For CI/CD or scripting, use `--yes` with `--project`:
 
 ```bash
-strait init --yes --project 019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f
+strait init --yes --project prj_01ma47ahe7fhfrztc0j3r8me8g
 ```
 
 This uses all defaults without prompting.

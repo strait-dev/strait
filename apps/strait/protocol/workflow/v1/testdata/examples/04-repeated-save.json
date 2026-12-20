@@ -31,7 +31,7 @@
     {
       "from": "client",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "met": 0,
@@ -56,7 +56,7 @@
       "from": "client",
       "note": "The same bytes again. Strait does not compare met again for a repeat.",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "met": 0,

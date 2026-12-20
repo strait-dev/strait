@@ -90,7 +90,9 @@ project's settings, else `USAGE_LIMITS`, else the built-in value, always answere
 - `CallbackLimiter.Admit(ctx, project)` counts one `serve()` callback on the project's own token bucket. It is
   tested with a fake caller; no route calls it yet.
 
-**Limits config** (`limits.go`, types in `domain/usage_limits.go`): `ParseLimits(json)` from `USAGE_LIMITS`.
+**Limits config** (`limits.go`, types in `domain/usage_limits.go`): `domain.ParseUsageLimits(json)` from
+`USAGE_LIMITS`. It takes a project by its public id (`prj_...`) and refuses any other key; `ParseLimits` does not
+check the key and is for tests.
 Keys are `<meter>_per_day` and `<meter>_per_month`, the counted resources, `concurrency`,
 `run_retention_days`, `record_retention_days`, `rest_requests_per_minute`, `projects`,
 `max_dispatch_priority`, `pipeline_steps`, `subscriptions_per_source`, `stored_events`, `workers_per_key`,
@@ -119,8 +121,8 @@ shape of the tables, the count cache and its barrier, and how config is parsed.
 
 ## Edges
 
-Imports `store`, `domain`, `deadletter`, `pgx`, `go-redis` and OpenTelemetry. `internal/queue` calls it
-through `UsageRunAdmission` and `UsageRunCounter`; `internal/api` through its `UsageReader`,
+Imports `store`, `domain`, `publicid`, `deadletter`, `pgx`, `go-redis` and OpenTelemetry. `internal/queue` calls it
+through `UsageRunAdmission` and `UsageRunCounter`; `internal/rest` through its `UsageReader`,
 `ResourceLimit`, `ProjectCreateLimit`, `RetentionLimit` and `DispatchPriorityLimit` seams and the cost
 and budget routes; `internal/workers` calls the `ConnectionLimiter`; `internal/worker` calls the cost
 recorder through its `RunCostRecorder` seam; `internal/insights` reads cost rows through `CostPGStore`;

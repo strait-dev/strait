@@ -12,12 +12,14 @@ import (
 	"strait/internal/telemetry"
 	"strait/internal/testutil/telemetrytest"
 	workerv1 "strait/internal/workers/proto/workerv1"
+	"strait/internal/workers/protocol"
 )
 
 // OBS-043: every message the gateway handles has a span of the table, or a reason to have none.
 func TestOBS043_EveryWorkerMessageHasASpanOrAReason(t *testing.T) {
 	t.Parallel()
-	for kind, rule := range workerMessageRules {
+	for _, rule := range protocol.WorkerMessageRules() {
+		kind := workerMessageKind(rule.Message)
 		name, hasSpan := workerMessageSpans[kind]
 		reason, exempt := workerMessagesWithoutSpan[kind]
 		if hasSpan {
@@ -25,7 +27,7 @@ func TestOBS043_EveryWorkerMessageHasASpanOrAReason(t *testing.T) {
 			assert.False(t, exempt, "%s has a span and a reason to have none", kind)
 			continue
 		}
-		if rule == workerMessageHandle {
+		if rule.Registered == protocol.ActionHandle {
 			assert.NotEmpty(t, reason, "%s is handled with no span and no reason", kind)
 		}
 	}

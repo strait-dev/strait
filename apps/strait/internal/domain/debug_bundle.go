@@ -18,11 +18,15 @@ const (
 	DebugBundleStepDecisions     = 10_000
 )
 
+// DebugBundleSchemaVersion is the version of the fields of a DebugBundle.
+const DebugBundleSchemaVersion = 1
+
 // DebugBundle is what is stored of one run, read in one moment, with each part in time order. A part that
 // a run of its kind does not have is an empty list.
 type DebugBundle struct {
-	ReadAt time.Time `json:"read_at" doc:"When the bundle was read. Every part is as it was at this moment."`
-	Kind   RunKind   `json:"kind" enum:"job,workflow,pipeline,agent,external"`
+	SchemaVersion int       `json:"schema_version" doc:"The version of the fields of a bundle. It changes when a reader of an older bundle would read a field wrong."`
+	ReadAt        time.Time `json:"read_at" doc:"When the bundle was read. Every part is as it was at this moment."`
+	Kind          RunKind   `json:"kind" enum:"job,workflow,pipeline,agent,external"`
 	// InProgress is true while the run can still change.
 	InProgress        bool                   `json:"in_progress" doc:"True for a run that has not ended: the bundle is what is stored so far."`
 	Run               *JobRun                `json:"run,omitempty" doc:"The run. Absent for a run of a pipeline."`
@@ -64,7 +68,7 @@ type WorkflowJournalStep struct {
 	Counter    int             `json:"counter"`
 	Branch     string          `json:"branch,omitempty"`
 	Kind       string          `json:"kind"`
-	State      DebugWord       `json:"state" enum:"running,waiting,completed,failed"`
+	State      DebugWord       `json:"status" enum:"running,waiting,completed,failed"`
 	Attempt    int             `json:"attempt"`
 	DecidedBy  string          `json:"decided_by,omitempty"`
 	TimedOut   bool            `json:"timed_out,omitempty"`

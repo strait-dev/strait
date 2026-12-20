@@ -129,7 +129,7 @@ func (e *PipelineEngine) TriggerPipeline(
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
 ) (*domain.PipelineRun, error) {
-	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags, nil)
+	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags, nil, nil)
 }
 
 // TriggerLoadedPipeline is TriggerPipeline for a caller that has read the pipeline in the project it
@@ -145,10 +145,24 @@ func (e *PipelineEngine) TriggerLoadedPipeline(
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
 ) (*domain.PipelineRun, error) {
+	return e.TriggerAskedPipeline(ctx, wf, projectID, payload, triggeredBy, stepOverrides, extraTags, nil)
+}
+
+// TriggerAskedPipeline is TriggerLoadedPipeline for a run somebody asked for: asked is who, from events.Asked.
+func (e *PipelineEngine) TriggerAskedPipeline(
+	ctx context.Context,
+	wf *domain.Pipeline,
+	projectID string,
+	payload json.RawMessage,
+	triggeredBy string,
+	stepOverrides []domain.StepOverride,
+	extraTags map[string]string,
+	asked json.RawMessage,
+) (*domain.PipelineRun, error) {
 	if wf == nil {
 		return nil, errors.New("trigger loaded pipeline: pipeline is nil")
 	}
-	return e.triggerPipelineInternal(ctx, wf, wf.ID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags, nil)
+	return e.triggerPipelineInternal(ctx, wf, wf.ID, projectID, payload, triggeredBy, "", "", stepOverrides, extraTags, nil, asked)
 }
 
 // TriggerSubPipeline triggers a pipeline as a child of another pipeline run.
@@ -160,7 +174,7 @@ func (e *PipelineEngine) TriggerSubPipeline(
 	parentPipelineRunID string,
 	parentStepRunID string,
 ) (*domain.PipelineRun, error) {
-	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, parentPipelineRunID, parentStepRunID, nil, nil, nil)
+	return e.triggerPipelineInternal(ctx, nil, pipelineID, projectID, payload, triggeredBy, parentPipelineRunID, parentStepRunID, nil, nil, nil, nil)
 }
 
 func (e *PipelineEngine) recordTrigger(ctx context.Context, status string) {
@@ -215,6 +229,7 @@ func (e *PipelineEngine) triggerPipelineInternal(
 	stepOverrides []domain.StepOverride,
 	extraTags map[string]string,
 	stored func(context.Context, *PipelineEngine) error,
+	asked json.RawMessage,
 ) (*domain.PipelineRun, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "pipeline.TriggerPipeline")
 	defer span.End()
@@ -243,6 +258,7 @@ func (e *PipelineEngine) triggerPipelineInternal(
 		return nil, err
 	}
 
+	prepared.asked = asked
 	wfRun, err := e.startNewRun(ctx, prepared.steps, func(ctx context.Context, e *PipelineEngine) (*domain.PipelineRun, []domain.PipelineStepRun, error) {
 		return e.createRunnablePipelineRun(
 			ctx,
@@ -269,6 +285,8 @@ func (e *PipelineEngine) triggerPipelineInternal(
 type preparedPipelineTrigger struct {
 	steps     []domain.PipelineStep
 	overrides []domain.StepOverride
+	// asked is who asked for the run (events.Asked).
+	asked json.RawMessage
 }
 
 // checkPipelinePolicy applies the project's current policy to the effective
@@ -383,6 +401,7 @@ func (e *PipelineEngine) createRunnablePipelineRun(
 		prepared.overrides,
 		extraTags,
 	)
+	wfRun.Asked = prepared.asked
 	now := time.Now()
 	stepRuns := initialPipelineStepRuns(wfRun.ID, prepared.steps)
 	if err := e.bootstrapPipelineRun(ctx, wfRun, stepRuns, now, maxRunning); err != nil {

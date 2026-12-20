@@ -15,7 +15,7 @@ async function waitForStepRefs(
   expectedRefs: string[]
 ) {
   await expect(async () => {
-    const steps = await api.listPipelineStepRuns(pipelineRunId, { limit: 20 });
+    const steps = await api.listPipelineStepRuns(pipelineRunId);
     expect(steps.data.map((step) => step.step_ref).sort()).toEqual(
       [...expectedRefs].sort()
     );
@@ -23,7 +23,7 @@ async function waitForStepRefs(
 }
 
 async function stepStatusMap(api: ApiHelper, pipelineRunId: string) {
-  const steps = await api.listPipelineStepRuns(pipelineRunId, { limit: 20 });
+  const steps = await api.listPipelineStepRuns(pipelineRunId);
   return new Map(steps.data.map((step) => [step.step_ref, step.status]));
 }
 
@@ -125,7 +125,7 @@ test.describe("Pipeline execution edge cases", () => {
     data.cleanup.add(() =>
       api.sendEvent(eventKey, { cleanup: true }).catch(() => undefined)
     );
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) =>
         event.event_key === eventKey &&
         event.pipeline_run_id === run.id &&
@@ -177,7 +177,7 @@ test.describe("Pipeline execution edge cases", () => {
     const first = await data.job("wf-cycle-a");
     const second = await data.job("wf-cycle-b");
 
-    const response = await api.requestRaw("POST", "/v1/pipelines", {
+    const response = await api.requestRaw("POST", "/v2/pipelines", {
       project_id: api.getProjectId(),
       name: data.name("wf-cycle"),
       slug: `e2e-wf-cycle-${randomUUID().slice(0, 8)}`,
@@ -191,7 +191,7 @@ test.describe("Pipeline execution edge cases", () => {
     expect(response.text.toLowerCase()).toMatch(/cycle|dag|depend/);
   });
 
-  test("cancels long-running pipeline runs and leaves terminal state observable", async () => {
+  test("cancels long-running pipeline runs and leaves the terminal status observable", async () => {
     const longJob = await data.job("wf-cancel-long", {
       endpoint_url: api.fakeEndpoint("/timeout?delay_ms=10000"),
       timeout_secs: 15,

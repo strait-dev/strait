@@ -19,6 +19,7 @@ import (
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/publicid"
 	"strait/internal/store"
 )
 
@@ -101,7 +102,7 @@ func (w *WebhookSender) Send(ctx context.Context, channel *domain.NotificationCh
 		return fmt.Errorf("webhook url rejected: %w", err)
 	}
 
-	body := delivery.Payload
+	body := publicid.Object(delivery.Payload)
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
@@ -145,12 +146,13 @@ func (w *WebhookSender) post(ctx context.Context, cfg *webhookConfig, delivery *
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Event-Type", delivery.EventType)
 	// Delivery is at least once: receivers drop repeats by this id, signed or not.
-	req.Header.Set("X-Strait-Delivery-Id", delivery.ID)
+	deliveryID := publicid.Encode(domain.IDPrefixNotificationDelivery, delivery.ID)
+	req.Header.Set("X-Strait-Delivery-Id", deliveryID)
 	store.SetTraceHeaders(ctx, req.Header)
 
 	if cfg.Secret != "" {
 		timestamp := strconv.FormatInt(time.Now().UTC().Unix(), 10)
-		if err := straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, delivery.ID, timestamp); err != nil {
+		if err := straitcrypto.SignWebhookRequest(req, []byte(cfg.Secret), body, deliveryID, timestamp); err != nil {
 			return fmt.Errorf("sign webhook request: %w", err)
 		}
 	}

@@ -61,12 +61,12 @@ type trigStorePipelineTrigger struct {
 	before func()
 }
 
-func (tr trigStorePipelineTrigger) TriggerPipeline(ctx context.Context, pipelineID, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride, tags map[string]string) (*domain.PipelineRun, error) {
+func (tr trigStorePipelineTrigger) TriggerLoadedPipeline(ctx context.Context, wf *domain.Pipeline, projectID string, _ json.RawMessage, triggeredBy string, _ []domain.StepOverride, tags map[string]string) (*domain.PipelineRun, error) {
 	if tr.before != nil {
 		tr.before()
 	}
 	run := &domain.PipelineRun{
-		ID: uuid.Must(uuid.NewV7()).String(), PipelineID: pipelineID, ProjectID: projectID,
+		ID: uuid.Must(uuid.NewV7()).String(), PipelineID: wf.ID, ProjectID: projectID,
 		TriggeredBy: triggeredBy, Tags: tags,
 	}
 	if err := tr.st.CreatePipelineRun(ctx, run); err != nil {
@@ -316,9 +316,9 @@ func TestTRIG048_CronPipelineRunLookup(t *testing.T) {
 	require.NoError(t, f.st.CreatePipeline(ctx, wf))
 	key := cronFireKey(wf.ID, time.Date(2026, time.June, 1, 9, 0, 0, 0, time.UTC))
 	exists := func(projectID string) bool {
-		found, err := f.st.CronPipelineRunExists(ctx, projectID, wf.ID, key)
+		found, err := f.st.GetCronFireRunID(ctx, projectID, store.ScheduleKindPipeline, wf.ID, key)
 		require.NoError(t, err)
-		return found
+		return found != ""
 	}
 
 	t.Run("TRIG-048 a pipeline run is found by its fire key within its project", func(t *testing.T) {

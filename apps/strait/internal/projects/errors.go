@@ -25,6 +25,8 @@ var (
 	ErrSecretNotFound               = errors.New("projects: secret not found")
 	ErrSecretExists                 = errors.New("projects: secret already exists")
 	ErrNotOrgMember                 = errors.New("projects: user is not in the organization")
+	ErrMembersOutdated              = errors.New("projects: a newer change of the organization's members was applied")
+	ErrMembersReadAt                = errors.New("projects: the time the members were read is missing or in the future")
 	ErrConnectionNotFound           = errors.New("projects: connection not found")
 	ErrConnectionExists             = errors.New("projects: connection already exists")
 	ErrConnectionRevoked            = errors.New("projects: connection is revoked")
@@ -49,6 +51,8 @@ var storeFailures = []struct{ cause, typed error }{
 	{store.ErrJobSecretNotFound, ErrSecretNotFound},
 	{store.ErrJobSecretExists, ErrSecretExists},
 	{store.ErrNotOrgMember, ErrNotOrgMember},
+	{store.ErrOrgMembersOutdated, ErrMembersOutdated},
+	{store.ErrOrgMembersReadAt, ErrMembersReadAt},
 	{store.ErrConnectionNotFound, ErrConnectionNotFound},
 	{store.ErrConnectionExists, ErrConnectionExists},
 	{store.ErrConnectionRevoked, ErrConnectionRevoked},

@@ -8,6 +8,7 @@ import {
 } from "@/hooks/api/use-dashboard";
 import { runsQueryOptions } from "@/hooks/api/use-runs";
 import { projectCostsQueryOptions } from "@/hooks/usage/use-project-costs";
+import { readsOrganizationUsage } from "@/lib/organization-usage";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
@@ -24,6 +25,12 @@ export const Route = createFileRoute("/app/dashboard")({
     const { session } = context as AppRouteContext;
     const hasProject = !!session.user.activeProjectId;
     const activeProjectId = session.user.activeProjectId ?? null;
+    // The page shows more than costs, so it opens without them on an error.
+    const canReadUsage =
+      hasProject &&
+      (await readsOrganizationUsage(context as AppRouteContext).catch(
+        () => false
+      ));
     if (hasProject) {
       await Promise.allSettled([
         context.queryClient.ensureQueryData(statsQueryOptions),
@@ -32,10 +39,12 @@ export const Route = createFileRoute("/app/dashboard")({
           analyticsWait(),
         ]),
         context.queryClient.ensureQueryData(runsQueryOptions({ limit: 20 })),
-        context.queryClient.ensureQueryData(projectCostsQueryOptions()),
+        canReadUsage
+          ? context.queryClient.ensureQueryData(projectCostsQueryOptions())
+          : undefined,
       ]);
     }
-    return { hasProject, activeProjectId };
+    return { hasProject, activeProjectId, canReadUsage };
   },
   head: () => ({ meta: seo({ title: "Dashboard" }) }),
   errorComponent: ErrorComponent,
@@ -44,11 +53,12 @@ export const Route = createFileRoute("/app/dashboard")({
 
 function RouteComponent() {
   usePageEvent("dashboard_viewed");
-  const { hasProject, activeProjectId } = Route.useLoaderData();
+  const { hasProject, activeProjectId, canReadUsage } = Route.useLoaderData();
 
   return (
     <DashboardContent
       activeProjectId={activeProjectId}
+      canReadUsage={canReadUsage}
       hasProject={hasProject}
     />
   );

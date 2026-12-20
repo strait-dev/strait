@@ -221,8 +221,8 @@ func (q *Queries) CreateEventSubscription(ctx context.Context, sub *domain.Event
 	return nil
 }
 
-// A subscription has no environment column: its environment is that of the job or
-// pipeline it starts, and one with none is the project's. An environment-bound
+// A subscription has no environment column: its environment is that of the job,
+// pipeline or workflow it starts, and one with none is the project's. An environment-bound
 // scope reaches the subscriptions of its environment and the project's, and no
 // subscription whose target is gone. subscriptionTarget is that row, selecting
 // its environment, for a statement that names the subscription sub and its
@@ -232,7 +232,10 @@ const subscriptionTarget = `
 	WHERE sub.target_type = 'job' AND j.id = sub.target_id AND j.project_id = src.project_id
 	UNION ALL
 	SELECT w.environment_id FROM pipelines w
-	WHERE sub.target_type = 'pipeline' AND w.id = sub.target_id AND w.project_id = src.project_id`
+	WHERE sub.target_type = 'pipeline' AND w.id = sub.target_id AND w.project_id = src.project_id
+	UNION ALL
+	SELECT f.environment_id FROM workflows f
+	WHERE sub.target_type = 'workflow' AND f.id = sub.target_id AND f.project_id = src.project_id`
 
 const eventSubscriptionColumns = `sub.id, sub.source_id, sub.target_type, sub.target_id, sub.filter_expr, sub.enabled, sub.created_by, sub.created_at,
 		COALESCE((SELECT t.environment_id::text FROM (` + subscriptionTarget + `) t), '')`
@@ -285,15 +288,40 @@ func (q *Queries) ListEventSubscriptionsBySource(ctx context.Context, scope Tena
 	return subs, rows.Err()
 }
 
+// GetEventSubscription returns one subscription of the scope, or ErrEventSubscriptionNotFound.
 func (q *Queries) GetEventSubscription(ctx context.Context, scope TenantScope, subID string) (*domain.EventSubscription, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetEventSubscription")
 	defer span.End()
 
-	projectID, environmentID, err := bindScope(scope)
+	sub, err := q.getEventSubscription(ctx, scope, subID, "")
 	if err != nil {
 		return nil, fmt.Errorf("get event subscription: %w", err)
 	}
+	return sub, nil
+}
 
+// LockEventSubscription is GetEventSubscription that also keeps other writes off the subscription until the
+// transaction ends, for a change that depends on what the subscription is.
+func (q *Queries) LockEventSubscription(ctx context.Context, scope TenantScope, subID string) (*domain.EventSubscription, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.LockEventSubscription")
+	defer span.End()
+
+	q, _, _, err := q.forWrite(ctx, scope)
+	if err != nil {
+		return nil, fmt.Errorf("lock event subscription: %w", err)
+	}
+	sub, err := q.getEventSubscription(ctx, scope, subID, " FOR UPDATE OF sub")
+	if err != nil {
+		return nil, fmt.Errorf("lock event subscription: %w", err)
+	}
+	return sub, nil
+}
+
+func (q *Queries) getEventSubscription(ctx context.Context, scope TenantScope, subID, lock string) (*domain.EventSubscription, error) {
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return nil, err
+	}
 	args := &sqlArgs{}
 	id, project := args.add(subID), args.add(projectID)
 	var sub domain.EventSubscription
@@ -301,12 +329,12 @@ func (q *Queries) GetEventSubscription(ctx context.Context, scope TenantScope, s
 		SELECT `+eventSubscriptionColumns+`
 		FROM event_subscriptions sub JOIN event_sources src ON src.id = sub.source_id
 		WHERE sub.id = `+id+` AND src.project_id = `+project+` AND `+liveProject(project)+
-		subscriptionReach(args, environmentID), *args...), &sub)
+		subscriptionReach(args, environmentID)+lock, *args...), &sub)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrEventSubscriptionNotFound
+	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, ErrEventSubscriptionNotFound
-		}
-		return nil, fmt.Errorf("get event subscription: %w", err)
+		return nil, err
 	}
 	return &sub, nil
 }

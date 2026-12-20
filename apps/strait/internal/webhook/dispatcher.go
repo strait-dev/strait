@@ -229,8 +229,8 @@ func (n *DeliveryWorker) deliveryUnits(deliveries []domain.WebhookDelivery) []de
 
 	for _, group := range groupByURL(deliveries) {
 		// Signed webhooks require per-delivery HMAC headers and replay keys,
-		// so they must stay on the individual delivery path. Batching is
-		// safe only for unsigned legacy run/event deliveries.
+		// so they must stay on the individual delivery path. Whether the
+		// project of the others has a secret is read when the batch is sent.
 		if len(group) == 1 || hasSignedDelivery(group) {
 			for i := range group {
 				single(group[i])
@@ -245,6 +245,10 @@ func (n *DeliveryWorker) deliveryUnits(deliveries []domain.WebhookDelivery) []de
 }
 
 func (n *DeliveryWorker) send(ctx context.Context, unit deliveryUnit) {
+	if unit.batch && n.batchIsSigned(ctx, unit.deliveries) {
+		n.attemptEach(ctx, unit.deliveries)
+		return
+	}
 	if unit.batch {
 		// Every delivery of a batch shares (tenant, url), so the first URL is
 		// the URL of the request.

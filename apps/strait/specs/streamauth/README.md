@@ -23,7 +23,7 @@ two thirds of it, and a worker that never does is closed at the end of it.
 | Action | Code, `internal/workers` unless said |
 |---|---|
 | `Init` | `StreamTasks`: the key is checked after both subscriptions, then `newStreamToken` |
-| `Revoke`, `Rotate` | `handleRevokeAPIKey` and `handleRotateAPIKey` in `internal/api`: the commit, then the publish |
+| `Revoke`, `Rotate` | `handleRevokeAPIKey` and `handleRotateAPIKey` in `internal/rest`: the commit, then the publish |
 | `DeliverNotice` | `listenForAPIKeyRevocation` |
 | `DeliverSignal` | `listenForAPIKeyExpiry`: an expiry message |
 | `LoseNotice`, `LoseSignal` | a publish that reached no subscriber, with no gap the subscription could report |

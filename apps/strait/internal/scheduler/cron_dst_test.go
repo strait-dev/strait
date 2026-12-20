@@ -22,7 +22,7 @@ func trigMustLoad(t *testing.T, name string) *time.Location {
 // same parser the scheduler registers entries with.
 func trigNextFires(t *testing.T, expr string, from time.Time, n int) []time.Time {
 	t.Helper()
-	schedule, err := newTrigDSTParser().Parse(expr)
+	schedule, err := domain.CronSchedule(expr, "")
 	require.NoError(t, err)
 	fires := make([]time.Time, 0, n)
 	cursor := from
@@ -82,7 +82,7 @@ func TestTRIG016_SpringForwardGap(t *testing.T) {
 
 	t.Run("TRIG-016 asking again from the shifted fire does not repeat it", func(t *testing.T) {
 		t.Parallel()
-		schedule, err := newTrigDSTParser().Parse("CRON_TZ=America/New_York 30 2 * * *")
+		schedule, err := domain.CronSchedule("CRON_TZ=America/New_York 30 2 * * *", "")
 		require.NoError(t, err)
 		gapEnd := time.Date(2026, time.March, 8, 7, 0, 0, 0, time.UTC)
 		next := schedule.Next(gapEnd)
@@ -123,7 +123,7 @@ func TestTRIG017_FallBackAmbiguousHour(t *testing.T) {
 
 	t.Run("TRIG-017 asking from inside the repeated hour does not fire its second pass", func(t *testing.T) {
 		t.Parallel()
-		schedule, err := newTrigDSTParser().Parse("CRON_TZ=America/New_York 30 1 * * *")
+		schedule, err := domain.CronSchedule("CRON_TZ=America/New_York 30 1 * * *", "")
 		require.NoError(t, err)
 		secondPass := time.Date(2026, time.November, 1, 6, 10, 0, 0, time.UTC) // 01:10 EST
 		next := schedule.Next(secondPass)
@@ -210,7 +210,7 @@ func TestTRIG144_FallBackOutsideAmerica(t *testing.T) {
 			assert.Equal(t, tc.first, fires[0].UTC(), "the first pass of the repeated hour")
 			assert.Equal(t, tc.nextDay, fires[1].In(loc).Format("2006-01-02 15:04"))
 
-			schedule, err := newTrigDSTParser().Parse(spec)
+			schedule, err := domain.CronSchedule(spec, "")
 			require.NoError(t, err)
 			between := schedule.Next(tc.first.Add(40 * time.Minute)) // the second pass has begun
 			assert.Equal(t, tc.nextDay, between.In(loc).Format("2006-01-02 15:04"), "the second pass does not fire")
@@ -348,7 +348,7 @@ func TestTRIG020_LeapDay(t *testing.T) {
 
 	t.Run("TRIG-020 the fire after a leap day skips the non-leap years", func(t *testing.T) {
 		t.Parallel()
-		schedule, err := newTrigDSTParser().Parse("0 0 29 2 *")
+		schedule, err := domain.CronSchedule("0 0 29 2 *", "")
 		require.NoError(t, err)
 		next := schedule.Next(time.Date(2024, time.February, 29, 0, 0, 0, 0, time.UTC))
 		assert.Equal(t, time.Date(2028, time.February, 29, 0, 0, 0, 0, time.UTC), next)
@@ -467,7 +467,7 @@ func TestTrigDSTSchedule_NeverReturnsAnInstantNotAfterTheReference(t *testing.T)
 	}
 	start := time.Date(2026, time.March, 7, 0, 0, 0, 0, time.UTC)
 	for _, expr := range exprs {
-		schedule, err := newTrigDSTParser().Parse(expr)
+		schedule, err := domain.CronSchedule(expr, "")
 		require.NoError(t, err)
 		// Step by 7 minutes for 9 days across the spring-forward change, and the
 		// same across fall back, checking the result is always strictly later.

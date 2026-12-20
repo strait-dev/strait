@@ -470,14 +470,14 @@ func TestScopedAccessRowsByID(t *testing.T) {
 	mustClean(t, ctx)
 	mine, other := newScopedTenant(t, ctx, q), newScopedTenant(t, ctx, q)
 
-	role := &domain.ProjectRole{ProjectID: other.id, Name: "theirs", Permissions: []string{domain.ScopeJobsRead}}
+	role := &domain.ProjectRole{ProjectID: other.id, Name: "theirs", Permissions: []string{domain.PermissionJobsRead}}
 	require.NoError(t, q.CreateProjectRole(ctx, role))
-	resourcePolicy := &domain.ResourcePolicy{ProjectID: other.id, ResourceType: "job", ResourceID: newID(), UserID: "u", Actions: []string{domain.ScopeJobsRead}}
+	resourcePolicy := &domain.ResourcePolicy{ProjectID: other.id, ResourceType: "job", ResourceID: newID(), UserID: "u", Actions: []string{domain.PermissionJobsRead}}
 	require.NoError(t, q.CreateResourcePolicy(ctx, resourcePolicy))
-	tagPolicy := &domain.TagPolicy{ProjectID: other.id, ResourceType: "job", UserID: "u", TagKey: "team", TagValue: "a", Actions: []string{domain.ScopeJobsRead}}
+	tagPolicy := &domain.TagPolicy{ProjectID: other.id, ResourceType: "job", UserID: "u", TagKey: "team", TagValue: "a", Actions: []string{domain.PermissionJobsRead}}
 	require.NoError(t, q.CreateTagPolicy(ctx, tagPolicy))
 	raw := "strait_" + newID()
-	key := &domain.APIKey{ProjectID: other.id, Name: "theirs", KeyHash: crypto.HashAPIKey(raw), KeyPrefix: raw[:12], Scopes: []string{domain.ScopeJobsRead}}
+	key := &domain.APIKey{ProjectID: other.id, Name: "theirs", KeyHash: crypto.HashAPIKey(raw), KeyPrefix: raw[:12], Scopes: []string{domain.PermissionJobsRead}}
 	require.NoError(t, q.CreateAPIKey(ctx, key))
 
 	t.Run("DB-019 a role of another project is not found and stays", func(t *testing.T) {

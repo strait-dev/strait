@@ -265,7 +265,7 @@ func (h *Harness) TriggerJobRun(ctx context.Context, projectID, jobID string, pa
 		return "", fmt.Errorf("marshaling trigger request: %w", err)
 	}
 
-	endpoint := fmt.Sprintf("%s/v1/jobs/%s/trigger", h.Config.StraitURL, jobID)
+	endpoint := fmt.Sprintf("%s/v2/jobs/%s/trigger", h.Config.StraitURL, jobID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", fmt.Errorf("creating trigger request: %w", err)
@@ -378,7 +378,7 @@ func validateLoadTestEndpointURL(rawURL string) error {
 
 // GetQueueStats fetches current queue statistics from the Strait API.
 func (h *Harness) GetQueueStats(ctx context.Context, projectID string) (*QueueStats, error) {
-	endpoint := h.Config.StraitURL + "/v1/stats"
+	endpoint := h.Config.StraitURL + "/v2/stats"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return nil, fmt.Errorf("creating stats request: %w", err)
@@ -435,7 +435,7 @@ type JobConfig struct {
 	Slug                  string `json:"slug"`
 	EndpointURL           string `json:"endpoint_url,omitempty"`
 	EndpointSigningSecret string `json:"endpoint_signing_secret,omitempty"`
-	ExecutionMode         string `json:"execution_mode"`
+	ExecutionMode         string `json:"dispatch_mode"`
 	MaxAttempts           int    `json:"max_attempts,omitempty"`
 	TimeoutSecs           int    `json:"timeout_secs,omitempty"`
 }
@@ -557,7 +557,7 @@ func (h *Harness) TriggerAndWait(ctx context.Context, projectID, jobID string, p
 		return "", "", 0, fmt.Errorf("marshaling trigger request: %w", err)
 	}
 
-	endpoint := fmt.Sprintf("%s/v1/jobs/%s/trigger", h.Config.StraitURL, jobID)
+	endpoint := fmt.Sprintf("%s/v2/jobs/%s/trigger", h.Config.StraitURL, jobID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", "", 0, fmt.Errorf("creating trigger request: %w", err)
@@ -616,7 +616,7 @@ func (h *Harness) TriggerAndWait(ctx context.Context, projectID, jobID string, p
 
 // GetRun fetches the current status of a single run.
 func (h *Harness) GetRun(ctx context.Context, runID string) (status string, err error) {
-	endpoint := fmt.Sprintf("%s/v1/runs/%s", h.Config.StraitURL, runID)
+	endpoint := fmt.Sprintf("%s/v2/runs/%s", h.Config.StraitURL, runID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return "", fmt.Errorf("creating run request: %w", err)
@@ -647,7 +647,7 @@ func (h *Harness) GetRun(ctx context.Context, runID string) (status string, err 
 
 // FindJobBySlug finds a job by slug and returns its UUID.
 func (h *Harness) FindJobBySlug(ctx context.Context, projectID, slug string) (string, error) {
-	endpoint := fmt.Sprintf("%s/v1/jobs?slug=%s", h.Config.StraitURL, url.QueryEscape(slug))
+	endpoint := fmt.Sprintf("%s/v2/jobs?slug=%s", h.Config.StraitURL, url.QueryEscape(slug))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return "", err
@@ -683,7 +683,7 @@ func (h *Harness) FindJobBySlug(ctx context.Context, projectID, slug string) (st
 // postJob sends one job create. retryAfter is how long the server asked to wait
 // before sending it again, and negative when it did not.
 func (h *Harness) postJob(ctx context.Context, projectID string, body []byte) (id string, retryAfter time.Duration, err error) {
-	endpoint := h.Config.StraitURL + "/v1/jobs"
+	endpoint := h.Config.StraitURL + "/v2/jobs"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return "", -1, fmt.Errorf("creating job request: %w", err)

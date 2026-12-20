@@ -11,7 +11,7 @@ The dashboard is the usual path. The API path is included for automation and mir
 ## Prerequisites
 
 - A running Strait instance and its dashboard (see [Self-Hosting](/guides/self-hosting)), at `http://localhost:3000` in the default stack
-- An organization in the dashboard
+- An organization in the dashboard, of which you are an owner or an admin
 - `curl`
 - `jq`
 
@@ -25,18 +25,18 @@ In the dashboard:
 4. Select **Create project**.
 5. Copy the project ID.
 
-For automation, use the project creation API with an internal-secret credential. The request body fixture lives at `apps/docs/examples/requests/create-project.json`.
+You become the admin of the project you create.
+
+Whoever runs the installation can also create a project with the internal secret. The request body fixture lives at `apps/docs/examples/requests/create-project.json`.
 
 ```bash
-curl -sS -X POST "http://localhost:8080/v1/projects" \
-  -H "X-Internal-Secret: $STRAIT_INTERNAL_SECRET" \
+curl -sS -X POST "http://localhost:8080/v2/projects" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-project.json | jq
 ```
 
-Dashboard users usually do not need the internal-secret path.
-
-Expected result: the project exists and has an ID you can use as `STRAIT_PROJECT_ID`.
+Expected result: the project exists and has an id that begins with `prj_`.
 
 ## 2. Create an API Key
 
@@ -46,13 +46,15 @@ In the dashboard:
 2. Open **Settings**.
 3. Open **API keys**.
 4. Select **Create API key**.
-5. Choose the smallest scopes your service needs.
+5. Choose the fewest permissions your service needs.
 6. Copy the key. Strait shows the key value only once.
 
-For automation, use `POST /v1/api-keys`. The request body fixture lives at `apps/docs/examples/requests/create-api-key.json`.
+On a server without the dashboard, make the first key [with the internal secret](/api-reference/admin-ops#the-first-api-key).
+
+For automation, use `POST /v2/api-keys` with a key that has `api-keys:manage`. The request body fixture lives at `apps/docs/examples/requests/create-api-key.json`.
 
 ```bash
-curl -sS -X POST "http://localhost:8080/v1/api-keys" \
+curl -sS -X POST "http://localhost:8080/v2/api-keys" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-api-key.json | jq
@@ -64,12 +66,13 @@ Expected result: the response returns a key value once. Store it before closing 
 
 ## 3. Export Connection Variables
 
+A key belongs to one project, so requests do not name the project.
+
 Every task guide uses the same variables:
 
 ```bash
 export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
 Check the API:
@@ -88,20 +91,22 @@ Expected response:
 
 Expected result: the API reports `status: "ok"`.
 
-## 4. Choose Key Scopes
+## 4. Choose Permissions
 
 Start with the narrowest set that can perform the task.
 
-| Task | Typical scopes |
+| Task | Typical permissions |
 |---|---|
-| Trigger jobs | `jobs:read`, `runs:write` |
+| Trigger jobs | `jobs:trigger`, `runs:read` |
 | Create and update jobs | `jobs:read`, `jobs:write` |
 | Inspect runs | `runs:read` |
 | Replay runs | `runs:read`, `runs:write` |
 | Manage webhooks | `webhooks:read`, `webhooks:write` |
-| Manage event sources | `events:read`, `events:write` |
+| Send events | `events:send` |
+| Manage event sources and event triggers | `events:read`, `events:write`, and the `trigger` permission of the targets |
+| Manage schedules | `schedules:read`, `schedules:write`, and the `trigger` permission of the targets |
 
-If a request returns `403 Forbidden`, check both the project ID and the key scopes.
+If a request answers `403`, the key lacks a permission. `GET /v2/me` shows what it has. All permissions are in [Roles and Permissions](/guides/rbac#permissions).
 
 Expected result: each service has only the permissions it needs.
 
@@ -112,7 +117,7 @@ Expected result: each service has only the permissions it needs.
 | Project creation is blocked | Confirm you have permission to create projects in the organization. |
 | API key is shown once and lost | Revoke it and create a new key. |
 | `401 Unauthorized` | Confirm the key was copied without whitespace. |
-| `403 Forbidden` | Confirm key scopes and project ID match. |
+| `403 Forbidden` | Check the permissions of the key with `GET /v2/me`. |
 | Health check fails | Check `STRAIT_BASE_URL`. |
 
 ## Next

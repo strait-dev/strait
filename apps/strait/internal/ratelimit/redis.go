@@ -103,16 +103,29 @@ func isEffectivelyUnlimited(limit int, window time.Duration) bool {
 // slice of the window this node already leased. While Redis does not answer, the
 // limit is counted in this process instead, so each node admits up to limit per
 // window and the API stays up.
+//
+// When Redis answers again, its window knows nothing of what this node admitted alone. Until the node's own
+// window ends a request must pass both, so the return of Redis does not give every key its limit a second time,
+// and a key that used it up asks Redis nothing.
 func (r *RedisRateLimiter) AllowOrLocal(ctx context.Context, key string, limit int, window time.Duration) RateLimitResult {
 	if !r.enabled || r.client == nil || limit <= 0 || window <= 0 {
 		return RateLimitResult{Allowed: true, Remaining: limit}
+	}
+	alone, live := r.local.allowLive(key, limit)
+	if live && !alone.Allowed {
+		return alone
 	}
 	result, err := r.leased.take(ctx, key, limit, window,
 		func(ctx context.Context, want int, holding int64) (leaseReply, error) {
 			return r.askLease(ctx, key, limit, window, want, holding)
 		})
-	if err != nil {
+	switch {
+	case err != nil && live:
+		return alone
+	case err != nil:
 		return r.local.allow(key, limit, window)
+	case live:
+		result.Remaining = min(result.Remaining, alone.Remaining)
 	}
 	return result
 }

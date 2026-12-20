@@ -80,7 +80,7 @@ One real seam chosen at build time: `crashpoint_off.go` (`!crash`) and `crashpoi
 ## Edges
 
 Called by `internal/worker`, `internal/queue` (enqueue and re-sending a ready event),
-`internal/workers` (the task row of a run sent to a worker, and its answer), `internal/api` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
+`internal/workers` (the task row of a run sent to a worker, and its answer), `internal/rest` (idempotency middleware), `internal/scheduler` (the stale-run pass and the schedule
 fire transaction), `internal/pipelines` (step transition and timer batch), and `internal/webhook`,
 `internal/notification` and `internal/logdrain` (the claim and the outcome of a delivery), and `internal/events` (the
 analytics export). Read by

@@ -21,9 +21,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/dispatch"
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
+	"strait/internal/rest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -47,9 +48,9 @@ func newValueEnv(t *testing.T) *valueEnv {
 	return env
 }
 
-func (e *valueEnv) server(t *testing.T, values api.RunValues) *httptest.Server {
+func (e *valueEnv) server(t *testing.T, values rest.RunValues) *httptest.Server {
 	t.Helper()
-	srv := api.NewServer(api.ServerDeps{
+	srv := rest.NewServer(rest.ServerDeps{
 		Config: e.deps.config, Store: e.queries, Queue: e.queue, TxPool: e.deps.db, Values: values,
 	})
 	listener := httptest.NewServer(srv)
@@ -87,7 +88,7 @@ type valueCall struct {
 
 func (c *valueCall) request(method, route string, header map[string]string, body []byte) (int, []byte) {
 	c.Helper()
-	req, err := http.NewRequestWithContext(c.Context(), method, c.api+"/sdk/v1/runs/"+c.runID+route, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(c.Context(), method, c.api+"/v2/sdk/runs/"+c.runID+route, bytes.NewReader(body))
 	if !assert.NoError(c, err) {
 		return 0, nil
 	}
@@ -95,7 +96,7 @@ func (c *valueCall) request(method, route string, header map[string]string, body
 	for key, value := range header {
 		req.Header.Set(key, value)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Transport: publicidtest.Transport{}}).Do(req)
 	if !assert.NoError(c, err) {
 		return 0, nil
 	}

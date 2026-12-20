@@ -10,7 +10,7 @@ icon: "chart-bar"
 - [Inspect runs and logs](/guides/inspect-runs)
 - [Respond to incidents](/operations/incident-response)
 
-ClickHouse is an optional service that answers the analytics page, the run charts of the dashboard home, and every `/v1/analytics` route. PostgreSQL remains the source of truth.
+ClickHouse is an optional service that answers the analytics page, the run charts of the dashboard home, and every `/v2/analytics` route. PostgreSQL remains the source of truth.
 
 You do not need ClickHouse to run Strait. Without it, jobs, pipelines and workflows work in full, and the analytics page and the run charts of the dashboard home say that ClickHouse is needed. PostgreSQL never stands in for it, so a number on an analytics page always comes from the same place.
 
@@ -18,7 +18,7 @@ You do not need ClickHouse to run Strait. Without it, jobs, pipelines and workfl
 
 Use ClickHouse when:
 
-- You want the analytics pages or the `/v1/analytics` routes: success rates, p95 durations, cost trends, run timelines.
+- You want the analytics pages or the `/v2/analytics` routes: success rates, p95 durations, cost trends, run timelines.
 - You need time-series dashboards (Grafana, Metabase) over your run history.
 
 The self-hosted stack has one ready: `make selfhost-analytics` starts it. See [Self-Hosting](/guides/self-hosting#compose-profiles).
@@ -45,7 +45,7 @@ An analytics route either answers from ClickHouse or says why it cannot. Read th
 | `analytics_unavailable` | 503 | ClickHouse does not answer. Finished runs wait in PostgreSQL and are counted once it is back. | Try again later. |
 | `analytics_timeout` | 504 | The query ran longer than 10 seconds. | Ask for a shorter time range. |
 
-`GET /v1/analytics/performance` reads its job counts and queue depth from PostgreSQL, because they describe this moment. It answers with one of these codes as well when ClickHouse does not answer the rest.
+`GET /v2/analytics/performance` reads its job counts and queue depth from PostgreSQL, because they describe this moment. It answers with one of these codes as well when ClickHouse does not answer the rest.
 
 ## Days and Environments
 
@@ -62,7 +62,7 @@ ClickHouse reporting includes:
 - pipeline run and step timing
 - webhook delivery history
 - usage and cost trends
-- approval and event-trigger timing
+- approval and event wait timing
 
 The run, timeline, pipeline, approval and event-trigger tables have a `project_id` and an `environment_id` column. `environment_id` is empty for work that belongs to the whole project, and for rows written before the column existed.
 

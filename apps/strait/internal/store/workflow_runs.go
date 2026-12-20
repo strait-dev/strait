@@ -40,6 +40,8 @@ type WorkflowTrigger struct {
 	ConcurrencyKey string
 	TriggeredBy    string
 	CreatedBy      string
+	// Asked is who asked for the run. See domain.WorkflowRun.
+	Asked json.RawMessage
 	// StartWithin is the start window: a run that has not started by then ends expired with no
 	// call. Zero means none.
 	StartWithin time.Duration
@@ -86,7 +88,17 @@ func (q *Queries) TriggerWorkflow(ctx context.Context, scope TenantScope, in *Wo
 }
 
 // triggerWorkflowTx is the transaction of TriggerWorkflow, on queries its caller bound.
+//
+//nolint:gocognit,gocyclo,cyclop // The locks, the checks and the insert stay together, so their order reads top to bottom.
 func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentID string, in *WorkflowTrigger, created WorkflowRunCreated) (*domain.WorkflowRun, bool, error) {
+	fire, scheduled := scheduleFireOf(ctx, in.IdempotencyKey)
+	if scheduled {
+		// The run of an earlier try of the fire is there however old its trigger key is, and no limit counts it again.
+		earlier, err := q.getWorkflowRunOfFire(ctx, projectID, in.WorkflowID, fire.Key)
+		if err != nil || earlier != nil {
+			return earlier, false, err
+		}
+	}
 	if in.Admit != nil {
 		if err := in.Admit(ctx, q.db, projectID); err != nil {
 			return nil, false, err
@@ -96,12 +108,20 @@ func (q *Queries) triggerWorkflowTx(ctx context.Context, projectID, environmentI
 	if err != nil {
 		return nil, false, err
 	}
+	if scheduled {
+		if err := q.holdScheduleFire(ctx, projectID, fire); err != nil {
+			return nil, false, err
+		}
+	}
 	if in.CheckInput != nil {
 		if err := in.CheckInput(target.versionID, target.inputSchema); err != nil {
 			return nil, false, err
 		}
 	}
 	run := target.newRun(projectID, in)
+	if scheduled {
+		run.ScheduleID, run.ScheduleName = fire.ScheduleID, fire.Name
+	}
 	if holder, err := q.workflowTriggerKeyHolder(ctx, projectID, target.workflowID, in.IdempotencyKey, run.ID); err != nil || holder != nil {
 		return holder, false, err
 	}
@@ -228,7 +248,7 @@ func (t *workflowForTrigger) newRun(projectID string, in *WorkflowTrigger) *doma
 		VersionID: t.versionID, CodeVersion: t.codeVersion, State: domain.RunStateQueued, Attempt: 1,
 		MaxAttempts: t.maxAttempts, DispatchMode: t.mode, QueueName: t.queue, Priority: in.Priority,
 		ConcurrencyKey: in.ConcurrencyKey, IdempotencyKey: in.IdempotencyKey, Payload: payload, PayloadRef: payloadRef,
-		TriggeredBy: in.TriggeredBy, CreatedBy: in.CreatedBy,
+		TriggeredBy: in.TriggeredBy, CreatedBy: in.CreatedBy, Asked: in.Asked,
 	}
 }
 
@@ -349,31 +369,39 @@ var insertWorkflowRunSQL = `
 WITH moved AS (
 	INSERT INTO runs (id, project_id, environment_id, kind, definition_id, version_id, state, attempt, max_attempts,
 		queue_name, priority, concurrency_key, dispatch_mode, payload, triggered_by, created_by, idempotency_key,
-		queued_at, expires_at, deadline_at, replay_of_run_id, tags, metadata)
+		queued_at, expires_at, deadline_at, replay_of_run_id, tags, metadata, schedule_id, schedule_name)
 	VALUES ($1::uuid, $2::uuid, $3::uuid, 'workflow', $4::uuid, $5::uuid, 'queued', 1, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14,
 		now(), now() + NULLIF($15::bigint, 0) * interval '1 microsecond', now() + NULLIF($16::bigint, 0) * interval '1 microsecond',
-		$17::uuid, COALESCE($18::jsonb, '{}'::jsonb), $19::jsonb)
+		$17::uuid, COALESCE($18::jsonb, '{}'::jsonb), $19::jsonb, $20::uuid, $21)
 	RETURNING ` + runInsertMoved + `, expires_at
-),` + runCreatedOutboxEffect + `,
+),` + runCreatedOutboxEffect("$22::jsonb") + `,
 ` + runTimerEffect() + `
 SELECT m.created_at, m.expires_at, m.deadline_at FROM moved m`
 
 func insertWorkflowRun(ctx context.Context, db DBTX, run *domain.WorkflowRun, startWithin, runTimeout time.Duration) error {
-	return insertWorkflowRunLinked(ctx, db, run, startWithin, runTimeout, "", nil)
+	return insertWorkflowRunLinked(ctx, db, run, startWithin, runTimeout, workflowRunLink{})
 }
 
-// insertWorkflowRunLinked is insertWorkflowRun for a run that replays replayOf, with the tags of that run. The run
-// is stored with the trace of ctx, the request that creates it.
+// workflowRunLink is what a run that replays another is stored with: the run it replays, the tags of that run and the
+// metadata of the request.
+type workflowRunLink struct {
+	replayOf string
+	tags     json.RawMessage
+	metadata map[string]string
+}
+
+// insertWorkflowRunLinked is insertWorkflowRun for a run that replays another. The run is stored with the trace of
+// ctx, the request that creates it.
 func insertWorkflowRunLinked(ctx context.Context, db DBTX, run *domain.WorkflowRun, startWithin, runTimeout time.Duration,
-	replayOf string, tags json.RawMessage,
+	link workflowRunLink,
 ) error {
-	metadata := WithRunTrace(ctx, nil)
+	metadata := WithRunTrace(ctx, link.metadata)
 	err := db.QueryRow(ctx, insertWorkflowRunSQL,
 		run.ID, run.ProjectID, nilIfEmptyString(run.EnvironmentID), run.WorkflowID, run.VersionID, run.MaxAttempts, run.QueueName,
 		run.Priority, nilIfEmptyString(run.ConcurrencyKey), string(run.DispatchMode), dbscan.NilIfEmptyRawMessage(run.Payload),
 		run.TriggeredBy, nilIfEmptyString(run.CreatedBy), nilIfEmptyString(run.IdempotencyKey),
-		startWithin.Microseconds(), runTimeout.Microseconds(), nilIfEmptyString(replayOf), dbscan.NilIfEmptyRawMessage(tags),
-		runTraceDocument(metadata),
+		startWithin.Microseconds(), runTimeout.Microseconds(), nilIfEmptyString(link.replayOf), dbscan.NilIfEmptyRawMessage(link.tags),
+		runTraceDocument(metadata), nilIfEmptyString(run.ScheduleID), nilIfEmptyString(run.ScheduleName), dbscan.NilIfEmptyRawMessage(run.Asked),
 	).Scan(&run.CreatedAt, &run.ExpiresAt, &run.DeadlineAt)
 	if err != nil {
 		return fmt.Errorf("create workflow run: %w", err)
@@ -406,7 +434,8 @@ func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, 
 		SELECT r.id::text, r.project_id::text, COALESCE(r.environment_id::text, ''), r.definition_id::text, r.version_id::text,
 			v.code_version, r.state, r.attempt, r.max_attempts, r.dispatch_mode, r.queue_name, r.priority,
 			COALESCE(r.concurrency_key, ''), COALESCE(r.idempotency_key, ''), r.payload, r.triggered_by, COALESCE(r.created_by, ''),
-			r.expires_at, r.deadline_at, r.created_at, r.payload_ref, COALESCE(r.metadata->>'`+domain.RunMetadataTraceParent+`', '')
+			r.expires_at, r.deadline_at, r.created_at, r.payload_ref, COALESCE(r.metadata->>'`+domain.RunMetadataTraceParent+`', ''),
+			COALESCE(r.schedule_id::text, ''), COALESCE(r.schedule_name, '')
 		FROM runs r
 		JOIN workflow_versions v ON v.id = r.version_id AND v.project_id = r.project_id
 		WHERE r.id = $1::uuid AND r.project_id = $2::uuid AND r.kind = 'workflow' AND `+liveProject("$2")+
@@ -414,7 +443,7 @@ func (q *Queries) getWorkflowRun(ctx context.Context, projectID, environmentID, 
 	).Scan(&run.ID, &run.ProjectID, &run.EnvironmentID, &run.WorkflowID, &run.VersionID, &run.CodeVersion, &run.State,
 		&run.Attempt, &run.MaxAttempts, &run.DispatchMode, &run.QueueName, &run.Priority, &run.ConcurrencyKey,
 		&run.IdempotencyKey, &payload, &run.TriggeredBy, &run.CreatedBy, &run.ExpiresAt, &run.DeadlineAt, &run.CreatedAt,
-		&payloadRef, &traceparent)
+		&payloadRef, &traceparent, &run.ScheduleID, &run.ScheduleName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrRunNotFound
 	}
@@ -450,12 +479,13 @@ func WorkflowReplayRunCreator(created WorkflowRunCreated) WorkflowRunCreator {
 			WorkflowID: source.WorkflowID, VersionID: source.VersionID, CodeVersion: version.codeVersion,
 			State: domain.RunStateQueued, Attempt: 1, MaxAttempts: version.maxAttempts, DispatchMode: version.mode,
 			QueueName: version.queue, Priority: source.Priority, ConcurrencyKey: source.ConcurrencyKey,
-			Payload: source.Payload, TriggeredBy: domain.TriggerReplay,
+			Payload: source.Payload, TriggeredBy: domain.TriggerReplay, CreatedBy: source.CreatedBy,
 		}
 		if source.PayloadRef != nil {
 			run.Payload = nil
 		}
-		if err := insertWorkflowRunLinked(ctx, tx, run, 0, version.runTimeout, source.RunID, source.Tags); err != nil {
+		link := workflowRunLink{replayOf: source.RunID, tags: source.Tags, metadata: source.Metadata}
+		if err := insertWorkflowRunLinked(ctx, tx, run, 0, version.runTimeout, link); err != nil {
 			return "", err
 		}
 		if err := attachReplayPayload(ctx, tx, run, &source); err != nil {

@@ -127,26 +127,25 @@ func (o *SessionOwners) waitFree(ctx context.Context, locks map[string]int64) er
 	}
 }
 
-// createCronJobs creates jobs that all fire at every minute.
+// createCronJobs creates jobs with a schedule that fires at every minute, and returns the schedules.
 func createCronJobs(ctx context.Context, t *testing.T, s *Stack, name string, jobs int) []string {
 	t.Helper()
 	ids := make([]string, jobs)
 	for i := range ids {
-		id, err := s.CreateJobWith(ctx, JobSpec{Name: fmt.Sprintf("%s-%d", name, i)}, JobOptions{
-			Fields: map[string]any{"cron": "* * * * *"},
-		})
+		jobID, err := s.CreateJob(ctx, JobSpec{Name: fmt.Sprintf("%s-%d", name, i)})
 		require.NoError(t, err)
-		ids[i] = id
+		ids[i], err = s.CreateSchedule(ctx, jobID, "* * * * *", "")
+		require.NoError(t, err)
 	}
 	return ids
 }
 
 // firesAt counts the runs and the fire keys each schedule made for one fire time, and
 // how late the first run was.
-func firesAt(ctx context.Context, t *testing.T, s *Stack, jobIDs []string, due time.Time) (runs, keys map[string]int, lag time.Duration) {
+func firesAt(ctx context.Context, t *testing.T, s *Stack, scheduleIDs []string, due time.Time) (runs, keys map[string]int, lag time.Duration) {
 	t.Helper()
-	runs, keys = make(map[string]int, len(jobIDs)), make(map[string]int, len(jobIDs))
-	for _, jobID := range jobIDs {
+	runs, keys = make(map[string]int, len(scheduleIDs)), make(map[string]int, len(scheduleIDs))
+	for _, id := range scheduleIDs {
 		var made, claims int
 		var late float64
 		require.NoError(t, s.DB.QueryRow(ctx, `
@@ -154,27 +153,27 @@ func firesAt(ctx context.Context, t *testing.T, s *Stack, jobIDs []string, due t
 			       (SELECT count(*)::int FROM idempotency_keys WHERE project_id = $1 AND key = $2),
 			       COALESCE((SELECT EXTRACT(EPOCH FROM min(created_at) - $3::timestamptz)::float8
 			                 FROM runs WHERE project_id = $1 AND idempotency_key = $2), 0)`,
-			s.ProjectID(), "schedule:"+jobID+":"+due.UTC().Format(time.RFC3339), due).Scan(&made, &claims, &late))
+			s.ProjectID(), "schedule:"+id+":"+due.UTC().Format(time.RFC3339), due).Scan(&made, &claims, &late))
 		if made > 0 {
-			runs[jobID] = made
+			runs[id] = made
 		}
-		keys[jobID] = claims
+		keys[id] = claims
 		lag = max(lag, time.Duration(late*float64(time.Second)))
 	}
 	return runs, keys, lag
 }
 
 // waitFired waits until every schedule has a run for the fire time.
-func waitFired(ctx context.Context, t *testing.T, s *Stack, jobIDs []string, due time.Time) {
+func waitFired(ctx context.Context, t *testing.T, s *Stack, scheduleIDs []string, due time.Time) {
 	t.Helper()
 	wctx, done := context.WithDeadline(ctx, due.Add(2*scheduler.FailoverTarget))
 	defer done()
 	for {
-		runs, _, _ := firesAt(wctx, t, s, jobIDs, due)
-		if len(runs) == len(jobIDs) {
+		runs, _, _ := firesAt(wctx, t, s, scheduleIDs, due)
+		if len(runs) == len(scheduleIDs) {
 			return
 		}
-		require.NoError(t, sleepCtx(wctx, pollInterval), "%d of %d schedules fired for %s", len(runs), len(jobIDs), due)
+		require.NoError(t, sleepCtx(wctx, pollInterval), "%d of %d schedules fired for %s", len(runs), len(scheduleIDs), due)
 	}
 }
 
@@ -184,9 +183,9 @@ func nextMinute(lead time.Duration) time.Time {
 }
 
 // once is what firesAt counts when every schedule fired once.
-func once(jobIDs []string) map[string]int {
-	want := make(map[string]int, len(jobIDs))
-	for _, id := range jobIDs {
+func once(scheduleIDs []string) map[string]int {
+	want := make(map[string]int, len(scheduleIDs))
+	for _, id := range scheduleIDs {
 		want[id] = 1
 	}
 	return want
@@ -199,7 +198,7 @@ func TestDUR057_ScheduleFiresOnceAcrossAFailover(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(8*time.Minute))
 	defer cancel()
 	s, _, owners := startThreeEngines(ctx, t, Config{Endpoint: EndpointConfig{Dedupe: true}})
-	jobIDs := createCronJobs(ctx, t, s, "failover", jobs)
+	scheduleIDs := createCronJobs(ctx, t, s, "failover", jobs)
 
 	for _, offset := range []time.Duration{-50 * time.Millisecond, 0, 10 * time.Millisecond} {
 		t.Run(fmt.Sprintf("DUR-057 TRIG-034 the schedule leader dies %s from the fire time", offset), func(t *testing.T) {
@@ -216,12 +215,12 @@ func TestDUR057_ScheduleFiresOnceAcrossAFailover(t *testing.T) {
 			require.NoError(t, err)
 			took := time.Since(killed)
 
-			waitFired(ctx, t, s, jobIDs, due)
-			runs, keys, lag := firesAt(ctx, t, s, jobIDs, due)
+			waitFired(ctx, t, s, scheduleIDs, due)
+			runs, keys, lag := firesAt(ctx, t, s, scheduleIDs, due)
 			t.Logf("%s killed, %s leads %s later; %d schedules fired, the last %s after the time",
 				leader.Process.Name(), next.Process.Name(), took.Round(time.Millisecond), len(runs), lag.Round(time.Millisecond))
-			assert.Equal(t, once(jobIDs), runs, "runs of each schedule for %s", due)
-			assert.Equal(t, once(jobIDs), keys, "fire keys of each schedule for %s", due)
+			assert.Equal(t, once(scheduleIDs), runs, "runs of each schedule for %s", due)
+			assert.Equal(t, once(scheduleIDs), keys, "fire keys of each schedule for %s", due)
 			checkBar(t, "TRIG-034", took, scheduler.FailoverTarget, "the schedule had no leader for")
 			checkBar(t, "DUR-057", lag, scheduler.FailoverTarget, "the last fire was late by")
 			require.NoError(t, leader.Process.Start(ctx))
@@ -243,7 +242,7 @@ func TestTRIG035_TwoScheduleLeadersMakeOneRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), testTimeout(10*time.Minute))
 	defer cancel()
 	s, _, owners := startThreeEngines(ctx, t, Config{Endpoint: EndpointConfig{Dedupe: true}})
-	jobIDs := createCronJobs(ctx, t, s, "split", jobs)
+	scheduleIDs := createCronJobs(ctx, t, s, "split", jobs)
 	taken := func(p *Process) float64 {
 		v, err := s.Metric(ctx, p, "strait_cron_batch_items_sum")
 		require.NoError(t, err)
@@ -275,7 +274,7 @@ func TestTRIG035_TwoScheduleLeadersMakeOneRun(t *testing.T) {
 		before := leads(old.Process) && leads(next.Process)
 		require.NoError(t, waitUntil(ctx, due.Add(time.Second)))
 		after := leads(old.Process) && leads(next.Process)
-		waitFired(ctx, t, s, jobIDs, due)
+		waitFired(ctx, t, s, scheduleIDs, due)
 		// The row lock lets one leader take a schedule and move it on, so the other does
 		// not get as far as the key. Making the same time due again sends it there.
 		tag, err := s.DB.Exec(ctx, `UPDATE schedules SET next_fire_at = $2 WHERE project_id = $1`, s.ProjectID(), due)
@@ -285,7 +284,7 @@ func TestTRIG035_TwoScheduleLeadersMakeOneRun(t *testing.T) {
 		// The old leader has noticed by now, and whatever it had in flight is decided.
 		live := store.DefaultLockSessionLiveness
 		require.NoError(t, waitUntil(ctx, split.Add(live.LeaderNoticesWithin()+2*time.Second)))
-		runs, keys, lag := firesAt(ctx, t, s, jobIDs, due)
+		runs, keys, lag := firesAt(ctx, t, s, scheduleIDs, due)
 		both := before && after && bothAgain
 		t.Logf("%s and %s both led across %s: %t; %s took the lock %s after the split; the last fire was %s late",
 			old.Process.Name(), next.Process.Name(), due.Format(time.TimeOnly), both, next.Process.Name(), took.Round(time.Millisecond), lag.Round(time.Millisecond))
@@ -293,13 +292,13 @@ func TestTRIG035_TwoScheduleLeadersMakeOneRun(t *testing.T) {
 		t.Logf("schedules taken, twice for the same time: %s %.0f, %s %.0f", old.Process.Name(), byOld, next.Process.Name(), byNext)
 
 		// However the split fell, the fire key holds.
-		assert.Equal(t, once(jobIDs), runs, "runs of each schedule for %s", due)
-		assert.Equal(t, once(jobIDs), keys, "fire keys of each schedule for %s", due)
+		assert.Equal(t, once(scheduleIDs), runs, "runs of each schedule for %s", due)
+		assert.Equal(t, once(scheduleIDs), keys, "fire keys of each schedule for %s", due)
 		if !both {
 			return false
 		}
 		t.Run("TRIG-035 two leaders make one run for each fire key", func(t *testing.T) {
-			assert.Equal(t, once(jobIDs), runs)
+			assert.Equal(t, once(scheduleIDs), runs)
 			assert.InDelta(t, 2*jobs, byOld+byNext, 0, "every schedule was taken a second time and found its key claimed")
 		})
 		t.Run("TRIG-035 the leader whose session is gone stops by itself", func(t *testing.T) {

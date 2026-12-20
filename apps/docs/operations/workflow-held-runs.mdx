@@ -4,12 +4,12 @@ description: "Resume code-first workflow runs that are paused because their code
 icon: "circle-pause"
 ---
 
-Use this runbook when `StraitWorkflowRunsHeld` fires: a run has been held for more than 30 minutes. A run is held when the code version it is pinned to no longer answers, and its workflow has the `hold` policy. The run is paused with its journal, and the event `workflow_run.version_held` was sent to webhook subscriptions and notification channels of the project. See [Workflow Versions](/concepts/workflow-versions).
+Use this runbook when `StraitWorkflowRunsHeld` fires: a run has been held for more than 30 minutes. A run is held when the code version it is pinned to no longer answers, and its workflow has the `hold` policy. The run is paused with its journal, and the event `run.version_held` was sent to webhook subscriptions and notification channels of the project. See [Workflow Versions](/concepts/workflow-versions).
 
 ## Prerequisites
 
 - The code version the runs need, from the event or the run
-- The workflow's policy, from `GET /v1/workflows/{workflowID}`
+- The workflow's policy, from `GET /v2/workflows/{workflow_id}`
 - A way to deploy that code version
 - An API key with `runs:write`
 
@@ -32,13 +32,13 @@ Expected result: the held runs and their projects.
 ## 2. Bring the Version Back
 
 1. Deploy the code version the runs are pinned to, at the registered address or on a worker.
-2. Resume each run with `POST /v1/workflow-runs/{runID}/resume`.
+2. Resume each run with `POST /v2/runs/{run_id}/resume`.
 
 Expected result: the runs are queued, called on their version, and `strait_workflow_runs_held` falls.
 
 ## 3. When the Version Cannot Come Back
 
-Cancel each run with `POST /v1/workflow-runs/{runID}/cancel`, and trigger the work again on the current version. A canceled run's cleanups run in a cleanup run.
+Cancel each run with `POST /v2/runs/{run_id}/cancel`, and trigger the work again on the current version. A canceled run's cleanups run in a cleanup run.
 
 Expected result: no held runs are left.
 

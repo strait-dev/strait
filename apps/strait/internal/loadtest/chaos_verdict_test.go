@@ -440,10 +440,10 @@ func TestTriggerJobRunReturnsTheAcceptedRunID(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/jobs/job-ok/trigger":
+		case "/v2/jobs/job-ok/trigger":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"run-123","status":"queued"}`))
-		case "/v1/jobs/job-busy/trigger":
+		case "/v2/jobs/job-busy/trigger":
 			w.WriteHeader(http.StatusTooManyRequests)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -468,11 +468,11 @@ func TestDUR100_WaitRunStreamEventNeedsADataFrame(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch r.URL.Path {
-		case "/v1/runs/live/stream":
+		case "/v2/runs/live/stream":
 			_, _ = w.Write([]byte(": keepalive\n\ndata: {\"type\":\"status_change\"}\n\n"))
-		case "/v1/runs/broken/stream":
+		case "/v2/runs/broken/stream":
 			_, _ = w.Write([]byte("event: error\ndata: {\"error\":\"failed to subscribe\"}\n\n"))
-		case "/v1/runs/quiet/stream":
+		case "/v2/runs/quiet/stream":
 			_, _ = w.Write([]byte(": keepalive\n\n"))
 		default:
 			w.WriteHeader(http.StatusGone)

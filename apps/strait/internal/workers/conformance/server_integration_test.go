@@ -25,6 +25,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
 )
@@ -115,7 +117,7 @@ func startServer(t *testing.T, binary string, modes ...string) Server {
 	server := Server{
 		GRPCAddr:  net.JoinHostPort("127.0.0.1", strconv.Itoa(grpcPort)),
 		BaseURL:   baseURL,
-		ProjectID: uuid.Must(uuid.NewV7()).String(),
+		ProjectID: publicid.Encode(domain.IDPrefixProject, domain.NewIDString()),
 	}
 	server.APIKey = createAPIKey(t, server)
 	return server
@@ -179,10 +181,10 @@ func createAPIKey(t *testing.T, server Server) string {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
 		"project_id": server.ProjectID, "name": "conformance", "expires_in_days": 1,
-		"scopes": []string{"workers:connect", "jobs:read", "jobs:write", "jobs:trigger", "runs:read"},
+		"scopes": []string{"workers:connect", "workers:read", "jobs:read", "jobs:write", "jobs:trigger", "runs:read"},
 	})
 	require.NoError(t, err)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.BaseURL+"/v1/api-keys", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.BaseURL+"/v2/api-keys", bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", internalSecret)

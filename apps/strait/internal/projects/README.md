@@ -18,7 +18,8 @@ connections, and members, and the sealing of every secret value. The API calls i
   `OpenVariables`.
 - Secrets: `CreateSecret`, `Secret`, `ListSecrets`, `UpdateSecret`, `DeleteSecret`,
   `OpenJobSecrets`.
-- Members: `AddMember`, `RemoveMember`, `SyncMembers`, `AssignRole`.
+- Members: `AddMember`, `RemoveMember`, `SyncMembers`, each with the time at which the caller read the members, and
+  `AssignRole`.
 - Connections: `Connect`, `Get`, `List`, `Tokens`, `Refresh`, `Expire`, `Revoke`,
   `PurgeRevoked` (rows revoked longer than `RevokedConnectionTTL`).
 - Purge: `Due(ctx, now)` lists projects deleted longer than `domain.ProjectReviveWindow`,
@@ -29,8 +30,8 @@ connections, and members, and the sealing of every secret value. The API calls i
   `ErrProjectNotFound`, `ErrProjectSuspended`, `ErrActiveRuns`, `ErrEnvironmentNotFound`,
   `ErrSlugTaken`, `ErrLimitReached`, `ErrStandardEnvironmentProtected`, `ErrEnvironmentInUse`,
   `ErrParentCycle`, `ErrParentDepthExceeded`, `ErrSecretNotFound`, `ErrSecretExists`,
-  `ErrNotOrgMember`, `ErrConnectionNotFound`, `ErrConnectionExists`, `ErrConnectionRevoked`,
-  `ErrInvalidSettings`, `ErrSealUnavailable`, `ErrOpenUnavailable`.
+  `ErrNotOrgMember`, `ErrMembersOutdated`, `ErrMembersReadAt`, `ErrConnectionNotFound`,
+  `ErrConnectionExists`, `ErrConnectionRevoked`, `ErrInvalidSettings`, `ErrSealUnavailable`, `ErrOpenUnavailable`.
 
 What a caller must know:
 
@@ -78,7 +79,7 @@ store errors behind each typed error.
 
 ## Edges
 
-Imports `internal/crypto`, `internal/domain`, `internal/store`. Imported by `internal/api` and
+Imports `internal/crypto`, `internal/domain`, `internal/store`. Imported by `internal/rest` and
 `cmd/strait`. `internal/store` does not import it: it declares `ValueSealer`, which
 `StoreSealer` satisfies.
 
@@ -138,6 +139,11 @@ forbids.
   takes a number instead.
 - `org_members` is a copy of what the sign-in service holds. `SyncMembers` trusts its list
   completely, so the caller must pass every member of the organization.
+- A change of the members that was read before one that was applied is `ErrMembersOutdated` and writes nothing. The times
+  are those of the sign-in service and are compared only with each other
+  ([organization membership](../../docs/architecture/security.md#organization-membership)).
+- The members of an organization change under an advisory lock on it, which `AssignRole` shares after it took the lock of
+  the project's admins. A change of the members never takes the second one.
 - Organizations have no events of their own: an event belongs to a project, so removing a
   member publishes one event for each role it ends.
 - `ErrKeyVersionUnavailable` increments `strait_seal_key_version_unavailable_total`, which the

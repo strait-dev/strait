@@ -1,6 +1,6 @@
 ---
 title: "Runs"
-description: "Track one execution of a job from trigger to result."
+description: "One execution of a job, a pipeline or a workflow, from trigger to result."
 icon: "play"
 ---
 
@@ -10,11 +10,83 @@ icon: "play"
 - [Handle failed runs](/guides/handle-failed-runs)
 - [Use the Runs API](/api-reference/runs)
 
-A run is one execution of a [job](/concepts/jobs). It records the payload, status, attempts, timing, result, and error details.
+A run is one execution of a [job](/concepts/jobs), a [pipeline](/concepts/pipelines) or a [workflow](/concepts/durable-workflows). It records the payload, the status, the attempts, the times, the result and the error.
 
-Runs are what you watch while work is happening: a job defines what can run, and the run shows what actually happened.
+Runs are what you watch while work is happening: a job defines what can run, and the run shows what happened.
 
-## Run States
+## One Run for Every Kind
+
+There is one list of runs, one shape and one set of routes, whatever the run executes:
+
+```json
+{
+  "id": "run_01m9qqrmjgf0kbh3n1vwrszxad",
+  "kind": "pipeline",
+  "target": {
+    "kind": "pipeline",
+    "id": "pipe_01ma47ahe7fhfrztc0j3r8me8g",
+    "version_id": "pipev_01ma47ahe9f5y8f1eydvgg26r8"
+  },
+  "status": "running",
+  "parent_run_id": null,
+  "replay_of_run_id": null,
+  "schedule_id": null,
+  "tags": { "tenant": "acme" },
+  "pipeline": {
+    "undo_status": null,
+    "waits_for_undo_of": null,
+    "parent_step_run_id": null,
+    "step_overrides": []
+  },
+  "created_at": "2026-12-19T10:00:00Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `kind` | `job`, `pipeline` or `workflow`. |
+| `target` | What the run executes, and the version it is pinned to. |
+| `status` | Where the run is in its life. See [Run Statuses](#run-statuses). |
+| `parent_run_id` | The run that started this one, or `null`. |
+| `replay_of_run_id` | The run that this one [replays](#replay), or `null`. |
+| `schedule_id` | The [schedule](/concepts/scheduling) that started it, or `null`. |
+
+What only one kind has is in a block with the name of the kind, such as `pipeline`. A client that knows the common fields can show every run.
+
+### List Runs
+
+`GET /v2/runs` lists runs of every kind, newest first. These filters narrow it, and they combine:
+
+| Filter | Lists |
+|---|---|
+| `kind` | Runs of one kind. |
+| `target_id` | Runs of one job, pipeline or workflow. |
+| `parent_run_id` | The runs that one run started. |
+| `top_level=true` | Only runs that no other run started. |
+| `status` | Runs in one status. |
+| `failure_reason` | Runs that failed for one [reason](#failure-reasons). |
+
+There are more, such as `schedule_id`, `tag_key` and `metadata_key`: see [List Runs](/api-reference/runs#list-runs).
+
+Each job step of a pipeline has a run of its own. So a pipeline with 10 job steps gives 11 runs: the pipeline run and one for each step. The list shows all of them. With `top_level=true` it shows 1.
+
+A `target_id` that belongs to another project lists nothing.
+
+### What Each Kind Can Do
+
+| Operation | Job | Pipeline | Workflow |
+|---|---|---|---|
+| Cancel, pause, resume | yes | yes | yes |
+| Replay from the start | yes | yes | yes |
+| Replay from the unfinished steps, or from one step | no | yes | no |
+| Read the steps | an empty list | yes | yes |
+| Read the timeline | yes | yes | yes |
+| Read the graph, undo the steps, skip or force-complete a step | no | yes | no |
+| Reschedule | yes | no | no |
+
+An operation that the kind does not have answers `422` with the code `not_supported_for_kind`.
+
+## Run Statuses
 
 Most runs follow a simple path:
 
@@ -22,15 +94,17 @@ Most runs follow a simple path:
 queued -> running -> completed
 ```
 
-When an attempt fails, Strait retries according to the job policy. When no further attempt will be made, the run moves to `dead_letter`.
+When an attempt fails, Strait retries it as the job says. When no further attempt will be made, the run moves to `dead_letter`.
 
-| State | Meaning |
+`status` is the word for where a thing is in its life, for runs and for everything else in the API. `state` means only one thing: the keys and values that your code [saved in a run](#status-and-state).
+
+| Status | Meaning |
 |---|---|
 | `scheduled` | The run is due at a future time. |
 | `queued` | The run is waiting to start, waiting for its next retry, or held because your endpoint is failing. |
 | `running` | Strait is calling your endpoint or connected worker. |
 | `waiting` | The run is held on an external event or on child runs, or is snoozed until Strait can call your endpoint again. |
-| `paused` | The run is paused by an operator. |
+| `paused` | A person paused the run, or a [cost budget](/concepts/cost-budgets#held-runs) holds it. |
 | `completed` | The work finished successfully. |
 | `failed` | The run failed without being dead-lettered, for example because your code answered a [typed error](/concepts/retry-strategies#typed-errors) that is not retried, or called the SDK `fail` endpoint. |
 | `timed_out` | The run timeout passed, or an awaited event did not arrive in time. |
@@ -48,9 +122,19 @@ When an attempt fails, Strait retries according to the job policy. When no furth
 
 Every call carries the time it must be over in the `Strait-Deadline` header, or in `deadline` of a worker assignment. A run whose timeout passes before Strait sends the call is not sent, and ends `timed_out`.
 
-When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored. When workers connect to a separate `gateway` process, it shows up within about 40 seconds by default. A worker result for a run that ended any other way is ignored. So is one for a call the run has moved on from: the run was retried, or paused and resumed, before the result arrived. The run's [timeline](#run-timeline) then gets a `worker_result_ignored` event, whose `data` names the `attempt` and the `assignment_id`. The `strait_worker_late_results_total` metric counts the results that came after the run ended, by the state it ended in.
+When a run times out, Strait cancels the call in flight and the child runs it spawned. A response that arrives for a `canceled` or `timed_out` run is recorded and ignored. When workers connect to a separate `gateway` process, it shows up within about 40 seconds by default. A worker result for a run that ended any other way is ignored. So is one for a call the run has moved on from: the run was retried, or paused and resumed, before the result arrived. The run's [timeline](#run-timeline) then gets a `worker_result_ignored` event, whose `data` names the `attempt` and the `assignment_id`. The `strait_worker_late_results_total` metric counts the results that came after the run ended, by the status it ended in.
 
-Canceling a run takes effect at once, and a cancel can [say why](/api-reference/runs#cancel). It also cancels every unfinished run below it in the same project: its child runs, the runs they started, and those below a child that has already finished. Either all of them are canceled or, when the cancel fails, none. A run canceled after it was claimed but before Strait sends it is not sent to your endpoint or worker. A connected worker running it receives a cancel message within the server's heartbeat interval (10 seconds by default). A request to your HTTP endpoint that is already in flight is not interrupted.
+Canceling a run takes effect at once, and a cancel can [say why](/api-reference/runs#cancel). It also cancels every unfinished run below it in the same project: its child runs, the runs they started, and those below a child that has already finished. Either all of them are canceled or, when the cancel fails, none. Canceling a canceled run again answers `200` and cancels what is still unfinished below it. A run that ended another way answers `409` with the code `invalid_run_status`. A run canceled after it was claimed but before Strait sends it is not sent to your endpoint or worker. A connected worker running it receives a cancel message within the server's heartbeat interval (10 seconds by default). A request to your HTTP endpoint that is already in flight is not interrupted.
+
+### Pause and Resume
+
+`POST /v2/runs/{run_id}/pause` holds a run and `POST /v2/runs/{run_id}/resume` lets it go on.
+
+| Kind | What a pause does |
+|---|---|
+| Job | Takes a running run off its attempt. Strait ignores the answer of the call that was under way, and the resume puts the run in the queue again. |
+| Pipeline | No new step starts. See [Pause and Resume](/concepts/pipelines#pause-and-resume). |
+| Workflow | A queued or waiting run is paused at once. A running one is paused when its call ends, and the answer says so. |
 
 ### Child Runs
 
@@ -62,7 +146,7 @@ creates the next run of a chain.
 - `spawn` with `await_completion` moves the calling run to `waiting`. It is queued again when the
   last child it awaits ends, however it ends: completed, failed, canceled, timed out, or dead
   lettered. A child spawned without `await_completion` does not hold the run back, and neither do
-  the runs a child spawns. A run that also waits for an event stays `waiting`.
+  the runs a child spawns. A run that also [waits for an event](/concepts/waits) stays `waiting`.
 - A spawned run cannot outlive its parent. It ends at the earlier of its own run timeout and that of the
   run that spawned it. A run started with `continue` has only its own.
 - A run starts at most `max_child_runs` runs (default 1000), spawned and continued together. The
@@ -89,50 +173,51 @@ A `failed` or `dead_letter` run has a `failure_reason`. No other run has one.
 | `system_error` | Strait could not run the attempt. |
 | `code_changed` | The code a waiting run would resume has changed. |
 
-Filter runs by reason with `GET /v1/runs?failure_reason=unreachable`.
+Filter runs by reason with `GET /v2/runs?failure_reason=unreachable`.
+
+### Status and State
+
+The state of a run is data, not a status. Your code saves keys and values with `POST /v2/sdk/runs/{run_id}/state` while the run works, and you read them with `GET /v2/runs/{run_id}/state`.
 
 ## Trigger a Run
 
 `$STRAIT_JOB_ID` is the job's `id`, not its slug.
 
 ```bash
-curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "payload": { "user_id": "user_abc123" },
-    "metadata": { "source": "signup" }
+    "tags": { "source": "signup" }
   }'
 ```
 
-Response:
+The answer has the status `201` and the id of the new run. Read the whole run with that id:
 
 ```json
 {
-  "id": "run_abc123",
-  "job_id": "job_abc123",
+  "id": "run_01ma47ahe7fhfrztc0j3r8me8g",
   "status": "queued",
-  "attempt": 1
+  "idempotency_hit": false
 }
 ```
 
 ## Check Status
 
 ```bash
-curl http://localhost:8080/v1/runs/run_abc123 \
+curl http://localhost:8080/v2/runs/run_01ma47ahe7fhfrztc0j3r8me8g \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
 Completed runs include a `result`. Failed, dead-lettered, and timed-out runs include error details.
-
-List the runs of one job with `GET /v1/runs?job_id={jobID}`. The filter combines with `status` and the other list filters. A job id that belongs to another project lists nothing.
 
 ## Watch Live Updates
 
 Use server-sent events when you want to wait for a run in a script or update a dashboard in real time.
 
 ```bash
-curl -N http://localhost:8080/v1/runs/run_abc123/stream \
+curl -N http://localhost:8080/v2/runs/run_01ma47ahe7fhfrztc0j3r8me8g/stream \
   -H "Authorization: Bearer $STRAIT_API_KEY"
 ```
 
@@ -140,18 +225,18 @@ See [Real-Time Streaming](/concepts/real-time) for browser authentication and ev
 
 ## Run Timeline
 
-Every state change, log entry, and progress report of a run is an event on its timeline. The start of an attempt is on the timeline only when the run is in [debug mode](/concepts/debug-bundles); the run's `started_at` says when it started for every run. A timeline keeps 10,000 events. The next one is replaced by a single `timeline_truncated` event, and later events are not stored, except the one that ends the run. Live subscribers still receive logged events past that point, and the run itself is not affected.
+Every change of status, log entry, annotation and progress report of a run is an event. Read the events with `GET /v2/runs/{run_id}/events`, and the timeline of the steps with `GET /v2/runs/{run_id}/timeline`. The start of an attempt is an event only when the run is in [debug mode](/concepts/debug-bundles); the run's `started_at` says when it started for every run. A run keeps 10,000 events. The next one is replaced by a single `timeline_truncated` event, and later events are not stored, except the one that ends the run. Live subscribers still receive logged events past that point, and the run itself is not affected.
 
 A job that logs often can send up to 500 entries in one request with its run token. The entries keep the order they have in the request.
 
 ```bash
-curl -X POST "http://localhost:8080/sdk/v1/runs/$STRAIT_RUN_ID/events" \
+curl -X POST "http://localhost:8080/v2/sdk/runs/$STRAIT_RUN_ID/events" \
   -H "Authorization: Bearer $STRAIT_RUN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"events":[{"message":"fetched 200 rows"},{"level":"warn","message":"upstream is slow","data":{"ms":1200}}]}'
 ```
 
-The response says how many entries the timeline kept (`accepted`) and how many did not fit (`dropped`).
+The response says how many entries were kept (`accepted`) and how many did not fit (`dropped`).
 
 ## Failed Runs
 
@@ -163,7 +248,7 @@ When a run fails, check:
 | `failure_reason` | What kind of failure ended the run. |
 | `attempt` | How many attempts have already run. |
 | `error` | The last error returned by your endpoint or worker. |
-| `execution_trace` | Timing information for the attempt. |
+| `dispatch_trace` | Timing information for the attempt. |
 | `metadata` and `tags` | Your own correlation fields. |
 
 If the run is in `dead_letter`, fix the underlying problem first, then replay the run.
@@ -172,41 +257,93 @@ See [Handle Failed Runs](/guides/handle-failed-runs) for a practical recovery fl
 
 ## Replay
 
-Replay creates a new run from a finished one. The original is never changed, so its record stays as it was. The new run starts at attempt 1 with the same payload, priority, tags and concurrency key, and carries the original's ID in `replay_of_run_id`.
+A replay makes a new run from one that ended. It works for every kind of run. The old run never changes, so its record stays as it was, and the new run has its id in `replay_of_run_id`.
 
 ```bash
-curl -X POST http://localhost:8080/v1/runs/run_abc123/replay \
-  -H "Authorization: Bearer $STRAIT_API_KEY"
+curl -X POST http://localhost:8080/v2/runs/run_01ma47ahe7fhfrztc0j3r8me8g/replay \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "start" }'
 ```
 
-A run in any finished state can be replayed. The new run is in the environment the job is in now, so a key bound to one [environment](/concepts/environments#what-a-key-reads) can replay only a run and a job that are both in it. A run it reads whose job has moved elsewhere answers `403`. Rescheduling, resuming and restarting a run follow the same rule. By default the new run uses the job version the original ran. Add `?version=N` to run it on a newer version of the job.
+The answer is the new run, with the status `201`. `from` says where it starts:
 
-When the job has secrets and the version calls another endpoint than the job does now, the replay needs `secrets:write` and answers `403` without it. Name the current version to replay the run on the current endpoint. A bulk replay skips such a run and replays the others.
+| `from` | What runs | Kinds |
+|---|---|---|
+| `start` | Everything again, with the same payload. | all |
+| `unfinished` | The steps that did not complete. The results of the others are kept. | pipeline |
+| `step`, with the ref in `step` | That step and every step after it, also when they had completed. | pipeline |
 
-A replay passes the same limits as a trigger: the project quotas for queued and running runs, the rate limit of the job and the daily cost budget. Over one of them it answers `429` with `Retry-After`, and a dead letter stays in the queue. A bulk replay reports the runs it could not start and starts the others.
+```json
+{ "from": "step", "step": "charge" }
+```
 
-A `dead_letter` run replayed with `/dlq-replay` leaves the dead letter queue. A second dead-letter replay of it answers `409`.
+Replay a run after you fixed the cause: the endpoint, a service it needs, or a wrong setting.
 
-### Hidden dead letters
+| Case | Answer |
+|---|---|
+| The run has not ended | `409` with `invalid_run_status`. Cancel it first. |
+| `unfinished` or `step` for a job run or a workflow run | `422` with `not_supported_for_kind`. They always start from the beginning. |
+| A `dead_letter` run that was already replayed | `409`, with the id of the first replay. |
 
-The caps and the age limit of the dead letter queue hide the oldest dead letters. A hidden run answers `404` on every route, as if it did not exist, and no run list, export or event wait shows it. A pipeline run still lists the step that ran it, without the output and the error. The error of the pipeline run itself stays, and it can be the one its failed step gave. The dead letter lists, `GET /v1/runs/dlq` and `GET /v1/admin/dlq`, still show it to a caller with `dlq:replay`. To read or replay it, the same caller first brings it back with `POST /v1/admin/dlq/{run_id}/unmask`. A caller with `dlq:purge` can delete it as it is.
+There is no way to put the same run back in the queue, because your code could then run twice at the same time. To start an active run again, cancel it and replay it.
 
-Use replay after you have fixed the endpoint, restored a dependency, or corrected bad configuration.
+### What the New Run Uses
+
+The new run of a job starts at attempt 1 with the same payload, priority, tags and concurrency key. Two more fields work for job runs only:
+
+| Field | Meaning |
+|---|---|
+| `version` | The version of the job to run. Without it, the new run uses the version that the old one ran. |
+| `from_checkpoint` | The number of a checkpoint whose saved state becomes the payload. |
+
+When the job has secrets and the version calls another endpoint than the job does now, the replay needs `secrets:write` and answers `403` without it. Name the current version to replay the run on the current endpoint.
+
+The new run is in the environment the job is in now. A key that is bound to one [environment](/concepts/environments#what-a-key-reads) can replay only a run and a job that are both in it. A run it reads whose job has moved elsewhere answers `403`. A reschedule and a resume follow the same rule.
+
+A replay passes the same limits as a trigger: the quotas for queued and running runs, the rate limit of the job and the daily cost budget. Over one of them it answers `429` with `Retry-After`, and a dead letter stays where it is.
+
+### Who May Replay
+
+A caller needs `runs:write`, or the `trigger` permission of the kind that ran, such as `jobs:trigger`. For a dead letter, `dead-letters:replay` is enough.
+
+### Replay Many Runs
+
+`POST /v2/runs/bulk-replay` takes `run_ids` and one `from` for all of them. It answers `200` with a result for each run, and a run that it refuses does not stop the others.
+
+## Dead Letters
+
+A dead letter is a run that failed for good and waits for a person. Its status is `dead_letter`.
+
+| Operation | Method and path | Permission |
+|---|---|---|
+| List dead letters | `GET /v2/dead-letters` | `dead-letters:read` |
+| Replay one | `POST /v2/runs/{run_id}/replay` | `dead-letters:replay` or one of those above |
+| Show a hidden one again | `POST /v2/dead-letters/{run_id}/unhide` | `dead-letters:replay` |
+| Delete one for good | `POST /v2/dead-letters/{run_id}/purge` | `dead-letters:purge` |
+
+A dead letter that was replayed leaves the list.
+
+### Hidden Dead Letters
+
+A project and a job keep a limited number of dead letters for a limited time. Over a limit, Strait hides the oldest ones. A hidden run answers `404` on every route, as if it did not exist, and no run list, export or wait shows it. A pipeline run still lists the step that ran it, without the output and the error. The error of the pipeline run itself stays, and it can be the one its failed step gave.
+
+`GET /v2/dead-letters` still shows hidden runs to a caller with `dead-letters:replay`. That caller brings one back with `unhide`, and can then read and replay it. A caller with `dead-letters:purge` can delete it as it is.
 
 ## Metadata and Tags
 
-Use metadata for correlation fields that help you understand where a run came from.
+Both are text fields that help you find a run again, and `GET /v2/runs` filters on both. A trigger sets tags. Metadata comes from `default_run_metadata` of the job, so every run of the job starts with it:
 
 ```json
 {
-  "metadata": {
-    "source": "signup",
-    "request_id": "req_123"
+  "default_run_metadata": {
+    "team": "growth",
+    "source": "signup"
   }
 }
 ```
 
-Use tags when you want to filter and group runs.
+Send tags with a trigger to filter and group runs:
 
 ```json
 {
@@ -222,7 +359,7 @@ Use tags when you want to filter and group runs.
 You can override selected job defaults when triggering a run.
 
 ```bash
-curl -X POST "http://localhost:8080/v1/jobs/$STRAIT_JOB_ID/trigger" \
+curl -X POST "http://localhost:8080/v2/jobs/$STRAIT_JOB_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{

@@ -147,18 +147,33 @@ func TestChecker(t *testing.T) {
 	t.Run("PROTO-055 what an older stream still carries is not part of the session", func(t *testing.T) {
 		t.Parallel()
 		c := newChecker([]Step{
-			{From: SideWorker, Kind: "ack"}, {From: SideWorker, Kind: kindReconnect}, {From: SideWorker, Kind: "ack"},
+			{From: SideWorker, Kind: "registration"}, {From: SideWorker, Kind: kindReconnect}, {From: SideWorker, Kind: "registration"},
 		}, bindings{})
-		plain := &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Ack{Ack: &workerv1.Acknowledged{}}}
+		registration := &workerv1.WorkerMessage{Payload: &workerv1.WorkerMessage_Registration{Registration: &workerv1.WorkerRegistration{}}}
 		first := c.opened()
-		c.message(first, SideWorker, plain)
+		c.message(first, SideWorker, registration)
 		second := c.opened()
 		c.message(first, SideServer, &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Drain{Drain: &workerv1.DrainNotice{}}})
 		c.ended(first, "server", nil)
 		c.closed(first)
-		c.message(second, SideWorker, plain)
+		c.message(second, SideWorker, registration)
 		require.NoError(t, c.wait(t.Context(), 3, time.Second))
-		assert.Equal(t, []string{"worker ack", "worker reconnect", "worker ack"}, c.messages())
+		assert.Equal(t, []string{"worker registration", "worker reconnect", "worker registration"}, c.messages())
+	})
+
+	t.Run("PROTO-045 an assignment after the drain was confirmed is a divergence", func(t *testing.T) {
+		t.Parallel()
+		confirmed := &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_DrainConfirmed{DrainConfirmed: &workerv1.DrainConfirmed{}}}
+		connected := &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_Connected{Connected: &workerv1.Connected{}}}
+		assignment := &workerv1.ServerMessage{Payload: &workerv1.ServerMessage_TaskAssignment{TaskAssignment: &workerv1.TaskAssignment{}}}
+		c := newChecker([]Step{
+			{From: SideServer, Kind: "connected"}, {From: SideServer, Kind: "drain_confirmed"}, {From: SideServer, Kind: "task_assignment"},
+		}, bindings{})
+		stream := c.opened()
+		for _, msg := range []*workerv1.ServerMessage{connected, confirmed, assignment} {
+			c.message(stream, SideServer, msg)
+		}
+		assert.ErrorContains(t, c.wait(t.Context(), 3, time.Second), "the server may not send it while the stream is draining")
 	})
 
 	t.Run("PROTO-055 a stream the session does not ask for is a divergence", func(t *testing.T) {

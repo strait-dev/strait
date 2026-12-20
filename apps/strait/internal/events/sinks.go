@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/pubsub"
 	"strait/internal/store"
 )
@@ -58,18 +59,23 @@ const (
 
 // runPayload is the payload of a run event.
 type runPayload struct {
-	RunID         string     `json:"run_id"`
-	JobID         string     `json:"job_id"`
-	ProjectID     string     `json:"project_id"`
-	State         string     `json:"state"`
-	FromState     string     `json:"from_state,omitempty"`
-	Attempt       int        `json:"attempt"`
-	ExecutionMode string     `json:"execution_mode"`
-	CreatedAt     *time.Time `json:"created_at,omitempty"`
-	ScheduledAt   *time.Time `json:"scheduled_at,omitempty"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
-	FailureReason string     `json:"failure_reason,omitempty"`
+	RunID string `json:"run_id"`
+	// JobID is the definition of the run, which is a job's id only for a run of a job. Kind says what it is, and is
+	// empty in an event whose writer does not.
+	JobID         string         `json:"job_id"`
+	Kind          domain.RunKind `json:"kind,omitempty"`
+	ProjectID     string         `json:"project_id"`
+	State         string         `json:"state"`
+	FromState     string         `json:"from_state,omitempty"`
+	Attempt       int            `json:"attempt"`
+	ExecutionMode string         `json:"execution_mode"`
+	CreatedAt     *time.Time     `json:"created_at,omitempty"`
+	ScheduledAt   *time.Time     `json:"scheduled_at,omitempty"`
+	StartedAt     *time.Time     `json:"started_at,omitempty"`
+	FinishedAt    *time.Time     `json:"finished_at,omitempty"`
+	FailureReason string         `json:"failure_reason,omitempty"`
+	// Asked is who asked for the run (Asked), on a created event only.
+	Asked json.RawMessage `json:"asked,omitempty"`
 }
 
 // runState reads a stored run status.
@@ -125,38 +131,55 @@ type runAuditDetails struct {
 
 // Every webhook body and live update names its event: event_id is its public id, seq its number, which orders the
 // events of one object, and version the shape of what it carries. Fields are only added.
+//
+// A run of any kind is told with this one. Type is the event type the subscription asked for, and Status what the run
+// is now: the two differ for a dead letter sent as run.failed and an expired run sent as run.canceled.
 type runWebhookPayload struct {
-	Attempt   int             `json:"attempt"`
-	Error     string          `json:"error"`
-	EventID   string          `json:"event_id,omitempty"`
-	JobID     string          `json:"job_id"`
-	ProjectID string          `json:"project_id"`
-	Result    json.RawMessage `json:"result"`
+	Attempt       int    `json:"attempt"`
+	Error         string `json:"error"`
+	EventID       string `json:"event_id,omitempty"`
+	FailureReason string `json:"failure_reason,omitempty"`
+	// JobID is left out for a run of a pipeline or a workflow. Target names what a run of every kind is of.
+	JobID string         `json:"job_id,omitempty"`
+	Kind  domain.RunKind `json:"kind,omitempty"`
+	// ParentRunID is the run that started this one. A run that no other run started has none.
+	ParentRunID string          `json:"parent_run_id,omitempty"`
+	ProjectID   string          `json:"project_id"`
+	Result      json.RawMessage `json:"result"`
 	// ResultRef is set when the result is kept in object storage, and Result is null then.
 	ResultRef *domain.ValueRef `json:"result_ref,omitempty"`
 	RunID     string           `json:"run_id"`
 	Seq       int64            `json:"seq"`
 	Status    string           `json:"status"`
+	Target    *runTarget       `json:"target,omitempty"`
 	Timestamp time.Time        `json:"timestamp"`
 	Type      string           `json:"type"`
 	Version   int              `json:"version"`
 }
 
 type runNotificationPayload struct {
-	Attempt   int       `json:"attempt"`
-	Error     string    `json:"error"`
-	EventType string    `json:"event_type"`
-	JobID     string    `json:"job_id"`
-	ProjectID string    `json:"project_id"`
-	RunID     string    `json:"run_id"`
-	Status    string    `json:"status"`
-	Timestamp time.Time `json:"timestamp"`
+	Attempt   int    `json:"attempt"`
+	Error     string `json:"error"`
+	EventType string `json:"event_type"`
+	// JobID is the definition of the run, whose prefix says what it is, as Kind does.
+	JobID     string         `json:"job_id"`
+	Kind      domain.RunKind `json:"kind,omitempty"`
+	ProjectID string         `json:"project_id"`
+	RunID     string         `json:"run_id"`
+	Status    string         `json:"status"`
+	Timestamp time.Time      `json:"timestamp"`
 }
 
 // auditEntry records a run's creation, final state and deletion, and is nil for
 // any other event. The entry's id is the event's, and it commits with the event's
-// publication mark, so an event leaves exactly one entry.
+// publication mark, so an event leaves exactly one entry. The creation of a run that
+// somebody asked for is the entry of the trigger.
 func auditEntry(event store.OutboxEvent, run runPayload) (*domain.AuditEvent, error) {
+	if event.Topic == topicRunCreated {
+		if asked, ok := readAsked(run.Asked, domain.RunKindJob, domain.RunKindWorkflow); ok {
+			return asked.entry(event, run.JobID, run.RunID, run.State)
+		}
+	}
 	var action, change string
 	switch {
 	case event.Topic == topicRunCreated:
@@ -197,7 +220,8 @@ func auditEntry(event store.OutboxEvent, run runPayload) (*domain.AuditEvent, er
 // webhookRows builds one delivery per subscription that asks for the run's new
 // state.
 func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time) ([]store.OutboxWebhookDelivery, error) {
-	if len(e.hooks) == 0 {
+	change, ok := e.runChange()
+	if !ok || len(e.hooks) == 0 {
 		return nil, nil
 	}
 	rows := make([]store.OutboxWebhookDelivery, 0, len(e.hooks))
@@ -211,26 +235,30 @@ func (r *Relay) webhookRows(e *batchEvent, detail store.OutboxRunDetail, due tim
 		if hook.eventType != eventType {
 			eventType = hook.eventType
 			payload, err = json.Marshal(runWebhookPayload{
-				Attempt:   e.run.Attempt,
-				Error:     detail.Error,
-				EventID:   domain.PublicEventID(e.event.ID),
-				JobID:     e.run.JobID,
-				ProjectID: e.run.ProjectID,
-				Result:    detail.Result,
-				ResultRef: detail.ResultRef,
-				RunID:     e.run.RunID,
-				Seq:       e.event.Seq,
-				Status:    e.run.State,
-				Timestamp: e.event.CreatedAt.UTC(),
-				Type:      eventType,
-				Version:   e.event.Version,
+				Attempt:       change.Attempt,
+				Error:         detail.Error,
+				EventID:       domain.PublicEventID(e.event.ID),
+				FailureReason: change.FailureReason,
+				JobID:         change.jobID(),
+				Kind:          change.Kind,
+				ParentRunID:   change.ParentRunID,
+				ProjectID:     e.event.ProjectID,
+				Result:        detail.Result,
+				ResultRef:     detail.ResultRef,
+				RunID:         change.RunID,
+				Seq:           e.event.Seq,
+				Status:        change.State,
+				Target:        change.target(),
+				Timestamp:     e.event.CreatedAt.UTC(),
+				Type:          eventType,
+				Version:       e.event.Version,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("marshal webhook payload: %w", err)
 			}
 		}
 		delivery := r.webhookDelivery(e.event, hook.target, payload, due)
-		delivery.RunID, delivery.JobID = e.run.RunID, e.run.JobID
+		delivery.RunID, delivery.JobID = change.RunID, change.jobID()
 		rows = append(rows, store.OutboxWebhookDelivery{
 			Delivery:  delivery,
 			EventType: eventType,
@@ -303,6 +331,7 @@ func notificationRows(e *batchEvent, detail store.OutboxRunDetail, due time.Time
 		Error:     detail.Error,
 		EventType: eventType,
 		JobID:     e.run.JobID,
+		Kind:      e.run.Kind,
 		ProjectID: e.run.ProjectID,
 		RunID:     e.run.RunID,
 		Status:    e.run.State,
@@ -348,8 +377,8 @@ func pagesSomeone(eventType string) bool {
 
 // realtimeEnvelope is what a live subscriber receives. A client drops repeats by
 // id, and ignores a seq lower than one it has seen for the same table and
-// aggregate_id: a replaced relay can send an old batch after its successor. ID is the raw id, which the feed has
-// always sent, and EventID the public form a webhook of the same event carries.
+// aggregate_id: a replaced relay can send an old batch after its successor. ID and EventID are the same public id, under
+// the name the feed has always had and the one every message has.
 type realtimeEnvelope struct {
 	ID          string          `json:"id"`
 	Seq         int64           `json:"seq"`
@@ -363,16 +392,30 @@ type realtimeEnvelope struct {
 	Version     int             `json:"version"`
 }
 
+// What an update names as its table. The runs of every kind are one table, and so are the waits: the record says the
+// kind.
+const (
+	runsTable      = "runs"
+	waitsTable     = "waits"
+	approvalsTable = "approvals"
+)
+
 // realtimeMessage returns the live update for an event, if it has one.
 func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
-	var feed string
+	var (
+		feed, table string
+		aggregate   domain.IDPrefix
+	)
 	switch event.AggregateType {
 	case "run":
-		feed = domain.RealtimeRuns
+		feed, table, aggregate = domain.RealtimeRuns, runsTable, domain.IDPrefixRun
 	case "pipeline_run":
-		feed = domain.RealtimePipelineRuns
+		feed, table, aggregate = domain.RealtimePipelineRuns, runsTable, domain.IDPrefixRun
 	case "event_trigger":
-		feed = domain.RealtimeEventTriggers
+		feed, table, aggregate = domain.RealtimeEventTriggers, waitsTable, domain.IDPrefixRunWait
+	case approvalAggregate:
+		// An approval can change without its run. It goes out on the feed of the waits, which every stream reads.
+		feed, table, aggregate = domain.RealtimeEventTriggers, approvalsTable, domain.IDPrefixApproval
 	default:
 		return pubsub.PubSubMessage{}, false
 	}
@@ -386,14 +429,18 @@ func realtimeMessage(event store.OutboxEvent) (pubsub.PubSubMessage, bool) {
 	case strings.HasSuffix(event.Topic, ".deleted"):
 		action = "delete"
 	}
+	record, err := publicRecord(event)
+	if err != nil {
+		return pubsub.PubSubMessage{}, false
+	}
 	data, err := json.Marshal(realtimeEnvelope{
-		ID:          event.ID,
+		ID:          domain.PublicEventID(event.ID),
 		Seq:         event.Seq,
-		Topic:       event.Topic,
-		Table:       feed,
-		AggregateID: event.AggregateID,
+		Topic:       publicTopic(event.Topic),
+		Table:       table,
+		AggregateID: publicid.Encode(aggregate, event.AggregateID),
 		Action:      action,
-		Record:      event.Payload,
+		Record:      publicid.Object(record),
 		Timestamp:   event.CreatedAt.UTC(),
 		EventID:     domain.PublicEventID(event.ID),
 		Version:     event.Version,
@@ -434,8 +481,8 @@ func statusMessage(e *batchEvent) (pubsub.PubSubMessage, bool) {
 	}
 	data, err := json.Marshal(runStatusMessage{
 		Type:      "status_change",
-		RunID:     e.run.RunID,
-		JobID:     e.run.JobID,
+		RunID:     publicid.Encode(domain.IDPrefixRun, e.run.RunID),
+		JobID:     publicid.Target(e.run.Kind, e.run.JobID),
 		ProjectID: e.event.ProjectID,
 		From:      e.run.FromState,
 		To:        e.run.State,

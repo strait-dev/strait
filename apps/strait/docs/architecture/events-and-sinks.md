@@ -29,6 +29,8 @@ change, so an event exists exactly when its change committed.
 - The statements that create, move or delete a run write its event themselves, for a pipeline run too. Triggers write the
   events of pipeline steps, event waits, projects, environments, secrets, connections, members and cached tables. Go code
   with an event of its own calls `events.Publish` in its transaction.
+- The created event of a run says who asked for it, with their address, in `asked`. A trigger that waits in a debounce window
+  or a batch saves the same in a `job.trigger_buffered` event. Only the Record gets it: a live update is sent without it.
 - The payload holds ids, states and times, and the name of a project, an environment or a secret. Inputs, outputs, errors,
   tags and secret values stay in their own tables. A sink reads what it needs when it builds its rows.
 - `version` is the shape of the payload, 1 by default. Writers do not name it. Receivers get it with the event's public id
@@ -36,6 +38,28 @@ change, so an event exists exactly when its change committed.
 - `seq` grows with each change of one object. It is taken before the commit, so two objects can commit out of order. Compare
   it within one object only.
 - The table is cut into partitions by day, on the time inside the UUIDv7 id.
+
+## Ids in what Strait sends
+
+The outbox, the delivery rows and the Record keep UUIDs. The sender gives each id its prefix as the last step before the
+bytes leave ([`internal/publicid`](../../internal/publicid/README.md)), so a customer can use an id from a webhook in a
+request. A row that waits from before an upgrade is sent in the new form too.
+
+- Strait changes the fields it names, and nothing inside a `result`, the `data` of a log line or another value of the
+  customer.
+- A dedupe key, an idempotency key and the key of a signature are made from the UUID.
+
+These stay a UUID:
+
+| What | Why |
+|---|---|
+| `assignment_id` of the worker protocol, and in the `data` of a `worker_result_ignored` line | It has no prefix, and version 1 of the protocol shows it as a UUID. A worker sends it back as it got it |
+| The entries the audit drain sends (`AUDIT_SIEM_ENDPOINT`) | They are entries of the Record, whose hash is made over the UUIDs |
+| `X-Splunk-Request-Channel` | Splunk takes a UUID only |
+| The idempotency key of an email | Only the email service sees it, and a new form would send the mail of a retry twice |
+| The subject of a run token | The token is opaque to the customer, and Strait compares it with the id it keeps |
+| An id that is not version 7, or is the text of another system, such as an organization of the auth provider | It has no public form |
+| `project_id` in a `status_change` message on Redis | The stream of a run compares it with the project of the run before it sends the message |
 
 ## The relay
 
@@ -60,7 +84,7 @@ A sink with rows in PostgreSQL is written in the pass. A worker then sends the r
 | `notification deliveries` | `notification_deliveries` | [`internal/notification`](../../internal/notification/README.md) sends it to Slack, Discord, email, PagerDuty or a webhook. 5 attempts for a row of the relay and 3 for the others, then `failed` |
 | `log drain feed` | `log_drain_feed` | [`internal/logdrain`](../../internal/logdrain/README.md) reads the feed from the position of each drain. A drain that accepts nothing for 7 days is stopped |
 | `job stats` | `run_stats` | Health, adaptive timeouts and objectives read the totals |
-| `audit` | `record_entries`, `record_heads` | The entry of the run is in the [Record](data-and-tenancy.md#the-record) |
+| `audit` | `record_entries`, `record_heads` | The entry of the run, or of the trigger that asked for it, is in the [Record](data-and-tenancy.md#the-record) |
 
 Three other sinks have no rows in PostgreSQL:
 
@@ -70,8 +94,9 @@ Three other sinks have no rows in PostgreSQL:
 | The audit log drain, in memory | What was queued is lost with the process. The Record still has it |
 | Analytics, in ClickHouse | The event waits: see [The analytics export](#the-analytics-export) |
 
-The end of a run can also queue a delivery to the job's own `webhook_url`. The statement that ends the run writes that row,
-not the relay. Approvals, project budgets and the cost monitor write their notification rows themselves too.
+Every end of a job run, a cancel and an expiry too, queues a delivery to the job's own `webhook_url`. The statement that
+ends the run writes that row (`runJobWebhookEffect`), not the relay, so there is one for each end and none for an end that
+did not commit. The webhook secret of the project signs it (`project_webhook_secrets`). Approvals, project budgets and the cost monitor write their notification rows themselves too.
 
 ### Sent at least once
 
@@ -99,7 +124,7 @@ The model is [specs/sinkowed](../../specs/sinkowed/README.md).
 ## The analytics export
 
 Analytics need ClickHouse, and PostgreSQL never stands in for it. Without ClickHouse the rest of Strait works in full, and
-the `/v1/analytics` routes answer `503` with `analytics_not_configured`.
+the `/v2/analytics` routes answer `503` with `analytics_not_configured`.
 
 The leader of the relay copies finished runs, pipeline runs, steps, event waits and approvals to
 [`internal/clickhouse`](../../internal/clickhouse/README.md) every 2 seconds, apart from the passes.
@@ -135,7 +160,7 @@ export them.
 ## The delivery pause
 
 An operator can stop everything Strait sends to customers on its own: webhooks, notifications and log drains, of every
-project. `delivery_pause` has one row while the pause holds. The `/v1/deliveries/pause` routes write it and need the internal
+project. `delivery_pause` has one row while the pause holds. The `/v2/instance/deliveries` routes write it and need the internal
 secret.
 
 - `deliveries_paused()` is asked in the statement that claims the work. What waits is not claimed, so it uses no attempt.
@@ -158,6 +183,23 @@ subscriptions, the `webhook_url` of a job, the `notify_url` of a wait and the `e
   everything due and forgets the approvals.
 - A row and an approval that meet take the lock of the project, so no row is left behind
   ([specs/webhookreview](../../specs/webhookreview/README.md)).
+- A pending row that gets another address is looked at again, as a new row is.
+
+## Deliveries follow their subscription
+
+A delivery of a subscription goes to the address the subscription has when it is sent, signed with its secret of that
+moment. Deliveries of no subscription, the webhook of a job and the announcement of an event wait, keep their own.
+
+- A change of address moves the pending rows that no node holds, in its transaction, after the subscription row and in
+  id order, as the delete takes them. A claimed row keeps its address while its request may be in the air, and its
+  outcome takes the new one if it stays pending. At most the request already under way goes to the old address.
+- The worker reads the subscription once before each send. A row of a subscription that is off then ends `canceled`
+  with `last_error` "the webhook subscription of the delivery is off"; one of a deleted subscription ends the same way,
+  with "is deleted". Neither sends a request, uses an attempt, or counts for the breaker, the dead letters or the
+  delivery analytics.
+- A retry by hand and a replay take the address the subscription has now, and are refused while it is off
+  (`store.ErrWebhookDeliverySubscriptionOff`) or deleted (`store.ErrWebhookDeliveryUnsubscribed`). A canceled row can
+  be replayed once the subscription is on.
 
 ## Alerts
 

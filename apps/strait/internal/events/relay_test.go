@@ -25,6 +25,7 @@ import (
 
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -53,8 +54,12 @@ type relayMemory struct {
 	doneBefore    time.Time
 	failedBefore  time.Time
 	details       map[string]store.OutboxRunDetail
-	entries       []domain.AuditEvent
-	samples       []store.JobRunSample
+	// facts and filters are what is stored about runs and subscriptions, and factReads the runs each read asked for.
+	facts     map[string]RunFacts
+	filters   map[string]SubscriptionFilter
+	factReads [][]string
+	entries   []domain.AuditEvent
+	samples   []store.JobRunSample
 
 	// owed is event_sink_owed, and limited counts the transactions that shortened
 	// their time limits.
@@ -375,6 +380,15 @@ func (m *relayMemory) ListOutboxRunDetails(_ context.Context, _ store.SystemScop
 	return details, nil
 }
 
+func (m *relayMemory) ListRunFacts(_ context.Context, _ store.SystemScope, runIDs []string) (map[string]RunFacts, error) {
+	m.factReads = append(m.factReads, slices.Clone(runIDs))
+	return lo.PickByKeys(m.facts, runIDs), m.fail["facts"]
+}
+
+func (m *relayMemory) ListSubscriptionFilters(_ context.Context, _ store.SystemScope, ids []string) (map[string]SubscriptionFilter, error) {
+	return lo.PickByKeys(m.filters, ids), m.fail["filters"]
+}
+
 func (m *relayMemory) ListOutboxStepRuns(_ context.Context, _ store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepRun, error) {
 	m.stepReads = append(m.stepReads, slices.Clone(stepRunIDs))
 	return maps.Clone(m.steps), nil
@@ -605,13 +619,14 @@ func relayChannel(projectID string) domain.NotificationChannel {
 	return domain.NotificationChannel{ID: testutil.ID("relay-channel-" + projectID), ProjectID: projectID, Enabled: true}
 }
 
+// envelopeIDs are the ids of the events, as the outbox has them, that the live updates name.
 func envelopeIDs(t *testing.T, messages []pubsub.PubSubMessage) []string {
 	t.Helper()
 	ids := make([]string, 0, len(messages))
 	for _, message := range messages {
 		var envelope realtimeEnvelope
 		require.NoError(t, json.Unmarshal(message.Data, &envelope))
-		ids = append(ids, envelope.ID)
+		ids = append(ids, publicid.UUID(envelope.ID))
 	}
 	return ids
 }
@@ -1333,7 +1348,7 @@ func TestRelayOrder(t *testing.T) {
 		var envelope realtimeEnvelope
 		require.NoError(t, json.Unmarshal(sinks.messages[0].Data, &envelope))
 		assert.Equal(t, int64(7), envelope.Seq)
-		assert.Equal(t, run, envelope.AggregateID)
+		assert.Equal(t, publicid.Encode(domain.IDPrefixRun, run), envelope.AggregateID)
 	})
 
 	t.Run("EVT-209 a repeated publication keeps the event id", func(t *testing.T) {
@@ -1378,7 +1393,8 @@ func FuzzRelayOrderAcrossAggregates_EVT053(f *testing.F) {
 				Record runPayload `json:"record"`
 			}
 			require.NoError(t, json.Unmarshal(sinks.messages[i].Data, &envelope))
-			got[envelope.Record.RunID] = append(got[envelope.Record.RunID], id)
+			run := publicid.UUID(envelope.Record.RunID)
+			got[run] = append(got[run], id)
 		}
 		assert.Equal(t, want, got, "EVT-053 each aggregate keeps its own order")
 	})
@@ -1703,16 +1719,16 @@ func TestRelayWebhookEventType(t *testing.T) {
 		state domain.RunStateName
 		want  string
 	}{
-		"its own state":                     {types: []string{"run.running"}, state: domain.RunStateRunning, want: "run.running"},
-		"another state":                     {types: []string{"run.completed"}, state: domain.RunStateRunning},
-		"dead letter sent as failed":        {types: []string{"run.failed"}, state: domain.RunStateDeadLetter, want: "run.failed"},
-		"dead letter by name":               {types: []string{"run.dead_letter"}, state: domain.RunStateDeadLetter, want: "run.dead_letter"},
-		"both names get one delivery":       {types: []string{"run.dead_letter", "run.failed"}, state: domain.RunStateDeadLetter, want: "run.failed"},
-		"expired sent as canceled":          {types: []string{"run.canceled"}, state: domain.RunStateExpired, want: "run.canceled"},
-		"expired by name":                   {types: []string{"run.expired"}, state: domain.RunStateExpired, want: "run.expired"},
-		"a wildcard follows the executor":   {types: []string{"*"}, state: domain.RunStateDeadLetter, want: "run.failed"},
-		"timed out is not sent as failed":   {types: []string{"run.failed"}, state: domain.RunStateTimedOut},
-		"pipeline types match no run state": {types: []string{"pipeline.failed"}, state: domain.RunStateFailed},
+		"its own state":                        {types: []string{"run.running"}, state: domain.RunStateRunning, want: "run.running"},
+		"another state":                        {types: []string{"run.completed"}, state: domain.RunStateRunning},
+		"dead letter sent as failed":           {types: []string{"run.failed"}, state: domain.RunStateDeadLetter, want: "run.failed"},
+		"dead letter by name":                  {types: []string{"run.dead_letter"}, state: domain.RunStateDeadLetter, want: "run.dead_letter"},
+		"both names get one delivery":          {types: []string{"run.dead_letter", "run.failed"}, state: domain.RunStateDeadLetter, want: "run.failed"},
+		"expired sent as canceled":             {types: []string{"run.canceled"}, state: domain.RunStateExpired, want: "run.canceled"},
+		"expired by name":                      {types: []string{"run.expired"}, state: domain.RunStateExpired, want: "run.expired"},
+		"a wildcard follows the executor":      {types: []string{"*"}, state: domain.RunStateDeadLetter, want: "run.failed"},
+		"timed out is not sent as failed":      {types: []string{"run.failed"}, state: domain.RunStateTimedOut},
+		"the old pipeline names match nothing": {types: []string{"pipeline.failed"}, state: domain.RunStateFailed},
 	} {
 		t.Run("EVT-027 "+name, func(t *testing.T) {
 			t.Parallel()

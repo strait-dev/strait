@@ -25,6 +25,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/events"
+	"strait/internal/publicid"
 	"strait/internal/pubsub"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -67,7 +68,7 @@ type relayEnvelope struct {
 	Timestamp time.Time `json:"timestamp"`
 	Record    struct {
 		RunID string `json:"run_id"`
-		State string `json:"state"`
+		State string `json:"status"`
 	} `json:"record"`
 	channel string
 }
@@ -496,7 +497,7 @@ func TestRelayOrderOnPostgres(t *testing.T) {
 		envelopes := sinks.envelopes(t)
 		states := make([]string, 0, len(envelopes))
 		for _, envelope := range envelopes {
-			require.Equal(t, run.ID, envelope.Record.RunID)
+			require.Equal(t, publicid.Encode(domain.IDPrefixRun, run.ID), envelope.Record.RunID)
 			states = append(states, envelope.Record.State)
 		}
 		assert.Equal(t, []string{"queued", "canceled"}, states)

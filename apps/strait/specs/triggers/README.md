@@ -47,8 +47,8 @@ modelled: the quiet period, the 24 hour key window and the dedupe window each en
 | `Upsert` | `store.UpsertDebouncePending` |
 | `ClaimSlot`, `FireAtomically`, `CrashPoller` | `scheduler.DebouncePoller`: `store.ClaimDueDebouncePending`, the run insert and `store.CompleteDebouncePendingInTx` in one transaction |
 | `AcceptEvent` | `store.AcceptEvent` |
-| `StartRun` | one subscription of `api.handleDispatchEvent`, in its own savepoint |
-| `CommitDelivery`, `AbortDelivery` | the request transaction of `POST /v1/events/dispatch` |
+| `StartRun` | one event trigger of `triggers.Service.Send`, in its own savepoint. |
+| `CommitDelivery`, `AbortDelivery` | the request transaction of `POST /v2/events` |
 | `CloseDedupe`, `AgeEventKey` | the two 24 hour windows. The key's starts when the run is created, after the event's |
 
 ## Left out

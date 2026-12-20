@@ -68,6 +68,7 @@ func TestEVT248_WebhookSinkKeepsSecretsOutOfLastErrorAndLogs_EVT139(t *testing.T
 
 			target := fail.serve(t) + "/hook?token=" + query
 			store := &mockDeliveryStore{
+				subURL: target,
 				getSecretsFn: func(context.Context, string) (string, string, *time.Time, error) {
 					return signing, "", nil, nil
 				},

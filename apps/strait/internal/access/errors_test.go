@@ -23,7 +23,7 @@ func TestEachRefusalIsTyped(t *testing.T) {
 	t.Parallel()
 	past := time.Now().Add(-time.Hour)
 	key := func(mutate func(*domain.APIKey)) *domain.APIKey {
-		k := &domain.APIKey{ID: "k1", ProjectID: testProject, Scopes: []string{domain.ScopeJobsRead}}
+		k := &domain.APIKey{ID: "k1", ProjectID: testProject, Scopes: []string{domain.PermissionJobsRead}}
 		mutate(k)
 		return k
 	}
@@ -45,8 +45,8 @@ func TestEachRefusalIsTyped(t *testing.T) {
 		{
 			name: "Forbidden",
 			err: func() error {
-				actor := access.Actor{Kind: access.KindAPIKey, ProjectID: testProject, Scopes: []string{domain.ScopeJobsRead}}
-				return access.Authorize(context.Background(), grants{}, actor, access.Request{Permission: domain.ScopeJobsWrite, ProjectID: testProject})
+				actor := access.Actor{Kind: access.KindAPIKey, ProjectID: testProject, Scopes: []string{domain.PermissionJobsRead}}
+				return access.Authorize(context.Background(), grants{}, actor, access.Request{Permission: domain.PermissionJobsWrite, ProjectID: testProject})
 			},
 			want: []error{access.ErrForbidden},
 		},
@@ -110,7 +110,7 @@ func TestEachRefusalIsTyped(t *testing.T) {
 func TestKeyAttemptsFeedTheLockout(t *testing.T) {
 	t.Parallel()
 	lockout := &openLockout{}
-	a := keyAuthenticator(&domain.APIKey{ID: "k1", ProjectID: testProject, Scopes: []string{domain.ScopeJobsRead}})
+	a := keyAuthenticator(&domain.APIKey{ID: "k1", ProjectID: testProject, Scopes: []string{domain.PermissionJobsRead}})
 	a.Lockout = lockout
 
 	_, _, err := a.Authenticate(context.Background(), "10.0.0.1", "Bearer strait_wrong")

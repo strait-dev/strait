@@ -13,15 +13,19 @@ import AuthLayout from "@/components/(auth)/auth-layout";
 import ErrorComponent from "@/components/common/error-component";
 import NotFound from "@/components/common/not-found";
 import { authClient } from "@/lib/auth-client";
+import { authSearchSchema } from "@/lib/auth-search-schema";
 import { formatFieldErrors } from "@/lib/form-errors";
 import { CheckCircleIcon } from "@/lib/icons";
 import { captureSentryAuthError } from "@/lib/sentry";
 import { seo } from "@/lib/seo";
 
-const resetPasswordSearchSchema = z.object({
-  token: z.string(),
-  error: z.string().optional().catch(undefined),
-});
+const resetPasswordSearchSchema = authSearchSchema
+  .pick({ redirect: true, error: true })
+  .extend({
+    token: z.string(),
+    /** Set when the person comes from the link that verified their email. */
+    reason: z.literal("verified").optional().catch(undefined),
+  });
 
 const resetPasswordSchema = z
   .object({
@@ -47,7 +51,12 @@ export const Route = createFileRoute("/(auth)/reset-password")({
 });
 
 function ResetPasswordPage() {
-  const { token, error: searchError } = Route.useSearch();
+  const {
+    token,
+    error: searchError,
+    reason,
+    redirect: redirectTo,
+  } = Route.useSearch();
 
   const form = useForm({
     defaultValues: { password: "", confirmPassword: "" },
@@ -73,7 +82,14 @@ function ResetPasswordPage() {
   });
 
   return (
-    <AuthLayout title="Set new password">
+    <AuthLayout
+      description={
+        reason === "verified"
+          ? "Your email is verified. Set a new password, because a password chosen before that in another browser no longer works."
+          : undefined
+      }
+      title="Set new password"
+    >
       {searchError ? (
         <Alert variant="destructive">
           <AlertDescription>
@@ -97,7 +113,10 @@ function ResetPasswordPage() {
               <p className="text-muted-foreground text-sm">
                 You can now sign in with your new password.
               </p>
-              <Button render={<Link to="/login" />} variant="brand-solid">
+              <Button
+                render={<Link search={{ redirect: redirectTo }} to="/login" />}
+                variant="brand-solid"
+              >
                 Back to sign in
               </Button>
             </div>
@@ -209,6 +228,7 @@ function ResetPasswordPage() {
               <p className="text-center text-muted-foreground text-sm">
                 <Link
                   className="text-foreground underline-offset-4 hover:underline"
+                  search={{ redirect: redirectTo }}
                   to="/login"
                 >
                   Back to sign in

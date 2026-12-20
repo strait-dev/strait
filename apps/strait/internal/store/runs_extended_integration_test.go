@@ -751,7 +751,7 @@ func TestRuns_CancelDescendantsOfRuns_HappyPath(t *testing.T) {
 
 	count, err := q.CancelDescendantsOfRuns(ctx, []string{parent.ID}, time.Now().UTC(), "parent canceled")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	require.EqualValues(t, 1, count.Count)
 
 	got, err := q.GetRun(ctx, child.ID)
 	require.NoError(t, err)
@@ -770,7 +770,7 @@ func TestRuns_CancelDescendantsOfRuns_NoChildren(t *testing.T) {
 
 	count, err := q.CancelDescendantsOfRuns(ctx, []string{newID()}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Zero(t, count.Count)
 }
 
 func TestRuns_CancelDescendantsOfRuns_EmptyParentIDs(t *testing.T) {
@@ -780,7 +780,7 @@ func TestRuns_CancelDescendantsOfRuns_EmptyParentIDs(t *testing.T) {
 
 	count, err := q.CancelDescendantsOfRuns(ctx, []string{}, time.Now().UTC(), "cancel")
 	require.NoError(t, err)
-	require.EqualValues(t, 0, count)
+	require.Zero(t, count.Count)
 }
 
 // BatchUpdateHeartbeat.

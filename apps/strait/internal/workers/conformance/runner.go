@@ -27,9 +27,10 @@ type Server struct {
 	// GRPCAddr is the worker plane, without TLS.
 	GRPCAddr string
 	// BaseURL is the REST API.
-	BaseURL   string
+	BaseURL string
+	// ProjectID is the id of the project as the API shows it, with its prefix.
 	ProjectID string
-	// APIKey belongs to the project and may connect workers, write and trigger jobs, and
+	// APIKey belongs to the project and may connect and read workers, write and trigger jobs, and
 	// read runs.
 	APIKey string
 }
@@ -118,8 +119,8 @@ func (r *Runner) Run(ctx context.Context, script *Script, worker Worker) (result
 		return nil, err
 	}
 	err = errors.Join(
-		r.checkState(ctx, api, check, "/v1/runs/"+runID, "run", script.Run),
-		r.checkState(ctx, api, check, "/v1/workers/"+session.WorkerID, "worker", script.Worker),
+		r.checkState(ctx, api, check, "/v2/runs/"+runID, "run", script.Run),
+		r.checkState(ctx, api, check, "/v2/workers/"+session.WorkerID, "worker", script.Worker),
 		// A message that came after the last step is a divergence too.
 		check.wait(ctx, len(script.Steps), r.stepTimeout()),
 	)

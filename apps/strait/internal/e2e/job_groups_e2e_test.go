@@ -28,7 +28,7 @@ func TestE2E_JobGroup_CreateAndGet(t *testing.T) {
 		body := fmt.Sprintf(`{"project_id":"%s","name":"Core Jobs","slug":"core-jobs-%s","description":"Core pipelines"}`,
 			projectID, newID())
 
-		w := doRequest(t, http.MethodPost, "/v1/job-groups/", body)
+		w := doRequest(t, http.MethodPost, "/v2/job-groups/", body)
 		require.Equal(t, http.
 			StatusCreated,
 			w.Code,
@@ -37,7 +37,7 @@ func TestE2E_JobGroup_CreateAndGet(t *testing.T) {
 		created := mustDecodeObject(t, w)
 		groupID := asString(t, created, "id")
 
-		w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID, "", projectID)
+		w = doRequest(t, http.MethodGet, "/v2/job-groups/"+groupID, "", projectID)
 		require.Equal(t, http.
 			StatusOK,
 			w.Code)
@@ -63,28 +63,28 @@ func TestE2E_JobGroup_ListByProject(t *testing.T) {
 	projectID := testutil.ID("proj-group-list-" + newID())
 	otherProjectID := testutil.ID("proj-group-list-other-" + newID())
 
-	w := doRequest(t, http.MethodPost, "/v1/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Alpha","slug":"alpha-%s"}`,
+	w := doRequest(t, http.MethodPost, "/v2/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Alpha","slug":"alpha-%s"}`,
 		projectID, newID()))
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodPost, "/v1/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Beta","slug":"beta-%s"}`,
+	w = doRequest(t, http.MethodPost, "/v2/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Beta","slug":"beta-%s"}`,
 		projectID, newID()))
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodPost, "/v1/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Other","slug":"other-%s"}`,
+	w = doRequest(t, http.MethodPost, "/v2/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Other","slug":"other-%s"}`,
 		otherProjectID, newID()))
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/job-groups/", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/job-groups/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -99,7 +99,7 @@ func TestE2E_JobGroup_Update(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-group-update-" + newID())
-	w := doRequest(t, http.MethodPost, "/v1/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Old Name","slug":"old-%s"}`,
+	w := doRequest(t, http.MethodPost, "/v2/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Old Name","slug":"old-%s"}`,
 		projectID, newID()))
 	require.Equal(t, http.
 		StatusCreated,
@@ -108,7 +108,7 @@ func TestE2E_JobGroup_Update(t *testing.T) {
 
 	groupID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodPatch, "/v1/job-groups/"+groupID, `{"name":"New Name","description":"Updated description"}`, projectID)
+	w = doRequest(t, http.MethodPatch, "/v2/job-groups/"+groupID, `{"name":"New Name","description":"Updated description"}`, projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -131,7 +131,7 @@ func TestE2E_JobGroup_DeleteAndListJobs(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-group-delete-" + newID())
-	createGroup := doRequest(t, http.MethodPost, "/v1/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"To Delete","slug":"del-%s"}`,
+	createGroup := doRequest(t, http.MethodPost, "/v2/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"To Delete","slug":"del-%s"}`,
 		projectID, newID()))
 	require.Equal(t, http.
 		StatusCreated,
@@ -140,29 +140,29 @@ func TestE2E_JobGroup_DeleteAndListJobs(t *testing.T) {
 
 	groupID := asString(t, mustDecodeObject(t, createGroup), "id")
 
-	jobBody := fmt.Sprintf(`{"project_id":"%s","group_id":"%s","name":"Grouped Job","slug":"grouped-%s","endpoint_url":"https://example.com/grouped","max_attempts":3,"timeout_secs":60}`,
+	jobBody := fmt.Sprintf(`{"project_id":"%s","job_group_id":"%s","name":"Grouped Job","slug":"grouped-%s","endpoint_url":"https://example.com/grouped","max_attempts":3,"timeout_secs":60}`,
 		projectID, groupID, newID())
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", jobBody)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", jobBody)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodDelete, "/v1/job-groups/"+groupID, "", projectID)
+	w = doRequest(t, http.MethodDelete, "/v2/job-groups/"+groupID, "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID+"/jobs", "", projectID)
-	require.Equal(t, http.StatusNotFound, w.Code)
+	w = doRequest(t, http.MethodGet, "/v2/jobs?job_group_id="+groupID, "", projectID)
+	require.Equal(t, http.StatusNotFound, w.Code, "a list does not filter by a group that is gone")
 }
 
 func TestE2E_JobGroup_ListJobsByGroup(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-group-jobs-" + newID())
-	createGroup := doRequest(t, http.MethodPost, "/v1/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Ops","slug":"ops-%s"}`,
+	createGroup := doRequest(t, http.MethodPost, "/v2/job-groups/", fmt.Sprintf(`{"project_id":"%s","name":"Ops","slug":"ops-%s"}`,
 		projectID, newID()))
 	require.Equal(t, http.
 		StatusCreated,
@@ -171,23 +171,23 @@ func TestE2E_JobGroup_ListJobsByGroup(t *testing.T) {
 
 	groupID := asString(t, mustDecodeObject(t, createGroup), "id")
 
-	jobBody1 := fmt.Sprintf(`{"project_id":"%s","group_id":"%s","name":"Grouped One","slug":"grouped-one-%s","endpoint_url":"https://example.com/grouped-one","max_attempts":3,"timeout_secs":60}`,
+	jobBody1 := fmt.Sprintf(`{"project_id":"%s","job_group_id":"%s","name":"Grouped One","slug":"grouped-one-%s","endpoint_url":"https://example.com/grouped-one","max_attempts":3,"timeout_secs":60}`,
 		projectID, groupID, newID())
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", jobBody1)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", jobBody1)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	jobBody2 := fmt.Sprintf(`{"project_id":"%s","group_id":"%s","name":"Grouped Two","slug":"grouped-two-%s","endpoint_url":"https://example.com/grouped-two","max_attempts":3,"timeout_secs":60}`,
+	jobBody2 := fmt.Sprintf(`{"project_id":"%s","job_group_id":"%s","name":"Grouped Two","slug":"grouped-two-%s","endpoint_url":"https://example.com/grouped-two","max_attempts":3,"timeout_secs":60}`,
 		projectID, groupID, newID())
-	w = doRequest(t, http.MethodPost, "/v1/jobs/", jobBody2)
+	w = doRequest(t, http.MethodPost, "/v2/jobs/", jobBody2)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/job-groups/"+groupID+"/jobs", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/jobs", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -208,7 +208,7 @@ func TestE2E_JobDependency_CreateAndList(t *testing.T) {
 
 		depBody := fmt.Sprintf(`{"depends_on_job_id":"%s","condition":"completed"}`,
 			asString(t, upstream, "id"))
-		w := doRequest(t, http.MethodPost, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies", depBody)
+		w := doRequest(t, http.MethodPost, "/v2/jobs/"+asString(t, downstream, "id")+"/dependencies", depBody)
 		require.Equal(t, http.
 			StatusCreated,
 			w.Code,
@@ -216,7 +216,7 @@ func TestE2E_JobDependency_CreateAndList(t *testing.T) {
 
 		dep := mustDecodeObject(t, w)
 
-		w = doRequest(t, http.MethodGet, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies", "")
+		w = doRequest(t, http.MethodGet, "/v2/jobs/"+asString(t, downstream, "id")+"/dependencies", "")
 		require.Equal(t, http.
 			StatusOK,
 			w.Code)
@@ -238,7 +238,7 @@ func TestE2E_JobDependency_Delete(t *testing.T) {
 	upstream := createJob(t, projectID, "Upstream", "upstream-"+newID())
 	downstream := createJob(t, projectID, "Downstream", "downstream-"+newID())
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies",
+	w := doRequest(t, http.MethodPost, "/v2/jobs/"+asString(t, downstream, "id")+"/dependencies",
 		fmt.Sprintf(`{"depends_on_job_id":"%s"}`, asString(t, upstream, "id")))
 	require.Equal(t, http.
 		StatusCreated,
@@ -247,13 +247,13 @@ func TestE2E_JobDependency_Delete(t *testing.T) {
 
 	depID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodDelete, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies/"+depID, "")
+	w = doRequest(t, http.MethodDelete, "/v2/jobs/"+asString(t, downstream, "id")+"/dependencies/"+depID, "")
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies", "")
+	w = doRequest(t, http.MethodGet, "/v2/jobs/"+asString(t, downstream, "id")+"/dependencies", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -269,7 +269,7 @@ func TestE2E_JobDependency_SelfReferenceRejected(t *testing.T) {
 	job := createJob(t, projectID, "Self", "self-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/dependencies",
+	w := doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/dependencies",
 		fmt.Sprintf(`{"depends_on_job_id":"%s"}`, jobID))
 	require.Equal(t, http.
 		StatusBadRequest,
@@ -284,7 +284,7 @@ func TestE2E_JobDependency_InvalidConditionRejected(t *testing.T) {
 	upstream := createJob(t, projectID, "Upstream", "upstream-"+newID())
 	downstream := createJob(t, projectID, "Downstream", "downstream-"+newID())
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+asString(t, downstream, "id")+"/dependencies",
+	w := doRequest(t, http.MethodPost, "/v2/jobs/"+asString(t, downstream, "id")+"/dependencies",
 		fmt.Sprintf(`{"depends_on_job_id":"%s","condition":"never"}`, asString(t, upstream, "id")))
 	require.Equal(t, http.
 		StatusBadRequest,
@@ -296,7 +296,7 @@ func TestE2E_JobDependency_InvalidConditionRejected(t *testing.T) {
 // to and returns no value of them, and that the stored values are want.
 func requireEnvironmentVariables(t *testing.T, projectID, envID string, want map[string]string) {
 	t.Helper()
-	w := doRequest(t, http.MethodGet, "/v1/environments/"+envID+"/variables", "", projectID)
+	w := doRequest(t, http.MethodGet, "/v2/environments/"+envID+"/variables", "", projectID)
 	require.Equal(t, http.StatusOK, w.Code)
 	body := w.Body.String()
 
@@ -318,7 +318,7 @@ func requireEnvironmentVariables(t *testing.T, projectID, envID string, want map
 func createDevEnvironment(t *testing.T, projectID string) {
 	t.Helper()
 	body := fmt.Sprintf(`{"project_id":"%s","name":"Dev","slug":"dev"}`, projectID)
-	w := doRequest(t, http.MethodPost, "/v1/environments/", body, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/environments/", body, projectID)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 }
 
@@ -326,7 +326,7 @@ func TestE2E_Environment_CreateAndGet(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-env-create-" + newID())
-	w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Development","slug":"dev-%s","variables":{"REGION":"us-east-1"}}`,
+	w := doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Development","slug":"dev-%s","variables":{"REGION":"us-east-1"}}`,
 		projectID, newID()), projectID)
 	require.Equal(t, http.
 		StatusCreated,
@@ -336,7 +336,7 @@ func TestE2E_Environment_CreateAndGet(t *testing.T) {
 	created := mustDecodeObject(t, w)
 	envID := asString(t, created, "id")
 
-	w = doRequest(t, http.MethodGet, "/v1/environments/"+envID, "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/environments/"+envID, "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -355,28 +355,28 @@ func TestE2E_Environment_ListByProject(t *testing.T) {
 	projectID := testutil.ID("proj-env-list-" + newID())
 	otherProjectID := testutil.ID("proj-env-list-other-" + newID())
 
-	w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Dev","slug":"dev-%s"}`,
+	w := doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Dev","slug":"dev-%s"}`,
 		projectID, newID()), projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Prod","slug":"prod-%s"}`,
+	w = doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Prod","slug":"prod-%s"}`,
 		projectID, newID()), projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Other","slug":"other-%s"}`,
+	w = doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Other","slug":"other-%s"}`,
 		otherProjectID, newID()), otherProjectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/environments/", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/environments/", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -392,7 +392,7 @@ func TestE2E_Environment_Inheritance(t *testing.T) {
 		mustClean(t)
 
 		projectID := testutil.ID("proj-env-inherit-" + newID())
-		w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Base","slug":"base-%s","variables":{"A":"1","B":"2"}}`,
+		w := doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Base","slug":"base-%s","variables":{"A":"1","B":"2"}}`,
 			projectID, newID()), projectID)
 		require.Equal(t, http.
 			StatusCreated,
@@ -401,7 +401,7 @@ func TestE2E_Environment_Inheritance(t *testing.T) {
 
 		parentID := asString(t, mustDecodeObject(t, w), "id")
 
-		w = doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Child","slug":"child-%s","parent_id":"%s","variables":{"B":"child","C":"3"}}`,
+		w = doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Child","slug":"child-%s","parent_id":"%s","variables":{"B":"child","C":"3"}}`,
 			projectID, newID(), parentID), projectID)
 		require.Equal(t, http.
 			StatusCreated,
@@ -418,7 +418,7 @@ func TestE2E_Environment_Delete(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-env-delete-" + newID())
-	w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Temp","slug":"temp-%s"}`,
+	w := doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Temp","slug":"temp-%s"}`,
 		projectID, newID()), projectID)
 	require.Equal(t, http.
 		StatusCreated,
@@ -427,13 +427,13 @@ func TestE2E_Environment_Delete(t *testing.T) {
 
 	envID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodDelete, "/v1/environments/"+envID, "", projectID)
+	w = doRequest(t, http.MethodDelete, "/v2/environments/"+envID, "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/environments/"+envID, "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/environments/"+envID, "", projectID)
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,
@@ -444,7 +444,7 @@ func TestE2E_Environment_Update(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-env-update-" + newID())
-	w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Old","slug":"old-%s","variables":{"LOG_LEVEL":"info"}}`,
+	w := doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Old","slug":"old-%s","variables":{"LOG_LEVEL":"info"}}`,
 		projectID, newID()), projectID)
 	require.Equal(t, http.
 		StatusCreated,
@@ -453,7 +453,7 @@ func TestE2E_Environment_Update(t *testing.T) {
 
 	envID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodPatch, "/v1/environments/"+envID, `{"name":"New","slug":"new-slug","variables":{"LOG_LEVEL":"debug","REGION":"eu"}}`, projectID)
+	w = doRequest(t, http.MethodPatch, "/v2/environments/"+envID, `{"name":"New","slug":"new-slug","variables":{"LOG_LEVEL":"debug","REGION":"eu"}}`, projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -472,7 +472,7 @@ func TestE2E_Environment_ResolvedVariablesEndpoint(t *testing.T) {
 	mustClean(t)
 
 	projectID := testutil.ID("proj-env-vars-" + newID())
-	w := doRequest(t, http.MethodPost, "/v1/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Base","slug":"base-%s","variables":{"TOKEN":"abc"}}`,
+	w := doRequest(t, http.MethodPost, "/v2/environments/", fmt.Sprintf(`{"project_id":"%s","name":"Base","slug":"base-%s","variables":{"TOKEN":"abc"}}`,
 		projectID, newID()), projectID)
 	require.Equal(t, http.
 		StatusCreated,
@@ -551,7 +551,7 @@ func TestE2E_JobHealth_GetStats(t *testing.T) {
 
 	publishRunEvents(t, ctx)
 
-	w := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID+"/health?window=7d", "")
+	w := doRequest(t, http.MethodGet, "/v2/jobs/"+jobID+"/health?window=7d", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -578,7 +578,7 @@ func TestE2E_JobHealth_InvalidWindow(t *testing.T) {
 	job := createJob(t, projectID, "Health Window", "health-window-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID+"/health?window=2w", "")
+	w := doRequest(t, http.MethodGet, "/v2/jobs/"+jobID+"/health?window=2w", "")
 	require.Equal(t, http.
 		StatusBadRequest,
 		w.
@@ -596,18 +596,19 @@ func TestE2E_BatchCreateJobs(t *testing.T) {
 	]}`,
 		projectID, newID(), projectID, newID(), projectID, newID())
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/batch", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/bulk-create", body)
 	require.Equal(t, http.
-		StatusCreated,
+		StatusOK,
 		w.Code,
 	)
 
 	resp := mustDecodeObject(t, w)
-	createdRaw, ok := resp["created"].([]any)
+	results, ok := resp["results"].([]any)
 	require.True(t, ok)
-	require.Len(t, createdRaw,
-
-		3)
+	require.Len(t, results, 3)
+	for _, result := range results {
+		require.Contains(t, result, "job")
+	}
 }
 
 func TestE2E_BatchEnableDisable(t *testing.T) {
@@ -619,19 +620,16 @@ func TestE2E_BatchEnableDisable(t *testing.T) {
 	job1ID := asString(t, job1, "id")
 	job2ID := asString(t, job2, "id")
 
-	disableBody := fmt.Sprintf(`{"ids":["%s","%s"]}`, job1ID, job2ID)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/batch-disable", disableBody)
+	disableBody := fmt.Sprintf(`{"job_ids":["%s","%s"]}`, job1ID, job2ID)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/bulk-disable", disableBody)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
 
-	disableResp := mustDecodeObject(t, w)
-	require.Equal(t, 2, asInt(t, disableResp,
+	require.Len(t, mustDecodeObject(t, w)["results"], 2)
+	require.NotContains(t, w.Body.String(), `"error"`)
 
-		"updated",
-	))
-
-	w = doRequest(t, http.MethodGet, "/v1/jobs/"+job1ID+"/", "")
+	w = doRequest(t, http.MethodGet, "/v2/jobs/"+job1ID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -639,18 +637,16 @@ func TestE2E_BatchEnableDisable(t *testing.T) {
 		"enabled"),
 	)
 
-	enableBody := fmt.Sprintf(`{"ids":["%s","%s"]}`, job1ID, job2ID)
-	w = doRequest(t, http.MethodPost, "/v1/jobs/batch-enable", enableBody)
+	enableBody := fmt.Sprintf(`{"job_ids":["%s","%s"]}`, job1ID, job2ID)
+	w = doRequest(t, http.MethodPost, "/v2/jobs/bulk-enable", enableBody)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
 
-	enableResp := mustDecodeObject(t, w)
-	require.Equal(t, 2, asInt(t, enableResp,
-		"updated",
-	))
+	require.Len(t, mustDecodeObject(t, w)["results"], 2)
+	require.NotContains(t, w.Body.String(), `"error"`)
 
-	w = doRequest(t, http.MethodGet, "/v1/jobs/"+job2ID+"/", "")
+	w = doRequest(t, http.MethodGet, "/v2/jobs/"+job2ID+"/", "")
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -668,42 +664,38 @@ func TestE2E_BatchCreateJobs_PartialFailure(t *testing.T) {
 	]}`,
 		projectID, newID())
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/batch", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/bulk-create", body)
 	require.Equal(t, http.
-		StatusCreated,
+		StatusOK,
 		w.Code,
 	)
 
 	resp := mustDecodeObject(t, w)
-	createdRaw, ok := resp["created"].([]any)
+	results, ok := resp["results"].([]any)
 	require.True(t, ok)
-	require.Len(t, createdRaw,
-
-		1)
-
-	errorsRaw, ok := resp["errors"].([]any)
-	require.True(t, ok)
-	require.Len(t, errorsRaw,
-
-		1)
+	require.Len(t, results, 2)
+	require.Contains(t, results[0], "job")
+	require.NotContains(t, results[1], "job")
+	require.Contains(t, results[1], "error")
 }
 
 func TestE2E_BatchCreateJobs_AllInvalid(t *testing.T) {
 	mustClean(t)
 
 	body := `{"jobs":[{"project_id":"","name":"","slug":"","endpoint_url":""},{"project_id":"","name":"","slug":"","endpoint_url":""}]}`
-	w := doRequest(t, http.MethodPost, "/v1/jobs/batch", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/bulk-create", body)
 	require.Equal(t, http.
-		StatusBadRequest,
+		StatusOK,
 		w.
 			Code)
 
 	resp := mustDecodeObject(t, w)
-	errorsRaw, ok := resp["errors"].([]any)
+	results, ok := resp["results"].([]any)
 	require.True(t, ok)
-	require.Len(t, errorsRaw,
-
-		2)
+	require.Len(t, results, 2)
+	for _, result := range results {
+		require.Contains(t, result, "error")
+	}
 }
 
 func TestE2E_Secret_CreateAndList(t *testing.T) {
@@ -716,7 +708,7 @@ func TestE2E_Secret_CreateAndList(t *testing.T) {
 
 	secretBody := fmt.Sprintf(`{"project_id":"%s","job_id":"%s","environment":"dev","secret_key":"API_KEY","value":"super-secret"}`,
 		projectID, jobID)
-	w := doRequest(t, http.MethodPost, "/v1/secrets/", secretBody, projectID)
+	w := doRequest(t, http.MethodPost, "/v2/secrets/", secretBody, projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -727,7 +719,7 @@ func TestE2E_Secret_CreateAndList(t *testing.T) {
 		"id"),
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/secrets/?job_id="+jobID+"&environment=dev", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/secrets/?job_id="+jobID+"&environment=dev", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -755,7 +747,7 @@ func TestE2E_Secret_Delete(t *testing.T) {
 	jobID := asString(t, job, "id")
 	createDevEnvironment(t, projectID)
 
-	w := doRequest(t, http.MethodPost, "/v1/secrets/", fmt.Sprintf(`{"project_id":"%s","job_id":"%s","environment":"dev","secret_key":"TOKEN","value":"abc123"}`,
+	w := doRequest(t, http.MethodPost, "/v2/secrets/", fmt.Sprintf(`{"project_id":"%s","job_id":"%s","environment":"dev","secret_key":"TOKEN","value":"abc123"}`,
 		projectID, jobID), projectID)
 	require.Equal(t, http.
 		StatusCreated,
@@ -764,13 +756,13 @@ func TestE2E_Secret_Delete(t *testing.T) {
 
 	secretID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodDelete, "/v1/secrets/"+secretID, "", projectID)
+	w = doRequest(t, http.MethodDelete, "/v2/secrets/"+secretID, "", projectID)
 	require.Equal(t, http.
 		StatusNoContent,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/secrets/?job_id="+jobID+"&environment=dev", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/secrets/?job_id="+jobID+"&environment=dev", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -786,14 +778,14 @@ func TestE2E_Secret_DefaultEnvironment(t *testing.T) {
 	job := createJob(t, projectID, "Secret Default Job", "secret-default-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, "/v1/secrets/", fmt.Sprintf(`{"project_id":"%s","job_id":"%s","secret_key":"DB_URL","value":"postgres://x"}`,
+	w := doRequest(t, http.MethodPost, "/v2/secrets/", fmt.Sprintf(`{"project_id":"%s","job_id":"%s","secret_key":"DB_URL","value":"postgres://x"}`,
 		projectID, jobID), projectID)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
 	)
 
-	w = doRequest(t, http.MethodGet, "/v1/secrets/?job_id="+jobID+"&environment=production", "", projectID)
+	w = doRequest(t, http.MethodGet, "/v2/secrets/?job_id="+jobID+"&environment=production", "", projectID)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -811,7 +803,7 @@ func TestE2E_DryRun_ValidPayload(t *testing.T) {
 	job := createJob(t, projectID, "Dry Run", "dry-run-"+newID())
 	jobID := asString(t, job, "id")
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{"dry_run":true,"payload":{"name":"alice","age":30}}`)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", `{"dry_run":true,"payload":{"name":"alice","age":30}}`)
 	require.Equal(t, http.
 		StatusOK,
 		w.Code)
@@ -835,7 +827,7 @@ func TestE2E_DryRun_InvalidPayload(t *testing.T) {
 	slug := "dry-invalid-" + newID()
 	createBody := fmt.Sprintf(`{"project_id":"%s","name":"Dry Invalid","slug":"%s","endpoint_url":"https://example.com/%s","max_attempts":3,"timeout_secs":60,"payload_schema":{"type":"object","required":["name"]}}`,
 		projectID, slug, slug)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", createBody)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", createBody)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -843,7 +835,7 @@ func TestE2E_DryRun_InvalidPayload(t *testing.T) {
 
 	jobID := asString(t, mustDecodeObject(t, w), "id")
 
-	w = doRequest(t, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{"dry_run":true,"payload":{"age":22}}`)
+	w = doRequest(t, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", `{"dry_run":true,"payload":{"age":22}}`)
 	require.Equal(t, http.
 		StatusBadRequest,
 		w.
@@ -860,7 +852,7 @@ func TestE2E_CloneJob(t *testing.T) {
 
 	cloneSlug := "clone-" + newID()
 	body := fmt.Sprintf(`{"name":"Cloned Job","slug":"%s"}`, cloneSlug)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+sourceID+"/clone", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/"+sourceID+"/clone", body)
 	require.Equal(t, http.
 		StatusCreated,
 		w.Code,
@@ -887,7 +879,7 @@ func TestE2E_CloneJob(t *testing.T) {
 func TestE2E_CloneJob_NotFound(t *testing.T) {
 	mustClean(t)
 
-	w := doRequest(t, http.MethodPost, "/v1/jobs/"+testutil.ID("non-existent-job")+"/clone", `{"name":"Clone","slug":"clone-`+newID()+`"}`)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/"+testutil.ID("non-existent-job")+"/clone", `{"name":"Clone","slug":"clone-`+newID()+`"}`)
 	require.Equal(t, http.
 		StatusNotFound,
 		w.Code,

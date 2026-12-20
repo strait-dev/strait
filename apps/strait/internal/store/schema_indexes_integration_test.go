@@ -33,7 +33,7 @@ var schemaIndexesNotByProject = map[string][]string{
 	"the run engine reads by the id of a run or of its parent": {
 		"idx_cost_holds_open", "idx_run_parked_released", "idx_run_parked_waiting",
 		"idx_run_parked_waiting_key", "idx_run_slots_definition", "idx_runs_batch", "idx_runs_continued_from",
-		"idx_runs_definition_created", "idx_runs_idempotency", "idx_runs_parent", "idx_runs_replay_of",
+		"idx_runs_definition_created", "idx_runs_idempotency", "idx_runs_parent", "idx_runs_pipeline_step", "idx_runs_replay_of",
 		"run_attempts_run_attempt_key",
 	},
 	// Postgres checks a foreign key by the referencing column alone, and the
@@ -96,7 +96,7 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_cost_holds_project_open", "idx_enqueue_outbox_quarantined", "idx_event_export_dead_project",
 		"idx_outbox_history_project", "idx_outbox_history_quarantined",
 		"idx_runs_dead_letter", "idx_runs_finished", "idx_runs_pipeline_finished", "idx_runs_project_created",
-		"idx_runs_project_state", "idx_webhook_deliveries_project_created", "idx_webhook_deliveries_waiting", "idx_pipeline_dead_letters_project",
+		"idx_runs_project_state", "idx_runs_schedule", "idx_runs_workflow_created", "idx_workflow_run_waits_event", "idx_webhook_deliveries_project_created", "idx_webhook_deliveries_waiting", "idx_pipeline_dead_letters_project",
 	},
 	"read by the id of a run, job, pipeline or aggregate, which is in one environment": {
 		"idx_billing_cost_events_project_run", "idx_canary_deployments_pipeline_latest",
@@ -104,8 +104,8 @@ var schemaIndexesByProjectOnly = map[string][]string{
 		"idx_workflow_versions_endpoint", "idx_workflow_run_waits_child",
 	},
 	"an event and its key, which a project-wide sender reaches in every environment": {
-		"idx_events_key", "idx_events_received", "idx_events_source", "idx_run_waits_open_key", "idx_run_waits_project_key",
-		"idx_workflow_run_waits_open_key",
+		"idx_events_key", "idx_events_received", "idx_events_send_key", "idx_events_source", "idx_run_waits_matched_event", "idx_run_waits_open_key", "idx_run_waits_project_key",
+		"idx_workflow_run_waits_event_key", "idx_workflow_run_waits_matched_event", "idx_workflow_run_waits_open_key",
 	},
 	"support grants, which only a project-wide caller lists": {
 		"idx_support_grants_project_created",

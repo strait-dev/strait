@@ -32,10 +32,10 @@ export const createWebhookColumns = (
     ),
   },
   {
-    accessorKey: "active",
+    accessorKey: "enabled",
     header: "Status",
     cell: ({ row }) => (
-      <StatusBadge status={row.original.active ? "completed" : "pending"} />
+      <StatusBadge status={row.original.enabled ? "completed" : "pending"} />
     ),
   },
   {

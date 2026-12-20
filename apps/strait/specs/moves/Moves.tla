@@ -21,7 +21,7 @@ CONSTANTS
   PerRowResult,      \* TRUE: a refused row fails alone
   AckAfterCommit,    \* TRUE: a waiter is answered only after the statement committed
   IsolateErrors,     \* TRUE: a batch that fails on one row is applied again one row at a time
-  RepeatWritesOnce,  \* TRUE: a repeated move writes its delivery only when it is missing
+  EveryEndDelivers,  \* TRUE: whatever statement ends a run writes its delivery, not the batch alone
   FlushOnShutdown,   \* TRUE: the process exits only after the coalescer is empty
   RetryLost,         \* TRUE: a holder whose connection broke reports again
   EndWithoutValue    \* TRUE: a holder whose value was refused ends its attempt without the value
@@ -125,7 +125,7 @@ Answer(f) == IF AckAfterCommit THEN f ELSE c_
 \* The completions of a batch whose value the database refuses.
 Refused(b) == (b \cap Poison) \ bare
 
-\* The batch statement: moves, delivery rows and nothing else, in one transaction.
+\* The batch statement: moves and the delivery rows of the runs it ended, in one transaction.
 Flush(b) ==
   /\ up /\ b \in batches
   /\ Refused(b) = {}
@@ -190,27 +190,26 @@ AnswerMoved(c) ==
   /\ UNCHANGED <<bare, st, gen, doneBy, dlv, batches, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
-\* The read of a refused row and, for a repeat of a move that already happened under this
-\* claim, the write of the rows that move should have left, in one more statement.
+\* The read of a refused row. A repeat of a move that already happened under this claim writes no
+\* delivery: the statement that ended the run wrote it.
 Explain(c) ==
   /\ up /\ c_[c] = "refused"
   /\ LET r == Run(c)
          repeat == st[r] = "done" /\ gen[r] = Gen(c)
      IN /\ c_' = [c_ EXCEPT ![c] = IF repeat THEN "ok" ELSE "failed"]
-        /\ dlv' = [dlv EXCEPT ![r] =
-                     IF repeat /\ (RepeatWritesOnce => dlv[r] = 0) THEN dlv[r] + 1 ELSE dlv[r]]
-  /\ UNCHANGED <<bare, st, gen, doneBy, batches, seen, up, draining, exited,
+  /\ UNCHANGED <<bare, st, gen, doneBy, dlv, batches, seen, up, draining, exited,
                  requeues, sdkWrites, crashes, lostAcks, applied, staleMove, collateral>>
 
-\* The customer's code calls SDK complete under the claim before the executor reports. That
-\* path writes no job webhook delivery; the executor's repeat does.
+\* The customer's code calls SDK complete under the claim before the executor reports. It stands
+\* for every end that is not the batch: a cancel, an expiry or a timeout ends a run the same way.
 SdkComplete(r) ==
   /\ sdkWrites < MaxSdkWrites /\ st[r] = "running"
   /\ <<r, gen[r]>> \notin Poison
   /\ sdkWrites' = sdkWrites + 1
   /\ st' = [st EXCEPT ![r] = "done"]
   /\ doneBy' = [doneBy EXCEPT ![r] = Sdk]
-  /\ UNCHANGED <<bare, gen, dlv, c_, batches, seen, up, draining, exited,
+  /\ dlv' = [dlv EXCEPT ![r] = IF EveryEndDelivers THEN dlv[r] + 1 ELSE dlv[r]]
+  /\ UNCHANGED <<bare, gen, c_, batches, seen, up, draining, exited,
                  requeues, crashes, lostAcks, applied, staleMove, collateral>>
 
 \* The reaper's scan for lapsed leases, any subset of the running runs.
@@ -313,9 +312,8 @@ AckedIsApplied ==
       /\ gen[Run(c)] = Gen(c)
       /\ doneBy[Run(c)] \in {Gen(c), Sdk}
 
-\* The delivery row commits with the move, exactly once.
-OneDelivery == \A r \in Runs : dlv[r] <= 1
-AckedHasDelivery == \A c \in Completions : c_[c] = "ok" => dlv[Run(c)] = 1
+\* The delivery row commits with the end of the run, exactly once, whoever ended it.
+EndHasDelivery == \A r \in Runs : dlv[r] = (IF st[r] = "done" THEN 1 ELSE 0)
 
 \* A refused or poisoned row fails alone.
 NoCollateral == ~collateral

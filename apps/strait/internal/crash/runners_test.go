@@ -82,9 +82,9 @@ func TestScheduleMissedDuringOutage(t *testing.T) {
 	// first fire time.
 	created := time.Now().Truncate(time.Minute).Add(time.Minute)
 	time.Sleep(time.Until(created) + 2*time.Second)
-	jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "cron-outage"}, JobOptions{
-		Fields: map[string]any{"cron": "* * * * *"},
-	})
+	jobID, err := s.CreateJob(ctx, JobSpec{Name: "cron-outage"})
+	require.NoError(t, err)
+	_, err = s.CreateSchedule(ctx, jobID, "* * * * *", "")
 	require.NoError(t, err)
 	for _, worker := range workers {
 		require.NoError(t, worker.Kill())
@@ -122,7 +122,7 @@ func TestScheduleMissedDuringOutage(t *testing.T) {
 	time.Sleep(time.Until(latestMissed.Add(time.Minute)) + 10*time.Second)
 	afterNextFire := scheduledRuns()
 
-	_, err = s.DB.Exec(ctx, `UPDATE jobs SET cron = NULL WHERE id = $1`, jobID)
+	_, err = s.DB.Exec(ctx, `DELETE FROM schedules WHERE target_id = $1`, jobID)
 	require.NoError(t, err)
 
 	t.Run("DUR-058 one run stands for the latest missed time, then the schedule goes on", func(t *testing.T) {

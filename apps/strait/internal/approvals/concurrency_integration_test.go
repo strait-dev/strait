@@ -56,7 +56,7 @@ func TestOneEndWins(t *testing.T) {
 				answer = reject(a)
 			}
 			key := access.Actor{
-				Kind: access.KindAPIKey, ID: fmt.Sprintf("apikey:%d", i), ProjectID: w.project, Scopes: []string{domain.ScopePipelinesWrite},
+				Kind: access.KindAPIKey, ID: fmt.Sprintf("apikey:%d", i), ProjectID: w.project, Scopes: []string{domain.PermissionPipelinesWrite},
 			}
 			group.Go(func() {
 				switch _, err := w.s.Decide(t.Context(), w.scope, key, answer); {

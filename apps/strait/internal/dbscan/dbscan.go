@@ -25,6 +25,11 @@ func ScanRunWithCacheVersion(scanner Scanner) (*domain.JobRun, error) {
 	return scanRun(scanner, func(run *domain.JobRun) []any { return []any{&run.CacheVersion} })
 }
 
+// ScanRunWith scans a run row with more columns after those of the run, in the order of extra.
+func ScanRunWith(scanner Scanner, extra ...any) (*domain.JobRun, error) {
+	return scanRun(scanner, func(*domain.JobRun) []any { return extra })
+}
+
 // ScanRunWithClock scans a job run row with the time of the database appended as the final
 // selected column, and takes the clock sample of the run from it.
 func ScanRunWithClock(scanner Scanner) (*domain.JobRun, error) {
@@ -72,6 +77,7 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 	var replayOfRunID *string
 	var declaredError []byte
 	var payloadRef, resultRef []byte
+	var scheduleID, scheduleName *string
 	dest := []any{
 		&run.ID,
 		&run.JobID,
@@ -115,6 +121,8 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		&declaredError,
 		&payloadRef,
 		&resultRef,
+		&scheduleID,
+		&scheduleName,
 	}
 	if extra != nil {
 		dest = append(dest, extra(&run)...)
@@ -195,6 +203,12 @@ func scanRun(scanner Scanner, extra func(*domain.JobRun) []any) (*domain.JobRun,
 		run.ExecutionMode = domain.ExecutionMode(*executionMode)
 	}
 	run.IsRollback = isRollback
+	if scheduleID != nil {
+		run.ScheduleID = *scheduleID
+	}
+	if scheduleName != nil {
+		run.ScheduleName = *scheduleName
+	}
 	if replayOfRunID != nil {
 		run.ReplayOfRunID = *replayOfRunID
 	}

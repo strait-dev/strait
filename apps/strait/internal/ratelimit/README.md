@@ -50,7 +50,7 @@ None.
 
 ## Edges
 
-Imports `redisadapter`. Imported by `api`, `workers` and `cmd/strait`.
+Imports `redisadapter`. Imported by `rest`, `workers` and `cmd/strait`.
 
 ## Data
 
@@ -87,14 +87,20 @@ Redis keys only. No tables. Metrics: `strait_ratelimit_leases_total{outcome}` an
   times the limit. A sensitive limit must use `AllowStrict`.
 - The local windows are bounded; past the bound, live windows are dropped and their keys start
   again.
-- Local counts are not written back when Redis returns.
+- Local counts are not written back when Redis returns. Until the local window of a key ends, a request must pass
+  both it and Redis (`allowLive`), so a node that used up a limit alone does not get it again at the return, and that
+  key sends Redis nothing. A request takes no lock for this unless some local window is still open.
+- A failed call resets the size of the next slice to one. Otherwise an outage would grow it, and every node would
+  take a large slice of every window at the return. `TakeToken` does not carry its local bucket over: a key gets at
+  most one more burst.
 
 ## Testing
 
-`local_test.go` drives the local windows with a fake clock (`REST-165`). `lease_test.go` and
+`local_test.go` drives the local windows with a fake clock (`REST-165`), and `outage_test.go` the return of Redis
+(`REST-113`). `lease_test.go` and
 `lease_redis_test.go` cover the slices (`REST-174` to `REST-179`), and `lease_confirm_test.go`
 the confirmations (`REST-185` to `REST-187`). The integration tests run the scripts against a real
-Redis and hold `BenchmarkGeneralRateLimit`. `internal/api` covers the failure policies
+Redis and hold `BenchmarkGeneralRateLimit`. `internal/rest` covers the failure policies
 (`REST-113`, `REST-163`).
 
 ## Changing it

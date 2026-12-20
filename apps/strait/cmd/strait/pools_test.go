@@ -7,10 +7,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/pipelines"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/store"
 )
 
@@ -75,8 +75,8 @@ func TestRequestPoolStats(t *testing.T) {
 	t.Run("DB-104 each request pool has its statistics", func(t *testing.T) {
 		t.Parallel()
 		apiStats, triggerStats, analyticsStats := apart.requestPoolStats()
-		assert.Equal(t, []api.PoolStatter{pgxPoolStatter{own}, pgxPoolStatter{trigger}, pgxPoolStatter{analytics}},
-			[]api.PoolStatter{apiStats, triggerStats, analyticsStats})
+		assert.Equal(t, []rest.PoolStatter{pgxPoolStatter{own}, pgxPoolStatter{trigger}, pgxPoolStatter{analytics}},
+			[]rest.PoolStatter{apiStats, triggerStats, analyticsStats})
 	})
 
 	t.Run("DB-093 one shared pool has one gate", func(t *testing.T) {

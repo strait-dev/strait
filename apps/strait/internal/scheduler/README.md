@@ -27,6 +27,8 @@ and dispatched by `internal/worker`.
   are overdue by an interval.
 - `WithTimerPath` moves the schedule leader and `DelayedPoller` to a store and a queue on the timer pool,
   so a full background pool makes nothing that is due at a time late.
+  Its `WorkflowTrigger` starts the workflow runs of schedules. Without one their times are put off, and the
+  latest of each is started once it is set.
 - `AdvisoryLocker` and `AdvisoryLockRunner`: how a loop becomes a singleton. The store implements
   both; a nil locker runs the loop unlocked, which only tests do.
 - `Singletons()` (`singletons.go`): the registry of every loop that runs on one process at a time, also
@@ -52,6 +54,8 @@ ticks, and the order of the passes in each reaper job.
   fakes, integration tests the real store.
 - `PipelineCallback` and `PipelineTrigger`: implemented by `internal/pipelines`, so the scheduler
   does not import the engine.
+- `WorkflowTrigger`: filled by an adapter over the trigger of `internal/workflows`, which also calls `WorkflowFire.Admit`
+  in its transaction. `serviceWorkflowTrigger` in `schedules_integration_test.go` is one.
 - `ProjectPurger`, `ConnectionPurger`, `ProjectDeleteNotifier`, `RecordRetention`: retention's
   seams, wired in `cmd/strait`.
 
@@ -85,10 +89,13 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
    time, claims each fire's idempotency key, admits against the project run quota, and writes the
    job runs. `CRON_FIRE_WORKERS` workers each own a shard of projects so two never contend for one
    project's admission lock ([specs/cron-shards](../../specs/cron-shards/README.md),
-   [specs/schedules](../../specs/schedules/README.md)). Pipeline schedules start their runs after the
-   batch commits; the starts and the fire transactions of all workers share `CRON_FIRE_WORKERS` slots, so
+   [specs/schedules](../../specs/schedules/README.md)). Pipeline and workflow schedules start their runs after the
+   batch commits (`cron_start.go`): a claim with a 2 minute lease, the start, the claim kept, and then the move of the
+   schedule. The transaction that creates such a run stops when the schedule changed since it was read
+   ([specs/schedule-edits](../../specs/schedule-edits/README.md)). The starts and the fire transactions of all workers share `CRON_FIRE_WORKERS` slots, so
    cron never holds more background connections than that. A leader holds the lock for one 30 s term
-   and asks again.
+   and asks again. The fire key is `schedule:<schedule_id>:<time>`, so schedules of one target fire beside each other. A
+   decided time leaves its run, or the reason it was refused, on the schedule (`store.ScheduleOutcome`).
 3. **Reaper** (`reaper.go`). Four jobs (`Reaper.Jobs`), each on one node at a time. `reaper`
    recovers runs: stale runs (heartbeat lost) are requeued with backoff or ended with failure reason
    `crash` once their attempts are spent, using batched run moves; expired runs end; stuck webhook
@@ -176,6 +183,13 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
   on the database clock, and its runs wait for the next pass when that cannot be read.
 - A job that cannot be read leaves its stale runs for the next pass: ending them could end a run
   with attempts left.
+- A target that is turned off refuses each time of its schedules. The schedule shows the reason
+  (`last_refused_reason`) and no `trigger.rejected` is published, because nothing was asked to run.
+- An overlap policy belongs to the schedule and looks at every open run of the target, whatever started it. Two
+  schedules of one job with `cancel_running` that fire in one batch keep both runs.
+- A transaction that fires or edits takes its locks in one order: admission, project settings, target, schedules by id
+  ([specs/schedule-locks](../../specs/schedule-locks/README.md)). A batch therefore reads which schedules are due without
+  a lock, takes the admission locks of their projects, and locks the rows after, with the check that each is still due.
 - A trigger dropped for good publishes `trigger.rejected` in the transaction that decides it: a
   scheduled time with its claim, a debounce with the delete of its row. A trigger that is deferred
   or rescheduled publishes nothing.
@@ -201,7 +215,7 @@ which nothing writes anymore. It reads `jobs` and the pipeline tables to decide 
 - Crash tests in `internal/crash` kill the process at `SchedulerAfterScheduleAdvance`,
   `SchedulerBeforeFireCommit`, `SchedulerBeforeStaleMoves` and `SchedulerAfterStaleMoves`
   (`schedules_crash_test.go`, `run_batch_test.go`, `kill_matrix_jobs_test.go`).
-- Specs: `schedules`, `cron-shards`, `leader-failover`, `lock-sessions`, `activation`, `depwait`,
+- Specs: `schedules`, `schedule-edits`, `schedule-locks`, `cron-shards`, `leader-failover`, `lock-sessions`, `activation`, `depwait`,
   `dependency-release`, `debounce`, `retention`, `purge`, `delete-alert`, `admission`, and the reaper steps
   in `runs`, `claim` and `lockorder`.
 - Scenario prefixes: `TRIG` for schedules and triggers, `RUNS` and `DUR` for recovery.

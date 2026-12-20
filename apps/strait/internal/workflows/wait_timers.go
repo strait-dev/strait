@@ -742,6 +742,8 @@ func eventResult(payload json.RawMessage) json.RawMessage {
 type ChildCancels struct {
 	queries *store.Queries
 	logger  *slog.Logger
+	// ended, when set, is told of the jobs of the runs a batch canceled.
+	ended func(ctx context.Context, jobIDs ...string)
 }
 
 // NewChildCancels returns the owner of the timers that cancel children.
@@ -750,6 +752,12 @@ func NewChildCancels(queries *store.Queries, logger *slog.Logger) *ChildCancels 
 		logger = slog.Default()
 	}
 	return &ChildCancels{queries: queries, logger: logger}
+}
+
+// OnJobsEnded makes a batch tell ended of the jobs of the runs it canceled, once it is committed: other runs may wait
+// for an end of them. The driver sets it before it fires anything.
+func (c *ChildCancels) OnJobsEnded(ended func(ctx context.Context, jobIDs ...string)) {
+	c.ended = ended
 }
 
 // TimerKinds are the kinds FireTaken fires.
@@ -764,26 +772,34 @@ const childCancelReason = "the workflow run that invoked it stopped waiting"
 func (c *ChildCancels) FireTaken(ctx context.Context, take func(context.Context, *store.Queries) ([]store.Timer, error)) ([]store.Timer, error) {
 	ctx = store.PlatformContext(ctx, store.PlatformScheduler)
 	var taken []store.Timer
+	var jobs []string
 	err := c.queries.RunInTx(ctx, func(ctx context.Context, q *store.Queries) error {
+		// A try that fails is run again, and its jobs did not end.
+		jobs = nil
 		var err error
 		if taken, err = take(ctx, q); err != nil || len(taken) == 0 {
 			return err
 		}
-		return cancelChildren(ctx, q, taken)
+		jobs, err = cancelChildren(ctx, q, taken)
+		return err
 	})
+	if err == nil && len(jobs) > 0 && c.ended != nil {
+		c.ended(context.WithoutCancel(ctx), jobs...)
+	}
 	return taken, err
 }
 
 // cancelChildren cancels the children the timers name. It moves each from the state read under its lock, so a move that
-// is refused is an error, which keeps the timers: a child left running has no other cancel to come.
-func cancelChildren(ctx context.Context, q *store.Queries, taken []store.Timer) error {
+// is refused is an error, which keeps the timers: a child left running has no other cancel to come. It returns the jobs
+// of the children and of the runs canceled below them, each once.
+func cancelChildren(ctx context.Context, q *store.Queries, taken []store.Timer) ([]string, error) {
 	parents := make([]string, len(taken))
 	for i := range taken {
 		parents[i] = taken[i].SubjectID
 	}
 	children, err := q.LockWorkflowChildrenToCancel(ctx, parents)
 	if err != nil || len(children) == 0 {
-		return err
+		return nil, err
 	}
 	now := time.Now()
 	moves := make([]store.RunMove, len(children))
@@ -800,12 +816,22 @@ func cancelChildren(ctx context.Context, q *store.Queries, taken []store.Timer) 
 		err = errors.Join(results...)
 	}
 	if err != nil {
-		return fmt.Errorf("cancel children: %w", err)
+		return nil, fmt.Errorf("cancel children: %w", err)
 	}
-	if _, err := q.CancelDescendantsOfRuns(ctx, canceled, now, childCancelReason); err != nil {
-		return fmt.Errorf("cancel the children of canceled children: %w", err)
+	below, err := q.CancelDescendantsOfRuns(ctx, canceled, now, childCancelReason)
+	if err != nil {
+		return nil, fmt.Errorf("cancel the children of canceled children: %w", err)
 	}
-	return nil
+	ended, err := q.GetRunsByIDs(ctx, canceled)
+	if err != nil {
+		return nil, fmt.Errorf("read canceled children: %w", err)
+	}
+	jobs := below.JobIDs
+	// The definition of a workflow run is no job, and nothing waits for it.
+	for _, run := range ended {
+		jobs = append(jobs, run.JobID)
+	}
+	return lo.Uniq(jobs), nil
 }
 
 // unfinishedRuns returns the locked runs that have not ended, in id order.

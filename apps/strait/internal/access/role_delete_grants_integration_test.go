@@ -21,20 +21,20 @@ func TestDeletedRoleKeepsTheGrantsOfItsMembers_ACC264(t *testing.T) {
 	project, scope := f.project(t, "org-role-delete")
 	f.member(t, "org-role-delete", "alice")
 	roles := access.Roles{Store: f.q}
-	role := &domain.ProjectRole{ProjectID: project.ID, Name: "billing", Permissions: []string{domain.ScopeJobsRead}}
+	role := &domain.ProjectRole{ProjectID: project.ID, Name: "billing", Permissions: []string{domain.PermissionJobsRead}}
 	require.NoError(t, f.q.CreateProjectRole(ctx, role))
 	require.NoError(t, roles.Assign(ctx, &domain.ProjectMemberRole{ProjectID: project.ID, UserID: "alice", RoleID: role.ID}))
 	require.NoError(t, f.q.CreateResourcePolicy(ctx, &domain.ResourcePolicy{
 		ProjectID: project.ID, ResourceType: "job", ResourceID: testutil.ID("job"), UserID: "alice",
-		Actions: []string{domain.ScopeJobsWrite},
+		Actions: []string{domain.PermissionJobsWrite},
 	}))
 	require.NoError(t, f.q.CreateTagPolicy(ctx, &domain.TagPolicy{
 		ProjectID: project.ID, ResourceType: "job", TagKey: "team", TagValue: "billing", UserID: "alice",
-		Actions: []string{domain.ScopeJobsWrite},
+		Actions: []string{domain.PermissionJobsWrite},
 	}))
 	held, err := f.q.GetUserPermissionsScoped(ctx, scope, "alice")
 	require.NoError(t, err)
-	require.Equal(t, []string{domain.ScopeJobsRead}, held)
+	require.Equal(t, []string{domain.PermissionJobsRead}, held)
 
 	require.NoError(t, roles.Delete(ctx, scope, role.ID))
 

@@ -102,7 +102,7 @@ func TestWorkerPlaneHardening(t *testing.T) {
 		rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 		t.Cleanup(func() { _ = rdb.Close() })
 
-		key := &domain.APIKey{ID: "key-1", ProjectID: "proj", Scopes: []string{domain.ScopeWorkersConnect}, CacheVersion: 1}
+		key := &domain.APIKey{ID: "key-1", ProjectID: "proj", Scopes: []string{domain.PermissionWorkersConnect}, CacheVersion: 1}
 		lookups := 0
 		fallback := apiKeyResolverFunc(func(context.Context, string) (*domain.APIKey, error) {
 			lookups++

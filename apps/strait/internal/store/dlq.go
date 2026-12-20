@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
@@ -54,44 +55,79 @@ func (q *Queries) ListDeadLetterRunsScoped(ctx context.Context, scope TenantScop
 	return q.queryRuns(ctx, "list dead letter runs", query, args...)
 }
 
-// ListDeadLetterRunsFilteredScoped is the filtered counterpart to
-// ListDeadLetterRunsScoped. Both jobID and masked are optional; when masked is
-// non-nil it selects masked (true) vs visible (false) runs (masked ==
-// visible_until IS NOT NULL). Pushing the filter into SQL keeps pagination
-// honest: client-side filtering of a single page would under-report results
-// that live on earlier pages.
+// ListDeadLetterRunsFilteredScoped is ListDeadLetters for a job and for whether a run is hidden.
 func (q *Queries) ListDeadLetterRunsFilteredScoped(ctx context.Context, scope TenantScope, jobID *string, masked *bool, limit int, cursor *domain.PageCursor) ([]domain.JobRun, error) {
-	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetterRunsFilteredScoped")
+	filter := DeadLetterFilter{Masked: masked, Limit: limit, Cursor: cursor}
+	if jobID != nil {
+		filter.TargetID = *jobID
+	}
+	return q.ListDeadLetters(ctx, scope, filter)
+}
+
+// DeadLetterFilter narrows the dead letter queue. Empty fields do not.
+type DeadLetterFilter struct {
+	// TargetID is a job or a workflow.
+	TargetID string
+	Kinds    []domain.RunKind
+	// FailureReasons say why the last attempt failed. The status of every dead letter is dead_letter.
+	FailureReasons []domain.FailureReason
+	// Masked keeps the hidden runs (true) or the others (false).
+	Masked *bool
+	// From and To hold the time the run was created, which orders the list: at or after From, and before To.
+	From, To time.Time
+	Limit    int
+	Cursor   *domain.PageCursor
+}
+
+func (f DeadLetterFilter) narrow(args *sqlArgs) string {
+	var clause string
+	if f.TargetID != "" {
+		clause += " AND r.definition_id = " + args.add(f.TargetID) + "::uuid"
+	}
+	if len(f.Kinds) > 0 {
+		clause += " AND r.kind = ANY(" + args.add(f.Kinds) + ")"
+	}
+	if len(f.FailureReasons) > 0 {
+		clause += " AND r.failure_reason = ANY(" + args.add(f.FailureReasons) + ")"
+	}
+	if f.Masked != nil {
+		clause += " AND (r.visible_until IS NOT NULL) = " + args.add(*f.Masked)
+	}
+	if !f.From.IsZero() {
+		clause += " AND r.created_at >= " + args.add(f.From)
+	}
+	if !f.To.IsZero() {
+		clause += " AND r.created_at < " + args.add(f.To)
+	}
+	return clause
+}
+
+// ListDeadLetters lists the dead letter queue of the scope with its hidden runs, newest first. The filter is part of
+// the statement, so a page is full whenever there are more rows.
+func (q *Queries) ListDeadLetters(ctx context.Context, scope TenantScope, filter DeadLetterFilter) ([]domain.JobRun, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.ListDeadLetters")
 	defer span.End()
 
 	projectID, environmentID, err := bindScope(scope)
 	if err != nil {
-		return nil, fmt.Errorf("list dead letter runs filtered: %w", err)
+		return nil, fmt.Errorf("list dead letters: %w", err)
 	}
-	if limit <= 0 {
-		limit = 50
+	if filter.Limit <= 0 {
+		filter.Limit = 50
 	}
-	// Callers pass either nil or a pointer to an empty string when the job
-	// filter is absent.
-	var jobArg any
-	if jobID != nil && *jobID != "" {
-		jobArg = *jobID
-	}
-
-	args := sqlArgs{projectID, jobArg, masked}
+	args := sqlArgs{projectID}
 	// run-kinds: job, workflow, agent, external. It finds runs by index_state.
 	query := `SELECT ` + runSummaryColumns() + `
 		FROM runs r
 		WHERE r.project_id = $1
 		  AND ` + liveProject("$1") + `
 		  AND r.state = 'dead_letter' AND r.index_state = 'dead_letter'
-		  AND ` + dlqNotReplayed + `
-		  AND ($2::uuid IS NULL OR r.definition_id = $2::uuid)
-		  AND ($3::bool IS NULL OR (r.visible_until IS NOT NULL) = $3::bool)` +
+		  AND ` + dlqNotReplayed +
+		filter.narrow(&args) +
 		inEnvironment(&args, "r.environment_id", environmentID) +
-		keysetAfter(&args, cursor, "r.created_at", "r.id", newestFirst) +
-		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(limit)
-	return q.queryRuns(ctx, "list dead letter runs filtered", query, args...)
+		keysetAfter(&args, filter.Cursor, "r.created_at", "r.id", newestFirst) +
+		keysetOrder("r.created_at", "r.id", newestFirst) + " LIMIT " + args.add(filter.Limit)
+	return q.queryRuns(ctx, "list dead letters", query, args...)
 }
 
 // ListDeadLetterRunIDs returns up to limit visible runs of the scope's dead
@@ -348,4 +384,30 @@ func (q *Queries) PurgeDLQRun(ctx context.Context, scope TenantScope, runID stri
 		return q.deadLetterConflict(ctx, "purge dlq run", runID)
 	}
 	return nil
+}
+
+// FirstReplayOf returns the first run that replays the run of the scope, or "" when there is none or the run is
+// outside the scope. A pipeline run keeps what it repeats in a column of its own and is not found here.
+func (q *Queries) FirstReplayOf(ctx context.Context, scope TenantScope, runID string) (string, error) {
+	ctx, span := otel.Tracer("strait").Start(ctx, "store.FirstReplayOf")
+	defer span.End()
+
+	projectID, environmentID, err := bindScope(scope)
+	if err != nil {
+		return "", fmt.Errorf("find replay of run: %w", err)
+	}
+	args := sqlArgs{runID, projectID}
+	query := `SELECT r.id::text FROM runs r JOIN runs original ON original.id = r.replay_of_run_id
+		WHERE original.id = $1::uuid AND original.project_id = $2::uuid` + inEnvironment(&args, "original.environment_id", environmentID) + `
+		  AND r.project_id = $2::uuid AND r.kind <> 'pipeline' AND ` + liveProject("$2") + `
+		ORDER BY r.id LIMIT 1`
+	var id string
+	err = q.db.QueryRow(ctx, query, args...).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("find replay of run: %w", err)
+	}
+	return id, nil
 }

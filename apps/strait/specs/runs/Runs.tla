@@ -472,7 +472,7 @@ CancelWrite ==
     /\ UNCHANGED <<hb, ttl, ex, task, reaper, expirer, sched, acks, staleWrite,
                    lostAttempt, reapedHealthy, reapedHeard, wrongWake, sdkWorkflow>>
 
-\* A replay (POST /v1/runs/{runID}/replay, ReplayDeadLetter) creates a new run,
+\* A replay (POST /v2/runs/{run_id}/replay, ReplayDeadLetter) creates a new run,
 \* which starts like any other, and does not write the original. The mutation
 \* requeues a dead letter in place instead.
 Replay ==

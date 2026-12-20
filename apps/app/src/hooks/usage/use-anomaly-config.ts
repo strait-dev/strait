@@ -2,7 +2,8 @@
  * Anomaly detection configuration query and mutation hooks.
  *
  * Fetches and updates the organization's spending anomaly detection
- * thresholds from `GET/PUT /v1/anomaly-config`.
+ * thresholds from `GET` and `PATCH` of
+ * `/v2/organizations/{organization_id}/anomaly-settings`.
  */
 
 import {
@@ -15,29 +16,17 @@ import z from "zod/v4";
 import { queryKeys } from "@/hooks/query-keys";
 import { apiEffect, runWithSentryReport } from "@/lib/effect-api.server";
 import { authMiddleware } from "@/middlewares/auth";
-import {
-  requireActiveOrgAccess,
-  requireActiveOrgAdmin,
-} from "@/middlewares/require-access";
-import { REFETCH_10M } from "./types";
-
-/** Anomaly detection threshold configuration for the organization. */
-export type AnomalyConfigData = {
-  /** Spend-to-average ratio that triggers a warning alert. */
-  warning_threshold: number;
-  /** Spend-to-average ratio that triggers a critical alert. */
-  critical_threshold: number;
-};
+import { requireActiveOrgAdmin } from "@/middlewares/require-access";
 
 /** Server function to fetch the anomaly detection configuration. */
 const getAnomalyConfigServerFn = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .handler(async (ctx) => {
-    const orgId = await requireActiveOrgAccess(ctx.context);
+    const orgId = await requireActiveOrgAdmin(ctx.context);
 
     return await runWithSentryReport(
-      apiEffect<AnomalyConfigData>("/v1/anomaly-config", {
-        params: { org_id: orgId },
+      apiEffect("GET", "/v2/organizations/{organization_id}/anomaly-settings", {
+        path: { organization_id: orgId },
       })
     );
   });
@@ -45,16 +34,12 @@ const getAnomalyConfigServerFn = createServerFn({ method: "GET" })
 /**
  * Query options for the organization's anomaly detection thresholds.
  *
- * Refetches every 10 minutes.
- *
  * @returns TanStack Query options for `["usage", "anomalyConfig"]`.
  */
 export const anomalyConfigQueryOptions = () =>
   queryOptions({
     queryKey: queryKeys.usage.anomalyConfig.queryKey,
     queryFn: () => getAnomalyConfigServerFn(),
-    refetchInterval: REFETCH_10M,
-    refetchIntervalInBackground: false,
   });
 
 /** Input for the anomaly config update mutation. */
@@ -81,14 +66,17 @@ const setAnomalyConfigServerFn = createServerFn({ method: "POST" })
     const orgId = await requireActiveOrgAdmin(context);
 
     return await runWithSentryReport(
-      apiEffect<{ status: string }>("/v1/anomaly-config", {
-        method: "PUT",
-        params: { org_id: orgId },
-        body: {
-          warning_threshold: data.warningThreshold,
-          critical_threshold: data.criticalThreshold,
-        },
-      })
+      apiEffect(
+        "PATCH",
+        "/v2/organizations/{organization_id}/anomaly-settings",
+        {
+          path: { organization_id: orgId },
+          body: {
+            warning_threshold: data.warningThreshold,
+            critical_threshold: data.criticalThreshold,
+          },
+        }
+      )
     );
   });
 

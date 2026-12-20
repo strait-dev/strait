@@ -57,8 +57,7 @@ and `crashpoint`. It knows the worker plane through `dispatch` only. Imported by
 
 ## Data
 
-Writes a run's state, attempt and claim through `store` (`MoveRuns`, `UpdateRunStatus`), the run's webhook
-delivery rows with the move that ends it, the endpoint circuit and health score rows, and the heartbeat of
+Writes a run's state, attempt and claim through `store` (`MoveRuns`, `UpdateRunStatus`), the endpoint circuit and health score rows, and the heartbeat of
 `run_attempts`. Reads jobs, job versions, environments and their endpoint overrides, pipelines and the
 step run of a pipeline job. It never writes `usage_daily` or the cost ledger directly: the store records the
 cost with the final move and `usage` settles what is left owed (`RunMove.Charge`).
@@ -89,8 +88,7 @@ cost with the final move and `usage` settles what is left owed (`RunMove.Charge`
    (`holdAtGate`, `waitRun`); a setup error that may pass (dispatch inputs not available yet, a pipeline step run not visible yet)
    spends a snooze, bounded by `MAX_SNOOZE_COUNT` and `maxSnoozeDelay` (24 h), and the wake time is held to
    the run's expiry in SQL.
-5. **Complete.** `completeRunWithWebhook` builds a `store.RunMove` (the state change, the job's own webhook
-   delivery, the endpoint circuit to close, the dead-letter trim limits, and `Charge`) and submits it to the
+5. **Complete.** `completeRunWithWebhook` builds a `store.RunMove` (the state change, the endpoint circuit to close, the dead-letter trim limits, and `Charge`) and submits it to the
    completion coalescer.
 
 ### Completion group commit
@@ -175,8 +173,8 @@ ends. Runs still in flight then are recovered through lease expiry. Model: `spec
 - **A claimed run is never silently dropped.** From the claim to the move there is a place that owns it: the
   pool task, the heartbeat, the completion batch, or the lease the reaper recovers. Shutdown paths keep that
   true: claiming stops before the pool drains, and completions are written before the database pool closes.
-- **Subscription deliveries are the relay's.** The executor writes only the job's own callback URL delivery
-  with the move; the outbox relay writes subscription deliveries from the event the move commits.
+- **The executor writes no webhook delivery.** `store` writes the one of the job's own `webhook_url` in the
+  statement of any move that ends a run, and the outbox relay writes subscription deliveries from the event the move commits.
 - **Dead letters trim in the move's transaction** (`DeadLetterLimits`), so a full queue never leaves an
   overflow. The cap is decided in one place (`deadletter.Cap`).
 - **Retry-After floors the delay, never extends the policy.** A target's `Retry-After` is a floor under the
@@ -276,6 +274,6 @@ changes `specs/drain`. A new guard goes in `checkEndpointGuards` before the bulk
 is `running`. Reuse these patterns; do not fork dispatch for a new mode.
 
 What not to do: do not write a run's state without the claim; do not hold a window longer than 5 ms or add a
-goroutine to the coalescer; do not write subscription deliveries here; do not call `usage` or the cost ledger
+goroutine to the coalescer; do not write webhook deliveries here; do not call `usage` or the cost ledger
 from the completion path beyond `RunCostRecorder`; and do not change the shutdown order (stop claiming, finish the
 pool, write held completions, then close the pools) without `specs/drain`.

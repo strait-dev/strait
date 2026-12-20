@@ -383,7 +383,7 @@ func (e *PipelineEngine) startSubPipelineStep(
 		return nil
 	}
 	childRun, err := e.triggerPipelineInternal(ctx, nil, step.SubPipelineID, wfRun.ProjectID, payload, domain.TriggerPipeline,
-		wfRun.ID, stepRun.ID, nil, nil, stored)
+		wfRun.ID, stepRun.ID, nil, nil, stored, nil)
 	if err != nil {
 		return fmt.Errorf("trigger sub-pipeline for step %s: %w", step.StepRef, err)
 	}

@@ -21,11 +21,15 @@ If you run [private workers](/guides/private-workers), upgrade them with the ser
 </Warning>
 
 <Warning>
+The dashboard now calls the API as the signed-in person, and both need a [session key](/guides/self-hosting#session-key). Add it to `.env.selfhost` in step 4, or Compose refuses to start the stack. Until you have added it, `make selfhost-down` and `make selfhost-reset` do not work with the new files either.
+</Warning>
+
+<Warning>
 Workflows are now called pipelines. The old names are not accepted:
 
 - In `.env.selfhost`, rename `WORKFLOW_RETENTION`, `WORKFLOW_RUN_RETENTION_DAYS` and `MAX_WORKFLOW_NESTING_DEPTH` to the same names with `PIPELINE`. A variable with an old name is ignored without a message.
-- The API routes are `/v1/pipelines` and `/v1/pipeline-runs`.
-- An API key with a `workflows:*` scope needs the `pipelines:*` scope, and a webhook subscription to `workflow_run.*` events needs `pipeline_run.*`. The migration does not change them.
+- The API routes are `/v2/pipelines` and `/v2/runs`.
+- An API key with a `workflows:*` permission needs the `pipelines:*` permission, and a webhook subscription to `workflow_run.*` events needs `pipeline_run.*`. The migration does not change them.
 - The metrics and the ClickHouse analytics tables have new names too. The old rows stay in the old tables.
 </Warning>
 
@@ -62,11 +66,13 @@ The next start builds the server and the dashboard from the checkout. If you run
 
 ## 4. Restart the Stack
 
-First add any secret this release introduced. The script keeps the ones you have:
+First add any secret this release introduced, such as the [session key](/guides/self-hosting#session-key) of the dashboard. The script keeps the ones you have:
 
 ```bash
 ./packages/scripts/selfhost-init.sh
 ```
+
+If `.env.selfhost` already sets `OIDC_PRIVATE_KEY_PEM`, the script keeps that key and adds its public half as `SESSION_PUBLIC_KEY_PEM`. Remove `SESSION_JWKS_URL` from the file if it is there: the API takes exactly one of the two.
 
 Stop the server of the old version. No old process may run next to a new one, and 65 seconds give the runs in flight [time to finish](/guides/deployment#shutdown):
 
@@ -118,7 +124,7 @@ open http://localhost:3000
 Trigger one known-safe job and inspect the run:
 
 ```bash
-curl -sS http://localhost:8080/v1/runs?project_id=$STRAIT_PROJECT_ID&limit=5 \
+curl -sS "http://localhost:8080/v2/runs?limit=5" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
@@ -142,7 +148,7 @@ A current server asks two things of a worker that older ones did not:
 | State its `protocol_version` in the registration | The registration is refused with `ERROR_CODE_VERSION_INVALID`. The worker gets no runs. |
 | Send `token_refresh` before its [connection token](/reference/worker-protocol#the-connection-token) ends | The stream closes after 5 minutes with `ERROR_CODE_STREAM_STALLED`. Calls still running are tried again unless the worker reports them when it connects. |
 
-A worker also has to treat `run_id` as text, because it is now a [public run ID](/api-reference/runs#run-ids) and no longer a UUID, and `job_slugs` now [limits the jobs it gets](/reference/worker-protocol#queues-and-jobs).
+A worker also has to treat `run_id` as text, because it is now a [public id](/api-reference/overview#ids) and no longer a UUID, and `job_slugs` now [limits the jobs it gets](/reference/worker-protocol#queues-and-jobs).
 
 1. Before you touch the server, find a worker version that speaks the new protocol. [SDK Releases](/reference/protocol-compat#sdk-releases) lists the SDK releases that do. If yours is not listed, or you wrote your own worker and it does not do both, do not upgrade the server yet.
 2. Build the new workers and test them against a second stack of the new version. Do not roll them out yet.
@@ -152,7 +158,7 @@ A worker also has to treat `run_id` as text, because it is now a [public run ID]
 6. List the workers now, and again after 6 minutes. One that disconnected in between does not refresh its token:
 
 ```bash
-curl -sS "http://localhost:8080/v1/workers" \
+curl -sS "http://localhost:8080/v2/workers" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 

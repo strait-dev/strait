@@ -225,7 +225,7 @@ DebounceNext ==
   \/ \E p \in Pollers : PollerStep(p) \/ CrashPoller(p)
 
 -----------------------------------------------------------------------------
-(* events: api.handleDispatchEvent. A delivery stores the event once per    *)
+(* events: triggers.Service.Send. A delivery stores the event once per      *)
 (* dedupe key and starts one run per subscription, all in the request's     *)
 (* transaction, with one savepoint per subscription.                        *)
 

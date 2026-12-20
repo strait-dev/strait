@@ -23,7 +23,7 @@ It decides with the same rules as the engine, and it calls none of your endpoint
 ## Simulating a Pipeline
 
 ```bash
-curl -X POST http://localhost:8080/v1/pipelines/YOUR_PIPELINE_ID/simulate \
+curl -X POST http://localhost:8080/v2/pipelines/YOUR_PIPELINE_ID/simulate \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -47,7 +47,7 @@ A definition with a cycle, an unknown dependency, or no steps gets `400`.
 | Field | Description |
 | :--- | :--- |
 | `status` | How the run would end. |
-| `execution_plan` | Each step in the order the run decides about it, with its `status`, `parallel_group`, `starts_at_ms`, `ends_at_ms`, estimated cost, and `condition_met`. |
+| `plan` | Each step in the order the run decides about it, with its `status`, `parallel_group`, `starts_at_ms`, `ends_at_ms`, estimated cost, and `condition_met`. |
 | `condition_results` | Whether each condition held. |
 | `failure_paths` | The steps that failed, with their errors. |
 | `undo_order` | The steps the undo would take back, in its order. |
@@ -59,23 +59,23 @@ Times come from the pipeline's past runs. A step that has none uses its `expecte
 
 ## Saving and Sharing
 
-`POST /v1/pipelines/{pipelineID}/simulations` takes the same body, and keeps the result for 30 days. Read it again with `GET /v1/pipelines/{pipelineID}/simulations/{simulationID}`.
+`POST /v2/pipelines/{pipeline_id}/simulations` takes the same body, and keeps the result for 30 days. Read it again with `GET /v2/pipelines/{pipeline_id}/simulations/{pipeline_simulation_id}`.
 
 To show a saved simulation to somebody else in the project, share it:
 
 ```bash
-curl -X POST http://localhost:8080/v1/pipelines/YOUR_PIPELINE_ID/simulations/YOUR_SIMULATION_ID/share \
+curl -X POST http://localhost:8080/v2/pipelines/YOUR_PIPELINE_ID/simulations/YOUR_SIMULATION_ID/share \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"expires_in_secs": 86400}'
 ```
 
-The answer has a `token`, shown once, and `expires_at`. A share lasts 7 days unless you say otherwise, and never outlives the simulation. Sharing again replaces the token, and `DELETE` on the same path ends the share at once.
+The answer has a `token`, shown once, and `expires_at`. A share lasts 7 days unless you say otherwise, and never outlives the simulation. Sharing again replaces the token, and `POST .../unshare` ends the share at once.
 
 Read a share by sending its token in the body:
 
 ```bash
-curl -X POST http://localhost:8080/v1/pipeline-simulations/shared \
+curl -X POST http://localhost:8080/v2/pipeline-simulations/shared \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"token": "YOUR_SHARE_TOKEN"}'

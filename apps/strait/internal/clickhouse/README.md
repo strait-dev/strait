@@ -5,7 +5,7 @@ buffers run, pipeline, webhook and approval records and inserts them in batches;
 answers the analytics reads of the API, which have no Postgres form: ClickHouse answers, or the error says why not. Postgres
 stays the source of truth, and a deployment without ClickHouse works in full. The one engine read is the forecast of a job's
 cost (`store.GetJobCostEstimate`), which is bounded and goes on without it. `internal/events` (the relay's export step) and the webhook worker feed the exporter;
-`internal/api` reads through the analytics store.
+`internal/rest` reads through the analytics store.
 
 ## Interface
 
@@ -27,7 +27,7 @@ cost (`store.GetJobCostEstimate`), which is bounded and goes on without it. `int
   timelines and failures, job and tag rankings, pipeline and webhook stats, event volume), plus
   `...Scoped` forms that take a `store.ProjectScope`. `LiveCounter` (`PgHealthAdapter`) counts
   the jobs and the queue as they are now, which only Postgres knows.
-- `ErrUnavailable` and `ErrQueryTimeout`: why a read has no answer. `internal/api` turns them into `503
+- `ErrUnavailable` and `ErrQueryTimeout`: why a read has no answer. `internal/rest` turns them into `503
   analytics_unavailable` and `504 analytics_timeout`; a server with no client answers `503 analytics_not_configured`.
 
 ## Hides
@@ -42,7 +42,7 @@ The ClickHouse driver, the DDL, batching, the ring buffer, and size accounting.
 
 ## Edges
 
-Imports `httputil`, `store` and `telemetry`. Imported by `api`, `events`, `webhook` and `cmd/strait`.
+Imports `httputil`, `store` and `telemetry`. Imported by `rest`, `events`, `webhook` and `cmd/strait`.
 
 ## Data
 

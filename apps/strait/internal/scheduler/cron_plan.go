@@ -15,9 +15,8 @@ const (
 	cronRetryMax  = time.Minute
 )
 
-// cronNever is where a schedule that cannot fire is parked until its definition
-// changes.
-var cronNever = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
+// cronNever is where a schedule that cannot fire is parked until it changes.
+var cronNever = store.ScheduleNever
 
 // cronPlan is what a due schedule asks for.
 type cronPlan struct {
@@ -110,7 +109,7 @@ func cronLastDueFrom(schedule cron.Schedule, first, now time.Time) (last, next t
 // watermark on is undecided; only the latest due one is fired, and it stands for
 // the ones before it. A change of the schedule itself arms the row again, which
 // sets the watermark to that moment, so a time of an older expression or of a
-// pause is before the watermark. Any other edit of the job or pipeline leaves the
+// pause is before the watermark. Any other edit of the schedule or its target leaves the
 // watermark, and with it the missed time, alone.
 func planSchedule(schedule cron.Schedule, watermark, now time.Time) cronPlan {
 	next, slot := planCronTimes(schedule, watermark, now)

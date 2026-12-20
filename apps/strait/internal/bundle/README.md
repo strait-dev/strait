@@ -1,25 +1,27 @@
 # bundle
 
 The portable form of a project's configuration: environments, job groups, jobs, pipelines, webhook
-subscriptions and a record of its workflows, as one versioned YAML or JSON document. It carries every
+subscriptions, schedules and a record of its workflows, as one versioned YAML or JSON document. It carries every
 setting a request can set, under the name it has there, with slugs in place of ids. It reads a document strictly,
 names the path of each problem, compares it with what a project has, and gives the comparison a
-checksum. It is a library: `internal/api` reads the project, writes what a diff says and answers the routes.
+checksum. It is a library: `internal/rest` reads the project, writes what a diff says and answers the routes.
 
 ## Interface
 
 - `Bundle`, `Resources`, `JobSpec`, `RetryPolicySpec`, `JobGroupSpec`, `PipelineSpec`, `PipelineStepSpec`,
-  `EnvironmentSpec`, `WebhookSubscriptionSpec`, `WorkflowSpec`: the document, with `Version` (`"1"`). Read
-  `JobSpec.IsEnabled`, `PipelineSpec.IsEnabled` and `WebhookSubscriptionSpec.IsActive`, not the field: what is
+  `EnvironmentSpec`, `WebhookSubscriptionSpec`, `WorkflowSpec`, `ScheduleSpec`: the document, with `Version` (`"2"`). Read
+  `JobSpec.IsEnabled`, `PipelineSpec.IsEnabled` and `WebhookSubscriptionSpec.IsEnabled`, not the field: what is
   omitted is on.
 - `Export(ExportInput)` and `ExportBundle(...)`: build a bundle from stored rows, without secrets.
   `MissingJobSlugError`, `MissingEnvironmentSlugError` and `MissingReferenceError` report a row that points
   at one the caller did not pass.
 - `Snapshot(ExportInput)`: the same resources with their secrets in URLs and `stage_notifications`, for `Diff` only.
-- `MarshalYAML(*Bundle)` and `UnmarshalYAML([]byte)`. The read takes YAML or JSON.
-- `Check(*Bundle)`: slugs, duplicates, schedules, time zones, schemas, retry policies, the graph of the steps,
+- `MarshalYAML(*Bundle)` and `UnmarshalYAML([]byte)`. The read takes YAML or JSON. It also reads the old names of a
+  field (`execution_mode`, `execution_window_cron`, `compensation_job_slug`, `compensation_timeout_secs`, `active`),
+  because the manifest of a deployment keeps the document it was made with; a bundle is written with the new ones.
+- `Check(*Bundle)`: slugs, duplicates, schedules, run windows, time zones, schemas, retry policies, the graph of the steps,
   and circles of parents and of sub-pipelines.
-- `InvalidError` holds each `Problem` with its path, such as `resources.jobs[2].cron`. The read,
+- `InvalidError` holds each `Problem` with its path, such as `resources.schedules[2].cron`. The read,
   `Check` and `Diff` return it.
 - `Bundle.FillDefaults(Defaults)`: writes the default of each setting that is left out. `Defaults` holds those
   of the server's configuration; the others come from `domain`, where the API reads them too.
@@ -28,6 +30,10 @@ checksum. It is a library: `internal/api` reads the project, writes what a diff 
   `steps.<step_ref>.<field>`. `DependencyOrder()` is the order of the kinds; a parent environment and a
   sub-pipeline come before what uses them.
 - `Desired` returns, for one entry, the resource an apply has to leave in the project, with the stored secrets in place.
+- `SchedulePermissions(entries)`: the permissions that the schedule changes of a diff need, as a list: `schedules:write`
+  and the trigger permission of each kind of target. The route checks them before the first write.
+- `ApplySchedule(ctx, db, scope, entry, into)`: writes one schedule entry through a `ScheduleStore`, which
+  `*store.Queries` is. `ScheduleInto` says which project and target, who asks, and the schedules the project has.
 - `Checksum(key, projectID, entries)`: names a diff, so that an apply can prove it does what a person saw.
   `Stale(key, projectID, checksum, entries)` names the entries that changed since.
 - `NewImportResult(diff, failures)`: tallies an apply, marking failed entries by index.
@@ -39,20 +45,20 @@ checksum. It is a library: `internal/api` reads the project, writes what a diff 
 ## Hides
 
 The YAML library, how a JSON value is written as plain YAML, the normal form two resources are
-compared in, how a subscription is matched with a stored one, and the tally rules.
+compared in, how a subscription and a schedule are matched with a stored one, and the tally rules.
 
 ## Seams
 
-None. It takes plain slugs and rows, not a store.
+`ScheduleStore`, with the two writes of a schedule. Everything else takes plain slugs and rows, not a store.
 
 ## Edges
 
-Imports `domain`, whose checks `api` uses on the same fields, and `crypto` for the secret formats. Imported by `api`
+Imports `domain`, whose checks `rest` uses on the same fields, and `crypto` for the secret formats. Imported by `rest`
 (`bundle_routes.go`, `bundle_apply.go`, `deployment_versions.go`).
 
 ## Data
 
-None. It reads rows its caller passes and writes nothing.
+None of its own. It reads rows its caller passes, and only `ApplySchedule` writes, through the store it is given.
 
 ## How it works
 
@@ -86,14 +92,27 @@ None. It reads rows its caller passes and writes nothing.
 - Subscriptions match by URL: the exact one, or else the one whose URL exports to it. A redacted URL
   that fits none or more than one is refused, because two can differ only in a token. An export writes one
   for each URL: the active one, or else the first the caller passed.
+- A bundle that leaves out the `kinds` of a subscription asks for every kind, as a stored one with none does. The order of
+  the kinds and a list of all of them are no change.
 - An import never creates a workflow: only its code does. A bundle that names one the project lacks
   is refused.
 - `Check` looks only at what the bundle holds. Limits, permissions, the addresses of endpoints and the rules of
   each step type are the API's, and the store refuses a circle that goes through a pipeline the bundle does not name.
 - Resources are keyed by slug, not id, so a bundle moves between projects.
-- The read refuses unknown fields, so a field added to a spec needs a new `Version`.
+- A schedule is keyed by its target and its name, so another name is another schedule and the old one stays. The slug of
+  a workflow is its own only in its environment, so a schedule of a workflow says `environment_slug` too. A schedule
+  that a bundle creates follows its target to the environment that target is in.
+- Whether a schedule is paused does not travel, as for a job: an import that resumed what a person paused would start
+  runs nobody asked for. A paused schedule that arrives in another project is not paused there.
+- A diff lists the schedules of the project in the order of `ExportInput.Schedules` by id, and then the new ones. Apply
+  them in this order: the schedule leader locks schedules in the order of their ids, and two orders would let an apply
+  and the leader wait for each other.
+- `ApplySchedule` writes only the fields that differ, so a change of the payload alone leaves the next time where it is.
+- The schedules of an archived workflow are left out, as the workflow is.
+- The read refuses unknown fields, so a field added to a spec needs a new `Version`. Version 1, in which a job or a
+  pipeline held its cron, is refused with what to write in its place.
 - A new field of a create or update request or of the stored type has to be carried here, or be left out with
-  its reason in `TestBUN001_EverySettingTravelsInABundle` of `internal/api`, which fails otherwise.
+  its reason in `TestBUN001_EverySettingTravelsInABundle` of `internal/rest`, which fails otherwise.
 - Aliases, merge keys, more than 1 MiB, more than 128 levels and more than `MaxResources` resources
   are refused, so a small document cannot grow in memory.
 
@@ -101,11 +120,11 @@ None. It reads rows its caller passes and writes nothing.
 
 Unit tests cover round trips, redaction (including a security test of the YAML output), checks, diffs
 and edge cases. `everySetting` gives each setting a value other than its default; the tests export it, read it
-back, and change each field in turn. `FuzzTOOL112ImportBundle` takes any document through the read, the diff, a write and a
+back, and change each field in turn. An integration test applies the schedules of one project to another. `FuzzTOOL112ImportBundle` takes any document through the read, the diff, a write and a
 second read. Scenario prefix: `BUN`.
 
 ## Changing it
 
 A change of the format changes `apps/docs/concepts/bundles.mdx` too. A new setting needs no code in the apply when a
-request of `internal/api` has it under the same name (`bundle_settings.go`), and an apply over a database is tested in
-`internal/api/bundle_apply_integration_test.go`.
+request of `internal/rest` has it under the same name (`bundle_settings.go`), and an apply over a database is tested in
+`internal/rest/bundle_apply_integration_test.go`.

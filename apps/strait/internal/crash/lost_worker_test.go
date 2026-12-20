@@ -41,7 +41,7 @@ func TestLostWorkerRunEnds(t *testing.T) {
 	job := func(t *testing.T, name string, attempts int) string {
 		t.Helper()
 		jobID, err := g.CreateJobWith(ctx, JobSpec{Name: name, MaxAttempts: attempts, TimeoutSecs: 60}, JobOptions{
-			Fields: map[string]any{"execution_mode": "worker", "queue_name": workerQueue},
+			Fields: map[string]any{"dispatch_mode": "worker", "queue_name": workerQueue},
 		})
 		require.NoError(t, err)
 		return jobID

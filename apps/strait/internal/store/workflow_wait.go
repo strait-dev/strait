@@ -703,7 +703,8 @@ const workflowEventCandidatesSQL = `
 SELECT e.id::text, e.received_at, e.payload::text
 FROM events e
 WHERE e.project_id = $1::uuid AND e.event_key = $2 AND e.received_at >= $3
-  AND e.reaches_jobs AND (e.any_environment OR e.environment_id IS NOT DISTINCT FROM $4::uuid)
+  AND e.reaches_jobs AND CASE WHEN e.any_environment THEN ($4::uuid = ANY(e.except_environment_ids)) IS NOT TRUE
+	ELSE e.environment_id IS NOT DISTINCT FROM $4::uuid END
   AND (e.received_at, e.id) > ($6::timestamptz, $7::uuid)
   AND NOT EXISTS (
 	SELECT 1 FROM workflow_run_waits u WHERE u.project_id = $1::uuid AND u.run_id = $5::uuid AND u.matched_event_id = e.id)

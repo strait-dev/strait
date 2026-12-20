@@ -12,9 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/approvals"
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
+	"strait/internal/rest"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tracelog/pipetrace"
 )
@@ -40,7 +41,7 @@ func newCostGateRig(t *testing.T) *costGateRig {
 			INSERT INTO project_roles (project_id, name, permissions) VALUES ($1, 'approver', ARRAY[$2::text]) RETURNING id
 		)
 		INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $1, $3, id FROM role`,
-		rig.projectID, domain.ScopePipelinesWrite, costGateApprover)
+		rig.projectID, domain.PermissionPipelinesWrite, costGateApprover)
 	require.NoError(t, err)
 	return rig
 }
@@ -128,10 +129,10 @@ func (r *costGateRig) answer(t *testing.T, runID, verdict, reason string) {
 	t.Helper()
 	body, err := json.Marshal(map[string]string{"verdict": verdict, "reason_code": reason})
 	require.NoError(t, err)
-	req := authedRequest(http.MethodPost, "/v1/approvals/"+r.approvalOf(t, runID)+"/decide", string(body), r.projectID)
+	req := authedRequest(http.MethodPost, "/v2/approvals/"+r.approvalOf(t, runID)+"/decide", string(body), r.projectID)
 	req.Header.Set("X-Actor-Id", costGateApprover)
 	w := httptest.NewRecorder()
-	r.srv.ServeHTTP(w, req)
+	publicidtest.Customer(r.srv).ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
 
@@ -140,10 +141,10 @@ func (r *costGateRig) trigger(t *testing.T, pipelineID string) string {
 	return asString(t, wfTriggerPipeline(t, r.srv, pipelineID, r.projectID, nil, nil), "id")
 }
 
-func createPipelineStatus(t *testing.T, srv *api.Server, projectID string, steps []map[string]any) *httptest.ResponseRecorder {
+func createPipelineStatus(t *testing.T, srv *rest.Server, projectID string, steps []map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
 	body := map[string]any{"project_id": projectID, "name": "Gate", "slug": "cost-gate-bad-" + newID(), "steps": steps}
-	return wfDoReqIn(srv, projectID, http.MethodPost, "/v1/pipelines/", mustJSON(t, body))
+	return wfDoReqIn(srv, projectID, http.MethodPost, "/v2/pipelines/", mustJSON(t, body))
 }
 
 // The founder's decision of 2026-12-15: the API that creates and updates a
@@ -155,28 +156,28 @@ func TestPipelineCostGateE2E(t *testing.T) {
 		pipelineID := asString(t, wf, "id")
 		assertCostGate(t, stepOf(t, wf["steps"], "spend"), 1, 600, "approve")
 
-		w := rig.do(t, http.MethodGet, "/v1/pipelines/"+pipelineID, "")
+		w := rig.do(t, http.MethodGet, "/v2/pipelines/"+pipelineID, "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assertCostGate(t, stepOf(t, mustDecodeObject(t, w)["steps"], "spend"), 1, 600, "approve")
 
 		changed := map[string]any{"step_ref": "spend", "job_id": rig.jobID, "cost_gate_threshold_microusd": 250, "cost_gate_timeout_secs": 60, "cost_gate_default_action": "reject"}
-		w = rig.do(t, http.MethodPatch, "/v1/pipelines/"+pipelineID, mustJSON(t, map[string]any{"steps": []map[string]any{changed}}))
+		w = rig.do(t, http.MethodPatch, "/v2/pipelines/"+pipelineID, mustJSON(t, map[string]any{"steps": []map[string]any{changed}}))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		w = rig.do(t, http.MethodGet, "/v1/pipelines/"+pipelineID, "")
+		w = rig.do(t, http.MethodGet, "/v2/pipelines/"+pipelineID, "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assertCostGate(t, stepOf(t, mustDecodeObject(t, w)["steps"], "spend"), 250, 60, "reject")
 
 		drafted := map[string]any{"step_ref": "spend", "job_id": rig.jobID, "cost_gate_threshold_microusd": 9000}
-		w = rig.do(t, http.MethodPut, "/v1/pipelines/"+pipelineID+"/draft", mustJSON(t, map[string]any{"definition": map[string]any{"steps": []map[string]any{drafted}}}))
+		w = rig.do(t, http.MethodPut, "/v2/pipelines/"+pipelineID+"/draft", mustJSON(t, map[string]any{"definition": map[string]any{"steps": []map[string]any{drafted}}}))
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		w = rig.do(t, http.MethodGet, "/v1/pipelines/"+pipelineID+"/draft", "")
+		w = rig.do(t, http.MethodGet, "/v2/pipelines/"+pipelineID+"/draft", "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		definition, ok := mustDecodeObject(t, w)["definition"].(map[string]any)
 		require.True(t, ok)
 		assertCostGate(t, stepOf(t, definition["steps"], "spend"), 9000, 0, "")
-		w = rig.do(t, http.MethodPost, "/v1/pipelines/"+pipelineID+"/draft/publish", "")
+		w = rig.do(t, http.MethodPost, "/v2/pipelines/"+pipelineID+"/draft/publish", "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-		w = rig.do(t, http.MethodGet, "/v1/pipelines/"+pipelineID, "")
+		w = rig.do(t, http.MethodGet, "/v2/pipelines/"+pipelineID, "")
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		step := stepOf(t, mustDecodeObject(t, w)["steps"], "spend")
 		assert.InDelta(t, 9000, step["cost_gate_threshold_microusd"], 0)

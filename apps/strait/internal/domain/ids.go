@@ -27,11 +27,15 @@ const (
 	IDPrefixAPIKey               IDPrefix = "key"
 	IDPrefixRole                 IDPrefix = "role"
 	IDPrefixRoleAssignment       IDPrefix = "asg"
+	IDPrefixOIDCClaimMapping     IDPrefix = "oidc"
 	IDPrefixResourceGrant        IDPrefix = "grant"
+	IDPrefixTagPolicy            IDPrefix = "tpol"
+	IDPrefixSupportGrant         IDPrefix = "sgr"
 	IDPrefixCostBudget           IDPrefix = "bdg"
 	IDPrefixOutboxEvent          IDPrefix = "evt"
 	IDPrefixWebhookSubscription  IDPrefix = "whsub"
 	IDPrefixWebhookDelivery      IDPrefix = "whd"
+	IDPrefixWebhookURLReview     IDPrefix = "whr"
 	IDPrefixNotificationChannel  IDPrefix = "nch"
 	IDPrefixNotificationDelivery IDPrefix = "ndl"
 	IDPrefixLogDrain             IDPrefix = "drain"
@@ -41,6 +45,7 @@ const (
 	IDPrefixJob                  IDPrefix = "job"
 	IDPrefixJobVersion           IDPrefix = "jobv"
 	IDPrefixJobGroup             IDPrefix = "jgrp"
+	IDPrefixJobDependency        IDPrefix = "jdep"
 	IDPrefixRun                  IDPrefix = "run"
 	IDPrefixRunAttempt           IDPrefix = "att"
 	IDPrefixRunEvent             IDPrefix = "revt"
@@ -52,6 +57,7 @@ const (
 	IDPrefixSchedule             IDPrefix = "sched"
 	IDPrefixEventSource          IDPrefix = "esrc"
 	IDPrefixInboundEvent         IDPrefix = "inb"
+	IDPrefixEventTrigger         IDPrefix = "evtr"
 	IDPrefixRunWait              IDPrefix = "wait"
 	IDPrefixPipeline             IDPrefix = "pipe"
 	IDPrefixPipelineVersion      IDPrefix = "pipev"
@@ -60,7 +66,9 @@ const (
 	IDPrefixPipelineSimulation   IDPrefix = "psim"
 	IDPrefixWorkflow             IDPrefix = "wf"
 	IDPrefixWorkflowVersion      IDPrefix = "wfv"
+	IDPrefixWorkflowEndpoint     IDPrefix = "wfe"
 	IDPrefixWorkflowStep         IDPrefix = "wfstep"
+	IDPrefixWorkflowWait         IDPrefix = "wfwait"
 	IDPrefixTool                 IDPrefix = "tool"
 	IDPrefixAction               IDPrefix = "act"
 	IDPrefixActionAttempt        IDPrefix = "actatt"
@@ -75,6 +83,14 @@ const (
 	IDPrefixRecordSigningKey     IDPrefix = "rsk"
 	IDPrefixRecordCheckpoint     IDPrefix = "rckp"
 	IDPrefixRecordLegalHold      IDPrefix = "hold"
+	IDPrefixAuditDeadLetter      IDPrefix = "adl"
+	IDPrefixPipelineDeadLetter   IDPrefix = "pdl"
+	IDPrefixRunValue             IDPrefix = "val"
+	IDPrefixRunCheckpoint        IDPrefix = "ckpt"
+	IDPrefixRunResourceSnapshot  IDPrefix = "rsnap"
+	IDPrefixPipelineStep         IDPrefix = "pnode"
+	IDPrefixPipelinePolicy       IDPrefix = "ppol"
+	IDPrefixWorkerTask           IDPrefix = "wtask"
 )
 
 type idTablePrefix struct {
@@ -95,11 +111,15 @@ var idPrefixTable = mustIDPrefixTable([]idTablePrefix{
 	{table: "api_keys", prefix: IDPrefixAPIKey},
 	{table: "roles", prefix: IDPrefixRole},
 	{table: "role_assignments", prefix: IDPrefixRoleAssignment},
+	{table: "oidc_claim_mappings", prefix: IDPrefixOIDCClaimMapping},
 	{table: "resource_grants", prefix: IDPrefixResourceGrant},
+	{table: "tag_policies", prefix: IDPrefixTagPolicy},
+	{table: "support_grants", prefix: IDPrefixSupportGrant},
 	{table: "cost_budgets", prefix: IDPrefixCostBudget},
 	{table: "event_outbox", prefix: IDPrefixOutboxEvent},
 	{table: "webhook_subscriptions", prefix: IDPrefixWebhookSubscription},
 	{table: "webhook_deliveries", prefix: IDPrefixWebhookDelivery},
+	{table: "webhook_url_reviews", prefix: IDPrefixWebhookURLReview},
 	{table: "notification_channels", prefix: IDPrefixNotificationChannel},
 	{table: "notification_deliveries", prefix: IDPrefixNotificationDelivery},
 	{table: "log_drains", prefix: IDPrefixLogDrain},
@@ -109,6 +129,7 @@ var idPrefixTable = mustIDPrefixTable([]idTablePrefix{
 	{table: "jobs", prefix: IDPrefixJob},
 	{table: "job_versions", prefix: IDPrefixJobVersion},
 	{table: "job_groups", prefix: IDPrefixJobGroup},
+	{table: "job_dependencies", prefix: IDPrefixJobDependency},
 	{table: "runs", prefix: IDPrefixRun},
 	{table: "run_attempts", prefix: IDPrefixRunAttempt},
 	{table: "run_events", prefix: IDPrefixRunEvent},
@@ -120,6 +141,7 @@ var idPrefixTable = mustIDPrefixTable([]idTablePrefix{
 	{table: "schedules", prefix: IDPrefixSchedule},
 	{table: "event_sources", prefix: IDPrefixEventSource},
 	{table: "events", prefix: IDPrefixInboundEvent},
+	{table: "event_subscriptions", prefix: IDPrefixEventTrigger},
 	{table: "run_waits", prefix: IDPrefixRunWait},
 	{table: "pipelines", prefix: IDPrefixPipeline},
 	{table: "pipeline_versions", prefix: IDPrefixPipelineVersion},
@@ -128,7 +150,9 @@ var idPrefixTable = mustIDPrefixTable([]idTablePrefix{
 	{table: "pipeline_simulations", prefix: IDPrefixPipelineSimulation},
 	{table: "workflows", prefix: IDPrefixWorkflow},
 	{table: "workflow_versions", prefix: IDPrefixWorkflowVersion},
+	{table: "workflow_endpoints", prefix: IDPrefixWorkflowEndpoint},
 	{table: "workflow_steps", prefix: IDPrefixWorkflowStep},
+	{table: "workflow_run_waits", prefix: IDPrefixWorkflowWait},
 	{table: "tools", prefix: IDPrefixTool},
 	{table: "actions", prefix: IDPrefixAction},
 	{table: "action_attempts", prefix: IDPrefixActionAttempt},
@@ -143,6 +167,14 @@ var idPrefixTable = mustIDPrefixTable([]idTablePrefix{
 	{table: "record_signing_keys", prefix: IDPrefixRecordSigningKey},
 	{table: "record_checkpoints", prefix: IDPrefixRecordCheckpoint},
 	{table: "record_legal_holds", prefix: IDPrefixRecordLegalHold},
+	{table: "audit_events_deadletter", prefix: IDPrefixAuditDeadLetter},
+	{table: "pipeline_dead_letters", prefix: IDPrefixPipelineDeadLetter},
+	{table: "big_values", prefix: IDPrefixRunValue},
+	{table: "run_checkpoints", prefix: IDPrefixRunCheckpoint},
+	{table: "run_resource_snapshots", prefix: IDPrefixRunResourceSnapshot},
+	{table: "pipeline_steps", prefix: IDPrefixPipelineStep},
+	{table: "pipeline_policies", prefix: IDPrefixPipelinePolicy},
+	{table: "worker_tasks", prefix: IDPrefixWorkerTask},
 })
 
 const (
@@ -264,7 +296,7 @@ func EncodeID(prefix IDPrefix, id uuid.UUID) (string, error) {
 	if !prefix.declared() {
 		return "", &InvalidIDError{Reason: IDUnknownPrefix}
 	}
-	if !acceptedUUID(id) {
+	if !acceptedUUID(prefix, id) {
 		return "", &InvalidIDError{Reason: IDBadVersion, Expected: prefix}
 	}
 
@@ -368,16 +400,26 @@ func decodeIDSuffix(prefix IDPrefix, suffix string) (uuid.UUID, error) {
 	var id uuid.UUID
 	binary.BigEndian.PutUint64(id[:8], hi)
 	binary.BigEndian.PutUint64(id[8:], lo)
-	if !acceptedUUID(id) {
+	if !acceptedUUID(prefix, id) {
 		return fail(IDBadVersion)
 	}
 	return id, nil
 }
 
 // acceptedUUID admits version 7 and the nil UUID. The nil UUID is structurally
-// valid and no row ever has it, so a lookup of it finds nothing.
-func acceptedUUID(id uuid.UUID) bool {
-	return id == uuid.Nil || (id.Version() == 7 && id.Variant() == uuid.RFC4122)
+// valid and no row ever has it, so a lookup of it finds nothing. The review of a
+// webhook URL has no row: its id is made from the project and the URL, and is
+// version 8.
+func acceptedUUID(prefix IDPrefix, id uuid.UUID) bool {
+	const (
+		rowVersion       = 7
+		urlReviewVersion = 8
+	)
+	if id == uuid.Nil {
+		return true
+	}
+	known := id.Version() == rowVersion || prefix == IDPrefixWebhookURLReview && id.Version() == urlReviewVersion
+	return known && id.Variant() == uuid.RFC4122
 }
 
 // IDGenerator makes UUIDv7 values that increase within one process, even when

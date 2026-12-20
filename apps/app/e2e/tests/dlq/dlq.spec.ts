@@ -3,7 +3,7 @@ import { ApiHelper, expect, test } from "../../fixtures";
 import { clickUntilVisible, fillUntil } from "../../support/navigation";
 import { TestDataFactory } from "../../support/test-data";
 
-test.describe("Dead letter queue", () => {
+test.describe("Dead letters", () => {
   const api = new ApiHelper();
   const data = new TestDataFactory(api);
   let first: Awaited<ReturnType<TestDataFactory["deadLetterRun"]>>;
@@ -26,7 +26,7 @@ test.describe("Dead letter queue", () => {
   });
 
   const dlqRegion = (page: Page) =>
-    page.getByRole("region", { name: "Dead letter queue" });
+    page.getByRole("region", { name: "Dead letters" });
   const dlqRow = (page: Page, runId: string) =>
     dlqRegion(page)
       .getByRole("row")
@@ -34,13 +34,13 @@ test.describe("Dead letter queue", () => {
         has: page.getByRole("button", { name: `View run ${runId}` }),
       });
 
-  test("lists the dead-letter runs with the job and the error", async ({
+  test("lists the dead letters with the target and the error", async ({
     page,
   }) => {
     for (const fixture of [first, second]) {
       const row = dlqRow(page, fixture.run.id);
       await expect(row).toBeVisible();
-      await expect(row).toContainText(fixture.job.id.slice(0, 8));
+      await expect(row).toContainText(fixture.job.id.slice(-8));
       await expect(row).toContainText(
         /exhausted retries in e2e|endpoint returned 400/
       );
@@ -49,7 +49,14 @@ test.describe("Dead letter queue", () => {
 
   test("table has the expected columns", async ({ page }) => {
     const table = dlqRegion(page).getByRole("table");
-    for (const name of ["Run ID", "Job", "Error", "Attempts", "Failed at"]) {
+    for (const name of [
+      "Run ID",
+      "Kind",
+      "Target",
+      "Error",
+      "Attempts",
+      "Failed at",
+    ]) {
       await expect(
         table.getByRole("columnheader", { name, exact: true })
       ).toBeVisible();
@@ -78,7 +85,7 @@ test.describe("Dead letter queue", () => {
   });
 
   async function filterByErrorType(page: Page, errorType: string) {
-    const errorTypeField = page.getByRole("option", { name: "Error type" });
+    const errorTypeField = page.getByRole("option", { name: "Reason" });
     await clickUntilVisible(
       page.getByRole("button", { name: "Filter" }),
       errorTypeField
@@ -123,7 +130,7 @@ test.describe("Dead letter queue", () => {
   });
 
   test("replaying a dead-letter run through the API takes it out of the queue", async () => {
-    const fixture = await data.deadLetterRun("dlq-retry");
+    const fixture = await data.deadLetterRun("dlq-replay");
 
     const retried = await api.replayDlqEntry(fixture.run.id);
     expect((retried as { status?: string }).status).toBe("queued");
@@ -135,7 +142,7 @@ test.describe("Dead letter queue", () => {
   });
 
   test("purging a dead-letter run through the API removes the entry", async () => {
-    const fixture = await data.deadLetterRun("dlq-discard");
+    const fixture = await data.deadLetterRun("dlq-purge");
 
     await api.purgeDlqEntry(fixture.run.id);
 

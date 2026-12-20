@@ -43,6 +43,7 @@ import (
 
 	straitcrypto "strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -55,10 +56,10 @@ import (
 func createWorkerJob(t *testing.T, projectID, name, slug, queue string) map[string]any {
 	t.Helper()
 	body := fmt.Sprintf(
-		`{"project_id":%q,"name":%q,"slug":%q,"description":"worker e2e job","payload_schema":{"type":"object"},"endpoint_url":"https://example.com/cb","max_attempts":1,"timeout_secs":60,"execution_mode":"worker","queue_name":%q}`,
+		`{"project_id":%q,"name":%q,"slug":%q,"description":"worker e2e job","payload_schema":{"type":"object"},"endpoint_url":"https://example.com/cb","max_attempts":1,"timeout_secs":60,"dispatch_mode":"worker","queue_name":%q}`,
 		projectID, name, slug, queue,
 	)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body)
 	require.Equal(t, http.
 		StatusCreated, w.Code)
 
@@ -69,10 +70,10 @@ func createWorkerJob(t *testing.T, projectID, name, slug, queue string) map[stri
 func createHTTPJobWithSecret(t *testing.T, projectID, name, slug, endpointURL, secret string) map[string]any {
 	t.Helper()
 	body := fmt.Sprintf(
-		`{"project_id":%q,"name":%q,"slug":%q,"description":"http e2e job","payload_schema":{"type":"object"},"endpoint_url":%q,"max_attempts":1,"timeout_secs":30,"execution_mode":"http","endpoint_signing_secret":%q}`,
+		`{"project_id":%q,"name":%q,"slug":%q,"description":"http e2e job","payload_schema":{"type":"object"},"endpoint_url":%q,"max_attempts":1,"timeout_secs":30,"dispatch_mode":"http","endpoint_signing_secret":%q}`,
 		projectID, name, slug, endpointURL, secret,
 	)
-	w := doRequest(t, http.MethodPost, "/v1/jobs/", body)
+	w := doRequest(t, http.MethodPost, "/v2/jobs/", body)
 	require.Equal(t, http.
 		StatusCreated, w.Code)
 
@@ -84,7 +85,7 @@ func createHTTPJobWithSecret(t *testing.T, projectID, name, slug, endpointURL, s
 func triggerJobNoAssert(t *testing.T, jobID string) (int, map[string]any) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	testServer.ServeHTTP(w, authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{"payload":{}}`))
+	publicidtest.Customer(testServer).ServeHTTP(w, authedRequest(http.MethodPost, "/v2/jobs/"+jobID+"/trigger", `{"payload":{}}`))
 	var resp map[string]any
 	_ = json.NewDecoder(w.Body).Decode(&resp)
 	return w.Code, resp

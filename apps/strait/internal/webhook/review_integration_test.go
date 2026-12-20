@@ -178,11 +178,12 @@ func TestWebhookURLReview_EverySource(t *testing.T) {
 	}
 
 	t.Run("EVT-149 a delivery of each source waits when its URL is new", func(t *testing.T) {
-		job.WebhookURL = "https://job.example.com/changed"
-		run.Status = domain.RunStateCompleted
-		ofJob, err := l.st.EnqueueRunWebhook(ctx, job, run, 3)
+		_, err := testDB.Pool.Exec(ctx, `UPDATE jobs SET webhook_url = 'https://job.example.com/changed' WHERE id = $1`, job.ID)
 		require.NoError(t, err)
-		l.assertWaits(ofJob.ID)
+		require.NoError(t, l.st.UpdateRunStatus(ctx, run.ID, domain.RunStateQueued, domain.RunStateCanceled, nil))
+		var ofJob string
+		require.NoError(t, testDB.Pool.QueryRow(ctx, `SELECT id::text FROM webhook_deliveries WHERE run_id = $1 AND job_id = $2`, run.ID, job.ID).Scan(&ofJob))
+		l.assertWaits(ofJob)
 
 		w := wait("https://wait.example.com/changed")
 		ofWait := &domain.WebhookDelivery{
@@ -193,7 +194,7 @@ func TestWebhookURLReview_EverySource(t *testing.T) {
 		l.assertWaits(ofWait.ID)
 
 		urls := lo.Map(l.review().Waiting, func(u domain.WaitingWebhookURL, _ int) string { return u.WebhookURL })
-		assert.ElementsMatch(t, []string{job.WebhookURL, w.NotifyURL}, urls)
+		assert.ElementsMatch(t, []string{"https://job.example.com/changed", w.NotifyURL}, urls)
 		claimed, err := l.st.Queries.ClaimDueWebhookDeliveries(ctx, domain.WebhookClaim{Limit: 10, PerHost: 10})
 		require.NoError(t, err)
 		assert.Empty(t, claimed)

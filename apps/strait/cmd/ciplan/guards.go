@@ -32,14 +32,22 @@ var sourceGuards = []guard{
 		"TestComposeRuntimeContract", "TestComposeGRPCDefaultsRefusePublicPlaintext", "TestDevComposeRunsTheServerAsTheAppRole_CFG070",
 		"TestWRK220_SelfhostSplitProfile", "TestMigrateCreateNumbersAfterTheEmbeddedHistory",
 	}},
-	{dir: "internal/api", tests: []string{
+	{dir: "internal/rest", tests: []string{
 		"TestAuditSchemaGeneratedIsFresh", "TestDocsRequestExamplesMatchRuntimeOpenAPI_REST147",
 		"TestEveryAuditActionConstHasCallSite_REC011", "TestSecurityCIGates", "TestSecurityFindingRegistry",
 		"TestSecurityPentestMapping", "TestWorkflowProtocol_WFL231_TheOpenAPIDocumentNamesTheFieldsOfTheSchemas",
 		"TestWorkflowProtocol_WFL231_TheWorkerProtoCarriesTheFieldsOfTheCall",
 	}},
 	{dir: "internal/worker", tests: []string{"TestDUR095_DueTimesDoNotComeFromTheProcessClock", "TestHTTPDispatchMovesTheMetricOfItsAlert"}},
-	{dir: "internal/workers", tests: []string{"TestGeneratedProtocolCodeIsCurrent_PROTO043", "TestProtocolMessages"}},
+	{dir: "internal/workers", tests: []string{
+		"TestGeneratedProtocolCodeIsCurrent_PROTO043",
+		"TestProtocolMessages",
+		"TestSharedShapes_PROTO044_TheProtocolsHaveTheFieldsOfRest",
+		"TestSharedShapes_PROTO044_TheProtocolsHaveTheValuesOfRest",
+		"TestSpecExamples_PROTO044_EachParsesAndEveryMessageHasOne",
+		"TestSpecExamples_PROTO044_StepsFitTheWorkflowProtocol",
+		"TestStateTable_PROTO045_TheSpecShowsTheTableOfTheGateway",
+	}},
 	{dir: "internal/workflows", tests: []string{
 		"TestNewCallRequest_SignedEnvelope_PROTO039_WFL163", "TestProtocolMessages_WFL231_WhatTheServerSendsFitsTheSchemas",
 	}},

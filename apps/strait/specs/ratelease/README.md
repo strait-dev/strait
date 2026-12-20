@@ -48,7 +48,8 @@ Any slice size up to the cap is tried, so the sizing policy is not part of the p
 unique names in the model; the code names one by the expiry time of its key, which two windows of a
 key would share only if one began and ended early within the same millisecond. Left out: Redis and
 node clocks running at different rates, and the local fallback a node counts on its own while Redis
-does not answer (each node then admits up to the limit by itself).
+does not answer (each node then admits up to the limit by itself). When Redis answers again that count only refuses
+more requests until its window ends, so what a slice admits stays a subset of what is modeled here.
 
 ## Run
 

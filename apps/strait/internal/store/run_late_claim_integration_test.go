@@ -107,10 +107,6 @@ func TestDUR361_MoveWithoutAClaimFreesTheClaimTakenWhileItWaited(t *testing.T) {
 			_, err := f.q.CancelDescendantsOfRuns(ctx, []string{f.parentID}, time.Now(), "stop")
 			return err
 		}},
-		{"cancel of descendants", domain.RunStateCanceled, anyAttempt, func(f lateClaimRun) error {
-			_, err := f.q.CancelRunDescendants(ctx, f.parentID, time.Now(), "stop")
-			return err
-		}},
 		{"cancel of a job's runs", domain.RunStateCanceled, anyAttempt, func(f lateClaimRun) error {
 			_, err := f.q.CancelActiveRunsForJob(ctx, f.run.JobID, "stop")
 			return err

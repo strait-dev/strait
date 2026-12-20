@@ -109,12 +109,12 @@ type undoStore interface {
 	WakePipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, delay time.Duration) error
 	EndPipelineUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, state domain.UndoState) error
 	CancelIdleJobRunsByPipelineRun(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string, finishedAt time.Time, reason string) (int64, error)
-	ListUndoStepWork(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]storepkg.UndoStepWork, error)
+	ListUndoStepWork(ctx context.Context, scope storepkg.TenantScope, pipelineRunID string) ([]storepkg.UndoStepWork, error)
 	CreateUndoSteps(ctx context.Context, scope storepkg.ProjectScope, steps []domain.CompensationRun, from map[string]storepkg.ValueOwner) error
 	SettleUndoSteps(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) error
 	StartUndoSteps(ctx context.Context, scope storepkg.ProjectScope, ids, jobRunIDs []string) error
 	FailUndoStep(ctx context.Context, scope storepkg.ProjectScope, id, reason string) error
-	ListUndoSteps(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]domain.CompensationRun, error)
+	ListUndoSteps(ctx context.Context, scope storepkg.TenantScope, pipelineRunID string) ([]domain.CompensationRun, error)
 	HasPipelineRetry(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) (bool, error)
 	StartRunsHeldByUndo(ctx context.Context, scope storepkg.ProjectScope, pipelineRunID string) ([]string, error)
 }

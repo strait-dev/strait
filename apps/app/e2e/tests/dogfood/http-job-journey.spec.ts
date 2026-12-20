@@ -73,7 +73,7 @@ async function waitForLatestJobRunId(
 ) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    const runs = await api.listRuns({ job_id: jobId, limit: 10 });
+    const runs = await api.listRuns({ target_id: jobId, limit: 10 });
     const runId = runs.data[0]?.id;
     if (runId) {
       return runId;
@@ -95,7 +95,9 @@ async function setJobPausedThroughUI(
   for (let attempt = 0; attempt < 3; attempt++) {
     await button.click();
     const matched = await expect
-      .poll(async () => (await api.getJob(jobId)).paused, { timeout: 8000 })
+      .poll(async () => !!(await api.getJob(jobId)).paused_at, {
+        timeout: 8000,
+      })
       .toBe(paused)
       .then(
         () => true,
@@ -106,6 +108,8 @@ async function setJobPausedThroughUI(
     }
   }
   await expect
-    .poll(async () => (await api.getJob(jobId)).paused, { timeout: 15_000 })
+    .poll(async () => !!(await api.getJob(jobId)).paused_at, {
+      timeout: 15_000,
+    })
     .toBe(paused);
 }

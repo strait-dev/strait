@@ -45,7 +45,7 @@ func TestRelayCleanupFailed(t *testing.T) {
 
 		want := map[string]any{
 			"type": domain.WebhookEventCleanupFailed, "project_id": project, "run_id": run, "parent_run_id": parent,
-			"workflow_id": payload["workflow_id"], "version_id": payload["version_id"], "state": "failed",
+			"workflow_id": payload["workflow_id"], "version_id": payload["version_id"], "status": "failed",
 			"failure_reason": "non_retryable", "timestamp": "2026-03-04T05:06:07Z",
 			"event_id": domain.PublicEventID(memory.events[0].ID), "seq": float64(1), "version": float64(1),
 		}

@@ -61,6 +61,8 @@ type Saver struct {
 	schemas *domain.WorkflowInputSchemas
 	// values reads the input of an invoke of a workflow sent by reference, for that check.
 	values ValueLoader
+	// limits are the limits of each project, nil for the defaults.
+	limits *LimitsCache
 }
 
 const (
@@ -158,6 +160,9 @@ func (s *Saver) save(ctx context.Context, caller Caller, req *SaveRequest) (*Sav
 		return nil, err
 	}
 	if err := checkCleanupSave(caller, req); err != nil {
+		return nil, err
+	}
+	if err := s.checkBranches(ctx, caller, req); err != nil {
 		return nil, err
 	}
 	if isWaitSave(req) {

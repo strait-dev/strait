@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"math"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,87 +20,26 @@ import (
 	"strait/internal/testutil/tasks"
 )
 
-// 1. asFloat edge cases (condition.go, 37.5% coverage)
+// 1. Operands that are not JSON numbers (condition.go).
 
-func TestAsFloat_Adversarial(t *testing.T) {
+func TestCompareNumberOperandsRefusesWhatIsNoNumber(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name   string
-		input  any
-		wantF  float64
-		wantOK bool
-	}{
-		// Covered types
-		{name: "float64 zero", input: float64(0), wantF: 0, wantOK: true},
-		{name: "float64 positive", input: float64(3.14), wantF: 3.14, wantOK: true},
-		{name: "float64 negative", input: float64(-99.9), wantF: -99.9, wantOK: true},
-		{name: "float64 max", input: math.MaxFloat64, wantF: math.MaxFloat64, wantOK: true},
-		{name: "float64 smallest nonzero", input: math.SmallestNonzeroFloat64, wantF: math.SmallestNonzeroFloat64, wantOK: true},
-		{name: "float64 NaN", input: math.NaN(), wantOK: true}, // NaN != NaN, checked below
-		{name: "float64 +Inf", input: math.Inf(1), wantF: math.Inf(1), wantOK: true},
-		{name: "float64 -Inf", input: math.Inf(-1), wantF: math.Inf(-1), wantOK: true},
-		{name: "float32 positive", input: float32(1.5), wantF: float64(float32(1.5)), wantOK: true},
-		{name: "float32 zero", input: float32(0), wantF: 0, wantOK: true},
-		{name: "int zero", input: int(0), wantF: 0, wantOK: true},
-		{name: "int positive", input: int(42), wantF: 42, wantOK: true},
-		{name: "int negative", input: int(-1), wantF: -1, wantOK: true},
-		{name: "int64 zero", input: int64(0), wantF: 0, wantOK: true},
-		{name: "int64 max", input: int64(math.MaxInt64), wantF: float64(math.MaxInt64), wantOK: true},
-		{name: "int64 min", input: int64(math.MinInt64), wantF: float64(math.MinInt64), wantOK: true},
-		{name: "json.Number valid", input: json.Number("123.456"), wantF: 123.456, wantOK: true},
-		{name: "json.Number zero", input: json.Number("0"), wantF: 0, wantOK: true},
-		{name: "json.Number negative", input: json.Number("-7"), wantF: -7, wantOK: true},
-		{name: "json.Number very large", input: json.Number("1e308"), wantF: 1e308, wantOK: true},
-
-		// Unsupported types that must return false
-		// json.Number("NaN") and json.Number("Inf") parse successfully via strconv.ParseFloat,
-		// which Go's encoding/json.Number.Float64() uses internally.
-		{name: "json.Number NaN string", input: json.Number("NaN"), wantOK: true}, // NaN, checked specially
-		{name: "json.Number Inf string", input: json.Number("Inf"), wantF: math.Inf(1), wantOK: true},
-		{name: "json.Number empty", input: json.Number(""), wantF: 0, wantOK: false},
-		{name: "json.Number whitespace", input: json.Number(" "), wantF: 0, wantOK: false},
-		{name: "json.Number non-numeric", input: json.Number("abc"), wantF: 0, wantOK: false},
-		{name: "string numeric", input: "42", wantF: 0, wantOK: false},
-		{name: "string NaN", input: "NaN", wantF: 0, wantOK: false},
-		{name: "string Inf", input: "Inf", wantF: 0, wantOK: false},
-		{name: "string -Inf", input: "-Inf", wantF: 0, wantOK: false},
-		{name: "string empty", input: "", wantF: 0, wantOK: false},
-		{name: "string whitespace", input: "  ", wantF: 0, wantOK: false},
-		{name: "bool true", input: true, wantF: 0, wantOK: false},
-		{name: "bool false", input: false, wantF: 0, wantOK: false},
-		{name: "nil", input: nil, wantF: 0, wantOK: false},
-		{name: "int8", input: int8(1), wantF: 0, wantOK: false},
-		{name: "int16", input: int16(1), wantF: 0, wantOK: false},
-		{name: "int32", input: int32(1), wantF: 0, wantOK: false},
-		{name: "uint", input: uint(1), wantF: 0, wantOK: false},
-		{name: "uint64", input: uint64(1), wantF: 0, wantOK: false},
-		{name: "slice", input: []int{1}, wantF: 0, wantOK: false},
-		{name: "map", input: map[string]int{"a": 1}, wantF: 0, wantOK: false},
-		{name: "struct", input: struct{}{}, wantF: 0, wantOK: false},
+	one := json.Number("1")
+	for _, operand := range []any{
+		json.Number("NaN"), json.Number("Inf"), json.Number(""), json.Number(" "), json.Number("abc"),
+		"42", "NaN", "", true, nil, 1, 1.5,
+		[]any{one},
+		map[string]any{"a": one},
+	} {
+		_, ok := compareNumberOperands(operand, one)
+		assert.False(t, ok, "%#v on the left", operand)
+		_, ok = compareNumberOperands(one, operand)
+		assert.False(t, ok, "%#v on the right", operand)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			gotF, gotOK := asFloat(tt.input)
-			require.Equal(t, tt.
-				wantOK, gotOK)
-
-			if !gotOK {
-				return
-			}
-			// Special handling for NaN since NaN != NaN.
-			if tt.name == "float64 NaN" || tt.name == "json.Number NaN string" {
-				require.True(t, math.
-					IsNaN(gotF))
-
-				return
-			}
-			require.InDelta(t, tt.
-				wantF, gotF, 1e-9)
-		})
-	}
+	order, ok := compareNumberOperands(json.Number("-7"), one)
+	assert.True(t, ok)
+	assert.Negative(t, order)
 }
 
 // Verify that numeric comparisons through EvaluateCondition fail gracefully

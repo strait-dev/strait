@@ -31,25 +31,21 @@ import {
   useCreateJob,
   useUpdateJob,
 } from "@/hooks/api/use-jobs";
-import { BriefcaseIcon, ClockIcon } from "@/lib/icons";
-
-type JobFormKind = "job" | "schedule";
+import { BriefcaseIcon } from "@/lib/icons";
 
 export type JobFormState = {
   name: string;
   description: string;
   endpoint_url: string;
-  cron: string;
   max_attempts: string;
   timeout_secs: string;
   retry_strategy: NonNullable<JobMutationInput["retry_strategy"]>;
-  execution_mode: NonNullable<JobMutationInput["execution_mode"]>;
+  dispatch_mode: NonNullable<JobMutationInput["dispatch_mode"]>;
   queue_name: string;
   enabled: boolean;
 };
 
 type Props = {
-  kind: JobFormKind;
   job?: Job | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -63,27 +59,25 @@ const retryStrategies: JobFormState["retry_strategy"][] = [
   "custom",
 ];
 
-const executionModes: JobFormState["execution_mode"][] = ["http", "worker"];
+const executionModes: JobFormState["dispatch_mode"][] = ["http", "worker"];
 
-function initialState(kind: JobFormKind, job?: Job | null): JobFormState {
+function initialState(job?: Job | null): JobFormState {
   return {
     name: job?.name ?? "",
     description: job?.description ?? "",
     endpoint_url: job?.endpoint_url ?? "",
-    cron: job?.cron ?? (kind === "schedule" ? "*/5 * * * *" : ""),
     max_attempts: String(job?.max_attempts ?? 3),
     timeout_secs: String(job?.timeout_secs ?? 300),
     retry_strategy:
       (job?.retry_strategy as JobFormState["retry_strategy"]) ?? "exponential",
-    execution_mode:
-      (job?.execution_mode as JobFormState["execution_mode"]) ?? "http",
+    dispatch_mode:
+      (job?.dispatch_mode as JobFormState["dispatch_mode"]) ?? "http",
     queue_name: job?.queue ?? "",
     enabled: job?.enabled ?? true,
   };
 }
 
 export default function JobFormDialog({
-  kind,
   job,
   open,
   onOpenChange,
@@ -91,26 +85,16 @@ export default function JobFormDialog({
 }: Props) {
   const createJob = useCreateJob();
   const updateJob = useUpdateJob();
-  const initialForm = initialState(kind, job);
+  const initialForm = initialState(job);
   const [formUpdates, setFormUpdates] = useState<Partial<JobFormState>>({});
   const [error, setError] = useState<string | null>(null);
   const form = { ...initialForm, ...formUpdates };
   const isEditing = Boolean(job?.id);
   const isPending = createJob.isPending || updateJob.isPending;
-  const labels =
-    kind === "schedule"
-      ? {
-          title: isEditing ? "Edit schedule" : "Create schedule",
-          description:
-            "Configure a cron-enabled job that Strait can run on schedule or on demand.",
-          submit: isEditing ? "Save schedule" : "Create schedule",
-        }
-      : {
-          title: isEditing ? "Edit job" : "Create job",
-          description:
-            "Configure a job that Strait can trigger over HTTP or dispatch to a connected worker.",
-          submit: isEditing ? "Save job" : "Create job",
-        };
+  const labels = {
+    title: isEditing ? "Edit job" : "Create job",
+    submit: isEditing ? "Save job" : "Create job",
+  };
 
   function update<K extends keyof JobFormState>(
     key: K,
@@ -128,7 +112,7 @@ export default function JobFormDialog({
   }
 
   async function submit() {
-    const payload = buildPayload(kind, form);
+    const payload = buildPayload(form);
     if ("error" in payload) {
       setError(payload.error);
       return;
@@ -151,9 +135,9 @@ export default function JobFormDialog({
         : await toast.promise(
             createJob.mutateAsync(payload.data as CreateJobInput),
             {
-              loading: `Creating ${kind}...`,
-              success: `${kind === "schedule" ? "Schedule" : "Job"} created.`,
-              error: `Failed to create ${kind}.`,
+              loading: "Creating job...",
+              success: "Job created.",
+              error: "Failed to create job.",
             }
           );
       onSaved?.(saved);
@@ -174,13 +158,13 @@ export default function JobFormDialog({
         >
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <HugeiconsIcon
-                className="size-4"
-                icon={kind === "schedule" ? ClockIcon : BriefcaseIcon}
-              />
+              <HugeiconsIcon className="size-4" icon={BriefcaseIcon} />
               {labels.title}
             </DialogTitle>
-            <DialogDescription>{labels.description}</DialogDescription>
+            <DialogDescription>
+              Configure a job that Strait can trigger over HTTP or dispatch to a
+              connected worker.
+            </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 py-4 sm:grid-cols-2">
@@ -190,9 +174,7 @@ export default function JobFormDialog({
                 autoFocus
                 id="job-name"
                 onChange={(event) => update("name", event.target.value)}
-                placeholder={
-                  kind === "schedule" ? "Nightly cleanup" : "Send welcome email"
-                }
+                placeholder="Send welcome email"
                 value={form.name}
               />
             </Field>
@@ -217,11 +199,11 @@ export default function JobFormDialog({
               <Select
                 onValueChange={(value) =>
                   update(
-                    "execution_mode",
-                    value as JobFormState["execution_mode"]
+                    "dispatch_mode",
+                    value as JobFormState["dispatch_mode"]
                   )
                 }
-                value={form.execution_mode}
+                value={form.dispatch_mode}
               >
                 <SelectTrigger id="job-execution-mode">
                   <SelectValue />
@@ -248,7 +230,7 @@ export default function JobFormDialog({
               />
             </Field>
 
-            {form.execution_mode === "http" ? (
+            {form.dispatch_mode === "http" ? (
               <Field className="sm:col-span-2">
                 <FieldLabel htmlFor="job-endpoint-url">Endpoint URL</FieldLabel>
                 <Input
@@ -312,18 +294,6 @@ export default function JobFormDialog({
               </Select>
             </Field>
 
-            <Field>
-              <FieldLabel htmlFor="job-cron">
-                Cron {kind === "schedule" ? "" : "(optional)"}
-              </FieldLabel>
-              <Input
-                id="job-cron"
-                onChange={(event) => update("cron", event.target.value)}
-                placeholder="*/5 * * * *"
-                value={form.cron}
-              />
-            </Field>
-
             <Field className="sm:col-span-2">
               <label
                 className="flex items-center gap-2 text-sm"
@@ -375,13 +345,11 @@ export function updateBody(
 }
 
 function buildPayload(
-  kind: JobFormKind,
   form: JobFormState
 ): { data: CreateJobInput } | { error: string } {
   const name = form.name.trim();
-  const executionMode = form.execution_mode;
+  const executionMode = form.dispatch_mode;
   const endpointURL = form.endpoint_url.trim();
-  const cron = form.cron.trim();
   const maxAttempts = Number(form.max_attempts);
   const timeoutSecs = Number(form.timeout_secs);
 
@@ -390,9 +358,6 @@ function buildPayload(
   }
   if (executionMode === "http" && !endpointURL) {
     return { error: "Endpoint URL is required for HTTP jobs." };
-  }
-  if (kind === "schedule" && !cron) {
-    return { error: "Cron is required for schedules." };
   }
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     return { error: "Max attempts must be at least 1." };
@@ -406,11 +371,10 @@ function buildPayload(
       name,
       description: form.description.trim(),
       endpoint_url: executionMode === "http" ? endpointURL : undefined,
-      cron,
       max_attempts: maxAttempts,
       timeout_secs: timeoutSecs,
       retry_strategy: form.retry_strategy,
-      execution_mode: executionMode,
+      dispatch_mode: executionMode,
       queue_name: form.queue_name.trim(),
       enabled: form.enabled,
     },

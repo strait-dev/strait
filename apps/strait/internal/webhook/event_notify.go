@@ -38,6 +38,7 @@ import (
 	"strait/internal/deadletter"
 	"strait/internal/domain"
 	"strait/internal/httputil"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/telemetry"
 )
@@ -56,7 +57,7 @@ type DeliveryStore interface {
 	UpdateWebhookDelivery(ctx context.Context, d *domain.WebhookDelivery) error
 	ClaimDueWebhookDeliveries(ctx context.Context, claim domain.WebhookClaim) ([]domain.WebhookDelivery, error)
 	UpdateEventTriggerNotifyStatus(ctx context.Context, id string, notifyStatus string) error
-	GetWebhookSubscriptionSecrets(ctx context.Context, subscriptionID string) (string, string, *time.Time, error)
+	GetWebhookSubscriptionSending(ctx context.Context, subscriptionID string) (*store.WebhookSubscriptionSending, error)
 }
 
 // SecretDecryptor decrypts webhook signing secrets that were stored encrypted
@@ -106,6 +107,7 @@ type DeliveryWorker struct {
 	metrics               *telemetry.Metrics
 	chExporter            *clickhouse.Exporter
 	secretDecryptor       SecretDecryptor
+	projectSecrets        ProjectWebhookSecrets
 	maxPayloadBytes       int64
 	batchByURL            bool
 	maxBatchSize          int
@@ -351,7 +353,7 @@ func marshalDeliveryFallbackPayload(d *domain.WebhookDelivery) json.RawMessage {
 	out, _ := json.Marshal(struct { //nolint:errchkjson // two strings always marshal
 		TriggerID  string `json:"trigger_id"`
 		DeliveryID string `json:"delivery_id"`
-	}{TriggerID: d.EventTriggerID, DeliveryID: d.ID})
+	}{TriggerID: publicid.Encode(domain.IDPrefixRunWait, d.EventTriggerID), DeliveryID: publicDeliveryID(d)})
 	return out
 }
 
@@ -517,10 +519,10 @@ func (n *DeliveryWorker) attemptBatchDelivery(ctx context.Context, webhookURL st
 		deliveries[i].Attempts++
 		extractedPayloads[i] = extractPayload(&deliveries[i])
 		items[i] = batchPayloadItem{
-			DeliveryID: deliveries[i].ID,
+			DeliveryID: publicDeliveryID(&deliveries[i]),
 			DedupeKey:  dedupeKey(&deliveries[i]),
 			EventID:    publicEventID(&deliveries[i]),
-			Payload:    extractedPayloads[i],
+			Payload:    publicid.Object(extractedPayloads[i]),
 		}
 	}
 
@@ -941,21 +943,21 @@ func applyDeliveryMetadataHeaders(req *http.Request, d *domain.WebhookDelivery) 
 	headers[headerContentTypeKey] = contentTypeJSONValue
 	i := 0
 	if d.EventTriggerID != "" {
-		values[i] = d.EventTriggerID
+		values[i] = publicid.Encode(domain.IDPrefixRunWait, d.EventTriggerID)
 		headers[headerTriggerIDKey] = values[i : i+1 : i+1]
 		i++
 	}
 	if d.RunID != "" {
-		values[i] = d.RunID
+		values[i] = publicid.Encode(domain.IDPrefixRun, d.RunID)
 		headers[headerRunIDKey] = values[i : i+1 : i+1]
 		i++
 	}
 	if d.JobID != "" {
-		values[i] = d.JobID
+		values[i] = publicid.Encode(domain.IDPrefixJob, d.JobID)
 		headers[headerJobIDKey] = values[i : i+1 : i+1]
 		i++
 	}
-	values[i] = d.ID
+	values[i] = publicDeliveryID(d)
 	headers[headerDeliveryIDKey] = values[i : i+1 : i+1]
 	i++
 	values[i] = deliveryAttemptHeader(d.Attempts, d.MaxAttempts)
@@ -978,30 +980,35 @@ func deliveryAttemptHeader(attempts, maxAttempts int) string {
 	return string(out)
 }
 
-func (n *DeliveryWorker) deliverySigningSecrets(ctx context.Context, d *domain.WebhookDelivery) (deliverySigningSecrets, error) {
+// deliverySigningSecrets are the secrets that sign d: those of its subscription, read for this send, or those of
+// the project or the job for a delivery of no subscription.
+func (n *DeliveryWorker) deliverySigningSecrets(
+	ctx context.Context,
+	d *domain.WebhookDelivery,
+	sending subscriptionRead,
+) (deliverySigningSecrets, error) {
 	if d.SubscriptionID == "" {
-		if d.WebhookSecret == "" {
-			return deliverySigningSecrets{}, nil
+		ofProject, err := n.projectSigningSecrets(ctx, d)
+		if err != nil || ofProject.current != "" || d.WebhookSecret == "" {
+			return ofProject, err
 		}
 		return deliverySigningSecrets{
 			current: n.maybeDecryptSecret(d.ID, "job", d.WebhookSecret),
 		}, nil
 	}
 
-	secret, prevSecret, graceExpires, err := n.store.GetWebhookSubscriptionSecrets(ctx, d.SubscriptionID)
-	if err != nil {
-		n.logger.Warn("failed to look up webhook signing secret", "delivery_id", d.ID, "subscription_id", d.SubscriptionID, "error", err)
-		return deliverySigningSecrets{}, err
+	if sending.err != nil {
+		return deliverySigningSecrets{}, sending.err
 	}
-
-	current := n.maybeDecryptSecret(d.ID, "current", secret)
+	sub := sending.sub
+	current := n.maybeDecryptSecret(d.ID, "current", sub.Secret)
 	if current == "" {
 		return deliverySigningSecrets{}, errors.New("webhook subscription signing secret unavailable")
 	}
 	return deliverySigningSecrets{
 		current:              current,
-		previous:             n.maybeDecryptSecret(d.ID, "previous", prevSecret),
-		previousGraceExpires: graceExpires,
+		previous:             n.maybeDecryptSecret(d.ID, "previous", sub.PreviousSecret),
+		previousGraceExpires: sub.PreviousExpiresAt,
 	}, nil
 }
 
@@ -1013,8 +1020,13 @@ func applyDeliverySignatureHeaders(
 	secrets deliverySigningSecrets,
 	now time.Time,
 ) {
-	req.Header.Set("X-Strait-Idempotency-Key", computeIdempotencyKeyString(secrets.current, d.ID, d.Attempts))
-	req.Header.Set("X-Strait-Replay-Key", computeReplayKeyString(secrets.current, d.ID))
+	keyID := d.ID
+	if secrets.current == "" {
+		// Without a secret the two keys show the id instead of a hash of it.
+		keyID = publicDeliveryID(d)
+	}
+	req.Header.Set("X-Strait-Idempotency-Key", computeIdempotencyKeyString(secrets.current, keyID, d.Attempts))
+	req.Header.Set("X-Strait-Replay-Key", computeReplayKeyString(secrets.current, keyID))
 	if secrets.current == "" {
 		return
 	}
@@ -1027,6 +1039,16 @@ func applyDeliverySignatureHeaders(
 		req.Header.Set("X-Strait-Signature-Old", oldSig)
 		req.Header.Set("X-Webhook-Signature-Old", oldSig)
 	}
+}
+
+// enqueueAttemptEvent records an attempt of d that began at start for the delivery analytics.
+func (n *DeliveryWorker) enqueueAttemptEvent(d *domain.WebhookDelivery, start time.Time) {
+	durationMs := uint64(max(time.Since(start).Milliseconds(), 0))
+	eventType := "run_webhook"
+	if d.EventTriggerID != "" {
+		eventType = "event_trigger_notify"
+	}
+	n.enqueueDeliveryEvent(d, durationMs, eventType)
 }
 
 // attemptDelivery makes one HTTP request for a delivery.
@@ -1046,6 +1068,13 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	))
 	defer span.End()
 
+	// A delivery that follows its subscription without a request is no attempt: it is not timed and
+	// not counted for the receiver.
+	sending, settled := n.readSubscription(ctx, d, now)
+	if settled {
+		return
+	}
+
 	defer func() {
 		if n.metrics != nil {
 			n.metrics.WebhookDeliveryDuration.Record(ctx, time.Since(start).Seconds())
@@ -1053,14 +1082,7 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	}()
 
 	// Enqueue ClickHouse record after every delivery attempt (success or failure).
-	defer func() { //nolint:contextcheck // the analytics record is kept even when ctx is cancelled
-		durationMs := uint64(max(time.Since(start).Milliseconds(), 0))
-		eventType := "run_webhook"
-		if d.EventTriggerID != "" {
-			eventType = "event_trigger_notify"
-		}
-		n.enqueueDeliveryEvent(d, durationMs, eventType)
-	}()
+	defer n.enqueueAttemptEvent(d, start) //nolint:contextcheck // the analytics record is kept even when ctx is cancelled
 
 	if !n.checkDeliveryCircuit(ctx, d, now, span) {
 		return
@@ -1069,7 +1091,7 @@ func (n *DeliveryWorker) attemptDelivery(ctx context.Context, d *domain.WebhookD
 	d.Attempts++
 	n.recordAttempt(ctx, d, retryPolicy)
 
-	prepared, ok := n.prepareDeliveryRequest(ctx, d, now, span)
+	prepared, ok := n.prepareDeliveryRequest(ctx, d, sending, now, span)
 	if !ok {
 		return
 	}
@@ -1094,6 +1116,7 @@ type preparedDeliveryRequest struct {
 func (n *DeliveryWorker) prepareDeliveryRequest(
 	ctx context.Context,
 	d *domain.WebhookDelivery,
+	sending subscriptionRead,
 	now time.Time,
 	span trace.Span,
 ) (preparedDeliveryRequest, bool) {
@@ -1104,7 +1127,7 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 		span.SetStatus(codes.Error, errMsg)
 		return preparedDeliveryRequest{}, false
 	}
-	body := webhookDeliveryPayload(d)
+	body := publicid.Object(webhookDeliveryPayload(d))
 	if !n.recordAndValidatePayloadSize(ctx, d, body, now, span) {
 		return preparedDeliveryRequest{}, false
 	}
@@ -1124,15 +1147,15 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	applyDeliveryMetadataHeaders(req, d)
 	store.SetTraceHeaders(ctx, req.Header)
 
-	secrets, err := n.deliverySigningSecrets(ctx, d)
+	secrets, err := n.deliverySigningSecrets(ctx, d, sending)
 	if err != nil {
 		cancel()
 		n.releaseCircuit(ctx, breakerKey(deliveryTenantScope(*d), d.WebhookURL))
-		if errors.Is(err, store.ErrWebhookSubscriptionNotFound) {
-			n.cancelUnsubscribed(ctx, d)
-			return preparedDeliveryRequest{}, false
-		}
+		n.logger.Warn("failed to look up webhook signing secret", "delivery_id", d.ID, "subscription_id", d.SubscriptionID, "error", err)
 		errMsg := "webhook subscription signing secret unavailable"
+		if errors.Is(err, errProjectSecretUnavailable) {
+			errMsg = errProjectSecretUnavailable.Error()
+		}
 		n.recordFailure(ctx, d, now, true, errMsg)
 		span.SetStatus(codes.Error, errMsg)
 		return preparedDeliveryRequest{}, false
@@ -1141,17 +1164,56 @@ func (n *DeliveryWorker) prepareDeliveryRequest(
 	return preparedDeliveryRequest{request: req, cancel: cancel}, true
 }
 
-// cancelUnsubscribed ends a delivery whose subscription is gone. The delete cancels the deliveries it
-// sees. This one was queued while the delete was under way. Nothing was sent, so it uses no attempt.
-func (n *DeliveryWorker) cancelUnsubscribed(ctx context.Context, d *domain.WebhookDelivery) {
-	d.Attempts--
+// subscriptionRead is the subscription of a delivery as the send read it, or the error of that read.
+type subscriptionRead struct {
+	sub *store.WebhookSubscriptionSending
+	err error
+}
+
+// readSubscription reads the subscription of d once, at the send: where the delivery goes now, whether it may go,
+// and the secrets that sign it. settled reports that followSubscription ended or put back the delivery without a
+// request. A delivery of no subscription reads nothing.
+func (n *DeliveryWorker) readSubscription(ctx context.Context, d *domain.WebhookDelivery, now time.Time) (subscriptionRead, bool) {
+	if d.SubscriptionID == "" {
+		return subscriptionRead{}, false
+	}
+	var read subscriptionRead
+	read.sub, read.err = n.store.GetWebhookSubscriptionSending(ctx, d.SubscriptionID)
+	return read, n.followSubscription(ctx, d, read, now)
+}
+
+// followSubscription settles a delivery that does not go out as it was claimed, and reports whether it did.
+// A delivery of a deleted subscription, or of one that is off, is canceled with the reason as its error. One
+// whose subscription has another address now is put back, due at once: its outcome takes the new address,
+// which the review of URLs looks at. None of them sends a request or uses an attempt, so none counts against
+// the receiver: not for the circuit breaker, the dead letters or the numbers of its health.
+func (n *DeliveryWorker) followSubscription(ctx context.Context, d *domain.WebhookDelivery, read subscriptionRead, now time.Time) bool {
+	switch sub := read.sub; {
+	case errors.Is(read.err, store.ErrWebhookSubscriptionNotFound):
+		// The delete cancels the deliveries it sees. This one was queued while the delete was under way.
+		n.cancelDelivery(ctx, d, store.ErrWebhookDeliveryUnsubscribed)
+	case read.err != nil:
+		// The send reports the error as a failure to read the secret.
+		return false
+	case !sub.Active:
+		n.cancelDelivery(ctx, d, store.ErrWebhookDeliverySubscriptionOff)
+	case sub.WebhookURL != d.WebhookURL:
+		n.moveToSubscription(ctx, d, now)
+	default:
+		return false
+	}
+	return true
+}
+
+// cancelDelivery ends a claimed delivery that is not sent, with reason as its error.
+func (n *DeliveryWorker) cancelDelivery(ctx context.Context, d *domain.WebhookDelivery, reason error) {
 	d.Status = domain.WebhookStatusCanceled
 	d.NextRetryAt = nil
-	d.LastError = store.ErrWebhookDeliveryUnsubscribed.Error()
+	d.LastError = reason.Error()
 	updated, err := n.updateWebhookDelivery(ctx, d)
 	if err != nil {
 		// The claim runs out and the next one cancels it.
-		n.logger.Error("failed to cancel webhook delivery of a deleted subscription", "delivery_id", d.ID, "error", err)
+		n.logger.Error("failed to cancel webhook delivery", "delivery_id", d.ID, "reason", reason.Error(), "error", err)
 		return
 	}
 	if !updated {
@@ -1163,8 +1225,21 @@ func (n *DeliveryWorker) cancelUnsubscribed(ctx context.Context, d *domain.Webho
 			attribute.String("retry_policy", retryPolicyForDelivery(d)),
 		))
 	}
-	n.logger.Info("webhook delivery canceled because its subscription is deleted",
-		"delivery_id", d.ID, "subscription_id", d.SubscriptionID)
+	n.logger.Info("webhook delivery canceled", "delivery_id", d.ID, "subscription_id", d.SubscriptionID, "reason", reason.Error())
+}
+
+// moveToSubscription puts back a claimed delivery whose subscription has another address now.
+func (n *DeliveryWorker) moveToSubscription(ctx context.Context, d *domain.WebhookDelivery, now time.Time) {
+	d.Status = domain.WebhookStatusPending
+	d.NextRetryAt = &now
+	updated, err := n.updateWebhookDelivery(ctx, d)
+	if err != nil {
+		n.logger.Error("failed to move webhook delivery to the address of its subscription", "delivery_id", d.ID, "error", err)
+		return
+	}
+	if updated {
+		n.logger.Info("webhook delivery moved to the address of its subscription", "delivery_id", d.ID, "subscription_id", d.SubscriptionID)
+	}
 }
 
 func (n *DeliveryWorker) recordAndValidatePayloadSize(

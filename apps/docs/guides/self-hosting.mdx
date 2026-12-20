@@ -19,6 +19,7 @@ This is the fastest way to get everything running on one host.
 - [Docker](https://docs.docker.com/get-docker/) and Docker Compose 2.20 or later. The Compose files use `depends_on.required`, which an older one refuses. Check yours with `docker compose version`
 - 2 GB RAM minimum, 4 GB recommended
 - Ports 3000 and 8080 free
+- `openssl`, with which the setup script makes the [session key](#session-key)
 
 ### Quick start
 
@@ -28,7 +29,7 @@ cd strait
 make selfhost
 ```
 
-`make selfhost` generates secrets with `./packages/scripts/selfhost-init.sh`, then starts the stack with `docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d`. The server and dashboard images are built from your checkout, so the first start takes a few minutes.
+`make selfhost` runs `./packages/scripts/selfhost-init.sh`, which writes the secrets and the [session key](#session-key) to `.env.selfhost` and keeps those you have. It then starts the stack with `docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard up -d`. The server and dashboard images are built from your checkout, so the first start takes a few minutes.
 
 Check the API and open the dashboard:
 
@@ -46,6 +47,8 @@ make selfhost-down    # stop containers, keep data
 make selfhost-reset   # stop and wipe data and secrets
 ```
 
+A reset deletes `.env.selfhost` only after the database is gone. If Docker Compose cannot remove the stack, the script says so, keeps the file and exits with an error. The next start makes new secrets and a new session key.
+
 ### What runs
 
 | Service | Image | Host port | Purpose |
@@ -59,13 +62,37 @@ make selfhost-reset   # stop and wipe data and secrets
 
 Sign-up and password mail go through Resend. Set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in `.env.selfhost`: without a real key no verification mail is sent, so nobody can sign in to the dashboard. `RESEND_FROM_EMAIL` is the from address for the dashboard's mail and the API's notification email, on a domain verified in your Resend account. It has no default: with a real key and no address, the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting.
 
+### Session key
+
+When a person uses the dashboard, the dashboard calls the API as that person, with a token that it signs for each call and that lives at most 5 minutes. The API checks the signature.
+
+| Setting | Read by | What it is |
+|---|---|---|
+| `OIDC_PRIVATE_KEY_PEM` | The dashboard | The private key that signs. The API never gets it |
+| `SESSION_PUBLIC_KEY_PEM` | The API | The public half, which checks the signature |
+| `SESSION_ISSUER` | Both | Who signs. The stack sets it to `DASHBOARD_ORIGIN`, or `http://localhost:3000` |
+| `SESSION_AUDIENCE` | Both | Who the token is for. The stack sets it to `strait-dashboard`. It must differ from `OIDC_AUDIENCE` |
+
+Both keys are required. Compose refuses to start the stack without them, also when you start the API alone. `./packages/scripts/selfhost-init.sh` makes the pair and writes it to `.env.selfhost`. It never prints the private key and never replaces a key that is there. If the file has only the private key, the script adds the public half. Keep the double quotes around the values, because each one runs over several lines.
+
+To make a pair by hand, for a stack of your own:
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out session-key.pem
+openssl pkey -in session-key.pem -pubout -out session-key.pub.pem
+```
+
+To replace the key, delete both values from `.env.selfhost` and run `make selfhost`. Nobody has to sign in again. Calls fail while one side has the new key and the other the old one.
+
+`INTERNAL_SECRET` is not a key for people or for your code. It opens the [instance routes](/api-reference/admin-ops), and the dashboard uses it for the few calls that no signed-in person can make: the first project of a new account, the sync of members and roles, and the end of sessions. On a server [without the dashboard](#without-the-dashboard) you also make the first API key with it.
+
 ### Dashboard address and CORS
 
-The stack serves the dashboard at `http://localhost:3000`. It sets the API's `CORS_ALLOWED_ORIGINS` to that origin, so only the dashboard can call the API from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set `DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's `BETTER_AUTH_URL` and the API's `CORS_ALLOWED_ORIGINS` together. To allow more than one origin, set `CORS_ALLOWED_ORIGINS` itself to a comma-separated list; it overrides `DASHBOARD_ORIGIN` for the API.
+The stack serves the dashboard at `http://localhost:3000`. It sets the API's `CORS_ALLOWED_ORIGINS` to that origin, so only the dashboard can call the API from a browser. If you serve the dashboard from another address, for example behind a TLS proxy, set `DASHBOARD_ORIGIN=https://dashboard.example.com` in `.env.selfhost`. It sets the dashboard's `BETTER_AUTH_URL`, the API's `CORS_ALLOWED_ORIGINS`, and the `SESSION_ISSUER` of both. To allow more than one origin, set `CORS_ALLOWED_ORIGINS` itself to a comma-separated list; it overrides `DASHBOARD_ORIGIN` for the API.
 
 ### Run the dashboard on its own
 
-The dashboard image is the same one the stack builds: `docker build -f apps/app/Dockerfile -t strait-app .` from the repo root. Run it on any host that can reach your API and the dashboard's PostgreSQL database. It needs `AUTH_DATABASE_URL`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, and `STRAIT_API_URL`; see [`apps/app/README.md`](https://github.com/strait-dev/strait/blob/master/apps/app/README.md). If `AUTH_DATABASE_URL` points at Strait's database, give the dashboard a [role of its own](/guides/deployment#dashboard-role).
+The dashboard image is the same one the stack builds: `docker build -f apps/app/Dockerfile -t strait-app .` from the repo root. Run it on any host that can reach your API and the dashboard's PostgreSQL database. It needs `AUTH_DATABASE_URL`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET`, `STRAIT_API_URL`, `INTERNAL_SECRET`, `SESSION_ISSUER`, `SESSION_AUDIENCE`, and `OIDC_PRIVATE_KEY_PEM`; see [`apps/app/README.md`](https://github.com/strait-dev/strait/blob/master/apps/app/README.md). Give the API the same `SESSION_ISSUER` and `SESSION_AUDIENCE`, and one way to check the tokens: `SESSION_JWKS_URL=https://<dashboard>/api/auth/jwks`, or the public key in `SESSION_PUBLIC_KEY_PEM` when the dashboard has no `https` address. If `AUTH_DATABASE_URL` points at Strait's database, give the dashboard a [role of its own](/guides/deployment#dashboard-role).
 
 ## Dependencies
 
@@ -74,7 +101,7 @@ The dashboard image is the same one the stack builds: `docker build -f apps/app/
 | PostgreSQL 19+ | Source of truth and PgQue-backed ready-event log |
 | Redis 8+ | Pub/sub, SSE streaming, gRPC worker-plane signalling |
 
-Both are required. Strait fails fast when PostgreSQL or Redis is missing or unreachable, and when `ENCRYPTION_KEY` is not set.
+Both are required. Strait fails fast when PostgreSQL or Redis is missing or unreachable, and when `ENCRYPTION_KEY` is not set. The Compose stack also needs the [session key](#session-key).
 
 ## Resource sizing
 
@@ -88,11 +115,11 @@ Both are required. Strait fails fast when PostgreSQL or Redis is missing or unre
 
 ## Configuration
 
-Set server settings in `.env.selfhost`. Each one reaches the API, including the sign-in settings (`OIDC_*`, `SESSION_*`) and the AWS credentials that `KEY_PROVIDER=aws-kms` and `BLOB_S3_BUCKET` use. A setting you leave out keeps its default.
+Set server settings in `.env.selfhost`. Each one reaches the API, including the sign-in settings (`OIDC_*`) and the AWS credentials that `KEY_PROVIDER=aws-kms` and `BLOB_S3_BUCKET` use. A setting you leave out keeps its default.
 
 The API also gets the variables its libraries read: `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` (either case), `SSL_CERT_FILE` and `SSL_CERT_DIR`, the `OTEL_EXPORTER_OTLP_*` headers, timeout, compression, and certificates, `OTEL_RESOURCE_ATTRIBUTES`, the AWS SDK settings, and the Go runtime's `GOMEMLIMIT` and `GOMAXPROCS`. Compose reads the shell that runs it before `.env.selfhost`, so an exported `HTTPS_PROXY` or `AWS_SECRET_ACCESS_KEY` wins over the file. The proxy carries calls to your own services only, such as your collector and your mail provider; calls to project URLs never use it. Name services inside your network in `NO_PROXY`.
 
-The dashboard does not read `.env.selfhost` whole. It gets its own sign-in, mail, and Sentry settings and `INTERNAL_SECRET`, and none of the server's keys or database passwords. To give it another variable, add it under `strait-app` in `docker-compose.selfhost.yml`.
+The dashboard does not read `.env.selfhost` whole. It gets its own sign-in, mail, and Sentry settings, the private session key, and `INTERNAL_SECRET`, and none of the server's keys or database passwords. To give it another variable, add it under `strait-app` in `docker-compose.selfhost.yml`.
 
 The stack decides a few settings itself, and a value in `.env.selfhost` does not change them: `DATABASE_URL`, `DATABASE_PURGE_URL`, `DATABASE_ALLOW_INSECURE_LOCAL`, `REDIS_URL`, `PORT`, `MIGRATION_MODE`, and `ALLOW_PRIVATE_ENDPOINTS` (always `false`). It also never passes `STRAIT_ENV` or `ROUTE_RATE_LIMIT_MULTIPLIER`, so the API always runs as production. To change one of these, edit `docker-compose.selfhost.yml`.
 
@@ -143,26 +170,36 @@ The default `make selfhost` command starts `core` and `dashboard`. Use `make sel
 
 Open `http://localhost:3000`, sign up, and use the **Create project** wizard, which walks through installing an SDK and triggering a run.
 
-To skip the dashboard, drive the API directly with the internal secret from `.env.selfhost`:
+Make an API key in the project: open **Settings**, then **API keys**. From then on, you can do everything else over the API:
 
 ```bash
-SECRET="<INTERNAL_SECRET from .env.selfhost>"
-
-PROJECT_ID=$(curl -s -X POST http://localhost:8080/v1/projects \
+curl -X POST http://localhost:8080/v2/jobs \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  -H "X-Internal-Secret: $SECRET" \
-  -d '{"org_id": "my-org", "name": "My Project"}' | jq -r '.id')
-
-API_KEY=$(curl -s -X POST http://localhost:8080/v1/api-keys \
-  -H "Content-Type: application/json" \
-  -H "X-Internal-Secret: $SECRET" \
-  -d "{\"project_id\": \"$PROJECT_ID\", \"name\": \"dev-key\", \"scopes\": [\"*\"], \"expires_in_days\": 90}" | jq -r '.key')
-
-curl -X POST http://localhost:8080/v1/jobs \
-  -H "Authorization: Bearer $API_KEY" \
-  -H "Content-Type: application/json" \
-  -d "{\"project_id\":\"$PROJECT_ID\",\"name\":\"My Job\",\"slug\":\"my-job\",\"endpoint_url\":\"https://httpbin.org/post\",\"max_attempts\":3,\"timeout_secs\":30}"
+  -d '{"name": "My Job", "slug": "my-job", "endpoint_url": "https://httpbin.org/post", "max_attempts": 3, "timeout_secs": 30}'
 ```
+
+The internal secret does not work here. It opens the [instance routes](/api-reference/admin-ops) and can create projects, but it is no key for jobs or runs.
+
+### Without the dashboard
+
+`make selfhost-core` starts no dashboard, so make the first project and its first API key with the internal secret from `.env.selfhost`:
+
+```bash
+INTERNAL_SECRET=$(grep '^INTERNAL_SECRET=' .env.selfhost | cut -d= -f2-)
+
+project_id=$(curl -sS -X POST http://localhost:8080/v2/projects \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"organization_id": "org_acme", "name": "My Project"}' | jq -r .id)
+
+curl -sS -X POST "http://localhost:8080/v2/instance/projects/$project_id/api-keys" \
+  -H "X-Internal-Secret: $INTERNAL_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "first-key", "scopes": ["jobs:read", "jobs:write", "jobs:trigger", "runs:read"]}' | jq
+```
+
+The answer shows the `key` once. Store it, then use it as `STRAIT_API_KEY` above. [The first API key](/api-reference/admin-ops#the-first-api-key) has the details.
 
 ## Upgrading
 

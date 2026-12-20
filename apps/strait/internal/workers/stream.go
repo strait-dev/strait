@@ -599,7 +599,7 @@ func (s *workerService) handleLogLine(ctx context.Context, workerID, projectID s
 		Timestamp int64  `json:"timestamp_unix_ms"`
 	}
 	payload, _ := json.Marshal(logLineEvent{ //nolint:errchkjson // Strings and an integer always marshal.
-		RunID:   ll.GetRunId(),
+		RunID:   publicRunID(ll.GetRunId()),
 		Level:   level,
 		Message: msg,
 		// The time is fully worker-controlled; clamp implausible values

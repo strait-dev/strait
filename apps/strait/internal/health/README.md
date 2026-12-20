@@ -1,7 +1,7 @@
 # health
 
 Decides what `/health`, `/health/ready` and the ops listener's `/readyz` answer. `cmd/strait`
-registers the checks, and `api` samples them.
+registers the checks, and `rest` samples them.
 
 ## Interface
 
@@ -25,7 +25,7 @@ adapters.
 
 ## Edges
 
-Imports no other internal package. Imported by `api` and `cmd/strait`.
+Imports no other internal package. Imported by `rest` and `cmd/strait`.
 
 ## Data
 

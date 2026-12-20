@@ -35,6 +35,13 @@ Both return an `*Error` with a code, an HTTP status and the field at fault: `Cod
 `CodeNotFound`, `CodeConflict` (a disabled or archived workflow), `CodeURLNotAllowed`, `CodeTooLarge` and the
 protocol codes.
 
+Controls:
+
+- `NewRunKind(RunKindConfig) (*RunKind, error)`: how `runs.Controls` cancels, pauses, resumes and replays workflow
+  runs. A cancel first locks every run it may move (`TreeCanceler`), in whatever project, and releases the jobs that
+  wait for the canceled ones once it has committed (`DependentReleaser`). A replay starts from the beginning with the input, tags and priority of the run, under the run quotas, and names who asked for it (`Replays.ReplayFor` for a dead letter). A
+  cleanup run is not replayed (`runs.ErrNotSupportedByKind`): it would repeat the cleanups of its parent.
+
 The call:
 
 - `NewEngine(db, EngineConfig) (*Engine, error)` and `Engine.RunCall(ctx, runID, claim)`: make one call over HTTP
@@ -53,6 +60,8 @@ The call:
   SDK route reads it, with the project, environment and step limit of the run, a flag for the call of a
   cleanup run, and the span of the call.
 - `NewCallRequest`, `ReadAnswer`, `ParseOutcome`, `ParseRefusal`: the signed call and its answer.
+- `LimitsCache`, over a `RunLimitsReader`: the steps of a run and the branches of a group that a project allows.
+  Every call carries them, the token of the call holds the step limit, and `Saver.SetLimits` gives them to the saves.
 - `CheckLimits` and `Durations`: the depth and input limits, and the budget and timeout of a call.
 - `ProtocolError` and the `Code*` constants: the error document of the protocol and its HTTP status.
 
@@ -67,14 +76,16 @@ an outcome maps to a move of the run, and the count of calls that failed without
 - `Config.CheckURL`: `httputil` in the server, a function that allows all in the tests.
 - `Config.RunCreated`: called in the transaction of a new run. The server sends the ready event of the run there
   (`queue.AnnounceWorkflowRunInTx`).
+- `RunLimitsReader` reads the limits of a project. `StoreRunLimits` reads them from its settings. `BranchCounter` is the
+  count of a group's branches, which the store of a saver with limits must have and `*store.Queries` has.
 - `CallStore` and `SaveStore` are the store methods the engine and the saver use. `*store.Queries` meets both.
 - `EngineConfig.Client` replaces the SSRF-guarded client of `dispatch` in tests. A client without a transport of
   its own is refused.
 
 ## Edges
 
-Imports `dispatch` (the guarded HTTP client), `store`, `domain`, `crypto`, `groupcommit` and the worker protocol
-types. Imported by `cmd/strait` (wiring) and `internal/api`, and through interfaces of their own by `worker`
+Imports `dispatch` (the guarded HTTP client), `store`, `domain`, `crypto`, `groupcommit`, `runs` and the worker protocol
+types. Imported by `cmd/strait` (wiring) and `internal/rest`, and through interfaces of their own by `worker`
 (`WorkflowCaller`) and `workers` (`StepSaver`). `internal/workers` registers the workflows a worker serves through
 the store directly, with the same definition checks from `internal/domain`.
 
@@ -111,6 +122,13 @@ the store directly, with the same definition checks from `internal/domain`.
   (`eventPairing.decided`): the result would be dropped, and the event with it, while another wait of the run needs it.
 - The cancel of the children of closed invokes reads each child under its lock (`LockWorkflowChildrenToCancel`) and
   moves it from that state. The timer fires once, so a move that is refused fails the batch and keeps the timer.
+- The server counts the branches of an all and a race, at every depth, and the waits of a select. The count is a read
+  before the save, so saves sent at the same moment can bring a group over the limit by the steps in flight; the next
+  save in it is refused. The step limit is judged in the save and has no such room.
+- The most a project may set is 10,000 steps and 1,000 branches. A save reads the journal's count, so a step costs more
+  in a long run: about 1 ms for one of the first 1,000 and 4 ms for one of the last 1,000 of 10,000.
+- A project's limits are read again after 10 seconds. Limits read before stay in use while the settings cannot be read;
+  for a project never read, the call or the save fails and is tried again.
 - The timer of an invoke starts a child only under the run limits of a trigger (`WaitTimers.AdmitChildren`): the
   batch takes the admission lock of the invokes' projects before it locks any run. At a limit the timer fires again
   1 s doubling to 60 s, and the step fails with `strait.quota_exceeded` only once the invoke's timeout passed.
@@ -198,7 +216,7 @@ which runs when everystate is installed.
 
 ## Changing it
 
-A change to a request or answer changes the route in `internal/api`, its OpenAPI, the protocol schemas, and this
+A change to a request or answer changes the route in `internal/rest`, its OpenAPI, the protocol schemas, and this
 README. A change of a field, a key or a signature is a new protocol version (`protocol/workflow/v1/README.md`). A
 change of how a call ends is a change of `specs/workflowcall`: run `make specs`. A new import needs
 `internal/depguardcheck`.

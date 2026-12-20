@@ -22,6 +22,7 @@ import (
 
 	"strait/internal/domain"
 	"strait/internal/events"
+	"strait/internal/publicid"
 )
 
 // The level and timing of the database triggers that hold a relay point.
@@ -463,7 +464,7 @@ func (s *Stack) watchLive(ctx context.Context, channel string) (*RelayFeed, erro
 				continue
 			}
 			f.mu.Lock()
-			f.updates = append(f.updates, RelayUpdate{EventID: update.ID, At: time.Now()})
+			f.updates = append(f.updates, RelayUpdate{EventID: publicid.UUID(update.ID), At: time.Now()})
 			f.mu.Unlock()
 		}
 	})

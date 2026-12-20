@@ -22,7 +22,7 @@ func TestOnlyAWrongKeyLeadsToABlock(t *testing.T) {
 	const address = "198.51.100.40"
 	past := time.Now().Add(-time.Hour)
 	key := func(change func(*domain.APIKey)) *domain.APIKey {
-		k := &domain.APIKey{ID: "key-1", ProjectID: testProject, Scopes: []string{domain.ScopeJobsRead}}
+		k := &domain.APIKey{ID: "key-1", ProjectID: testProject, Scopes: []string{domain.PermissionJobsRead}}
 		change(k)
 		return k
 	}

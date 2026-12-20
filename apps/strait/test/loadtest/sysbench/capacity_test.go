@@ -622,11 +622,11 @@ func TestRouteName(t *testing.T) {
 	t.Parallel()
 
 	for url, want := range map[string]string{
-		"http://x/v1/runs?limit=50":              "runs_list",
-		"http://x/v1/runs/0198-abc":              "run_detail",
-		"http://x/v1/stats":                      "stats",
-		"http://x/v1/jobs?limit=1":               "other",
-		"http://x/v1/runs/0198-abc/not-a-stream": "run_detail",
+		"http://x/v2/runs?limit=50":              "runs_list",
+		"http://x/v2/runs/0198-abc":              "run_detail",
+		"http://x/v2/stats":                      "stats",
+		"http://x/v2/jobs?limit=1":               "other",
+		"http://x/v2/runs/0198-abc/not-a-stream": "run_detail",
 	} {
 		t.Run("LOAD-033 "+url, func(t *testing.T) {
 			t.Parallel()

@@ -1,0 +1,132 @@
+{
+  "title": "A worker that lost its stream connects again and reports its calls",
+  "exchange": [
+    {
+      "from": "worker",
+      "message": {
+        "registration": {
+          "worker_id": "worker-1",
+          "name": "Receipts",
+          "queues": ["default"],
+          "job_slugs": ["send-receipt"],
+          "sdk_version": "2.0.0",
+          "sdk_language": "typescript",
+          "hostname": "ip-10-0-0-1",
+          "slots_total": 8,
+          "slots_available": 7,
+          "metadata": {
+            "region": "us-east-1"
+          },
+          "protocol_version": "1.0",
+          "in_flight_tasks": [
+            {
+              "run_id": "run_01h455vb4pex5vsknk084sn02q",
+              "status": "completed",
+              "output_ref": {
+                "uri": "example-value-key",
+                "size_bytes": 5242880,
+                "sha256": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+              },
+              "assignment_id": "019b1c5e-7d3a-7c21-9f00-3f1b5a0c7e12",
+              "attempt": 1,
+              "claim_generation": 3,
+              "duration_ms": 1200
+            },
+            {
+              "run_id": "run_01h455vb4pex5vsknk084sn02s",
+              "status": "failed",
+              "error_message": "no funds",
+              "assignment_id": "019b1c5e-9b52-7a13-8c44-61dafe8b5529",
+              "attempt": 2,
+              "claim_generation": 4,
+              "failure_reason": "FAILURE_REASON_JOB_ERROR",
+              "declared_error": {
+                "type": "card_declined",
+                "message": "no funds"
+              }
+            },
+            {
+              "run_id": "run_01h455vb4pex5vsknk084sn02r",
+              "status": "running",
+              "assignment_id": "019b1c5e-8a41-7f02-b6d3-52c9e07a4418",
+              "attempt": 1,
+              "claim_generation": 1
+            },
+            {
+              "run_id": "run_01h455vb4pex5vsknk084sn02t",
+              "status": "abandoned",
+              "assignment_id": "019b1c5e-ac63-7b24-9d55-72ebff9c663a",
+              "attempt": 1,
+              "claim_generation": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "ack": {
+          "id": "worker-1"
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "connected": {
+          "protocol_version": "1.0",
+          "connection_token": {
+            "token": "example-connection-token",
+            "expires_at": "2026-12-19T12:05:00Z",
+            "refresh_after_ms": 200000
+          }
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "note": "The call that the worker reported as running was ended while it was away.",
+      "message": {
+        "cancel_task": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02r",
+          "reason": "call is not open",
+          "assignment_id": "019b1c5e-8a41-7f02-b6d3-52c9e07a4418"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The handler had ended before the cancel arrived.",
+      "message": {
+        "task_result": {
+          "run_id": "run_01h455vb4pex5vsknk084sn02r",
+          "status": "success",
+          "output_json": {},
+          "duration_ms": 412,
+          "assignment_id": "019b1c5e-8a41-7f02-b6d3-52c9e07a4418",
+          "attempt": 1,
+          "claim_generation": 1
+        }
+      }
+    },
+    {
+      "from": "strait",
+      "message": {
+        "error": {
+          "code": "ERROR_CODE_STALE_ASSIGNMENT",
+          "message": "the answer was dropped: the worker has no such open call",
+          "run_id": "run_01h455vb4pex5vsknk084sn02r",
+          "assignment_id": "019b1c5e-8a41-7f02-b6d3-52c9e07a4418"
+        }
+      }
+    },
+    {
+      "from": "worker",
+      "note": "The worker closes its side. Strait has stored every result once the stream ends with OK.",
+      "end": {
+        "status": "OK"
+      }
+    }
+  ]
+}

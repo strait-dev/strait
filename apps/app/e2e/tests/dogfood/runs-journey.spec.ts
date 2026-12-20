@@ -33,7 +33,7 @@ test.describe("Dogfood runs journey", () => {
       await expect(failedRow).toBeVisible({ timeout: 15_000 });
       await expect(page.getByText(/failed|dead letter/i).first()).toBeVisible();
 
-      await failedRow.getByRole("button", { name: "Retry" }).click();
+      await failedRow.getByRole("button", { name: "Replay" }).click();
       await expect
         .poll(async () => (await api.getRun(failed.run.id)).status, {
           timeout: 15_000,

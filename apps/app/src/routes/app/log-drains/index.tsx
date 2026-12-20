@@ -1,0 +1,191 @@
+import { Shell } from "@strait/ui/components/shell";
+import { StatusBadge } from "@strait/ui/components/status-badge";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute } from "@tanstack/react-router";
+import type { ColumnDef } from "@tanstack/react-table";
+import { useState } from "react";
+import { ConfirmDelete } from "@/components/common/confirm-delete";
+import ErrorComponent from "@/components/common/error-component";
+import InlineError from "@/components/common/inline-error";
+import NoProjectState from "@/components/common/no-project-state";
+import { RelativeTime } from "@/components/common/relative-time";
+import { ResourceGrid } from "@/components/common/resource-grid";
+import TablePageSkeleton from "@/components/common/table-page-skeleton";
+import {
+  DRAIN_TYPE_LABELS,
+  LogDrainFormDialog,
+} from "@/components/log-drains/log-drain-form-dialog";
+import { createActionsColumn } from "@/components/tables/shared-columns";
+import { usePageEvent } from "@/hooks/analytics/use-page-event";
+import type { LogDrain } from "@/hooks/api/types";
+import {
+  logDrainsQueryOptions,
+  useDeleteLogDrain,
+  useSetLogDrainEnabled,
+} from "@/hooks/api/use-log-drains";
+import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
+import {
+  FileTextIcon,
+  PauseActionIcon,
+  PlayActionIcon,
+  TrashIcon,
+} from "@/lib/icons";
+import { seo } from "@/lib/seo";
+import type { AppRouteContext } from "@/routes/app/layout";
+
+export const Route = createFileRoute("/app/log-drains/")({
+  loader: ({ context }) => {
+    const { session } = context as AppRouteContext;
+    return { hasProject: !!session.user.activeProjectId, session };
+  },
+  head: () => ({ meta: seo({ title: "Log drains" }) }),
+  pendingComponent: TablePageSkeleton,
+  errorComponent: ErrorComponent,
+  component: LogDrainsPage,
+});
+
+const DRAIN_STATUS = {
+  active: "active",
+  failing: "failed",
+  stopped: "failed",
+  disabled: "inactive",
+} as const satisfies Record<LogDrain["status"], string>;
+
+const columns: ColumnDef<LogDrain>[] = [
+  { accessorKey: "name", header: "Name" },
+  {
+    accessorKey: "drain_type",
+    header: "Sends to",
+    cell: ({ row }) =>
+      DRAIN_TYPE_LABELS[
+        row.original.drain_type as keyof typeof DRAIN_TYPE_LABELS
+      ] ?? row.original.drain_type,
+  },
+  {
+    accessorKey: "endpoint_url",
+    header: "Endpoint",
+    cell: ({ row }) => (
+      <span className="font-mono text-xs">{row.original.endpoint_url}</span>
+    ),
+  },
+  {
+    accessorKey: "status",
+    header: "Status",
+    cell: ({ row }) => (
+      <StatusBadge
+        label={row.original.status}
+        status={DRAIN_STATUS[row.original.status]}
+      />
+    ),
+  },
+  {
+    accessorKey: "last_error",
+    header: "Last error",
+    cell: ({ row }) => (
+      <span className="line-clamp-1 text-muted-foreground text-xs">
+        {row.original.last_error || "-"}
+      </span>
+    ),
+  },
+  {
+    accessorKey: "created_at",
+    header: "Created",
+    cell: ({ row }) => <RelativeTime value={row.original.created_at} />,
+  },
+];
+
+function LogDrainsPage() {
+  usePageEvent("log_drains_viewed");
+  const { hasProject, session } = Route.useLoaderData();
+  const { isSuccess, permissions } = useProjectPermissions(
+    session.user.activeProjectId
+  );
+  return (
+    <Shell>
+      <h1 className="sr-only">Log drains</h1>
+      {hasProject ? null : <NoProjectState user={session.user} />}
+      {hasProject && permissions.canWriteLogDrains ? <LogDrains /> : null}
+      {hasProject && isSuccess && !permissions.canWriteLogDrains ? (
+        <p className="text-muted-foreground text-sm">
+          Your role does not let you manage log drains. Ask an admin of the
+          project.
+        </p>
+      ) : null}
+    </Shell>
+  );
+}
+
+function LogDrains() {
+  const { data, isError, refetch } = useQuery({
+    ...logDrainsQueryOptions(),
+    throwOnError: false,
+  });
+  const setEnabled = useSetLogDrainEnabled();
+  const deleteDrain = useDeleteLogDrain();
+  const [deleteTarget, setDeleteTarget] = useState<LogDrain | null>(null);
+
+  return (
+    <>
+      <div className="flex items-center gap-3 pb-2.5">
+        <p className="text-muted-foreground text-sm">
+          A log drain sends the log events of your runs to an address of yours.
+        </p>
+        <LogDrainFormDialog />
+      </div>
+      {isError ? (
+        <InlineError
+          message="The log drains could not be read"
+          onRetry={() => refetch()}
+        />
+      ) : (
+        <ResourceGrid
+          columns={[
+            ...columns,
+            createActionsColumn<LogDrain>([
+              {
+                label: "Turn off",
+                icon: PauseActionIcon,
+                isAvailable: (drain) => drain.enabled,
+                onClick: (row) =>
+                  setEnabled.mutate({ id: row.original.id, enabled: false }),
+              },
+              {
+                label: "Turn on",
+                icon: PlayActionIcon,
+                isAvailable: (drain) =>
+                  !drain.enabled || drain.status === "stopped",
+                onClick: (row) =>
+                  setEnabled.mutate({ id: row.original.id, enabled: true }),
+              },
+              {
+                label: "Delete",
+                icon: TrashIcon,
+                onClick: (row) => setDeleteTarget(row.original),
+                variant: "destructive",
+              },
+            ]),
+          ]}
+          empty={{
+            icon: FileTextIcon,
+            title: "No log drains",
+            description:
+              "Create one to keep the logs of your runs in your own tools.",
+          }}
+          label="Log drains"
+          rows={data?.data ?? []}
+        />
+      )}
+      <ConfirmDelete
+        description="Strait stops sending logs to this address. Logs it already sent stay there."
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) {
+            deleteDrain.mutate({ id: deleteTarget.id });
+          }
+        }}
+        open={!!deleteTarget}
+        title={`Delete ${deleteTarget?.name ?? "log drain"}?`}
+      />
+    </>
+  );
+}

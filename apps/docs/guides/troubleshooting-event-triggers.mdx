@@ -1,63 +1,80 @@
 ---
-title: "Event Trigger Not Resuming"
-description: "Diagnose pipelines that wait for an event and do not continue."
+title: "Event Did Nothing"
+description: "Find out why an event started no run, or why a run goes on waiting."
 icon: "radio-tower"
 ---
 
-Use this page when a pipeline step waits for an event but does not resume.
+Use this page when you sent an event and nothing happened: no run started, or a run still waits.
 
 ## Prerequisites
 
-- Pipeline run ID
-- Event key
-- Source system event payload
+- The `event_id` from the answer of `POST /v2/events`
+- The id of the run that waits, if there is one
 
-## 1. Confirm the Event Key
-
-The event key sent by the external system must exactly match the key the pipeline step is waiting for.
-
-Template variables must resolve to the same value in both places.
-
-## 2. Send the Event Manually
+## 1. Ask What the Event Did
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/events/invoice:paid:cus_abc123/send" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "payload": {
-      "customer_id": "cus_abc123"
-    }
-  }' | jq
-```
-
-Expected result: `200` with an `event_id`. The waiting step then completes and downstream steps start.
-
-## 3. Check Trigger Status
-
-```bash
-curl -sS "$STRAIT_BASE_URL/v1/events/invoice:paid:cus_abc123" \
+curl -sS "$STRAIT_BASE_URL/v2/events/$STRAIT_EVENT_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
-If the trigger timed out or was canceled, start a new pipeline run.
+The answer says what each event trigger did with the event, and whether the event had a key.
 
-## 4. Check Event Source Dispatch
+## 2. No Run Started
 
-If you use event sources, confirm the dispatched `source`, `project_id`, and filter expression match the subscription.
+Check the event triggers of the source:
 
-Use [Create Webhooks and Event Sources](/guides/webhooks-and-events) to test dispatch directly.
-
-## Failure Cases
+```bash
+curl -sS "$STRAIT_BASE_URL/v2/event-triggers?event_source_id=$STRAIT_SOURCE_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
 
 | Symptom | Likely cause |
 |---|---|
-| Event accepted but pipeline waits | The event key, project, or environment does not match, the wait has a filter the payload does not match, or the event was sent before the run was created. A send is accepted whether or not a run waits for the key. |
-| Event source dispatch triggers nothing | Subscription filter did not match. |
-| Step timed out | The event arrived after `timeout_secs`. |
+| The list is empty | The source has no event trigger, or your key is bound to another environment. |
+| The trigger is not in the results of the event | Its filter did not match. Every value of a filter is a string. |
+| `rejected` | The target is paused or disabled, a limit was reached, or the filter could not be read. The reason says which. |
+
+## 3. A Run Still Waits
+
+Find the wait, and compare its `event_key` with the `key` you sent. They must be the same, character by character.
+
+```bash
+curl -sS "$STRAIT_BASE_URL/v2/waits?run_id=$STRAIT_RUN_ID&status=waiting" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
+```
+
+| Symptom | Likely cause |
+|---|---|
+| The event was accepted and the run waits | The key, the project or the environment differs, the wait has a filter that the payload does not match, or the event was sent before the run was created. An event is accepted whether or not a run waits for its key. |
+| The wait is `timed_out` | The event arrived after the timeout. [Replay the run](/concepts/runs#replay). |
+| The wait is `canceled` | A person canceled it or the run. |
+
+Then send the event again with the right key:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/events" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "invoice:paid:cus_abc123",
+    "payload": { "customer_id": "cus_abc123" }
+  }' | jq
+```
+
+Expected result: `201` with an `event_id`. The run then goes on.
+
+## Failure Cases
+
+| Problem | What to do |
+|---|---|
+| The send answers `403` | The key needs `events:send`. |
+| The send answers `429` | The project stores as many events as it may, or is at a run limit. See [Usage API](/api-reference/usage#limit-errors). |
+| The same event starts a run twice | Send a `dedupe_key`. See [Send an Event](/concepts/event-sources#send-an-event). |
 
 ## Next
 
-- [Event Triggers](/guides/event-triggers)
-- [Event Sources](/concepts/event-sources)
+- [Waits](/concepts/waits)
+- [Event Triggers](/concepts/event-triggers)
+- [Events and Event Sources](/concepts/event-sources)
 - [Pipeline Approvals](/guides/pipeline-approvals)

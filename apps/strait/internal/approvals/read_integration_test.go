@@ -61,7 +61,7 @@ func TestRead(t *testing.T) {
 	t.Run("APPR-024 the person who asked may reject and not approve", func(t *testing.T) {
 		w := newWorld(t)
 		w.route(t, func(r *approvals.Route) { r.Approvers = []string{"asker", "ana"} })
-		w.join(t, "asker", domain.ScopePipelinesWrite)
+		w.join(t, "asker", domain.PermissionPipelinesWrite)
 		a := w.action(t)
 		view, err := w.s.Get(t.Context(), w.scope, w.user("asker"), a.ID)
 		require.NoError(t, err)
@@ -93,20 +93,20 @@ func TestRead(t *testing.T) {
 		w := newWorld(t)
 		w.route(t, nil)
 		step, action := w.step(t, nil), w.action(t)
-		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, Scopes: []string{domain.ScopePipelinesWrite}}
+		key := access.Actor{Kind: access.KindAPIKey, ID: "apikey:1", ProjectID: w.project, Scopes: []string{domain.PermissionPipelinesWrite}}
 		views, err := w.s.List(t.Context(), w.scope, key, approvals.Filter{Waiting: true})
 		require.NoError(t, err)
 		assert.Equal(t, []string{step.ID}, ids(views))
 		assert.True(t, views[0].CanApprove)
 
 		reader := key
-		reader.Scopes = []string{domain.ScopePipelinesRead}
+		reader.Scopes = []string{domain.PermissionPipelinesRead}
 		views, err = w.s.List(t.Context(), w.scope, reader, approvals.Filter{Waiting: true})
 		require.NoError(t, err)
 		assert.Empty(t, views)
 
 		all := key
-		all.Scopes = []string{domain.ScopeAll}
+		all.Scopes = []string{domain.PermissionAll}
 		view, err := w.s.Get(t.Context(), w.scope, all, action.ID)
 		require.NoError(t, err)
 		assert.False(t, view.CanApprove, "a held action takes a person")
@@ -160,7 +160,7 @@ func TestRouteLeftNobody(t *testing.T) {
 
 	t.Run("APPR-008 an approver the route names by role is still left", func(t *testing.T) {
 		w := newWorld(t)
-		role := w.join(t, "ana", domain.ScopePipelinesWrite)
+		role := w.join(t, "ana", domain.PermissionPipelinesWrite)
 		route := w.route(t, nil)
 		a := w.action(t)
 		route.Approvers = []string{"role:" + role}
@@ -196,7 +196,7 @@ func TestRouteLeftNobody(t *testing.T) {
 	t.Run("APPR-020 an admin who loses the role while answering is refused", func(t *testing.T) {
 		w, a := edited(t, "cy")
 		runs := w.runs
-		runs.lock = func() { w.join(t, "root", domain.ScopePipelinesWrite) }
+		runs.lock = func() { w.join(t, "root", domain.PermissionPipelinesWrite) }
 		w.onRuns(t, runs)
 		_, err := w.s.Decide(t.Context(), w.scope, w.user("root"), approve(a))
 		require.ErrorIs(t, err, approvals.ErrNotApprover)

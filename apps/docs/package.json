@@ -5,11 +5,14 @@
   "scripts": {
     "dev": "mintlify dev --port 3001",
     "build": "echo 'Mintlify builds are handled by the Mintlify platform'",
-    "generate:openapi": "cd ../strait && go run ./scripts/dump-openapi ../docs/api-reference/openapi.json",
+    "generate:openapi": "cd ../strait && go run ./scripts/dump-openapi ../docs/api-reference/openapi.json ../docs/api-reference/instance-openapi.json",
     "generate:api-fields": "bun scripts/generate-api-field-tables.mjs",
     "check:api-fields": "bun scripts/generate-api-field-tables.mjs --check",
     "coverage": "bun scripts/report-docs-coverage.mjs",
-    "lint": "bun scripts/lint-docs.mjs",
+    "lint": "bun scripts/lint-docs.mjs && bun run check:openapi && bun run test",
+    "check:openapi": "bun scripts/check-openapi-breaking.mjs",
+    "openapi:baseline": "bun scripts/check-openapi-breaking.mjs --write",
+    "test": "bun test ./scripts/check-openapi-breaking.test.mjs",
     "typecheck": "echo 'No typecheck needed for Mintlify docs'"
   },
   "devDependencies": {

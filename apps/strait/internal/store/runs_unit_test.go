@@ -30,9 +30,9 @@ func fillRunScanDest(dest []any, now time.Time, includeOptional bool) {
 	*mustBe[*bool](dest[24]) = true
 	*mustBe[*int](dest[26]) = 4
 	*mustBe[*bool](dest[33]) = true
-	// After the 42 columns of a run, a claim ends with its generation and a read with the database's clock.
-	if len(dest) > 42 {
-		switch last := dest[42].(type) {
+	// After the 44 columns of a run, a claim ends with its generation and a read with the database's clock.
+	if len(dest) > 44 {
+		switch last := dest[44].(type) {
 		case *int64:
 			*last = 42
 		case *time.Time:
@@ -128,7 +128,7 @@ func TestCreateRunDefaultsAndErrorsUnit(t *testing.T) {
 		require.Equal(t, domain.RunStateScheduled, run.Status)
 		require.Equal(t, 1, run.Attempt)
 		require.Equal(t, domain.TriggerManual, run.TriggeredBy)
-		require.Len(t, args, 42)
+		require.Len(t, args, 44)
 		require.Equal(t, run.ID, args[0])
 		require.Nil(t, args[3], "job version id")
 		require.Equal(t, string(domain.RunStateQueued), args[4], "the run goes in asking to follow its schedule")

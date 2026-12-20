@@ -134,10 +134,6 @@ const PipelineDetailSheet = ({
               <DescriptionDetails className="font-mono">
                 {pipeline.max_parallel_steps}
               </DescriptionDetails>
-              <DescriptionTerm>Schedule</DescriptionTerm>
-              <DescriptionDetails className="font-mono">
-                {pipeline.cron || "Manual"}
-              </DescriptionDetails>
             </DescriptionList>
           </div>
 

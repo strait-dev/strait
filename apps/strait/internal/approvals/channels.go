@@ -91,7 +91,7 @@ func noticePayload(n *Notice) map[string]any {
 	payload := map[string]any{
 		"approval_id": a.ID,
 		"run_id":      a.RunID,
-		"state":       a.State,
+		"status":      a.State,
 		"summary":     a.Summary,
 	}
 	for key, value := range map[string]string{

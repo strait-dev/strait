@@ -296,7 +296,7 @@ func BenchmarkDiffLargeBundle_BUN048(b *testing.B) {
 func TestDependencyOrder(t *testing.T) {
 	t.Parallel()
 	order := DependencyOrder()
-	assert.Equal(t, []string{"environment", "job_group", "job", "pipeline", "webhook_subscription", "workflow"}, order)
+	assert.Equal(t, []string{"environment", "job_group", "job", "pipeline", "webhook_subscription", "workflow", "schedule"}, order)
 }
 
 func TestExportBundle_MultipleJobs_BUN002(t *testing.T) {

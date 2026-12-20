@@ -326,7 +326,7 @@ func (q *Queries) getPipelineVersion(ctx context.Context, pipelineID string, ver
 	return v, nil
 }
 
-// GetPipelineVersionByVersionID retrieves a single pipeline version by its nanoid version_id.
+// GetPipelineVersionByVersionID retrieves a single pipeline version by its version_id.
 func (q *Queries) GetPipelineVersionByVersionID(ctx context.Context, pipelineID, versionID string) (*domain.PipelineVersion, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.GetPipelineVersionByVersionID")
 	defer span.End()

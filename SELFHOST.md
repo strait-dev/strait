@@ -8,7 +8,7 @@ Strait runs as a single Go binary alongside PostgreSQL and Redis. The fastest wa
 
 - Docker Engine with Docker Compose 2.20 or later
 - Git
-- A POSIX-compatible shell
+- A POSIX-compatible shell and `openssl`
 - Free ports `3000` and `8080` on the host, or adjust the Compose files before starting
 
 Strait is self-hosted only. You do not need an account with anyone to run the stack.
@@ -21,7 +21,8 @@ cd strait
 make selfhost
 ```
 
-`make selfhost` generates secrets and starts the API, dashboard, PostgreSQL, and Redis via `docker-compose.base.yml` plus `docker-compose.selfhost.yml`. The server and dashboard images are built from your checkout, so the first start takes a few minutes. Then check the API and open the dashboard:
+`make selfhost` runs `packages/scripts/selfhost-init.sh`, which writes the secrets and the
+[session key](#session-key) to `.env.selfhost` and keeps those you have. It then starts the API, dashboard, PostgreSQL, and Redis via `docker-compose.base.yml` plus `docker-compose.selfhost.yml`. The server and dashboard images are built from your checkout, so the first start takes a few minutes. Then check the API and open the dashboard:
 
 ```bash
 curl http://localhost:8080/health
@@ -53,8 +54,7 @@ email, on a domain verified in your Resend account. It has no default: with a re
 the API refuses to start, and the dashboard logs `email_config_invalid` once at startup and fails each email with an error that names the setting. The API
 works without any of this.
 
-Any other server setting, such as `RATE_LIMIT_REQUESTS` or the sign-in settings `OIDC_*` and
-`SESSION_*`, goes in `.env.selfhost` too, and reaches the API. The stack decides the database and
+Any other server setting, such as `RATE_LIMIT_REQUESTS` or the sign-in settings `OIDC_*`, goes in `.env.selfhost` too, and reaches the API. The stack decides the database and
 Redis addresses, `PORT`, `MIGRATION_MODE`, and `ALLOW_PRIVATE_ENDPOINTS` (always `false`) itself, and
 never passes `STRAIT_ENV`, so the API runs as production. See
 [Configuration](apps/docs/guides/self-hosting.mdx#configuration).
@@ -66,8 +66,39 @@ runtime's `GOMEMLIMIT` and `GOMAXPROCS`. Compose reads the shell that runs it be
 `.env.selfhost`, so an exported `HTTPS_PROXY` or `AWS_SECRET_ACCESS_KEY` wins over the file. The
 proxy carries calls to your own services only; calls to project URLs never use it.
 
-The dashboard does not read `.env.selfhost` whole. It gets its own settings and `INTERNAL_SECRET`,
-and none of the server's keys or database passwords. The list is under `strait-app` in
+## Session key
+
+When a person uses the dashboard, the dashboard calls the API as that person. It signs a token for each
+call, which lives at most 5 minutes, and the API checks the signature. This needs a key pair:
+
+| Setting | Read by | What it is |
+|---|---|---|
+| `OIDC_PRIVATE_KEY_PEM` | The dashboard | The private key that signs. The API never gets it. |
+| `SESSION_PUBLIC_KEY_PEM` | The API | The public half, which checks the signature. |
+| `SESSION_ISSUER` | Both | Who signs. The stack sets it to `DASHBOARD_ORIGIN`, or `http://localhost:3000`. |
+| `SESSION_AUDIENCE` | Both | Who the token is for. The stack sets it to `strait-dashboard`. It must differ from `OIDC_AUDIENCE`. |
+
+Both keys are required, and Compose refuses to start without them, also when you start the API alone.
+`packages/scripts/selfhost-init.sh` makes the pair and writes it to `.env.selfhost`. It never prints the
+private key and never replaces a key that is there. If the file has only the private key, the script adds
+the public half. Keep the double quotes, because each value runs over several lines.
+
+If the dashboard and the API run on hosts of their own and the dashboard has an `https` address, you can
+set `SESSION_JWKS_URL=https://dashboard.example.com/api/auth/jwks` on the API in place of
+`SESSION_PUBLIC_KEY_PEM`. The API takes exactly one of the two, and refuses a key set over `http` from
+another host. This stack uses the public key, so leave `SESSION_JWKS_URL` unset here.
+
+To replace the key, delete both values from `.env.selfhost` and run `make selfhost`. Nobody has to sign in again. Calls fail
+while one side has the new key and the other the old one.
+
+`INTERNAL_SECRET` is for the people who run this installation. It opens the routes under `/v2/instance`,
+and the dashboard uses it for the few calls that no signed-in person can make: the first project of a new
+account, the sync of members and roles, and the end of sessions.
+
+## Settings of the dashboard
+
+The dashboard does not read `.env.selfhost` whole. It gets its own settings, the private session key and
+`INTERNAL_SECRET`, and none of the server's keys or database passwords. The list is under `strait-app` in
 `docker-compose.selfhost.yml`; add a line there for anything else you want the dashboard to see.
 
 A log drain may not point into your network unless you allow it: set
@@ -85,7 +116,7 @@ run `make selfhost-reset`, which deletes the data and the secrets, and start aga
 A data folder made by the Alpine image of PostgreSQL, which the stack used until this version, needs a dump and restore, because the Debian image sorts text differently. See
 [Move From the Alpine Image](apps/docs/guides/self-host-upgrades.mdx#move-from-the-alpine-image).
 
-The first run creates `.env.selfhost` with random secrets and database passwords. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
+The first run creates `.env.selfhost` with random secrets, database passwords and the session key. Only your user can read it. Keep that file private and back it up with the database if you intend to keep the deployment. Do not commit it.
 
 Stop or reset:
 
@@ -94,7 +125,11 @@ make selfhost-down    # stop containers, keep data
 make selfhost-reset   # stop and wipe data and secrets
 ```
 
-Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. Connect Strait to PostgreSQL directly: only an `api` process may use a transaction-mode pooler.
+A reset deletes `.env.selfhost` only after the database is gone. If Docker Compose cannot remove the stack,
+the script says so, keeps the file and exits with an error. The next start makes new secrets and a new
+session key.
+
+Strait fails fast when PostgreSQL or Redis is missing or unreachable, or when `INTERNAL_SECRET`, `JWT_SIGNING_KEY`, or `ENCRYPTION_KEY` is not set. The API of this stack also needs the [session key](#session-key). Connect Strait to PostgreSQL directly: only an `api` process may use a transaction-mode pooler.
 
 ## Reaching PostgreSQL and Redis
 

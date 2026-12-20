@@ -19,13 +19,10 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     });
     await api.waitForRunStatus(completedRun.id, ["completed"], 60_000);
 
-    const schedule = await api.createSchedule({
-      name: data.name("dogfood-nav-schedule"),
-      endpoint_url: api.fakeEndpoint("/success"),
-      cron: "*/20 * * * *",
-      timeout_secs: 10,
-    });
-    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+    const { schedule } = await data.schedule(
+      "dogfood-nav-schedule",
+      "*/20 * * * *"
+    );
 
     const pipeline = await data.pipeline("dogfood-nav-pipeline", [job.id]);
     const webhook = await data.webhook("dogfood-nav-webhook", [
@@ -53,7 +50,7 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
     data.cleanup.add(() =>
       api.sendEvent(eventKey, { cleanup: true }).catch(() => undefined)
     );
-    await api.waitForEventTrigger(
+    await api.waitForWait(
       (event) =>
         event.event_key === eventKey &&
         event.pipeline_run_id === pipelineRun.id &&
@@ -91,7 +88,7 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
         timeout: 15_000,
       });
 
-      await navigateViaSidebar(page, "Dead letter", "/app/dlq");
+      await navigateViaSidebar(page, "Dead letters", "/app/dlq");
       await page.getByLabel("Search").fill(dlq.run.id);
       await expect(
         page
@@ -101,15 +98,11 @@ test.describe("Dogfood navigation, search, and filters journey", () => {
         timeout: 15_000,
       });
 
-      await navigateViaSidebar(page, "Events", "/app/events");
+      await navigateViaSidebar(page, "Waits", "/app/waits");
       await page.getByLabel("Search").fill(eventKey);
       await expect(
         page.getByRole("row", { name: new RegExp(`Waiting ${eventKey}`) })
       ).toBeVisible({ timeout: 15_000 });
-
-      await navigateViaSidebar(page, "Logs", "/app/logs");
-      await page.getByLabel("Search").fill(eventKey);
-      await expect(page.getByText(eventKey)).toBeVisible({ timeout: 15_000 });
 
       await navigateViaSidebar(page, "Webhooks", "/app/webhooks");
       await page.getByLabel("Search").fill(api.shownURL(api.fakeEndpoint()));

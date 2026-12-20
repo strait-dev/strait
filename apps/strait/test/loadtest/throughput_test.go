@@ -404,7 +404,7 @@ func createTimers(t *testing.T, stack *p0Stack, jobID string, due []time.Time, p
 					items[i] = bulkItem{Payload: map[string]any{"timer": i}, ScheduledAt: at}
 				}
 				var resp bulkResponse
-				if err := stack.doUnscopedErr(http.MethodPost, "/v1/jobs/"+jobID+"/trigger/bulk", map[string]any{"items": items}, &resp); err != nil {
+				if err := stack.doUnscopedErr(http.MethodPost, "/v2/jobs/"+jobID+"/bulk-trigger", map[string]any{"items": items}, &resp); err != nil {
 					return tick.None{}, err
 				}
 				out := make(map[string]time.Time, len(chunk))

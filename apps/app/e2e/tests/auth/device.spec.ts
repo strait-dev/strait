@@ -1,9 +1,12 @@
 import { expect, test } from "../../fixtures";
 
 test.describe("Device authorization", () => {
-  test("page loads with code param", async ({ page }) => {
+  test("names the project and what the key may do", async ({ page }) => {
     await page.goto("/device?code=TEST-CODE");
-    await expect(page.locator("body")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("TEST-CODE")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Organization", { exact: true })).toBeVisible();
+    await expect(page.getByText("What the key may do")).toBeVisible();
+    await expect(page.getByText("Trigger jobs")).toBeVisible();
   });
 
   test("page renders without crashing", async ({ page }) => {

@@ -1,6 +1,6 @@
 ---
 title: "Create Webhooks and Event Sources"
-description: "Send Strait events to your systems and receive external events that resume work."
+description: "Send news of your runs to your systems, and receive events that start or wake runs."
 icon: "webhook"
 ---
 
@@ -13,7 +13,6 @@ Export the standard connection variables:
 ```bash
 export STRAIT_BASE_URL=http://localhost:8080
 export STRAIT_API_KEY=strait_replace_with_your_key
-export STRAIT_PROJECT_ID=proj_replace_with_your_project_id
 ```
 
 You also need an HTTPS endpoint for webhook delivery.
@@ -23,7 +22,7 @@ You also need an HTTPS endpoint for webhook delivery.
 The request body fixture lives at `apps/docs/examples/requests/create-webhook-subscription.json`.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-webhook-subscription.json | jq
@@ -38,14 +37,14 @@ Expected result: the response includes a subscription and one-time signing secre
 Send a test to the saved subscription. Strait posts it to the subscription's stored URL, signed with its signing secret:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/subscriptions/$SUBSCRIPTION_ID/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/$SUBSCRIPTION_ID/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
 To try a URL before you save it, send the URL and secret instead:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/webhooks/test" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/webhook-subscriptions/test" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -65,7 +64,7 @@ An event source names a system that sends events into Strait.
 The request body fixture lives at `apps/docs/examples/requests/create-event-source.json`.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/event-sources" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/event-sources" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data @apps/docs/examples/requests/create-event-source.json | jq
@@ -75,63 +74,61 @@ Use `signature_algorithm` when the sender supports signatures. It requires both 
 
 Expected result: the response includes an event source ID.
 
-## 4. Subscribe a Target
+## 4. Create an Event Trigger
 
-Subscribe a job or pipeline to the event source:
+An event trigger is the rule that starts a job, a pipeline or a workflow when an event of the source matches:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/event-sources/$STRAIT_EVENT_SOURCE_ID/subscribe" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/event-triggers" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "target_type": "job",
-    "target_id": "job_abc123",
-    "filter_expr": {
-      "type": "invoice.paid"
-    },
+    "event_source_id": "esrc_01ma47ahe7fhfrztc0j3r8me8g",
+    "target": { "kind": "job", "id": "job_01ma47ahe9f5y8f1eydvgg26r8" },
+    "filter": { "eq": [["type", "invoice.paid"]] },
     "enabled": true
   }' | jq
 ```
 
-Use filters to keep one event source from triggering unrelated work.
+A [filter](/concepts/event-triggers#filter-expressions) keeps events of no interest from starting runs. The key needs `events:write` and the `trigger` permission of the target.
 
-Expected result: the target subscription is active for that event source.
+Expected result: `201` with the event trigger.
 
-## 5. Dispatch an Event
+## 5. Send an Event
 
-The request body fixture lives at `apps/docs/examples/requests/dispatch-event.json`.
+The request body fixture lives at `apps/docs/examples/requests/send-event.json`.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/events/dispatch" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/events" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
-  --data @apps/docs/examples/requests/dispatch-event.json | jq
+  --data @apps/docs/examples/requests/send-event.json | jq
 ```
 
-For pipeline wait steps, you can also send directly to an event key:
+To wake the runs that [wait](/concepts/waits) for something, send the key they wait on:
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/events/invoice:paid:cus_abc123/send" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/events" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "payload": {
-      "customer_id": "cus_abc123"
-    }
-}' | jq
+    "key": "invoice:paid:cus_abc123",
+    "payload": { "customer_id": "cus_abc123" }
+  }' | jq
 ```
 
-Expected result: matching jobs or pipeline waits receive the event.
+Expected result: `201` with the `event_id`, and a result for each event trigger that matched.
 
 ## 6. Operate Safely
 
 | Need | Action |
 |---|---|
-| Deliver Strait status changes to your system | Create webhook subscriptions. |
-| Resume pipelines after third-party callbacks | Create event sources and event triggers. |
+| Send news of your runs to your system | Create webhook subscriptions. |
+| Start work when something happens elsewhere | Create an event source and event triggers. |
+| Let a run go on after a callback | Send an event with the key that the run waits on. |
 | Prove an endpoint is reachable | Test the webhook subscription. |
 | Avoid duplicate external effects | Verify webhook signatures and deduplicate event IDs in your receiver. |
-| Route only matching events | Use event source subscriptions with filters. |
+| React only to some events | Give the event trigger a filter. |
 
 ## Failure Cases
 
@@ -140,12 +137,13 @@ Expected result: matching jobs or pipeline waits receive the event.
 | Webhook URL is rejected | Use public HTTPS and remove embedded credentials. |
 | Signing secret was lost | Rotate the subscription secret. |
 | Event source accepts no signatures | Set `signature_algorithm` with the header and secret. |
-| Dispatch triggers nothing | Check source name, project ID, target subscription, and filter. |
-| Event wait does not resume | Confirm the event key exactly matches the waiting step. |
+| An event starts nothing | Check the name of the source, the filter, and that the trigger and its target are enabled. |
+| A run goes on waiting | Check that the key of the event is exactly the key of the wait. |
 
 ## Next
 
 - [Webhook Subscriptions](/concepts/webhook-subscriptions)
-- [Event Sources](/concepts/event-sources)
-- [Event Triggers](/guides/event-triggers)
+- [Events and Event Sources](/concepts/event-sources)
+- [Event Triggers](/concepts/event-triggers)
+- [Wait for an Event](/guides/wait-for-events)
 - [Pipeline Approvals](/guides/pipeline-approvals)

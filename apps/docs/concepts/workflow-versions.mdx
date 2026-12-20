@@ -25,7 +25,7 @@ The run ends with `code_changed` when:
 - a saved step has the same key as a step of the code but another type, or
 - the code returns and has not reached every saved step: some saved step has no place in the code any more.
 
-Strait checks the count too, at the first save of each call and when a call completes. A run that ends `code_changed` goes to the dead letter queue at once, with the failure reason `code_changed`. It is not retried, and its cleanup functions do not run, because the code that registered them is gone.
+Strait checks the count too, at the first save of each call and when a call completes. A run that ends `code_changed` becomes a dead letter at once, with the failure reason `code_changed`. It is not retried, and its cleanup functions do not run, because the code that registered them is gone.
 
 The alert `StraitWorkflowCodeChanged` fires when a run ends this way. See the [runbook](/operations/workflow-code-changed).
 
@@ -48,7 +48,7 @@ Remove the old branch only once no run that began before the change is still ope
 
 ### Replay a Dead Letter
 
-`POST /v1/workflows/runs/{runID}/replay` starts a new run of the workflow from the start, with the same input, on its current version. The new run names the dead letter in `replay_of_run_id`, and the dead letter does not change. One run replays a dead letter: a repeat of the request answers with that run and `created: false`. The new run counts against the run quotas of the project, so a replay at a quota answers `429`.
+`POST /v2/runs/{run_id}/replay` with `{"from": "start"}` starts a new run of the workflow from the start, with the same input, on its current version. The new run names the dead letter in `replay_of_run_id`, and the dead letter does not change. One run replays a dead letter: a repeat of the request answers `409` with the id of that run. The new run counts against the run quotas of the project, so a replay at a quota answers `429`.
 
 ## A Version That Is Gone
 
@@ -59,7 +59,7 @@ The workflow's policy decides what happens:
 | Policy | The named version is registered for the workflow | Otherwise |
 |---|---|---|
 | `move_on` (the default) | The run is pinned to that version and called again at once. The check of code that changed protects it. | The run keeps its version and is called again after 1 second, doubling up to 60 seconds. |
-| `hold` | The run is paused, and Strait writes the event `workflow_run.version_held`. | The same pause. |
+| `hold` | The run is paused, and Strait writes the event `run.version_held`. | The same pause. |
 
 With no worker of the workflow connected at all, a worker run stays `queued` under either policy, because no other version is there to move to.
 
@@ -70,10 +70,10 @@ A failed call is not counted for any of these: a run is never dead lettered beca
 A held run stays `paused` until one of these:
 
 - A registration brings its code version back. Strait queues every run held on that version once the registration commits.
-- A person resumes it with `POST /v1/workflow-runs/{runID}/resume`. It is called again on its version, and is held again if the version is still gone.
-- A person cancels it with `POST /v1/workflow-runs/{runID}/cancel`.
+- A person resumes it with `POST /v2/runs/{run_id}/resume`. It is called again on its version, and is held again if the version is still gone.
+- A person cancels it with `POST /v2/runs/{run_id}/cancel`.
 
-The event `workflow_run.version_held` is delivered to every [webhook subscription](/concepts/webhook-subscriptions) that names it and to every [notification channel](/concepts/notifications) of the project. The alert `StraitWorkflowRunsHeld` fires when a run has been held for more than 30 minutes. See the [runbook](/operations/workflow-held-runs).
+The event `run.version_held` is delivered to every [webhook subscription](/concepts/webhook-subscriptions) that names it and to every [notification channel](/concepts/notifications) of the project. The alert `StraitWorkflowRunsHeld` fires when a run has been held for more than 30 minutes. See the [runbook](/operations/workflow-held-runs).
 
 ### Set the Policy
 
@@ -93,7 +93,7 @@ The policy belongs to the workflow, and a new workflow uses `move_on`. A registr
 - A run reads the policy when it finds its version gone, so a change holds for the runs that are open too.
 - A worker whose key lacks `workflows:write` changes no policy. The answer names the policy the workflow keeps.
 
-`GET /v1/workflows/{workflowID}` shows the policy. See [Workflows API](/api-reference/workflows#get-a-workflow).
+`GET /v2/workflows/{workflow_id}` shows the policy. See [Workflows API](/api-reference/workflows#get-a-workflow).
 
 ## Next
 

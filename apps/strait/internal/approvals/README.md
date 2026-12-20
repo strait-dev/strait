@@ -52,7 +52,7 @@ and what each end writes.
 
 ## Edges
 
-Imports `access`, `record`, `store` and `domain`. Imported by `internal/api`, `internal/pipelines` and
+Imports `access`, `record`, `store` and `domain`. Imported by `internal/rest`, `internal/pipelines` and
 `cmd/strait`.
 
 ## Data

@@ -280,12 +280,12 @@ func module() graph {
 	plain := []goPackage{
 		{ImportPath: "strait/internal/domain", Dir: "internal/domain", TestGoFiles: test},
 		{ImportPath: "strait/internal/store", Dir: "internal/store", Imports: []string{"strait/internal/domain"}, TestGoFiles: test},
-		{ImportPath: "strait/internal/api", Dir: "internal/api", Imports: []string{"strait/internal/store"}, TestGoFiles: test},
+		{ImportPath: "strait/internal/rest", Dir: "internal/rest", Imports: []string{"strait/internal/store"}, TestGoFiles: test},
 		{ImportPath: "strait/internal/helper", Dir: "internal/helper", XTestImports: []string{"strait/internal/domain"}, XTestGoFiles: test},
 		{ImportPath: "strait/internal/uses", Dir: "internal/uses", Imports: []string{"strait/internal/helper"}, TestGoFiles: test},
 		{ImportPath: "strait/migrations", Dir: "migrations", TestGoFiles: test},
 		{ImportPath: "strait/internal/docscheck", Dir: "internal/docscheck", TestGoFiles: test},
-		{ImportPath: "strait/cmd/strait", Dir: "cmd/strait", Imports: []string{"strait/internal/api"}},
+		{ImportPath: "strait/cmd/strait", Dir: "cmd/strait", Imports: []string{"strait/internal/rest"}},
 	}
 	tagged := append(slices.Clone(plain), goPackage{ImportPath: "strait/internal/crash", Dir: "internal/crash"})
 	return graph{plain: plain, tagged: tagged}
@@ -300,7 +300,7 @@ func TestAPullRequestTestsTheChangedPackagesAndTheirImporters(t *testing.T) {
 	}{
 		"importers and the tests that import them": {
 			[]string{"apps/strait/internal/domain/run.go"},
-			[]string{"strait/internal/api", "strait/internal/domain", "strait/internal/helper", "strait/internal/store"},
+			[]string{"strait/internal/rest", "strait/internal/domain", "strait/internal/helper", "strait/internal/store"},
 		},
 		"an embedded file": {
 			[]string{"apps/strait/migrations/000001_a.up.sql"},
@@ -311,11 +311,11 @@ func TestAPullRequestTestsTheChangedPackagesAndTheirImporters(t *testing.T) {
 			[]string{},
 		},
 		"test data": {
-			[]string{"apps/strait/internal/api/testdata/a/b.json"},
-			[]string{"strait/internal/api"},
+			[]string{"apps/strait/internal/rest/testdata/a/b.json"},
+			[]string{"strait/internal/rest"},
 		},
 		"a markdown file": {
-			[]string{"apps/strait/internal/api/README.md"},
+			[]string{"apps/strait/internal/rest/README.md"},
 			[]string{},
 		},
 		"a dashboard file": {[]string{"apps/app/a.ts"}, []string{"strait/internal/docscheck"}},

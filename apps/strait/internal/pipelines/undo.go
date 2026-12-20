@@ -1,6 +1,7 @@
 package pipelines
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/queue"
 	"strait/internal/runs"
 	storepkg "strait/internal/store"
@@ -44,7 +46,7 @@ const (
 // on others come first.
 type UndoPlan struct {
 	PipelineRunID string           `json:"pipeline_run_id"`
-	UndoState     domain.UndoState `json:"undo_state,omitempty"`
+	UndoState     domain.UndoState `json:"undo_status,omitempty"`
 	Steps         []UndoPlanStep   `json:"steps"`
 }
 
@@ -53,7 +55,7 @@ type UndoPlan struct {
 type UndoPlanStep struct {
 	StepRef           string          `json:"step_ref"`
 	StepRunID         string          `json:"step_run_id"`
-	CompensationJobID string          `json:"compensation_job_id"`
+	CompensationJobID string          `json:"undo_job_id"`
 	TimeoutSecs       int             `json:"timeout_secs,omitempty"`
 	OriginalOutput    json.RawMessage `json:"original_output,omitempty"`
 	// OriginalOutputRef is set in place of OriginalOutput when the output is in object storage.
@@ -200,14 +202,29 @@ func undoOrder(steps []domain.PipelineStep) []int {
 	return g.topoOrder()
 }
 
-// undoJobInput is the payload of an undo job. The saved input of a step with a large output leaves the
+// undoJobInput is the payload of an undo job, with its ids as a request takes them. The saved input of a step with a large output leaves the
 // output out: the step keeps the reference, and the job gets the output itself.
 type undoJobInput struct {
 	PipelineRunID      string          `json:"pipeline_run_id"`
 	StepRunID          string          `json:"step_run_id"`
 	StepRef            string          `json:"step_ref"`
-	CompensationJobID  string          `json:"compensation_job_id"`
+	CompensationJobID  string          `json:"undo_job_id"`
 	OriginalStepOutput json.RawMessage `json:"original_step_output"`
+}
+
+// UnmarshalJSON also reads an input that was saved with the old name of undo_job_id.
+func (in *undoJobInput) UnmarshalJSON(data []byte) error {
+	type current undoJobInput
+	saved := struct {
+		*current
+
+		Old string `json:"compensation_job_id"`
+	}{current: (*current)(in)}
+	if err := json.Unmarshal(data, &saved); err != nil {
+		return err
+	}
+	in.CompensationJobID = cmp.Or(in.CompensationJobID, saved.Old)
+	return nil
 }
 
 // beginUndoAtEnd starts the undo of a run that just ended, in the transaction that ended it: always
@@ -511,8 +528,9 @@ func (s *StepCallback) planUndo(ctx context.Context, scope storepkg.ProjectScope
 	for i := range plan.Steps {
 		step := &plan.Steps[i]
 		input, err := json.Marshal(undoJobInput{
-			PipelineRunID: wc.run.ID, StepRunID: step.StepRunID, StepRef: step.StepRef,
-			CompensationJobID: step.CompensationJobID, OriginalStepOutput: step.OriginalOutput,
+			PipelineRunID: publicid.Encode(domain.IDPrefixRun, wc.run.ID),
+			StepRunID:     publicid.Encode(domain.IDPrefixPipelineStepRun, step.StepRunID), StepRef: step.StepRef,
+			CompensationJobID: publicid.Encode(domain.IDPrefixJob, step.CompensationJobID), OriginalStepOutput: step.OriginalOutput,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("encode input of undo step %s: %w", step.StepRef, err)

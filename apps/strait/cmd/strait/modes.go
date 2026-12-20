@@ -10,7 +10,6 @@ import (
 	"github.com/leonardomso/tick"
 	"github.com/redis/go-redis/v9"
 
-	"strait/internal/api"
 	straitcache "strait/internal/cache"
 	"strait/internal/clickhouse"
 	"strait/internal/config"
@@ -19,6 +18,7 @@ import (
 	"strait/internal/pipelines"
 	"strait/internal/pubsub"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/telemetry"
 	"strait/internal/usage"
 	"strait/internal/workers"
@@ -39,7 +39,7 @@ type process struct {
 	// dependents is the job dependents cache every path of the process shares.
 	dependents    *pipelines.StepCallback
 	usage         *usageRuntime
-	encryptor     api.Encryptor
+	encryptor     rest.Encryptor
 	logDrainAllow *httputil.PrivateAllowlist
 	// analytics is nil when there is no ClickHouse to export to.
 	analytics *clickhouse.Exporter
@@ -232,8 +232,7 @@ var components = []component{
 	{
 		name: componentHTTPAPI, modes: []string{config.ModeAPI, config.ModeAll},
 		start: func(p *process) error {
-			startAPIServer(p.httpAPI)
-			return nil
+			return startAPIServer(p.httpAPI)
 		},
 	},
 	{

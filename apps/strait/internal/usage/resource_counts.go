@@ -17,10 +17,9 @@ var resourceCountSQL = map[LimitKey]string{
 	LimitMembers:      `SELECT COUNT(DISTINCT user_id) FROM project_member_roles WHERE project_id = $1`,
 	LimitLogDrains:    `SELECT COUNT(*) FROM log_drains WHERE project_id = $1`,
 	LimitChannels:     `SELECT COUNT(*) FROM notification_channels WHERE project_id = $1`,
-	LimitCronSchedules: `SELECT
-		(SELECT COUNT(*) FROM jobs WHERE project_id = $1 AND cron IS NOT NULL AND cron != '') +
-		(SELECT COUNT(*) FROM pipelines WHERE project_id = $1 AND cron IS NOT NULL AND cron != '')`,
-	LimitProjects: `SELECT COUNT(*) FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL`,
+	// The cron of a job or pipeline has a row here too, its default schedule. A paused schedule holds its place.
+	LimitCronSchedules: `SELECT COUNT(*) FROM schedules WHERE project_id = $1`,
+	LimitProjects:      `SELECT COUNT(*) FROM projects WHERE org_id = org_id_of($1) AND deleted_at IS NULL`,
 	LimitEventTriggers: `SELECT COUNT(*) FROM run_waits
 		WHERE project_id = $1 AND status = 'waiting' AND source_type = 'job_run'`,
 	// The statements that insert and delete events keep this count (migration project_event_counts), so a send

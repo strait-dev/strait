@@ -23,9 +23,15 @@ import (
 
 // triggersFanoutAnswer is what the dispatch route says about one delivery.
 type triggersFanoutAnswer struct {
-	EventID   string                       `json:"event_id"`
-	Duplicate bool                         `json:"duplicate"`
-	Results   []domain.InboundEventOutcome `json:"results"`
+	EventID   string `json:"event_id"`
+	Duplicate bool   `json:"duplicate"`
+	Results   []struct {
+		Target struct {
+			ID string `json:"id"`
+		} `json:"target"`
+		Result domain.InboundEventResult `json:"result"`
+		RunID  string                    `json:"run_id"`
+	} `json:"results"`
 }
 
 // runsByTarget maps each job the delivery started to its run.
@@ -33,7 +39,7 @@ func (a triggersFanoutAnswer) runsByTarget() map[string]string {
 	out := make(map[string]string, len(a.Results))
 	for _, result := range a.Results {
 		if result.Result == domain.InboundEventStarted {
-			out[result.TargetID] = result.RunID
+			out[result.Target.ID] = result.RunID
 		}
 	}
 	return out
@@ -50,14 +56,14 @@ func TestTriggersFanoutKilledBetweenTargets(t *testing.T) {
 	var source struct {
 		ID string `json:"id"`
 	}
-	_, err := s.post(ctx, "/v1/event-sources", "", map[string]any{"project_id": s.ProjectID(), "name": "deploys"}, &source)
+	_, err := s.post(ctx, "/v2/event-sources", "", map[string]any{"project_id": s.ProjectID(), "name": "deploys"}, &source)
 	require.NoError(t, err)
 	jobs := make([]string, 3)
 	for i := range jobs {
 		jobs[i], err = s.CreateJob(ctx, JobSpec{Name: fmt.Sprintf("subscriber-%d", i)})
 		require.NoError(t, err)
-		_, err = s.post(ctx, "/v1/event-sources/"+source.ID+"/subscribe", "",
-			map[string]any{"target_type": "job", "target_id": jobs[i]}, nil)
+		_, err = s.post(ctx, "/v2/event-triggers", "",
+			map[string]any{"event_source_id": source.ID, "target": map[string]any{"kind": "job", "id": jobs[i]}}, nil)
 		require.NoError(t, err)
 	}
 	// The middle subscription is the second target in either listing order.
@@ -73,7 +79,7 @@ func TestTriggersFanoutKilledBetweenTargets(t *testing.T) {
 	}
 	deliver := func(ctx context.Context) (triggersFanoutAnswer, error) {
 		var answer triggersFanoutAnswer
-		_, err := s.post(ctx, "/v1/events/dispatch", "", delivery, &answer)
+		_, err := s.post(ctx, "/v2/events", "", delivery, &answer)
 		return answer, err
 	}
 	count := func(t *testing.T, query string) int {
@@ -143,15 +149,15 @@ func TestTriggersSignedEventKilledBeforeCommit(t *testing.T) {
 	var source struct {
 		ID string `json:"id"`
 	}
-	_, err := s.post(ctx, "/v1/event-sources", "", map[string]any{
+	_, err := s.post(ctx, "/v2/event-sources", "", map[string]any{
 		"project_id": s.ProjectID(), "name": "signed",
 		"signature_header": "X-Signature", "signature_algorithm": "hmac-sha256", "signature_secret": secret,
 	}, &source)
 	require.NoError(t, err)
 	job, err := s.CreateJob(ctx, JobSpec{Name: "signed-subscriber"})
 	require.NoError(t, err)
-	_, err = s.post(ctx, "/v1/event-sources/"+source.ID+"/subscribe", "",
-		map[string]any{"target_type": "job", "target_id": job}, nil)
+	_, err = s.post(ctx, "/v2/event-triggers", "",
+		map[string]any{"event_source_id": source.ID, "target": map[string]any{"kind": "job", "id": job}}, nil)
 	require.NoError(t, err)
 	gate, err := s.HoldRelayAt(ctx, RelayPoint{
 		table: "runs", timing: "AFTER INSERT", level: triggerRowLevel,
@@ -164,7 +170,7 @@ func TestTriggersSignedEventKilledBeforeCommit(t *testing.T) {
 	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
 	deliver := func(ctx context.Context) (triggersFanoutAnswer, int, error) {
 		var answer triggersFanoutAnswer
-		status, err := s.postWithHeader(ctx, "/v1/events/dispatch", http.Header{"X-Signature": {signature}}, map[string]any{
+		status, err := s.postWithHeader(ctx, "/v2/events", http.Header{"X-Signature": {signature}}, map[string]any{
 			"source": "signed", "project_id": s.ProjectID(), "payload": map[string]any{"version": 1},
 		}, &answer)
 		return answer, status, err

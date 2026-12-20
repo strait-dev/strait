@@ -3,8 +3,8 @@
 // audit_loadtest_test.go to exercise the async emit + DLQ + SIEM drain
 // pipeline under burst, backpressure, store-outage, and SIEM-outage conditions.
 //
-// The harness intentionally does NOT import internal/api. It re-implements the
-// group committer of apps/strait/internal/api/audit_emit.go closely enough to
+// The harness intentionally does NOT import internal/rest. It re-implements the
+// group committer of apps/strait/internal/rest/audit_emit.go closely enough to
 // measure the same failure modes (backpressure, retry-then-DLQ, SIEM sub-DLQ
 // growth) without dragging the full api.Server dependency graph into the test
 // package:

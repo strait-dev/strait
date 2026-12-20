@@ -40,7 +40,7 @@ func TestProtocolV1(t *testing.T) {
 			kind := workerMessageKindOf(msg)
 			assert.NotEqual(t, workerMessageUnknown, kind, "%s would be refused as an unknown message", cases.Get(i).Name())
 			assert.False(t, seen[kind], "%s shares kind %s", cases.Get(i).Name(), kind)
-			assert.Contains(t, workerMessageRules, kind)
+			assert.Equal(t, string(cases.Get(i).Name()), string(kind), "the table of the protocol has the names of the .proto file")
 			seen[kind] = true
 		}
 	})

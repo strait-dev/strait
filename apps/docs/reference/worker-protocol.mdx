@@ -10,7 +10,7 @@ The protocol is defined in [`worker.proto`](https://github.com/strait-dev/strait
 
 ## The Stream
 
-A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and sends its API key in the `authorization` metadata as `Bearer <key>`. The key needs the `workers:connect` scope. No message body carries the key.
+A worker opens `WorkerService.StreamTasks`, one bidirectional gRPC stream, and sends its API key in the `authorization` metadata as `Bearer <key>`. The key needs the permission `workers:connect`. No message body carries the key.
 
 1. The worker sends `registration` first, with the `protocol_version` it speaks. Any other first message is refused, and a stream that sends nothing for 10 seconds is closed. A version outside [the support rule](/reference/protocol-compat#the-support-rule) is refused before the worker is registered. So is a `worker_id`, queue or job slug that holds a control character, with `ERROR_CODE_INVALID_MESSAGE` and the name of the field. In `hostname` and `sdk_version` a control character becomes a space.
 2. Strait answers with `ack`, whose `id` is the worker ID, then with `connected`, and then starts to send `task_assignment`.
@@ -24,7 +24,22 @@ To stop a worker, send the last results, close your side of the stream, and read
 
 A result for a call that is not open is dropped: Strait ended the call, gave the run to another attempt, or has an answer already. The stream stays open and the worker gets an `error` message with `ERROR_CODE_STALE_ASSIGNMENT` and the `run_id` and `assignment_id` of the result. This message and the `cancel_task` after a reconnect say the same for a call that does not exist and for one that belongs to another worker. The first late result of a run that has ended is kept for its history and gets no message.
 
-Every API key that cannot connect a worker gets the same answer, `ERROR_CODE_AUTH_FAILED`: an unknown key, a revoked or expired one, and one without the scope. The server log names the reason.
+Every API key that cannot connect a worker gets the same answer, `ERROR_CODE_AUTH_FAILED`: an unknown key, a revoked or expired one, and one without the permission. The server log names the reason.
+
+## The States of a Stream
+
+A stream goes from one state to the next and never back. A worker that connects again starts a new stream.
+
+| State | Meaning |
+|---|---|
+| `connecting` | The stream is open and Strait has not sent `connected`. Send `registration` and nothing that Strait must act on before `connected`. |
+| `registered` | Strait has sent `connected`. The worker may get calls. |
+| `draining` | The worker or the server [shuts down](#shutting-down). No new call follows, and the calls the worker has go on. |
+| `closed` | The stream has ended, with a gRPC status. |
+
+In `connecting`, any message but `registration` ends the stream. Later, a second `registration` is ignored. A message that Strait does not know, or one with a bad field, is dropped and answered with an `error` that has `ERROR_CODE_INVALID_MESSAGE`. The fifth one within a minute ends the stream. Heartbeats, results, log lines and saved steps count in `draining` as they do in `registered`.
+
+Whole streams, message by message, are in [`protocol/worker/v1/examples`](https://github.com/strait-dev/strait/tree/master/apps/strait/protocol/worker/v1/examples), with the [full table](https://github.com/strait-dev/strait/blob/master/apps/strait/protocol/worker/v1/README.md) of which message may come in which state. Use them to test a client you write.
 
 ## Queues and Jobs
 
@@ -44,7 +59,7 @@ Every API key that cannot connect a worker gets the same answer, `ERROR_CODE_AUT
 
 | What happens | Answer |
 |---|---|
-| The key was revoked or expired, or lost its scope | The stream closes with `ERROR_CODE_CREDENTIAL_ENDED`. |
+| The key was revoked or expired, or lost its permission | The stream closes with `ERROR_CODE_CREDENTIAL_ENDED`. |
 | The token is not one of this stream, or it ended | The stream closes with `ERROR_CODE_AUTH_FAILED`, or `ERROR_CODE_STREAM_STALLED` when it ended. |
 | Strait cannot read the key now | An `error` message with `ERROR_CODE_UNAVAILABLE`. Wait `retry_after_ms` and send `token_refresh` again. |
 | No refresh before the token ends | The stream closes with `ERROR_CODE_STREAM_STALLED`. Connect again. |
@@ -73,6 +88,7 @@ A server that is older than this message sends no new call either, but it does n
 | `registration` | Who the worker is, the [queues and jobs](#queues-and-jobs) it serves, how many calls it can hold, and the calls it still has from an earlier stream. |
 | `heartbeat` | The worker is alive. A stream that stays silent is closed. |
 | `task_result` | The outcome of one call. |
+| `step_save` | Steps that a call of a [code-first workflow](/guides/private-workers) saves. |
 | `log_line` | One log line of a running call. |
 | `ack` | The worker received an assignment. |
 | `credits` | How many calls the worker can hold at once, as a total. `0` pauses the worker. |
@@ -89,6 +105,7 @@ A server that is older than this message sends no new call either, but it does n
 | `ack` | Strait received a message. |
 | `connected` | The registration was accepted. It holds the server's protocol version and a connection token. |
 | `connection_token` | The answer to `token_refresh`. |
+| `step_save_reply` | The answer to `step_save`, with the rows as they are stored or the reason it was refused. |
 | `drain` | This server is shutting down. Finish the running calls, then connect again. |
 | `drain_confirmed` | The answer to the worker's `drain`. No assignment follows on this stream. |
 | `error` | Something was refused and the stream stays open. |
@@ -123,7 +140,7 @@ A worker sends these two messages, `drain` and `token_refresh` only after it rec
 ## Rules
 
 - **IDs** are opaque text. Send them back unchanged.
-- **`run_id`** is the public ID of the run: `run_` and 26 lowercase letters and digits, such as `run_01m9qqrmjgf0kbh3n1vwrszxad`. API answers show the same run with its UUID. The run routes of the API accept both forms, in the path and in the `run_ids` of [the bulk routes](/api-reference/runs#run-ids), so you can use the ID a worker logged. Do not parse it as a UUID.
+- **`run_id`** is the public ID of the run: `run_` and 26 lowercase letters and digits, such as `run_01m9qqrmjgf0kbh3n1vwrszxad`. The [REST API](/api-reference/overview#ids) uses the same ID, so you can look up the ID a worker logged. Do not parse it.
 - **Durations** are whole milliseconds in a field that ends in `_ms`. **Points in time** are `google.protobuf.Timestamp`. `timeout_secs`, `timestamp_unix` and `timestamp_unix_ms` are older than version 1.0. `timeout_ms`, `sent_at` and `logged_at` win when both are set.
 - **Unknown fields and messages** must be ignored. A new server can send them.
 - **`idempotency_key`** is the same on every attempt of a run. Use it to make a handler safe to run twice.
@@ -212,7 +229,7 @@ When Strait closes a stream, the details of the gRPC status hold an `ErrorDetail
 
 {/* end generated:errors */}
 
-A message that breaks a rule, such as a result with an unknown `status`, is dropped. The worker gets an `error` message with `ERROR_CODE_INVALID_MESSAGE` and the `field`, and for a result also the `run_id` and `assignment_id`. The run is not over: send a correct result, or it ends at its timeout. Too many such messages close the stream.
+A message that breaks a rule, such as a result with an unknown `status`, is dropped. The worker gets an `error` message with `ERROR_CODE_INVALID_MESSAGE` and the `field`, and for a result also the `run_id` and `assignment_id`. The run is not over: send a correct result, or it ends at its timeout. The fifth such message within a minute closes the stream.
 
 When a stream ends with no detail, use the gRPC status: connect again with backoff on `Unavailable` and `DeadlineExceeded`, and stop on any other status in the table.
 

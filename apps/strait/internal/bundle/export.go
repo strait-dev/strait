@@ -49,7 +49,7 @@ func (e *MissingReferenceError) Error() string {
 
 // ExportInput holds the project resources one export reads. Callers must load
 // them for a single project; the bundle records no tenant boundary of its own. A job group or a
-// sub-pipeline that a row points at has to be in JobGroups or Pipelines.
+// sub-pipeline that a row points at has to be in JobGroups or Pipelines, and the workflow of a schedule in Workflows.
 type ExportInput struct {
 	ProjectID     string
 	JobGroups     []domain.JobGroup
@@ -59,6 +59,7 @@ type ExportInput struct {
 	Environments  []domain.Environment
 	Subscriptions []domain.WebhookSubscription
 	Workflows     []domain.Workflow
+	Schedules     []domain.Schedule
 	JobIDToSlug   map[string]string
 	EnvIDToSlug   map[string]string
 }
@@ -132,6 +133,10 @@ func Snapshot(in ExportInput) (*Resources, error) {
 	if err != nil {
 		return nil, err
 	}
+	schedules, err := exportSchedules(in.Schedules, &in, slugs)
+	if err != nil {
+		return nil, err
+	}
 	return &Resources{
 		Jobs:                 jobs,
 		JobGroups:            exportJobGroups(in.JobGroups),
@@ -139,6 +144,7 @@ func Snapshot(in ExportInput) (*Resources, error) {
 		Environments:         environments,
 		WebhookSubscriptions: exportSubscriptions(in.Subscriptions),
 		Workflows:            workflows,
+		Schedules:            schedules,
 	}, nil
 }
 
@@ -215,8 +221,6 @@ func exportJob(j *domain.Job) JobSpec {
 		WebhookURL:               j.WebhookURL,
 		HasEndpointSigningSecret: j.EndpointSigningSecret != "",
 		HasWebhookSecret:         j.WebhookSecret != "",
-		Cron:                     j.Cron,
-		CronOverlapPolicy:        string(j.CronOverlapPolicy),
 		Timezone:                 j.Timezone,
 		ExecutionWindowCron:      j.ExecutionWindowCron,
 		PayloadSchema:            JSONValue(j.PayloadSchema),
@@ -305,9 +309,6 @@ func exportPipelines(pipelines []domain.Pipeline, steps map[string][]domain.Pipe
 			EnvironmentSlug:   environment,
 			Enabled:           new(p.Enabled),
 			Tags:              p.Tags,
-			Cron:              p.Cron,
-			CronTimezone:      p.CronTimezone,
-			CronOverlapPolicy: string(p.CronOverlapPolicy),
 			TimeoutSecs:       p.TimeoutSecs,
 			MaxConcurrentRuns: p.MaxConcurrentRuns,
 			MaxParallelSteps:  p.MaxParallelSteps,
@@ -416,13 +417,16 @@ func exportSubscriptions(subs []domain.WebhookSubscription) []WebhookSubscriptio
 	kept := make(map[string]int, len(subs))
 	for i := range subs {
 		sub := &subs[i]
-		spec := WebhookSubscriptionSpec{URL: sub.WebhookURL, Events: slices.Clone(sub.EventTypes), Active: new(sub.Active)}
+		spec := WebhookSubscriptionSpec{
+			URL: sub.WebhookURL, Events: slices.Clone(sub.EventTypes), Kinds: slices.Clone(sub.Kinds), TopLevelOnly: sub.TopLevelOnly,
+			Enabled: new(sub.Active),
+		}
 		at, seen := kept[sub.WebhookURL]
 		switch {
 		case !seen:
 			kept[sub.WebhookURL] = len(specs)
 			specs = append(specs, spec)
-		case sub.Active && !specs[at].IsActive():
+		case sub.Active && !specs[at].IsEnabled():
 			specs[at] = spec
 		}
 	}

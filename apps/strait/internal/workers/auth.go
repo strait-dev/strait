@@ -210,7 +210,7 @@ func apiKeyAllowsWorkerConnections(apiKey *domain.APIKey) bool {
 	if apiKey == nil {
 		return false
 	}
-	return domain.HasScope(apiKey.Scopes, domain.ScopeWorkersConnect)
+	return domain.HasScope(apiKey.Scopes, domain.PermissionWorkersConnect)
 }
 
 // hashGRPCAPIKey returns the SHA-256 hex digest of the raw API key string via

@@ -1,11 +1,11 @@
 # A bundle applied to a project
 
-A bundle is one file with the environments, jobs, pipelines and webhook subscriptions of a project. An apply writes all of
+A bundle is one file with the environments, jobs, pipelines, webhook subscriptions and schedules of a project. An apply writes all of
 it, while other callers write the same project: a second apply, the single create, update and delete routes, and the
 promote or rollback of a deployment, which applies the bundle in its manifest.
 
-The apply is `applyBundle` in `internal/api/bundle_apply.go` (BUN-049 to 061). A promote or a rollback of a deployment whose
-manifest is a bundle is `moveDeploymentWithBundle` in `internal/api/deployment_versions.go` (BUN-076). The model also has the
+The apply is `applyBundle` in `internal/rest/bundle_apply.go` (BUN-049 to 061). A promote or a rollback of a deployment whose
+manifest is a bundle is `moveDeploymentWithBundle` in `internal/rest/deployment_versions.go` (BUN-076). The model also has the
 sweep that deletes old deployments (BUN-075), because it must not take the one a rollback goes to.
 
 ## Promises
@@ -46,21 +46,25 @@ sweep that deletes old deployments (BUN-075), because it must not take the one a
    one. The same look before the lock would let two labels pass.
 9. **A promote writes the name of the one it replaced, and a rollback leaves that name alone.** So each rollback of a chain
    goes one further back.
-10. **The sweep shares the lock.** Its statement chooses the rows from one snapshot and then waits for the row locks. Without
+10. **Schedules come last and in the order of their ids.** A schedule needs its target, so it comes after every other kind,
+    and `bundle.Diff` lists the stored ones in the order of their ids. The schedule leader and every other writer lock
+    several schedules in that order ([schedule-edits](../schedule-edits/README.md)), and the target of a schedule before
+    the schedule, which `CreateSchedule` and `UpdateSchedule` do.
+11. **The sweep shares the lock.** Its statement chooses the rows from one snapshot and then waits for the row locks. Without
     the project lock, a promote could commit in between and make a chosen deployment the one its rollback goes to.
 
 ## What each action stands for
 
 | Action | Code |
 |---|---|
-| `See` | `handleCheckBundle` in `internal/api/bundle_routes.go`, through `diffBundle`, `bundle.Diff` and `bundle.Checksum` |
+| `See` | `handleCheckBundle` in `internal/rest/bundle_routes.go`, through `diffBundle`, `bundle.Diff` and `bundle.Checksum` |
 | `LockWhole`, `Compare`, `CompareEarly` | `LockProjectConfig`, then `diffBundle` and `requireBundleAsSeen`, in `applyBundle`. `CompareEarly` is only in a Broken configuration |
 | `Write`, `Commit`, `Fails` | `writeAll` in the order of `DependencyOrder`, `finish` with the event and the audit entries, the commit, and a check, a limit, an outage or a kill that ends it. The promote part of `Commit` is `promoteDeploymentVersion`, `internal/store/deployment_versions.go`, for `PromoteDeploymentVersionScoped` and `RollbackDeploymentVersionScoped` |
 | `Promotable` | `getOtherBundleLabel` in `internal/store/deployment_versions.go`, and the deployment that is not found |
 | `LockSweep`, `Look`, `Delete` | `DeleteRetainedDeployments` in `internal/store/deployment_versions.go`: `changeConfig`, the rows that `retainedDeployment` chooses, and the delete, which looks again at `promoted_at` of the row itself |
 | `SayLater` | the event after the commit; only in a Broken configuration |
 | `Ask` | `handleCreateJob`, `handleUpdateJob`, `handleDeleteJob`, `handleCreatePipeline`, `handleUpdatePipeline`, `handleDeletePipeline` and the routes of environments and webhook subscriptions: they read the row and change a copy before any transaction |
-| `LockSingle` | `shareProjectConfig` in `internal/store/project_config_lock.go`, which every write of the configuration calls first, `LockForEdit` for the second try of an edit, and `shareProjectConfig` in `internal/api/project_config.go` for a route that takes the lock of a limit before it writes and for webhook subscriptions |
+| `LockSingle` | `shareProjectConfig` in `internal/store/project_config_lock.go`, which every write of the configuration calls first, `LockForEdit` for the second try of an edit, and `shareProjectConfig` in `internal/rest/project_config.go` for a route that takes the lock of a limit before it writes and for webhook subscriptions |
 | `WriteSingle`, `CommitSingle` | `CreateJob`, `UpdateJob`, `DeleteJob`, `CreatePipeline`, `PublishPipeline`, `DeletePipeline`. The locks of the rows are `pipelineStepJobs` for the jobs of a pipeline, and `FOR UPDATE` on the row. The checks are the unique slug, the version of a job, and `checkJobUnused` |
 | `RowsEarly` | a route that locks its row first; only in a Broken configuration |
 
@@ -90,8 +94,10 @@ sweep that deletes old deployments (BUN-075), because it must not take the one a
 
 ## Not in the model
 
-- One job and one pipeline that runs it stand for all four kinds. An environment and its jobs relate in the same way. A
-  webhook subscription has no row that depends on it.
+- One job and one pipeline that runs it stand for all kinds. An environment and its jobs relate in the same way, and so
+  do a schedule and its target. A webhook subscription has no row that depends on it.
+- The schedule leader. It takes no lock of the project and reads no bundle, so the order of rule 10 is what keeps it and an
+  apply apart.
 - A row is two fields: the one a single update changes, and the rest.
 - A deployment whose manifest is not a bundle: it is promoted and nothing is applied. A project uses it to free a label.
 - A project with deployments of several environments for one label. A promote by a project-wide key replaces all of them, and

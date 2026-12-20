@@ -18,9 +18,10 @@ test.describe("Authenticated app shell", () => {
       "Runs",
       "Approvals",
       "Schedules",
-      "Dead letter",
-      "Logs",
+      "Dead letters",
       "Events",
+      "Waits",
+      "Event triggers",
       "Webhooks",
     ]) {
       await expect(

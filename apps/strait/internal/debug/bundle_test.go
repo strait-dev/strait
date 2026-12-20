@@ -30,6 +30,8 @@ func partOf[T any](err error, rows ...T) store.DebugPart[T] {
 	}}
 }
 
+func asStored(row any) any { return row }
+
 func bundleParts() *store.DebugBundleParts {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	return &store.DebugBundleParts{
@@ -69,7 +71,7 @@ func TestWriteBundle(t *testing.T) {
 	t.Run("DBG-020 a part with no rows is an empty list", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, WriteBundle(&out, bundleParts(), r))
+		require.NoError(t, WriteBundle(&out, bundleParts(), r, asStored))
 		bundle := decodeBundle(t, out.Bytes())
 		assert.Equal(t, "second", bundle.Events[1].Message)
 		assert.True(t, bundle.InProgress)
@@ -83,7 +85,7 @@ func TestWriteBundle(t *testing.T) {
 	t.Run("DBG-014 the text has the same fields as a domain.DebugBundle", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, WriteBundle(&out, bundleParts(), r))
+		require.NoError(t, WriteBundle(&out, bundleParts(), r, asStored))
 		typed, err := json.Marshal(decodeBundle(t, out.Bytes()))
 		require.NoError(t, err)
 		assert.JSONEq(t, string(typed), out.String())
@@ -95,7 +97,7 @@ func TestWriteBundle(t *testing.T) {
 		parts := bundleParts()
 		parts.Events = partOf(broken, domain.RunEvent{ID: "1", Message: "first"})
 		var out bytes.Buffer
-		require.ErrorIs(t, WriteBundle(&out, parts, r), broken)
+		require.ErrorIs(t, WriteBundle(&out, parts, r, asStored), broken)
 		assert.False(t, json.Valid(out.Bytes()))
 		assert.NotContains(t, out.String(), "outputs", "nothing is read after the error")
 	})
@@ -103,9 +105,9 @@ func TestWriteBundle(t *testing.T) {
 	t.Run("DBG-041 a writer that fails ends the bundle wherever it happens", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, WriteBundle(&out, bundleParts(), r))
+		require.NoError(t, WriteBundle(&out, bundleParts(), r, asStored))
 		for size := range out.Len() {
-			require.ErrorContains(t, WriteBundle(&failingWriter{left: size}, bundleParts(), r), "disk full")
+			require.ErrorContains(t, WriteBundle(&failingWriter{left: size}, bundleParts(), r, asStored), "disk full")
 		}
 	})
 
@@ -115,7 +117,7 @@ func TestWriteBundle(t *testing.T) {
 		parts.Outputs = partOf(nil, domain.RunOutput{ID: "o", OutputKey: "k", Value: json.RawMessage(`"` + strings.Repeat("x", 500) + `"`)})
 		parts.Checkpoints = partOf(nil, domain.RunCheckpoint{ID: "c"})
 		var out bytes.Buffer
-		require.NoError(t, writeBundle(&out, parts, r, 500))
+		require.NoError(t, writeBundle(&out, parts, r, asStored, 500))
 		bundle := decodeBundle(t, out.Bytes())
 		assert.Len(t, bundle.Events, 2)
 		assert.Empty(t, bundle.Outputs)
@@ -131,7 +133,7 @@ func TestWriteBundle(t *testing.T) {
 		parts := bundleParts()
 		parts.Events.Dropped = 7
 		var out bytes.Buffer
-		require.NoError(t, WriteBundle(&out, parts, r))
+		require.NoError(t, WriteBundle(&out, parts, r, asStored))
 		assert.Equal(t, []domain.DebugTruncation{{Part: "events", LeftOut: 7, Reason: domain.DebugTruncatedTimelineFull}},
 			decodeBundle(t, out.Bytes()).Truncated)
 	})
@@ -141,7 +143,7 @@ func TestWriteBundle(t *testing.T) {
 		parts := bundleParts()
 		parts.Head.Run = nil
 		var out bytes.Buffer
-		require.Error(t, WriteBundle(&out, parts, r))
+		require.Error(t, WriteBundle(&out, parts, r, asStored))
 		assert.Zero(t, out.Len())
 	})
 }

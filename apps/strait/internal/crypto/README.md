@@ -34,6 +34,8 @@ worker plane, the store, the scheduler, webhooks, notifications, and `projects` 
 - **Hashes**: `HashToken(kind, value)` and `HashAPIKey` for secrets looked up by hash;
   `HashHiddenField` with `NewHiddenFieldKey` (`ErrHiddenFieldKey`) for low-entropy values;
   `SHA256Hex` and `SHA256HexReader` for plain digests.
+- **Public keys**: `ParsePublicKeyPEM` reads one RSA (2048 bits or more), P-256 or Ed25519 public key,
+  also from one line with `\n` in place of the line ends.
 - **Secret**: holds bytes that print as `[redacted]`. `Reveal` copies them out.
 - **Secret formats**: `SecretShapes()` lists the known ones, such as a provider key or a Slack webhook, and
   `HoldsSecretShape(text)` looks for them. The Record and the export of a bundle remove what matches.
@@ -55,7 +57,7 @@ errors.
 
 ## Edges
 
-Imports only `domain` from this module. `access`, `api`, `bundle`, `workers`, `config`, `dispatch`, `notification`,
+Imports only `domain` from this module. `access`, `rest`, `bundle`, `workers`, `config`, `dispatch`, `notification`,
 `projects`, `scheduler`, `store`, `webhook`, `worker` and `cmd/strait` import it.
 
 ## Data

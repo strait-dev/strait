@@ -1,7 +1,7 @@
 # protocol
 
 The rules of the worker protocol that the `.proto` file cannot say: which versions a server supports, how large
-each part of a message may be, what a worker may state, and what each error code asks of a worker. Apart from
+each part of a message may be, what a worker may state, which message may come when, and what each error code asks of a worker. Apart from
 the `TokenKeeper` of a worker it holds no state, and it does no input or output.
 
 ## Interface
@@ -14,6 +14,10 @@ the `TokenKeeper` of a worker it holds no state, and it does no input or output.
   Each returns a `FieldError`, which names the field and never its value.
 - `ResultFailureReason`: what the status and the reason of an answer mean for the run. It refuses nothing: a
   reason it does not know is a job error.
+- `OnWorkerMessage(state, message)`, `OnServerMessage(state, message)`, `MayAssign(state)`: the one state table of a
+  stream (`states.go`): what the gateway does with each message of a worker while the stream is `connecting`,
+  `registered`, `draining` or `closed`, which messages the server may send, and which of them change the state.
+  `WorkerMessageRules` and `ServerMessageRules` return its rows.
 - `TokenKeeper`: the worker's side of the connection token, for the workers written in Go in this repository.
   It says when to send `token_refresh`.
 - `Errors()`: every error code with its gRPC status and what the worker does. `Status(detail)` is the status
@@ -24,6 +28,9 @@ the `TokenKeeper` of a worker it holds no state, and it does no input or output.
 
 - The worker plane uses the message sizes, the output limit, `MaxCredits`, the release list, the failure reasons
   and the error codes. It does not check credits, saved results or tools yet.
+- The gateway asks the state table and holds no copy. The [written spec](../../../protocol/worker/v1/README.md) shows
+  the same table, and a test of `internal/workers` fails when the two differ. A message that is in the `.proto` file and
+  not in the table fails too.
 - Only a `task_result` and a `registration` may be as large as `MaxReceivedMessageBytes`, because they carry
   outputs. The gateway holds every other message to `MaxWorkerMessageBytes`.
 - A tool's input schema comes from a customer, so compiling it never follows a reference out of the schema: no

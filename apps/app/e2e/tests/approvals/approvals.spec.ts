@@ -71,7 +71,7 @@ test.describe("Approvals inbox", () => {
     ).toBeVisible();
   });
 
-  test("the view picks the state and stays in the address", async ({
+  test("the view picks the status and stays in the address", async ({
     page,
   }) => {
     const waiting = await data.approval("view-waiting", {

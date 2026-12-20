@@ -70,7 +70,7 @@ type mockCronStore struct {
 	countRunningWfRunsFn     func(ctx context.Context, pipelineID string) (int, error)
 	replacedPipelineRunsFn   func(ctx context.Context, pipelineID, key string) ([]string, error)
 	countActiveRunsForJobFn  func(ctx context.Context, jobID string) (int, error)
-	cancelReplacedFn         func(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error)
+	cancelReplacedFn         func(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]store.CanceledRun, error)
 	getProjectQuotaFn        func(ctx context.Context, projectID string) (*store.ProjectQuota, error)
 	countProjectQueuedRunsFn func(ctx context.Context, projectID string) (int, error)
 	countProjectActiveRunsFn func(ctx context.Context, projectID string) (int, error)
@@ -120,9 +120,9 @@ func (m *mockCronStore) CountActiveRunsForJob(ctx context.Context, jobID string)
 	return 0, nil
 }
 
-func (m *mockCronStore) CancelRunsReplacedByCronFire(ctx context.Context, jobID, replacementRunID, reason string) ([]store.CanceledRun, error) {
+func (m *mockCronStore) CancelRunsReplacedByCronFire(ctx context.Context, jobID string, keepRunIDs []string, reason string) ([]store.CanceledRun, error) {
 	if m.cancelReplacedFn != nil {
-		return m.cancelReplacedFn(ctx, jobID, replacementRunID, reason)
+		return m.cancelReplacedFn(ctx, jobID, keepRunIDs, reason)
 	}
 	return nil, nil
 }
@@ -216,8 +216,12 @@ func (m *mockCronStore) KeepCronFire(context.Context, string, string, time.Durat
 	return nil
 }
 
-func (m *mockCronStore) CronPipelineRunExists(context.Context, string, string, string) (bool, error) {
-	return false, nil
+func (m *mockCronStore) GetCronFireRunID(context.Context, string, store.ScheduleKind, string, string) (string, error) {
+	return "", nil
+}
+
+func (m *mockCronStore) CancelWorkflowRunsReplacedByCronFire(context.Context, store.ProjectScope, string, string, string) (int, error) {
+	return 0, nil
 }
 
 // CronFireKept reports a held claim as decided: nothing in this store replays.

@@ -196,7 +196,7 @@ func TestTRIG143_EachLimitRecordsTheFireItDrops(t *testing.T) {
 
 type refusingPipelineTrigger struct{ err error }
 
-func (r refusingPipelineTrigger) TriggerPipeline(context.Context, string, string, json.RawMessage, string,
+func (r refusingPipelineTrigger) TriggerLoadedPipeline(context.Context, *domain.Pipeline, string, json.RawMessage, string,
 	[]domain.StepOverride, map[string]string,
 ) (*domain.PipelineRun, error) {
 	return nil, r.err

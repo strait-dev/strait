@@ -69,7 +69,7 @@ func TestEventPrefixSendKilledMidBatch(t *testing.T) {
 		var answer struct {
 			Sent int `json:"sent"`
 		}
-		_, err = s.post(ctx, "/v1/events/prefix/fanout-k-/send", "", map[string]any{"payload": map[string]any{"go": true}}, &answer)
+		_, err = s.post(ctx, "/v2/events", "", map[string]any{"key_prefix": "fanout-k-", "payload": map[string]any{"go": true}}, &answer)
 		return answer.Sent, err
 	}
 

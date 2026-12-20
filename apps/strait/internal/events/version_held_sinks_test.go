@@ -33,6 +33,8 @@ func TestRelayWorkflowRunVersionHeld(t *testing.T) {
 		return map[string]any{
 			"type": domain.WebhookEventWorkflowRunVersionHeld, "project_id": project, "run_id": run,
 			"workflow_id": payload["workflow_id"], "version_id": payload["version_id"], "code_version": "build-41",
+			"kind": "workflow", "status": "paused",
+			"target":    map[string]any{"id": payload["workflow_id"], "kind": "workflow", "version_id": payload["version_id"]},
 			"timestamp": "2026-03-04T05:06:07Z", "event_id": domain.PublicEventID(event.ID), "seq": float64(1), "version": float64(1),
 		}
 	}

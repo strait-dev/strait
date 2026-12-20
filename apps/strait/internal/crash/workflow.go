@@ -121,7 +121,7 @@ func (a *WorkflowApp) Register(ctx context.Context) error {
 				WorkflowID string `json:"workflow_id"`
 			} `json:"workflows"`
 		}
-		status, err := a.stack.post(ctx, "/v1/workflows/register", "", body, &out)
+		status, err := a.stack.post(ctx, "/v2/workflows/register", "", body, &out)
 		if err == nil && status == http.StatusOK {
 			a.mu.Lock()
 			for _, w := range out.Workflows {
@@ -270,7 +270,7 @@ func (s *Stack) TriggerWorkflow(ctx context.Context, workflowID, key string, pay
 		var out struct {
 			ID string `json:"id"`
 		}
-		status, err := s.post(ctx, "/v1/workflows/"+workflowID+"/trigger", key, body, &out)
+		status, err := s.post(ctx, "/v2/workflows/"+workflowID+"/trigger", key, body, &out)
 		return out.ID, status, err
 	})
 }

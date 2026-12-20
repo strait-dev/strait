@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"strait/internal/publicid"
 )
 
 // The delivery sinks a DeliverySinks receiver tells apart by path.
@@ -103,7 +105,7 @@ func (d *DeliverySinks) serveWebhook(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(body, &items); err == nil {
 			hits := make([]SinkHit, 0, len(items))
 			for _, it := range items {
-				hits = append(hits, SinkHit{At: now, Key: it.DeliveryID})
+				hits = append(hits, SinkHit{At: now, Key: publicid.UUID(it.DeliveryID)})
 			}
 			d.record(SinkWebhook, hits...)
 		}
@@ -111,7 +113,7 @@ func (d *DeliverySinks) serveWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.record(SinkWebhook, SinkHit{
-		At: now, Key: r.Header.Get("X-Strait-Delivery-Id"), ReplayKey: r.Header.Get("X-Strait-Replay-Key"),
+		At: now, Key: publicid.UUID(r.Header.Get("X-Strait-Delivery-Id")), ReplayKey: r.Header.Get("X-Strait-Replay-Key"),
 	})
 	w.WriteHeader(http.StatusOK)
 }
@@ -120,7 +122,7 @@ func (d *DeliverySinks) serveWebhook(w http.ResponseWriter, r *http.Request) {
 // channel with a secret signs into the request.
 func (d *DeliverySinks) serveNotification(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(io.Discard, r.Body)
-	d.record(SinkNotification, SinkHit{At: time.Now(), Key: r.Header.Get("X-Strait-Delivery-Id")})
+	d.record(SinkNotification, SinkHit{At: time.Now(), Key: publicid.UUID(r.Header.Get("X-Strait-Delivery-Id"))})
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -134,7 +136,7 @@ func (d *DeliverySinks) serveDrain(w http.ResponseWriter, r *http.Request) {
 	hit := SinkHit{At: time.Now(), Key: r.Header.Get("Idempotency-Key")}
 	if err := json.Unmarshal(body, &events); err == nil {
 		for _, e := range events {
-			hit.Items = append(hit.Items, e.ID)
+			hit.Items = append(hit.Items, publicid.UUID(e.ID))
 		}
 	}
 	d.mu.Lock()

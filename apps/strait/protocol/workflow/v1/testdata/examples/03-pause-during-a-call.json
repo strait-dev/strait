@@ -30,13 +30,13 @@
     },
     {
       "from": "strait",
-      "note": "POST /v1/runs/{run_id}/pause. The run stays running, with a pause asked for."
+      "note": "POST /v2/runs/{run_id}/pause. The run stays running, with a pause asked for."
     },
     {
       "from": "client",
       "note": "The step that was under way is saved.",
       "method": "POST",
-      "path": "/sdk/v1/runs/run_01h455vb4pex5vsknk084sn02q/steps",
+      "path": "/v2/sdk/runs/run_01h455vb4pex5vsknk084sn02q/steps",
       "schema": "save-request",
       "body": {
         "met": 0,

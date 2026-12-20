@@ -40,8 +40,8 @@ func claimMapping(claim, value string, scopes, rolePermissions []string) domain.
 func TestMachineClaimMapping(t *testing.T) {
 	t.Parallel()
 	deployer := claimMappings{rows: []domain.OIDCClaimMapping{
-		claimMapping("azp", "deploy-bot", nil, []string{domain.ScopeJobsRead, domain.ScopeJobsWrite, domain.ScopeRunsRead}),
-		claimMapping("groups", "operators", []string{domain.ScopeRunsWrite, domain.ScopeSecretsRead}, []string{domain.ScopeRunsWrite}),
+		claimMapping("azp", "deploy-bot", nil, []string{domain.PermissionJobsRead, domain.PermissionJobsWrite, domain.PermissionRunsRead}),
+		claimMapping("groups", "operators", []string{domain.PermissionRunsWrite, domain.PermissionSecretsRead}, []string{domain.PermissionRunsWrite}),
 	}}
 	authenticate := func(mappings claimMappings, token access.MachineToken) (access.Actor, error) {
 		return access.AuthenticateMachine(t.Context(), mappings, token, testProject)
@@ -54,7 +54,7 @@ func TestMachineClaimMapping(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, access.Actor{
 			Kind: access.KindMachine, ID: "oidc:client-1", ProjectID: testProject,
-			Scopes: []string{domain.ScopeJobsRead, domain.ScopeJobsWrite, domain.ScopeRunsRead},
+			Scopes: []string{domain.PermissionJobsRead, domain.PermissionJobsWrite, domain.PermissionRunsRead},
 		}, actor)
 	})
 
@@ -66,7 +66,7 @@ func TestMachineClaimMapping(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []string{
-			domain.ScopeJobsRead, domain.ScopeJobsWrite, domain.ScopeRunsRead, domain.ScopeRunsWrite,
+			domain.PermissionJobsRead, domain.PermissionJobsWrite, domain.PermissionRunsRead, domain.PermissionRunsWrite,
 		}, actor.Scopes)
 	})
 
@@ -74,10 +74,10 @@ func TestMachineClaimMapping(t *testing.T) {
 		t.Parallel()
 		token := access.MachineToken{Subject: "client-1", Claims: map[string]any{"azp": "deploy-bot"}}
 
-		token.Scopes = []string{domain.ScopeJobsRead, domain.ScopeSecretsRead}
+		token.Scopes = []string{domain.PermissionJobsRead, domain.PermissionSecretsRead}
 		actor, err := authenticate(deployer, token)
 		require.NoError(t, err)
-		assert.Equal(t, []string{domain.ScopeJobsRead}, actor.Scopes)
+		assert.Equal(t, []string{domain.PermissionJobsRead}, actor.Scopes)
 
 		token.Scopes = []string{}
 		_, err = authenticate(deployer, token)
@@ -86,18 +86,18 @@ func TestMachineClaimMapping(t *testing.T) {
 
 	t.Run("ACC-082 an admin role never gives a machine the key or role scopes", func(t *testing.T) {
 		t.Parallel()
-		admin := claimMappings{rows: []domain.OIDCClaimMapping{claimMapping("sub", "client-1", nil, []string{domain.ScopeAll})}}
+		admin := claimMappings{rows: []domain.OIDCClaimMapping{claimMapping("sub", "client-1", nil, []string{domain.PermissionAll})}}
 
 		actor, err := authenticate(admin, access.MachineToken{Subject: "client-1", Claims: map[string]any{"sub": "client-1"}})
 
 		require.NoError(t, err)
-		assert.Contains(t, actor.Scopes, domain.ScopeJobsWrite)
-		assert.NotContains(t, actor.Scopes, domain.ScopeAll)
-		assert.NotContains(t, actor.Scopes, domain.ScopeAPIKeysManage)
-		assert.NotContains(t, actor.Scopes, domain.ScopeRBACManage)
+		assert.Contains(t, actor.Scopes, domain.PermissionJobsWrite)
+		assert.NotContains(t, actor.Scopes, domain.PermissionAll)
+		assert.NotContains(t, actor.Scopes, domain.PermissionAPIKeysManage)
+		assert.NotContains(t, actor.Scopes, domain.PermissionRBACManage)
 	})
 
-	foreign := claimMapping("azp", "deploy-bot", nil, []string{domain.ScopeJobsRead})
+	foreign := claimMapping("azp", "deploy-bot", nil, []string{domain.PermissionJobsRead})
 	foreign.ProjectID = "33333333-3333-3333-3333-333333333333"
 	for name, tc := range map[string]struct {
 		mappings claimMappings
@@ -116,7 +116,7 @@ func TestMachineClaimMapping(t *testing.T) {
 			testProject,
 		},
 		"a mapping on the issuer": {
-			claimMappings{rows: []domain.OIDCClaimMapping{claimMapping("iss", testIssuerName, nil, []string{domain.ScopeJobsRead})}},
+			claimMappings{rows: []domain.OIDCClaimMapping{claimMapping("iss", testIssuerName, nil, []string{domain.PermissionJobsRead})}},
 			access.MachineToken{Subject: "c", Claims: map[string]any{"iss": testIssuerName}},
 			testProject,
 		},
@@ -176,7 +176,7 @@ func (m *scopedClaimMappings) HasOrgMembershipRecord(ctx context.Context, scope 
 func TestAuthenticateMachineScopesMappingLookups(t *testing.T) {
 	t.Parallel()
 	rows := []domain.OIDCClaimMapping{
-		claimMapping("azp", "deploy-bot", nil, []string{domain.ScopeJobsRead}),
+		claimMapping("azp", "deploy-bot", nil, []string{domain.PermissionJobsRead}),
 	}
 	mappings := &scopedClaimMappings{}
 	mappings.rows = rows

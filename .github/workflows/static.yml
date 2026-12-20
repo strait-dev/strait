@@ -111,7 +111,7 @@ jobs:
               # From the source files, so it needs no compile of the crash
               # build; the crash jobs check the shards again against the binary.
               "crash-shards=cd apps/strait && go test -count=1 -run 'TestEveryCrashTestIsInOneShard|TestCrashTestsLiveWhereCIRunsThem' ./cmd/ciplan/"
-              "openapi=cd apps/strait && go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/api/"
+              "openapi=cd apps/strait && go test -count=1 -timeout=10m -run 'OpenAPI' ./internal/rest/"
               # Tests that read the source of other packages, which no import
               # leads to: the go-changed job would miss them.
               "guards=cd apps/strait && go run ./cmd/ciplan guards"

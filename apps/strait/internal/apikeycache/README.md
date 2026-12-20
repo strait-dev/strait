@@ -1,6 +1,6 @@
 # apikeycache
 
-The shared rules for caching an API key by its hash. `internal/api` (the REST path) and
+The shared rules for caching an API key by its hash. `internal/rest` (the REST path) and
 `internal/workers` (the worker plane) both authenticate with the same keys; this package gives
 them one cache, one loader shape, one refresh timing and one way to copy a key, so the two planes
 cannot disagree about a key's version or leak a secret into shared storage.
@@ -21,7 +21,7 @@ cannot disagree about a key's version or leak a secret into shared storage.
 ## Hides
 
 The tier's configuration. The Redis key layout belongs to `internal/cache`, and invalidation to
-`internal/api`.
+`internal/rest`.
 
 ## Seams
 
@@ -29,7 +29,7 @@ None. The store lookup is passed in as a `Loader`.
 
 ## Edges
 
-Imports `cache`, `domain` and the Redis client interface. Imported by `internal/api` and `internal/workers`.
+Imports `cache`, `domain` and the Redis client interface. Imported by `internal/rest` and `internal/workers`.
 
 ## Data
 

@@ -1,5 +1,5 @@
 ---
-title: "Compensating Transactions"
+title: "Undo"
 description: "Undo the steps of a pipeline run that failed or was canceled."
 sidebarTitle: "Undo"
 ---
@@ -10,9 +10,9 @@ sidebarTitle: "Undo"
 - [Troubleshoot failed runs](/guides/troubleshooting-run-failed)
 - [Inspect runs and logs](/guides/inspect-runs)
 
-When a pipeline run is canceled or fails, the steps it already finished may need to be undone.
+Only pipeline runs have an undo. When a pipeline run is canceled or fails, the steps it already finished may need to be undone.
 
-Attach an undo job to a step and Strait runs it for you. The undo runs the jobs of the steps that did work, in reverse order. The run keeps the status it ended with, and its `undo_state` says how far the undo is.
+Attach an undo job to a step and Strait runs it for you. The undo runs the jobs of the steps that did work, in reverse order. The run keeps the status it ended with, and its `undo_status` says how far the undo is.
 
 ## When to Use an Undo Job
 
@@ -26,42 +26,19 @@ If a step is read-only, it usually does not need an undo job.
 
 ## Example: Order Fulfillment
 
-```json
-{
-  "steps": [
-    {
-      "step_ref": "create-order",
-      "job_id": "order-create",
-      "compensation_job_id": "order-cancel",
-      "compensation_timeout_secs": 30
-    },
-    {
-      "step_ref": "charge-card",
-      "job_id": "payment-charge",
-      "depends_on": ["create-order"],
-      "compensation_job_id": "payment-refund",
-      "compensation_timeout_secs": 30
-    },
-    {
-      "step_ref": "reserve-inventory",
-      "job_id": "inventory-reserve",
-      "depends_on": ["charge-card"],
-      "compensation_job_id": "inventory-release",
-      "compensation_timeout_secs": 30
-    },
-    {
-      "step_ref": "send-confirmation",
-      "job_id": "notifications-send",
-      "depends_on": ["reserve-inventory"]
-    }
-  ]
-}
-```
+| Step | Depends on | Undo job |
+| :--- | :--- | :--- |
+| `create-order` | | Cancels the order |
+| `charge-card` | `create-order` | Refunds the card |
+| `reserve-inventory` | `charge-card` | Releases the stock |
+| `send-confirmation` | `reserve-inventory` | None |
+
+A step names its undo job in `undo_job_id`, next to its own `job_id`. [Configuration Reference](#configuration-reference) has every field.
 
 If `reserve-inventory` fails after all retries, the run ends `failed`. Its undo then:
 
-1. Runs `payment-refund` (with the output from `charge-card` as input)
-2. Runs `order-cancel` (with the output from `create-order` as input)
+1. Runs the refund job (with the output from `charge-card` as input)
+2. Runs the job that cancels the order (with the output from `create-order` as input)
 
 `send-confirmation` has no undo job, so the undo skips it.
 
@@ -73,18 +50,18 @@ If `reserve-inventory` fails after all retries, the run ends `failed`. Its undo 
 | `failed` or `timed_out` | By itself when the pipeline has `undo_on_failure: true`, otherwise when you ask for it. |
 | `completed` | Never. |
 
-Without `undo_on_failure` you can look at a failed run first, and then retry it or undo it. To undo it:
+Without `undo_on_failure` you can look at a failed run first, and then replay it or undo it. To undo it:
 
 ```http
-POST /v1/pipeline-runs/{pipelineRunID}/compensate
+POST /v2/runs/{run_id}/undo
 ```
 
-The answer is the run with `undo_state` set to `running`. The request gets `409` when no step has an undo job, or when the run was retried: the undo would take back the work of the retry.
+The answer is the run with `undo_status` set to `running`. It needs `runs:write`. The request gets `409` when no step has an undo job, or when the run was replayed and the new run kept some of its steps: the undo would take back work that the new run uses. A run of another kind answers `422` with the code `not_supported_for_kind`.
 
 See which steps are undone, in what order, and how each one went:
 
 ```http
-GET /v1/pipeline-runs/{pipelineRunID}/compensation-plan
+GET /v2/runs/{run_id}/undo-plan
 ```
 
 Before the undo starts, this is a preview.
@@ -105,11 +82,11 @@ A sub-pipeline run that failed or was canceled is undone before the run that sta
 Write undo jobs so that they are safe to run twice, and so that they succeed when there is nothing to undo. A step that never answered may have done nothing.
 </Warning>
 
-## Undo States
+## Undo Statuses
 
-The `undo_state` field of a pipeline run is empty when the run has no undo. The `status` of the run never changes because of its undo.
+A pipeline run has `undo_status` in its block `pipeline`. It is empty when the run has no undo. The `status` of the run never changes because of its undo.
 
-| `undo_state` | Meaning |
+| `undo_status` | Meaning |
 | :--- | :--- |
 | `running` | The undo waits for steps to end or runs its jobs. |
 | `done` | Every undo job completed. |
@@ -117,17 +94,17 @@ The `undo_state` field of a pipeline run is empty when the run has no undo. The 
 
 An undo cannot be canceled. A [webhook subscription](/concepts/webhook-subscriptions) can name `undo.completed` and `undo.failed` to hear how it ended.
 
-## Retry After an Undo
+## Replay After an Undo
 
-A retry of the run is a new run. While the undo is running, the new run is created and waits, and it starts when the undo ends. It runs the steps that have an undo job again, with every step after them, and keeps the results of the others.
+A replay of the run is a new run. While the undo is running, the new run is created and waits, and it starts when the undo ends. It runs the steps that have an undo job again, with every step after them, and keeps the results of the others.
 
 ## Configuration Reference
 
 | Field | On | Description |
 | :--- | :--- | :--- |
 | `undo_on_failure` | Pipeline | Start the undo by itself when a run ends `failed` or `timed_out`. Default `false`. |
-| `compensation_job_id` | Step | The undo job of this step. |
-| `compensation_timeout_secs` | Step | Timeout for one attempt of the undo job. |
+| `undo_job_id` | Step | The job that takes back the work of this step. |
+| `undo_timeout_secs` | Step | Seconds for one attempt of the undo job. |
 
 A step's `on_failure` policy (`fail_pipeline`, `skip_dependents`, or `continue`) decides whether a failed step fails the whole run. Only a run that ended `failed`, `timed_out`, or `canceled` is undone.
 

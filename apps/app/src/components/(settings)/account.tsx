@@ -2,7 +2,6 @@ import { useQuery } from "@tanstack/react-query";
 import { accountsQueryOptions } from "@/hooks/auth/use-account";
 import type { AuthUser } from "@/routes/__root";
 import ChangePassword from "./change-password";
-import DeleteAccount from "./delete-account";
 import LinkedAccounts from "./linked-accounts";
 import PasskeyManagement from "./passkey-management";
 import PersonalInfo from "./personal-info";
@@ -29,7 +28,6 @@ const Account = ({ user }: Props) => {
       <LinkedAccounts />
       <PasskeyManagement />
       <SessionManagement />
-      <DeleteAccount user={user} />
     </div>
   );
 };

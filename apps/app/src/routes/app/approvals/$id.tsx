@@ -47,6 +47,7 @@ import {
   isMissingEntityError,
   loadEntityOrNotFound,
 } from "@/lib/missing-entity";
+import { idParams } from "@/lib/public-id";
 import { seo } from "@/lib/seo";
 import type { AppRouteContext } from "@/routes/app/layout";
 
@@ -61,10 +62,12 @@ const ApprovalNotFound = () => (
 );
 
 export const Route = createFileRoute("/app/approvals/$id")({
+  params: idParams("apr"),
   loader: async ({ context, params }) => {
     const { session } = context as AppRouteContext;
     const organizationId = session.user.defaultOrganizationId;
     await loadEntityOrNotFound(
+      "apr",
       params.id,
       () =>
         context.queryClient.ensureQueryData(approvalQueryOptions(params.id)),

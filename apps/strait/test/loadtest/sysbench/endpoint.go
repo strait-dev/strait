@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"strait/internal/dispatch"
+	"strait/internal/publicid"
 )
 
 // call is what the endpoint saw of one run: when its first request arrived,
@@ -79,7 +80,7 @@ func (e *endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	delay, tag := parsePath(r.URL.Path)
-	runID := r.Header.Get("X-Run-Id")
+	runID := publicid.UUID(r.Header.Get("X-Run-Id"))
 	var seen *call
 	if runID != "" {
 		e.mu.Lock()

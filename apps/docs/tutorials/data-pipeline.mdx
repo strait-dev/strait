@@ -1,219 +1,183 @@
 ---
 title: "Build a Data Pipeline"
-description: "Create a multi-step ETL workflow with parallel steps, error handling, and automatic cleanup on failure."
+description: "Build a pipeline with parallel steps, retries, a schedule, and an undo when it fails."
 icon: "diagram-project"
 ---
 
-Build a four-step ETL pipeline that extracts data from an API, transforms it, loads it into a database, and sends a summary notification. Extract and transform run in parallel. Load waits for both to finish. If the pipeline fails after load, an undo job removes the loaded batch.
+Build a pipeline with four steps. It extracts records from an API, reads the rules to transform them, loads the result into a database, and sends a summary. The first two steps run at the same time. If the run fails after the load, an undo job removes the batch it loaded.
 
 ## Prerequisites
 
-- Strait running on your own machine or servers
-- A project created (you'll need the project ID)
-- TypeScript SDK installed: `npm install @strait/ts`
-- An API key from Settings > API Keys
+- Strait running on your own machine or servers, with `STRAIT_BASE_URL` and `STRAIT_API_KEY` exported. See [Set Up a Project](/guides/project-setup).
+- A key with `jobs:write`, `pipelines:write`, `pipelines:trigger`, `schedules:write` and `runs:read`
+- An HTTP service that Strait can reach. The examples use `https://etl.example.com`.
+- `curl` and `jq`
 
 ## What you'll build
 
 ```text
 extract ──┐
           ├──► load ──► notify
-transform ┘     │
-                ▼ (on failure)
-             cleanup
+rules ────┘     │
+                ▼ (when the run fails)
+            remove batch
 ```
 
-Extract and transform have no dependency on each other, so Strait runs them in parallel. Load depends on both and waits until both complete before starting. Notify runs after a successful load. If a step fails after load completed, the cleanup job undoes the load automatically.
+`extract` and `rules` do not depend on each other, so they run in parallel. `load` waits for both. `notify` runs after `load`.
 
-## Step 1: Define the jobs
+## Step 1: Create the jobs
 
-Each pipeline stage is a separate job. Here is the extract job in full; the others follow the same pattern.
-
-```typescript
-import { defineJob, createClient } from "@strait/ts";
-
-const client = createClient({
-  baseUrl: "http://localhost:8080",
-  auth: { type: "bearer", token: process.env.STRAIT_API_KEY! },
-});
-
-const extractJob = defineJob({
-  name: "Extract Data",
-  slug: "extract-data",
-  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  maxAttempts: 3,
-  retryStrategy: "exponential",
-  timeoutSecs: 120,
-  run: async (payload, ctx) => {
-    ctx.logger.info("Extracting data", { source: payload.source });
-    const response = await fetch(`https://data-source.example.com/api/records?date=${payload.date}`);
-    const records = await response.json();
-
-    await ctx.reportProgress(100, `Extracted ${records.length} records`);
-    return { records, extractedAt: new Date().toISOString() };
-  },
-});
-```
-
-<Info>
-The `run` function is your job's handler. When Strait dispatches this job, the SDK routes the HTTP callback to your `run` function automatically. You don't need to write a separate Express endpoint.
-</Info>
-
-Define the remaining jobs with the same structure. Each needs a slug, timeout, and retry configuration:
-
-```typescript
-const transformJob = defineJob({
-  name: "Transform Data",
-  slug: "transform-data",
-  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  maxAttempts: 3,
-  retryStrategy: "exponential",
-  timeoutSecs: 180,
-  run: async (payload, ctx) => {
-    // Validate, normalize, deduplicate records
-    return { schemaVersion: "v2", recordCount: 150 };
-  },
-});
-
-const loadJob = defineJob({
-  name: "Load Data",
-  slug: "load-data",
-  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  maxAttempts: 3,
-  retryStrategy: "exponential",
-  timeoutSecs: 300,
-  run: async (payload, ctx) => {
-    // Insert records into database
-    return { loadedCount: payload.recordCount, batchId: "batch_20260315" };
-  },
-});
-
-const summaryJob = defineJob({
-  name: "Send Summary",
-  slug: "send-summary",
-  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  maxAttempts: 2,
-  retryStrategy: "fixed",
-  timeoutSecs: 30,
-  run: async (payload, ctx) => {
-    // Post to Slack, send email, etc.
-    return { notified: true };
-  },
-});
-```
-
-For the full handler pattern (receiving the webhook, verifying the signature, and returning results), see the [SDK integration guide](/guides/sdk-integration).
-
-## Step 2: Define the workflow
-
-Wire the jobs into a workflow using `defineWorkflow`. The `dependsOn` array controls execution order. Steps with no shared dependencies run in parallel.
-
-```typescript
-import { defineWorkflow, step } from "@strait/ts";
-
-const pipeline = defineWorkflow({
-  name: "Daily ETL Pipeline",
-  slug: "daily-etl",
-  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  cron: "0 2 * * *",
-  undoOnFailure: true,
-  steps: [
-    step.job({ ref: "extract", jobId: extractJob.id }),
-    step.job({ ref: "transform", jobId: transformJob.id }),
-    step.job({
-      ref: "load",
-      jobId: loadJob.id,
-      dependsOn: ["extract", "transform"],
-      compensationJobId: cleanupJob.id,
-    }),
-    step.job({
-      ref: "notify",
-      jobId: summaryJob.id,
-      dependsOn: ["load"],
-    }),
-  ],
-});
-```
-
-`extract` and `transform` have no `dependsOn`, so Strait schedules them simultaneously. `load` lists both as dependencies and starts only after both complete. `notify` depends on `load`, so it runs last. The `cron` field schedules the pipeline to run daily at 2:00 AM UTC.
-
-## Step 3: Handle data flow between steps
-
-Step outputs flow into downstream steps via template variables. Configure the load step's input to reference outputs from extract and transform:
-
-```json
-{
-  "payload": {
-    "records": "{{parent_outputs.extract.records}}",
-    "schema_version": "{{parent_outputs.transform.schemaVersion}}"
-  }
-}
-```
-
-Strait resolves these templates at runtime. When `load` starts, it receives the actual records array from `extract` and the schema version string from `transform` in its payload. Each step only sees the outputs it declares as dependencies.
-
-## Step 4: Add an undo job
-
-If the pipeline fails after `load` completed, the undo job of `load` runs and removes the batch it wrote. It also runs when `load` started and never answered, because some of its rows may be written.
-
-```typescript
-const cleanupJob = defineJob({
-  name: "Cleanup Partial Load",
-  slug: "cleanup-partial-load",
-  projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
-  maxAttempts: 3,
-  retryStrategy: "exponential",
-  timeoutSecs: 120,
-  run: async (payload, ctx) => {
-    ctx.logger.info("Removing a loaded batch", { runId: payload.pipeline_run_id });
-    // DELETE FROM records WHERE pipeline_run_id = ?
-    return { cleaned: true };
-  },
-});
-```
-
-The undo job receives the output of the step in `original_step_output`, and the run in `pipeline_run_id`. It has its own retry policy, and it must succeed when there is nothing to remove. A `load` that answers with a failure is not undone, so it has to clean up what it wrote itself. See [Compensating Transactions](/concepts/compensating-transactions) for the full pattern.
-
-## Step 5: Register, trigger, and monitor
-
-Register all jobs and the workflow, then trigger a run:
-
-```typescript
-// Register jobs
-await extractJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
-await transformJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
-await loadJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
-await summaryJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
-await cleanupJob.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
-
-// Register and trigger the workflow
-await pipeline.register(client, { projectId: "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f" });
-const run = await pipeline.trigger(client, {
-  payload: { source: "external-api", date: "2026-03-15" },
-});
-console.log("Pipeline started:", run.id);
-```
-
-Check workflow run status with the API:
+Each step runs a job, and each job has an endpoint, a timeout and its own retries. This function creates a job and prints its id:
 
 ```bash
-curl -s http://localhost:8080/v1/pipeline-runs/{run_id} \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.status, .steps'
+create_job() {
+  curl -sS -X POST "$STRAIT_BASE_URL/v2/jobs" \
+    -H "Authorization: Bearer $STRAIT_API_KEY" \
+    -H "Content-Type: application/json" \
+    -d "{
+      \"name\": \"$1\",
+      \"slug\": \"$1\",
+      \"endpoint_url\": \"https://etl.example.com/jobs/$1\",
+      \"timeout_secs\": $2,
+      \"max_attempts\": 3
+    }" | jq -r '.id'
+}
+
+EXTRACT_JOB_ID=$(create_job extract-data 120)
+RULES_JOB_ID=$(create_job read-rules 30)
+LOAD_JOB_ID=$(create_job load-data 300)
+NOTIFY_JOB_ID=$(create_job send-summary 30)
+REMOVE_JOB_ID=$(create_job remove-batch 120)
 ```
 
-The response includes the overall workflow status and per-step status, so you can see which steps completed, which are running, and which are pending.
+Each id begins with `job_`.
 
-## What you get
+## Step 2: Write the handlers
 
-- **Parallel execution**: extract and transform run simultaneously, cutting total pipeline time.
-- **Automatic fan-in**: load waits for all upstream steps without polling or manual coordination.
-- **Per-step retries**: each job has its own retry policy; a transient failure in load does not re-run extract.
-- **Undo on failure**: if the pipeline fails after load, the cleanup job removes the loaded batch.
-- **Scheduled execution**: the `cron` field runs the pipeline on a schedule without external triggers.
+The body of a call is the payload of the step. The answer is the output of the step. This is the handler of `extract-data`:
+
+```typescript
+app.post("/jobs/extract-data", express.raw({ type: "*/*" }), async (req, res) => {
+  if (!isFromStrait(req)) {
+    res.status(401).end();
+    return;
+  }
+  const { date } = JSON.parse(req.body.toString());
+
+  const response = await fetch(`https://data-source.example.com/api/records?date=${date}`);
+  if (!response.ok) {
+    res.status(503).end(); // Strait tries again
+    return;
+  }
+  res.json({ records: await response.json() });
+});
+```
+
+[SDK Integration](/guides/sdk-integration#write-a-job-handler) has `isFromStrait`, the check of the signature. The other handlers have the same shape. `read-rules` answers `{ "schema_version": "v2" }`, and `load-data` answers `{ "batch_id": "...", "loaded": 150 }`.
+
+## Step 3: Create the pipeline
+
+```bash
+PIPELINE_ID=$(curl -sS -X POST "$STRAIT_BASE_URL/v2/pipelines" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"name\": \"Daily ETL\",
+    \"slug\": \"daily-etl\",
+    \"undo_on_failure\": true,
+    \"steps\": [
+      { \"step_ref\": \"extract\", \"job_id\": \"$EXTRACT_JOB_ID\" },
+      { \"step_ref\": \"rules\", \"job_id\": \"$RULES_JOB_ID\" },
+      {
+        \"step_ref\": \"load\",
+        \"job_id\": \"$LOAD_JOB_ID\",
+        \"undo_job_id\": \"$REMOVE_JOB_ID\",
+        \"depends_on\": [\"extract\", \"rules\"],
+        \"payload\": {
+          \"records\": \"{{parent_outputs.extract.records}}\",
+          \"schema_version\": \"{{parent_outputs.rules.schema_version}}\"
+        }
+      },
+      { \"step_ref\": \"notify\", \"job_id\": \"$NOTIFY_JOB_ID\", \"depends_on\": [\"load\"] }
+    ]
+  }" | jq -r '.id')
+```
+
+`undo_job_id` names the job that takes back the work of `load`. See [Undo](/concepts/compensating-transactions#configuration-reference).
+
+The templates in the payload of `load` copy values from the outputs of the steps it depends on. `load` gets the real list of records, not a text. See [Passing data between steps](/concepts/pipelines#passing-data-between-steps).
+
+## Step 4: Write the undo job
+
+With `undo_on_failure`, a run that fails after `load` completed runs `remove-batch` by itself. It also runs when `load` started and never answered, because some rows may be written.
+
+```typescript
+app.post("/jobs/remove-batch", express.raw({ type: "*/*" }), async (req, res) => {
+  if (!isFromStrait(req)) {
+    res.status(401).end();
+    return;
+  }
+  const { pipeline_run_id } = JSON.parse(req.body.toString());
+  await db.query("DELETE FROM records WHERE pipeline_run_id = $1", [pipeline_run_id]);
+  res.json({ removed: true });
+});
+```
+
+The undo job gets the id of the run in `pipeline_run_id` and the output of the step in `original_step_output`. It must succeed when there is nothing to remove. A `load` that answers with a failure is not undone, so it has to remove what it wrote itself. See [Undo](/concepts/compensating-transactions).
+
+## Step 5: Trigger a run and read it
+
+```bash
+RUN_ID=$(curl -sS -X POST "$STRAIT_BASE_URL/v2/pipelines/$PIPELINE_ID/trigger" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "payload": { "date": "2026-03-15" } }' | jq -r '.id')
+
+curl -sS "$STRAIT_BASE_URL/v2/runs/$RUN_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.status'
+
+curl -sS "$STRAIT_BASE_URL/v2/runs/$RUN_ID/steps" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" | jq '.data[] | {step_ref, status}'
+```
+
+The run has one status, and each step has its own.
+
+## Step 6: Run it every night
+
+A [schedule](/concepts/scheduling) starts the pipeline by itself. This one runs at 2:00 in Paris and does not start a run while the last one is still active:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/schedules" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d "{
+    \"name\": \"nightly\",
+    \"target\": { \"kind\": \"pipeline\", \"id\": \"$PIPELINE_ID\" },
+    \"cron\": \"0 2 * * *\",
+    \"timezone\": \"Europe/Paris\",
+    \"overlap_policy\": \"skip\",
+    \"payload\": { \"date\": \"yesterday\" }
+  }" | jq '.next_fire_at'
+```
+
+Every run of a schedule gets the same payload, so `extract-data` has to turn `yesterday` into a date.
+
+## When a run fails
+
+Fix the cause, then replay the run. `"from": "unfinished"` keeps the steps that completed and were not undone, and runs the others again:
+
+```bash
+curl -sS -X POST "$STRAIT_BASE_URL/v2/runs/$RUN_ID/replay" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "from": "unfinished" }' | jq
+```
+
+The replay is a new run.
 
 ## Next steps
 
-- [Workflows](/concepts/pipelines): workflow configuration and lifecycle
-- [Workflows](/concepts/pipelines): how parallel steps, fan-out, and fan-in work
-- [Compensating Transactions](/concepts/compensating-transactions): undo the steps of a failed or canceled run
-- [Scheduling](/concepts/scheduling): cron expressions and timezone handling
+- [Pipelines](/concepts/pipelines): steps, conditions and what happens when one fails
+- [Undo](/concepts/compensating-transactions): take back the steps of a failed or canceled run
+- [Schedules](/concepts/scheduling): time zones, overlaps and pausing
+- [Handle Failed Runs](/guides/handle-failed-runs): find and replay what went wrong

@@ -33,7 +33,7 @@ func (s *Stack) CreateChain(ctx context.Context, name string, steps int) (string
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/pipelines/", "", body, &out)
+	status, err := s.post(ctx, "/v2/pipelines/", "", body, &out)
 	if err != nil {
 		return "", fmt.Errorf("create chain %s: %w", name, err)
 	}

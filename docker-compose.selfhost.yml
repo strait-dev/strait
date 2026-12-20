@@ -158,15 +158,21 @@ services:
       # STRAIT_ENV and ROUTE_RATE_LIMIT_MULTIPLIER are left out on purpose: the
       # stack always runs as production.
       #
-      # Sign-in with an identity provider or the dashboard's session tokens.
+      # Sign-in with an identity provider.
       OIDC_ENABLED:
       OIDC_ISSUER:
       OIDC_AUDIENCE:
       OIDC_PUBLIC_KEY_PEM:
       OIDC_JWKS_URL:
+      # The session tokens of people in the dashboard. The server checks them with
+      # the public half of the dashboard's key. It refuses a key set over http to
+      # another host, and this network has no https, so leave SESSION_JWKS_URL
+      # unset: the server takes one of the two. Issuer and audience are the same
+      # values as the dashboard's.
+      SESSION_PUBLIC_KEY_PEM: ${SESSION_PUBLIC_KEY_PEM:?run ./packages/scripts/selfhost-init.sh}
       SESSION_JWKS_URL:
-      SESSION_ISSUER:
-      SESSION_AUDIENCE:
+      SESSION_ISSUER: ${SESSION_ISSUER:-${DASHBOARD_ORIGIN:-http://localhost:3000}}
+      SESSION_AUDIENCE: ${SESSION_AUDIENCE:-strait-dashboard}
       # Read by the AWS SDK for KEY_PROVIDER=aws-kms and BLOB_S3_BUCKET.
       AWS_REGION:
       AWS_DEFAULT_REGION:
@@ -364,7 +370,6 @@ services:
       ENDPOINT_HEALTH_SUCCESS_SAMPLE_INTERVAL:
       ENDPOINT_CIRCUIT_SUCCESS_SAMPLE_INTERVAL:
       JOB_DEPS_CACHE_TTL:
-      CACHE_STATUS_READMODEL_TTL:
       DEFAULT_RUN_TTL_SECS:
       MAX_RESULT_SIZE:
       MIGRATION_LOCK_TIMEOUT:
@@ -480,7 +485,9 @@ services:
     environment:
       <<: *dashboard-env
       STRAIT_API_URL: http://strait:8080
-      # The same value the server checks, or the dashboard cannot call it.
+      # The same value the server checks. The dashboard uses it only for calls that
+      # no signed-in person can make: the first project of an account, the sync of
+      # members and roles, and the end of sessions.
       INTERNAL_SECRET: ${INTERNAL_SECRET:?run ./packages/scripts/selfhost-init.sh}
       PORT: "3000"
       # Sign-up and password mail needs a real key. With a real key the dashboard
@@ -489,7 +496,13 @@ services:
       RESEND_FROM_EMAIL:
       LOCAL_EMAIL_OUTBOX:
       LOCAL_EMAIL_OUTBOX_PATH:
-      # Sign-in providers, session tokens, and optional services. cmd/strait's
+      # Signs the 5 minute session token of each call the dashboard makes for a
+      # person. Without it nobody can use the dashboard. The server holds only the
+      # public half.
+      OIDC_PRIVATE_KEY_PEM: ${OIDC_PRIVATE_KEY_PEM:?run ./packages/scripts/selfhost-init.sh}
+      SESSION_ISSUER: ${SESSION_ISSUER:-${DASHBOARD_ORIGIN:-http://localhost:3000}}
+      SESSION_AUDIENCE: ${SESSION_AUDIENCE:-strait-dashboard}
+      # Sign-in providers and optional services. cmd/strait's
       # compose test fails when the dashboard reads a name that is missing here,
       # or is given one that is not a dashboard setting.
       BETTER_AUTH_TRUSTED_ORIGINS:
@@ -498,10 +511,8 @@ services:
       GOOGLE_CLIENT_SECRET:
       GITHUB_CLIENT_ID:
       GITHUB_CLIENT_SECRET:
-      OIDC_PRIVATE_KEY_PEM:
+      OAUTH_APPS_ENABLED:
       OIDC_PUBLIC_KEY_PEM:
-      SESSION_ISSUER:
-      SESSION_AUDIENCE:
       UPSTASH_REDIS_REST_URL:
       UPSTASH_REDIS_REST_TOKEN:
       VITE_SENTRY_DSN:

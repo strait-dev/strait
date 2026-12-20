@@ -1,6 +1,7 @@
 // Canonical frontend types for the orchestration data model.
 // Run `bun run generate:api` to regenerate the schema from the Go API.
 
+import type { ApiAnswer, ApiRequestBody } from "@/lib/api/operations";
 import type { components } from "@/lib/api/schema";
 
 type Schema = components["schemas"];
@@ -12,22 +13,46 @@ type Schema = components["schemas"];
  * hand-written, and they say so.
  */
 
-/** The eleven states of a run. */
-export type RunStatus = Schema["JobRun"]["status"];
+/** A run of any kind. What only one kind has is in the block of that kind. */
+export type Run = ApiAnswer<"GET", "/v2/runs/{run_id}">;
+
+/**
+ * A run in a list. Payload, result and dispatch trace only come from
+ * GET /v2/runs/{run_id}.
+ */
+export type RunSummary = ApiAnswer<"GET", "/v2/runs">["data"][number];
+
+/** What a run executes. */
+export type RunKind = Run["kind"];
+
+/** The eleven statuses of a run. */
+export type RunStatus = Run["status"];
 
 /** Why a run ended failed or dead_letter. */
-export type FailureReason = NonNullable<Schema["JobRun"]["failure_reason"]>;
+export type FailureReason = NonNullable<Run["failure_reason"]>;
 
-/** The states of a pipeline run. */
-export type PipelineRunStatus = Schema["PipelineRun"]["status"];
+/** Which runs a list has. */
+export type RunFilter = {
+  kind?: RunKind;
+  target_id?: string;
+  parent_run_id?: string;
+  schedule_id?: string;
+  /** Leaves out the runs that another run started. */
+  top_level?: boolean;
+  statuses?: RunStatus[];
+};
+
+/** A step of a pipeline run or of a workflow run. */
+export type RunStep = ApiAnswer<
+  "GET",
+  "/v2/runs/{run_id}/steps"
+>["data"][number];
+
+/** Where a replay starts: everything again, or a pipeline from a step. */
+export type ReplayFrom = ApiRequestBody<"POST", "/v2/runs/{run_id}/replay">;
 
 /** The kinds of pipeline step. */
 export type PipelineStepType = NonNullable<Schema["PipelineStep"]["step_type"]>;
-
-/** How a pipeline picks the version a run uses. */
-export type VersionPolicy = NonNullable<
-  Schema["PipelineResponse"]["version_policy"]
->;
 
 /**
  * Status of a step node in the pipeline graph. The graph is drawn from the
@@ -48,8 +73,8 @@ export type ExecutionTrace = Schema["ExecutionTrace"];
 /** An approval as the signed-in person sees it. */
 export type Approval = Schema["ApprovalResponse"];
 
-/** The states of an approval. */
-export type ApprovalState = Approval["state"];
+/** Where an approval is. */
+export type ApprovalStatus = Approval["status"];
 
 /** The answer a person gives to an approval. */
 export type ApprovalAnswer = Pick<
@@ -60,23 +85,20 @@ export type ApprovalAnswer = Pick<
 /** Job definition. */
 export type Job = Schema["Job"];
 
-/** Job run. */
-export type JobRun = Schema["JobRun"];
-
-/**
- * A run as the list endpoints return it. Payload, result and execution trace
- * only come from GET /v1/runs/:id.
- */
-export type RunSummary = Schema["RunListResponse"]["data"][number];
-
 /** Pipeline step (node in a pipeline DAG). */
 export type PipelineStep = Schema["PipelineStep"];
 
-/** Pipeline run. */
-export type PipelineRun = Schema["PipelineRun"];
-
 /** Webhook subscription. */
-export type WebhookSubscription = Schema["WebhookSubscription"];
+export type WebhookSubscription = ApiAnswer<
+  "GET",
+  "/v2/webhook-subscriptions"
+>["data"][number];
+
+/** One webhook subscription. Its URL is the scheme and the host only. */
+export type WebhookDetail = ApiAnswer<
+  "GET",
+  "/v2/webhook-subscriptions/{webhook_subscription_id}"
+>;
 
 /** Webhook delivery. */
 export type WebhookDelivery = Schema["WebhookDelivery"];
@@ -84,21 +106,40 @@ export type WebhookDelivery = Schema["WebhookDelivery"];
 /** Run event. */
 export type RunEvent = Schema["RunEvent"];
 
-/** Event trigger (durable wait). */
-export type EventTrigger = Schema["EventTrigger"];
+/** A run that waits for an event. */
+export type Wait = ApiAnswer<"GET", "/v2/waits">["data"][number];
 
-/** API key (create response includes the key field). */
-export type APIKey = Schema["CreateAPIKeyResponse"];
+/** An event that came in. */
+export type StoredEvent = ApiAnswer<"GET", "/v2/events">["data"][number];
+
+/** A rule that starts a run for each event of a source. */
+export type EventTrigger = ApiAnswer<
+  "GET",
+  "/v2/event-triggers"
+>["data"][number];
+
+/** Where events come from. */
+export type EventSource = Schema["EventSource"];
+
+/** Where the logs of the project are sent. */
+export type LogDrain = Schema["LogDrain"];
+export type Schedule = ApiAnswer<"GET", "/v2/schedules/{schedule_id}">;
+
+/** API key, without the key itself: only the answer of its creation has that. */
+export type APIKey = Schema["APIKey"];
 
 /** Pipeline definition. Its steps come from the steps endpoint. */
 export type Pipeline = Omit<Schema["PipelineResponse"], "steps">;
 
-/** Union of RunStatus and PipelineRunStatus, used by StatusBadge. */
-export type DisplayStatus = RunStatus | PipelineRunStatus;
+/**
+ * What a trigger of a job did. It has no run id when the job collects triggers
+ * first, as a debounced or a batched one does.
+ */
+export type TriggeredJob = ApiAnswer<"POST", "/v2/jobs/{job_id}/trigger">;
 
-/** Cursor-based paginated response matching the Go API envelope. */
+/** One page of a list, as the typed client gives it. */
 export type PaginatedResponse<T> = Omit<
-  Schema["PaginatedResponse"],
+  Schema["PageJob"],
   "$schema" | "data"
 > & {
   data: T[];
@@ -110,7 +151,7 @@ export type ListParams = {
   cursor?: string;
 };
 
-/** Job health stats from GET /v1/jobs/:id/health. */
+/** Job health stats from GET /v2/jobs/{job_id}/health. */
 export type JobHealthResponse = Schema["JobHealthResponse"];
 
 /** Frontend-managed project entity (stored in the auth DB). */
@@ -124,18 +165,3 @@ export type Project = {
   created_at: string;
   updated_at: string;
 };
-
-/** Queue stats from GET /v1/stats. */
-export type QueueStatsResponse = Schema["QueueStats"];
-
-/** Individual job performance metrics from analytics. */
-export type JobPerformance = Schema["JobPerformance"];
-
-/** Run throughput broken down by status. */
-export type ThroughputStats = Schema["ThroughputStats"];
-
-/** Overall health summary from analytics. */
-export type HealthSummary = Schema["HealthSummary"];
-
-/** Performance analytics from GET /v1/analytics/performance. */
-export type PerformanceAnalytics = Schema["PerformanceAnalytics"];

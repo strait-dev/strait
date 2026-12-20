@@ -34,12 +34,10 @@ test.describe("Keyboard and accessibility interactions", () => {
       await gotoAndExpect(
         page,
         "/app/dlq",
-        page
-          .getByRole("region", { name: "Dead letter queue" })
-          .getByRole("table")
+        page.getByRole("region", { name: "Dead letters" }).getByRole("table")
       );
       const row = page
-        .getByRole("region", { name: "Dead letter queue" })
+        .getByRole("region", { name: "Dead letters" })
         .getByRole("table")
         .locator("tbody tr")
         .filter({ hasText: run.id.slice(-8) })

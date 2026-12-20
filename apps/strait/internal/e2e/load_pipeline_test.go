@@ -21,7 +21,7 @@ func TestLoadPipeline_CreateThroughput(t *testing.T) {
 
 	start := time.Now()
 	for i := range volume {
-		w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+		w := doRequest(t, "POST", "/v2/pipelines/", fmt.Sprintf(
 			`{"project_id":"%s","name":"load-wf-%d","slug":"load-wf-%d-%d","enabled":true}`,
 			projectID, i, time.Now().UnixNano(), i,
 		))
@@ -38,7 +38,7 @@ func TestLoadPipeline_TriggerThroughput(t *testing.T) {
 	projectID := testutil.ID("proj-lwf-trig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 2
 
-	w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/pipelines/", fmt.Sprintf(
 		`{"project_id":"%s","name":"trig-wf","slug":"trig-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -51,7 +51,7 @@ func TestLoadPipeline_TriggerThroughput(t *testing.T) {
 	start := time.Now()
 	triggered := 0
 	for i := range volume {
-		resp := doRequest(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
+		resp := doRequest(t, "POST", "/v2/pipelines/"+wfID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 		if resp.Code == 201 {
 			triggered++
@@ -66,7 +66,7 @@ func TestLoadPipeline_ConcurrentTrigger(t *testing.T) {
 	mustClean(t)
 	projectID := testutil.ID("proj-lwf-ctrig-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 
-	w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/pipelines/", fmt.Sprintf(
 		`{"project_id":"%s","name":"ctrig-wf","slug":"ctrig-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -85,7 +85,7 @@ func TestLoadPipeline_ConcurrentTrigger(t *testing.T) {
 	for range workers {
 		wg.Go(func() {
 			for i := range perWorker {
-				resp := doRequest(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
+				resp := doRequest(t, "POST", "/v2/pipelines/"+wfID+"/trigger",
 					fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 				if resp.Code == 201 {
 					successes.Add(1)
@@ -108,7 +108,7 @@ func TestLoadPipeline_ListRunsPaginated(t *testing.T) {
 	projectID := testutil.ID("proj-lwf-lruns-" + fmt.Sprintf("%d", time.Now().UnixNano()))
 	volume := loadVolume() / 5
 
-	w := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+	w := doRequest(t, "POST", "/v2/pipelines/", fmt.Sprintf(
 		`{"project_id":"%s","name":"lruns-wf","slug":"lruns-wf-%d","enabled":true}`,
 		projectID, time.Now().UnixNano(),
 	))
@@ -119,14 +119,14 @@ func TestLoadPipeline_ListRunsPaginated(t *testing.T) {
 	wfID := asString(t, mustDecodeObject(t, w), "id")
 
 	for i := range volume {
-		doRequest(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
+		doRequest(t, "POST", "/v2/pipelines/"+wfID+"/trigger",
 			fmt.Sprintf(`{"payload":{"i":%d}}`, i))
 	}
 
 	start := time.Now()
 	const iterations = 50
 	for range iterations {
-		resp := doRequest(t, "GET", "/v1/pipelines/"+wfID+"/runs?limit=50", "")
+		resp := doRequest(t, "GET", "/v2/runs?target_id="+wfID+"&limit=50", "", projectID)
 		require.Equal(t, 200,
 
 			resp.Code,
@@ -150,7 +150,7 @@ func TestLoadPipeline_MultiPipelineCreation(t *testing.T) {
 		wg.Go(func() {
 			projectID := testutil.ID(fmt.Sprintf("proj-lwf-multi-%d-%d", time.Now().UnixNano(), projIdx))
 			for i := range wfPerProject {
-				resp := doRequest(t, "POST", "/v1/pipelines/", fmt.Sprintf(
+				resp := doRequest(t, "POST", "/v2/pipelines/", fmt.Sprintf(
 					`{"project_id":"%s","name":"mwf-%d","slug":"mwf-%d-%d-%d","enabled":true}`,
 					projectID, i, time.Now().UnixNano(), projIdx, i,
 				))

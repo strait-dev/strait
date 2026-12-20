@@ -59,10 +59,9 @@
                   "guides/production-job",
                   "guides/private-workers",
                   "guides/webhooks-and-events",
-                  "guides/event-triggers",
+                  "guides/wait-for-events",
                   "sdks/typescript-quickstart",
-                  "sdks/python-quickstart",
-                  "sdks/go-quickstart"
+                  "sdks/other-languages"
                 ]
               },
               {
@@ -137,8 +136,9 @@
                 "group": "Job Features",
                 "pages": [
                   "concepts/scheduling",
-                  "concepts/event-triggers",
                   "concepts/event-sources",
+                  "concepts/event-triggers",
+                  "concepts/waits",
                   "concepts/execution-modes",
                   "concepts/batch-operations",
                   "concepts/job-chaining",
@@ -190,7 +190,7 @@
                   "guides/idempotency",
                   "concepts/approvals",
                   "guides/pipeline-approvals",
-                  "guides/event-triggers",
+                  "guides/wait-for-events",
                   "guides/audit-events"
                 ]
               },
@@ -250,20 +250,12 @@
                 "pages": [
                   "sdks/overview",
                   "sdks/typescript-quickstart",
-                  "sdks/python-quickstart",
-                  "sdks/go-quickstart"
+                  "sdks/other-languages"
                 ]
               },
               {
                 "group": "SDK Reference",
-                "pages": [
-                  "sdks/configuration",
-                  "sdks/typescript",
-                  "sdks/python",
-                  "sdks/go",
-                  "sdks/ruby",
-                  "sdks/rust"
-                ]
+                "pages": ["sdks/configuration", "sdks/typescript"]
               }
             ]
           },
@@ -344,6 +336,34 @@
     "indexHiddenPages": false
   },
   "redirects": [
+    {
+      "source": "/guides/event-triggers",
+      "destination": "/guides/wait-for-events"
+    },
+    {
+      "source": "/sdks/python",
+      "destination": "/sdks/other-languages"
+    },
+    {
+      "source": "/sdks/python-quickstart",
+      "destination": "/sdks/other-languages"
+    },
+    {
+      "source": "/sdks/go",
+      "destination": "/sdks/other-languages"
+    },
+    {
+      "source": "/sdks/go-quickstart",
+      "destination": "/sdks/other-languages"
+    },
+    {
+      "source": "/sdks/ruby",
+      "destination": "/sdks/other-languages"
+    },
+    {
+      "source": "/sdks/rust",
+      "destination": "/sdks/other-languages"
+    },
     {
       "source": "/concepts/workflows",
       "destination": "/concepts/pipelines"

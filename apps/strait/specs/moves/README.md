@@ -8,8 +8,8 @@ through, and the reaper's batch over the same runs.
 Every completion handed to the coalescer is applied exactly once or reported to its caller as
 failed. One whose claim still holds the run ends the run in the end, though the connection breaks or the database
 refuses its value, unless the process is gone. A stale claim generation never moves a run. A kill in the middle of a batch loses no
-acknowledged completion, a graceful exit loses nothing the coalescer held, and a run's webhook
-delivery commits with its move, once.
+acknowledged completion, a graceful exit loses nothing the coalescer held, and the delivery of a job's webhook
+commits with the end of its run, once, whoever ends it.
 
 ## Run it
 
@@ -27,13 +27,13 @@ npx everystate -workers auto -config specs/moves/MovesBroken.cfg specs/moves/Mov
 |---|---|
 | `Submit` | `completionCoalescer.submit` (`internal/worker/completion_coalescer.go`): joins the open batch under the mutex; the first one in leads it. |
 | `Take` | the leader of `completionCoalescer.lead` closes the batch: at once when no other write is under way, else when its window ends, it is full, or shutdown cut the window. |
-| `Flush` | `Queries.MoveRuns` (`internal/store/run_move_batch.go`): one statement whose rows each check state and claim generation, with the delivery rows of the rows that moved. |
+| `Flush` | `Queries.MoveRuns` (`internal/store/run_move_batch.go`): one statement whose rows each check state and claim generation, with the delivery rows of the runs it ended (`runJobWebhookEffect`). |
 | `FlushPoisoned` | the same statement failing on a value Postgres refuses; `completionCoalescer.apply` then applies the rows one at a time. The holder of the value fails its attempt with an error text in its place (`Executor.settleAnswer`, `Executor.applyWorkerRunResult`). |
 | `LoseStatement` | the connection breaks before the server read the statement; `Executor.retryRunWrite` reports again. |
 | `LoseAck` | the statement commits and the connection breaks before the answer; `Executor.retryRunWrite` reports again. |
 | `AnswerMoved` | the leader hands each waiter its result. |
-| `Explain` | `Queries.answerRefusedMoves`: reads the refused runs, and for a repeat of a move under the same claim writes the deliveries that are missing. |
-| `SdkComplete` | the SDK `complete` call (`internal/api/sdk_terminal.go`), which moves the run and writes no job webhook delivery. |
+| `Explain` | `Queries.answerRefusedMoves`: reads the refused runs, and tells a repeat of a move under the same claim from a lost one. It writes no delivery: the end did. |
+| `SdkComplete` | the SDK `complete` call (`internal/rest/sdk_terminal.go`), which ends the run through `Queries.moveRun` and writes the delivery in its statement. It stands for every other end: a cancel, an expiry, a timeout. |
 | `ReapScan`, `ReapBatch` | `Reaper.reapStale` (`internal/scheduler/reaper.go`): one scan, then one `Queries.MoveRuns` that checks every row's generation again; `Reaper.moveRuns` writes the rows alone when the statement fails. |
 | `Claim` | the next claim of a requeued run (modelled in full by [claim](../claim/README.md)). |
 | `Crash` | SIGKILL. The coalescer is memory; committed statements stay. |
@@ -47,7 +47,7 @@ npx everystate -workers auto -config specs/moves/MovesBroken.cfg specs/moves/Mov
 | `FencePerRow` | a result of a lost claim moves the run (`StaleNeverMoves`) | `MovesBrokenFence.cfg` |
 | `PerRowResult` | one run that left `running` fails every completion beside it (`NoCollateral`) | `MovesBrokenBatchResult.cfg` |
 | `IsolateErrors` | one value Postgres refuses fails every completion beside it (`NoCollateral`) | `MovesBrokenPoison.cfg` |
-| `RepeatWritesOnce` | a report repeated after a lost answer delivers the webhook twice (`OneDelivery`) | `MovesBrokenRepeat.cfg` |
+| `EveryEndDelivers` | a run that another statement than the batch ended sends no webhook (`EndHasDelivery`) | `MovesBrokenEnd.cfg` |
 | `RetryLost` | a broken connection drops the completion and the run waits for the reaper (`ReportedIsWritten`) | `MovesBrokenLostConnection.cfg` |
 | `EndWithoutValue` | a value Postgres refuses each time leaves the run running (`ReportedIsWritten`) | `MovesBrokenRefusedValue.cfg` |
 | `FlushOnShutdown` | the process exits with completions still in the coalescer (`ExitLosesNothing`) | `MovesBrokenShutdown.cfg` |
@@ -63,8 +63,8 @@ One engine process: a second one adds only more stale writers, which the SDK and
 stand for. The retry of a lost report has no time limit here; the code stops after two
 minutes and leaves the run to the reaper. The reaper's silence fence (the heartbeat it saw) is modelled by
 [claim](../claim/README.md). Batch size and the window length are not modelled: `Take` may take
-any non-empty set of pending completions. Subscription deliveries behave as the job delivery
-does.
+any non-empty set of pending completions. Subscription deliveries are
+the relay's ([outbox](../outbox/README.md)).
 
 ## Run moves
 

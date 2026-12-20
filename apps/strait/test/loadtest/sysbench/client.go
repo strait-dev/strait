@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"strait/internal/domain"
+	"strait/internal/publicid"
 )
 
 // client talks to one Strait server with the internal secret, as every
@@ -144,8 +147,9 @@ type jobSpec struct {
 	Name           string
 	EndpointURL    string
 	MaxConcurrency int
-	Cron           string
-	TimeoutSecs    int
+	// Cron is the schedule that scheduledJobs makes for the job.
+	Cron        string
+	TimeoutSecs int
 	// ExecutionMode is "worker" for a job that streams to a gRPC worker, and
 	// Queue is the queue that worker serves.
 	ExecutionMode string
@@ -158,24 +162,21 @@ func (j jobSpec) body() map[string]any {
 		timeout = 60
 	}
 	body := map[string]any{
-		"project_id":     j.Project,
-		"name":           j.Name,
-		"slug":           j.Name,
-		"endpoint_url":   j.EndpointURL,
-		"execution_mode": "http",
-		"max_attempts":   1,
-		"timeout_secs":   timeout,
+		"project_id":    j.Project,
+		"name":          j.Name,
+		"slug":          j.Name,
+		"endpoint_url":  j.EndpointURL,
+		"dispatch_mode": "http",
+		"max_attempts":  1,
+		"timeout_secs":  timeout,
 	}
 	if j.ExecutionMode == "worker" {
-		body["execution_mode"] = "worker"
+		body["dispatch_mode"] = "worker"
 		body["queue_name"] = j.Queue
 		delete(body, "endpoint_url")
 	}
 	if j.MaxConcurrency > 0 {
 		body["max_concurrency"] = j.MaxConcurrency
-	}
-	if j.Cron != "" {
-		body["cron"] = j.Cron
 	}
 	return body
 }
@@ -210,7 +211,7 @@ const setupAttempts = 30
 func (c *client) createJob(ctx context.Context, spec jobSpec) (string, error) {
 	var job idResponse
 	err := retryRefused(ctx, func() error {
-		_, err := c.do(ctx, http.MethodPost, "/v1/jobs", spec.Project, spec.body(), &job)
+		_, err := c.do(ctx, http.MethodPost, "/v2/jobs", spec.Project, spec.body(), &job)
 		return err
 	})
 	if err != nil {
@@ -222,12 +223,15 @@ func (c *client) createJob(ctx context.Context, spec jobSpec) (string, error) {
 	return job.ID, nil
 }
 
-// triggerJob triggers one run and returns its id and the status code.
+// runPath is the route of a run, whose id the harness holds as the database does.
+func runPath(runID string) string { return "/v2/runs/" + publicid.Encode(domain.IDPrefixRun, runID) }
+
+// triggerJob triggers one run and returns its id, as the database holds it, and the status code.
 func (c *client) triggerJob(ctx context.Context, project, jobID string) (runID string, httpStatus int, err error) {
 	var run idResponse
-	status, err := c.do(ctx, http.MethodPost, "/v1/jobs/"+jobID+"/trigger", project,
+	status, err := c.do(ctx, http.MethodPost, "/v2/jobs/"+jobID+"/trigger", project,
 		map[string]any{"payload": map[string]any{"bench": true}}, &run)
-	return run.ID, status, err
+	return publicid.UUID(run.ID), status, err
 }
 
 // pipelineStep is one step of a pipeline a scenario builds.
@@ -254,7 +258,7 @@ func (c *client) createPipeline(ctx context.Context, project, name string, paral
 		body["max_parallel_steps"] = parallel
 	}
 	var wf idResponse
-	if _, err := c.doSetup(ctx, http.MethodPost, "/v1/pipelines", project, body, &wf); err != nil {
+	if _, err := c.doSetup(ctx, http.MethodPost, "/v2/pipelines", project, body, &wf); err != nil {
 		return "", err
 	}
 	if wf.ID == "" {
@@ -265,7 +269,7 @@ func (c *client) createPipeline(ctx context.Context, project, name string, paral
 
 func (c *client) triggerPipeline(ctx context.Context, project, pipelineID string, payload any) (string, error) {
 	var run idResponse
-	if _, err := c.do(ctx, http.MethodPost, "/v1/pipelines/"+pipelineID+"/trigger", project,
+	if _, err := c.do(ctx, http.MethodPost, "/v2/pipelines/"+pipelineID+"/trigger", project,
 		map[string]any{"payload": payload}, &run); err != nil {
 		return "", err
 	}
@@ -277,7 +281,7 @@ func (c *client) createAPIKey(ctx context.Context, project, name string) (string
 	var key struct {
 		Key string `json:"key"`
 	}
-	if _, err := c.doSetup(ctx, http.MethodPost, "/v1/api-keys/", project, map[string]any{
+	if _, err := c.doSetup(ctx, http.MethodPost, "/v2/api-keys/", project, map[string]any{
 		"project_id": project, "name": name, "scopes": []string{"*"}, "expires_in_days": 1,
 	}, &key); err != nil {
 		return "", err

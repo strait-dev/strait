@@ -67,20 +67,9 @@ import {
 import { useProjectPermissions } from "@/hooks/auth/use-project-permissions";
 import { useAppReactTable } from "@/hooks/use-app-react-table";
 import { useHydratedTableData } from "@/hooks/use-hydrated-table-data";
+import { API_KEY_PERMISSIONS } from "@/lib/api-key-permissions";
 import { formatFieldErrors } from "@/lib/form-errors";
 import { PlusIcon, TrashIcon } from "@/lib/icons";
-
-const AVAILABLE_SCOPES = [
-  "jobs:read",
-  "jobs:write",
-  "jobs:trigger",
-  "runs:read",
-  "pipelines:read",
-  "pipelines:write",
-  "webhooks:read",
-  "webhooks:write",
-  "api-keys:manage",
-] as const;
 
 const EXPIRATION_OPTIONS = [
   { label: "Never", value: "" },
@@ -380,7 +369,7 @@ const ApiKeysManagement = ({ projectId }: ApiKeysManagementProps) => {
                             <Field>
                               <FieldLabel>Scopes</FieldLabel>
                               <div className="grid grid-cols-2 gap-2">
-                                {AVAILABLE_SCOPES.map((scope) => (
+                                {API_KEY_PERMISSIONS.map((scope) => (
                                   <div
                                     className="flex items-center gap-2"
                                     key={scope}

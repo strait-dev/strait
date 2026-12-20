@@ -22,6 +22,8 @@ which function or statement each action stands for.
 | [cancel-tree](cancel-tree/README.md) | the cancel of runs with the runs below them: spawns and ends during the walk, another project, a process that stops |
 | [deadletter-trim](deadletter-trim/README.md) | the dead-letter cap trimmed in the transaction of the move, with concurrent movers and kills |
 | [schedules](schedules/README.md) | one leader firing schedules from their next fire time: handover, crashes, catch-up, overlap policies |
+| [schedule-edits](schedule-edits/README.md) | a schedule changed, paused, resumed, deleted or made again, and a target turned off, while a leader fires it, with handovers and crashes |
+| [schedule-locks](schedule-locks/README.md) | the lock order of schedule batches, scheduled starts, triggers held to a limit and edits: admission, settings, target, schedules |
 | [child-counter](child-counter/README.md) | the counter of a parent's open child waits: concurrent ends, event waits, lock order, crashes |
 | [child-limit](child-limit/README.md) | the limit on the runs one run starts: racing spawns, rollbacks, retention |
 | [workerliveness](workerliveness/README.md) | the batched write of a worker stream lease against reconnects whose row write is lost or late, disconnect cleanup and the lost-worker sweep |
@@ -50,7 +52,7 @@ which function or statement each action stands for.
 | [delete-alert](delete-alert/README.md) | the sweep that tells the operator about a project delete, against revives, a second scheduler and a crash |
 | [triggers](triggers/README.md) | idempotency keys under concurrent triggers, debounce bursts, event fan-out under redelivery |
 | [event-signature](event-signature/README.md) | the replay claim of a signed event beside the commit of its request: overlapping deliveries, failed commits, kills |
-| [redelivery](redelivery/README.md) | which stored event outcomes a redelivery by another key may replace |
+| [redelivery](redelivery/README.md) | what several senders of one event do for targets that only some of them reach |
 | [drain](drain/README.md) | one executor's shutdown while it claims and runs jobs, and a cancel between a claim and the call |
 | [timeline-export](timeline-export/README.md) | the relay's analytics export of run rows and paged timelines, against outages and refused rows |
 | [spawn-wait](spawn-wait/README.md) | runs that await a child: the event trigger limit, the resume and the timer of expired waits |
@@ -59,7 +61,7 @@ which function or statement each action stands for.
 | [child-resume](child-resume/README.md) | which finished child may queue its waiting parent, and when the repair of a received event may |
 | [wait-lock-order](wait-lock-order/README.md) | the row locks of a run and its event wait across a send, a finished child and a timeout |
 | [event-wait](event-wait/README.md) | one event on a key: the waits that are open, a wait that opens at the same moment, blocks, a timeout, a cancel and kills |
-| [prefix-send](prefix-send/README.md) | a series of sends by prefix paged by a key cursor: the bound on keys, waits that close, the answer that says keys are left |
+| [prefix-send](prefix-send/README.md) | a series of sends by prefix paged by a key cursor: the bound on keys, waits that close, answers that get lost, the answer that says keys are left |
 | [step-wait-send](step-wait-send/README.md) | an event sent to a pipeline step: the wait and its step, a crash and a cancel |
 | [activation](activation/README.md) | a scheduled run from its due time to its start: the leader that releases it, a lost wake, a cancel, and the start window |
 | [dependency-release](dependency-release/README.md) | which waiting run a finished job dependency may queue |
@@ -108,6 +110,7 @@ which function or statement each action stands for.
 | [bulk-item-locks](bulk-item-locks/README.md) | the locks bulk dead letter replays and bulk member assigns keep until they commit |
 | [row-edit](row-edit/README.md) | edits that read a row, change a copy and write every setting back, beside other edits and direct changes of the row |
 | [bulk-replay](bulk-replay/README.md) | concurrent bulk replays of pipeline runs and the run limit locks they hold until they commit |
+| [bulk-kinds](bulk-kinds/README.md) | bulk cancels and bulk replays of runs of several kinds: the one order between the kinds, beside requests for one run |
 | [subscription-cap](subscription-cap/README.md) | concurrent subscribes to the event sources of a project against the `subscriptions_per_source` limit |
 | [auditedchange](auditedchange/README.md) | a pipeline approval and an automatic API key rotation against the audit event of each: a crash, an outage or a lost answer between the steps, and rotation passes that overlap |
 | [auditgroup](auditgroup/README.md) | the group commit of worker lifecycle audit events: one transaction per batch, release after the commit, events held through an outage and a chain another writer holds, shutdown and crashes |

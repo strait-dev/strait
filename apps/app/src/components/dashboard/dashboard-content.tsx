@@ -32,9 +32,12 @@ const analyticsQueryOptions = analyticsQueryOptionsFn(24);
 const DashboardContent = ({
   hasProject,
   activeProjectId,
+  canReadUsage,
 }: {
   hasProject: boolean;
   activeProjectId: string | null;
+  /** Only an owner or admin of the organization sees its costs. */
+  canReadUsage: boolean;
 }) => {
   const { data: stats } = useQuery({
     ...statsQueryOptions,
@@ -123,7 +126,7 @@ const DashboardContent = ({
       )}
 
       {/* Project Cost Card */}
-      {activeProjectId && (
+      {activeProjectId && canReadUsage && (
         <QueryErrorBoundary
           fallback={({ resetErrorBoundary }) => (
             <InlineError

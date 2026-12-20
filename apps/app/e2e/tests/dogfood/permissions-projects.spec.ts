@@ -24,7 +24,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
   let readableWebhook: { id: string };
   let readableApiKey: { id: string; name: string };
   let readableFailedRun: { id: string; status: string };
-  let readableSchedule: { id: string; name: string; enabled: boolean };
+  let readableSchedule: { id: string; name: string };
   let readableDlqRun: { id: string };
   let isolatedJobName: string;
 
@@ -54,23 +54,16 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     readableApiKey = { id: apiKey.id, name: apiKey.name };
     data.cleanup.add(() => api.revokeApiKey(apiKey.id));
     const failedRun = await data.failedJobRun("dogfood-limited-run");
-    const failedRunState = await api.getRun(failedRun.run.id);
+    const failedRunNow = await api.getRun(failedRun.run.id);
     readableFailedRun = {
       id: failedRun.run.id,
-      status: failedRunState.status,
+      status: failedRunNow.status,
     };
-    const schedule = await api.createSchedule({
-      name: data.name("dogfood-limited-schedule"),
-      endpoint_url: api.fakeEndpoint("/success"),
-      cron: "*/20 * * * *",
-      timeout_secs: 10,
-    });
-    readableSchedule = {
-      id: schedule.id,
-      name: schedule.name,
-      enabled: true,
-    };
-    data.cleanup.add(() => api.deleteSchedule(schedule.id));
+    const { schedule } = await data.schedule(
+      "dogfood-limited-schedule",
+      "*/20 * * * *"
+    );
+    readableSchedule = { id: schedule.id, name: schedule.name };
     const dlq = await data.deadLetterRun("dogfood-limited-dlq");
     readableDlqRun = { id: dlq.run.id };
 
@@ -118,9 +111,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listJobs({ limit: 100 })).data.filter(
-            (job) => job.name === deniedName
-          ),
+          (await api.listJobs()).data.filter((job) => job.name === deniedName),
         { timeout: 10_000 }
       )
       .toHaveLength(0);
@@ -144,9 +135,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listJobs({ limit: 100 })).data.filter(
-            (job) => job.name === deniedName
-          ),
+          (await api.listJobs()).data.filter((job) => job.name === deniedName),
         { timeout: 10_000 }
       )
       .toHaveLength(0);
@@ -170,7 +159,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listPipelines({ limit: 100 })).data.filter(
+          (await api.listPipelines()).data.filter(
             (pipeline) => pipeline.name === deniedName
           ),
         { timeout: 10_000 }
@@ -180,7 +169,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
 
   test("limited member cannot trigger or delete jobs", async ({ page }) => {
     const beforeRuns = await api.listRuns({
-      job_id: readableJob.id,
+      target_id: readableJob.id,
       limit: 100,
     });
 
@@ -195,7 +184,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listRuns({ job_id: readableJob.id, limit: 100 })).data
+          (await api.listRuns({ target_id: readableJob.id, limit: 100 })).data
             .length,
         { timeout: 10_000 }
       )
@@ -215,7 +204,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBe(readableJob.id);
   });
 
-  test("limited member can view runs but cannot retry them", async ({
+  test("limited member can view runs but cannot replay them", async ({
     page,
   }) => {
     await page.goto(`/app/runs/${readableFailedRun.id}`, {
@@ -225,15 +214,15 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       page.getByRole("heading", { name: readableFailedRun.id })
     ).toBeVisible();
 
-    const retryButton = page.getByRole("button", { name: "Retry" });
-    await expect(retryButton).toBeHidden();
+    const replayButton = page.getByRole("button", { name: "Replay" });
+    await expect(replayButton).toBeHidden();
 
     await page.goto("/app/runs", { waitUntil: "domcontentloaded" });
     await page.getByLabel("Search").fill(readableFailedRun.id);
     const row = page.getByRole("row", {
       name: new RegExp(readableFailedRun.id),
     });
-    await expect(row.getByRole("button", { name: "Retry" })).toBeHidden();
+    await expect(row.getByRole("button", { name: "Replay" })).toBeHidden();
     await expect(row.getByRole("button", { name: "Cancel" })).toBeHidden();
     await expect(
       row.first().getByRole("button", { name: "Row actions" })
@@ -245,56 +234,34 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
       .toBe(readableFailedRun.status);
   });
 
-  test("limited member can view schedules but cannot trigger, pause, or delete them", async ({
+  test("limited member can view schedules but cannot change, pause, or delete them", async ({
     page,
   }) => {
-    const beforeRuns = await api.listRuns({
-      job_id: readableSchedule.id,
-      limit: 100,
-    });
-
+    const actions = ["Edit", "Pause", "Resume", "Delete"];
     await page.goto(`/app/schedules/${readableSchedule.id}`, {
       waitUntil: "domcontentloaded",
     });
     await expect(
       page.getByRole("heading", { name: readableSchedule.name })
     ).toBeVisible();
-
-    await expect(page.getByRole("button", { name: "Trigger" })).toBeHidden();
-    await expect
-      .poll(
-        async () =>
-          (await api.listRuns({ job_id: readableSchedule.id, limit: 100 })).data
-            .length,
-        { timeout: 10_000 }
-      )
-      .toBe(beforeRuns.data.length);
-
-    await expect(page.getByRole("button", { name: "Pause" })).toBeHidden();
-    await expect
-      .poll(async () => (await api.getJob(readableSchedule.id)).enabled, {
-        timeout: 10_000,
-      })
-      .toBe(readableSchedule.enabled);
+    for (const name of actions) {
+      await expect(
+        page.getByRole("button", { name, exact: true })
+      ).toBeHidden();
+    }
 
     await page.goto("/app/schedules", { waitUntil: "domcontentloaded" });
-    await page.getByLabel("Search").fill(readableSchedule.name);
     const row = page.getByRole("row", {
       name: new RegExp(readableSchedule.name),
     });
-    await row.getByRole("button", { name: "Row actions" }).click();
-    await expect(page.getByRole("menuitem", { name: "Trigger" })).toBeHidden();
-    await expect(page.getByRole("menuitem", { name: "Pause" })).toBeHidden();
-    await expect(page.getByRole("menuitem", { name: "Edit" })).toBeHidden();
-    await expect(page.getByRole("menuitem", { name: "Delete" })).toBeHidden();
-    await expect
-      .poll(async () => (await api.getJob(readableSchedule.id)).id, {
-        timeout: 10_000,
-      })
-      .toBe(readableSchedule.id);
+    await expect(row).toBeVisible();
+    for (const name of actions) {
+      await expect(row.getByRole("button", { name, exact: true })).toBeHidden();
+    }
+    expect((await api.getSchedule(readableSchedule.id)).paused_at).toBeNull();
   });
 
-  test("limited member can view DLQ but cannot retry or discard dead-letter runs", async ({
+  test("limited member can view DLQ but cannot replay or purge dead-letter runs", async ({
     page,
   }) => {
     await page.goto("/app/dlq", { waitUntil: "domcontentloaded" });
@@ -304,8 +271,8 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     });
     await expect(row).toBeVisible({ timeout: 15_000 });
 
-    await expect(row.getByRole("button", { name: "Retry" })).toBeHidden();
-    await expect(row.getByRole("button", { name: "Discard" })).toBeHidden();
+    await expect(row.getByRole("button", { name: "Replay" })).toBeHidden();
+    await expect(row.getByRole("button", { name: "Purge" })).toBeHidden();
     await expect
       .poll(
         async () =>
@@ -402,7 +369,7 @@ test.describe("Dogfood limited-user permissions and project isolation", () => {
     await expect
       .poll(
         async () =>
-          (await api.listWebhooks({ limit: 100 })).data.filter(
+          (await api.listWebhooks()).data.filter(
             (webhook) => webhook.id === readableWebhook.id
           ).length,
         { timeout: 10_000 }

@@ -45,10 +45,11 @@ var spanNames = spanSet(
 
 	"pipeline.EvaluateCanaries", "pipeline.FireDueTimers", "pipeline.OnEventReceived", "pipeline.OnJobRunTerminal",
 	"pipeline.OnJobRunsTerminal", "pipeline.OnStepCompleted", "pipeline.OnStepFailed", "pipeline.ReconcilePipelineRun",
-	"pipeline.ReplayPipelineSteps", "pipeline.RetryPipelineRun", "pipeline.RetryPipelineStep", "pipeline.TriggerPipeline",
+	"pipeline.ReplayPipelineRun", "pipeline.ReplayPipelineSteps", "pipeline.RetryPipelineRun",
+	"pipeline.RetryPipelineStep", "pipeline.TriggerPipeline",
 	"pipeline.UndoPipelineRun", "pipeline.advanceUndo", "pipeline.startStep",
 
-	"cron.FireDue", "cron.FireJob", "cron.TriggerPipeline", "batch.FlushRun", "debounce.FireRun",
+	"cron.FireDue", "cron.FireJob", "cron.StartRun", "batch.FlushRun", "debounce.FireRun",
 	"scheduler.DependencyRelease.RunOnce", "scheduler.Retention.TrimRecords",
 	"reaper.PurgeDeadAPIKeys", "reaper.ReapExpired", "reaper.ReapInconsistentEventTriggers",
 	"reaper.ReapOldEventTriggers", "reaper.ReapOutboxRetention", "reaper.ReapStale", "reaper.ReapStalledPipelines",
@@ -92,6 +93,8 @@ const (
 	SpanKeyStatusCode  = "status_code"
 	SpanKeyChannelType = "channel_type"
 	SpanKeySteps       = "steps"
+	// SpanKeyKind is what a schedule starts or a run is: job, pipeline or workflow.
+	SpanKeyKind = "kind"
 
 	// SpanKeyStep is the key of a step in the journal, a hash: the name of a step is the customer's text.
 	SpanKeyStep        = "step_key"
@@ -141,7 +144,7 @@ func spanAttributeTable() map[string]SpanAttribute {
 	}
 	for _, key := range []string{
 		SpanKeyWorkerID, SpanKeyAttempt, SpanKeyMaxAttempts, SpanKeyJobVersion, SpanKeyEndpoint, SpanKeyMode, SpanKeyOutcome, SpanKeyStatus,
-		SpanKeyStatusCode, SpanKeyChannelType, SpanKeySteps, SpanKeyStep, SpanKeyStepType, SpanKeyStepState, SpanKeyStepAttempt, SpanKeyResultSize,
+		SpanKeyStatusCode, SpanKeyChannelType, SpanKeySteps, SpanKeyKind, SpanKeyStep, SpanKeyStepType, SpanKeyStepState, SpanKeyStepAttempt, SpanKeyResultSize,
 		SpanKeyReplay, SpanKeyErrorCode, SpanKeyErrorExpected, spanKeyExceptionType,
 
 		"actor_id", "audit.events", "audit.events_failed", "batch.size", "bucket", "claim.size", "claim.walked",

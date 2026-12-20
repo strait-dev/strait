@@ -230,7 +230,7 @@ func TestRunDeadlinesAcrossCrash(t *testing.T) {
 	t.Run("DUR-090 a start deadline expires the run at its stated time after a crash", func(t *testing.T) {
 		// No worker is connected for the queue, so the run cannot start.
 		jobID, err := s.CreateJobWith(ctx, JobSpec{Name: "start-deadline"}, JobOptions{
-			Fields: map[string]any{"execution_mode": "worker", "queue_name": "nobody"},
+			Fields: map[string]any{"dispatch_mode": "worker", "queue_name": "nobody"},
 		})
 		require.NoError(t, err)
 		runID, err := s.triggerJob(ctx, jobID, "start-deadline-1", map[string]any{"ttl_secs": 20})

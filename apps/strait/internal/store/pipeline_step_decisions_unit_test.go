@@ -102,6 +102,8 @@ func TestCreatePipelineStepDecision(t *testing.T) {
 	})
 }
 
+const decisionsProject = "0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+
 func TestListPipelineStepDecisions(t *testing.T) {
 	t.Parallel()
 
@@ -131,10 +133,10 @@ func TestListPipelineStepDecisions(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListPipelineStepDecisions(context.Background(), "pipeline-run-1", "", "", 0, nil)
+		got, err := New(db).ListPipelineStepDecisions(context.Background(), ProjectScope{projectID: decisionsProject}, "pipeline-run-1", "", "", 0, nil)
 		require.NoError(t, err)
-		require.Contains(t, capturedSQL, "LIMIT $2")
-		require.Equal(t, []any{"pipeline-run-1", 100}, capturedArgs)
+		require.Contains(t, capturedSQL, "LIMIT $3")
+		require.Equal(t, []any{"pipeline-run-1", decisionsProject, 100}, capturedArgs)
 		require.Len(t, got, 1)
 		require.Equal(t, "decision-1", got[0].ID)
 		require.Equal(t, "pipeline-run-1", got[0].PipelineRunID)
@@ -149,10 +151,10 @@ func TestListPipelineStepDecisions(t *testing.T) {
 		cursor := time.Now().UTC()
 		db := &mockDBTX{
 			queryFn: func(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-				require.True(t, strings.Contains(sql, "step_ref = $2") && strings.Contains(sql, "decision_type = $3"))
-				require.Contains(t, sql, "created_at < $4")
-				require.Contains(t, sql, "LIMIT $5")
-				require.Equal(t, []any{"pipeline-run-1", "review", "approval", cursor, 25}, args)
+				require.True(t, strings.Contains(sql, "step_ref = $3") && strings.Contains(sql, "decision_type = $4"))
+				require.Contains(t, sql, "created_at < $5")
+				require.Contains(t, sql, "LIMIT $6")
+				require.Equal(t, []any{"pipeline-run-1", decisionsProject, "review", "approval", cursor, 25}, args)
 				return &mockRows{scanFns: []func(dest ...any) error{
 					func(dest ...any) error {
 						*mustBe[*string](dest[0]) = "decision-1"
@@ -170,7 +172,7 @@ func TestListPipelineStepDecisions(t *testing.T) {
 			},
 		}
 
-		got, err := New(db).ListPipelineStepDecisions(context.Background(), "pipeline-run-1", "review", "approval", 25, &domain.PageCursor{CreatedAt: cursor})
+		got, err := New(db).ListPipelineStepDecisions(context.Background(), ProjectScope{projectID: decisionsProject}, "pipeline-run-1", "review", "approval", 25, &domain.PageCursor{CreatedAt: cursor})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		require.JSONEq(t, `{"reason":"risk"}`, string(got[0].Details))
@@ -210,7 +212,7 @@ func TestListPipelineStepDecisions(t *testing.T) {
 					},
 				}
 
-				_, err := New(db).ListPipelineStepDecisions(context.Background(), "pipeline-run-1", "", "", 10, nil)
+				_, err := New(db).ListPipelineStepDecisions(context.Background(), ProjectScope{projectID: decisionsProject}, "pipeline-run-1", "", "", 10, nil)
 				require.ErrorContains(t, err, tc.wantString)
 			})
 		}

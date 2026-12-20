@@ -28,7 +28,7 @@ func TestIntegration_PROJ010_DeleteProjectKeepsTombstoneAndStopsWork(t *testing.
 	}
 	require.NoError(t, st.CreatePipeline(ctx, wf))
 	require.NoError(t, st.CreateAPIKey(ctx, &domain.APIKey{
-		ProjectID: p.ID, Name: "k", KeyHash: "hash-" + newID(), KeyPrefix: "strait_abcd", Scopes: []string{domain.ScopeAll},
+		ProjectID: p.ID, Name: "k", KeyHash: "hash-" + newID(), KeyPrefix: "strait_abcd", Scopes: []string{domain.PermissionAll},
 	}))
 
 	require.NoError(t, st.DeleteProject(ctx, scopedProject(p.ID)))

@@ -8,10 +8,12 @@ const SIDEBAR_LINKS = [
   { label: "Runs", path: "/app/runs" },
   { label: "Approvals", path: "/app/approvals" },
   { label: "Schedules", path: "/app/schedules" },
-  { label: "Dead letter", path: "/app/dlq" },
-  { label: "Logs", path: "/app/logs" },
+  { label: "Dead letters", path: "/app/dlq" },
   { label: "Events", path: "/app/events" },
+  { label: "Waits", path: "/app/waits" },
+  { label: "Event triggers", path: "/app/event-triggers" },
   { label: "Webhooks", path: "/app/webhooks" },
+  { label: "Log drains", path: "/app/log-drains" },
 ];
 
 const sidebarLink = (page: Page, label: string, path: string) =>

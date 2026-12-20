@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel"
@@ -32,6 +33,16 @@ type WorkflowReplaySource struct {
 	Priority       int
 	ConcurrencyKey string
 	Tags           json.RawMessage
+	// CreatedBy is the actor the new run names, and Metadata what it is stored with. Neither is of the dead letter:
+	// they say who asked for the replay. A trace of the request takes the place of the one in Metadata.
+	CreatedBy string
+	Metadata  map[string]string
+}
+
+// WorkflowReplayRequest is who asks for a replay. CreatedBy and Metadata go on the new run.
+type WorkflowReplayRequest struct {
+	CreatedBy string
+	Metadata  map[string]string
 }
 
 // WorkflowReplay is the run that replays a dead letter.
@@ -85,6 +96,14 @@ ORDER BY id LIMIT 1`
 // the replay, as a trigger does (specs/admission, WorkflowAdmits); a repeat of a request that found its run takes
 // no limit.
 func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScope, runID string, admit WorkflowRunAdmit, create WorkflowRunCreator) (WorkflowReplay, error) {
+	return q.ReplayWorkflowDeadLetterFor(ctx, scope, runID, WorkflowReplayRequest{}, admit, create)
+}
+
+// ReplayWorkflowDeadLetterFor is ReplayWorkflowDeadLetter for a request that names its caller. A repeat of a request
+// returns the run of the first one, which keeps the caller of the first.
+func (q *Queries) ReplayWorkflowDeadLetterFor(
+	ctx context.Context, scope TenantScope, runID string, by WorkflowReplayRequest, admit WorkflowRunAdmit, create WorkflowRunCreator,
+) (WorkflowReplay, error) {
 	ctx, span := otel.Tracer("strait").Start(ctx, "store.ReplayWorkflowDeadLetter")
 	defer span.End()
 
@@ -105,7 +124,7 @@ func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScop
 				return err
 			}
 		}
-		made, err := txQ.makeWorkflowReplay(ctx, tx, scope, runID, create)
+		made, err := txQ.makeWorkflowReplay(ctx, tx, scope, runID, by, create)
 		replay = made
 		return err
 	})
@@ -117,7 +136,9 @@ func (q *Queries) ReplayWorkflowDeadLetter(ctx context.Context, scope TenantScop
 
 // makeWorkflowReplay locks the dead letter runID and returns the run that replays it: the one made before, or a new
 // one from create.
-func (q *Queries) makeWorkflowReplay(ctx context.Context, tx DBTX, scope TenantScope, runID string, create WorkflowRunCreator) (WorkflowReplay, error) {
+func (q *Queries) makeWorkflowReplay(
+	ctx context.Context, tx DBTX, scope TenantScope, runID string, by WorkflowReplayRequest, create WorkflowRunCreator,
+) (WorkflowReplay, error) {
 	source, err := q.lockWorkflowDeadLetter(ctx, scope, runID)
 	if err != nil {
 		return WorkflowReplay{}, err
@@ -133,6 +154,7 @@ func (q *Queries) makeWorkflowReplay(ctx context.Context, tx DBTX, scope TenantS
 	if source.VersionID == "" {
 		return WorkflowReplay{}, ErrWorkflowNotReplayable
 	}
+	source.CreatedBy, source.Metadata = by.CreatedBy, maps.Clone(by.Metadata)
 	id, err := create(ctx, tx, source)
 	if err != nil {
 		return WorkflowReplay{}, err

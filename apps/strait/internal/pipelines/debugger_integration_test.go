@@ -30,7 +30,7 @@ func TestConform_DebugViewIsBuiltFromStoredStepsAndDecisions_PIPE176(t *testing.
 	require.NoError(t, err)
 	stepRuns, err := s.queries.ListStepRunsByPipelineRun(ctx, run.ID, 100, nil)
 	require.NoError(t, err)
-	decisions, err := s.queries.ListPipelineStepDecisions(ctx, run.ID, "", "", 100, nil)
+	decisions, err := s.queries.ListPipelineStepDecisions(ctx, projectScope(t, s.project), run.ID, "", "", 100, nil)
 	require.NoError(t, err)
 	view, err := pipelines.BuildDebugView(run, steps, stepRuns, decisions, nil)
 	require.NoError(t, err)

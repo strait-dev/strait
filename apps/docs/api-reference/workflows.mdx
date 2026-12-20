@@ -1,6 +1,6 @@
 ---
 title: "Workflows API"
-description: "Register code-first workflows from a deploy, read a workflow, trigger and replay its runs, and pause, resume or cancel a run."
+description: "Register, list, read, trigger, turn off and archive code-first workflows."
 icon: "code-branch"
 ---
 
@@ -17,10 +17,10 @@ export STRAIT_API_KEY=strait_replace_with_your_key
 
 ## Register Workflows
 
-`POST /v1/workflows/register` registers the workflows of one build, named by its `code_version`, and the address that answers the calls. It needs `workflows:write`. Changing the address or the signing secret of an endpoint or workflow that exists also needs `secrets:write`. A key may register 600 times a minute, so a deploy of many instances fits.
+`POST /v2/workflows/register` registers the workflows of one build, named by its `code_version`, and the address that answers the calls. It needs `workflows:write`. Changing the address or the signing secret of an endpoint or workflow that exists also needs `secrets:write`. A key may register 600 times a minute, so a deploy of many instances fits.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/workflows/register" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/workflows/register" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   --data '{
@@ -48,7 +48,7 @@ Expected result: `200` with one entry for each workflow.
   "workflows": [
     {
       "slug": "send-invoice",
-      "workflow_id": "0f9d...",
+      "workflow_id": "wf_01ma47ahe7fhfrztc0j3r8me8g",
       "status": "created",
       "current": true,
       "version_gone_policy": "hold"
@@ -79,12 +79,31 @@ Rules:
 
 A [private worker](/guides/private-workers) registers its workflows when it connects, instead of calling this route.
 
+## Manage Workflows
+
+| Operation | Method and path | Permission |
+|---|---|---|
+| List workflows | `GET /v2/workflows` | `workflows:read` |
+| Get a workflow | `GET /v2/workflows/{workflow_id}` | `workflows:read` |
+| Turn a workflow on or off | `PATCH /v2/workflows/{workflow_id}` with `{"enabled": false}` | `workflows:write` |
+| Archive a workflow | `POST /v2/workflows/{workflow_id}/archive` | `workflows:write` |
+| Bring it back | `POST /v2/workflows/{workflow_id}/unarchive` | `workflows:write` |
+| List its versions | `GET /v2/workflows/{workflow_id}/versions` | `workflows:read` |
+| Get one version | `GET /v2/workflows/{workflow_id}/versions/{workflow_version_id}` | `workflows:read` |
+| Trigger it | `POST /v2/workflows/{workflow_id}/trigger` | `workflows:trigger` |
+
+A workflow that is turned off or archived starts no new run: a trigger answers `409`, and its schedules and event triggers start nothing. Runs that are already open go on. An archived workflow also comes back when its code is registered again. A workflow cannot be deleted, because its runs need their version.
+
+The list takes `enabled` and `archived`, each `true` or `false`.
+
 ## Get a Workflow
 
-`GET /v1/workflows/{workflowID}` returns a workflow, named by its id or its slug, with its settings and the code version new runs start on. It needs `workflows:read`.
+`GET /v2/workflows/{workflow_id}` returns a workflow with its settings and the code version new runs start on. It needs `workflows:read`.
 
 ```bash
-curl -sS "$STRAIT_BASE_URL/v1/workflows/send-invoice" \
+export STRAIT_WORKFLOW_ID=wf_01ma47ahe7fhfrztc0j3r8me8g
+
+curl -sS "$STRAIT_BASE_URL/v2/workflows/$STRAIT_WORKFLOW_ID" \
   -H "Authorization: Bearer $STRAIT_API_KEY" | jq
 ```
 
@@ -92,14 +111,14 @@ Expected result: `200` with the workflow.
 
 ```json
 {
-  "id": "0f9d...",
+  "id": "wf_01ma47ahe7fhfrztc0j3r8me8g",
   "slug": "send-invoice",
   "enabled": true,
   "version_gone_policy": "hold",
   "created_at": "2026-12-16T10:00:00.000Z",
   "updated_at": "2026-12-16T10:00:00.000Z",
   "current_version": {
-    "id": "7a1b...",
+    "id": "wfv_01ma47ahe9f5y8f1eydvgg26r8",
     "code_version": "3f2c9e1",
     "name": "Send invoice",
     "mode": "http",
@@ -109,28 +128,29 @@ Expected result: `200` with the workflow.
 }
 ```
 
-A slug is looked up in the environment of the key, an id in every environment the key reaches. A workflow of another project answers `404`. The answer carries no signing secret.
+The path takes the id, not the slug; a slug answers `400`. The answer of a registration and the list give the id of each slug. A workflow of another project answers `404`. The answer carries no signing secret.
 
 ## Trigger a Workflow
 
-`POST /v1/workflows/{workflowID}/trigger` creates a run, pinned to the current code version. `workflowID` is the id or the slug of the workflow. It needs `workflows:trigger`.
+`POST /v2/workflows/{workflow_id}/trigger` creates a run, pinned to the current code version. It needs `workflows:trigger`.
 
 ```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/workflows/send-invoice/trigger" \
+curl -sS -X POST "$STRAIT_BASE_URL/v2/workflows/$STRAIT_WORKFLOW_ID/trigger" \
   -H "Authorization: Bearer $STRAIT_API_KEY" \
+  -H "Idempotency-Key: invoice-ord_123" \
   -H "Content-Type: application/json" \
-  --data '{"payload": {"order_id": "ord_123"}, "idempotency_key": "invoice-ord_123"}' | jq
+  --data '{"payload": {"order_id": "ord_123"}}' | jq
 ```
 
-Expected result: `201` with the run.
+Expected result: `201` with the new run. `created` is `false` when an earlier run with the same idempotency key answers. Read the whole [run](/concepts/runs) with `GET /v2/runs/{run_id}`.
 
 ```json
 {
   "id": "run_01h455vb4pex5vsknk084sn02q",
-  "workflow_id": "0f9d...",
-  "version_id": "7a1b...",
+  "workflow_id": "wf_01ma47ahe7fhfrztc0j3r8me8g",
+  "version_id": "wfv_01ma47ahe9f5y8f1eydvgg26r8",
   "code_version": "3f2c9e1",
-  "state": "queued",
+  "status": "queued",
   "idempotency_key": "invoice-ord_123",
   "created_at": "2026-12-16T10:00:00.000Z",
   "created": true
@@ -139,51 +159,33 @@ Expected result: `201` with the run.
 
 | Field | Meaning |
 |---|---|
-| `payload` | The input, at most 256 KiB of JSON. It must match the input schema of the current version |
-| `idempotency_key` | A trigger with a key used in the last 24 hours, or by a run still open, answers that run with `created: false`. The `Idempotency-Key` and `X-Idempotency-Key` headers work too |
+| `payload` | The input, at most 10 MiB of JSON. Over 256 KiB it goes to [object storage](/concepts/large-values), which the installation must have. It must match the input schema of the current version |
 | `priority` | 0 to 10 |
 | `concurrency_key` | Groups runs for the concurrency limits of the project |
 | `ttl_secs` | The start window, 0 to 2,592,000. A run not started by then ends `expired` with no call. 0 means none |
 
+A trigger with an [idempotency key](/guides/idempotency) used in the last 24 hours, or by a run that is still open, answers that run and starts no new one.
+
 | Status | When |
 |---|---|
-| `400` | The payload does not match the input schema |
+| `400` | The payload does not match the input schema, or the path does not hold the id of a workflow |
 | `404` | The workflow belongs to another project or environment |
 | `409` | The workflow is disabled or archived |
-| `413` | The payload is over 256 KiB (`too_large`) |
+| `413` | The payload is over 10 MiB, or over 256 KiB on an installation without object storage (`too_large`) |
 | `429` | A run quota or the daily budget of the project is reached |
 
-## Replay a Dead Letter
+## Work with a Run
 
-`POST /v1/workflows/runs/{runID}/replay` starts a new run of the workflow from the start, with the same input, on its current version. It needs `workflows:trigger`.
+A run of a workflow is a run like any other, of kind `workflow`. Read, pause, resume, cancel and replay it with the [Runs API](/api-reference/runs):
 
-```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/workflows/runs/$RUN_ID/replay" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
-```
-
-Expected result: `200` with `run_id`, `replay_of_run_id` and `created`. The dead letter does not change. A repeat of the request answers the same run with `created: false`. A replay at a run quota answers `429`.
-
-## Pause, Resume and Cancel a Run
-
-These routes need `runs:write`. The routes under `/v1/runs` answer `409` for a workflow run: use these instead.
-
-```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/workflow-runs/$RUN_ID/pause" \
-  -H "Authorization: Bearer $STRAIT_API_KEY" | jq
-```
-
-| Route | What it does |
+| Route | What it does to a workflow run |
 |---|---|
-| `POST /v1/workflow-runs/{runID}/pause` | A queued or waiting run is paused at once. A running run is paused when its call ends, after the step in flight is saved, and the answer has `pause_requested: true` |
-| `POST /v1/workflow-runs/{runID}/resume` | A paused run goes back to its wait when no wait resolved meanwhile, and to the queue otherwise |
-| `POST /v1/workflow-runs/{runID}/cancel` | Ends the run at once, and the runs it started. `children_canceled` counts them. A call under way is refused at its next save. Cleanups run afterward in a cleanup run. The optional body `{"reason": "..."}` is stored as the run's error |
+| `POST /v2/runs/{run_id}/pause` | A queued or waiting run is paused at once. A running run is paused when its call ends, after the step in flight is saved |
+| `POST /v2/runs/{run_id}/resume` | A paused run goes back to its wait when no wait resolved meanwhile, and to the queue otherwise |
+| `POST /v2/runs/{run_id}/cancel` | Ends the run at once, and the runs it started. A call under way is refused at its next save. Cleanups run afterward in a cleanup run |
+| `POST /v2/runs/{run_id}/replay` | Starts a new run from the start, with the same input, on the current version. The old run does not change |
 
-Expected result: `200` with `run`, `pause_requested` and `children_canceled`. See [Workflow Lifecycle](/concepts/workflow-lifecycle).
-
-## Read a Run
-
-A workflow run is a run of kind `workflow`. Read it with `GET /v1/runs/{runID}`, and list runs with `GET /v1/runs`. See [Runs API](/api-reference/runs).
+See [Workflow Lifecycle](/concepts/workflow-lifecycle).
 
 ## Next
 

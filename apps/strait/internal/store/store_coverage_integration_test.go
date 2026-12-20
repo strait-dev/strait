@@ -157,14 +157,14 @@ func TestListPipelineStepDecisions(t *testing.T) {
 	require.NoError(t, q.CreatePipelineStepDecision(ctx, d2))
 
 	// List all decisions for the run.
-	decisions, err := q.ListPipelineStepDecisions(ctx, run.ID, "", "", 100, nil)
+	decisions, err := q.ListPipelineStepDecisions(ctx, testutil.AccessProjectScope(projectID), run.ID, "", "", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, decisions,
 
 		2)
 
 	// Filter by step_ref.
-	filtered, err := q.ListPipelineStepDecisions(ctx, run.ID, "step-a", "", 100, nil)
+	filtered, err := q.ListPipelineStepDecisions(ctx, testutil.AccessProjectScope(projectID), run.ID, "step-a", "", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, filtered,
 
@@ -175,7 +175,7 @@ func TestListPipelineStepDecisions(t *testing.T) {
 	)
 
 	// Filter by decision_type.
-	byType, err := q.ListPipelineStepDecisions(ctx, run.ID, "", "skip", 100, nil)
+	byType, err := q.ListPipelineStepDecisions(ctx, testutil.AccessProjectScope(projectID), run.ID, "", "skip", 100, nil)
 	require.NoError(t, err)
 	require.Len(t, byType,
 		1,

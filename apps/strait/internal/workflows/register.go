@@ -31,6 +31,12 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
+// RejectionReason is the code of a refusal, for the outcome of an event that asked for the run. final is false for an
+// error of the server, after which the same trigger may be accepted.
+func (e *Error) RejectionReason() (reason string, final bool) {
+	return e.Code, e.Status < http.StatusInternalServerError
+}
+
 // The codes only a registration or a trigger answers. The codes it shares with the step routes
 // (CodeBadRequest, CodeForbidden, CodeNotFound, CodeTooLarge, CodeInternal and the protocol
 // version codes) are in journal_errors.go.

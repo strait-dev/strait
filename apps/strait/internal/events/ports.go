@@ -44,6 +44,8 @@ type Store interface {
 
 	ListOutboxSinkTargets(ctx context.Context, system store.SystemScope, projectIDs []string) (store.OutboxSinkTargets, error)
 	ListOutboxRunDetails(ctx context.Context, system store.SystemScope, runIDs, withResult []string, withCosts bool) (map[string]store.OutboxRunDetail, error)
+	// ListRunFacts and ListSubscriptionFilters are the reads of RunFactQueries.
+	RunFactQueries
 	ListOutboxRunEvents(ctx context.Context, system store.SystemScope, runIDs []string, after store.OutboxRunEvent, limit int) ([]store.OutboxRunEvent, error)
 	ListOutboxStepRuns(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepRun, error)
 	ListOutboxStepStages(ctx context.Context, system store.SystemScope, stepRunIDs []string) (map[string]store.OutboxStepStage, error)
@@ -60,19 +62,15 @@ type Store interface {
 
 // NewStore adapts the store queries. They must carry the audit signing key: the
 // relay writes run audit entries.
-func NewStore(q *store.Queries) Store {
-	return queriesStore{Queries: q}
-}
+func NewStore(q *store.Queries) Store { return queriesStore{q} }
 
-type queriesStore struct {
-	*store.Queries
-}
+type queriesStore struct{ *store.Queries }
 
 var _ Store = queriesStore{}
 
 func (s queriesStore) InTx(ctx context.Context, fn func(Store) error) error {
 	return s.WithTxQueries(ctx, func(tx *store.Queries) error {
-		return fn(queriesStore{Queries: tx})
+		return fn(queriesStore{tx})
 	})
 }
 

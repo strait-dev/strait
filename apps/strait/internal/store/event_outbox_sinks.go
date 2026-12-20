@@ -217,7 +217,8 @@ func (q *Queries) CreateOutboxWebhookDeliveries(ctx context.Context, system Syst
 		INSERT INTO webhook_deliveries (
 			id, run_id, job_id, webhook_url, webhook_retry_policy, status, attempts, max_attempts, next_retry_at,
 			subscription_id, payload, payload_size_bytes, dedupe_key, event_trigger_id, event_id, project_id, environment_id)
-		SELECT d.id, d.run_id, d.job_id, d.url, NULLIF(d.retry_policy, ''), d.status, 0, d.max_attempts, d.next_retry_at,
+		SELECT d.id, d.run_id, d.job_id,
+		       COALESCE((SELECT s.webhook_url FROM webhook_subscriptions s WHERE s.id = d.subscription_id), d.url), NULLIF(d.retry_policy, ''), d.status, 0, d.max_attempts, d.next_retry_at,
 		       d.subscription_id, d.payload::jsonb, octet_length(d.payload::jsonb::text), NULLIF(d.dedupe_key, ''),
 		       d.event_trigger_id, d.event_id,
 		       COALESCE(

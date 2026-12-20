@@ -53,7 +53,7 @@ security forced, so a policy, a grant or a missing project binding fails them:
   place the tests are more permissive than the binary, which refuses unscoped statements. The owner
   role is `superuserStore(t)` and `testDB.Pool`: use it for fixtures, for DDL, for a table the
   application role has no grant on, and for a check that must see every project.
-- In `internal/api`, `appRoleScopedPool(t, db)` is the pool for `store.NewWithContextRouting` and
+- In `internal/rest`, `appRoleScopedPool(t, db)` is the pool for `store.NewWithContextRouting` and
   `ServerDeps.TxPool`, so each request runs under the project its middleware names. Seeds and
   counts that go through `db.Pool` stay on the owner role.
 - Tests that stay on the owner role on purpose: the pool-size and connection-time load tests (they
@@ -68,7 +68,7 @@ Environment the helpers read:
 | `STRAIT_TEST_FRESH_CONTAINER=1` | one container per setup call, the slow path |
 | `STRAIT_TEST_DB_MAX_CONNS` | pool size per test database; CI uses 4 |
 | `STRAIT_TEST_TIMING=1` | log how long each setup step took |
-| `STRAIT_TEST_POOLER` | `prepared` or `unprepared`: the `internal/api` tests that connect as the application role go through a transaction-mode PgBouncer, with prepared statements it tracks or with none. `scripts/pooler-tests.sh` runs both |
+| `STRAIT_TEST_POOLER` | `prepared` or `unprepared`: the `internal/rest` tests that connect as the application role go through a transaction-mode PgBouncer, with prepared statements it tracks or with none. `scripts/pooler-tests.sh` runs both |
 
 Gotchas:
 
@@ -79,7 +79,7 @@ Gotchas:
   its own names and stay inside its own databases.
 - PostgreSQL 19 is the minimum and the only release the suites run on. Migrations refuse an
   older server.
-- `go test -race ./internal/api/` runs in one process in the default 8 GB Boat sandbox (about
+- `go test -race ./internal/rest/` runs in one process in the default 8 GB Boat sandbox (about
   3 GB at its peak). It was killed there with `signal: killed` until the test helpers stopped
   holding every Server they built: close a Server with `closeOnCleanup(t, srv)`, which lets go of it
   after closing (the `testing` package keeps a finished test's cleanup functions until the binary
@@ -116,7 +116,7 @@ What a flake has turned out to be here, in order of how often:
 - A name two tests share: a project, a job slug, a Redis key. Give each test its own.
 - A cleanup that names a large value. A finished test stays reachable from its parent, and the
   cleanup it ran stays in the slice that held it, so `t.Cleanup(srv.Close)` kept every closed
-  `api.Server` alive for the whole package. Use `closeOnCleanup` in `internal/api`, or close over
+  `api.Server` alive for the whole package. Use `closeOnCleanup` in `internal/rest`, or close over
   nothing that is large.
 - A table `CleanTables` does not empty. A test that counts rows passes alone and fails when it is
   repeated in one process. Every table is in `cleanedTables` (`internal/testutil/testdb.go`) or

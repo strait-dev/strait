@@ -1,6 +1,6 @@
 ---
 title: "FAQ"
-description: "Common questions about running Strait, execution modes, and dependencies."
+description: "Common questions about running Strait, dispatch modes, and dependencies."
 icon: "circle-question"
 ---
 
@@ -8,7 +8,7 @@ This page covers running and operating Strait.
 
 <AccordionGroup>
   <Accordion title="Does Strait run my job code?">
-    No. Your code runs on your own infrastructure. Strait orchestrates the work and reaches your code in one of two ways: it POSTs to an HTTP endpoint you expose, or it streams runs to a long-lived worker process that connects over gRPC. See [Execution Modes](/concepts/execution-modes).
+    No. Your code runs on your own infrastructure. Strait orchestrates the work and reaches your code in one of two ways: it POSTs to an HTTP endpoint you expose, or it streams runs to a long-lived worker process that connects over gRPC. See [Dispatch Modes](/concepts/execution-modes).
   </Accordion>
   <Accordion title="What infrastructure does Strait require?">
     Strait requires PostgreSQL and Redis. PostgreSQL is the source of truth and hosts Strait's PgQue-backed ready-event log and event outbox, and Redis powers rate limiting, live updates, and the worker transport plane. Startup fails if either is missing or unreachable. See [Self-Hosting](/guides/self-hosting).
@@ -17,7 +17,7 @@ This page covers running and operating Strait.
     No. Strait uses a vendored and modified SQL snapshot of [PgQue](https://github.com/NikolayS/pgque) in PostgreSQL as its ready-event log, so no separate broker is needed. See [Architecture](/architecture).
   </Accordion>
   <Accordion title="HTTP mode or worker mode?">
-    Use HTTP mode when your code can expose an endpoint Strait can reach. Use worker mode when your code runs somewhere Strait cannot call directly, such as a private network, or when you want workers to pull work over a single outbound gRPC connection. See [Execution Modes](/concepts/execution-modes) and [Run Private Workers](/guides/private-workers).
+    Use HTTP mode when your code can expose an endpoint Strait can reach. Use worker mode when your code runs somewhere Strait cannot call directly, such as a private network, or when you want workers to pull work over a single outbound gRPC connection. See [Dispatch Modes](/concepts/execution-modes) and [Run Private Workers](/guides/private-workers).
   </Accordion>
   <Accordion title="How do retries interact with idempotency keys?">
     Retries re-run the same run, so your endpoint should be safe to call more than once. Idempotency keys apply to trigger requests: they stop a retried trigger from creating duplicate runs. The two solve different problems, and production jobs usually want both. See [Idempotency](/guides/idempotency) and [Retry Strategies](/concepts/retry-strategies).
@@ -38,7 +38,7 @@ This page covers running and operating Strait.
     Pull the new image and restart. Migrations run automatically on startup. See [Self-Hosting](/guides/self-hosting) for the self-host flow and [Deployment](/guides/deployment) for production.
   </Accordion>
   <Accordion title="Is there an SDK?">
-    Yes, for TypeScript, Python, Go, Ruby, and Rust. You can also call the REST API directly. See the [SDKs overview](/sdks/overview).
+    Yes, for TypeScript. From any other language you use the REST API and the worker protocol. See [Other Languages](/sdks/other-languages).
   </Accordion>
   <Accordion title="What happens to a run if a worker dies mid-execution?">
     The run is reaped once the worker stops heartbeating and returned to the queue, then retried according to its retry policy. See [Troubleshooting](/guides/troubleshooting) and [Retry Strategies](/concepts/retry-strategies).

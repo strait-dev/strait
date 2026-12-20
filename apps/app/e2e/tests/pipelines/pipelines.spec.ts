@@ -1,10 +1,6 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 
-const runId = Date.now();
-const pipelineName = `e2e-core-pipeline-${runId}`;
-const rootJobName = `e2e-wf-root-${runId}`;
-const childJobName = `e2e-wf-child-${runId}`;
-
+let pipelineName: string;
 let api: ApiHelper;
 let pipelineId: string;
 let rootJobId: string;
@@ -13,6 +9,11 @@ let childJobId: string;
 test.describe("Pipelines", () => {
   test.beforeAll(async () => {
     api = new ApiHelper();
+    // The hook runs again in a worker that takes a second test of the file, so each run needs names of its own.
+    const runId = crypto.randomUUID().slice(0, 8);
+    pipelineName = `e2e-core-pipeline-${runId}`;
+    const rootJobName = `e2e-wf-root-${runId}`;
+    const childJobName = `e2e-wf-child-${runId}`;
     const rootJob = await api.createJob({
       name: rootJobName,
       endpoint_url: api.fakeEndpoint("/success"),

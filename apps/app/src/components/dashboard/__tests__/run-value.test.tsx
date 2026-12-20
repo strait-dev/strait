@@ -1,14 +1,14 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RunValue } from "@/components/dashboard/run-value";
-import type { JobRun } from "@/hooks/api/types";
+import type { Run } from "@/hooks/api/types";
 
 const mutate = vi.hoisted(() => vi.fn());
 vi.mock("@/hooks/api/use-runs", () => ({
   useDownloadRunValue: () => ({ mutate, isPending: false }),
 }));
 
-const run = (over: Partial<JobRun>) => ({ id: "run-1", ...over }) as JobRun;
+const run = (over: Partial<Run>) => ({ id: "run-1", ...over }) as Run;
 
 describe("RunValue", () => {
   afterEach(() => {

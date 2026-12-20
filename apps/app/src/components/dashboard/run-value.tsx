@@ -7,14 +7,14 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@strait/ui/components/empty";
-import type { JobRun } from "@/hooks/api/types";
+import type { Run } from "@/hooks/api/types";
 import { type RunValueName, useDownloadRunValue } from "@/hooks/api/use-runs";
 import { useIsHydrated } from "@/hooks/use-is-hydrated";
 import { formatBytes } from "@/lib/format";
 import { DownloadIcon } from "@/lib/icons";
 
 type RunValueProps = {
-  run: JobRun;
+  run: Run;
   name: RunValueName;
   /** Shown for a run that has no such value. */
   empty: string;

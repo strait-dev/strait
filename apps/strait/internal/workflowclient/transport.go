@@ -29,7 +29,7 @@ type Transport interface {
 	Download(ctx context.Context, ref *ValueRef) ([]byte, error)
 }
 
-// HTTPTransport is the Transport of serve(): the routes under /sdk/v1/runs/{run_id}, with the run
+// HTTPTransport is the Transport of serve(): the routes under /v2/sdk/runs/{run_id}, with the run
 // token of the call. It never logs the token.
 type HTTPTransport struct {
 	API    string
@@ -123,7 +123,7 @@ func (t *HTTPTransport) Download(ctx context.Context, ref *ValueRef) ([]byte, er
 }
 
 func (t *HTTPTransport) runURL(parts ...string) string {
-	return t.API + path.Join(append([]string{"/sdk/v1/runs", url.PathEscape(t.RunID)}, parts...)...)
+	return t.API + path.Join(append([]string{"/v2/sdk/runs", url.PathEscape(t.RunID)}, parts...)...)
 }
 
 func (t *HTTPTransport) do(ctx context.Context, method, target string, body []byte, header http.Header) (*http.Response, error) {

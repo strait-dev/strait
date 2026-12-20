@@ -18,6 +18,7 @@ import (
 
 	"strait/internal/crypto"
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -105,9 +106,9 @@ func TestRace_ConcurrentJobPauseAndTrigger_RUNS167(t *testing.T) {
 
 	var triggerStatus atomic.Int32
 	wg.Go(func() {
-		req := authedRequest(http.MethodPost, "/v1/jobs/"+jobID+"/trigger", `{}`)
+		req := authedRequest(http.MethodPost, "/v2/jobs/"+jobID+"/trigger", `{}`)
 		w := httptest.NewRecorder()
-		testServer.ServeHTTP(w, req)
+		publicidtest.Customer(testServer).ServeHTTP(w, req)
 		triggerStatus.Store(int32(w.Code))
 	})
 
@@ -247,7 +248,7 @@ func TestRace_CacheInvalidationDuringRead(t *testing.T) {
 	const readers = 5
 	for range readers {
 		wg.Go(func() {
-			w := doRequest(t, http.MethodGet, "/v1/jobs/"+jobID, "")
+			w := doRequest(t, http.MethodGet, "/v2/jobs/"+jobID, "")
 			assert.Less(t, w.Code, 500)
 		})
 	}
@@ -294,7 +295,7 @@ func TestRace_ConcurrentAPIKeyRotation(t *testing.T) {
 	const requestors = 5
 	for range requestors {
 		wg.Go(func() {
-			w := doSDKRequest(t, http.MethodGet, "/v1/jobs/", rawKey, "")
+			w := doSDKRequest(t, http.MethodGet, "/v2/jobs/", rawKey, "")
 			assert.Less(t, w.Code, 500)
 		})
 	}

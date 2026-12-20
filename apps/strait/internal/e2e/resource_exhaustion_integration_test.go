@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/store"
 	"strait/internal/testutil"
 	"strait/internal/testutil/tasks"
@@ -162,10 +163,10 @@ func TestDoS_ConcurrentSSEConnections(t *testing.T) {
 			runID := runIDs[idx%len(runIDs)]
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			defer cancel()
-			req := authedRequest(http.MethodGet, "/v1/runs/"+runID+"/stream", "")
+			req := authedRequest(http.MethodGet, "/v2/runs/"+runID+"/stream", "")
 			req = req.WithContext(ctx)
 			w := httptest.NewRecorder()
-			testServer.ServeHTTP(w, req)
+			publicidtest.Customer(testServer).ServeHTTP(w, req)
 		})
 	}
 	wg.Wait()

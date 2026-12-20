@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"strait/internal/domain"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	workerv1 "strait/internal/workers/proto/workerv1"
 )
@@ -60,13 +61,13 @@ func (s *workerService) registerWorkerWorkflows(ctx context.Context, apiKey *dom
 	registration := &store.WorkflowRegistration{
 		CodeVersion: reg.GetCodeVersion(), Protocol: reg.GetProtocolVersion(), SDKName: reg.GetSdkLanguage(),
 		SDKVersion: reg.GetSdkVersion(), Queues: reg.GetQueues(),
-		MayChangeTargets: domain.HasScope(apiKey.Scopes, domain.ScopeSecretsWrite),
+		MayChangeTargets: domain.HasScope(apiKey.Scopes, domain.PermissionSecretsWrite),
 	}
 	places := checkWorkerDefinitions(defs, out.answer, registration)
 	if len(registration.Workflows) == 0 {
 		return out
 	}
-	if domain.HasScope(apiKey.Scopes, domain.ScopeWorkflowsWrite) {
+	if domain.HasScope(apiKey.Scopes, domain.PermissionWorkflowsWrite) {
 		s.storeWorkerWorkflows(ctx, scope, registration, places, out.answer)
 	} else {
 		s.matchWorkerWorkflows(ctx, scope, registration, places, out.answer)
@@ -190,7 +191,7 @@ func answerStored(workflows []store.RegisteredWorkflow, places []int, answer []*
 			status = workflowStatusCreated
 		}
 		entry := answer[places[i]]
-		entry.WorkflowId, entry.Status, entry.Current = w.WorkflowID, status, w.Current
+		entry.WorkflowId, entry.Status, entry.Current = publicid.Encode(domain.IDPrefixWorkflow, w.WorkflowID), status, w.Current
 		entry.VersionGonePolicy = string(w.VersionGone)
 	}
 }
@@ -243,7 +244,7 @@ func (s *workerService) matchWorkerWorkflows(ctx context.Context, scope store.Te
 			}
 			continue
 		}
-		entry.WorkflowId, entry.Status, entry.Current = w.WorkflowID, workflowStatusUnchanged, w.Current
+		entry.WorkflowId, entry.Status, entry.Current = publicid.Encode(domain.IDPrefixWorkflow, w.WorkflowID), workflowStatusUnchanged, w.Current
 		// A key that may not register changes no setting: the answer has the policy the workflow keeps.
 		entry.VersionGonePolicy = string(w.VersionGone)
 	}

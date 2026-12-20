@@ -16,11 +16,10 @@ Log drains forward your job execution logs to external platforms like Datadog, S
 Create a log drain that sends error and warning logs to Datadog:
 
 ```bash
-curl -X POST "https://your-strait-instance/v1/log-drains" \
-  -H "Authorization: Bearer strait_..." \
+curl -X POST "http://localhost:8080/v2/log-drains" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "datadog-errors",
     "drain_type": "datadog",
     "endpoint_url": "https://http-intake.logs.datadoghq.com/api/v2/logs",
@@ -37,11 +36,10 @@ Use the logs intake address of your Datadog site. `drain_type` picks the shape o
 ### Splunk HEC
 
 ```bash
-curl -X POST "https://your-strait-instance/v1/log-drains" \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "http://localhost:8080/v2/log-drains" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "splunk-errors",
     "drain_type": "splunk",
     "endpoint_url": "https://your-splunk:8088/services/collector/event",
@@ -56,11 +54,10 @@ curl -X POST "https://your-strait-instance/v1/log-drains" \
 ### Generic HTTP Endpoint
 
 ```bash
-curl -X POST "https://your-strait-instance/v1/log-drains" \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X POST "http://localhost:8080/v2/log-drains" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "project_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
     "name": "custom-logs",
     "drain_type": "http",
     "endpoint_url": "https://your-service.com/logs",
@@ -114,7 +111,7 @@ The `level_filter` field names the levels a drain receives: `debug`, `info`, `wa
 - Names are accepted in any case and stored in lowercase, each once.
 - Any other name is refused with `400` and the code `bad_request`, when a drain is created or updated. The answer lists the names it did not know.
 - An event with no level counts as `info`. A `warn` filter also receives events logged as `warning`, `error` also `err`, and `info` also `information` and `informational`.
-- The entry Strait writes when a run changes state has the level of its outcome, so `["error", "warn"]` still tells you which runs did not succeed. See [State moves](#state-moves).
+- The entry Strait writes when the status of a run changes has the level of its outcome, so `["error", "warn"]` still tells you which runs did not succeed. See [Changes of Status](#changes-of-status).
 
 A filter saved before names were checked keeps any name Strait does not know. Update the drain with a valid `level_filter` to clear it.
 
@@ -130,8 +127,8 @@ The request body of an `http` drain is a JSON array of events. One request can c
 
 ```json
 {
-  "id": "019b2f70-1c2d-7e3f-8a40-5b6c7d8e9f01",
-  "run_id": "019b2f6e-8c1a-7d3e-9f40-5a6b7c8d9e0f",
+  "id": "revt_01ma47ahe9f5y8f1eydvgg26r8",
+  "run_id": "run_01ma47ahe7fhfrztc0j3r8me8g",
   "type": "log",
   "level": "error",
   "message": "HTTP POST to endpoint failed: connection refused",
@@ -170,15 +167,15 @@ A large batch goes out in several requests, so that each stays under the limits 
 Earlier versions stored `drain_type` and did not use it: every drain sent the JSON array. An upgrade sets the type of such a drain to `http`, so what it sends does not change. To change the shape, update the drain with the new type and its `token`.
 </Note>
 
-### State moves
+### Changes of Status
 
-A drain also receives the entry Strait writes to a run's timeline each time the run changes state, along with what the run logged. The start of an attempt has an entry only when the run is in debug mode. These entries have `type` `state_changed`, a message such as `run moved to completed`, and `data` with `from`, `to`, and `attempt`. To keep only what your code logged, drop entries of that type at your endpoint.
+A drain also receives the entry Strait writes to a run's timeline each time the status of the run changes, along with what the run logged. The start of an attempt has an entry only when the run is in debug mode. These entries have `type` `state_changed`, a message such as `run moved to completed`, and `data` with `from`, `to`, and `attempt`. To keep only what your code logged, drop entries of that type at your endpoint.
 
 | The run moved to | Level of the entry |
 | :--- | :--- |
 | `failed`, `timed_out`, `dead_letter` | `error` |
 | `canceled` | `warn` |
-| Any other state, including `completed` and `expired` | `info` |
+| Any other status, including `completed` and `expired` | `info` |
 
 ## Configuration
 
@@ -214,13 +211,13 @@ A batch answered with `500` for about an hour is halved, so that one run that br
 
 Strait never writes drain credentials or the query string of the endpoint URL to its logs or to error messages.
 
-## State of a Drain
+## Status of a Drain
 
 Every answer of the API that holds a drain says how it is doing:
 
 | Field | Meaning |
 | :--- | :--- |
-| `state` | `active`, `failing`, `stopped` (Strait turned it off), or `disabled` (a person turned it off). |
+| `status` | `active`, `failing`, `stopped` (Strait turned it off), or `disabled` (a person turned it off). |
 | `last_error` | Why the last send that failed did not succeed, such as `the endpoint answered 503`. It stays after the drain works again. |
 | `last_error_at` | When that was. |
 | `failing_since` | When sends began to fail. Empty once the endpoint accepts a batch. |
@@ -234,17 +231,17 @@ When the endpoint has accepted nothing for 7 days since the first failure, Strai
 A stopped drain is off like a disabled one, so runs older than 7 days are dropped, and newer ones wait. Once the endpoint is fixed, turn the drain on:
 
 ```bash
-curl -X PATCH "https://your-strait-instance/v1/log-drains/$DRAIN_ID" \
-  -H "Authorization: Bearer $API_KEY" \
+curl -X PATCH "http://localhost:8080/v2/log-drains/$DRAIN_ID" \
+  -H "Authorization: Bearer $STRAIT_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{ "enabled": true }'
 ```
 
-The drain goes on with the oldest run that still waits, and the 7 days start anew. To lose no run, act while the `state` is `failing`: `stops_at` says how long you have. `strait_log_drain_stopped_total` counts the drains that were stopped.
+The drain goes on with the oldest run that still waits, and the 7 days start anew. To lose no run, act while the `status` is `failing`: `stops_at` says how long you have. `strait_log_drain_stopped_total` counts the drains that were stopped.
 
 ## Who Can Change a Drain
 
-Reading drains needs `jobs:read`, and a create, update or delete needs `jobs:write`.
+Reading drains needs `log-drains:read`. Creating, changing or deleting one needs `log-drains:write`, which of the built-in roles only `admin` has, because a drain sends all the events of a project to an address.
 
 Changing the `endpoint_url` of a drain that has a stored credential also needs `secrets:write`, because the credential would go to the new address. Without it the update is refused with `403`, unless it sends a new `auth_config` in the same request.
 

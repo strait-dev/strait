@@ -5,9 +5,11 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -146,4 +148,94 @@ func TestConform_PipelineUndoRows(t *testing.T) {
 		assert.Equal(t, domain.RetryBackoffFixed, got.RetryBackoff)
 		assert.Equal(t, []int{30, 90}, []int{got.RetryInitialDelaySecs, got.RetryMaxDelaySecs})
 	})
+}
+
+// A scope of one environment reads the decisions, the work and the undo of a pipeline run without the steps that ran in
+// another environment, as it reads the list of the steps. The undo itself reads with the scope of the project.
+func TestPipelineStepReads_PIPE315_LeaveOutTheStepsOfAnotherEnvironment(t *testing.T) {
+	ctx := context.Background()
+	q := mustStore(t)
+	mustClean(t, ctx)
+
+	project := testutil.ID("step-reads")
+	scope := testutil.AccessProjectScope(project)
+	wf := testutil.MustCreatePipeline(t, ctx, q, &testutil.PipelineOpts{ProjectID: &project})
+	environments := map[string]*domain.Environment{}
+	for _, slug := range []string{"here", "elsewhere"} {
+		environments[slug] = &domain.Environment{ProjectID: project, Name: slug, Slug: slug}
+		require.NoError(t, q.CreateEnvironment(ctx, scope, environments[slug]))
+	}
+	here, err := store.NewScope(project, environments["here"].ID)
+	require.NoError(t, err)
+
+	// Each step is named after where its job run and its undo ran.
+	refs := []string{"here-here", "here-elsewhere", "elsewhere-here"}
+	jobs := map[string]*domain.Job{}
+	for slug, environment := range environments {
+		job := testutil.BuildJob(&testutil.JobOpts{ProjectID: &project})
+		job.EnvironmentID = environment.ID
+		require.NoError(t, q.CreateJob(ctx, job))
+		jobs[slug] = job
+	}
+	steps := make([]*domain.PipelineStep, len(refs))
+	for i, ref := range refs {
+		stepIn, undoIn, _ := strings.Cut(ref, "-")
+		steps[i] = &domain.PipelineStep{
+			PipelineID: wf.ID, StepRef: ref, StepType: domain.PipelineStepTypeJob, JobID: jobs[stepIn].ID, CompensationJobID: jobs[undoIn].ID,
+		}
+		require.NoError(t, testutil.AddPipelineStep(ctx, q, steps[i]))
+	}
+	run := &domain.PipelineRun{
+		ID: newID(), PipelineID: wf.ID, PipelineVersion: wf.Version, ProjectID: project, EnvironmentID: environments["here"].ID,
+		Status: domain.WfStatusFailed, FailureReason: domain.FailureReasonJobError, TriggeredBy: domain.TriggerManual,
+	}
+	require.NoError(t, q.CreatePipelineRun(ctx, run))
+	completed, done := domain.RunStateCompleted, domain.StepCompleted
+	undoRuns := make([]string, len(refs))
+	for i, ref := range refs {
+		stepIn, undoIn, _ := strings.Cut(ref, "-")
+		jobRun := testutil.MustCreateRun(t, ctx, q, jobs[stepIn], &testutil.RunOpts{Status: &completed})
+		stepRun := testutil.MustCreatePipelineStepRun(t, ctx, q, run.ID, steps[i].ID, &testutil.PipelineStepRunOpts{
+			StepRef: &ref, JobRunID: &jobRun.ID, Status: &done,
+		})
+		require.NoError(t, q.CreatePipelineStepDecision(ctx, &domain.PipelineStepDecision{
+			PipelineRunID: run.ID, StepRunID: stepRun.ID, StepRef: ref, DecisionType: "retry", Decision: "retry",
+		}))
+		undo := domain.CompensationRun{
+			ID: newID(), PipelineRunID: run.ID, StepRunID: stepRun.ID, StepRef: ref, CompensationJobID: jobs[undoIn].ID, Input: json.RawMessage(`{}`),
+		}
+		require.NoError(t, q.CreateUndoSteps(ctx, scope, []domain.CompensationRun{undo}, nil))
+		undoRun := testutil.MustCreateRun(t, ctx, q, jobs[undoIn], &testutil.RunOpts{Status: &completed})
+		require.NoError(t, q.StartUndoSteps(ctx, scope, []string{undo.ID}, []string{undoRun.ID}))
+		undoRuns[i] = undoRun.ID
+	}
+
+	for _, tc := range []struct {
+		name  string
+		scope store.TenantScope
+		steps []string
+		undo  []string
+	}{
+		{name: "the project", scope: scope, steps: refs, undo: refs},
+		{name: "one environment", scope: here, steps: refs[:2], undo: refs[:1]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decisions, err := q.ListPipelineStepDecisions(ctx, tc.scope, run.ID, "", "", 10, nil)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.steps, lo.Map(decisions, func(d domain.PipelineStepDecision, _ int) string { return d.StepRef }))
+			work, err := q.ListUndoStepWork(ctx, tc.scope, run.ID)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.steps, lo.Map(work, func(w store.UndoStepWork, _ int) string { return w.StepRef }))
+			undo, err := q.ListUndoSteps(ctx, tc.scope, run.ID)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.undo, lo.Map(undo, func(u domain.CompensationRun, _ int) string { return u.StepRef }))
+		})
+	}
+
+	// Retention deletes the run of an undo job before its pipeline run. Its job says where it ran.
+	_, err = testDB.Pool.Exec(ctx, `DELETE FROM runs WHERE id = ANY($1::uuid[])`, undoRuns)
+	require.NoError(t, err)
+	undo, err := q.ListUndoSteps(ctx, here, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, refs[:1], lo.Map(undo, func(u domain.CompensationRun, _ int) string { return u.StepRef }))
 }

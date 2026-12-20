@@ -22,7 +22,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"strait/internal/api"
 	"strait/internal/approvals"
 	"strait/internal/bigvalue"
 	straitcache "strait/internal/cache"
@@ -47,6 +46,7 @@ import (
 	"strait/internal/ratelimit"
 	"strait/internal/record"
 	"strait/internal/redisadapter"
+	"strait/internal/rest"
 	"strait/internal/runs"
 	"strait/internal/scheduler"
 	"strait/internal/store"
@@ -222,10 +222,12 @@ func logPoolConnected(cfg *config.Config, poolConfig *pgxpool.Config) {
 }
 
 // setQueryKeys gives queries the keys that open stored secrets and sign Record
-// entries. Every Queries that appends to the Record needs them.
+// entries, and the attempts of the job webhook that the end of a run writes. Every Queries that
+// appends to the Record or ends a run needs them.
 func setQueryKeys(queries *store.Queries, cfg *config.Config) error {
 	queries.SetSecretEncryptionKey(cfg.SecretEncryptionKey)
 	queries.SetOldSecretEncryptionKeys(cfg.EncryptionKeyOld)
+	queries.SetWebhookMaxAttempts(cfg.WebhookMaxAttempts)
 	if cfg.InternalSecret == "" {
 		return nil
 	}
@@ -383,16 +385,16 @@ func newOutboxRelay(deps workerRuntimeDeps) (*events.Relay, error) {
 	return events.NewRelay(relayCfg)
 }
 
-// permissionNamespace holds the permission entries of internal/api in Redis.
+// permissionNamespace holds the permission entries of internal/rest in Redis.
 const permissionNamespace = "permission"
 
-// defaultPermissionCacheTTL is the lifetime internal/api gives a permission
+// defaultPermissionCacheTTL is the lifetime internal/rest gives a permission
 // entry when PERMISSION_CACHE_TTL is unset.
 const defaultPermissionCacheTTL = 30 * time.Second
 
 // barrierTTLs are the namespaces whose staleness is a risk to access, each with
 // a barrier lifetime past the TTL of the tier that holds its entries. The tiers
-// are in internal/api, which falls back to the same defaults.
+// are in internal/rest, which falls back to the same defaults.
 func barrierTTLs(cfg *config.Config) map[string]time.Duration {
 	permission := cfg.PermissionCacheTTL
 	if permission <= 0 {
@@ -462,6 +464,7 @@ func newEventNotifier(p *process) *webhook.DeliveryWorker {
 		webhook.WithHTTPTransport(cfg.WebhookTimeout, cfg.WebhookIdleConnTimeout, cfg.WebhookMaxIdleConns, cfg.WebhookMaxIdleConnsPerHost),
 		webhook.WithBatchByURL(cfg.WebhookBatchEnabled),
 		webhook.WithMaxBatchSize(cfg.WebhookMaxBatchSize),
+		webhook.WithProjectWebhookSecrets(p.paths.background.queries),
 	}
 	// Webhook signing secrets are stored encrypted at rest when an
 	// encryption key is configured, so the delivery worker must decrypt
@@ -631,7 +634,7 @@ type apiServerDeps struct {
 	// pools are the ones requests wait on.
 	pools              *databasePools
 	analyticsDB        *store.ScopedPool
-	queue              queue.Queue
+	queue              *queue.PgQueQueue
 	publisher          pubsub.Publisher
 	cacheRegistry      *straitcache.Registry
 	cacheBus           *straitcache.Bus
@@ -642,11 +645,10 @@ type apiServerDeps struct {
 	pipelineEngine     *pipelines.PipelineEngine
 	healthRegistry     *health.Registry
 	redisClient        *redis.Client
-	encryptor          api.Encryptor
-	approvals          api.ApprovalService
+	encryptor          rest.Encryptor
+	approvals          rest.ApprovalService
 	workflows          *workflows.Service
-	workflowReplays    api.WorkflowReplayer
-	analyticsStore     api.AnalyticsStore
+	analyticsStore     rest.AnalyticsStore
 	clickHouseExporter *clickhouse.Exporter
 	usage              *usageRuntime
 	logDrainAllow      *httputil.PrivateAllowlist
@@ -657,9 +659,9 @@ type pgxPoolStatter struct {
 	pool *pgxpool.Pool
 }
 
-var _ api.PoolBackpressureSnapshotter = pgxPoolStatter{}
+var _ rest.PoolBackpressureSnapshotter = pgxPoolStatter{}
 
-func poolStatterFromPgxPool(dbPool *pgxpool.Pool) api.PoolStatter {
+func poolStatterFromPgxPool(dbPool *pgxpool.Pool) rest.PoolStatter {
 	if dbPool == nil {
 		return nil
 	}
@@ -682,9 +684,9 @@ func (s pgxPoolStatter) EmptyAcquireWaitTime() time.Duration {
 	return s.BackpressureStats().EmptyAcquireWaitTime
 }
 
-func (s pgxPoolStatter) BackpressureStats() api.PoolBackpressureStats {
+func (s pgxPoolStatter) BackpressureStats() rest.PoolBackpressureStats {
 	stat := s.pool.Stat()
-	return api.PoolBackpressureStats{
+	return rest.PoolBackpressureStats{
 		AcquiredConns:        stat.AcquiredConns(),
 		TotalConns:           stat.TotalConns(),
 		MaxConns:             stat.MaxConns(),
@@ -696,13 +698,12 @@ func (s pgxPoolStatter) BackpressureStats() api.PoolBackpressureStats {
 // startAPIServer starts the HTTP API server and its graceful shutdown goroutine.
 //
 //nolint:maintidx // wires every server dependency once, then its shutdown, in order
-func startAPIServer(deps apiServerDeps) {
+func startAPIServer(deps apiServerDeps) error {
 	g := deps.group
 	cfg := deps.config
 	queries := deps.queries
 
 	costService := usage.NewCostService(usage.NewCostPGStore(deps.analyticsDB))
-	anomalyService := insights.NewService(insights.NewPgStore(deps.analyticsDB))
 
 	apiStats, triggerStats, analyticsStats := deps.pools.requestPoolStats()
 	if deps.analyticsStore != nil {
@@ -711,7 +712,7 @@ func startAPIServer(deps apiServerDeps) {
 		analyticsStats = nil
 	}
 
-	srv := api.NewServer(api.ServerDeps{
+	srv := rest.NewServer(rest.ServerDeps{
 		Config:               cfg,
 		Store:                queries,
 		AnalyticsStore:       deps.analyticsStore,
@@ -741,7 +742,7 @@ func startAPIServer(deps apiServerDeps) {
 		PriorityLimit:        usagePriorityLimit(deps.usage),
 		CostService:          nilSafeCostService(costService),
 		BudgetService:        budgetServiceFor(cfg, queries),
-		AnomalyService:       nilSafeAnomalyService(anomalyService),
+		AnomalyService:       newAnomalyAPI(deps.analyticsDB, deps.txPool),
 		Approvals:            deps.approvals,
 		Workflows:            deps.workflows,
 		CHExporter:           deps.clickHouseExporter,
@@ -749,8 +750,16 @@ func startAPIServer(deps apiServerDeps) {
 		AuditAsyncBufferSize: cfg.AuditAsyncBufferSize,
 		LogDrainAllowlist:    deps.logDrainAllow,
 	})
-	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(newWorkflowSaver(queries, deps.values), cfg.JWTSigningKey))
-	srv.SetWorkflowReplays(deps.workflowReplays)
+	saver, err := newWorkflowSaver(queries, deps.values)
+	if err != nil {
+		return err
+	}
+	srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(saver, cfg.JWTSigningKey))
+	if err := srv.SetRunControls(rest.RunControlsDeps{
+		Store: queries, Queue: deps.queue, Engine: deps.pipelineEngine, Callback: deps.stepCallback,
+	}); err != nil {
+		return fmt.Errorf("run controls: %w", err)
+	}
 	registerAPIMetrics(deps.metrics, srv)
 
 	httpServer := &http.Server{
@@ -775,6 +784,7 @@ func startAPIServer(deps apiServerDeps) {
 		slog.Info("shutting down api server")
 		return shutdownAPIServer(srv, httpServer, apiShutdownTimeout) //nolint:contextcheck // shutdown runs after ctx is cancelled
 	})
+	return nil
 }
 
 // apiShutdownTimeout bounds how long open requests get to finish.
@@ -857,7 +867,7 @@ func stopAuditSIEMDrain(ctx context.Context, siemDrain *logdrain.AuditSIEMDrain)
 	siemDrain.Stop(stopCtx)
 }
 
-func registerAPIMetrics(metrics *telemetry.Metrics, srv *api.Server) {
+func registerAPIMetrics(metrics *telemetry.Metrics, srv *rest.Server) {
 	if metrics == nil {
 		return
 	}
@@ -871,7 +881,7 @@ func startProfilingServer(g *serviceGroup, cfg *config.Config, rdb *redis.Client
 		return
 	}
 
-	handler := api.NewProfilingHandler(api.ProfilingHandlerDeps{
+	handler := rest.NewProfilingHandler(rest.ProfilingHandlerDeps{
 		Config:      cfg,
 		RedisClient: rdb,
 		Metrics:     metrics,
@@ -940,12 +950,16 @@ func startGRPCServer(g *serviceGroup, cfg *config.Config, queries *store.Queries
 	}
 	slog.Info("service.startup.gate", "component", "pubsub", "result", "ok")
 
+	saver, err := newWorkflowSaver(queries, values)
+	if err != nil {
+		return nil, err
+	}
 	opts := []workers.ServerOption{
 		workers.WithAuthLimiter(ratelimit.NewAuthLimiter(rdb, true)),
 		workers.WithAPIKeyCache(rdb, cfg.APIKeyCacheTTL),
 		workers.WithVersion(version),
 		workers.WithSecretDecryptor(decryptor),
-		workers.WithStepSaver(newWorkflowSaver(queries, values)),
+		workers.WithStepSaver(saver),
 	}
 	if readyRunQueue, ok := q.(workers.ReadyRunEnqueuer); ok {
 		opts = append(opts, workers.WithReadyRunEnqueuer(readyRunQueue))
@@ -1023,7 +1037,7 @@ type workerRuntimeDeps struct {
 	healthRegistry     *health.Registry
 	clickHouseExporter *clickhouse.Exporter
 	workerPlane        *workers.Server
-	encryptor          api.Encryptor
+	encryptor          rest.Encryptor
 	usage              *usageRuntime
 	values             bigValues
 	// lateResults is set by the executor and used by the scheduler.
@@ -1103,7 +1117,8 @@ func startExecutor(deps workerRuntimeDeps) *worker.Pool {
 	stopGateways := applyWorkersToExecutorConfig(&execCfg, deps)
 
 	exec := worker.NewExecutor(execCfg)
-	setWorkflowEngine(exec, cfg, deps.dispatch.queries, workflowWorkersOf(execCfg.WorkerDispatcher))
+	setWorkflowEngine(exec, cfg, deps.dispatch.queries, workflowWorkersOf(execCfg.WorkerDispatcher),
+		workflows.NewLimitsCache(workflows.StoreRunLimits(deps.dispatch.queries)))
 	if workerPlane != nil {
 		workerPlane.SetRunResultFinalizer(exec)
 	}
@@ -1181,6 +1196,10 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 	if err != nil {
 		return err
 	}
+	scheduled, err := newWorkflows(deps.timer.queries, cfg, deps.timer.queue)
+	if err != nil {
+		return err
+	}
 	schedOpts = append(schedOpts,
 		scheduler.WithJobs(newRetention(deps, purger).Jobs()...),
 		scheduler.WithTimers(pipelines.NewTimerDriver(deps.timer.queries, deps.timer.stepCallback, sessionURL(cfg), slog.Default(), approvalTimers,
@@ -1189,14 +1208,14 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 				CountChildren(usageChildMeter(deps.usage)),
 			workflows.NewChildCancels(deps.timer.queries, slog.Default())).
 			OnWaitEnded(func(ctx context.Context, trigger *domain.EventTrigger) {
-				api.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
+				rest.PublishTriggerStatusChange(ctx, deps.publisher, trigger)
 			})),
 		scheduler.WithDueRunLeader(sessionURL(cfg)),
 		scheduler.WithWorkflowLeases(workflows.NewLeaseSweep(queries)),
 		scheduler.WithWorkflowHealth(queries),
 		scheduler.WithTimerPath(scheduler.TimerPath{
 			Store: deps.timer.queries, Queue: deps.timer.queue, PipelineTrigger: deps.timer.engine,
-			PipelineCallback: deps.timer.stepCallback,
+			PipelineCallback: deps.timer.stepCallback, WorkflowTrigger: scheduledWorkflows{service: scheduled},
 		}))
 
 	sched := scheduler.New(ctx, cfg, queries, deps.queue, deps.stepCallback, deps.pipelineEngine, schedOpts...)
@@ -1211,24 +1230,25 @@ func runWorkerScheduler(ctx context.Context, deps workerRuntimeDeps) error {
 
 // newWorkflowSaver builds the saver of workflow steps, which evaluates the filters of event waits as the timers
 // of waits and the delivery of events do, and reads the input of an invoke sent by reference from values, to hold
-// it to the child's input schema. Nil values read nothing.
-func newWorkflowSaver(queries *store.Queries, values *bigvalue.Values) *workflows.Saver {
+// it to the child's input schema. Nil values read nothing. The limits of a run come from the settings of its project.
+func newWorkflowSaver(queries *store.Queries, values *bigvalue.Values) (*workflows.Saver, error) {
 	saver := workflows.NewSaver(queries)
 	saver.SetEventFilter(eventfilter.Eval)
+	if err := saver.SetLimits(workflows.NewLimitsCache(workflows.StoreRunLimits(queries))); err != nil {
+		return nil, fmt.Errorf("workflow step saver: %w", err)
+	}
 	if values.Configured() {
 		saver.SetValueLoader(func(ctx context.Context, projectID, runID string, ref domain.ValueRef) ([]byte, error) {
 			return values.Load(ctx, bigvalue.Run(projectID, runID), ref)
 		})
 	}
-	return saver
+	return saver, nil
 }
 
-// newWorkflows builds the code-first workflows service on queries, and the replays of their dead letters. An
-// endpoint address passes the outbound guard of the deployment at registration, as at every call, and must be https
-// when ENDPOINT_REQUIRE_TLS is on. A new run, from a
-// trigger or a replay, is counted once on the usage meter and gets its ready event in the transaction that creates
+// newWorkflows builds the code-first workflows service on queries. An endpoint address passes the outbound guard of the deployment at registration, as at every call, and must be https
+// when ENDPOINT_REQUIRE_TLS is on. A new run, from a trigger, is counted once on the usage meter and gets its ready event in the transaction that creates
 // it (runs).
-func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.PgQueQueue) (*workflows.Service, api.WorkflowReplayer, error) {
+func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.PgQueQueue) (*workflows.Service, error) {
 	created := func(ctx context.Context, tx store.DBTX, run *domain.WorkflowRun) error {
 		return runQueue.WorkflowRunCreatedInTx(ctx, tx, queue.WorkflowRunReady{
 			RunID: run.ID, ProjectID: run.ProjectID, Priority: run.Priority, Mode: run.DispatchMode,
@@ -1240,13 +1260,9 @@ func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.Pg
 		RunCreated: created,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("workflows: %w", err)
+		return nil, fmt.Errorf("workflows: %w", err)
 	}
-	replays, err := workflows.NewReplays(queries, store.WorkflowReplayRunCreator(created))
-	if err != nil {
-		return nil, nil, fmt.Errorf("workflow replays: %w", err)
-	}
-	return service, replays, nil
+	return service, nil
 }
 
 // newApprovals builds the approvals module on queries. An answer and an expiry move the
@@ -1254,7 +1270,7 @@ func newWorkflows(queries *store.Queries, cfg *config.Config, runQueue *queue.Pg
 // inside the transaction of a request, which a refusal rolls back.
 func newApprovals(queries *store.Queries, callback *pipelines.StepCallback, inRequest bool) (*approvals.Service, error) {
 	service, err := approvals.New(approvals.Config{
-		Permission: domain.ScopePipelinesWrite,
+		Permission: domain.PermissionApprovalsDecide,
 		Reads:      queries,
 		Runs:       callback.ApprovalRuns(),
 		Channels:   approvals.BuiltInChannels(),
@@ -1707,24 +1723,42 @@ func (c goRedisCooldownClient) Set(ctx context.Context, key string, value any, t
 
 // nilSafeCostService prevents the typed-nil interface trap for the optional
 // cost service seam.
-func nilSafeCostService(c *usage.CostService) api.CostService {
+func nilSafeCostService(c *usage.CostService) rest.CostService {
 	if c == nil {
 		return nil
 	}
 	return c
 }
 
-// nilSafeAnomalyService prevents the typed-nil interface trap for the optional
-// anomaly service seam.
-func nilSafeAnomalyService(a *insights.Service) api.AnomalyService {
-	if a == nil {
+// anomalyAPI reads costs on the analytics pool and writes the settings of an organization on the pool of the API, in the
+// transaction of the request, which also has the Record entry of the change.
+type anomalyAPI struct {
+	*insights.Service
+
+	settings *insights.Service
+}
+
+// newAnomalyAPI returns a nil interface without a pool to read costs on.
+func newAnomalyAPI(analytics *store.ScopedPool, api store.TxBeginner) rest.AnomalyService {
+	if analytics == nil {
 		return nil
 	}
-	return a
+	reads := insights.NewService(insights.NewPgStore(analytics))
+	if pool, ok := api.(store.DBTX); ok {
+		if routed, ok := store.RouteByContext(pool).(usage.CostDB); ok {
+			return anomalyAPI{Service: reads, settings: insights.NewService(insights.NewPgStore(routed))}
+		}
+	}
+	return reads
+}
+
+// SetAnomalyConfig implements rest.AnomalyService.
+func (a anomalyAPI) SetAnomalyConfig(ctx context.Context, orgID string, warning, critical float64, minAmountMicroUSD *int64) error {
+	return a.settings.SetAnomalyConfig(ctx, orgID, warning, critical, minAmountMicroUSD)
 }
 
 // budgetServiceFor returns the cost budgets the API manages, or a nil interface.
-func budgetServiceFor(cfg *config.Config, queries *store.Queries) api.BudgetService {
+func budgetServiceFor(cfg *config.Config, queries *store.Queries) rest.BudgetService {
 	if queries == nil {
 		return nil
 	}
@@ -1803,4 +1837,25 @@ func usageChildMeter(rt *usageRuntime) store.WorkflowChildMeter {
 		return nil
 	}
 	return queue.UsageChildMeter(rt.svc)
+}
+
+// scheduledWorkflows starts the workflow runs of schedules with the trigger that every workflow run goes through.
+type scheduledWorkflows struct {
+	service *workflows.Service
+}
+
+var _ scheduler.WorkflowTrigger = scheduledWorkflows{}
+
+// TriggerScheduledWorkflow implements scheduler.WorkflowTrigger. The scheduler reads the errors of Admit and of the
+// store from the chain, so they go back as they came.
+func (w scheduledWorkflows) TriggerScheduledWorkflow(ctx context.Context, fire scheduler.WorkflowFire) (*domain.WorkflowRun, error) {
+	scope, err := store.NewProjectScope(fire.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	run, _, err := w.service.Trigger(ctx, scope, &workflows.TriggerRequest{
+		WorkflowID: fire.WorkflowID, Payload: fire.Payload, IdempotencyKey: fire.Key,
+		TriggeredBy: domain.TriggerCron, CreatedBy: fire.CreatedBy, Admit: fire.Admit,
+	})
+	return run, err
 }

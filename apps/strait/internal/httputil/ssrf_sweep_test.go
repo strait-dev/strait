@@ -251,6 +251,7 @@ var unsweptDirs = []string{
 	"internal/httputil/",
 	"internal/loadtest/",
 	"internal/testutil/",
+	"internal/publicid/publicidtest/",
 }
 
 // unguardedCall is one place that could reach a URL without the guard.

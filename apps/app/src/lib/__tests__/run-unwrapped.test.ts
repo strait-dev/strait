@@ -9,7 +9,7 @@ describe("runPromiseUnwrapped", () => {
 
   it("rejects with the error a defect carried, status included", async () => {
     const failure = Object.assign(
-      new Error("API GET /v1/x failed (404): gone"),
+      new Error("API GET /v2/x failed (404): gone"),
       {
         status: 404,
       }

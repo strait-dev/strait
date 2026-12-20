@@ -13,7 +13,7 @@ import (
 func TestPipelines_CreatePipeline(t *testing.T) {
 	projectID := newProject(t)
 
-	tgt := newTargeter("POST", "/v1/pipelines/", func() []byte {
+	tgt := newTargeter("POST", "/v2/pipelines/", func() []byte {
 		slug := "wf-" + newID()
 		return fmt.Appendf(nil,
 			`{"project_id":"%s","name":"load-%s","slug":"%s","enabled":true}`,
@@ -44,7 +44,7 @@ func TestPipelines_ListPipelines(t *testing.T) {
 		seedPipeline(t, projectID)
 	}
 
-	tgt := newTargeter("GET", "/v1/pipelines/?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/pipelines/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-pipelines", tgt)
@@ -67,7 +67,7 @@ func TestPipelines_GetPipeline(t *testing.T) {
 	projectID := newProject(t)
 	wfID := seedPipeline(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/pipelines/"+wfID+"/", nil)
+	tgt := newTargeter("GET", "/v2/pipelines/"+wfID+"/", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "get-pipeline", tgt)
@@ -91,7 +91,7 @@ func TestPipelines_UpdatePipeline(t *testing.T) {
 	wfID := seedPipeline(t, projectID)
 
 	var counter atomic.Int64
-	tgt := newTargeter("PATCH", "/v1/pipelines/"+wfID+"/", func() []byte {
+	tgt := newTargeter("PATCH", "/v2/pipelines/"+wfID+"/", func() []byte {
 		n := counter.Add(1)
 		return fmt.Appendf(nil, `{"name":"updated-wf-%d"}`, n)
 	})
@@ -126,7 +126,7 @@ func TestPipelines_DeletePipeline(t *testing.T) {
 		i := idx.Add(1) - 1
 		i %= int64(len(wfIDs))
 		tgt.Method = "DELETE"
-		tgt.URL = baseURL + "/v1/pipelines/" + wfIDs[i] + "/"
+		tgt.URL = baseURL + "/v2/pipelines/" + wfIDs[i] + "/"
 		tgt.Header = internalHeader()
 		return nil
 	}
@@ -146,7 +146,7 @@ func TestPipelines_DryRun(t *testing.T) {
 	projectID := newProject(t)
 	wfID := seedPipeline(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/pipelines/"+wfID+"/dry-run", func() []byte {
+	tgt := newTargeter("POST", "/v2/pipelines/"+wfID+"/dry-run", func() []byte {
 		// No steps of its own: the dry run checks the stored ones.
 		return []byte(`{"steps":[]}`)
 	})
@@ -172,7 +172,7 @@ func TestPipelines_Graph(t *testing.T) {
 	projectID := newProject(t)
 	wfID := seedPipeline(t, projectID)
 
-	tgt := newTargeter("GET", "/v1/pipelines/"+wfID+"/graph", nil)
+	tgt := newTargeter("GET", "/v2/pipelines/"+wfID+"/graph", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "pipeline-graph", tgt)
@@ -195,7 +195,7 @@ func TestPipelines_ClonePipeline(t *testing.T) {
 	projectID := newProject(t)
 	wfID := seedPipeline(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/pipelines/"+wfID+"/clone", func() []byte {
+	tgt := newTargeter("POST", "/v2/pipelines/"+wfID+"/clone", func() []byte {
 		slug := "clone-wf-" + newID()
 		return fmt.Appendf(nil, `{"slug":"%s","name":"clone-%s"}`, slug, slug)
 	})
@@ -221,10 +221,10 @@ func TestPipelines_ListVersions(t *testing.T) {
 	projectID := newProject(t)
 	wfID := seedPipeline(t, projectID)
 	for i := range 5 {
-		httpDo(t, "PATCH", "/v1/pipelines/"+wfID+"/", fmt.Sprintf(`{"name":"wf-v%d"}`, i+2), nil)
+		httpDo(t, "PATCH", "/v2/pipelines/"+wfID+"/", fmt.Sprintf(`{"name":"wf-v%d"}`, i+2), nil)
 	}
 
-	tgt := newTargeter("GET", "/v1/pipelines/"+wfID+"/versions", nil)
+	tgt := newTargeter("GET", "/v2/pipelines/"+wfID+"/versions", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-wf-versions", tgt)
@@ -247,7 +247,7 @@ func TestPipelines_TriggerPipeline(t *testing.T) {
 	projectID := newProject(t)
 	wfID := seedPipeline(t, projectID)
 
-	tgt := newTargeter("POST", "/v1/pipelines/"+wfID+"/trigger", func() []byte {
+	tgt := newTargeter("POST", "/v2/pipelines/"+wfID+"/trigger", func() []byte {
 		return fmt.Appendf(nil, `{"payload":{"id":"%s"}}`, newID())
 	})
 
@@ -272,11 +272,11 @@ func TestPipelines_ListPipelineRuns(t *testing.T) {
 	projectID := newProject(t)
 	wfID := seedPipeline(t, projectID)
 	for range 10 {
-		httpDo(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
+		httpDo(t, "POST", "/v2/pipelines/"+wfID+"/trigger",
 			fmt.Sprintf(`{"payload":{"id":%q}}`, newID()), nil)
 	}
 
-	tgt := newTargeter("GET", "/v1/pipelines/"+wfID+"/runs", nil)
+	tgt := newTargeter("GET", "/v2/pipelines/"+wfID+"/runs", nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-wf-runs", tgt)
@@ -300,12 +300,12 @@ func TestPipelines_ListPipelineRunsByProject(t *testing.T) {
 	for range 3 {
 		wfID := seedPipeline(t, projectID)
 		for range 5 {
-			httpDo(t, "POST", "/v1/pipelines/"+wfID+"/trigger",
+			httpDo(t, "POST", "/v2/pipelines/"+wfID+"/trigger",
 				fmt.Sprintf(`{"payload":{"id":%q}}`, newID()), nil)
 		}
 	}
 
-	tgt := newTargeter("GET", "/v1/pipeline-runs/?project_id="+projectID, nil)
+	tgt := newTargeter("GET", "/v2/runs/?project_id="+projectID, nil)
 
 	t.Run("baseline", func(t *testing.T) {
 		m := runBaseline(t, "list-wf-runs-project", tgt)

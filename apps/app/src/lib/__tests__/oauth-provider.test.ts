@@ -26,6 +26,7 @@ vi.mock("@/lib/resend.server", () => ({
 vi.stubEnv("AUTH_DATABASE_URL", "postgresql://test:test@localhost/test");
 vi.stubEnv("BETTER_AUTH_URL", "http://localhost:5173");
 vi.stubEnv("BETTER_AUTH_SECRET", "test-secret-at-least-32-chars-long");
+vi.stubEnv("OAUTH_APPS_ENABLED", "true");
 
 describe("OAuth provider configuration", () => {
   it("auth module exports auth instance", { timeout: 15_000 }, async () => {

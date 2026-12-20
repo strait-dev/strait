@@ -181,9 +181,15 @@ func TestWebhookURLReview_StaysInItsProject(t *testing.T) {
 		require.NoError(t, err)
 		theirs := queueFor(t, f.q, subscribe(t, f.q, other.ProjectID(), reviewedURL), domain.WebhookStatusPending)
 
-		_, err = f.q.ApproveWebhookURL(ctx, scopedProject(newID()), url.ID, "user:other")
-		require.ErrorIs(t, err, store.ErrWebhookURLNotWaiting)
-		_, err = f.q.ApproveWebhookURL(ctx, other, url.ID, "user:other")
+		for _, scope := range []store.ProjectScope{scopedProject(newID()), other} {
+			_, err = f.q.ApproveWebhookURL(ctx, scope, url.ID, "user:other")
+			require.ErrorIs(t, err, store.ErrWebhookURLNotWaiting)
+		}
+		review, err := f.q.GetWebhookURLReview(ctx, other)
+		require.NoError(t, err)
+		require.Len(t, review.Waiting, 1)
+		assert.NotEqual(t, url.ID, review.Waiting[0].ID, "the same URL has another id in each project")
+		_, err = f.q.ApproveWebhookURL(ctx, other, review.Waiting[0].ID, "user:other")
 		require.NoError(t, err)
 
 		assert.Equal(t, ready, factsOf(t, theirs))

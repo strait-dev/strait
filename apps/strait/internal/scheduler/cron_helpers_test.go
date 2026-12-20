@@ -35,6 +35,12 @@ func (cs *CronScheduler) fireJobSlot(ctx context.Context, job domain.Job, fire c
 	f := newCronJobFire(&job, fire, cs.now())
 	fireOnce := func() error {
 		return cs.store.WithTx(ctx, func(txCtx context.Context, tx store.DBTX) error {
+			// A take holds the admission lock before it hands out a schedule.
+			if tx != nil {
+				if err := store.LockProjectsAdmission(txCtx, tx, []string{job.ProjectID}); err != nil {
+					return err
+				}
+			}
 			return cs.fireJobsInTx(txCtx, tx, []*cronJobFire{f})
 		})
 	}
@@ -50,6 +56,21 @@ func (cs *CronScheduler) fireJobSlot(ctx context.Context, job domain.Job, fire c
 		return
 	}
 	cs.reportJobFires(ctx, []*cronJobFire{f})
+}
+
+func newCronJobFire(job *domain.Job, fire cronFire, now time.Time) *cronJobFire {
+	f := &cronJobFire{}
+	schedule := scheduleOfJob(job)
+	f.init(&schedule, parseCronSchedule(job.Cron, job.Timezone), fire, now)
+	return f
+}
+
+// startCronPipelineRun fires one time of the schedule of a pipeline, whose row asked to be looked at then.
+func (cs *CronScheduler) startCronPipelineRun(ctx context.Context, pipeline domain.Pipeline, fire cronFire, now time.Time) bool {
+	schedule := scheduleOfPipeline(&pipeline)
+	schedule.NextFireAt = fire.scheduledAt
+	_, decided := cs.startScheduledRun(ctx, &schedule, fire, now)
+	return decided
 }
 
 // triggerPipeline decides the due time of one pipeline.

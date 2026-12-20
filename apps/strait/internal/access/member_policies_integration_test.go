@@ -30,11 +30,11 @@ func TestRemovedMemberLosesTheirPolicies_ACC119(t *testing.T) {
 	grant := func(projectID, user string) {
 		require.NoError(t, f.q.CreateResourcePolicy(ctx, &domain.ResourcePolicy{
 			ProjectID: projectID, ResourceType: "job", ResourceID: testutil.ID("job"), UserID: user,
-			Actions: []string{domain.ScopeJobsWrite},
+			Actions: []string{domain.PermissionJobsWrite},
 		}))
 		require.NoError(t, f.q.CreateTagPolicy(ctx, &domain.TagPolicy{
 			ProjectID: projectID, ResourceType: "job", TagKey: "team", TagValue: "billing", UserID: user,
-			Actions: []string{domain.ScopeJobsWrite},
+			Actions: []string{domain.PermissionJobsWrite},
 		}))
 	}
 	policies := func(projectID, user string) int {

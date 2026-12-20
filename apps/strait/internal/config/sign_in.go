@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 
+	"strait/internal/crypto"
 	"strait/internal/domain"
 )
 
@@ -11,7 +12,7 @@ import (
 //
 //nolint:gocritic // a value receiver, as every Config method: a Config printed by value must still be redacted
 func (c Config) SessionsEnabled() bool {
-	return c.SessionJWKSURL != ""
+	return c.SessionJWKSURL != "" || c.SessionPublicKeyPEM != ""
 }
 
 // validateSignInConfig checks how people and machines sign in.
@@ -33,13 +34,22 @@ func validateSignInConfig(cfg *Config) error {
 		}
 	}
 
-	if cfg.SessionJWKSURL == "" && cfg.SessionIssuer == "" && cfg.SessionAudience == "" {
+	if !cfg.SessionsEnabled() && cfg.SessionIssuer == "" && cfg.SessionAudience == "" {
 		return nil
 	}
-	if cfg.SessionJWKSURL == "" || cfg.SessionIssuer == "" || cfg.SessionAudience == "" {
-		return &domain.ConfigError{Field: "SESSION_JWKS_URL", Message: "SESSION_JWKS_URL, SESSION_ISSUER, and SESSION_AUDIENCE are set together"}
+	if cfg.SessionIssuer == "" || cfg.SessionAudience == "" || (cfg.SessionPublicKeyPEM == "") == (cfg.SessionJWKSURL == "") {
+		return &domain.ConfigError{
+			Field:   "SESSION_JWKS_URL",
+			Message: "SESSION_ISSUER and SESSION_AUDIENCE are set together, with exactly one of SESSION_JWKS_URL and SESSION_PUBLIC_KEY_PEM",
+		}
 	}
-	if !trustedKeySetURL(cfg.SessionJWKSURL) {
+	if cfg.SessionPublicKeyPEM != "" {
+		// A key that cannot be read would refuse every signed-in person.
+		if _, err := crypto.ParsePublicKeyPEM(cfg.SessionPublicKeyPEM); err != nil {
+			return &domain.ConfigError{Field: "SESSION_PUBLIC_KEY_PEM", Message: err.Error()}
+		}
+	}
+	if cfg.SessionJWKSURL != "" && !trustedKeySetURL(cfg.SessionJWKSURL) {
 		return &domain.ConfigError{Field: "SESSION_JWKS_URL", Message: keySetURLRule}
 	}
 	// The audience is what keeps an OAuth access token from passing as a

@@ -57,7 +57,7 @@ func TestSessions(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, access.KindUser, actor.Kind)
 		assert.Equal(t, f.roleID(t, project.ID, "admin"), actor.RoleID)
-		assert.NoError(t, may(actor, domain.ScopeJobsWrite))
+		assert.NoError(t, may(actor, domain.PermissionJobsWrite))
 	})
 
 	t.Run("ACC-059 the session of one organization opens nothing in another", func(t *testing.T) {
@@ -96,7 +96,7 @@ func TestSessions(t *testing.T) {
 		actor, err := authenticate(t, "user-sso", "session-sso", project.ID, time.Now())
 		require.NoError(t, err)
 		assert.Empty(t, actor.RoleID)
-		for permission := range domain.ValidScopes {
+		for _, permission := range domain.Permissions() {
 			require.ErrorIs(t, may(actor, permission), access.ErrForbidden, permission)
 		}
 
@@ -107,8 +107,8 @@ func TestSessions(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.NotEmpty(t, actor.RoleID)
-		require.NoError(t, may(actor, domain.ScopeJobsRead))
-		assert.ErrorIs(t, may(actor, domain.ScopeJobsWrite), access.ErrForbidden)
+		require.NoError(t, may(actor, domain.PermissionJobsRead))
+		assert.ErrorIs(t, may(actor, domain.PermissionJobsWrite), access.ErrForbidden)
 	})
 
 	t.Run("PROJ-044 removing a member from the organization ends their access", func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestSessions(t *testing.T) {
 		org, err := f.q.ResolveOrgScope(ctx, "org-sessions")
 		require.NoError(t, err)
 
-		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-leaver"))
+		require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-leaver", time.Now()))
 
 		_, err = authenticate(t, "user-leaver", "session-leaver", project.ID, time.Now())
 		require.ErrorIs(t, err, access.ErrForbidden)
@@ -131,11 +131,11 @@ func TestOrganizationManagement(t *testing.T) {
 	f.project(t, "org-neighbor")
 	org, err := f.q.ResolveOrgScope(ctx, "org-managed")
 	require.NoError(t, err)
-	require.NoError(t, f.q.AddOrgMember(ctx, org, "user-admin", domain.OrgRoleAdmin))
-	require.NoError(t, f.q.AddOrgMember(ctx, org, "user-plain", domain.OrgRoleMember))
+	require.NoError(t, f.q.AddOrgMember(ctx, org, "user-admin", domain.OrgRoleAdmin, time.Now()))
+	require.NoError(t, f.q.AddOrgMember(ctx, org, "user-plain", domain.OrgRoleMember, time.Now()))
 	organizations := access.Organizations{Store: f.q}
 	canManage := func(userID, orgID string) error {
-		return organizations.CanManage(ctx, access.Actor{Kind: access.KindUser, ID: userID}, orgID, domain.ScopeAPIKeysManage)
+		return organizations.CanManage(ctx, access.Actor{Kind: access.KindUser, ID: userID}, orgID, domain.PermissionAPIKeysManage)
 	}
 
 	require.NoError(t, canManage("user-admin", "org-managed"))
@@ -143,6 +143,6 @@ func TestOrganizationManagement(t *testing.T) {
 	require.ErrorIs(t, canManage("user-admin", "org-neighbor"), access.ErrForbidden)
 	require.ErrorIs(t, canManage("user-admin", "org-unknown"), access.ErrForbidden)
 
-	require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-admin"))
+	require.NoError(t, f.q.RemoveOrgMember(ctx, org, "user-admin", time.Now()))
 	require.ErrorIs(t, canManage("user-admin", "org-managed"), access.ErrForbidden)
 }

@@ -116,7 +116,7 @@ func (s *Stack) CreatePipeline(ctx context.Context, spec PipelineSpec) (Pipeline
 	var out struct {
 		ID string `json:"id"`
 	}
-	status, err := s.post(ctx, "/v1/pipelines/", "", body, &out)
+	status, err := s.post(ctx, "/v2/pipelines/", "", body, &out)
 	if err != nil {
 		return Pipeline{}, fmt.Errorf("create pipeline %s: %w", spec.Name, err)
 	}
@@ -146,7 +146,7 @@ func (s *Stack) ensureProject(ctx context.Context) error {
 			ON CONFLICT DO NOTHING RETURNING id
 		)
 		INSERT INTO project_member_roles (project_id, user_id, role_id) SELECT $1, $2, id FROM approvers`,
-		s.projectID, PipelineApprover, domain.ScopePipelinesWrite); err != nil {
+		s.projectID, PipelineApprover, domain.PermissionApprovalsDecide); err != nil {
 		return fmt.Errorf("add the approver to project %s: %w", s.projectID, err)
 	}
 	return nil
@@ -164,7 +164,7 @@ func (s *Stack) TriggerPipeline(ctx context.Context, pipelineID, key string) (st
 		var out struct {
 			ID string `json:"id"`
 		}
-		status, err := s.post(ctx, "/v1/pipelines/"+pipelineID+"/trigger", key, body, &out)
+		status, err := s.post(ctx, "/v2/pipelines/"+pipelineID+"/trigger", key, body, &out)
 		return out.ID, status, err
 	})
 }
@@ -172,7 +172,15 @@ func (s *Stack) TriggerPipeline(ctx context.Context, pipelineID, key string) (st
 // ApproveStep approves the approval step of one pipeline run as
 // PipelineApprover. It makes one call and does not retry.
 func (s *Stack) ApproveStep(ctx context.Context, pipelineRunID, stepRef string) error {
-	status, err := s.postAs(ctx, "/v1/pipeline-runs/"+pipelineRunID+"/steps/"+stepRef+"/approve", "", PipelineApprover, map[string]any{}, nil)
+	var approvalID string
+	if err := s.DB.QueryRow(ctx, `
+		SELECT a.id FROM approvals a JOIN pipeline_step_runs sr ON sr.id = a.pipeline_step_run_id
+		WHERE a.project_id = $1 AND a.run_id = $2 AND sr.step_ref = $3 ORDER BY a.requested_at DESC LIMIT 1`,
+		s.projectID, pipelineRunID, stepRef).Scan(&approvalID); err != nil {
+		return fmt.Errorf("find the approval of %s of pipeline run %s: %w", stepRef, pipelineRunID, err)
+	}
+	status, err := s.postAs(ctx, "/v2/approvals/"+approvalID+"/decide", "", PipelineApprover,
+		map[string]any{"verdict": approvals.VerdictApprove, "reason_code": approvals.ReasonAsRequested}, nil)
 	if err != nil {
 		return fmt.Errorf("approve %s of pipeline run %s: %w", stepRef, pipelineRunID, err)
 	}

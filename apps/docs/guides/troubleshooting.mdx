@@ -12,7 +12,7 @@ For step-by-step trees, use:
 - [Run Failed](/guides/troubleshooting-run-failed)
 - [Private Worker Disconnected](/guides/troubleshooting-private-worker)
 - [Webhook Not Delivered](/guides/troubleshooting-webhooks)
-- [Event Trigger Not Resuming](/guides/troubleshooting-event-triggers)
+- [Event Did Nothing](/guides/troubleshooting-event-triggers)
 - [Self-Host Health Check Failing](/guides/troubleshooting-self-host-health)
 
 ```bash
@@ -35,10 +35,14 @@ Common causes:
 
 ## The dashboard cannot reach the API
 
-The dashboard and the API authenticate to each other with a shared `INTERNAL_SECRET`. If they hold different values, internal calls fail. Set the same value on both processes and restart them.
+The dashboard calls the API as the person who is signed in, with a token that the dashboard signs. If every page fails for everyone, the API does not accept that token. Check that both have the same `SESSION_ISSUER` and `SESSION_AUDIENCE`, and that the API has the public half of the [session key](/guides/self-hosting#session-key).
+
+If only new accounts fail, such as a first project that cannot be created, compare `INTERNAL_SECRET` on both. The dashboard uses it for the [calls that no signed-in person can make](/guides/self-hosting).
+
+After a change, restart both:
 
 ```bash
-docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core restart
+docker compose --env-file .env.selfhost -f docker-compose.base.yml -f docker-compose.selfhost.yml --profile core --profile dashboard restart
 ```
 
 Also confirm the dashboard's `STRAIT_API_URL` points at a URL the dashboard can actually reach. A dashboard running in a container or on another host cannot call `localhost` on your machine.
@@ -67,10 +71,10 @@ Real-time run updates, SSE streaming, and gRPC worker-plane signalling depend on
 
 ## Runs are stuck or not progressing
 
-If runs sit in `pending` and never start:
+If runs stay `queued` and never start:
 
 - **No workers are claiming work.** For HTTP jobs, confirm the API can reach the job's `endpoint_url`. For worker-mode jobs, confirm a worker is connected. Check the `worker_pool` and `queue_depth` subsystems in the internal `/health` view.
-- **The queue is backed up.** A `queue_depth` check reported as down means pending work exceeds the configured threshold. Add worker capacity or raise the threshold once you have confirmed throughput is healthy. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
+- **The queue is backed up.** A `queue_depth` check reported as down means that queued work exceeds the configured threshold. Add worker capacity or raise the threshold once you have confirmed throughput is healthy. See [Adaptive Concurrency](/concepts/adaptive-concurrency).
 
 If a run is stuck in `running` after its worker died, the reaper returns it to the queue once the worker stops heartbeating, after `STALE_THRESHOLD` (20 seconds by default) and up to a quarter of that again, and the run is retried according to its retry policy. See [Retry Strategies](/concepts/retry-strategies).
 
@@ -79,7 +83,7 @@ If a run is stuck in `running` after its worker died, the reaper returns it to t
 Strait persists each delivery before dispatch and retries with exponential backoff, so transient receiver failures recover on their own. Two things stop delivery longer term:
 
 - **The circuit opened.** After 5 consecutive `5xx` responses, Strait stops sending to that endpoint for 60 seconds, then probes with a single delivery. Repeated failures keep the circuit open. Fix the receiver, and delivery resumes on the next successful probe.
-- **The receiver rejects the signature.** Verify your endpoint validates the `X-Strait-Signature` HMAC against the subscription's signing secret, and that the secret matches. See [Webhook Subscriptions](/concepts/webhook-subscriptions).
+- **The receiver rejects the signature.** Verify your endpoint validates the `X-Strait-Signature` HMAC over the raw body with the right secret: the secret of the subscription, or the webhook secret of the project for job webhooks. See [Verifying Signatures](/concepts/webhooks#verifying-signatures).
 
 Permanently failed deliveries stay available for review and replay, so nothing is lost while you debug the receiver.
 
@@ -90,12 +94,12 @@ Worker-mode jobs run over a long-lived gRPC stream. Frequent disconnects usually
 - **An idle proxy or load balancer** closing the connection. Ensure any proxy in front of the gRPC port allows long-lived streams and generous idle timeouts.
 - **Network instability** between the worker and the gateway. The worker reconnects automatically, but in-flight runs on a dropped connection are reaped and retried.
 
-See [Execution Modes](/concepts/execution-modes) for how HTTP and worker dispatch differ.
+See [Dispatch Modes](/concepts/execution-modes) for how HTTP and worker dispatch differ.
 
 ## When you need more detail
 
 - Raise log verbosity with `LOG_LEVEL=debug` to trace a single request or run.
-- Generate a [debug bundle](/concepts/debug-bundles) to capture run state, timing, and errors for a support conversation.
+- Generate a [debug bundle](/concepts/debug-bundles) to capture the status, timing, and errors for a support conversation.
 - Check [Observability](/operations/observability) to wire metrics, traces, and error reporting that surface these issues before users report them.
 
 ## Related

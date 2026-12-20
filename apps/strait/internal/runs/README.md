@@ -44,13 +44,26 @@ runs through `Triggerer`, so one set of rules decides whether a trigger creates 
 - `PublishRejections(ctx, tx, rejections...)` records triggers dropped for good as
   `trigger.rejected` events, in the transaction that drops them. `RejectionReason(err)` names a
   refusal for such an event; event dispatch and the scheduler share the names.
+- `PublishEventRejections(ctx, tx, event, outcomes)` does the same for the event triggers that did not start a run.
 - `Service` adds `Get`, `List` and `Cancel`, each by `store.TenantScope`. `List` returns summaries:
   `Get` is what reads a run's payload, result and execution trace.
+- `Controls` (`NewControls(ControlsConfig)`) cancels, pauses, resumes and replays a run of any kind by id:
+  `Cancel`, `Pause` and `Resume` answer an `Outcome`, `Replay` a `Replay`, and `Find` only a `Ref`. It finds the
+  run in the scope of the caller and calls the `Kind` of it. `JobKind` is here, `pipelines.RunKind` and
+  `workflows.RunKind` are in their modules.
+- `Controls.CancelAll` and `Controls.ReplayAll` do the same for runs of several kinds in one transaction, with
+  one answer for each id in the order asked. A cancel ends every unfinished run or none. A replay that is
+  refused does not hold the others back. A deadlock or a lost connection fails the whole request.
+- `ReplayRequest.From` is `start`, `unfinished` or `step`. Only a pipeline run takes the last two, and only a
+  job run takes a `Version` or a `Checkpoint`. Anything else is `ErrNotSupportedByKind`.
 
 Errors: `ErrInvalidTrigger` (as `*InvalidTriggerError` with `job_disabled`, `job_paused` or `payload_too_large`),
 `ErrLimitReached`, `ErrDeadLetterFull`, `ErrQueuedQuota`, `ErrExecutingQuota`, `ErrJobRateLimit`,
 `ErrCostBudget` (each an `ErrLimitReached`), `ErrAdmissionBusy` (the locks were held too long, so
-the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`.
+the trigger may be sent again), `ErrJobNotFound`, `ErrRunNotFound`. Controls add `ErrInvalidRunStatus` (as
+`*InvalidStatusError` with the status), `ErrNotSupportedByKind`, `ErrInvalidReplay`, `ErrReasonTooLong`,
+`ErrRunTargetOutOfReach`, `ErrReplayTargetMissing`, `ErrReplayTargetDisabled` and `*AlreadyReplayedError`, with the id of
+the first replay.
 A queue refusal (throttled, usage limit) passes through unchanged.
 
 A caller must know:
@@ -78,6 +91,23 @@ A caller must know:
 - An event's run (`domain.TriggerEvent`) pairs with its job's upstream runs by
   `dependency_key` alone: its idempotency key names the event, which no upstream run shares.
 
+- What the status of a run allows:
+
+  | Operation | Job run | Pipeline run | Workflow run |
+  |---|---|---|---|
+  | cancel | unfinished | unfinished | unfinished |
+  | pause | `running` | `running` | `queued`, `waiting`; a `running` one when its call ends |
+  | resume | `paused` | `paused` | `paused` |
+  | replay | any final status | any final status | any final status, but no cleanup run |
+
+  A cancel of a `canceled` run and a pause of a `paused` one succeed with `Changed` false, and the cancel ends
+  what was left below it. `CancelAll` answers the same way.
+- **A replay makes a new run** and never moves the old one, so a live run is never put back in the queue. A dead
+  letter is replayed once, and a repeat is an `*AlreadyReplayedError` before any limit counts it. A run that ended another way gets a new replay each time.
+- Every store under `Controls` routes its statements into the transaction of the context
+  (`store.NewWithContextRouting`). Another one would wait for the locks of its own request.
+- Audit events, metrics and wire errors are the caller's, from the answers.
+
 ## Hides
 
 How a key is claimed, and that a waiting run is inserted without a ready event.
@@ -87,10 +117,16 @@ How a key is claimed, and that a waiting run is inserted without a ready event.
 - `Queue`, `BatchQueue`, `IntakeQueue`: the PgQue queue in production, fakes in tests. Real.
 - `TriggerStore`, `RunStore`, `deadletter.Counter`, `AdmissionStore`: `*store.Queries`
   in production, fakes in tests. Real.
+- `Kind`: `JobKind`, `pipelines.RunKind` and `workflows.RunKind`. Real. Each joins the transaction of the context.
+- `BulkLocks`: `pipelines.RunKind`, which knows the pipeline runs of a job run.
+- `TreeLocker` and `ReplayFinder`: the lock of everything a cancel may move, also in other projects below a workflow
+  run, and the first replay of a dead letter. Both are statements of the store.
+- `JobCanceler`: `pipelines.StepCallback`, which cancels a job run with the runs below it and moves its step.
 
 ## Edges
 
-Imports `deadletter`, `domain`, `events`, `store` and `usage`. Imported by `api`, `scheduler` and `cmd/strait`.
+Imports `deadletter`, `domain`, `events`, `store` and `usage`. Imported by `api`, `pipelines`, `workflows`,
+`scheduler` and `cmd/strait`, so this module imports neither `pipelines` nor `workflows`.
 
 ## Data
 
@@ -112,6 +148,8 @@ one admission and one send per route, then one lookup of the runs that held a ke
 
 - The key row and the run commit together. A rolled back trigger leaves no key behind.
 - The model of the key claim is in `specs/triggers`.
+- A bulk request takes every lock before it moves the first run, in the order of `specs/bulk-kinds`. A cancel
+  decides on the status it reads under those locks.
 - The dead-letter cap refuses triggers only under `DLQ_OVERFLOW_POLICY=reject`.
   `deadletter.Limits.RefusesTrigger` decides it, and under `drop_oldest` nothing is counted.
 

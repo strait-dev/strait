@@ -24,9 +24,18 @@ is delivered before the commit. Every event is checked before any is written.
 - An event has no version to set: the row takes the default of `event_outbox.version`, 1. See "A new payload shape" below.
 - Typed errors: `ErrNoTransaction`, `ErrPayloadTooLarge`, `ErrInvalidEvent`, `ErrForeignProject`.
 
+`Asked` is who asked for a run: the action, the actor, the address, the user agent, the request id, the trace and how the
+request signed in. A trigger encodes it (`Asked.Encode`) and hands it to the store with the run, which saves it as
+`asked` in the created event, in the statement that creates the run. The relay writes the trigger's entry from it. A trigger
+that waits in a debounce window or a batch creates no run yet: the statement that buffers it saves `asked` in a
+`job.trigger_buffered` event. The run that comes of it has no `asked`, so each trigger leaves one entry.
+
 `NewRelay(Config)` returns a `Relay`, and `Run(ctx)` publishes until `ctx` ends. `Store` and `Dial`
 are required and a nil sink is off. The listener must reach PostgreSQL directly, so behind a
 transaction-mode pooler set `DATABASE_DIRECT_URL`.
+
+`NewStore(queries)` is the `Store` of a server. What a webhook says of a run and the filter of a subscription come from
+`RunFactQueries` (`ListRunFacts` and `ListSubscriptionFilters`), which it reads in the transaction of the pass.
 
 The server calls nothing else. `Drain(ctx)` (publish what is due) and `ExportPending(ctx)` (export
 one batch) take over from any running relay and work in the caller's goroutine; they exist so tests
@@ -62,7 +71,7 @@ partitions and their retention, and the shape of the rows the sinks write.
 
 Imports `store`, `domain`, `deadletter`, `pubsub` (the message type), `clickhouse` (the analytics row)
 `crashpoint` and `telemetry`.
-Imported by `api`, `runs`, `cmd/strait` and the crash harness.
+Imported by `rest`, `runs`, `cmd/strait` and the crash harness.
 
 ## Data
 
@@ -79,12 +88,14 @@ subscriptions, notification channels, which projects have a log drain, and the R
 of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in the Record
 (`record_entries`).
 
+A live update names what changed in `table`: `runs` for a run of any kind, `waits` or `approvals`.
+
 | Topic | Written by | Sinks |
 |---|---|---|
 | `run.created`, `.state_changed`, `.deleted` | the statement that changes `runs` | realtime, webhooks, notifications, run log drains, audit, job stats, SLO wake, analytics |
-| `pipeline_run.*` | triggers on `runs` for kind `pipeline` | realtime, webhooks, analytics |
+| `pipeline_run.*` | triggers on `runs` for kind `pipeline` | realtime, webhooks, analytics; on a `.created` that somebody asked for, audit |
 | `pipeline_step_run.*` | triggers | analytics; on a `.state_changed` to completed, failed or skipped, notifications for a step whose `stage_notifications` asks (`stage_sinks.go`) |
-| `approval.created`, `.state_changed`, `.escalated` | the statement of `internal/store` that writes the approval | webhooks (`approval.requested`, `.escalated`, and the state it ended in); analytics for the approval of a pipeline step |
+| `approval.created`, `.state_changed`, `.escalated` | the statement of `internal/store` that writes the approval | realtime, on the feed of the waits; webhooks (`approval.requested`, `.escalated`, and the state it ended in); analytics for the approval of a pipeline step |
 | `event_trigger.*` | triggers on `run_waits` | realtime; on `.created` the wait's notify URL (webhooks); analytics |
 | `project.*`, `environment.*`, `secret.*`, `connection.*`, `member.*`, `api_key.*`, `role.*` | triggers on the table | none (the Record reads them elsewhere) |
 | `cache.<aggregate>` | triggers on cached tables | cache invalidation |
@@ -92,9 +103,10 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
 | `slo.budget_warning` | `store.RecordSLOEvaluation`, with the evaluation | webhooks (`insight_sinks.go`) |
 | `job.anomaly_detected` | `store.RecordJobAnomaly` | notifications, for the channels that hear of the job's environment (`insight_sinks.go`) |
 | `usage.limit_reached`, `budget.breached` | `internal/store` | none |
-| `bundle.applied` | the apply of a bundle in `internal/api`, under the project's configuration lock | none |
-| `workflow_run.version_held`, `cleanup.failed` | the statement of `internal/store` in the transaction that pauses the run, or ends the cleanup run | realtime, webhooks, notifications (`version_held_sinks.go`, `cleanup_failed_sinks.go`) |
-| `trigger.rejected` | event dispatch, the scheduler (through `internal/runs`) and the stale buffer sweep | none |
+| `bundle.applied` | the apply of a bundle in `internal/rest`, under the project's configuration lock | none |
+| `workflow_run.version_held` (sent as `run.version_held`), `cleanup.failed` | the statement of `internal/store` in the transaction that pauses the run, or ends the cleanup run | realtime, webhooks, notifications (`version_held_sinks.go`, `cleanup_failed_sinks.go`) |
+| `job.trigger_buffered` | `UpsertDebouncePending` and `InsertBatchBufferItem`, for a trigger that somebody asked for | audit (`trigger_buffered_sinks.go`) |
+| `trigger.rejected` | `internal/triggers`, the scheduler (through `internal/runs`) and the stale buffer sweep | none |
 
 ## How it works
 
@@ -131,6 +143,14 @@ of `runs`), `log_drain_feed` (read by `internal/logdrain`) and run entries in th
    than 24 hours ago (14 days when one has a failed event, and for as long as a sink is owed one). Both go through database functions,
    because the server's role owns no table.
 
+A created event whose run somebody asked for leaves the entry of the trigger (`job.triggered`, `job.bulk_triggered`,
+`pipeline.triggered`, `workflow.triggered`), about the job, pipeline or workflow, in place of the `run.created` entry of
+`system:events`. Its id is the event's and it commits with the event's mark, so a trigger that commits leaves one entry
+and a trigger that does not leaves none. A live update is sent without `asked`: only a reader of the Record sees an
+address. An `asked` the relay cannot read leaves the plain `run.created` entry. A trigger that a job debounces or
+batches creates no run, so its `trigger.buffered` event carries `asked` and leaves the entry `job.triggered` with
+`change: buffered`. The run made from the buffer later has an entry of its own, of `system:events`.
+
 The models are [outbox](../../specs/outbox/README.md), [sinkowed](../../specs/sinkowed/README.md), [job-stats](../../specs/job-stats/README.md),
 [timeline-export](../../specs/timeline-export/README.md), [logdrain](../../specs/logdrain/README.md),
 [wake](../../specs/wake/README.md) and [leader-failover](../../specs/leader-failover/README.md).
@@ -157,6 +177,16 @@ The models are [outbox](../../specs/outbox/README.md), [sinkowed](../../specs/si
 - **A live update carries `seq` and `aggregate_id`.** Redis publishes are outside the pass's
   transaction, so a replaced relay can send an old batch late; a consumer ignores a `seq` lower than
   one it has seen for the same aggregate.
+- **A live update carries public ids, a delivery row carries UUIDs.** Redis is the last stop of a live update, so it is
+  changed here, all but the `project_id` of a run's status, which the stream compares. A webhook or a notification is
+  changed by its sender.
+- **What leaves says `status`, what is stored says `state`.** An event keeps the names of its columns (`state`, `from_state`,
+  `undo_state`, the topic `run.state_changed`). A webhook and a live update say `status`, `from_status`, `undo_status` and
+  `run.status_changed` (`statusFields`, `publicTopic`): `state` outside is only what a customer's code saved.
+- **A live update of an approval says which one moved, and no more** (`approvalUpdateFields`): every stream of the project
+  reads it, and who may see an approval is decided for each person.
+- **`job_id` of a run event is the definition of the run**, of any kind. `kind` in the payload says which, and an event
+  without it is taken for a job's.
 - **Sinks take the project from the event row, never the payload.** A run id taken from a payload is
   used only when the run is in the event's project, and an id that is not a UUID is not looked up.
 - **The relay never calls a customer URL.** It writes rows and publishes to Redis and ClickHouse.
@@ -184,10 +214,14 @@ The models are [outbox](../../specs/outbox/README.md), [sinkowed](../../specs/si
   (`TestWebhookBodyNamesItsEvent` pins them). The signature covers the timestamp and those bytes.
 - **A pass refuses a payload version above `maxEventVersion`** (`plan.go`). The event fails with the sink `event
   version`, is tried again like any other, and holds back its own aggregate.
-- **A subscription gets one delivery per state change.** A `dead_letter` run is sent as `run.failed`
-  and an `expired` one as `run.canceled`. A final pipeline state is sent as `pipeline.completed` or
-  `pipeline.failed`, once per run. The end of an undo is an event of its own (`undo.completed`,
+- **A subscription gets one delivery per state change of a run, whatever its kind.** The type is `run.<status>`. A
+  `dead_letter` run is sent as `run.failed` and an `expired` one as `run.canceled` to who names those, and `status` in the
+  body has the real one. The end of an undo is an event of its own (`undo.completed`,
   `undo.failed`), from the topic `pipeline_run.undo_changed`.
+- **The facts of a run are read, not carried.** Its kind, target, version and parent, and the filter of each subscription
+  (`kinds`, `top_level_only`), come from `RunFactQueries` (`run_facts.go`), once per pass and only for runs that a
+  subscription asked for by type. A filter narrows the `run.*` events alone. A run that is gone before the pass reads it
+  passes no filter that asks for what is not known of it.
 - **`last_error` holds the sink and the kind of failure only**; an error's text can repeat a payload,
   a secret, or a URL with credentials.
 - **Redis is best effort**, except the barrier of a cache event for a permission or an API key
@@ -245,7 +279,7 @@ defaults set in `relay.go`, and `cmd/strait` leaves them at the default.
 
 | Knob | Default | Effect |
 |---|---|---|
-| `WEBHOOK_MAX_ATTEMPTS` | 3 | Attempts a webhook delivery row is given (`Config.WebhookMaxAttempts`). |
+| `WEBHOOK_MAX_ATTEMPTS` | 3 | Attempts a webhook delivery row is given (`Config.WebhookMaxAttempts`). A job webhook gets the same from `store.Queries.SetWebhookMaxAttempts`. |
 | `Config.PassSpacing` | 35 ms | Least time between starts of two busy passes; the most it adds to a delivery. Negative turns it off. |
 | `Config.PollInterval` | 250 ms | How long an idle relay waits for a wake before it looks. |
 | `Config.BatchSize` | 500 | Events one pass reads. |

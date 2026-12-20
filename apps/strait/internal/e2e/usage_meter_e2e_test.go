@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,10 +18,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"strait/internal/api"
 	"strait/internal/config"
 	"strait/internal/domain"
+	"strait/internal/pipelines"
+	"strait/internal/publicid/publicidtest"
 	"strait/internal/queue"
+	"strait/internal/rest"
 	"strait/internal/scheduler"
 	"strait/internal/store"
 	"strait/internal/testutil"
@@ -40,7 +43,7 @@ const (
 // the workflows service and the replays count through the queue, and the customer's code is the real client behind an
 // HTTP server.
 type meterRig struct {
-	srv       *api.Server
+	srv       *rest.Server
 	queue     *queue.PgQueQueue
 	engine    *workflows.Engine
 	project   string
@@ -76,16 +79,15 @@ func newMeterRig(t *testing.T, limits, endpoint string) *meterRig {
 		Store: testStore, CheckURL: func(context.Context, string) error { return nil }, RunCreated: created,
 	})
 	require.NoError(t, err)
-	replays, err := workflows.NewReplays(testStore, store.WorkflowReplayRunCreator(created))
-	require.NoError(t, err)
-	r.srv = closeAfterTest(t, api.NewServer(api.ServerDeps{
+	r.srv = closeAfterTest(t, rest.NewServer(rest.ServerDeps{
 		Config: &config.Config{
 			InternalSecret: "test-secret-value", JWTSigningKey: testJWTSigningKey, MaxBulkTriggerItems: 500,
 			SecretEncryptionKey: testEncryptionKey, EncryptionKey: testEncryptionKey,
 		},
 		Store: testStore, Queue: r.queue, TxPool: testEnv.DB.Pool, Workflows: service, Encryptor: newSTR526Encryptor(t),
 	}))
-	r.srv.SetWorkflowReplays(replays)
+	pipelineEngine := pipelines.NewPipelineEngine(testStore, r.queue, slog.Default())
+	withRunControls(t, r.srv, r.queue, pipelineEngine, pipelines.NewStepCallback(testStore, pipelineEngine, slog.Default()))
 	r.srv.SetWorkflowStepRoutes(workflows.NewStepRoutes(workflows.NewSaver(testStore), testJWTSigningKey))
 	r.engine, err = workflows.NewEngine(testStore, workflows.EngineConfig{
 		RunTokenKey: testJWTSigningKey, Client: &http.Client{Transport: http.DefaultTransport},
@@ -97,7 +99,7 @@ func newMeterRig(t *testing.T, limits, endpoint string) *meterRig {
 		`UPDATE jobs SET endpoint_url = $1, max_attempts = 4, retry_strategy = 'custom', retry_delays_secs = '{1,1,1}' WHERE id = $2`,
 		endpoint, r.job)
 	require.NoError(t, err)
-	w := wfProjectReq(t, r.srv, r.project, http.MethodPatch, "/v1/jobs/"+r.job+"/", mustJSON(t, map[string]any{"webhook_secret": meterSigningSecret}))
+	w := wfProjectReq(t, r.srv, r.project, http.MethodPatch, "/v2/jobs/"+r.job+"/", mustJSON(t, map[string]any{"endpoint_signing_secret": meterSigningSecret}))
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	primeHTTPQueue(t, r.queue)
 	return r
@@ -132,7 +134,7 @@ func (r *meterRig) registerWorkflows(t *testing.T) {
 		},
 	}))
 	t.Cleanup(customer.Close)
-	w := r.send(t, "/v1/workflows/register", mustJSON(t, map[string]any{
+	w := r.send(t, "/v2/workflows/register", mustJSON(t, map[string]any{
 		"protocol": "1.0", "code_version": "v1", "url": customer.URL, "signing_secret": meterSigningSecret,
 		"workflows": []map[string]any{{"slug": "steps"}, {"slug": "fails"}},
 	}))
@@ -162,12 +164,12 @@ func (r *meterRig) create(t *testing.T, path string) string {
 // spawn starts a child run of the running run parent, as the customer's code does with its run token.
 func (r *meterRig) spawn(t *testing.T, parent string) string {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/sdk/v1/runs/"+parent+"/spawn",
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v2/sdk/runs/"+parent+"/spawn",
 		strings.NewReader(fmt.Sprintf(`{"job_slug":%q,"project_id":%q,"payload":{}}`, r.jobSlug, r.project)))
 	req.Header.Set("Authorization", "Bearer "+makeE2ERunToken(t, parent))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	r.srv.ServeHTTP(w, req)
+	publicidtest.Customer(r.srv).ServeHTTP(w, req)
 	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 	return asString(t, mustDecodeObject(t, w), "id")
 }
@@ -198,7 +200,7 @@ func (r *meterRig) startExecutor(t *testing.T) {
 // deadJobRun triggers a run of the job, claims it and ends it as a dead letter.
 func (r *meterRig) deadJobRun(t *testing.T) string {
 	t.Helper()
-	run := r.create(t, "/v1/jobs/"+r.job+"/trigger")
+	run := r.create(t, "/v2/jobs/"+r.job+"/trigger")
 	require.Equal(t, run, dequeueRunEventually(t, r.queue).ID)
 	require.NoError(t, testStore.UpdateRunStatus(t.Context(), run, domain.RunStateRunning, domain.RunStateDeadLetter,
 		map[string]any{"failure_reason": domain.FailureReasonJobError}))
@@ -266,7 +268,7 @@ func TestRunsMeterE2E(t *testing.T) {
 
 	t.Run("USE-002 a child and a grandchild run that a run spawns each count once", func(t *testing.T) {
 		r := newMeterRig(t, "", endpoint)
-		parent := r.create(t, "/v1/jobs/"+r.job+"/trigger")
+		parent := r.create(t, "/v2/jobs/"+r.job+"/trigger")
 		r.requireCounted(t, 1, "the parent")
 		require.Equal(t, parent, dequeueRunEventually(t, r.queue).ID)
 		child := r.spawn(t, parent)
@@ -288,7 +290,7 @@ func TestRunsMeterE2E(t *testing.T) {
 		}))
 		t.Cleanup(customer.Close)
 		r := newMeterRig(t, `{"default":{"runs_per_day":1}}`, customer.URL)
-		run := r.create(t, "/v1/jobs/"+r.job+"/trigger")
+		run := r.create(t, "/v2/jobs/"+r.job+"/trigger")
 		r.startExecutor(t)
 		require.Eventually(t, func() bool {
 			_, err := r.queue.ActivateDueRuns(t.Context(), 100)
@@ -305,7 +307,7 @@ func TestRunsMeterE2E(t *testing.T) {
 	t.Run("USE-004 a workflow run of 200 steps and two calls counts once", func(t *testing.T) {
 		r := newMeterRig(t, "", endpoint)
 		r.registerWorkflows(t)
-		run := r.create(t, "/v1/workflows/"+r.workflows["steps"]+"/trigger")
+		run := r.create(t, "/v2/workflows/"+r.workflows["steps"]+"/trigger")
 		r.requireCounted(t, 1, "the run before its first call")
 		assert.Equal(t, 2, r.callUntil(t, run, domain.RunStateCompleted), "one call before the sleep and one after")
 		var steps int
@@ -319,32 +321,27 @@ func TestRunsMeterE2E(t *testing.T) {
 		assert.Zero(t, others, "a step counts on no meter")
 	})
 
-	for _, replay := range []struct {
-		route  string
-		status int
-	}{{"replay", http.StatusCreated}, {"dlq-replay", http.StatusOK}} {
-		t.Run("USE-005 a job run replayed by "+replay.route+" counts one more and a refused second replay counts nothing", func(t *testing.T) {
-			r := newMeterRig(t, "", endpoint)
-			run := r.deadJobRun(t)
-			r.requireCounted(t, 1, "the dead letter")
-			w := r.send(t, "/v1/runs/"+run+"/"+replay.route, "")
-			require.Equal(t, replay.status, w.Code, w.Body.String())
-			r.requireCounted(t, 2, "the run and its replay")
-			w = r.send(t, "/v1/runs/"+run+"/dlq-replay", "")
-			require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
-			r.requireCounted(t, 2, "the refused second replay")
-		})
-	}
+	t.Run("USE-005 a replayed job run counts one more and a refused second replay counts nothing", func(t *testing.T) {
+		r := newMeterRig(t, "", endpoint)
+		run := r.deadJobRun(t)
+		r.requireCounted(t, 1, "the dead letter")
+		w := r.send(t, "/v2/runs/"+run+"/replay", `{"from":"start"}`)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		r.requireCounted(t, 2, "the run and its replay")
+		w = r.send(t, "/v2/runs/"+run+"/replay", `{"from":"start"}`)
+		require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+		r.requireCounted(t, 2, "the refused second replay")
+	})
 
 	t.Run("USE-005 a replay of a dead workflow run counts one more and a repeat of the request counts nothing", func(t *testing.T) {
 		r := newMeterRig(t, "", endpoint)
 		r.registerWorkflows(t)
-		run := r.create(t, "/v1/workflows/"+r.workflows["fails"]+"/trigger")
+		run := r.create(t, "/v2/workflows/"+r.workflows["fails"]+"/trigger")
 		r.callUntil(t, run, domain.RunStateDeadLetter)
 		r.requireCounted(t, 1, "the dead letter, however many calls it made")
-		for range 2 {
-			w := r.send(t, "/v1/workflows/runs/"+run+"/replay", "")
-			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		for _, want := range []int{http.StatusCreated, http.StatusConflict} {
+			w := r.send(t, "/v2/runs/"+run+"/replay", `{"from":"start"}`)
+			require.Equal(t, want, w.Code, w.Body.String())
 			r.requireCounted(t, 2, "the run and its one replay")
 		}
 	})
@@ -354,12 +351,12 @@ func TestRunsMeterE2E(t *testing.T) {
 		r.registerWorkflows(t)
 		run := r.deadJobRun(t)
 
-		for _, path := range []string{
-			"/v1/jobs/" + r.job + "/trigger",
-			"/v1/runs/" + run + "/replay",
-			"/v1/workflows/" + r.workflows["steps"] + "/trigger",
+		for path, body := range map[string]string{
+			"/v2/jobs/" + r.job + "/trigger":                     `{"payload":{}}`,
+			"/v2/runs/" + run + "/replay":                        `{"from":"start"}`,
+			"/v2/workflows/" + r.workflows["steps"] + "/trigger": `{"payload":{}}`,
 		} {
-			w := r.send(t, path, `{"payload":{}}`)
+			w := r.send(t, path, body)
 			assert.Equal(t, http.StatusTooManyRequests, w.Code, "%s: %s", path, w.Body.String())
 			assert.Contains(t, w.Body.String(), "limit_exceeded", path)
 			r.requireCounted(t, 1, "after a refused "+path)
@@ -373,12 +370,10 @@ func TestRunsMeterE2E(t *testing.T) {
 
 	t.Run("USE-009 a run of a schedule counts once, and a second pass of the same hour counts nothing", func(t *testing.T) {
 		r := newMeterRig(t, "", endpoint)
-		w := wfProjectReq(t, r.srv, r.project, http.MethodPatch, "/v1/jobs/"+r.job, `{"cron":"0 * * * *"}`)
-		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		w := wfProjectReq(t, r.srv, r.project, http.MethodPost, "/v2/schedules", `{"target":{"kind":"job","id":"`+r.job+`"},"name":"hourly","cron":"0 * * * *","payload":{}}`)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 		// The schedule was set yesterday and the time of this hour has not fired.
-		_, err := testEnv.DB.Pool.Exec(t.Context(), `UPDATE jobs SET updated_at = now() - interval '1 day' WHERE id = $1`, r.job)
-		require.NoError(t, err)
-		_, err = testEnv.DB.Pool.Exec(t.Context(),
+		_, err := testEnv.DB.Pool.Exec(t.Context(),
 			`UPDATE schedules SET next_fire_at = date_trunc('hour', now()) WHERE project_id = $1`, r.project)
 		require.NoError(t, err)
 		schedules := scheduler.NewCronScheduler(store.NewWithContextRouting(testEnv.DB.Pool), r.queue, nil)
@@ -391,13 +386,13 @@ func TestRunsMeterE2E(t *testing.T) {
 
 	t.Run("USE-009 a run of an event source counts once", func(t *testing.T) {
 		r := newMeterRig(t, "", endpoint)
-		w := r.send(t, "/v1/event-sources", `{"project_id":"`+r.project+`","name":"orders"}`)
+		w := r.send(t, "/v2/event-sources", `{"project_id":"`+r.project+`","name":"orders"}`)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 		source := asString(t, mustDecodeObject(t, w), "id")
-		w = r.send(t, "/v1/event-sources/"+source+"/subscribe", `{"target_type":"job","target_id":"`+r.job+`"}`)
+		w = r.send(t, "/v2/event-triggers", `{"event_source_id":"`+source+`","target":{"kind":"job","id":"`+r.job+`"}}`)
 		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
 		r.requireCounted(t, 0, "before the event")
-		w = r.send(t, "/v1/events/dispatch", `{"project_id":"`+r.project+`","source":"orders","payload":{}}`)
+		w = r.send(t, "/v2/events", `{"project_id":"`+r.project+`","source":"orders","payload":{}}`)
 		require.Less(t, w.Code, http.StatusMultipleChoices, w.Body.String())
 		r.requireCounted(t, 1, "the run of the event")
 	})

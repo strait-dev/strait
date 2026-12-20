@@ -10,6 +10,7 @@ import {
 } from "@strait/ui/components/empty";
 import { useState } from "react";
 import { RESOURCE_TABLE_EMPTY_CLASS_NAME } from "@/components/tables/resource-table";
+import { useOrganizationRole } from "@/hooks/auth/use-permissions";
 import { BriefcaseIcon, PlusIcon } from "@/lib/icons";
 import type { AuthUser } from "@/routes/__root";
 import CreateProjectDialog from "../project/create-project-dialog";
@@ -21,6 +22,9 @@ type Props = {
 const NoProjectState = ({ user }: Props) => {
   const [createOpen, setCreateOpen] = useState(false);
   const organizationId = user.defaultOrganizationId;
+  const { role, isAdmin } = useOrganizationRole(organizationId, user.id);
+  // Only an owner or admin of the organization creates a project.
+  const mustAsk = role !== null && !isAdmin;
 
   return (
     <Empty className={RESOURCE_TABLE_EMPTY_CLASS_NAME}>
@@ -33,11 +37,13 @@ const NoProjectState = ({ user }: Props) => {
         </EmptyMedia>
         <EmptyTitle>No project selected</EmptyTitle>
         <EmptyDescription>
-          Create a project to start managing your jobs and pipelines.
+          {mustAsk
+            ? "Ask an owner or admin of your organization for a role in a project."
+            : "Create a project to start managing your jobs and pipelines."}
         </EmptyDescription>
       </EmptyHeader>
 
-      {organizationId ? (
+      {organizationId && isAdmin ? (
         <EmptyContent>
           <Button onClick={() => setCreateOpen(true)}>
             <HugeiconsIcon className="size-4" icon={PlusIcon} />
@@ -49,7 +55,8 @@ const NoProjectState = ({ user }: Props) => {
             organizationId={organizationId}
           />
         </EmptyContent>
-      ) : (
+      ) : null}
+      {organizationId ? null : (
         <EmptyContent className="text-muted-foreground text-sm">
           Create an organization first, then create a project inside it.
         </EmptyContent>

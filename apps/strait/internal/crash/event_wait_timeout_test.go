@@ -16,6 +16,8 @@ import (
 
 	"strait/internal/crashpoint"
 	"strait/internal/domain"
+	"strait/internal/publicid"
+	"strait/internal/publicid/publicidtest"
 )
 
 // waitingEndpoint answers each dispatch by opening an event wait that expires after
@@ -23,9 +25,9 @@ import (
 func waitingEndpoint(t *testing.T, api *Process, timeoutSecs string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		runID := r.Header.Get(KeyHeader)
+		runID := publicid.UUID(r.Header.Get(KeyHeader))
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
-			api.BaseURL()+"/sdk/v1/runs/"+runID+"/wait-for-event",
+			api.BaseURL()+"/v2/sdk/runs/"+runID+"/wait-for-event",
 			strings.NewReader(`{"event_key":"order:`+runID+`","timeout_secs":`+timeoutSecs+`}`))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -33,7 +35,7 @@ func waitingEndpoint(t *testing.T, api *Process, timeoutSecs string) *httptest.S
 		}
 		req.Header.Set("Authorization", "Bearer "+r.Header.Get("X-Run-Token"))
 		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := (&http.Client{Transport: publicidtest.Transport{}}).Do(req)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

@@ -12,46 +12,36 @@ Strait is self-hosted. You run the API, scheduler, worker plane, PostgreSQL, and
 | How do you start it? | `make dev` or `make selfhost` | Docker Compose or your own orchestrator |
 | What base URL do clients use? | `http://localhost:8080` | Your deployed URL |
 | Where does job code run? | Your infrastructure | Your infrastructure |
-| How do users create projects and API keys? | Dashboard, or internal-secret API calls | Dashboard, or internal-secret API calls |
+| How do users create projects and API keys? | Dashboard, or the API without it | Dashboard, or the API without it |
 | How are upgrades applied? | `git pull`, then restart | You pull, test, and deploy |
 | Where do run records live? | Your PostgreSQL database | Your PostgreSQL database |
 
 ## Local Setup
 
-Use this path when you want a local Strait instance to try the API or build against.
+Use this path when you want a local Strait to try the API or to build against. You need Docker.
 
 ```bash
 git clone https://github.com/strait-dev/strait.git
 cd strait
-make dev
-make dev-status
+make selfhost
 ```
 
-Export the local API settings:
+`make selfhost` makes the secrets and starts the API, the dashboard, PostgreSQL and Redis. See [Self-Hosting](/guides/self-hosting) for what it sets up.
+
+1. Open `http://localhost:3000` and sign up.
+2. Create a project.
+3. Create an API key in the settings of the project, and copy it.
+
+Then export the connection settings and go on with the [Quick Start](/quickstart):
 
 ```bash
 export STRAIT_BASE_URL=http://localhost:8080
-export STRAIT_API_KEY=local-dev-internal-secret-change-me
-export INTERNAL_SECRET=$STRAIT_API_KEY
+export STRAIT_API_KEY=strait_replace_with_your_key
 ```
 
-Create a project:
+[Set Up a Project](/guides/project-setup) and [Use the Dashboard](/guides/dashboard) have the details.
 
-```bash
-curl -sS -X POST "$STRAIT_BASE_URL/v1/projects" \
-  -H "Authorization: Bearer $INTERNAL_SECRET" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "org_id": "local-org",
-    "name": "Local Project"
-  }'
-```
-
-Export the returned `id` as `STRAIT_PROJECT_ID`, then use the same API commands from the [Quick Start](/quickstart).
-
-## Local Stack With The Dashboard
-
-`make selfhost` starts the API, the dashboard, PostgreSQL, and Redis in Docker with generated secrets. Open `http://localhost:3000`, sign up, and create a project and API key from the dashboard. See [Set Up a Project](/guides/project-setup) and [Use the Dashboard](/guides/dashboard).
+`make dev` starts only the API with PostgreSQL and Redis, for work on Strait itself. It has no dashboard, so make the first project and API key [with the internal secret](/guides/self-hosting#without-the-dashboard).
 
 ## Production Self-Hosting
 

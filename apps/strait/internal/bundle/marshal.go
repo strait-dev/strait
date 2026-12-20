@@ -49,6 +49,7 @@ func UnmarshalYAML(data []byte) (*Bundle, error) {
 		return nil, err
 	}
 
+	renameOldFields(root)
 	var reader strictReader
 	reader.read(root, reflect.TypeFor[Bundle](), "")
 	if err := reader.err(); err != nil {
@@ -66,6 +67,9 @@ func UnmarshalYAML(data []byte) (*Bundle, error) {
 	return &b, nil
 }
 
+// versionCronOnTarget is the format in which a job or a pipeline held its cron. It never had a customer.
+const versionCronOnTarget = "1"
+
 func checkVersion(root *yaml.Node) error {
 	if root.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(root.Content); i += 2 {
@@ -76,10 +80,14 @@ func checkVersion(root *yaml.Node) error {
 			if value.Kind != yaml.ScalarNode || value.Value == "" || value.ShortTag() == tagNull {
 				break
 			}
-			if value.Value != Version {
+			switch value.Value {
+			case Version:
+				return nil
+			case versionCronOnTarget:
+				return fmt.Errorf("bundle version %q is no longer read: write version %q, with each cron of a job or pipeline as an entry of resources.schedules", value.Value, Version)
+			default:
 				return fmt.Errorf("unsupported bundle version %q, expected %q", value.Value, Version)
 			}
-			return nil
 		}
 	}
 	return errors.New("bundle version is required")

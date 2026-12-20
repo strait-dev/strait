@@ -27,7 +27,7 @@ var spanNamesGivenByCaller = map[string][]string{
 // spanAttributesGivenByCaller are the files where a span gets a list of attributes made elsewhere. Every attribute of
 // the package counts as one of a span there.
 var spanAttributesGivenByCaller = []string{
-	"internal/api/analytics_range.go", "internal/workflows/spans.go", "internal/workers/spans.go",
+	"internal/rest/analytics_range.go", "internal/workflows/spans.go", "internal/workers/spans.go",
 }
 
 // sourceFile is one Go file of the server that is no test.
@@ -209,7 +209,7 @@ func TestOBS015_EverySpanNameIsInTheTable(t *testing.T) {
 
 // startsAPISpan reports whether the name is one of a handler of the API: "api." and the name of the operation.
 func (f sourceFile) startsAPISpan(arg ast.Expr) bool {
-	if !strings.HasPrefix(f.path, "internal/api/") {
+	if !strings.HasPrefix(f.path, "internal/rest/") {
 		return false
 	}
 	if sum, ok := arg.(*ast.BinaryExpr); ok {

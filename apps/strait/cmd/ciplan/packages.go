@@ -128,7 +128,7 @@ func integrationPackages(plain, integration []goPackage) []string {
 // one of loadedDocs.
 // Packages more than one reader names.
 const (
-	apiPkg       = "strait/internal/api"
+	apiPkg       = "strait/internal/rest"
 	ciplanPkg    = "strait/cmd/ciplan"
 	configPkg    = "strait/internal/config"
 	straitPkg    = "strait/cmd/strait"

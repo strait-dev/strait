@@ -20,7 +20,7 @@ You run Strait yourself. It is a single Go binary that uses PostgreSQL and Redis
 ## How Strait Runs Work
 
 1. Create a project on your Strait instance.
-2. Create a job with an `endpoint_url` or `execution_mode: "worker"`.
+2. Create a job with an `endpoint_url` or `dispatch_mode: "worker"`.
 3. Trigger the job from your app, an SDK, a schedule, or an event source.
 4. Strait records a run, dispatches the work, retries failures, and stores the result.
 5. You inspect, stream, replay, or recover runs from the API or dashboard.

@@ -1,10 +1,6 @@
 import { ApiHelper, expect, test } from "../../fixtures";
 
-const runId = Date.now();
-const pipelineName = `e2e-core-pipeline-detail-${runId}`;
-const rootJobName = `e2e-wf-detail-root-${runId}`;
-const childJobName = `e2e-wf-detail-child-${runId}`;
-
+let pipelineName: string;
 let api: ApiHelper;
 let pipelineId: string;
 let rootJobId: string;
@@ -13,6 +9,11 @@ let childJobId: string;
 test.describe("Pipeline Detail Page", () => {
   test.beforeAll(async () => {
     api = new ApiHelper();
+    // The hook runs again in a worker that takes a second test of the file, so each run needs names of its own.
+    const runId = crypto.randomUUID().slice(0, 8);
+    pipelineName = `e2e-core-pipeline-detail-${runId}`;
+    const rootJobName = `e2e-wf-detail-root-${runId}`;
+    const childJobName = `e2e-wf-detail-child-${runId}`;
     const rootJob = await api.createJob({
       name: rootJobName,
       endpoint_url: api.fakeEndpoint("/success"),
@@ -89,11 +90,11 @@ test.describe("Pipeline Detail Page", () => {
     await api.deletePipeline(cleanupPipeline.id);
     const rootDelete = await api.requestRaw(
       "DELETE",
-      `/v1/jobs/${cleanupRoot.id}`
+      `/v2/jobs/${cleanupRoot.id}`
     );
     const childDelete = await api.requestRaw(
       "DELETE",
-      `/v1/jobs/${cleanupChild.id}`
+      `/v2/jobs/${cleanupChild.id}`
     );
 
     expect(rootDelete.status).toBe(204);

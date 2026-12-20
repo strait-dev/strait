@@ -81,8 +81,6 @@ func TestRowsTakeTheirEnvironment(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.NoError(t, q.UpdateRunStatus(ctx, run.ID, domain.RunStateRunning, domain.RunStateCompleted, nil))
-		_, err = q.EnqueueRunWebhook(ctx, job, &domain.JobRun{ID: run.ID, JobID: job.ID, ProjectID: projectID, Status: domain.RunStateCompleted}, 3)
-		require.NoError(t, err)
 		require.NoError(t, q.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{RunID: run.ID, WebhookURL: "https://example.com", Status: "pending"}))
 		require.NoError(t, q.CreateWebhookDelivery(ctx, &domain.WebhookDelivery{JobID: job.ID, WebhookURL: "https://example.com", Status: "pending"}))
 		check(t, "billing_cost_events", "webhook_deliveries", "runs")

@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"strait/internal/domain"
-	"strait/internal/insights"
 	"strait/internal/store"
 	"strait/internal/usage"
 )
@@ -474,11 +473,9 @@ func TestNilSafeCostService_NilInput(t *testing.T) {
 	require.Nil(t, nilSafeCostService(typed))
 }
 
-func TestNilSafeAnomalyService_NilInput(t *testing.T) {
+func TestNewAnomalyAPI_NoPool(t *testing.T) {
 	t.Parallel()
-
-	var typed *insights.Service
-	require.Nil(t, nilSafeAnomalyService(typed))
+	require.Nil(t, newAnomalyAPI(nil, nil))
 }
 
 func TestBudgetAdmission_NilJobAdmits(t *testing.T) {

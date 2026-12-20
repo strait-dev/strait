@@ -18,6 +18,7 @@ import (
 	"strait/internal/clickhouse"
 	"strait/internal/domain"
 	"strait/internal/events"
+	"strait/internal/publicid"
 	"strait/internal/store"
 	"strait/internal/testutil"
 )
@@ -307,7 +308,8 @@ func TestRelayPublishesRunStatusToTheRunStream(t *testing.T) {
 			{From: "queued", To: "running"},
 			{From: "running", To: "failed", Error: "boom"},
 		} {
-			want.Type, want.RunID, want.JobID, want.ProjectID = "status_change", run.ID, f.job.ID, f.project
+			want.Type, want.RunID, want.JobID, want.ProjectID = "status_change",
+				publicid.Encode(domain.IDPrefixRun, run.ID), publicid.Encode(domain.IDPrefixJob, f.job.ID), f.project
 			want.Seq = got[i].Seq
 			assert.Equal(t, want, got[i])
 		}

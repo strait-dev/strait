@@ -73,5 +73,5 @@ func CanGrantSupport(ctx context.Context, perms Permissions, actor Actor, projec
 	if actor.Kind != KindUser {
 		return deny(ErrForbidden, "only a signed-in admin of the project can make a support grant")
 	}
-	return Authorize(ctx, perms, actor, Request{Permission: domain.ScopeAll, ProjectID: projectID})
+	return Authorize(ctx, perms, actor, Request{Permission: domain.PermissionAll, ProjectID: projectID})
 }

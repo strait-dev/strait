@@ -23,7 +23,7 @@ vi.mock("@/components/dashboard/recent-runs-table", () => ({
   default: () => <p>recent runs</p>,
 }));
 vi.mock("@/components/dashboard/project-cost-card", () => ({
-  default: () => null,
+  default: () => <p>project costs</p>,
 }));
 vi.mock("@/components/dashboard/failed-runs-by-job-chart", () => ({
   default: () => <p>chart</p>,
@@ -47,10 +47,14 @@ vi.mock("@/components/dashboard/top-jobs-chart", () => ({
   default: () => <p>chart</p>,
 }));
 
-const show = () =>
+const show = (canReadUsage = true) =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <DashboardContent activeProjectId="project" hasProject />
+      <DashboardContent
+        activeProjectId="project"
+        canReadUsage={canReadUsage}
+        hasProject
+      />
     </QueryClientProvider>
   );
 
@@ -58,7 +62,7 @@ const failure = (status: number, code: string) =>
   new Error(
     apiFailureMessage(
       "GET",
-      "/v1/analytics/performance",
+      "/v2/analytics/performance",
       status,
       JSON.stringify({ code, message: "why" })
     )
@@ -87,6 +91,15 @@ describe("DashboardContent", () => {
     show();
     expect(await screen.findByText("Analytics are unavailable")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it.each([
+    true,
+    false,
+  ])("shows the costs when the person reads the usage of the organization: %s", (canReadUsage) => {
+    answer.mockRejectedValue(failure(503, "analytics_unavailable"));
+    show(canReadUsage);
+    expect(screen.queryByText("project costs") !== null).toBe(canReadUsage);
   });
 
   it("shows the numbers of an answer", async () => {

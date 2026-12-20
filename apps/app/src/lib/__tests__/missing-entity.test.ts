@@ -9,7 +9,7 @@ describe("isMissingEntityError", () => {
   it("matches a 404 from the Go API", () => {
     expect(
       isMissingEntityError(
-        apiError(404, "API GET /v1/jobs/x failed (404): gone")
+        apiError(404, "API GET /v2/jobs/x failed (404): gone")
       )
     ).toBe(true);
   });
@@ -17,7 +17,7 @@ describe("isMissingEntityError", () => {
   it("does not match a 400, which is a wrong request and not a missing entity", () => {
     expect(
       isMissingEntityError(
-        apiError(400, "API GET /v1/runs/x failed (400): invalid run id")
+        apiError(400, "API GET /v2/runs/x failed (400): invalid run id")
       )
     ).toBe(false);
   });
@@ -25,7 +25,7 @@ describe("isMissingEntityError", () => {
   it("does not match other statuses", () => {
     expect(
       isMissingEntityError(
-        apiError(500, "API GET /v1/runs/x failed (500): boom")
+        apiError(500, "API GET /v2/runs/x failed (500): boom")
       )
     ).toBe(false);
     expect(isMissingEntityError(apiError(409, "conflict"))).toBe(false);
@@ -33,11 +33,11 @@ describe("isMissingEntityError", () => {
 
   it("REST-232 reads the status at the start of the message when that is all there is", () => {
     expect(
-      isMissingEntityError(new Error("API GET /v1/jobs/x failed (404): gone"))
+      isMissingEntityError(new Error("API GET /v2/jobs/x failed (404): gone"))
     ).toBe(true);
     expect(
       isMissingEntityError(
-        new Error("upstream said API GET /v1/jobs/x failed (404): gone")
+        new Error("upstream said API GET /v2/jobs/x failed (404): gone")
       )
     ).toBe(false);
     expect(
@@ -62,20 +62,20 @@ describe("loadOrNotFound", () => {
 
   it("throws the router not-found for a 404", async () => {
     const error = await loadOrNotFound(() =>
-      Promise.reject(apiError(404, "API GET /v1/runs/x failed (404): gone"))
+      Promise.reject(apiError(404, "API GET /v2/runs/x failed (404): gone"))
     ).catch((caught: unknown) => caught);
     expect(isNotFound(error)).toBe(true);
   });
 
   it("re-throws a 400 unchanged", async () => {
-    const failure = apiError(400, "API GET /v1/runs/x failed (400): bad id");
+    const failure = apiError(400, "API GET /v2/runs/x failed (400): bad id");
     await expect(loadOrNotFound(() => Promise.reject(failure))).rejects.toBe(
       failure
     );
   });
 
   it("re-throws any other failure unchanged", async () => {
-    const failure = apiError(500, "API GET /v1/runs/x failed (500): boom");
+    const failure = apiError(500, "API GET /v2/runs/x failed (500): boom");
     await expect(loadOrNotFound(() => Promise.reject(failure))).rejects.toBe(
       failure
     );

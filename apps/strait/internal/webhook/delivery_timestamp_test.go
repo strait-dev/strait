@@ -53,6 +53,7 @@ func TestEVT115_SignatureTimestampIsTheSendTime(t *testing.T) {
 		ts, requests := trigCaptureServer(t, http.StatusOK)
 		const secret = "send-time-secret"
 		store := &mockDeliveryStore{
+			subURL:       ts.URL,
 			getSecretsFn: func(context.Context, string) (string, string, *time.Time, error) { return secret, "", nil, nil },
 		}
 		d := trigNewDelivery(ts.URL, 5)
@@ -95,6 +96,7 @@ func TestEVT115_SignatureTimestampIsTheSendTime(t *testing.T) {
 		ts, requests := trigCaptureServer(t, http.StatusServiceUnavailable)
 		const secret = "retry-secret"
 		store := &mockDeliveryStore{
+			subURL:       ts.URL,
 			getSecretsFn: func(context.Context, string) (string, string, *time.Time, error) { return secret, "", nil, nil },
 		}
 		worker := trigNewWorker(store)

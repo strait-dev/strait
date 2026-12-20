@@ -527,26 +527,26 @@ func TestMutationCoverage_ConditionOperandStringBranches(t *testing.T) {
 
 	statuses := map[string]domain.StepRunStatus{"step": domain.StepCompleted}
 
-	got, ok := conditionOperandString(gjson.Parse(`{"step_ref":"step"}`), statuses)
+	got, _, ok := conditionOperandString(gjson.Parse(`{"step_ref":"step"}`), statuses)
 	require.True(t, ok)
 	assert.Equal(t, "completed", got)
 
-	got, ok = conditionOperandString(gjson.Parse(`{"step_ref":"missing"}`), statuses)
+	got, _, ok = conditionOperandString(gjson.Parse(`{"step_ref":"missing"}`), statuses)
 	require.True(t, ok)
 	assert.Empty(t, got)
 
-	got, ok = conditionOperandString(gjson.Parse(`{"value":true}`), statuses)
+	got, _, ok = conditionOperandString(gjson.Parse(`{"value":true}`), statuses)
 	require.True(t, ok)
 	assert.Equal(t, "true", got)
 
-	got, ok = conditionOperandString(gjson.Parse(`{"value":null}`), statuses)
+	got, _, ok = conditionOperandString(gjson.Parse(`{"value":null}`), statuses)
 	require.True(t, ok)
 	assert.Empty(t, got)
 
-	_, ok = conditionOperandString(gjson.Parse(`[1,2]`), statuses)
+	_, _, ok = conditionOperandString(gjson.Parse(`[1,2]`), statuses)
 	assert.False(t, ok)
 
-	_, ok = conditionOperandString(gjson.Parse(`{"value":{"nested":true}}`), statuses)
+	_, _, ok = conditionOperandString(gjson.Parse(`{"value":{"nested":true}}`), statuses)
 	assert.False(t, ok)
 }
 

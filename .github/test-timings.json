@@ -36,7 +36,7 @@
             "TestTenantGrid": 0.1
           }
         },
-        "strait/internal/api": {
+        "strait/internal/rest": {
           "seconds": 197.9,
           "tests": {
             "FuzzCaptureWriterBoundedBufferSize": 0.1,

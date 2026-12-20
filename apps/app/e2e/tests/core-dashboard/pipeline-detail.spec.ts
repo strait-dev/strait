@@ -77,7 +77,7 @@ test.describe("Pipeline detail dashboard", () => {
 
     await selectTab(page, "Settings");
     await expect(page.getByText("Version policy")).toBeVisible();
-    await expect(page.getByText("Manual")).toBeVisible();
+    await expect(page.getByText("No schedule starts it.")).toBeVisible();
 
     await page.getByRole("button", { name: "Pause" }).click();
     await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();

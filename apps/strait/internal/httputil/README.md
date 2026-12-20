@@ -61,7 +61,7 @@ is a list that allows everything but the metadata set, so there is one policy ty
 ## Edges
 
 Imports the standard library only. Imported by `dispatch`, `worker`, `webhook`, `notification`,
-`logdrain`, `clickhouse`, `scheduler` and `api`, and by `cmd/strait`.
+`logdrain`, `clickhouse`, `scheduler` and `rest`, and by `cmd/strait`.
 
 ## Data
 
